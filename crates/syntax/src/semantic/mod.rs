@@ -383,8 +383,7 @@ pub(crate) fn node_changes(
     let mapping = matching::match_trees(&old_tree, &new_tree, &deadline)?;
     deadline.check()?;
     let changes = script::changes(
-        &old_tree,
-        &new_tree,
+        [&old_tree, &new_tree],
         &mapping,
         profile,
         &compiled.apis,

@@ -11,12 +11,12 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{Map, Value};
 use vertebrae_core::session::{
     BackgroundRosterEntry, BackgroundRosterEvent, BackgroundWorkEvent, BackgroundWorkId,
-    BackgroundWorkKind, BackgroundWorkStatus, HarnessEventDraftV1, HarnessEventPayloadV1, StreamId,
-    ThreadId, ToolCallId, UpdateSemantics,
+    BackgroundWorkKind, BackgroundWorkStatus, HarnessEventDraftV1, HarnessEventPayloadV1,
+    ToolCallId, UpdateSemantics,
 };
 
-use super::ClaudeStreamDecoder;
 use super::drafts::string;
+use super::{ClaudeStreamDecoder, DraftTarget};
 
 #[derive(Debug, Clone)]
 pub(super) struct TaskTrack {
@@ -65,17 +65,11 @@ fn epoch_millis(value: Option<&Value>) -> Option<DateTime<Utc>> {
 }
 
 impl ClaudeStreamDecoder {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn decode_background_record(
         &mut self,
         subtype: &str,
         object: &Map<String, Value>,
-        stream_id: &StreamId,
-        thread_id: &ThreadId,
-        parent_tool_call: Option<&ToolCallId>,
+        target: DraftTarget<'_>,
     ) -> Option<HarnessEventDraftV1> {
         let payload = match subtype {
             "task_started" => self.task_started(object),
@@ -86,13 +80,7 @@ impl ClaudeStreamDecoder {
             _ => None,
         }?;
 
-        Some(self.draft(
-            stream_id.clone(),
-            thread_id,
-            parent_tool_call.cloned(),
-            UpdateSemantics::Snapshot,
-            payload,
-        ))
+        Some(self.draft(target, UpdateSemantics::Snapshot, payload))
     }
 
     fn observed_at(&self) -> DateTime<Utc> {

@@ -30,22 +30,18 @@ enum AckStatus {
     Conflict,
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn rejection_code(error: &SacrumClientError) -> Option<RejectionCode> {
-    match error {
-        SacrumClientError::GraphqlError { items, .. } => items
-            .iter()
-            .filter_map(|item| item.code.as_deref())
-            .find_map(|code| match code {
-                "invalid_payload" => Some(RejectionCode::InvalidPayload),
-                "not_found" => Some(RejectionCode::NotFound),
-                _ => None,
-            }),
-        _ => None,
-    }
+    let SacrumClientError::GraphqlError { items, .. } = error else {
+        return None;
+    };
+    items
+        .iter()
+        .filter_map(|item| item.code.as_deref())
+        .find_map(|code| match code {
+            "invalid_payload" => Some(RejectionCode::InvalidPayload),
+            "not_found" => Some(RejectionCode::NotFound),
+            _ => None,
+        })
 }
 
 pub(super) fn is_discussion(payload: &Value) -> bool {
@@ -102,10 +98,6 @@ fn priority(id: &EntityKey, desired: &Value) -> u8 {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
     let mut pending: BTreeMap<_, _> = catalog
         .records(project)
@@ -133,29 +125,33 @@ fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
 
     let mut ordered = Vec::with_capacity(pending.len());
     while !pending.is_empty() {
-        let (_, id) = ready.pop_first().unwrap_or_else(|| {
-            // Malformed links can form cycles. Break one cycle as the old
-            // chat outbox did, letting Sacrum classify the invalid write.
-            let mut id = *pending.first_key_value().expect("remaining entries").0;
-            let mut visited = BTreeSet::new();
-            while visited.insert(id) {
-                id = *prerequisites[id]
-                    .first()
-                    .expect("blocked by pending parent");
+        let id = match ready.pop_first() {
+            Some((_, id)) => id,
+            None => {
+                let Some((&mut_id, _)) = pending.first_key_value() else {
+                    break;
+                };
+                let mut id = mut_id;
+                let mut visited = BTreeSet::new();
+                while visited.insert(id) {
+                    let Some(&next) = prerequisites.get(id).and_then(BTreeSet::first) else {
+                        break;
+                    };
+                    id = next;
+                }
+                id
             }
-            (priority(id, pending[id]), id)
-        });
+        };
 
         if pending.remove(id).is_some() {
             ordered.push(id.clone());
             for child in children.remove(id).into_iter().flatten() {
-                let parents = prerequisites
-                    .get_mut(child)
-                    .expect("child depends on parent");
-                parents.remove(id);
-                if let Some(desired) = pending.get(child) {
+                if let Some(parents) = prerequisites.get_mut(child) {
+                    parents.remove(id);
                     if parents.is_empty() {
-                        ready.insert((priority(child, desired), child));
+                        if let Some(desired) = pending.get(child) {
+                            ready.insert((priority(child, desired), child));
+                        }
                     }
                 }
             }
@@ -353,10 +349,6 @@ fn log_attempt(record: &super::Record, project: &str, id: &EntityKey) {
     );
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 async fn deliver_entries(
     client: &GraphqlClient,
     project: &str,
@@ -414,11 +406,9 @@ async fn deliver_entries(
                 mutation
             });
 
-            let record = store
-                .catalog()
-                .record(project, &id)
-                .expect("sent record retained");
-            log_attempt(record, project, &id);
+            if let Some(record) = store.catalog().record(project, &id) {
+                log_attempt(record, project, &id);
+            }
 
             if matches!(control, AttemptControl::Stop) {
                 break;

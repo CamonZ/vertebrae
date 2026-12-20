@@ -7,7 +7,7 @@ use crate::queue::{ClientId, JobId, Queue, Refusal};
 use std::collections::HashMap;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use vertebrae_code_scoring::{
-    wire::{JobName, ModelVersion, Priority, Rejection, Request, Response, Units},
+    wire::{ModelVersion, Priority, Rejection, Request, Response, Units},
     Job, Outcome,
 };
 
@@ -55,7 +55,8 @@ impl State {
                 model,
                 units,
             } => {
-                if let Err(rejection) = self.submit(client, job, priority, model, units) {
+                let id = JobId { client, name: job };
+                if let Err(rejection) = self.submit(id, priority, model, units) {
                     self.refuse(client, rejection);
                 }
             }
@@ -71,14 +72,9 @@ impl State {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn submit(
         &mut self,
-        client: ClientId,
-        job: JobName,
+        id: JobId,
         priority: Priority,
         model: ModelVersion,
         units: Units,
@@ -86,16 +82,13 @@ impl State {
         let expected = ModelVersion::pinned();
         if model != expected {
             return Err(Rejection::ModelMismatch {
-                job,
+                job: id.name,
                 expected,
                 actual: model,
             });
         }
 
-        let id = JobId {
-            client,
-            name: job.clone(),
-        };
+        let job = id.name.clone();
         self.queue
             .submit(id, priority, units.into_vec())
             .map_err(|refusal| match refusal {

@@ -3,26 +3,19 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 use vertebrae_core::session::{
     AgentMetadata, CompletionStatus, FileChange, FileChangeEvent, FileChangeKind,
-    HarnessEventDraftV1, HarnessEventPayloadV1, PlanEntry, PlanEvent, StreamId, TextEvent,
-    ThreadId, ToolCallEvent, ToolCallId, ToolOutputEvent, ToolStatus, UpdateSemantics,
+    HarnessEventDraftV1, HarnessEventPayloadV1, PlanEntry, PlanEvent, TextEvent, ToolCallEvent,
+    ToolCallId, ToolOutputEvent, ToolStatus, UpdateSemantics,
 };
 
 use super::drafts::{is_spawn_tool, optional_bool, required_nonempty_string, required_string};
-use super::{ClaudeDecodeError, ClaudeStreamDecoder, SpawnInfo};
+use super::{ClaudeDecodeError, ClaudeStreamDecoder, DraftTarget, SpawnInfo};
 
 impl ClaudeStreamDecoder {
-    #[allow(clippy::too_many_arguments)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn decode_message(
         &mut self,
         record: &Map<String, Value>,
         assistant: bool,
-        thread_id: &ThreadId,
-        stream_id: &StreamId,
-        parent: Option<ToolCallId>,
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) -> Result<(), ClaudeDecodeError> {
         let message = record
@@ -36,17 +29,13 @@ impl ClaudeStreamDecoder {
             let usage = usage.as_object().ok_or_else(|| {
                 ClaudeDecodeError::Malformed("assistant message usage is not an object".into())
             })?;
-            drafts.push(self.usage_draft(stream_id.clone(), thread_id, parent.clone(), usage));
+            drafts.push(self.usage_draft(target, usage));
         }
+
         let content = message
             .get("content")
             .ok_or_else(|| ClaudeDecodeError::Malformed("message has no content".into()))?;
         let Some(content) = content.as_array() else {
-            // Claude echoes slash commands, local command output, and compact
-            // summaries as user records whose message content is a string.
-            // Those records are provider protocol, not neutral live events;
-            // only array content can contain tool results that we need to
-            // project for the user stream.
             if !assistant && content.is_string() {
                 return Ok(());
             }
@@ -54,8 +43,9 @@ impl ClaudeStreamDecoder {
                 "message content is not an array".into(),
             ));
         };
-        let (offset, mut matched_streamed_blocks) = if assistant {
-            self.begin_assistant_snapshot(stream_id, content.len() as u64)
+
+        let (offset, mut matched) = if assistant {
+            self.begin_assistant_snapshot(target.stream_id, content.len() as u64)
         } else {
             (0, HashSet::new())
         };
@@ -66,199 +56,201 @@ impl ClaudeStreamDecoder {
                     index + 1
                 ))
             })?;
-            let block_type = required_nonempty_string(item, "type", "message content block")?;
-            match block_type {
-                "text" => {
-                    let text = required_string(item, "text", "text content block")?;
-                    if assistant {
-                        let block_index = Self::snapshot_block_index(
-                            self.streamed_blocks(stream_id, false),
-                            &mut matched_streamed_blocks,
-                            text,
-                            offset + index as u64,
-                        );
-                        let mut draft = self.draft(
-                            stream_id.clone(),
-                            thread_id,
-                            parent.clone(),
-                            UpdateSemantics::Snapshot,
-                            HarnessEventPayloadV1::Text(TextEvent {
-                                text: text.into(),
-                                completion_status: Some(CompletionStatus::Completed),
-                            }),
-                        );
-                        draft.correlation.item_id =
-                            Some(self.content_block_item_id(stream_id, block_index));
-                        draft.correlation.message_id = self
-                            .stream_messages
-                            .get(stream_id)
-                            .and_then(|state| state.current_item_id.clone());
-                        drafts.push(draft);
-                    }
-                }
-                "thinking" => {
-                    let text = required_string(item, "thinking", "thinking content block")?;
-                    if assistant {
-                        let block_index = Self::snapshot_block_index(
-                            self.streamed_blocks(stream_id, true),
-                            &mut matched_streamed_blocks,
-                            text,
-                            offset + index as u64,
-                        );
-                        let mut draft = self.draft(
-                            stream_id.clone(),
-                            thread_id,
-                            parent.clone(),
-                            UpdateSemantics::Snapshot,
-                            HarnessEventPayloadV1::Reasoning(
-                                vertebrae_core::session::ReasoningEvent { text: text.into() },
-                            ),
-                        );
-                        draft.correlation.item_id =
-                            Some(self.content_block_item_id(stream_id, block_index));
-                        draft.correlation.message_id = self
-                            .stream_messages
-                            .get(stream_id)
-                            .and_then(|state| state.current_item_id.clone());
-                        drafts.push(draft);
-                    }
-                }
-                "tool_use" | "server_tool_use" => {
-                    let id = required_nonempty_string(item, "id", "tool_use content block")?;
-                    let name = required_nonempty_string(item, "name", "tool_use content block")?;
-                    let input = item.get("input").cloned().ok_or_else(|| {
-                        ClaudeDecodeError::Malformed("tool_use content block has no input".into())
-                    })?;
-                    if assistant {
-                        if let Some(changes) = claude_file_changes(name, &input) {
-                            let tool_call_id = ToolCallId::new(id);
-                            self.pending_file_changes
-                                .insert(tool_call_id.clone(), changes.clone());
-                            drafts.push(self.draft(
-                                stream_id.clone(),
-                                thread_id,
-                                parent.clone(),
-                                UpdateSemantics::Snapshot,
-                                HarnessEventPayloadV1::FileChange(FileChangeEvent {
-                                    tool_call_id: Some(tool_call_id),
-                                    changes,
-                                    status: ToolStatus::Started,
-                                }),
-                            ));
-                        }
-                        self.decode_tool_use(
-                            id,
-                            name,
-                            input,
-                            thread_id,
-                            stream_id,
-                            parent.clone(),
-                            drafts,
-                        )?;
-                    }
-                }
-                "tool_result"
-                | "web_search_tool_result"
-                | "web_fetch_tool_result"
-                | "code_execution_tool_result"
-                | "bash_code_execution_tool_result"
-                | "text_editor_code_execution_tool_result"
-                | "tool_search_tool_result" => {
-                    let id =
-                        required_nonempty_string(item, "tool_use_id", "tool_result content block")?;
-                    let output = item.get("content").cloned().ok_or_else(|| {
-                        ClaudeDecodeError::Malformed(
-                            "tool_result content block has no content".into(),
-                        )
-                    })?;
-                    let failed = optional_bool(item, "is_error", "tool_result content block")?
-                        .unwrap_or(false);
-                    if !assistant {
-                        let tool_call_id = ToolCallId::new(id);
-                        if let Some(changes) = self.pending_file_changes.remove(&tool_call_id) {
-                            drafts.push(self.draft(
-                                stream_id.clone(),
-                                thread_id,
-                                parent.clone(),
-                                UpdateSemantics::Snapshot,
-                                HarnessEventPayloadV1::FileChange(FileChangeEvent {
-                                    tool_call_id: Some(tool_call_id.clone()),
-                                    changes,
-                                    status: if failed {
-                                        ToolStatus::Failed
-                                    } else {
-                                        ToolStatus::Completed
-                                    },
-                                }),
-                            ));
-                        }
-                        drafts.push(self.draft(
-                            stream_id.clone(),
-                            thread_id,
-                            parent.clone(),
-                            UpdateSemantics::Snapshot,
-                            HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
-                                tool_call_id: ToolCallId::new(id),
-                                output,
-                                status: if failed {
-                                    ToolStatus::Failed
-                                } else {
-                                    ToolStatus::Completed
-                                },
-                                content_semantics: UpdateSemantics::Snapshot,
-                            }),
-                        ));
-                    }
-                }
-                // Opaque or non-text user content is valid but has no neutral
-                // live event in this adapter. Validate its stable outer shape
-                // and ignore it deliberately rather than treating it as new.
-                "redacted_thinking" => {
-                    required_string(item, "data", "redacted_thinking content block")?;
-                }
-                "image" | "document" => {
-                    item.get("source")
-                        .and_then(Value::as_object)
-                        .ok_or_else(|| {
-                            ClaudeDecodeError::Malformed(format!(
-                                "{block_type} content block has no source object"
-                            ))
-                        })?;
-                }
-                unknown => drafts.push(self.draft(
-                    stream_id.clone(),
-                    thread_id,
-                    parent.clone(),
-                    UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::Warning(vertebrae_core::session::DiagnosticEvent {
-                        message: format!(
-                            "ignored unknown Claude message content block type: {unknown}"
-                        ),
-                        code: Some("claude_unknown_content_block".into()),
-                    }),
-                )),
-            }
+            self.decode_content_block(
+                item,
+                (assistant, offset + index as u64, &mut matched),
+                target,
+                drafts,
+            )?;
         }
         if assistant {
-            self.finish_assistant_snapshot(stream_id, matched_streamed_blocks);
+            self.finish_assistant_snapshot(target.stream_id, matched);
         }
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[expect(
-        clippy::redundant_clone,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub(super) fn decode_tool_use(
+    fn decode_content_block(
         &mut self,
-        id: &str,
-        name: &str,
-        input: Value,
-        thread_id: &ThreadId,
-        stream_id: &StreamId,
-        parent: Option<ToolCallId>,
+        item: &Map<String, Value>,
+        (assistant, content_index, matched): (bool, u64, &mut HashSet<u64>),
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) -> Result<(), ClaudeDecodeError> {
+        let block_type = required_nonempty_string(item, "type", "message content block")?;
+        match block_type {
+            "text" => {
+                let text = required_string(item, "text", "text content block")?;
+                if assistant {
+                    self.push_assistant_text_block(
+                        (text, false),
+                        (content_index, matched),
+                        target,
+                        drafts,
+                    );
+                }
+            }
+            "thinking" => {
+                let text = required_string(item, "thinking", "thinking content block")?;
+                if assistant {
+                    self.push_assistant_text_block(
+                        (text, true),
+                        (content_index, matched),
+                        target,
+                        drafts,
+                    );
+                }
+            }
+            "tool_use" | "server_tool_use" => {
+                self.decode_tool_use_block(item, assistant, target, drafts)?;
+            }
+            "tool_result"
+            | "web_search_tool_result"
+            | "web_fetch_tool_result"
+            | "code_execution_tool_result"
+            | "bash_code_execution_tool_result"
+            | "text_editor_code_execution_tool_result"
+            | "tool_search_tool_result" => {
+                self.decode_tool_result_block(item, assistant, target, drafts)?;
+            }
+            "redacted_thinking" => {
+                required_string(item, "data", "redacted_thinking content block")?;
+            }
+            "image" | "document" => {
+                item.get("source")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| {
+                        ClaudeDecodeError::Malformed(format!(
+                            "{block_type} content block has no source object"
+                        ))
+                    })?;
+            }
+            unknown => drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::Warning(vertebrae_core::session::DiagnosticEvent {
+                    message: format!(
+                        "ignored unknown Claude message content block type: {unknown}"
+                    ),
+                    code: Some("claude_unknown_content_block".into()),
+                }),
+            )),
+        }
+        Ok(())
+    }
+
+    fn push_assistant_text_block(
+        &mut self,
+        (text, reasoning): (&str, bool),
+        (content_index, matched): (u64, &mut HashSet<u64>),
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) {
+        let block_index = Self::snapshot_block_index(
+            self.streamed_blocks(target.stream_id, reasoning),
+            matched,
+            text,
+            content_index,
+        );
+        let payload = if reasoning {
+            HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
+                text: text.into(),
+            })
+        } else {
+            HarnessEventPayloadV1::Text(TextEvent {
+                text: text.into(),
+                completion_status: Some(CompletionStatus::Completed),
+            })
+        };
+        let mut draft = self.draft(target, UpdateSemantics::Snapshot, payload);
+        draft.correlation.item_id = Some(self.content_block_item_id(target.stream_id, block_index));
+        draft.correlation.message_id = self
+            .stream_messages
+            .get(target.stream_id)
+            .and_then(|state| state.current_item_id.clone());
+        drafts.push(draft);
+    }
+
+    fn decode_tool_use_block(
+        &mut self,
+        item: &Map<String, Value>,
+        assistant: bool,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) -> Result<(), ClaudeDecodeError> {
+        let id = required_nonempty_string(item, "id", "tool_use content block")?;
+        let name = required_nonempty_string(item, "name", "tool_use content block")?;
+        let input = item.get("input").cloned().ok_or_else(|| {
+            ClaudeDecodeError::Malformed("tool_use content block has no input".into())
+        })?;
+        if !assistant {
+            return Ok(());
+        }
+        if let Some(changes) = claude_file_changes(name, &input) {
+            let tool_call_id = ToolCallId::new(id);
+            self.pending_file_changes
+                .insert(tool_call_id.clone(), changes.clone());
+            drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::FileChange(FileChangeEvent {
+                    tool_call_id: Some(tool_call_id),
+                    changes,
+                    status: ToolStatus::Started,
+                }),
+            ));
+        }
+        self.decode_tool_use((id, name, input), target, drafts)
+    }
+
+    fn decode_tool_result_block(
+        &mut self,
+        item: &Map<String, Value>,
+        assistant: bool,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) -> Result<(), ClaudeDecodeError> {
+        let id = required_nonempty_string(item, "tool_use_id", "tool_result content block")?;
+        let output = item.get("content").cloned().ok_or_else(|| {
+            ClaudeDecodeError::Malformed("tool_result content block has no content".into())
+        })?;
+        let failed = optional_bool(item, "is_error", "tool_result content block")?.unwrap_or(false);
+        if assistant {
+            return Ok(());
+        }
+        let status = if failed {
+            ToolStatus::Failed
+        } else {
+            ToolStatus::Completed
+        };
+        let tool_call_id = ToolCallId::new(id);
+        if let Some(changes) = self.pending_file_changes.remove(&tool_call_id) {
+            drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::FileChange(FileChangeEvent {
+                    tool_call_id: Some(tool_call_id.clone()),
+                    changes,
+                    status,
+                }),
+            ));
+        }
+        drafts.push(self.draft(
+            target,
+            UpdateSemantics::Snapshot,
+            HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
+                tool_call_id,
+                output,
+                status,
+                content_semantics: UpdateSemantics::Snapshot,
+            }),
+        ));
+        Ok(())
+    }
+
+    fn decode_tool_use(
+        &mut self,
+        (id, name, input): (&str, &str, Value),
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) -> Result<(), ClaudeDecodeError> {
         let tool_call_id = ToolCallId::new(id);
@@ -266,7 +258,7 @@ impl ClaudeStreamDecoder {
             self.spawn_tools.insert(
                 tool_call_id.clone(),
                 SpawnInfo {
-                    parent_thread_id: thread_id.clone(),
+                    parent_thread_id: target.thread_id.clone(),
                     tool_call_id: tool_call_id.clone(),
                     prompt: input
                         .get("prompt")
@@ -290,62 +282,27 @@ impl ClaudeStreamDecoder {
                 },
             );
         }
+        let plan = if name == "TodoWrite"
+            && let Some(todos) = input.get("todos")
+        {
+            Some(decode_todo_entries(todos)?)
+        } else {
+            None
+        };
         drafts.push(self.draft(
-            stream_id.clone(),
-            thread_id,
-            parent.clone(),
+            target,
             UpdateSemantics::Snapshot,
             HarnessEventPayloadV1::ToolCall(ToolCallEvent {
                 summary: None,
-                tool_call_id: tool_call_id.clone(),
+                tool_call_id,
                 name: name.into(),
-                input: input.clone(),
+                input,
                 status: ToolStatus::Started,
             }),
         ));
-        if name == "TodoWrite"
-            && let Some(todos) = input.get("todos")
-        {
-            let todos = todos.as_array().ok_or_else(|| {
-                ClaudeDecodeError::Malformed("TodoWrite todos is not an array".into())
-            })?;
-            let mut entries = Vec::with_capacity(todos.len());
-            for (index, todo) in todos.iter().enumerate() {
-                let todo = todo.as_object().ok_or_else(|| {
-                    ClaudeDecodeError::Malformed(format!(
-                        "TodoWrite item {} is not an object",
-                        index + 1
-                    ))
-                })?;
-                let text = todo
-                    .get("content")
-                    .or_else(|| todo.get("text"))
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        ClaudeDecodeError::Malformed(format!(
-                            "TodoWrite item {} has no text",
-                            index + 1
-                        ))
-                    })?;
-                entries.push(PlanEntry {
-                    id: todo
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| index.to_string()),
-                    text: text.into(),
-                    status: todo
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                });
-            }
-            // Each TodoWrite call replaces the plan; its tool id identifies
-            // that snapshot live and in transcript replay alike.
+        if let Some(entries) = plan {
             let mut draft = self.draft(
-                stream_id.clone(),
-                thread_id,
-                parent,
+                target,
                 UpdateSemantics::Snapshot,
                 HarnessEventPayloadV1::Plan(PlanEvent { entries }),
             );
@@ -355,6 +312,38 @@ impl ClaudeStreamDecoder {
         }
         Ok(())
     }
+}
+
+fn decode_todo_entries(todos: &Value) -> Result<Vec<PlanEntry>, ClaudeDecodeError> {
+    let todos = todos
+        .as_array()
+        .ok_or_else(|| ClaudeDecodeError::Malformed("TodoWrite todos is not an array".into()))?;
+    let mut entries = Vec::with_capacity(todos.len());
+    for (index, todo) in todos.iter().enumerate() {
+        let todo = todo.as_object().ok_or_else(|| {
+            ClaudeDecodeError::Malformed(format!("TodoWrite item {} is not an object", index + 1))
+        })?;
+        let text = todo
+            .get("content")
+            .or_else(|| todo.get("text"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                ClaudeDecodeError::Malformed(format!("TodoWrite item {} has no text", index + 1))
+            })?;
+        entries.push(PlanEntry {
+            id: todo
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| index.to_string()),
+            text: text.into(),
+            status: todo
+                .get("status")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+    }
+    Ok(entries)
 }
 
 /// Convert Claude's native file tools into the shared file-change shape.

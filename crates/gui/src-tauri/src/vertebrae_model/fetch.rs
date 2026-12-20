@@ -23,17 +23,21 @@ use vertebrae_code_scoring::pinned::{total_size, ModelFile, COMMIT, REPOSITORY};
 /// a redirect that leaves https fails the attempt.
 /// Where `file` is fetched from under `origin`: the pinned repository at
 /// its pinned commit.
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+pub(crate) struct FetchContext<'a> {
+    pub(crate) client: &'a reqwest::Client,
+    pub(crate) origin: &'a Url,
+    pub(crate) cache: &'a Path,
+    pub(crate) cancel: &'a CancellationToken,
+}
+
 pub(crate) fn download_url(origin: &Url, file: &ModelFile) -> Url {
     let mut url = origin.clone();
-    url.path_segments_mut()
-        .expect("http(s) URLs have path segments")
-        .pop_if_empty()
-        .extend(REPOSITORY.split('/'))
-        .extend(["resolve", COMMIT, file.name]);
+    if let Ok(mut segments) = url.path_segments_mut() {
+        segments
+            .pop_if_empty()
+            .extend(REPOSITORY.split('/'))
+            .extend(["resolve", COMMIT, file.name]);
+    }
     url
 }
 
@@ -58,89 +62,64 @@ pub(crate) fn client() -> Result<reqwest::Client, ModelError> {
 /// Download every missing file into `cache`, reporting the model's bytes on
 /// disk as they grow. Refuses before writing anything when `available` free
 /// space cannot hold what is still missing.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) async fn download_all(
-    client: &reqwest::Client,
-    origin: &Url,
-    cache: &Path,
+    ctx: &FetchContext<'_>,
     model: &[ModelFile],
     available: u64,
-    cancel: &CancellationToken,
     report: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(), ModelError> {
-    let on_disk = files::bytes_on_disk(cache, model);
+    let on_disk = files::bytes_on_disk(ctx.cache, model);
     let needed = total_size(model) - on_disk;
     if needed > available {
         return Err(ModelError::NoSpace { needed, available });
     }
-    tokio::fs::create_dir_all(cache).await?;
+    tokio::fs::create_dir_all(ctx.cache).await?;
     report(on_disk);
     let mut completed = 0;
     for file in model {
         let mut progress = |have| report(completed + have);
-        fetch_file(client, origin, cache, file, cancel, &mut progress).await?;
+        fetch_file(ctx, file, &mut progress).await?;
         completed += file.size;
     }
     Ok(())
 }
 
-/// Bring one file to its final name, resuming its `.part` when present.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) async fn fetch_file(
-    client: &reqwest::Client,
-    origin: &Url,
-    cache: &Path,
+    ctx: &FetchContext<'_>,
     file: &ModelFile,
-    cancel: &CancellationToken,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(), ModelError> {
-    if vertebrae_code_scoring::pinned::complete(cache, std::slice::from_ref(file)) {
+    if vertebrae_code_scoring::pinned::complete(ctx.cache, std::slice::from_ref(file)) {
         return Ok(());
     }
-    let part = part_path(cache, file);
+    let part = part_path(ctx.cache, file);
     let on_disk = tokio::fs::metadata(&part).await.map_or(0, |m| m.len());
     if on_disk < file.size {
-        receive(client, origin, file, &part, on_disk, cancel, progress).await?;
+        receive(ctx, file, &part, on_disk, progress).await?;
     }
     let hashed = part.clone();
     let digest = tokio::task::spawn_blocking(move || sha256_file(&hashed))
         .await
         .map_err(std::io::Error::other)??;
     if digest != file.sha256 {
-        // Best effort: a part that stays behind fails its checksum again.
         let _ = tokio::fs::remove_file(&part).await;
         return Err(ModelError::Discarded(file.name));
     }
-    tokio::fs::rename(&part, final_path(cache, file)).await?;
+    tokio::fs::rename(&part, final_path(ctx.cache, file)).await?;
     Ok(())
 }
 
-/// Stream the rest of `file` into `part`, starting at `have` bytes when the
-/// server honours the range. Whatever arrived is flushed to disk before the
-/// transfer's own outcome is returned, so a retry resumes after it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 async fn receive(
-    client: &reqwest::Client,
-    origin: &Url,
+    ctx: &FetchContext<'_>,
     file: &ModelFile,
     part: &Path,
     have: u64,
-    cancel: &CancellationToken,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(), ModelError> {
     let (start, mut response) = tokio::select! {
         biased;
-        () = cancel.cancelled() => return Err(ModelError::Cancelled),
-        opened = open(client, origin, file, have) => opened?,
+        () = ctx.cancel.cancelled() => return Err(ModelError::Cancelled),
+        opened = open(ctx.client, ctx.origin, file, have) => opened?,
     };
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
@@ -152,13 +131,12 @@ async fn receive(
     out.seek(SeekFrom::Start(start)).await?;
     let mut have = start;
     progress(have);
-    // Read up to the pinned size; anything a server sends beyond it is not
-    // part of the file, and a wrong file fails its checksum afterwards.
+
     let transfer = async {
         while have < file.size {
             let chunk = tokio::select! {
                 biased;
-                () = cancel.cancelled() => return Err(ModelError::Cancelled),
+                () = ctx.cancel.cancelled() => return Err(ModelError::Cancelled),
                 chunk = response.chunk() => chunk.map_err(|error| ModelError::Interrupted(describe(&error)))?,
             };
             let Some(chunk) = chunk else {
@@ -469,14 +447,13 @@ pub(crate) mod tests {
             .chain([Answer::Resume, Answer::Resume])
         {
             let before = server.requests().len();
-            let result = runtime.block_on(fetch_file(
-                &client,
-                &server.origin,
-                cache.path(),
-                &file,
-                &cancel,
-                &mut |_| {},
-            ));
+            let ctx = FetchContext {
+                client: &client,
+                origin: &server.origin,
+                cache: cache.path(),
+                cancel: &cancel,
+            };
+            let result = runtime.block_on(fetch_file(&ctx, &file, &mut |_| {}));
             let requests = server.requests();
             if done {
                 assert!(result.is_ok(), "{result:?}");
@@ -528,31 +505,23 @@ pub(crate) mod tests {
         let server = Server::start().await;
         let (client, cancel) = (client().unwrap(), CancellationToken::new());
         let needed = total_size(fixture_files());
-        let error = download_all(
-            &client,
-            &server.origin,
-            &cache,
-            fixture_files(),
-            needed - 1,
-            &cancel,
-            &mut |_| {},
-        )
-        .await
-        .unwrap_err();
+        let ctx = FetchContext {
+            client: &client,
+            origin: &server.origin,
+            cache: &cache,
+            cancel: &cancel,
+        };
+        let error = download_all(&ctx, fixture_files(), needed - 1, &mut |_| {})
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("free disk space"), "{error}");
         assert!(!root.path().join("models").exists());
         assert!(server.requests().is_empty());
 
         let mut reported = Vec::new();
-        download_all(
-            &client,
-            &server.origin,
-            &cache,
-            fixture_files(),
-            needed,
-            &cancel,
-            &mut |bytes| reported.push(bytes),
-        )
+        download_all(&ctx, fixture_files(), needed, &mut |bytes| {
+            reported.push(bytes)
+        })
         .await
         .unwrap();
         assert_eq!(reported.last(), Some(&needed));
@@ -575,19 +544,18 @@ pub(crate) mod tests {
         let file = fixture_files()[2];
         server.script(&[Answer::Hold]);
         let mut first = None;
-        let result = fetch_file(
-            &client,
-            &server.origin,
-            cache.path(),
-            &file,
-            &cancel,
-            &mut |have| {
-                if have > 0 {
-                    first.get_or_insert(have);
-                    cancel.cancel();
-                }
-            },
-        )
+        let ctx = FetchContext {
+            client: &client,
+            origin: &server.origin,
+            cache: cache.path(),
+            cancel: &cancel,
+        };
+        let result = fetch_file(&ctx, &file, &mut |have| {
+            if have > 0 {
+                first.get_or_insert(have);
+                cancel.cancel();
+            }
+        })
         .await;
         assert!(matches!(result, Err(ModelError::Cancelled)), "{result:?}");
         let part = std::fs::metadata(part_path(cache.path(), &file))
@@ -596,15 +564,14 @@ pub(crate) mod tests {
         assert_eq!(Some(part), first);
 
         server.script(&[Answer::Redirect]);
-        let result = fetch_file(
-            &client,
-            &server.origin,
-            cache.path(),
-            &file,
-            &CancellationToken::new(),
-            &mut |_| {},
-        )
-        .await;
+        let fresh_cancel = CancellationToken::new();
+        let redirect_ctx = FetchContext {
+            client: &client,
+            origin: &server.origin,
+            cache: cache.path(),
+            cancel: &fresh_cancel,
+        };
+        let result = fetch_file(&redirect_ctx, &file, &mut |_| {}).await;
         match result {
             Err(ModelError::Interrupted(reason)) => assert!(reason.contains("https"), "{reason}"),
             other => panic!("redirect was followed: {other:?}"),

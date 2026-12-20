@@ -141,7 +141,12 @@ impl AcpRuntime {
         let _ = timeout(Duration::from_secs(10), async {
             for (index, choice) in config.choices("model").enumerate() {
                 if current
-                    .set(&mut process, index as u64 + 3, &id, "model", &choice.value)
+                    .set(
+                        &mut process,
+                        index as u64 + 3,
+                        &id,
+                        ("model", &choice.value),
+                    )
                     .await
                     .is_ok()
                 {
@@ -154,8 +159,7 @@ impl AcpRuntime {
                         &mut process,
                         config.choices("model").count() as u64 + 3,
                         &id,
-                        "model",
-                        initial,
+                        ("model", initial),
                     )
                     .await;
             }
@@ -235,10 +239,6 @@ impl AcpRuntime {
         Ok(messages)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn open(
         &self,
         opening: Opening<'_, '_>,
@@ -263,68 +263,10 @@ impl AcpRuntime {
         })?;
         let mut process =
             Process::spawn(&self.executable, &self.args, &self.environment, &cwd).await?;
-        let initialize = timeout(Duration::from_secs(30), async {
-            let initialized = process.request(1, "initialize", json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {},
-                "clientInfo": {"name":"vertebrae", "title":"Vertebrae", "version":env!("CARGO_PKG_VERSION")}
-            })).await?;
-            if initialized["protocolVersion"] != 1 {
-                return Err(HarnessError::Unsupported(
-                    "ACP agent did not negotiate protocol version 1".into(),
-                ));
-            }
-            let capabilities = AgentCapabilities::negotiate(&initialized);
-            let method = attach.method(capabilities, history.is_some())?;
-            let mcp_servers: Vec<Value> = output
-                .as_ref()
-                .map(|tool| tool.mcp_server(capabilities.mcp_http))
-                .transpose()?
-                .into_iter()
-                .collect();
-            let params = match attach.source() {
-                Some(id) => json!({"cwd":cwd, "sessionId":id, "mcpServers":mcp_servers}),
-                None => json!({"cwd":cwd, "mcpServers":mcp_servers}),
-            };
-            let mut history = history;
-            let mut initial_usage = None;
-            let mut titles = BTreeMap::new();
-            let session = process
-                .request_observing(2, method, params, |message| {
-                    if let Some(record) = &mut history {
-                        record(message)?;
-                    }
-                    let params = &message["params"];
-                    if message["method"] == "session/update"
-                        && let Some(session_id) = params["sessionId"].as_str()
-                        && attach.reports(session_id)
-                        && let Some(event) = updates::session_snapshot(&params["update"])
-                    {
-                        if matches!(event, HarnessEventPayloadV1::Usage(_)) {
-                            initial_usage = Some((session_id.to_owned(), event));
-                        } else {
-                            titles.insert(session_id.to_owned(), event);
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
-            let id = attach.session_id(&session)?;
-            let mut config = SessionConfig::default();
-            config.replace(&session);
-            let initial_usage = initial_usage
-                .filter(|(session_id, _)| session_id == &id)
-                .map(|(_, usage)| usage);
-            let title = updates::session_title(&session).or_else(|| titles.remove(&id));
-            let initial_events = initial_usage.into_iter().chain(title).collect();
-            Ok(AgentSession {
-                id,
-                config,
-                capabilities,
-                initial_events,
-                output: None,
-            })
-        });
+        let initialize = timeout(
+            Duration::from_secs(30),
+            initialize_session(&mut process, &cwd, attach, history, output.as_ref()),
+        );
         let result = tokio::select! {
             biased;
             _ = async {
@@ -341,6 +283,90 @@ impl AcpRuntime {
                 process.reap().await;
                 Err(error)
             }
+        }
+    }
+}
+
+async fn initialize_session(
+    process: &mut Process,
+    cwd: &std::path::Path,
+    attach: Attach<'_>,
+    mut history: Option<&mut HistoryObserver<'_>>,
+    output: Option<&OutputTool>,
+) -> Result<AgentSession, HarnessError> {
+    let initialized = process
+        .request(
+            1,
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {},
+                "clientInfo": {"name":"vertebrae", "title":"Vertebrae", "version":env!("CARGO_PKG_VERSION")}
+            }),
+        )
+        .await?;
+    if initialized["protocolVersion"] != 1 {
+        return Err(HarnessError::Unsupported(
+            "ACP agent did not negotiate protocol version 1".into(),
+        ));
+    }
+
+    let capabilities = AgentCapabilities::negotiate(&initialized);
+    let method = attach.method(capabilities, history.is_some())?;
+    let mcp_servers: Vec<Value> = output
+        .map(|tool| tool.mcp_server(capabilities.mcp_http))
+        .transpose()?
+        .into_iter()
+        .collect();
+    let params = match attach.source() {
+        Some(id) => json!({"cwd":cwd, "sessionId":id, "mcpServers":mcp_servers}),
+        None => json!({"cwd":cwd, "mcpServers":mcp_servers}),
+    };
+
+    let mut initial_usage = None;
+    let mut titles = BTreeMap::new();
+    let session = process
+        .request_observing(2, method, params, |message| {
+            if let Some(record) = &mut history {
+                record(message)?;
+            }
+            observe_initial_update(message, attach, &mut initial_usage, &mut titles);
+            Ok(())
+        })
+        .await?;
+
+    let id = attach.session_id(&session)?;
+    let mut config = SessionConfig::default();
+    config.replace(&session);
+    let initial_usage = initial_usage
+        .filter(|(session_id, _)| session_id == &id)
+        .map(|(_, usage)| usage);
+    let title = updates::session_title(&session).or_else(|| titles.remove(&id));
+    Ok(AgentSession {
+        id,
+        config,
+        capabilities,
+        initial_events: initial_usage.into_iter().chain(title).collect(),
+        output: None,
+    })
+}
+
+fn observe_initial_update(
+    message: &Value,
+    attach: Attach<'_>,
+    initial_usage: &mut Option<(String, HarnessEventPayloadV1)>,
+    titles: &mut BTreeMap<String, HarnessEventPayloadV1>,
+) {
+    let params = &message["params"];
+    if message["method"] == "session/update"
+        && let Some(session_id) = params["sessionId"].as_str()
+        && attach.reports(session_id)
+        && let Some(event) = updates::session_snapshot(&params["update"])
+    {
+        if matches!(event, HarnessEventPayloadV1::Usage(_)) {
+            *initial_usage = Some((session_id.to_owned(), event));
+        } else {
+            titles.insert(session_id.to_owned(), event);
         }
     }
 }
@@ -397,16 +423,16 @@ impl HarnessRuntime for AcpRuntime {
                 ..Default::default()
             })
             .await?;
-        session::start(
+        session::start(session::StartSession {
             process,
             session_id,
             stream_id,
-            instructions,
-            &settings,
+            initial_instructions: instructions,
+            settings: &settings,
             session,
             events,
             controls,
-        )
+        })
         .await
     }
 

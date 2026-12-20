@@ -54,6 +54,41 @@ pub(crate) struct Spec {
     pub family: Family,
 }
 
+impl Spec {
+    const fn required(
+        name: &'static str,
+        key: &'static str,
+        kind: UnitKind,
+        softmax: bool,
+        family: Family,
+    ) -> Self {
+        Self {
+            name,
+            key,
+            kind,
+            softmax,
+            required: true,
+            family,
+        }
+    }
+
+    const fn optional(
+        name: &'static str,
+        key: &'static str,
+        kind: UnitKind,
+        family: Family,
+    ) -> Self {
+        Self {
+            name,
+            key,
+            kind,
+            softmax: false,
+            required: false,
+            family,
+        }
+    }
+}
+
 impl Head {
     pub(crate) const ALL: [Self; 16] = [
         Self::BlockForm,
@@ -74,94 +109,58 @@ impl Head {
         Self::TestPairQuality,
     ];
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) const fn spec(self) -> Spec {
         use Family::{Design, Neutral, Test};
         use UnitKind::{Block, Diff, File, Function, Hunk, TestPair};
-        let (name, key, kind, softmax, required, family) = match self {
-            Self::BlockForm => ("block_form", "form", Block, true, true, Neutral),
-            Self::BlockSubject => ("block_subject", "subject", Block, true, true, Neutral),
-            Self::BlockFlags => ("block_flags", "block_flags", Block, false, true, Neutral),
-            Self::HunkDoing => ("hunk_doing", "doing", Hunk, true, true, Neutral),
-            Self::HunkImportance => ("hunk_importance", "importance", Hunk, true, true, Neutral),
-            Self::AposdDiff => ("aposd_diff", "diff_probes", Diff, false, true, Design),
-            Self::AposdFile => ("aposd_file", "file_probes", File, false, true, Design),
-            Self::AposdFn => ("aposd_fn", "fn_probes", Function, false, true, Design),
-            Self::TestQuality => (
-                "test_quality",
-                "test_quality_probes",
-                File,
-                false,
-                false,
-                Test,
-            ),
-            Self::ConcurrencyAndActors => (
-                "concurrency_and_actors",
-                "concurrency_probes",
-                File,
-                false,
-                false,
-                Design,
-            ),
-            Self::ResilienceAndObservability => (
+
+        match self {
+            Self::BlockForm => Spec::required("block_form", "form", Block, true, Neutral),
+            Self::BlockSubject => Spec::required("block_subject", "subject", Block, true, Neutral),
+            Self::BlockFlags => Spec::required("block_flags", "block_flags", Block, false, Neutral),
+            Self::HunkDoing => Spec::required("hunk_doing", "doing", Hunk, true, Neutral),
+            Self::HunkImportance => {
+                Spec::required("hunk_importance", "importance", Hunk, true, Neutral)
+            }
+            Self::AposdDiff => Spec::required("aposd_diff", "diff_probes", Diff, false, Design),
+            Self::AposdFile => Spec::required("aposd_file", "file_probes", File, false, Design),
+            Self::AposdFn => Spec::required("aposd_fn", "fn_probes", Function, false, Design),
+            Self::TestQuality => Spec::optional("test_quality", "test_quality_probes", File, Test),
+            Self::ConcurrencyAndActors => {
+                Spec::optional("concurrency_and_actors", "concurrency_probes", File, Design)
+            }
+            Self::ResilienceAndObservability => Spec::optional(
                 "resilience_and_observability",
                 "resilience_probes",
                 File,
-                false,
-                false,
                 Design,
             ),
-            Self::TypeAndDomain => (
-                "type_and_domain",
-                "type_domain_probes",
-                File,
-                false,
-                false,
-                Design,
-            ),
-            Self::ArchitectureAndDdd => (
+            Self::TypeAndDomain => {
+                Spec::optional("type_and_domain", "type_domain_probes", File, Design)
+            }
+            Self::ArchitectureAndDdd => Spec::optional(
                 "architecture_and_ddd",
                 "architecture_ddd_probes",
                 File,
-                false,
-                false,
                 Design,
             ),
-            Self::DistributedAndOtp => (
+            Self::DistributedAndOtp => Spec::optional(
                 "distributed_and_otp",
                 "distributed_otp_probes",
                 File,
-                false,
-                false,
                 Design,
             ),
-            Self::TestCaseQuality => (
+            Self::TestCaseQuality => Spec::optional(
                 "test_case_quality",
                 "test_case_quality_probes",
                 Function,
-                false,
-                false,
                 Test,
             ),
-            Self::TestPairQuality => (
+            Self::TestPairQuality => Spec::optional(
                 "test_pair_quality",
                 "test_pair_quality_probes",
                 TestPair,
-                false,
-                false,
                 Test,
             ),
-        };
-        Spec {
-            name,
-            key,
-            kind,
-            softmax,
-            required,
-            family,
         }
     }
 

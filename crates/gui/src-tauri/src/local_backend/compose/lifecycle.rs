@@ -68,8 +68,7 @@ where
         };
         self.checked_stack(
             self.compose_request(
-                paths,
-                state,
+                (paths, state),
                 validate_action,
                 ["config", "--quiet"],
                 self.quick_timeout,
@@ -80,8 +79,7 @@ where
         let result = self
             .checked_stack(
                 self.compose_request(
-                    paths,
-                    state,
+                    (paths, state),
                     start_action,
                     operation,
                     self.reconcile_timeout,
@@ -117,8 +115,7 @@ where
         let secrets = self.validate_stack_files(paths, state)?;
         self.checked_stack(
             self.compose_request(
-                paths,
-                updated_state,
+                (paths, updated_state),
                 "pull local backend image",
                 ["pull", "sacrum"],
                 self.reconcile_timeout,
@@ -128,8 +125,7 @@ where
         .await?;
         self.checked_stack(
             self.compose_request(
-                paths,
-                updated_state,
+                (paths, updated_state),
                 "recreate local backend",
                 ["up", "--detach", "--no-deps", "--pull", "never", "sacrum"],
                 self.reconcile_timeout,
@@ -190,8 +186,7 @@ where
         let output = self
             .checked_stack_raw(
                 self.compose_request(
-                    paths,
-                    state,
+                    (paths, state),
                     "read local backend status",
                     ["ps", "--format", "json"],
                     self.quick_timeout,
@@ -203,17 +198,16 @@ where
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn classify_port_error(error: LocalBackendError, port: u16) -> LocalBackendError {
-    match error {
-        LocalBackendError::CommandFailed { output, .. } if port_conflict(&output) => {
-            LocalBackendError::PortUnavailable { port, output }
+    if let LocalBackendError::CommandFailed { output, .. } = &error {
+        if port_conflict(output) {
+            return LocalBackendError::PortUnavailable {
+                port,
+                output: output.clone(),
+            };
         }
-        error => error,
     }
+    error
 }
 
 fn port_conflict(output: &str) -> bool {

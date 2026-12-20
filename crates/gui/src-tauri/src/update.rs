@@ -131,13 +131,16 @@ struct ArtifactManifest {
     public_key: String,
 }
 
+struct StagedUpdate {
+    gui_update: tauri_plugin_updater::Update,
+    gui_bytes: Vec<u8>,
+    staging_dir: PathBuf,
+    sources: Vec<PathBuf>,
+}
+
 /// The approval gate runs before any network or filesystem work.
 #[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub async fn apply_approved_component_update(
     app_handle: AppHandle,
     approved: bool,
@@ -149,15 +152,39 @@ pub async fn apply_approved_component_update(
 
     let expected_build = build.filter(|value| !value.trim().is_empty());
     let mut result = empty_result(&channel, &version, expected_build.as_deref());
-    let manifest = match load_component_manifest(&channel).await {
-        Ok(manifest) => manifest,
+
+    let staged = match prepare_and_stage_update(
+        &app_handle,
+        &channel,
+        &version,
+        expected_build.as_deref(),
+        &mut result,
+    )
+    .await
+    {
+        Ok(staged) => staged,
         Err(error) => return Ok(failed_result(result, error, true)),
     };
 
-    if let Err(error) = validate_preflight(&channel, &version, expected_build.as_deref(), &manifest)
+    if let Err((error, retryable)) =
+        activate_and_reconcile_update(&app_handle, staged, &mut result).await
     {
-        return Ok(failed_result(result, error, true));
+        return Ok(failed_result(result, error, retryable));
     }
+
+    Ok(result)
+}
+
+async fn prepare_and_stage_update(
+    app_handle: &AppHandle,
+    channel: &str,
+    version: &str,
+    expected_build: Option<&str>,
+    result: &mut UpdateTransactionResult,
+) -> Result<StagedUpdate, CommandError> {
+    let manifest = load_component_manifest(channel).await?;
+    validate_preflight(channel, version, expected_build, &manifest)?;
+
     result.build = manifest
         .components
         .get(GUI_COMPONENT_KEY)
@@ -168,52 +195,51 @@ pub async fn apply_approved_component_update(
     result.hash = "SHA-256 checks required for all artifacts".to_string();
     result.disk = "Sufficient space available".to_string();
     result.component_readiness = "GUI-managed component paths ready".to_string();
-    emit_progress(&app_handle, &result);
+    emit_progress(app_handle, result);
 
-    let gui_update = match load_gui_update(
-        &app_handle,
-        &channel,
-        &version,
-        expected_build.as_deref(),
-        &manifest,
-    )
-    .await
-    {
-        Ok(update) => update,
-        Err(error) => return Ok(failed_result(result, error, true)),
-    };
+    let gui_update =
+        load_gui_update(app_handle, channel, version, expected_build, &manifest).await?;
     result.progress[GUI_PROGRESS].state = UpdateComponentState::Verified;
     result.progress[GUI_PROGRESS].message = "Signed GUI updater metadata verified".to_string();
-    emit_progress(&app_handle, &result);
+    emit_progress(app_handle, result);
 
-    let gui_bytes = match download_gui_artifact(&gui_update, &manifest).await {
-        Ok(bytes) => bytes,
-        Err(error) => return Ok(failed_result(result, error, true)),
-    };
+    let gui_bytes = download_gui_artifact(&gui_update, &manifest).await?;
 
     result.state = UpdateTransactionState::Downloading;
-    let staging_dir = match make_staging_dir(&version, expected_build.as_deref()) {
-        Ok(path) => path,
-        Err(error) => return Ok(failed_result(result, error, true)),
-    };
+    let staging_dir = make_staging_dir(version, expected_build)?;
     let mut sources = Vec::with_capacity(COMPONENT_ORDER.len());
-    if let Err(error) = download_and_verify_components(
-        &manifest,
-        &staging_dir,
-        &mut result,
-        &mut sources,
-        &app_handle,
-    )
-    .await
+    if let Err(error) =
+        download_and_verify_components(&manifest, &staging_dir, result, &mut sources, app_handle)
+            .await
     {
         remove_staging_dir(&staging_dir);
-        return Ok(failed_result(result, error, true));
+        return Err(error);
     }
 
     result.progress[GUI_PROGRESS].state = UpdateComponentState::Downloaded;
     result.progress[GUI_PROGRESS].message =
         "GUI artifact downloaded and Tauri signature verified".to_string();
-    emit_progress(&app_handle, &result);
+    emit_progress(app_handle, result);
+
+    Ok(StagedUpdate {
+        gui_update,
+        gui_bytes,
+        staging_dir,
+        sources,
+    })
+}
+
+async fn activate_and_reconcile_update(
+    app_handle: &AppHandle,
+    staged: StagedUpdate,
+    result: &mut UpdateTransactionResult,
+) -> Result<(), (CommandError, bool)> {
+    let StagedUpdate {
+        gui_update,
+        gui_bytes,
+        staging_dir,
+        sources,
+    } = staged;
 
     result.state = UpdateTransactionState::Activating;
     let activation_sources: Vec<(&str, &Path)> = COMPONENT_ORDER
@@ -221,103 +247,119 @@ pub async fn apply_approved_component_update(
         .zip(sources.iter())
         .map(|(spec, path)| (spec.binary_name, path.as_path()))
         .collect();
-    let daemon_changed = match managed_daemon_artifact_changed(&sources[1]) {
-        Ok(changed) => changed,
-        Err(error) => {
-            remove_staging_dir(&staging_dir);
-            return Ok(failed_result(result, error, true));
-        }
-    };
-    let daemon_was_registered = if daemon_changed {
-        match service_status() {
-            Ok(ServiceStatus::NotLoaded) => false,
-            Ok(ServiceStatus::Running { .. } | ServiceStatus::Loaded { .. }) => true,
-            Err(error) => {
-                remove_staging_dir(&staging_dir);
-                return Ok(failed_result(
-                    result,
-                    update_error(format!(
-                        "Could not inspect daemon service registration before activation: {error}"
-                    )),
-                    true,
-                ));
-            }
-        }
-    } else {
-        false
-    };
-    let transaction = match BinaryTransaction::activate(&activation_sources) {
-        Ok(transaction) => transaction,
-        Err(error) => {
-            remove_staging_dir(&staging_dir);
-            return Ok(failed_result(
-                result,
-                update_error(format!(
-                    "Activation failed and previous components were restored: {error:?}"
-                )),
-                false,
-            ));
-        }
-    };
-    for index in 0..COMPONENT_ORDER.len() {
-        result.progress[index].state = UpdateComponentState::Activated;
-        result.progress[index].message = "Atomically activated".to_string();
-    }
-    emit_progress(&app_handle, &result);
-
-    if let Err(error) = verify_managed_component_links() {
-        let error = rollback_failure(&transaction, error, false);
+    let daemon_changed = managed_daemon_artifact_changed(&sources[1]).map_err(|error| {
         remove_staging_dir(&staging_dir);
-        return Ok(failed_result(result, error, false));
+        (error, true)
+    })?;
+    let daemon_was_registered = inspect_daemon_registration(daemon_changed).map_err(|error| {
+        remove_staging_dir(&staging_dir);
+        (error, true)
+    })?;
+
+    let transaction = BinaryTransaction::activate(&activation_sources).map_err(|error| {
+        remove_staging_dir(&staging_dir);
+        (
+            update_error(format!(
+                "Activation failed and previous components were restored: {error:?}"
+            )),
+            false,
+        )
+    })?;
+    mark_components(
+        result,
+        UpdateComponentState::Activated,
+        "Atomically activated",
+    );
+    emit_progress(app_handle, result);
+
+    let outcome = finalize_activated_update(
+        app_handle,
+        transaction,
+        (daemon_changed, daemon_was_registered),
+        (gui_update, gui_bytes),
+        result,
+    );
+    remove_staging_dir(&staging_dir);
+    outcome
+}
+
+fn finalize_activated_update(
+    app_handle: &AppHandle,
+    transaction: BinaryTransaction,
+    (daemon_changed, daemon_was_registered): (bool, bool),
+    (gui_update, gui_bytes): (tauri_plugin_updater::Update, Vec<u8>),
+    result: &mut UpdateTransactionResult,
+) -> Result<(), (CommandError, bool)> {
+    if let Err(error) = verify_managed_component_links() {
+        return Err((rollback_failure(&transaction, error, false), false));
     }
 
-    let daemon_lifecycle = match reconcile_daemon_service(
+    let daemon_lifecycle = reconcile_daemon_service(
         daemon_changed,
         daemon_was_registered,
         relaunch_service_if_registered,
         service_status,
-    ) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            let error =
-                rollback_failure(&transaction, error, daemon_changed && daemon_was_registered);
-            remove_staging_dir(&staging_dir);
-            return Ok(failed_result(result, error, false));
-        }
-    };
+    )
+    .map_err(|error| {
+        (
+            rollback_failure(&transaction, error, daemon_changed && daemon_was_registered),
+            false,
+        )
+    })?;
     result.daemon_service = daemon_lifecycle.message.clone();
     result.state = UpdateTransactionState::HealthChecked;
-    for index in 0..COMPONENT_ORDER.len() {
-        result.progress[index].state = UpdateComponentState::HealthChecked;
-        result.progress[index].message = "Managed symlink verified".to_string();
-    }
-    result.progress[DAEMON_PROGRESS].message = daemon_lifecycle.message.clone();
-    emit_progress(&app_handle, &result);
+    mark_components(
+        result,
+        UpdateComponentState::HealthChecked,
+        "Managed symlink verified",
+    );
+    result.progress[DAEMON_PROGRESS].message = daemon_lifecycle.message;
+    emit_progress(app_handle, result);
 
-    // The Tauri updater has already verified the GUI archive before install.
-    // Its platform-specific install is atomic and does not relaunch on the
-    // supported macOS/Linux targets. Sidecars are rolled back if it fails.
     if let Err(error) = gui_update.install(gui_bytes) {
         let error = rollback_failure(
             &transaction,
             update_error(error.to_string()),
             daemon_lifecycle.restarted,
         );
-        remove_staging_dir(&staging_dir);
-        return Ok(failed_result(result, error, false));
+        return Err((error, false));
     }
     transaction.commit();
-    remove_staging_dir(&staging_dir);
 
     result.progress[GUI_PROGRESS].state = UpdateComponentState::PendingRelaunch;
     result.progress[GUI_PROGRESS].message = "Installed; GUI relaunch remains deferred".to_string();
     result.state = UpdateTransactionState::DeferredRelaunch;
     result.recovery_action = Some(
-        "Update completed without a forced restart. Relaunch the GUI later to use the new GUI build.".to_string(),
+        "Update completed without a forced restart. Relaunch the GUI later to use the new GUI build."
+            .to_string(),
     );
     result.restart_forced = false;
-    emit_progress(&app_handle, &result);
-    Ok(result)
+    emit_progress(app_handle, result);
+    Ok(())
+}
+
+fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, CommandError> {
+    if !daemon_changed {
+        return Ok(false);
+    }
+    match service_status() {
+        Ok(ServiceStatus::NotLoaded) => Ok(false),
+        Ok(ServiceStatus::Running { .. } | ServiceStatus::Loaded { .. }) => Ok(true),
+        Err(error) => Err(update_error(format!(
+            "Could not inspect daemon service registration before activation: {error}"
+        ))),
+    }
+}
+
+fn mark_components(
+    result: &mut UpdateTransactionResult,
+    state: UpdateComponentState,
+    message: &str,
+) {
+    for index in 0..COMPONENT_ORDER.len() {
+        result.progress[index].state = state.clone();
+        result.progress[index].message = message.to_string();
+    }
 }
 
 fn require_explicit_approval(approved: bool) -> Result<(), CommandError> {

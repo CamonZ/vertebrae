@@ -269,30 +269,25 @@ pub(crate) fn extract(grammar: Grammar, text: Arc<str>, deadline: Instant) -> Op
     let names = definitions(&mut file, &tree, compiled, rules);
     let call_names = calls(&mut file, &tree, compiled);
     let import_spans = bindings(&mut file, &tree, rules, &names);
-    uses(&mut file, &tree, rules, &names, &call_names, &import_spans);
+    uses(
+        &mut file,
+        &tree,
+        rules,
+        [&names, &call_names, &import_spans],
+    );
     Some(file)
 }
 
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn definitions(
-    file: &mut FileSymbols,
-    tree: &Tree,
-    compiled: &Compiled,
-    rules: &Rules,
-) -> Vec<Range<usize>> {
-    let declarations = &compiled.declarations;
-    let arity_rule = file.grammar.profile().and_then(|p| p.arity.as_ref());
-    let source = file.text.clone();
-    // By definition node: kind (most specific wins), node, name node and
-    // parameters.
-    type Found<'t> = (DeclarationKind, Node<'t>, Node<'t>, Option<Node<'t>>);
-    let mut found: HashMap<usize, Found> = HashMap::new();
+type RawDef<'t> = (Node<'t>, DeclarationKind, Node<'t>, Option<Node<'t>>);
+
+fn collect_raw_definitions<'t>(
+    tree: &'t Tree,
+    declarations: &crate::semantic::profile::Declarations,
+    source: &[u8],
+) -> Vec<RawDef<'t>> {
+    let mut found: HashMap<usize, RawDef<'t>> = HashMap::new();
     let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&declarations.query, tree.root_node(), source.as_bytes());
+    let mut matches = cursor.matches(&declarations.query, tree.root_node(), source);
     while let Some(found_match) = matches.next() {
         let mut name = None;
         let mut parameters = None;
@@ -314,101 +309,126 @@ fn definitions(
         }
         let replace = found
             .get(&node.id())
-            .is_none_or(|(existing, ..)| kind.precedence() < existing.precedence());
+            .is_none_or(|(_, existing, ..)| kind.precedence() < existing.precedence());
         if replace {
-            found.insert(node.id(), (kind, node, name, parameters));
+            found.insert(node.id(), (node, kind, name, parameters));
         }
     }
-    let mut defs: Vec<(Node, DeclarationKind, Node, Option<Node>)> = found
-        .into_values()
-        .map(|(k, n, name, parameters)| (n, k, name, parameters))
-        .collect();
+    let mut defs: Vec<RawDef<'t>> = found.into_values().collect();
     defs.sort_by_key(|(node, ..)| (node.start_byte(), std::cmp::Reverse(node.end_byte())));
+    defs
+}
+
+fn extend_clause(
+    defs: &mut [Def],
+    (container, name, kind): (Option<usize>, &str, DeclarationKind),
+    arity: Option<(u32, u32)>,
+    node_end: (usize, usize),
+) -> Option<usize> {
+    let (_, max) = arity?;
+    let first = defs.iter().position(|def| {
+        def.container == container
+            && def.name == name
+            && def.kind == kind
+            && def.arity.is_some_and(|(_, other)| other == max)
+    })?;
+    let def = &mut defs[first];
+    def.bytes.end = def.bytes.end.max(node_end.0);
+    def.lines.end = def.lines.end.max(line(node_end.1));
+    if let (Some((min, max)), Some((other, _))) = (arity, def.arity) {
+        def.arity = Some((min.min(other), max));
+    }
+    Some(first)
+}
+
+fn record_definition(
+    file: &mut FileSymbols,
+    stack: &mut Vec<usize>,
+    (node, kind, name_node, parameters): RawDef<'_>,
+    rules: &Rules,
+    arity_rule: Option<&crate::semantic::profile::Arity>,
+) {
+    let source = &file.text;
+    let raw = source
+        .get(name_node.byte_range())
+        .unwrap_or_default()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    let type_name = matches!(
+        kind,
+        DeclarationKind::Class
+            | DeclarationKind::Interface
+            | DeclarationKind::Impl
+            | DeclarationKind::Type
+    )
+    .then(|| bare_type_name(raw));
+    let (exported, default_export) = exported(node, &rules.exports, source.as_bytes());
+    let arity = arity_rule
+        .filter(|_| matches!(kind, DeclarationKind::Function | DeclarationKind::Method))
+        .map(|rule| rule.of_parameters(parameters, source.as_bytes()));
+    let (start, end) = (node.start_position(), node.end_position());
+    let end_row = if end.column == 0 && end.row > start.row {
+        end.row
+    } else {
+        end.row + 1
+    };
+    let container = stack.last().copied();
+    let kind = if kind == DeclarationKind::Method
+        && container.is_some_and(|c| !is_type_container(file.defs[c].kind))
+    {
+        DeclarationKind::Function
+    } else {
+        kind
+    };
+    let name = raw.to_owned();
+    if let Some(first) = extend_clause(
+        &mut file.defs,
+        (container, &name, kind),
+        arity,
+        (node.end_byte(), end_row),
+    ) {
+        stack.push(first);
+        return;
+    }
+    let index = file.defs.len();
+    file.defs.push(Def {
+        name,
+        kind,
+        bytes: node.byte_range(),
+        lines: LineSpan {
+            start: line(start.row + 1),
+            end: line(end_row),
+        },
+        at: point(name_node),
+        container,
+        exported,
+        default_export,
+        type_name,
+        arity,
+    });
+    stack.push(index);
+}
+
+fn definitions(
+    file: &mut FileSymbols,
+    tree: &Tree,
+    compiled: &Compiled,
+    rules: &Rules,
+) -> Vec<Range<usize>> {
+    let arity_rule = file.grammar.profile().and_then(|p| p.arity.as_ref());
+    let source = file.text.clone();
+    let defs = collect_raw_definitions(tree, &compiled.declarations, source.as_bytes());
     let mut stack: Vec<usize> = Vec::new();
     let mut name_spans = Vec::new();
-    for (node, kind, name_node, parameters) in defs {
+
+    for raw_def in defs {
         while let Some(&top) = stack.last() {
-            if file.defs[top].bytes.end >= node.end_byte() {
+            if file.defs[top].bytes.end >= raw_def.0.end_byte() {
                 break;
             }
             stack.pop();
         }
-        let raw = source
-            .get(name_node.byte_range())
-            .unwrap_or_default()
-            .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
-        let type_name = matches!(
-            kind,
-            DeclarationKind::Class
-                | DeclarationKind::Interface
-                | DeclarationKind::Impl
-                | DeclarationKind::Type
-        )
-        .then(|| bare_type_name(raw));
-        let (exported, default_export) = exported(node, &rules.exports, source.as_bytes());
-        let arity = match (arity_rule, kind) {
-            (Some(rule), DeclarationKind::Function | DeclarationKind::Method) => {
-                Some(rule.of_parameters(parameters, source.as_bytes()))
-            }
-            _ => None,
-        };
-        let start = node.start_position();
-        let end = node.end_position();
-        let end_row = if end.column == 0 && end.row > start.row {
-            end.row
-        } else {
-            end.row + 1
-        };
-        let container = stack.last().copied();
-        // Tags queries call any function in a `declaration_list` a method,
-        // an inline module's too.
-        let kind = match container {
-            Some(container)
-                if kind == DeclarationKind::Method
-                    && !is_type_container(file.defs[container].kind) =>
-            {
-                DeclarationKind::Function
-            }
-            _ => kind,
-        };
-        name_spans.push(name_node.byte_range());
-        // A further clause of a function in the same module (same name and
-        // most arguments) extends it rather than defining another.
-        let clause_of = arity.and_then(|(_, max)| {
-            file.defs.iter().position(|def| {
-                def.container == container
-                    && def.name == raw
-                    && def.kind == kind
-                    && def.arity.is_some_and(|(_, other)| other == max)
-            })
-        });
-        if let Some(first) = clause_of {
-            let def = &mut file.defs[first];
-            def.bytes.end = def.bytes.end.max(node.end_byte());
-            def.lines.end = def.lines.end.max(line(end_row));
-            if let (Some((min, max)), Some((other, _))) = (arity, def.arity) {
-                def.arity = Some((min.min(other), max));
-            }
-            stack.push(first);
-            continue;
-        }
-        let index = file.defs.len();
-        file.defs.push(Def {
-            name: raw.to_owned(),
-            kind,
-            bytes: node.byte_range(),
-            lines: LineSpan {
-                start: line(start.row + 1),
-                end: line(end_row),
-            },
-            at: point(name_node),
-            container,
-            exported,
-            default_export,
-            type_name,
-            arity,
-        });
-        stack.push(index);
+        name_spans.push(raw_def.2.byte_range());
+        record_definition(file, &mut stack, raw_def, rules, arity_rule);
     }
     name_spans
 }
@@ -568,13 +588,139 @@ fn rust_pattern_bindings(pattern: Node<'_>, mut record: impl FnMut(Node<'_>)) {
     }
 }
 
+fn node_text(source: &str, node: &Node) -> String {
+    let text = source.get(node.byte_range()).unwrap_or_default();
+    if node.kind() == "keyword" {
+        text.trim_end().trim_end_matches(':').to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
+fn parse_named_import<'t>(
+    name: Node<'t>,
+    source_text: Option<String>,
+    alias: Option<String>,
+    rules: &Rules,
+    source: &str,
+) -> (Node<'t>, String, ImportTarget) {
+    let separator = rules.modules.separator();
+    let name_text = compact(&node_text(source, &name));
+    if let Some(src) = source_text {
+        let local = alias.unwrap_or_else(|| last_segment(&name_text, separator));
+        return (
+            name,
+            local,
+            ImportTarget::Item {
+                source: src,
+                name: name_text,
+            },
+        );
+    }
+    let path = prefixed(name, &name_text, rules, source);
+    let path = if let super::rules::Modules::Crate { current, .. } = &rules.modules {
+        path.strip_suffix(&format!("{separator}{current}"))
+            .map(str::to_owned)
+            .unwrap_or(path)
+    } else {
+        path
+    };
+    let local = alias.unwrap_or_else(|| last_segment(&path, separator));
+    (name, local, ImportTarget::Path(path))
+}
+
+fn parse_import_target<'t>(
+    parts: &HashMap<ImportCapture, Node<'t>>,
+    rules: &Rules,
+    source: &str,
+    excepts: &mut HashMap<usize, Vec<(String, Option<u32>)>>,
+) -> Option<(Node<'t>, String, ImportTarget)> {
+    let separator = rules.modules.separator();
+    let source_text = parts
+        .get(&ImportCapture::Source)
+        .map(|n| node_text(source, n));
+    let alias = parts
+        .get(&ImportCapture::Alias)
+        .map(|n| node_text(source, n));
+
+    if let Some(&name) = parts.get(&ImportCapture::Name) {
+        return Some(parse_named_import(name, source_text, alias, rules, source));
+    }
+
+    if let Some(module) = parts.get(&ImportCapture::Module) {
+        let module_text = compact(&node_text(source, module));
+        let (local, src) = match (source_text, alias) {
+            (Some(src), _) => (module_text, src),
+            (None, Some(alias)) => (alias, module_text),
+            (None, None) => {
+                let head = module_text
+                    .split(separator)
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                (head.clone(), head)
+            }
+        };
+        return Some((*module, local, ImportTarget::Module { source: src }));
+    }
+
+    if let Some(default) = parts.get(&ImportCapture::Default) {
+        let src = source_text?;
+        return Some((
+            *default,
+            node_text(source, default),
+            ImportTarget::Default { source: src },
+        ));
+    }
+
+    let glob = parts.get(&ImportCapture::Glob)?;
+    if let Some(except) = parts.get(&ImportCapture::Except) {
+        excepts
+            .entry(glob.start_byte())
+            .or_default()
+            .push((node_text(source, except), keyword_arity(except, source)));
+    }
+    let src = source_text
+        .unwrap_or_else(|| prefixed(*glob, &compact(&node_text(source, glob)), rules, source));
+    Some((
+        *glob,
+        String::new(),
+        ImportTarget::Glob {
+            source: src,
+            except: Vec::new(),
+        },
+    ))
+}
+
+fn finalize_bindings(
+    file: &mut FileSymbols,
+    mut found: Vec<Import>,
+    excepts: &HashMap<usize, Vec<(String, Option<u32>)>>,
+) {
+    found.sort_by_key(|import| import.byte);
+    found.dedup_by(|a, b| a.byte == b.byte && a.local == b.local && a.target == b.target);
+    for import in &mut found {
+        if let (ImportTarget::Glob { except, .. }, Some(names)) =
+            (&mut import.target, excepts.get(&import.byte))
+        {
+            except.clone_from(names);
+            except.sort();
+            except.dedup();
+        }
+        import.scope = file.enclosing(import.byte);
+    }
+    file.imports = found;
+
+    let mut locals = std::mem::take(&mut file.locals);
+    locals.sort_by_key(|local| local.byte);
+    locals.dedup_by_key(|local| local.byte);
+    for local in &mut locals {
+        local.scope = file.enclosing(local.byte);
+    }
+    file.locals = locals;
+}
+
 /// Imports and locals; returns the spans they cover (not plain uses).
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn bindings(
     file: &mut FileSymbols,
     tree: &Tree,
@@ -585,25 +731,12 @@ fn bindings(
         return Vec::new();
     };
     let source = file.text.clone();
-    // A keyword list's key (`only: [save: 1]`) reads `save: `.
-    let text = |node: &Node| {
-        let text = source.get(node.byte_range()).unwrap_or_default();
-        match node.kind() {
-            "keyword" => text.trim_end().trim_end_matches(':').to_owned(),
-            _ => text.to_owned(),
-        }
-    };
-    let separator = rules.modules.separator();
-    let def_names: std::collections::HashSet<(usize, usize)> = def_names
-        .iter()
-        .map(|range| (range.start, range.end))
-        .collect();
-    let mut spans = Vec::new();
-    let mut found: Vec<Import> = Vec::new();
-    // Names left out of the glob import at a byte.
-    let mut excepts: HashMap<usize, Vec<(String, Option<u32>)>> = HashMap::new();
+    let def_names: std::collections::HashSet<(usize, usize)> =
+        def_names.iter().map(|r| (r.start, r.end)).collect();
+    let (mut spans, mut found, mut excepts) = (Vec::new(), Vec::new(), HashMap::new());
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&query.query, tree.root_node(), source.as_bytes());
+
     while let Some(found_match) = matches.next() {
         let mut parts: HashMap<ImportCapture, Node> = HashMap::new();
         for capture in found_match.captures() {
@@ -616,10 +749,9 @@ fn bindings(
             }
         }
         let mut record_local = |local: Node<'_>| {
-            // A declarator that is a definition binds the definition.
             if !def_names.contains(&(local.start_byte(), local.end_byte())) {
                 file.locals.push(Local {
-                    name: text(&local),
+                    name: node_text(&source, &local),
                     byte: local.start_byte(),
                     scope: None,
                 });
@@ -636,83 +768,14 @@ fn bindings(
             });
             continue;
         }
-        let source_text = parts.get(&ImportCapture::Source).map(text);
-        let alias = parts.get(&ImportCapture::Alias).map(text);
-        let (anchor, local, target) = if let Some(name) = parts.get(&ImportCapture::Name) {
-            let name_text = compact(&text(name));
-            match source_text {
-                Some(source) => {
-                    let local = alias.unwrap_or_else(|| last_segment(&name_text, separator));
-                    (
-                        *name,
-                        local,
-                        ImportTarget::Item {
-                            source,
-                            name: name_text,
-                        },
-                    )
-                }
-                None => {
-                    let path = prefixed(*name, &name_text, rules, &source);
-                    let path = match &rules.modules {
-                        super::rules::Modules::Crate { current, .. } => path
-                            .strip_suffix(&format!("{separator}{current}"))
-                            .map(str::to_owned)
-                            .unwrap_or(path),
-                        _ => path,
-                    };
-                    let local = alias.unwrap_or_else(|| last_segment(&path, separator));
-                    (*name, local, ImportTarget::Path(path))
-                }
-            }
-        } else if let Some(module) = parts.get(&ImportCapture::Module) {
-            let module_text = compact(&text(module));
-            match source_text {
-                Some(source) => (*module, module_text, ImportTarget::Module { source }),
-                None => match alias {
-                    Some(alias) => (
-                        *module,
-                        alias,
-                        ImportTarget::Module {
-                            source: module_text,
-                        },
-                    ),
-                    None => {
-                        let head = module_text
-                            .split(separator)
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
-                        (*module, head.clone(), ImportTarget::Module { source: head })
-                    }
-                },
-            }
-        } else if let Some(default) = parts.get(&ImportCapture::Default) {
-            let Some(source) = source_text else { continue };
-            (*default, text(default), ImportTarget::Default { source })
-        } else if let Some(glob) = parts.get(&ImportCapture::Glob) {
-            if let Some(except) = parts.get(&ImportCapture::Except) {
-                excepts
-                    .entry(glob.start_byte())
-                    .or_default()
-                    .push((text(except), keyword_arity(except, &source)));
-            }
-            let source = match source_text {
-                Some(source) => source,
-                None => prefixed(*glob, &compact(&text(glob)), rules, &source),
-            };
-            let target = ImportTarget::Glob {
-                source,
-                except: Vec::new(),
-            };
-            (*glob, String::new(), target)
-        } else {
+        let Some((anchor, local, target)) =
+            parse_import_target(&parts, rules, &source, &mut excepts)
+        else {
             continue;
         };
-        let arity = match target {
-            ImportTarget::Item { .. } => keyword_arity(&anchor, &source),
-            _ => None,
-        };
+        let arity = matches!(target, ImportTarget::Item { .. })
+            .then(|| keyword_arity(&anchor, &source))
+            .flatten();
         found.push(Import {
             local,
             target,
@@ -722,28 +785,8 @@ fn bindings(
             arity,
         });
     }
-    found.sort_by_key(|import| import.byte);
-    found.dedup_by(|a, b| a.byte == b.byte && a.local == b.local && a.target == b.target);
-    for import in &mut found {
-        if let (ImportTarget::Glob { except, .. }, Some(names)) =
-            (&mut import.target, excepts.get(&import.byte))
-        {
-            except.clone_from(names);
-            except.sort();
-            except.dedup();
-        }
-    }
-    for import in &mut found {
-        import.scope = file.enclosing(import.byte);
-    }
-    file.imports = found;
-    let mut locals = std::mem::take(&mut file.locals);
-    locals.sort_by_key(|local| local.byte);
-    locals.dedup_by_key(|local| local.byte);
-    for local in &mut locals {
-        local.scope = file.enclosing(local.byte);
-    }
-    file.locals = locals;
+
+    finalize_bindings(file, found, &excepts);
     spans
 }
 
@@ -772,22 +815,11 @@ fn prefixed(node: Node, text: &str, rules: &Rules, source: &str) -> String {
     segments.join(separator)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn uses(
-    file: &mut FileSymbols,
-    tree: &Tree,
-    rules: &Rules,
-    names: &[Range<usize>],
-    calls: &[Range<usize>],
-    imports: &[Range<usize>],
-) {
+fn uses(file: &mut FileSymbols, tree: &Tree, rules: &Rules, skip_lists: [&[Range<usize>]; 3]) {
     let Some(profile) = file.grammar.profile() else {
         return;
     };
-    let mut skip: Vec<Range<usize>> = names.iter().chain(calls).chain(imports).cloned().collect();
+    let mut skip: Vec<Range<usize>> = skip_lists.into_iter().flatten().cloned().collect();
     skip.sort_by_key(|range| range.start);
     let skipped = |range: &Range<usize>| {
         let end = skip.partition_point(|s| s.start <= range.start);

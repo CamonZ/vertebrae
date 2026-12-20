@@ -102,6 +102,13 @@ pub(crate) struct ClaudeInferenceTrace {
     finished: bool,
 }
 
+#[derive(Clone, Copy)]
+struct CaptureLimits {
+    capture_content: bool,
+    content_limit_bytes: usize,
+    max_delta_events: u32,
+}
+
 impl ClaudeInferenceTrace {
     pub(crate) fn new(span: tracing::Span) -> Self {
         Self {
@@ -117,89 +124,50 @@ impl ClaudeInferenceTrace {
         self.record_text_delta_with_capture(
             delta,
             text,
-            capture_message_content(),
-            MESSAGE_CONTENT_LIMIT_BYTES,
-            MAX_INFERENCE_DELTA_EVENTS_PER_TURN,
+            CaptureLimits {
+                capture_content: capture_message_content(),
+                content_limit_bytes: MESSAGE_CONTENT_LIMIT_BYTES,
+                max_delta_events: MAX_INFERENCE_DELTA_EVENTS_PER_TURN,
+            },
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn record_text_delta_with_capture(
         &mut self,
         delta: InferenceDelta<'_>,
         text: &str,
-        capture_content: bool,
-        content_limit_bytes: usize,
-        max_delta_events: u32,
+        limits: CaptureLimits,
     ) {
         if self.finished {
             return;
         }
-        if self.delta_sequence >= u64::from(max_delta_events) {
+        if self.delta_sequence >= u64::from(limits.max_delta_events) {
             self.delta_sequence = self.delta_sequence.saturating_add(1);
             self.dropped_delta_events = self.dropped_delta_events.saturating_add(1);
             return;
         }
-        let captured_len = if capture_content {
+
+        let captured_len = if limits.capture_content {
             utf8_prefix_len(
                 text,
-                content_limit_bytes.saturating_sub(self.captured_content_bytes),
+                limits
+                    .content_limit_bytes
+                    .saturating_sub(self.captured_content_bytes),
             )
         } else {
             0
         };
-        let content_captured = capture_content
-            && self.captured_content_bytes < content_limit_bytes
+        let content_captured = limits.capture_content
+            && self.captured_content_bytes < limits.content_limit_bytes
             && (text.is_empty() || captured_len > 0);
-        let content_truncated = capture_content && captured_len < text.len();
-        let mut attributes = vec![
-            KeyValue::new("event.id", delta.event_id.to_owned()),
-            KeyValue::new("stream.id", delta.stream_id.to_owned()),
-            KeyValue::new("session.id", delta.session_id.to_owned()),
-            KeyValue::new("turn.id", delta.turn_id.to_owned()),
-            KeyValue::new("event.sequence", otel_i64(delta.sequence)),
-            KeyValue::new("event.timestamp", delta.timestamp.to_owned()),
-            KeyValue::new("message.delta.sequence", otel_i64(self.delta_sequence)),
-            KeyValue::new("message.delta.type", "text"),
-            KeyValue::new("message.content_len", otel_i64(text.len() as u64)),
-            KeyValue::new(
-                "message.content_captured_bytes",
-                otel_i64(captured_len as u64),
-            ),
-            KeyValue::new("message.content_captured", content_captured),
-            KeyValue::new("message.content_truncated", content_truncated),
-        ];
-        append_optional(&mut attributes, "thread.id", delta.thread_id);
-        append_optional(&mut attributes, "run.id", delta.run_id);
-        append_optional(&mut attributes, "message.item_id", delta.item_id);
-        append_optional(&mut attributes, "tool.call_id", delta.tool_call_id);
-        append_optional(
-            &mut attributes,
-            "tool.parent_call_id",
-            delta.parent_tool_call_id,
-        );
-        append_optional(
-            &mut attributes,
-            "provider.resume_id",
-            delta.provider_resume_id,
-        );
-        if let Some(provider_sequence) = delta.provider_sequence {
-            attributes.push(KeyValue::new(
-                "event.provider_sequence",
-                otel_i64(provider_sequence),
-            ));
-        }
-        if content_captured {
-            attributes.push(KeyValue::new(
-                "message.delta",
-                text[..captured_len].to_owned(),
-            ));
-        }
+        let content_truncated = limits.capture_content && captured_len < text.len();
 
+        let attributes = build_delta_attributes(
+            &delta,
+            self.delta_sequence,
+            text,
+            (captured_len, content_captured, content_truncated),
+        );
         self.span
             .add_event("local_chat.inference_delta", attributes);
         self.delta_sequence = self.delta_sequence.saturating_add(1);
@@ -236,10 +204,54 @@ pub(crate) struct InferenceDelta<'a> {
     pub(crate) provider_resume_id: Option<&'a str>,
 }
 
-fn append_optional(attributes: &mut Vec<KeyValue>, key: &'static str, value: Option<&str>) {
-    if let Some(value) = value {
-        attributes.push(KeyValue::new(key, value.to_owned()));
+fn build_delta_attributes(
+    delta: &InferenceDelta<'_>,
+    delta_sequence: u64,
+    text: &str,
+    (captured_len, content_captured, content_truncated): (usize, bool, bool),
+) -> Vec<KeyValue> {
+    let mut attributes = vec![
+        KeyValue::new("event.id", delta.event_id.to_owned()),
+        KeyValue::new("stream.id", delta.stream_id.to_owned()),
+        KeyValue::new("session.id", delta.session_id.to_owned()),
+        KeyValue::new("turn.id", delta.turn_id.to_owned()),
+        KeyValue::new("event.sequence", otel_i64(delta.sequence)),
+        KeyValue::new("event.timestamp", delta.timestamp.to_owned()),
+        KeyValue::new("message.delta.sequence", otel_i64(delta_sequence)),
+        KeyValue::new("message.delta.type", "text"),
+        KeyValue::new("message.content_len", otel_i64(text.len() as u64)),
+        KeyValue::new(
+            "message.content_captured_bytes",
+            otel_i64(captured_len as u64),
+        ),
+        KeyValue::new("message.content_captured", content_captured),
+        KeyValue::new("message.content_truncated", content_truncated),
+    ];
+    for (key, value) in [
+        ("thread.id", delta.thread_id),
+        ("run.id", delta.run_id),
+        ("message.item_id", delta.item_id),
+        ("tool.call_id", delta.tool_call_id),
+        ("tool.parent_call_id", delta.parent_tool_call_id),
+        ("provider.resume_id", delta.provider_resume_id),
+    ] {
+        if let Some(value) = value {
+            attributes.push(KeyValue::new(key, value.to_owned()));
+        }
     }
+    if let Some(provider_sequence) = delta.provider_sequence {
+        attributes.push(KeyValue::new(
+            "event.provider_sequence",
+            otel_i64(provider_sequence),
+        ));
+    }
+    if content_captured {
+        attributes.push(KeyValue::new(
+            "message.delta",
+            text[..captured_len].to_owned(),
+        ));
+    }
+    attributes
 }
 
 fn otel_i64(value: u64) -> i64 {
@@ -262,15 +274,7 @@ pub(crate) struct TelemetryGuard {
 }
 
 impl TelemetryGuard {
-    // Keep exporter initialization fail-open so telemetry cannot block GUI startup.
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn initialize(config: ObservabilityConfig) -> Self {
-        // TEMP: keep this summary while investigating missing GUI spans. Message bodies
-        // and the configured endpoint are intentionally excluded from console output.
         log::info!(
             target: "vertebrae.telemetry",
             "[OTEL-DIAG] initializing telemetry: enabled={} protocol={:?} signals={:?} subsystems={:?} level={:?} capture_message_content={}",
@@ -291,84 +295,23 @@ impl TelemetryGuard {
             shutdown: AtomicBool::new(false),
         };
 
-        if !config.enabled {
-            return guard;
-        }
-        if config.signals.is_empty() || config.subsystems.is_empty() {
-            log::warn!("OpenTelemetry is enabled but has no signals or subsystems selected");
-            return guard;
-        }
-        if validate_endpoint(&config.endpoint).is_err() {
-            log::warn!(
-                "OpenTelemetry endpoint must be an HTTP(S) URL without credentials or a path"
-            );
+        if !should_initialize_exporters(&config) {
             return guard;
         }
 
         let resource = Resource::builder()
             .with_service_name("vertebrae-gui")
             .build();
+        guard.tracer_provider = init_tracer_provider(&config, &resource);
+        guard.meter_provider = init_meter_provider(&config, &resource);
+        guard.logger_provider = init_logger_provider(&config, resource);
 
-        let tracer_provider = if config.signals.contains(&ObservabilitySignal::Traces) {
-            match build_span_exporter(&config) {
-                Ok(exporter) => Some(
-                    SdkTracerProvider::builder()
-                        .with_resource(resource.clone())
-                        .with_max_events_per_span(MAX_INFERENCE_DELTA_EVENTS_PER_TURN)
-                        .with_batch_exporter(DiagnosticSpanExporter { inner: exporter })
-                        .build(),
-                ),
-                Err(error) => {
-                    log::error!(
-                        target: "vertebrae.telemetry",
-                        "[OTEL-DIAG] could not create trace exporter: {error:?}"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let trace_layer = tracer_provider.as_ref().map(|provider| {
+        let trace_layer = guard.tracer_provider.as_ref().map(|provider| {
             tracing_opentelemetry::layer().with_tracer(provider.tracer("vertebrae.gui"))
         });
-
-        if config.signals.contains(&ObservabilitySignal::Metrics) {
-            match build_metric_exporter(&config) {
-                Ok(exporter) => {
-                    let provider = SdkMeterProvider::builder()
-                        .with_resource(resource.clone())
-                        .with_periodic_exporter(exporter)
-                        .build();
-                    global::set_meter_provider(provider.clone());
-                    guard.meter_provider = Some(provider);
-                }
-                Err(_) => {
-                    log::warn!("Could not create the configured OpenTelemetry metrics exporter")
-                }
-            }
-        }
-
-        let logger_provider = if config.signals.contains(&ObservabilitySignal::Logs) {
-            match build_log_exporter(&config) {
-                Ok(exporter) => Some(
-                    SdkLoggerProvider::builder()
-                        .with_resource(resource)
-                        .with_batch_exporter(exporter)
-                        .build(),
-                ),
-                Err(_) => {
-                    log::warn!("Could not create the configured OpenTelemetry log exporter");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let log_layer = logger_provider.as_ref().map(|provider| {
+        let log_layer = guard.logger_provider.as_ref().map(|provider| {
             opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(provider)
         });
-
         if trace_layer.is_some() || log_layer.is_some() {
             let subscriber = tracing_subscriber::registry()
                 .with(trace_layer)
@@ -385,8 +328,6 @@ impl TelemetryGuard {
                 ),
             }
         }
-        guard.tracer_provider = tracer_provider;
-        guard.logger_provider = logger_provider;
 
         if guard.tracer_provider.is_some()
             || guard.meter_provider.is_some()
@@ -415,6 +356,90 @@ impl TelemetryGuard {
             if provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT).is_err() {
                 log::warn!("Timed out shutting down the OpenTelemetry log exporter");
             }
+        }
+    }
+}
+
+fn should_initialize_exporters(config: &ObservabilityConfig) -> bool {
+    if !config.enabled {
+        return false;
+    }
+    if config.signals.is_empty() || config.subsystems.is_empty() {
+        log::warn!("OpenTelemetry is enabled but has no signals or subsystems selected");
+        return false;
+    }
+    if validate_endpoint(&config.endpoint).is_err() {
+        log::warn!("OpenTelemetry endpoint must be an HTTP(S) URL without credentials or a path");
+        return false;
+    }
+    true
+}
+
+fn init_tracer_provider(
+    config: &ObservabilityConfig,
+    resource: &Resource,
+) -> Option<SdkTracerProvider> {
+    if !config.signals.contains(&ObservabilitySignal::Traces) {
+        return None;
+    }
+    match build_span_exporter(config) {
+        Ok(exporter) => Some(
+            SdkTracerProvider::builder()
+                .with_resource(resource.clone())
+                .with_max_events_per_span(MAX_INFERENCE_DELTA_EVENTS_PER_TURN)
+                .with_batch_exporter(DiagnosticSpanExporter { inner: exporter })
+                .build(),
+        ),
+        Err(error) => {
+            log::error!(
+                target: "vertebrae.telemetry",
+                "[OTEL-DIAG] could not create trace exporter: {error:?}"
+            );
+            None
+        }
+    }
+}
+
+fn init_meter_provider(
+    config: &ObservabilityConfig,
+    resource: &Resource,
+) -> Option<SdkMeterProvider> {
+    if !config.signals.contains(&ObservabilitySignal::Metrics) {
+        return None;
+    }
+    match build_metric_exporter(config) {
+        Ok(exporter) => {
+            let provider = SdkMeterProvider::builder()
+                .with_resource(resource.clone())
+                .with_periodic_exporter(exporter)
+                .build();
+            global::set_meter_provider(provider.clone());
+            Some(provider)
+        }
+        Err(_) => {
+            log::warn!("Could not create the configured OpenTelemetry metrics exporter");
+            None
+        }
+    }
+}
+
+fn init_logger_provider(
+    config: &ObservabilityConfig,
+    resource: Resource,
+) -> Option<SdkLoggerProvider> {
+    if !config.signals.contains(&ObservabilitySignal::Logs) {
+        return None;
+    }
+    match build_log_exporter(config) {
+        Ok(exporter) => Some(
+            SdkLoggerProvider::builder()
+                .with_resource(resource)
+                .with_batch_exporter(exporter)
+                .build(),
+        ),
+        Err(_) => {
+            log::warn!("Could not create the configured OpenTelemetry log exporter");
+            None
         }
     }
 }
@@ -655,7 +680,7 @@ mod tests {
     use tracing_subscriber::prelude::*;
 
     use super::{
-        http_signal_endpoint, ClaudeInferenceTrace, InferenceDelta, OTLP_LOGS_PATH,
+        http_signal_endpoint, CaptureLimits, ClaudeInferenceTrace, InferenceDelta, OTLP_LOGS_PATH,
         OTLP_METRICS_PATH, OTLP_TRACES_PATH,
     };
 
@@ -709,30 +734,38 @@ mod tests {
             trace.record_text_delta_with_capture(
                 test_delta("event-1", 41, 9001),
                 "éclair",
-                true,
-                3,
-                3,
+                CaptureLimits {
+                    capture_content: true,
+                    content_limit_bytes: 3,
+                    max_delta_events: 3,
+                },
             );
             trace.record_text_delta_with_capture(
                 test_delta("event-2", 42, 9002),
                 "tail",
-                true,
-                3,
-                3,
+                CaptureLimits {
+                    capture_content: true,
+                    content_limit_bytes: 3,
+                    max_delta_events: 3,
+                },
             );
             trace.record_text_delta_with_capture(
                 test_delta("event-3", 43, 9003),
                 "private body omitted",
-                false,
-                3,
-                3,
+                CaptureLimits {
+                    capture_content: false,
+                    content_limit_bytes: 3,
+                    max_delta_events: 3,
+                },
             );
             trace.record_text_delta_with_capture(
                 test_delta("event-4", 44, 9004),
                 "beyond event cap",
-                false,
-                3,
-                3,
+                CaptureLimits {
+                    capture_content: false,
+                    content_limit_bytes: 3,
+                    max_delta_events: 3,
+                },
             );
             trace.finish();
         });

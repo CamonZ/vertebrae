@@ -70,10 +70,6 @@ impl RootTurnIdentity {
         }
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn finish_turn(&self, turn_id: &TurnId) {
         let mut state = self
             .state
@@ -83,11 +79,12 @@ impl RootTurnIdentity {
             .active
             .as_ref()
             .is_some_and(|active| &active.normalized_turn_id == turn_id)
+            && let Some(provider_turn_id) = state
+                .active
+                .take()
+                .and_then(|active| active.provider_turn_id)
         {
-            let active = state.active.take().expect("active turn was checked");
-            if active.provider_turn_id.is_some() {
-                state.recent_provider_turn_id = active.provider_turn_id;
-            }
+            state.recent_provider_turn_id = Some(provider_turn_id);
         }
     }
 

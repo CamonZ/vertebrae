@@ -416,25 +416,15 @@ fn parse_title_from_text(text: &str) -> Result<InferLocalChatSessionTitleOutput,
         .ok_or_else(|| "Title inference did not include a usable title.".to_string())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn title_from_value(value: &Value) -> Result<InferLocalChatSessionTitleOutput, String> {
-    // Claude's harness can persist these native title records alongside the
-    // normal transcript. Prefer them whenever they reach this boundary.
-    if matches!(
-        value.get("type").and_then(Value::as_str),
-        Some("ai-title" | "custom-title")
-    ) {
+    if let Some(kind @ ("ai-title" | "custom-title")) = value.get("type").and_then(Value::as_str) {
+        let key = if kind == "ai-title" {
+            "aiTitle"
+        } else {
+            "customTitle"
+        };
         let title = value
-            .get(
-                if value.get("type").and_then(Value::as_str) == Some("ai-title") {
-                    "aiTitle"
-                } else {
-                    "customTitle"
-                },
-            )
+            .get(key)
             .or_else(|| value.get("title"))
             .or_else(|| value.get("name"))
             .and_then(Value::as_str)
@@ -442,6 +432,7 @@ fn title_from_value(value: &Value) -> Result<InferLocalChatSessionTitleOutput, S
             .ok_or_else(|| "Native title record was empty.".to_string())?;
         return Ok(confident_title(title));
     }
+
     if value.get("is_error").and_then(Value::as_bool) == Some(true) {
         return Err(format!(
             "Title inference command returned an error: {}",
@@ -449,11 +440,8 @@ fn title_from_value(value: &Value) -> Result<InferLocalChatSessionTitleOutput, S
         ));
     }
 
-    if value.get("title").is_some() {
-        let title = value
-            .get("title")
-            .and_then(Value::as_str)
-            .and_then(sanitize_title);
+    if let Some(title_value) = value.get("title") {
+        let title = title_value.as_str().and_then(sanitize_title);
         let confidence = value
             .get("confidence")
             .and_then(Value::as_f64)
@@ -479,12 +467,12 @@ fn title_from_value(value: &Value) -> Result<InferLocalChatSessionTitleOutput, S
             return title_from_value(result);
         }
         if let Some(text) = result.as_str() {
-            if let Ok(nested) = serde_json::from_str::<Value>(text) {
-                return title_from_value(&nested);
-            }
-            return sanitize_title(text)
-                .map(confident_title)
-                .ok_or_else(|| "Structured title output was empty.".to_string());
+            return match serde_json::from_str::<Value>(text) {
+                Ok(nested) => title_from_value(&nested),
+                Err(_) => sanitize_title(text)
+                    .map(confident_title)
+                    .ok_or_else(|| "Structured title output was empty.".to_string()),
+            };
         }
     }
 

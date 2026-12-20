@@ -428,12 +428,14 @@ fn deletion_between_ref_creation_and_publication_releases_the_ref() {
     let repo = repo(&path);
     let store = store(&dir.path().join("annotations"));
     let recorder = HistoryRecorder::start_with_hook(
-        "chat",
-        &path,
-        &store,
-        Some(&observe(&path)),
-        &git::Limits::default(),
-        None,
+        HistoryStart {
+            session: "chat",
+            worktree: &path,
+            store: &store,
+            snapshot: Some(&observe(&path)),
+            limits: &git::Limits::default(),
+            gate: None,
+        },
         || {
             assert_eq!(
                 repo.references_glob("refs/vertebrae/chat-history/*")
@@ -472,8 +474,7 @@ fn expiration_after_computation_cannot_publish_ready_history() {
         "expired",
         &store,
         Some(&observe(&path)),
-        || !receipt.is_closed(),
-        || drop(waiting),
+        (|| !receipt.is_closed(), || drop(waiting)),
     );
     assert!(read(&store, "chat", "expired", "a.txt")
         .unwrap_err()
@@ -652,8 +653,7 @@ fn next_tool_queued_after_computation_retires_the_capture() {
         "one",
         &store,
         Some(&observe(&path)),
-        || gate.can_publish_history(),
-        || gate.start_queued(),
+        (|| gate.can_publish_history(), || gate.start_queued()),
     );
     assert!(read(&store, "chat", "one", "a.txt")
         .unwrap_err()
@@ -768,12 +768,14 @@ fn interrupted_baseline_initialization_leaves_a_discoverable_owner_for_its_ref()
     let store = store(&dir.path().join("annotations"));
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         HistoryRecorder::start_with_hook(
-            "chat",
-            &path,
-            &store,
-            Some(&observe(&path)),
-            &git::Limits::default(),
-            None,
+            HistoryStart {
+                session: "chat",
+                worktree: &path,
+                store: &store,
+                snapshot: Some(&observe(&path)),
+                limits: &git::Limits::default(),
+                gate: None,
+            },
             || panic!("simulated process interruption after ref creation"),
         );
     }));

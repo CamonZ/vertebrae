@@ -81,15 +81,12 @@ fn query_claude_version(claude_binary: &Path, augmented_path: &str) -> Result<St
     query_claude_version_with_timeout(claude_binary, augmented_path, CLAUDE_VERSION_TIMEOUT)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn query_claude_version_with_timeout(
     claude_binary: &Path,
     augmented_path: &str,
     timeout: Duration,
 ) -> Result<String, String> {
+    let bin = claude_binary.display();
     let mut child = Command::new(claude_binary)
         .arg("--version")
         .env("PATH", augmented_path)
@@ -97,12 +94,7 @@ fn query_claude_version_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| {
-            format!(
-                "could not run '{} --version': {error}",
-                claude_binary.display()
-            )
-        })?;
+        .map_err(|error| format!("could not run '{bin} --version': {error}"))?;
 
     let started_at = Instant::now();
     loop {
@@ -112,8 +104,7 @@ fn query_claude_version_with_timeout(
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
-                    "'{} --version' timed out after {} seconds",
-                    claude_binary.display(),
+                    "'{bin} --version' timed out after {} seconds",
                     timeout.as_secs_f32()
                 ));
             }
@@ -124,34 +115,23 @@ fn query_claude_version_with_timeout(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
-                    "could not wait for '{} --version': {error}",
-                    claude_binary.display()
-                ));
+                return Err(format!("could not wait for '{bin} --version': {error}"));
             }
         }
     }
 
-    let output = child.wait_with_output().map_err(|error| {
-        format!(
-            "could not collect output from '{} --version': {error}",
-            claude_binary.display()
-        )
-    })?;
-
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("could not collect output from '{bin} --version': {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-        let detail = if stderr.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", sanitize_detail(stderr))
+        let detail = match stderr.trim() {
+            "" => String::new(),
+            text => format!(": {}", sanitize_detail(text)),
         };
         return Err(format!(
-            "'{} --version' exited with {}{}",
-            claude_binary.display(),
-            output.status,
-            detail
+            "'{bin} --version' exited with {}{detail}",
+            output.status
         ));
     }
 

@@ -139,41 +139,18 @@ pub(crate) struct SystemProcessRunner;
 
 #[async_trait]
 impl ProcessRunner for SystemProcessRunner {
-    #[expect(
-        clippy::expect_used,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn run(&self, request: CommandRequest) -> Result<CommandOutput, LocalBackendError> {
-        let mut command = Command::new(&request.program);
-        command
-            .args(&request.args)
-            .envs(request.env.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        for name in &request.env_remove {
-            command.env_remove(name);
-        }
+        let mut child =
+            build_command(&request)
+                .spawn()
+                .map_err(|error| LocalBackendError::CommandFailed {
+                    action: request.action.clone(),
+                    status: "could not start".to_string(),
+                    output: format!("{}: {error}", request.program.to_string_lossy()),
+                })?;
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.as_std_mut().process_group(0);
-        }
-
-        let mut child = command
-            .spawn()
-            .map_err(|error| LocalBackendError::CommandFailed {
-                action: request.action.clone(),
-                status: "could not start".to_string(),
-                output: format!("{}: {error}", request.program.to_string_lossy()),
-            })?;
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let stderr = child.stderr.take().expect("stderr is piped");
-        let stdout_task = tokio::spawn(read_bounded(stdout, request.max_capture_bytes));
-        let stderr_task = tokio::spawn(read_bounded(stderr, request.max_capture_bytes));
+        let stdout_task = spawn_capture(child.stdout.take(), request.max_capture_bytes);
+        let stderr_task = spawn_capture(child.stderr.take(), request.max_capture_bytes);
 
         let status = match tokio::time::timeout(request.timeout, child.wait()).await {
             Ok(result) => result.map_err(|error| LocalBackendError::CommandFailed {
@@ -185,15 +162,7 @@ impl ProcessRunner for SystemProcessRunner {
                 vertebrae_harness::runtime::signal_process_group(child.id(), true);
                 let _ = child.kill().await;
                 let _ = child.wait().await;
-                let stdout = stdout_task.await.unwrap_or_default();
-                let stderr = stderr_task.await.unwrap_or_default();
-                let output = CommandOutput {
-                    success: false,
-                    exit_code: None,
-                    stdout: stdout.text,
-                    stderr: stderr.text,
-                    truncated: stdout.truncated || stderr.truncated,
-                };
+                let output = finish_capture(stdout_task, stderr_task, false, None).await;
                 return Err(LocalBackendError::CommandTimedOut {
                     action: request.action,
                     timeout_seconds: request.timeout.as_secs(),
@@ -201,15 +170,59 @@ impl ProcessRunner for SystemProcessRunner {
                 });
             }
         };
-        let stdout = stdout_task.await.unwrap_or_default();
-        let stderr = stderr_task.await.unwrap_or_default();
-        Ok(CommandOutput {
-            success: status.success(),
-            exit_code: status.code(),
-            stdout: stdout.text,
-            stderr: stderr.text,
-            truncated: stdout.truncated || stderr.truncated,
-        })
+
+        Ok(finish_capture(stdout_task, stderr_task, status.success(), status.code()).await)
+    }
+}
+
+fn build_command(request: &CommandRequest) -> Command {
+    let mut command = Command::new(&request.program);
+    command
+        .args(&request.args)
+        .envs(request.env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for name in &request.env_remove {
+        command.env_remove(name);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.as_std_mut().process_group(0);
+    }
+
+    command
+}
+
+fn spawn_capture<R: AsyncRead + Unpin + Send + 'static>(
+    pipe: Option<R>,
+    limit: usize,
+) -> tokio::task::JoinHandle<BoundedRead> {
+    tokio::spawn(async move {
+        match pipe {
+            Some(reader) => read_bounded(reader, limit).await,
+            None => BoundedRead::default(),
+        }
+    })
+}
+
+async fn finish_capture(
+    stdout_task: tokio::task::JoinHandle<BoundedRead>,
+    stderr_task: tokio::task::JoinHandle<BoundedRead>,
+    success: bool,
+    exit_code: Option<i32>,
+) -> CommandOutput {
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+    CommandOutput {
+        success,
+        exit_code,
+        stdout: stdout.text,
+        stderr: stderr.text,
+        truncated: stdout.truncated || stderr.truncated,
     }
 }
 

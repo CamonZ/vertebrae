@@ -197,10 +197,6 @@ impl SessionState {
     /// Reattach, then reconcile the provider turn from thread history: a
     /// restart drains in-flight turns, but `turn/completed` may not have been
     /// delivered before the connection closed.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) async fn recover_turn(
         &self,
         provider_turn: &str,
@@ -213,6 +209,7 @@ impl SessionState {
         let connection = self.reconnect().await?;
         connection.begin_root_turn(turn_id.clone());
         connection.bind_root_turn(provider_turn, turn_id.clone());
+
         let response = connection
             .request_with_timeout(
                 "thread/read",
@@ -235,13 +232,29 @@ impl SessionState {
                     self.root_thread_id
                 ))
             })?;
+
         let status = optional_string(turn, &["/status"]).unwrap_or_default();
         if status == "inProgress" {
             return Ok(RecoveredTurn::Running(connection));
         }
-        // The rollout's final agent message is authoritative over deltas
-        // streamed before the connection dropped.
-        if let Some(text) =
+
+        self.reconcile_recovered_text(turn, turn_id, &status, accumulator)
+            .await?;
+        Ok(RecoveredTurn::Finished(Box::new(outcome_from_completion(
+            &json!({"turn": turn}),
+            status,
+            accumulator,
+        ))))
+    }
+
+    async fn reconcile_recovered_text(
+        &self,
+        turn: &Value,
+        turn_id: &TurnId,
+        status: &str,
+        accumulator: &mut TurnAccumulator,
+    ) -> Result<(), HarnessError> {
+        let Some(text) =
             turn.get("items")
                 .and_then(Value::as_array)
                 .and_then(|items| {
@@ -251,24 +264,21 @@ impl SessionState {
                 })
                 .and_then(|item| item.get("text").and_then(Value::as_str))
                 .filter(|text| *text != accumulator.text)
-        {
-            accumulator.text = text.to_string();
-            self.sink
-                .emit_snapshot(
-                    self.root_stream_id.clone(),
-                    self.root_correlation(Some(turn_id.clone()), None),
-                    HarnessEventPayloadV1::Text(TextEvent {
-                        text: text.to_string(),
-                        completion_status: Some(completion_status(&status)),
-                    }),
-                )
-                .await?;
-        }
-        Ok(RecoveredTurn::Finished(Box::new(outcome_from_completion(
-            &json!({"turn": turn}),
-            status,
-            accumulator,
-        ))))
+        else {
+            return Ok(());
+        };
+
+        accumulator.text = text.to_string();
+        self.sink
+            .emit_snapshot(
+                self.root_stream_id.clone(),
+                self.root_correlation(Some(turn_id.clone()), None),
+                HarnessEventPayloadV1::Text(TextEvent {
+                    text: text.to_string(),
+                    completion_status: Some(completion_status(status)),
+                }),
+            )
+            .await
     }
 
     pub(super) fn root_correlation(
@@ -300,10 +310,6 @@ impl SessionState {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) async fn declare_child(
         &self,
         params: &Value,
@@ -314,6 +320,7 @@ impl SessionState {
         if thread_id == self.root_thread_id.as_str() {
             return Ok(None);
         }
+
         self.owned_threads.insert(thread_id.clone());
         let info = self
             .children
@@ -321,55 +328,75 @@ impl SessionState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&thread_id)
             .cloned();
-        let parent = optional_string(params, &["/parentThreadId", "/thread/parentThreadId"])
-            .map(ThreadId::new)
-            .or_else(|| info.as_ref().and_then(|info| info.parent_thread_id.clone()));
-        let caused_by = info.as_ref().and_then(|info| info.caused_by.clone());
-        let metadata = info.as_ref().and_then(|info| info.metadata.clone());
         let is_new = self
             .declared_threads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(thread_id.clone());
+
         let thread = ThreadId::new(thread_id.clone());
-        let stream = StreamId::new(format!("{}:thread:{}", self.root_stream_id, thread_id));
+        let stream = StreamId::new(format!("{}:thread:{thread_id}", self.root_stream_id));
+        let caused_by = info.as_ref().and_then(|info| info.caused_by.clone());
         let correlation = Self::child_correlation(
             &self.root_session_id,
             thread.clone(),
             optional_string(params, &["/turnId", "/turn/id"]).map(TurnId::new),
-            caused_by.clone(),
+            caused_by,
         );
+
         if is_new {
+            let parent = optional_string(params, &["/parentThreadId", "/thread/parentThreadId"])
+                .map(ThreadId::new)
+                .or_else(|| info.as_ref().and_then(|info| info.parent_thread_id.clone()));
+            let (caused_by, metadata, prompt) = match info {
+                Some(info) => (info.caused_by, info.metadata, info.prompt),
+                None => (None, None, None),
+            };
+            let declared = ThreadDeclared {
+                thread_id: thread.clone(),
+                parent_thread_id: parent,
+                kind: ThreadKind::Subagent,
+                caused_by_tool_call_id: caused_by,
+                provider_thread_ref: Some(ProviderThreadRef::new(thread_id)),
+                agent_metadata: metadata,
+            };
+            self.emit_child_declaration(&stream, &correlation, declared, prompt)
+                .await?;
+        }
+        Ok(Some((thread, stream, correlation)))
+    }
+
+    async fn emit_child_declaration(
+        &self,
+        stream: &StreamId,
+        correlation: &EventCorrelation,
+        declared: ThreadDeclared,
+        prompt: Option<String>,
+    ) -> Result<(), HarnessError> {
+        let thread_id = declared.thread_id.clone();
+        self.sink
+            .emit_snapshot(
+                stream.clone(),
+                correlation.clone(),
+                HarnessEventPayloadV1::ThreadDeclared(declared),
+            )
+            .await?;
+
+        if let Some(prompt) = prompt {
             self.sink
                 .emit_snapshot(
                     stream.clone(),
                     correlation.clone(),
-                    HarnessEventPayloadV1::ThreadDeclared(ThreadDeclared {
-                        thread_id: thread.clone(),
-                        parent_thread_id: parent,
-                        kind: ThreadKind::Subagent,
-                        caused_by_tool_call_id: caused_by,
-                        provider_thread_ref: Some(ProviderThreadRef::new(thread_id.clone())),
-                        agent_metadata: metadata,
+                    HarnessEventPayloadV1::TurnInput(TurnInput {
+                        thread_id,
+                        run_id: None,
+                        content: prompt,
+                        provenance: TurnInputProvenance::Agent,
                     }),
                 )
                 .await?;
-            if let Some(prompt) = info.and_then(|info| info.prompt) {
-                self.sink
-                    .emit_snapshot(
-                        stream.clone(),
-                        correlation.clone(),
-                        HarnessEventPayloadV1::TurnInput(TurnInput {
-                            thread_id: thread.clone(),
-                            run_id: None,
-                            content: prompt,
-                            provenance: TurnInputProvenance::Agent,
-                        }),
-                    )
-                    .await?;
-            }
         }
-        Ok(Some((thread, stream, correlation)))
+        Ok(())
     }
 
     pub(super) async fn remember_spawn(
@@ -429,10 +456,6 @@ impl SessionState {
         wait_cleanup(rx).await
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn close_inner(
         &self,
         status: SessionCloseStatus,
@@ -441,46 +464,10 @@ impl SessionState {
         let _ = self.closed.send(true);
         let connection = self.connection();
         if !connection.is_closed() {
-            // The daemon outlives the session: stop a turn still running on
-            // its behalf, then release the thread so the daemon can unload it.
-            if let Some(provider_turn) = connection.root_turn_identity.active_provider_turn() {
-                let _ = connection
-                    .request_with_timeout(
-                        "turn/interrupt",
-                        json!({"threadId": self.root_thread_id.as_str(), "turnId": provider_turn}),
-                        self.config.cleanup_timeout,
-                        None,
-                    )
-                    .await;
-            }
-            // Subagent threads are subscribed by this connection too; Codex
-            // documents no release on disconnect, so unsubscribe each
-            // explicitly, children first.
-            let mut threads: Vec<String> = self
-                .declared_threads
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .filter(|thread| thread.as_str() != self.root_thread_id.as_str())
-                .cloned()
-                .collect();
-            threads.sort();
-            threads.push(self.root_thread_id.as_str().to_string());
-            for thread in threads {
-                if let Err(error) = connection
-                    .request_with_timeout(
-                        "thread/unsubscribe",
-                        json!({"threadId": thread}),
-                        self.config.cleanup_timeout,
-                        None,
-                    )
-                    .await
-                {
-                    log::warn!("[Codex] thread/unsubscribe failed for {thread}: {error}");
-                }
-            }
+            self.shutdown_connection(&connection).await;
         }
         connection.close().await;
+
         let outcome = SessionCloseOutcome { status, error };
         trace(
             TraceSource::Codex,
@@ -506,6 +493,44 @@ impl SessionState {
             )
             .await;
         outcome
+    }
+
+    async fn shutdown_connection(&self, connection: &CodexConnection) {
+        if let Some(provider_turn) = connection.root_turn_identity.active_provider_turn() {
+            let _ = connection
+                .request_with_timeout(
+                    "turn/interrupt",
+                    json!({"threadId": self.root_thread_id.as_str(), "turnId": provider_turn}),
+                    self.config.cleanup_timeout,
+                    None,
+                )
+                .await;
+        }
+
+        let mut threads: Vec<String> = self
+            .declared_threads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|thread| thread.as_str() != self.root_thread_id.as_str())
+            .cloned()
+            .collect();
+        threads.sort();
+        threads.push(self.root_thread_id.as_str().to_string());
+
+        for thread in threads {
+            if let Err(error) = connection
+                .request_with_timeout(
+                    "thread/unsubscribe",
+                    json!({"threadId": thread}),
+                    self.config.cleanup_timeout,
+                    None,
+                )
+                .await
+            {
+                log::warn!("[Codex] thread/unsubscribe failed for {thread}: {error}");
+            }
+        }
     }
 }
 

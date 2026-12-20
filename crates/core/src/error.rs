@@ -104,6 +104,37 @@ pub enum HumanInputRejection {
     DraftIncomplete { missing: Vec<String> },
 }
 
+impl HumanInputRejection {
+    fn hint(&self) -> &'static str {
+        match self {
+            Self::InvalidJson { .. } => {
+                "hint: The gate's artifact body must be a JSON document. Fix the body and attach it again."
+            }
+            Self::SchemaViolations { .. } => {
+                "hint: Fix each listed path and send the response again; 'vtb step show <STEP>' prints the gate's output_schema."
+            }
+            Self::NotWaiting { .. } => {
+                "hint: The execution already completed, was cancelled, or its run moved on. Run 'vtb show <TASK>' and attach to the run's current waiting execution (latestStep=...) instead."
+            }
+            Self::NotHumanInput { .. } => {
+                "hint: Name the waiting human_input execution of the run (latestStep=... in 'vtb show <TASK>')."
+            }
+            Self::NotDraftable { .. } => {
+                "hint: This gate does not accept drafts; resolve it by attaching its whole artifact with 'vtb artifact add'."
+            }
+            Self::ArtifactNotConfigured { .. } => {
+                "hint: The gate's step config names no artifact; set one with 'vtb step update <STEP> --config'."
+            }
+            Self::UnknownDraftFields { .. } => {
+                "hint: Set only the gate's fields; 'vtb gate show <EXECUTION_ID>' lists them."
+            }
+            Self::DraftIncomplete { .. } => {
+                "hint: Set the listed fields with 'vtb gate set', then submit again."
+            }
+        }
+    }
+}
+
 impl std::fmt::Display for HumanInputRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -233,91 +264,54 @@ impl ServiceError {
     /// Get a user-friendly hint message for this error
     ///
     /// Returns an optional string with actionable advice for the user.
-    #[expect(
-        clippy::too_many_lines,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn hint(&self) -> Option<String> {
         match self {
             ServiceError::TaskNotFound { task_id } => Some(format!(
-                "hint: Task '{}' does not exist. Use 'vtb list' to see available tasks.",
-                task_id
+                "hint: Task '{task_id}' does not exist. Use 'vtb list' to see available tasks."
             )),
             ServiceError::WorkflowNotFound { workflow_id } => Some(format!(
-                "hint: Workflow '{}' does not exist. Use 'vtb workflow list' to see available workflows.",
-                workflow_id
+                "hint: Workflow '{workflow_id}' does not exist. Use 'vtb workflow list' to see available workflows."
             )),
             ServiceError::ArtifactNotFound { artifact_id } => Some(format!(
-                "hint: Artifact '{}' does not exist in the active project.",
-                artifact_id
+                "hint: Artifact '{artifact_id}' does not exist in the active project."
             )),
             ServiceError::InvalidTransition {
                 from,
                 valid_transitions,
                 ..
-            } => {
-                if valid_transitions.is_empty() {
-                    Some(format!(
-                        "hint: No transitions available from '{}'. Check 'vtb list' for current status.",
-                        from
-                    ))
-                } else {
-                    Some(format!(
-                        "hint: Valid transitions from current status: {}",
-                        valid_transitions.join(", ")
-                    ))
-                }
-            }
+            } if valid_transitions.is_empty() => Some(format!(
+                "hint: No transitions available from '{from}'. Check 'vtb list' for current status."
+            )),
+            ServiceError::InvalidTransition {
+                valid_transitions, ..
+            } => Some(format!(
+                "hint: Valid transitions from current status: {}",
+                valid_transitions.join(", ")
+            )),
             ServiceError::TaskBlocked { task_id } => Some(format!(
-                "hint: Use 'vtb blockers {}' to see what's blocking this task.",
-                task_id
+                "hint: Use 'vtb blockers {task_id}' to see what's blocking this task."
             )),
             ServiceError::CyclicDependency => {
                 Some("hint: This would create a circular dependency chain.".to_string())
             }
-            ServiceError::ApiError { status, .. } => match *status {
-                401 => Some(
-                    "hint: Check [sacrum].token in ~/.config/vertebrae/config.toml".to_string(),
-                ),
-                404 => Some("hint: Resource not found on the server.".to_string()),
-                422 => Some("hint: Invalid request data sent to the server.".to_string()),
-                500..=599 => Some("hint: Server error. Try again later.".to_string()),
-                _ => Some(format!("hint: HTTP {} error from the API.", status)),
-            },
+            ServiceError::ApiError { status, .. } => Some(match *status {
+                401 => "hint: Check [sacrum].token in ~/.config/vertebrae/config.toml".to_string(),
+                404 => "hint: Resource not found on the server.".to_string(),
+                422 => "hint: Invalid request data sent to the server.".to_string(),
+                500..=599 => "hint: Server error. Try again later.".to_string(),
+                _ => format!("hint: HTTP {status} error from the API."),
+            }),
             ServiceError::NetworkError(_) => {
                 Some("hint: Check your network connection and try again.".to_string())
             }
             ServiceError::ConfigError(_) => {
                 Some("hint: Check your configuration settings.".to_string())
             }
-            ServiceError::HumanInputRejected(rejection) => Some(match rejection {
-                HumanInputRejection::InvalidJson { .. } => {
-                    "hint: The gate's artifact body must be a JSON document. Fix the body and attach it again.".to_string()
-                }
-                HumanInputRejection::SchemaViolations { .. } => {
-                    "hint: Fix each listed path and send the response again; 'vtb step show <STEP>' prints the gate's output_schema.".to_string()
-                }
-                HumanInputRejection::NotWaiting { .. } => {
-                    "hint: The execution already completed, was cancelled, or its run moved on. Run 'vtb show <TASK>' and attach to the run's current waiting execution (latestStep=...) instead.".to_string()
-                }
-                HumanInputRejection::NotHumanInput { .. } => {
-                    "hint: Name the waiting human_input execution of the run (latestStep=... in 'vtb show <TASK>').".to_string()
-                }
-                HumanInputRejection::NotDraftable { .. } => {
-                    "hint: This gate does not accept drafts; resolve it by attaching its whole artifact with 'vtb artifact add'.".to_string()
-                }
-                HumanInputRejection::ArtifactNotConfigured { .. } => {
-                    "hint: The gate's step config names no artifact; set one with 'vtb step update <STEP> --config'.".to_string()
-                }
-                HumanInputRejection::UnknownDraftFields { .. } => {
-                    "hint: Set only the gate's fields; 'vtb gate show <EXECUTION_ID>' lists them.".to_string()
-                }
-                HumanInputRejection::DraftIncomplete { .. } => {
-                    "hint: Set the listed fields with 'vtb gate set', then submit again.".to_string()
-                }
-            }),
-            _ => None,
+            ServiceError::HumanInputRejected(rejection) => Some(rejection.hint().to_string()),
+            ServiceError::ValidationFailed { .. }
+            | ServiceError::ParentNotFound { .. }
+            | ServiceError::DependencyNotFound { .. }
+            | ServiceError::InvalidInput(_) => None,
         }
     }
 }

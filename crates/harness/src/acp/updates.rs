@@ -188,14 +188,12 @@ struct ToolCall {
 }
 
 impl ToolCalls {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn update(&mut self, value: &Value) -> Option<Vec<(Event, UpdateSemantics)>> {
-        match value["sessionUpdate"].as_str()? {
-            "tool_call" | "tool_call_update" => {}
-            _ => return None,
+        if !matches!(
+            value["sessionUpdate"].as_str()?,
+            "tool_call" | "tool_call_update"
+        ) {
+            return None;
         }
         let id = value["toolCallId"].as_str()?;
         let first = !self.0.contains_key(id);
@@ -206,57 +204,13 @@ impl ToolCalls {
             output: None,
             status: ToolStatus::Started,
         });
-        let name = value["name"].as_str().or_else(|| {
-            (call.name == "Agent tool")
-                .then(|| value["kind"].as_str())
-                .flatten()
-        });
-        let mut changed = first;
-        if let Some(name) = name {
-            changed |= call.name != name;
-            call.name = name.to_owned();
-        }
-        if let Some(title) = value["title"]
-            .as_str()
-            .filter(|title| !title.trim().is_empty())
-        {
-            changed |= call.summary.as_deref() != Some(title);
-            call.summary = Some(title.to_owned());
-        }
-        if let Some(input) = value.get("rawInput").filter(|input| !input.is_null()) {
-            changed |= &call.input != input;
-            call.input = input.clone();
-        }
-        let output = tool_output(value);
-        let output_changed = output
-            .as_ref()
-            .is_some_and(|output| call.output.as_ref() != Some(output));
-        if let Some(output) = output {
-            call.output = Some(output);
-        }
-        let previous_status = call.status;
-        call.status = match value["status"].as_str() {
-            Some("completed") => ToolStatus::Completed,
-            Some("failed") => ToolStatus::Failed,
-            Some("in_progress") => ToolStatus::Running,
-            _ => call.status,
-        };
+
+        let (changed, output_changed, previous_status) = call.apply_update(value, first);
         let tool_call_id = ToolCallId::new(id);
         let mut events = Vec::new();
         if changed || (call.status != previous_status && !call.status.is_terminal()) {
             events.push((
-                Event::ToolCall(ToolCallEvent {
-                    tool_call_id: tool_call_id.clone(),
-                    name: call.name.clone(),
-                    summary: call.input["toolSummary"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|summary| !summary.is_empty())
-                        .map(str::to_owned)
-                        .or_else(|| call.summary.clone()),
-                    input: call.input.clone(),
-                    status: call.status,
-                }),
+                Event::ToolCall(call.to_event(tool_call_id.clone())),
                 UpdateSemantics::Snapshot,
             ));
         }
@@ -273,6 +227,64 @@ impl ToolCalls {
             ));
         }
         Some(events)
+    }
+}
+
+impl ToolCall {
+    fn apply_update(&mut self, value: &Value, first: bool) -> (bool, bool, ToolStatus) {
+        let name = value["name"].as_str().or_else(|| {
+            (self.name == "Agent tool")
+                .then(|| value["kind"].as_str())
+                .flatten()
+        });
+        let mut changed = first;
+        if let Some(name) = name {
+            changed |= self.name != name;
+            self.name = name.to_owned();
+        }
+        if let Some(title) = value["title"]
+            .as_str()
+            .filter(|title| !title.trim().is_empty())
+        {
+            changed |= self.summary.as_deref() != Some(title);
+            self.summary = Some(title.to_owned());
+        }
+        if let Some(input) = value.get("rawInput").filter(|input| !input.is_null()) {
+            changed |= &self.input != input;
+            self.input = input.clone();
+        }
+
+        let output = tool_output(value);
+        let output_changed = output
+            .as_ref()
+            .is_some_and(|output| self.output.as_ref() != Some(output));
+        if let Some(output) = output {
+            self.output = Some(output);
+        }
+
+        let previous_status = self.status;
+        self.status = match value["status"].as_str() {
+            Some("completed") => ToolStatus::Completed,
+            Some("failed") => ToolStatus::Failed,
+            Some("in_progress") => ToolStatus::Running,
+            _ => self.status,
+        };
+        (changed, output_changed, previous_status)
+    }
+
+    fn to_event(&self, tool_call_id: ToolCallId) -> ToolCallEvent {
+        ToolCallEvent {
+            tool_call_id,
+            name: self.name.clone(),
+            summary: self.input["toolSummary"]
+                .as_str()
+                .map(str::trim)
+                .filter(|summary| !summary.is_empty())
+                .map(str::to_owned)
+                .or_else(|| self.summary.clone()),
+            input: self.input.clone(),
+            status: self.status,
+        }
     }
 }
 
@@ -310,27 +322,11 @@ struct PermissionOption {
     metadata: Option<Value>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn permission(
     params: &Value,
     correlation: &EventCorrelation,
 ) -> Option<ControlRequestEnvelope> {
-    let options: Vec<PermissionOption> = serde_json::from_value(params["options"].clone()).ok()?;
-    let mut ids = HashSet::new();
-    if options.is_empty()
-        || options.iter().any(|option| {
-            option.option_id.is_empty()
-                || option.name.trim().is_empty()
-                || !ids.insert(&option.option_id)
-        })
-    {
-        return None;
-    }
-    let mut names = HashSet::new();
-    let disambiguate = options.iter().any(|option| !names.insert(&option.name));
+    let options = permission_options(&params["options"])?;
     let tool = &params["toolCall"];
     let title = tool["title"].as_str().unwrap_or("Agent tool");
     let fixed_choice = tool["toolCallId"]
@@ -347,7 +343,50 @@ pub(crate) fn permission(
             }
             .into(),
         ),
-        options: options
+        options,
+        multiple: false,
+        free_form: false,
+    };
+
+    Some(ControlRequestEnvelope {
+        request_id: ControlRequestId::new(uuid::Uuid::new_v4().to_string()),
+        session_id: correlation.session_id.clone(),
+        turn_id: correlation.turn_id.clone(),
+        thread_id: correlation.thread_id.clone(),
+        is_root: Some(true),
+        request: ControlRequest::UserQuestion {
+            questions: vec![question],
+        },
+        presentation: Some(ControlPresentation {
+            question_presentation: Some(if fixed_choice {
+                vertebrae_core::session::QuestionPresentation::FixedChoice
+            } else {
+                vertebrae_core::session::QuestionPresentation::Approval
+            }),
+            ..Default::default()
+        }),
+        timeout_ms: None,
+        automatic_resolution: None,
+    })
+}
+
+fn permission_options(raw: &Value) -> Option<Vec<QuestionOption>> {
+    let options: Vec<PermissionOption> = serde_json::from_value(raw.clone()).ok()?;
+    let mut ids = HashSet::new();
+    if options.is_empty()
+        || options.iter().any(|option| {
+            option.option_id.is_empty()
+                || option.name.trim().is_empty()
+                || !ids.insert(&option.option_id)
+        })
+    {
+        return None;
+    }
+
+    let mut names = HashSet::new();
+    let disambiguate = options.iter().any(|option| !names.insert(&option.name));
+    Some(
+        options
             .into_iter()
             .enumerate()
             .map(|(index, option)| QuestionOption {
@@ -365,30 +404,7 @@ pub(crate) fn permission(
                     .map(|message| message.chars().take(512).collect()),
             })
             .collect(),
-        multiple: false,
-        free_form: false,
-    };
-    Some(ControlRequestEnvelope {
-        request_id: ControlRequestId::new(uuid::Uuid::new_v4().to_string()),
-        session_id: correlation.session_id.clone(),
-        turn_id: correlation.turn_id.clone(),
-        thread_id: correlation.thread_id.clone(),
-        is_root: Some(true),
-        request: ControlRequest::UserQuestion {
-            questions: vec![question],
-        },
-        // The approval card and the tool activity have separate identities.
-        presentation: Some(ControlPresentation {
-            question_presentation: Some(if fixed_choice {
-                vertebrae_core::session::QuestionPresentation::FixedChoice
-            } else {
-                vertebrae_core::session::QuestionPresentation::Approval
-            }),
-            ..Default::default()
-        }),
-        timeout_ms: None,
-        automatic_resolution: None,
-    })
+    )
 }
 
 pub(crate) fn permission_response(

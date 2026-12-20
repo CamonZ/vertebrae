@@ -213,8 +213,7 @@ impl Session {
         let tap = RecordingTap::default();
         tap.start(
             CHAT.into(),
-            worktree.to_path_buf(),
-            Some("main".into()),
+            (worktree.to_path_buf(), Some("main".into())),
             store.clone(),
             config,
         );
@@ -402,8 +401,7 @@ async fn idle_checkpoints_follow_filesystem_events_without_periodic_git_reads() 
     let tap = RecordingTap::default();
     tap.start(
         CHAT.into(),
-        worktree.clone(),
-        Some("main".into()),
+        (worktree.clone(), Some("main".into())),
         store,
         fast_config(),
     );
@@ -453,8 +451,7 @@ async fn existing_changes_idle_edits_and_ignored_files_are_never_attributed() {
     let tap = RecordingTap::default();
     tap.start(
         CHAT.into(),
-        worktree.clone(),
-        Some("main".into()),
+        (worktree.clone(), Some("main".into())),
         store.clone(),
         fast_config(),
     );
@@ -722,8 +719,7 @@ async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_
         let tap = RecordingTap::default();
         tap.start(
             CHAT.into(),
-            worktree.clone(),
-            git::branch(worktree).unwrap(),
+            (worktree.clone(), git::branch(worktree).unwrap()),
             store.clone(),
             fast_config(),
         );
@@ -815,8 +811,7 @@ async fn unreadable_files_are_marked_and_later_tools_record_normally() {
     let tap = RecordingTap::default();
     tap.start(
         CHAT.into(),
-        worktree.clone(),
-        Some("main".into()),
+        (worktree.clone(), Some("main".into())),
         store.clone(),
         fast_config(),
     );
@@ -881,8 +876,7 @@ async fn a_full_channel_drops_the_backlog_and_later_tools_record() {
     let tap = RecordingTap::default();
     tap.start(
         CHAT.into(),
-        worktree.clone(),
-        Some("main".into()),
+        (worktree.clone(), Some("main".into())),
         store.clone(),
         config,
     );
@@ -950,8 +944,7 @@ async fn stopping_discards_open_windows_and_late_results() {
     let tap = RecordingTap::default();
     tap.start(
         CHAT.into(),
-        worktree.clone(),
-        Some("main".into()),
+        (worktree.clone(), Some("main".into())),
         store.clone(),
         config,
     );
@@ -1438,14 +1431,14 @@ async fn terminal_wait_is_bounded_and_duplicates_do_not_wait_for_a_busy_recorder
     let first = tap.clone();
     let task = tokio::spawn(async move {
         first
-            .forward(
-                &turn_finished(),
-                UpdateSemantics::Snapshot,
-                true,
-                None,
-                Some("one"),
-                None,
-            )
+            .forward(ForwardedEvent {
+                payload: &turn_finished(),
+                semantics: UpdateSemantics::Snapshot,
+                is_root_stream: true,
+                parent_tool_id: None,
+                turn_id: Some("one"),
+                reply: None,
+            })
             .await;
     });
     let Some(RecorderEvent::TurnCheckpoint {
@@ -1457,14 +1450,14 @@ async fn terminal_wait_is_bounded_and_duplicates_do_not_wait_for_a_busy_recorder
     };
     // The recorder is deliberately held: another terminal must be filtered at
     // admission, rather than queue behind the first and incur a second wait.
-    tap.forward(
-        &turn_finished(),
-        UpdateSemantics::Snapshot,
-        true,
-        None,
-        Some("one"),
-        None,
-    )
+    tap.forward(ForwardedEvent {
+        payload: &turn_finished(),
+        semantics: UpdateSemantics::Snapshot,
+        is_root_stream: true,
+        parent_tool_id: None,
+        turn_id: Some("one"),
+        reply: None,
+    })
     .await;
     assert!(receiver.try_recv().is_err());
     tokio::time::advance(Duration::from_millis(4999)).await;

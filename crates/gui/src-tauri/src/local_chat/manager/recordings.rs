@@ -103,8 +103,7 @@ impl Recordings {
         );
         tap.start(
             chat_session_id,
-            worktree,
-            intended_branch,
+            (worktree, intended_branch),
             store,
             self.config,
         );

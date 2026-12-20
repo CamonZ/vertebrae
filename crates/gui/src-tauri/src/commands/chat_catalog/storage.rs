@@ -136,9 +136,7 @@ impl<K> LegacyRecord<K> {
             },
             self.desired,
             self.mutation_id,
-            self.conflicted,
-            self.import_only,
-            self.rejection_code,
+            (self.conflicted, self.import_only, self.rejection_code),
         )
     }
 }

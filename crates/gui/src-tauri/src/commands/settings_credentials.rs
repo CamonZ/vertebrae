@@ -12,10 +12,6 @@ enum Target {
     Provider(ProviderId),
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn target(edit: &SettingsEdit) -> Result<Option<(Target, &SecretEdit)>, CommandError> {
     match edit {
         SettingsEdit::Typesafe { key, .. } => Ok(Some((Target::Typesafe, key))),
@@ -23,7 +19,11 @@ fn target(edit: &SettingsEdit) -> Result<Option<(Target, &SecretEdit)>, CommandE
             Target::Provider(ProviderId::new(id).map_err(|_| invalid("Invalid provider ID."))?),
             key,
         ))),
-        _ => Ok(None),
+        SettingsEdit::AcpAgent { .. }
+        | SettingsEdit::RemoveAcpAgent { .. }
+        | SettingsEdit::DecisionModel { .. }
+        | SettingsEdit::Connection { .. }
+        | SettingsEdit::Observability { .. } => Ok(None),
     }
 }
 fn slot<'a>(
@@ -52,13 +52,43 @@ fn uses_reference(config: &VertebraeConfigFile, reference: &str) -> bool {
             .any(|profile| profile.api_key_secret.as_deref() == Some(reference))
 }
 
+fn stage_secret(
+    store: &dyn SecretStore,
+    literal: &mut Option<String>,
+    reference: &mut Option<String>,
+) -> Result<String, CommandError> {
+    let value = literal
+        .as_deref()
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| {
+            invalid("No plaintext API key is available to move. Enter a new API key.")
+        })?;
+    if value.len() > 16 * 1024 {
+        return Err(invalid("The API key is too long (maximum 16 KiB)."));
+    }
+
+    let id = new_reference();
+    if let Err(error) = store.write(&id, value) {
+        let _ = store.delete(&id);
+        return Err(invalid(&error.to_string()));
+    }
+    if store.read(&id).ok().as_deref() != Some(value) {
+        let cleanup = store.delete(&id);
+        return Err(invalid(if cleanup.is_err() {
+            "The OS store could not verify the key or remove its staged entry. Settings were not changed; check your OS credential manager."
+        } else {
+            "The OS store could not verify the API key. Settings were not changed."
+        }));
+    }
+
+    *reference = Some(id.clone());
+    *literal = None;
+    Ok(id)
+}
+
 /// `read_after_failure` distinguishes a failed pre-activation write from an
 /// uncertain post-activation result. In the latter case retain the new secret;
 /// an unreferenced orphan is safer than deleting a possibly active credential.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) fn apply_and_persist(
     config: &mut VertebraeConfigFile,
     edit: SettingsEdit,
@@ -67,13 +97,14 @@ pub(super) fn apply_and_persist(
     read_after_failure: impl FnOnce() -> Option<VertebraeConfigFile>,
 ) -> Result<Option<String>, CommandError> {
     let change = target(&edit)?;
-    let old_reference = match &change {
-        Some((target, _)) => slot(config, target)
+    let old_reference = change.as_ref().and_then(|(target, _)| {
+        slot(config, target)
             .ok()
-            .and_then(|(_, reference)| reference.clone()),
-        None => None,
-    };
+            .and_then(|(_, reference)| reference.clone())
+    });
+
     apply(config, edit.clone())?;
+
     let mut created = None;
     let mut retire = false;
     if let Some((target, key_edit)) = change {
@@ -86,38 +117,12 @@ pub(super) fn apply_and_persist(
                 retire = true;
             }
             SecretEdit::Replace(_) | SecretEdit::Migrate => {
-                let value = literal
-                    .as_deref()
-                    .filter(|key| !key.trim().is_empty())
-                    .ok_or_else(|| {
-                        invalid("No plaintext API key is available to move. Enter a new API key.")
-                    })?;
-                if value.len() > 16 * 1024 {
-                    return Err(invalid("The API key is too long (maximum 16 KiB)."));
-                }
-                let id = new_reference();
-                if let Err(error) = store.write(&id, value) {
-                    let _ = store.delete(&id);
-                    return Err(invalid(&error.to_string()));
-                }
-                match store.read(&id) {
-                    Ok(saved) if saved == value => (),
-                    _ => {
-                        let cleanup = store.delete(&id);
-                        return Err(invalid(if cleanup.is_err() {
-                            "The OS store could not verify the key or remove its staged entry. Settings were not changed; check your OS credential manager."
-                        } else {
-                            "The OS store could not verify the API key. Settings were not changed."
-                        }));
-                    }
-                }
-                *reference = Some(id.clone());
-                *literal = None;
-                created = Some(id);
+                created = Some(stage_secret(store, literal, reference)?);
                 retire = true;
             }
         }
     }
+
     if let Err(error) = persist(config) {
         if let Some(id) = created {
             if read_after_failure()
@@ -130,6 +135,7 @@ pub(super) fn apply_and_persist(
         }
         return Err(error);
     }
+
     if retire {
         if let Some(old) = old_reference.filter(|id| !uses_reference(config, id)) {
             if store.delete(&old).is_err() {

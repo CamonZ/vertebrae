@@ -27,7 +27,7 @@ mod settings;
 
 use handles::ClaudeSessionHandle;
 use process::spawn_process;
-use run::run_one_shot_process_v2;
+use run::OneShotProcess;
 use session::PersistentProcess;
 
 #[derive(Clone)]
@@ -155,50 +155,23 @@ impl HarnessRuntime for ClaudeRuntime {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn start_session(
         &self,
         request: StartSessionRequest,
         event_sink: Arc<dyn vertebrae_core::session::EventSink>,
         control_sink: Arc<dyn vertebrae_core::session::ControlSink>,
     ) -> Result<Arc<dyn SessionHandle>, HarnessError> {
-        // A new or forked conversation gets an engine-chosen id so callers
-        // know the provider id before Claude emits system/init on the first
-        // turn.
         let new_session_id = uuid::Uuid::new_v4().to_string();
-        let resume_id = match &request.mode {
-            SessionMode::Resume(resume_id) => Some(resume_id.clone()),
-            SessionMode::New | SessionMode::Fork(_) => None,
-        };
-        let mode = match &request.mode {
-            SessionMode::New => ClaudeLaunchMode::PersistentNew {
-                session_id: &new_session_id,
-            },
-            SessionMode::Resume(resume_id) => ClaudeLaunchMode::Persistent {
-                resume_id: Some(resume_id.as_str()),
-            },
-            SessionMode::Fork(source_id) => ClaudeLaunchMode::PersistentFork {
-                source_id: source_id.as_str(),
-                session_id: &new_session_id,
-            },
-        };
-        // A missing resume or fork source is reported as SessionNotFound.
+        let (resume_id, mode) = session_launch_mode(&request.mode, &new_session_id);
         let opens_existing = request.mode.source_id().is_some();
         let spec = self.config.command_spec(mode, &request.config)?;
         let mut child = spawn_process(&spec, true).await?;
         let (stdin, stdout, stderr) = child.take_pipes("Claude")?;
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (close_tx, close_rx) = watch::channel(OutcomeState::Pending);
+
         let context = ClaudeDecodeContext {
-            // A newly created Claude session has no provider conversation id
-            // until the first input causes Claude to emit system/init. A
-            // resumed session can safely send its known provider id.
-            session_id: resume_id
-                .as_ref()
-                .map(|resume_id| SessionId::new(resume_id.as_str())),
+            session_id: resume_id.as_ref().map(|id| SessionId::new(id.as_str())),
             root_thread_id: vertebrae_core::session::ThreadId::new(request.session_id.as_str()),
             root_stream_id: request.stream_id,
             turn_id: None,
@@ -211,13 +184,13 @@ impl HarnessRuntime for ClaudeRuntime {
             initialization: self.config.initialization_timeout,
             acknowledgement: self.config.acknowledgement_timeout,
         };
-        let root_locator_resolver = self.config.root_locator_resolver.clone();
         let initial_settings = vertebrae_core::session::TurnSettings {
             model: request.config.model.clone(),
             reasoning_effort: request.config.reasoning_effort.clone(),
             speed_tier: request.config.speed_tier,
             permission_mode: self.config.permission_mode.clone(),
         };
+
         tokio::spawn(
             PersistentProcess {
                 child,
@@ -231,16 +204,13 @@ impl HarnessRuntime for ClaudeRuntime {
                 event_sink,
                 control_sink,
                 timeouts,
-                root_locator_resolver,
+                root_locator_resolver: self.config.root_locator_resolver.clone(),
                 confirmed_settings: initial_settings,
             }
             .run(),
         );
+
         Ok(Arc::new(ClaudeSessionHandle {
-            // Claude Code emits its canonical system/init record only after
-            // the first stream-json user message. The authoritative provider
-            // identity arrives through SessionStarted; these request values
-            // keep the handle usable while that first turn is in flight.
             session_id: request.session_id,
             provider_resume_id: Some(
                 resume_id.unwrap_or_else(|| ProviderResumeId::new(new_session_id)),
@@ -269,29 +239,57 @@ impl HarnessRuntime for ClaudeRuntime {
         let (outcome_tx, outcome_rx) = watch::channel(OutcomeState::Pending);
         let mut context = ClaudeDecodeContext::one_shot(request.run_id.clone(), request.stream_id);
         context.requested_speed_tier = request.config.speed_tier;
-        let cleanup_timeout = self.config.cleanup_timeout;
-        let terminal_exit_timeout = self.config.terminal_exit_timeout;
-        let root_locator_resolver = self.config.root_locator_resolver.clone();
-        tokio::spawn(run_one_shot_process_v2(
-            child,
-            stdin,
-            stdout,
-            stderr,
-            cancel_rx,
-            outcome_tx,
-            context,
-            request.prompt,
-            event_sink,
-            control_sink,
-            cleanup_timeout,
-            terminal_exit_timeout,
-            root_locator_resolver,
-        ));
+        tokio::spawn(
+            OneShotProcess {
+                child,
+                stdin,
+                stdout,
+                stderr,
+                cancel_rx,
+                outcome_tx,
+                run_id: request.run_id.clone(),
+                context,
+                prompt: request.prompt,
+                event_sink,
+                control_sink,
+                cleanup_timeout: self.config.cleanup_timeout,
+                terminal_exit_timeout: self.config.terminal_exit_timeout,
+                root_locator_resolver: self.config.root_locator_resolver.clone(),
+            }
+            .run(),
+        );
         Ok(Arc::new(ChannelRunHandle {
             run_id: request.run_id,
             cancel: RunCancel::Command(cancel_tx, "Claude run is no longer running"),
             outcome: outcome_rx,
             dropped: "Claude operation ended without an outcome",
         }))
+    }
+}
+
+fn session_launch_mode<'a>(
+    mode: &'a SessionMode,
+    new_session_id: &'a str,
+) -> (Option<ProviderResumeId>, ClaudeLaunchMode<'a>) {
+    match mode {
+        SessionMode::New => (
+            None,
+            ClaudeLaunchMode::PersistentNew {
+                session_id: new_session_id,
+            },
+        ),
+        SessionMode::Resume(resume_id) => (
+            Some(resume_id.clone()),
+            ClaudeLaunchMode::Persistent {
+                resume_id: Some(resume_id.as_str()),
+            },
+        ),
+        SessionMode::Fork(source_id) => (
+            None,
+            ClaudeLaunchMode::PersistentFork {
+                source_id: source_id.as_str(),
+                session_id: new_session_id,
+            },
+        ),
     }
 }

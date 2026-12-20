@@ -396,10 +396,10 @@ mod tests {
     }
 
     fn outgoing(answer: IntelligenceAnswer) -> Vec<Call> {
-        match answer {
-            IntelligenceAnswer::OutgoingCalls(answer) => answer.items,
-            other => panic!("{other:?}"),
-        }
+        let IntelligenceAnswer::OutgoingCalls(answer) = answer else {
+            panic!("{answer:?}");
+        };
+        answer.items
     }
 
     #[test]
@@ -431,9 +431,11 @@ mod tests {
         );
         let targets: Vec<String> = working
             .iter()
-            .map(|call| match &call.resolution {
-                Resolution::Exact { target } => target.path.clone(),
-                other => panic!("{other:?}"),
+            .map(|call| {
+                let Resolution::Exact { target } = &call.resolution else {
+                    panic!("{:?}", call.resolution);
+                };
+                target.path.clone()
             })
             .collect();
         assert_eq!(targets, ["src/a.rs", "src/b.rs"]);

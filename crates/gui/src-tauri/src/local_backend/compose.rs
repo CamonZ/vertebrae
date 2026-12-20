@@ -181,8 +181,7 @@ mod tests {
         let output = controller
             .runtime
             .checked(controller.runtime.compose_request(
-                paths,
-                state,
+                (paths, state),
                 "capture local backend logs",
                 ["logs", "--no-color", "--tail", "200", "postgres", "sacrum"],
                 Duration::from_secs(30),
@@ -199,8 +198,7 @@ mod tests {
         let mut cleanup_state = state.clone();
         cleanup_state.postgres_volume_initialized = false;
         let request = controller.runtime.compose_request(
-            paths,
-            &cleanup_state,
+            (paths, &cleanup_state),
             "remove smoke-test stack",
             ["down", "--volumes", "--remove-orphans"],
             Duration::from_secs(60),

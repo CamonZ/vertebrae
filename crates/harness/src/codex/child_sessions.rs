@@ -20,10 +20,6 @@ struct CodexChildren {
     initial_message: Option<String>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn index_record(state: &mut CodexChildren, raw: &Value, ordinal: u64, own_id: &str) -> bool {
     if ordinal == 0 {
         state.parent = raw
@@ -60,6 +56,15 @@ fn index_record(state: &mut CodexChildren, raw: &Value, ordinal: u64, own_id: &s
         }
     }
 
+    index_subagent_activity(state, raw, ordinal, own_id)
+}
+
+fn index_subagent_activity(
+    state: &mut CodexChildren,
+    raw: &Value,
+    ordinal: u64,
+    own_id: &str,
+) -> bool {
     if raw.get("type").and_then(Value::as_str) != Some("event_msg") {
         return false;
     }
@@ -78,15 +83,12 @@ fn index_record(state: &mut CodexChildren, raw: &Value, ordinal: u64, own_id: &s
     };
 
     let kind = item.get("kind").and_then(Value::as_str).unwrap_or_default();
-
-    // Interactions can target a parent or peer; only a spawn establishes a descendant.
-    if kind != "started" && !state.children.contains_key(id) {
-        return false;
-    }
-    if !matches!(
-        kind,
-        "started" | "completed" | "failed" | "cancelled" | "closed"
-    ) {
+    if (kind != "started" && !state.children.contains_key(id))
+        || !matches!(
+            kind,
+            "started" | "completed" | "failed" | "cancelled" | "closed"
+        )
+    {
         return false;
     }
 
@@ -114,10 +116,9 @@ fn index_record(state: &mut CodexChildren, raw: &Value, ordinal: u64, own_id: &s
     if kind == "started" {
         child.spawn_tool_call_id = item.get("id").and_then(Value::as_str).map(ToolCallId::new);
         child.is_active = Some(true);
-    } else if matches!(kind, "completed" | "failed" | "cancelled" | "closed") {
+    } else {
         child.is_active = Some(false);
     }
-
     true
 }
 
@@ -129,49 +130,83 @@ fn looks_encrypted(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'='))
 }
 
-// Assignment arguments are immutable for a provider call ID. Cache only that
-// lookup (including a known encrypted value), not every prompt in discovery.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn file_identity(metadata: &std::fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}:{}", metadata.dev(), metadata.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        format!("{:?}", metadata.created().ok())
+    }
+}
+
 fn parent_assignment(
     path: &std::path::Path,
     call_id: &str,
 ) -> Result<Option<String>, HarnessError> {
-    use std::{
-        fs::File,
-        io::{BufRead, BufReader, Read},
-        sync::{Mutex, OnceLock},
-    };
+    use std::sync::{Mutex, OnceLock};
     type Entry = (std::path::PathBuf, String, String, Option<String>);
     static CACHE: OnceLock<Mutex<std::collections::VecDeque<Entry>>> = OnceLock::new();
 
     let metadata =
         std::fs::metadata(path).map_err(|error| HarnessError::Operation(error.to_string()))?;
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        format!("{}:{}", metadata.dev(), metadata.ino())
-    };
-    #[cfg(not(unix))]
-    let identity = format!("{:?}", metadata.created().ok());
-
+    let identity = file_identity(&metadata);
     let cache = CACHE.get_or_init(Mutex::default);
+
+    if let Some(entry) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|entry| entry.0 == path && entry.1 == call_id && entry.2 == identity)
     {
-        let entries = cache
+        return Ok(entry.3.clone());
+    }
+
+    let Some(prompt) = scan_assignment_prompt(path, metadata.len(), call_id)? else {
+        return Ok(None);
+    };
+
+    if prompt
+        .as_ref()
+        .is_none_or(|text| text.len() <= 2 * 1024 * 1024)
+    {
+        let mut entries = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = entries
-            .iter()
-            .find(|entry| entry.0 == path && entry.1 == call_id && entry.2 == identity)
+        entries.push_back((
+            path.to_owned(),
+            call_id.to_owned(),
+            identity,
+            prompt.clone(),
+        ));
+        while entries.len() > 32
+            || entries
+                .iter()
+                .map(|entry| entry.3.as_ref().map_or(0, String::len))
+                .sum::<usize>()
+                > 2 * 1024 * 1024
         {
-            return Ok(entry.3.clone());
+            entries.pop_front();
         }
     }
 
+    Ok(prompt)
+}
+
+fn scan_assignment_prompt(
+    path: &std::path::Path,
+    len: u64,
+    call_id: &str,
+) -> Result<Option<Option<String>>, HarnessError> {
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader, Read},
+    };
+
     let file = File::open(path).map_err(|error| HarnessError::Operation(error.to_string()))?;
-    let mut reader = BufReader::new(file.take(metadata.len()));
+    let mut reader = BufReader::new(file.take(len));
     let mut bytes = Vec::new();
 
     loop {
@@ -199,59 +234,38 @@ fn parent_assignment(
             continue;
         }
 
-        let Some(raw) = std::str::from_utf8(&bytes)
+        if let Some(prompt) = std::str::from_utf8(&bytes)
             .ok()
             .and_then(|line| serde_json::from_str::<Value>(line).ok())
-        else {
-            continue;
-        };
-        let payload = &raw["payload"];
-        if raw["type"] != "response_item"
-            || payload["type"] != "function_call"
-            || payload.get("call_id").and_then(Value::as_str) != Some(call_id)
+            .and_then(|raw| extract_assignment_prompt(&raw, call_id))
         {
-            continue;
+            return Ok(Some(prompt));
         }
+    }
+}
 
-        let args = payload.get("arguments").and_then(|value| {
-            value
-                .as_str()
-                .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                .or_else(|| value.as_object().map(|_| value.clone()))
-        });
-        let prompt = args
-            .as_ref()
+fn extract_assignment_prompt(raw: &Value, call_id: &str) -> Option<Option<String>> {
+    let payload = &raw["payload"];
+    if raw["type"] != "response_item"
+        || payload["type"] != "function_call"
+        || payload.get("call_id").and_then(Value::as_str) != Some(call_id)
+    {
+        return None;
+    }
+
+    let args = payload.get("arguments").and_then(|value| {
+        value
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .or_else(|| value.as_object().map(|_| value.clone()))
+    });
+    Some(
+        args.as_ref()
             .and_then(|args| args.get("message").or_else(|| args.get("prompt")))
             .and_then(Value::as_str)
             .filter(|text| !looks_encrypted(text))
-            .map(str::to_owned);
-
-        if prompt
-            .as_ref()
-            .is_none_or(|text| text.len() <= 2 * 1024 * 1024)
-        {
-            let mut entries = cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            entries.push_back((
-                path.to_owned(),
-                call_id.to_owned(),
-                identity,
-                prompt.clone(),
-            ));
-            while entries.len() > 32
-                || entries
-                    .iter()
-                    .map(|entry| entry.3.as_ref().map_or(0, String::len))
-                    .sum::<usize>()
-                    > 2 * 1024 * 1024
-            {
-                entries.pop_front();
-            }
-        }
-
-        return Ok(prompt);
-    }
+            .map(str::to_owned),
+    )
 }
 
 fn child_index() -> &'static TranscriptDiscoveryIndex<CodexChildren> {
@@ -333,10 +347,6 @@ impl CodexTranscriptReplay {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn child_sessions(
         &self,
         request: &TranscriptReplayRequest,
@@ -349,66 +359,16 @@ impl CodexTranscriptReplay {
             index_record(state, raw, ordinal, request.provider_resume_id.as_str())
         })?;
         let mut children = state.children;
-        let activity_times = state.activity_times;
 
         for child in children.values_mut() {
-            let child_request = TranscriptReplayRequest {
-                provider_resume_id: child.provider_resume_id.clone(),
-                created_at: None,
-                ..request.clone()
-            };
-
-            match self.discover(&child_request) {
-                Ok(Some(child_path)) => {
-                    // A bounded read is sufficient for the latest work status.
-                    // Compare cross-file lifecycle timestamps so copied parent history
-                    // cannot override a spawn, and a later resumed turn can run again.
-                    {
-                        let mut status_time = activity_times
-                            .get(child.provider_resume_id.as_str())
-                            .copied()
-                            .unwrap_or(chrono::DateTime::UNIX_EPOCH);
-
-                        match TranscriptTailLines::read_cached(&child_path, 128 * 1024, "Codex") {
-                            Ok(tail) => {
-                                for (_, line) in &tail.lines {
-                                    let Ok(raw) = serde_json::from_str::<Value>(line) else {
-                                        continue;
-                                    };
-
-                                    let timestamp = record_timestamp(&raw);
-                                    if timestamp < status_time {
-                                        continue;
-                                    }
-
-                                    match raw.pointer("/payload/type").and_then(Value::as_str) {
-                                        Some("task_started") => {
-                                            child.is_active = Some(true);
-                                            status_time = timestamp;
-                                        }
-                                        Some("task_complete" | "turn_aborted") => {
-                                            child.is_active = Some(false);
-                                            status_time = timestamp;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                log::warn!("could not read Codex child activity: {error}")
-                            }
-                        }
-                    }
-                }
-                Ok(None) => {
-                    log::debug!(
-                        "Codex child transcript {} is missing",
-                        child.provider_resume_id
-                    )
-                }
-                Err(error) => log::warn!("could not discover Codex child transcript: {error}"),
-            }
+            let status_time = state
+                .activity_times
+                .get(child.provider_resume_id.as_str())
+                .copied()
+                .unwrap_or(chrono::DateTime::UNIX_EPOCH);
+            self.refresh_child_activity(request, child, status_time);
         }
+
         let mut children: Vec<_> = children.into_values().collect();
         children.sort_by_key(|child| {
             state
@@ -418,6 +378,63 @@ impl CodexTranscriptReplay {
                 .unwrap_or_default()
         });
         Ok(children)
+    }
+
+    fn refresh_child_activity(
+        &self,
+        request: &TranscriptReplayRequest,
+        child: &mut TranscriptChildSession,
+        mut status_time: chrono::DateTime<chrono::Utc>,
+    ) {
+        let child_request = TranscriptReplayRequest {
+            provider_resume_id: child.provider_resume_id.clone(),
+            created_at: None,
+            ..request.clone()
+        };
+
+        let child_path = match self.discover(&child_request) {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                log::debug!(
+                    "Codex child transcript {} is missing",
+                    child.provider_resume_id
+                );
+                return;
+            }
+            Err(error) => {
+                log::warn!("could not discover Codex child transcript: {error}");
+                return;
+            }
+        };
+
+        let tail = match TranscriptTailLines::read_cached(&child_path, 128 * 1024, "Codex") {
+            Ok(tail) => tail,
+            Err(error) => {
+                log::warn!("could not read Codex child activity: {error}");
+                return;
+            }
+        };
+
+        for (_, line) in &tail.lines {
+            let Ok(raw) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let timestamp = record_timestamp(&raw);
+            if timestamp < status_time {
+                continue;
+            }
+            match raw.pointer("/payload/type").and_then(Value::as_str) {
+                Some("task_started") => {
+                    child.is_active = Some(true);
+                    status_time = timestamp;
+                }
+                Some("task_complete" | "turn_aborted") => {
+                    child.is_active = Some(false);
+                    status_time = timestamp;
+                }
+                _ => {}
+            }
+        }
     }
 }
 

@@ -28,27 +28,19 @@ pub(crate) enum TypeSafeError {
 }
 
 impl TypeSafeError {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     #[cfg(test)]
     pub fn status(&self) -> Option<u16> {
-        match self {
-            Self::ApiError { status, .. } => Some(*status),
-            _ => None,
-        }
+        let Self::ApiError { status, .. } = self else {
+            return None;
+        };
+        Some(*status)
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn request_id(&self) -> Option<&str> {
-        match self {
-            Self::ApiError { request_id, .. } if !request_id.is_empty() => Some(request_id),
-            _ => None,
-        }
+        let Self::ApiError { request_id, .. } = self else {
+            return None;
+        };
+        (!request_id.is_empty()).then_some(request_id.as_str())
     }
 }
 

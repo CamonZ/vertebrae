@@ -48,10 +48,6 @@ impl TypeSafeClient {
         self.system_one_correlated(request, None).await
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) async fn system_one_correlated(
         &self,
         request: SystemOneRequest,
@@ -66,7 +62,9 @@ impl TypeSafeClient {
                 TypeSafeError::MalformedResponse(_) => "parse_or_validation",
                 TypeSafeError::ResponseTooLarge => "response_too_large",
                 TypeSafeError::ApiError { .. } => "http_status",
-                _ => "request_validation",
+                TypeSafeError::InvalidConfiguration(_)
+                | TypeSafeError::InvalidRequest(_)
+                | TypeSafeError::RequestSerialization(_) => "request_validation",
             };
             log::info!(target: "chat_association", "request_id={:?} phase=http_failure category={} elapsed_ms={}", run_id, category, started.elapsed().as_millis());
         }

@@ -126,10 +126,6 @@ impl GraphqlClient {
     ///
     /// Sacrum requires the daemon identity header when the bearer token is a
     /// daemon access credential rather than an account API token.
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn new_with_daemon_id(config: SacrumConfig, daemon_id: Option<&str>) -> Self {
         use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 
@@ -147,7 +143,10 @@ impl GraphqlClient {
         let client = Client::builder()
             .default_headers(default_headers)
             .build()
-            .expect("Failed to build reqwest client");
+            .unwrap_or_else(|err| {
+                log::error!("Failed to build reqwest client with default headers: {err}");
+                Client::new()
+            });
 
         let endpoint = format!("{}/graphql", config.base_url);
         let connection_identity = connection_identity(&config.base_url, &config.api_token);
@@ -209,25 +208,13 @@ impl GraphqlClient {
         &self.connection_identity
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    async fn send_request<T: DeserializeOwned>(
+    async fn send_with_recovery(
         &self,
-        query: &str,
-        variables: Value,
-        context: &str,
-    ) -> SacrumClientResult<GraphqlResponse<T>> {
-        let request_body = GraphqlRequest { query, variables };
-        let op = extract_operation_name(query);
-
-        let start = std::time::Instant::now();
-        log::info!("[GQL] {} {}", op, context);
-
+        request_body: &GraphqlRequest<'_>,
+    ) -> SacrumClientResult<reqwest::Response> {
         let mut retried = false;
-        let response = loop {
-            let mut request = self.client.post(&self.endpoint).json(&request_body);
+        loop {
+            let mut request = self.client.post(&self.endpoint).json(request_body);
             let sent_token = self.shared_token.as_ref().map(SharedBearerToken::get);
             if let Some(token) = &sent_token {
                 if token.is_empty() {
@@ -247,10 +234,23 @@ impl GraphqlClient {
                 retried = true;
                 continue;
             }
-            break response;
-        };
-        let status = response.status();
+            return Ok(response);
+        }
+    }
 
+    async fn send_request<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: Value,
+        context: &str,
+    ) -> SacrumClientResult<GraphqlResponse<T>> {
+        let request_body = GraphqlRequest { query, variables };
+        let op = extract_operation_name(query);
+        let start = std::time::Instant::now();
+        log::info!("[GQL] {} {}", op, context);
+
+        let response = self.send_with_recovery(&request_body).await?;
+        let status = response.status();
         if !status.is_success() {
             let status_code = status.as_u16();
             let message = response.text().await.unwrap_or_default();
@@ -268,7 +268,6 @@ impl GraphqlClient {
 
         let bytes = response.bytes().await?;
         let gql_response: GraphqlResponse<T> = serde_json::from_slice(&bytes)?;
-
         log::info!(
             "[GQL] {} -> {} ({}ms)",
             op,

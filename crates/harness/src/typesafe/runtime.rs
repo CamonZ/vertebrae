@@ -109,44 +109,38 @@ impl HarnessRuntime for TypeSafeRuntime {
             .map_err(|error| HarnessError::InvalidRequest(error.to_string()))?;
         let prompt = serde_json::to_string(&judgment)
             .map_err(|error| HarnessError::InvalidRequest(error.to_string()))?;
-        self.start_judgment(
-            request.run_id,
-            request.stream_id,
+        let run_request = RunRequest {
+            run_id: request.run_id,
+            stream_id: request.stream_id,
             prompt,
-            judgment,
-            event_sink,
-        )
+            config: Default::default(),
+        };
+        self.start_judgment(run_request, judgment, event_sink)
     }
 }
 
 impl TypeSafeRuntime {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn start_judgment(
         &self,
-        run_id: RunId,
-        stream_id: vertebrae_core::session::StreamId,
-        prompt: String,
+        request: RunRequest,
         judgment: SystemOneRequest,
         event_sink: Arc<dyn EventSink>,
     ) -> Result<Arc<dyn RunHandle>, HarnessError> {
-        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let run_id = request.run_id.clone();
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
         let (outcome_tx, outcome_rx) = watch::channel(OutcomeState::Pending);
-        tokio::spawn(execute_run(
-            self.client.clone(),
-            RunRequest {
-                run_id: run_id.clone(),
-                stream_id,
-                prompt,
-                config: Default::default(),
-            },
-            judgment,
-            event_sink,
-            cancel_rx,
-            outcome_tx,
-        ));
+        let client = self.client.clone();
+
+        tokio::spawn(async move {
+            let sequenced =
+                SequencedEventSink::new(Arc::new(EventSequencer::default()), event_sink);
+            let state =
+                match execute_run(&client, request, judgment, &sequenced, &mut cancel_rx).await {
+                    Ok(outcome) => OutcomeState::Ready(outcome),
+                    Err(error) => OutcomeState::Failed(error),
+                };
+            let _ = outcome_tx.send(state);
+        });
 
         Ok(Arc::new(ChannelRunHandle {
             run_id,
@@ -157,20 +151,13 @@ impl TypeSafeRuntime {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 async fn execute_run(
-    client: TypeSafeClient,
+    client: &TypeSafeClient,
     request: RunRequest,
     judgment: SystemOneRequest,
-    event_sink: Arc<dyn EventSink>,
-    mut cancel_rx: watch::Receiver<bool>,
-    outcome_tx: watch::Sender<OutcomeState<RunOutcome>>,
-) {
-    let sequenced = SequencedEventSink::new(Arc::new(EventSequencer::default()), event_sink);
+    sequenced: &SequencedEventSink,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<RunOutcome, HarnessError> {
     let thread_id = ThreadId::new(request.run_id.as_str());
     let correlation = EventCorrelation {
         thread_id: Some(thread_id.clone()),
@@ -178,52 +165,25 @@ async fn execute_run(
         ..EventCorrelation::default()
     };
 
-    if let Err(error) = sequenced
+    sequenced
         .emit_snapshot(
             request.stream_id.clone(),
             correlation.clone(),
             HarnessEventPayloadV1::TurnInput(TurnInput {
                 thread_id,
                 run_id: Some(request.run_id.clone()),
-                content: request.prompt.clone(),
+                content: request.prompt,
                 provenance: TurnInputProvenance::Human,
             }),
         )
-        .await
-    {
-        let _ = outcome_tx.send(OutcomeState::Failed(error));
-        return;
-    }
+        .await?;
 
-    let response = if *cancel_rx.borrow() {
-        None
-    } else {
-        let request_for_cancel = judgment.clone();
-        tokio::select! {
-            biased;
-            changed = cancel_rx.changed() => {
-                if changed.is_ok() && *cancel_rx.borrow() {
-                    None
-                } else {
-                    Some(client.system_one_correlated(request_for_cancel, Some(&request.run_id)).await)
-                }
-            }
-            response = client.system_one_correlated(judgment.clone(), Some(&request.run_id)) => Some(response),
-        }
-    };
-
+    let response = await_judgment(client, judgment, &request.run_id, cancel_rx).await;
     let outcome = match response.filter(|_| !*cancel_rx.borrow()) {
-        None => RunOutcome {
-            status: CompletionStatus::Cancelled,
-            result_text: None,
-            structured_output: None,
-            usage: None,
-            metrics: OutcomeMetrics::default(),
-            error: None,
-        },
+        None => cancelled_outcome(),
         Some(Ok(response)) => match successful_outcome(response) {
             Ok((outcome, usage)) => {
-                if let Err(error) = sequenced
+                sequenced
                     .emit_snapshot(
                         request.stream_id.clone(),
                         correlation.clone(),
@@ -232,11 +192,7 @@ async fn execute_run(
                             session_snapshot: None,
                         }),
                     )
-                    .await
-                {
-                    let _ = outcome_tx.send(OutcomeState::Failed(error));
-                    return;
-                }
+                    .await?;
                 outcome
             }
             Err(error) => failed_outcome(error.to_string()),
@@ -244,17 +200,47 @@ async fn execute_run(
         Some(Err(error)) => failed_outcome(type_safe_error_message(&error)),
     };
 
-    if let Err(error) = sequenced
+    sequenced
         .emit_snapshot(
             request.stream_id,
             correlation,
             HarnessEventPayloadV1::RunFinished(outcome.clone()),
         )
-        .await
-    {
-        let _ = outcome_tx.send(OutcomeState::Failed(error));
-    } else {
-        let _ = outcome_tx.send(OutcomeState::Ready(outcome));
+        .await?;
+    Ok(outcome)
+}
+
+async fn await_judgment(
+    client: &TypeSafeClient,
+    judgment: SystemOneRequest,
+    run_id: &RunId,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Option<Result<SystemOneResponse, TypeSafeError>> {
+    if *cancel_rx.borrow() {
+        return None;
+    }
+    let request_for_cancel = judgment.clone();
+    tokio::select! {
+        biased;
+        changed = cancel_rx.changed() => {
+            if changed.is_ok() && *cancel_rx.borrow() {
+                None
+            } else {
+                Some(client.system_one_correlated(request_for_cancel, Some(run_id)).await)
+            }
+        }
+        response = client.system_one_correlated(judgment, Some(run_id)) => Some(response),
+    }
+}
+
+fn cancelled_outcome() -> RunOutcome {
+    RunOutcome {
+        status: CompletionStatus::Cancelled,
+        result_text: None,
+        structured_output: None,
+        usage: None,
+        metrics: OutcomeMetrics::default(),
+        error: None,
     }
 }
 

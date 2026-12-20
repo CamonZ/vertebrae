@@ -90,16 +90,10 @@ fn probe_catalog_module() -> serde_json::Result<String> {
     ))
 }
 
-/// Create the tauri-specta builder with all commands and events registered.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn create_builder() -> Builder {
-    Builder::<tauri::Wry>::new()
-        .commands(collect_commands![
+macro_rules! registered_commands {
+    () => {
+        collect_commands![
             greet,
-            // Project management commands
             commands::get_projects,
             commands::sacrum_config_status,
             commands::get_shared_settings,
@@ -116,11 +110,9 @@ fn create_builder() -> Builder {
             commands::get_current_project_path,
             commands::set_current_project,
             commands::has_project_selected,
-            // Task commands
             commands::list_tasks,
             commands::list_ready,
             commands::get_task,
-            // Artifact commands
             commands::list_project_artifacts,
             commands::create_artifact,
             commands::update_artifact,
@@ -131,30 +123,24 @@ fn create_builder() -> Builder {
             commands::list_task_artifacts,
             commands::list_project_notifications,
             commands::mark_notifications_read,
-            // Task relationship commands
             commands::set_parent,
             commands::remove_parent,
             commands::add_dependency,
             commands::remove_dependency,
             commands::sync_dependencies,
-            // Task mutation commands
             commands::create_task,
             commands::update_task,
             commands::assign_workflow,
-            // Task deletion command
             commands::delete_task,
-            // Section mutation commands
             commands::add_section,
             commands::edit_section,
             commands::toggle_section_done,
             commands::swap_sections,
             commands::remove_section,
             commands::add_criterion_ref,
-            // Code reference commands
             commands::add_code_ref,
             commands::remove_code_refs,
             commands::replace_code_refs,
-            // Workflow commands
             commands::list_workflows,
             commands::get_workflow,
             commands::get_workflow_with_tasks,
@@ -164,7 +150,6 @@ fn create_builder() -> Builder {
             commands::create_workflow_transition,
             commands::delete_workflow_transition,
             commands::update_workflow,
-            // Execution commands
             commands::get_task_executions,
             commands::get_execution,
             commands::get_execution_logs,
@@ -175,18 +160,15 @@ fn create_builder() -> Builder {
             commands::get_human_input_draft,
             commands::set_human_input_draft,
             commands::submit_human_input_draft,
-            // Step commands (first-class workflow steps)
             commands::list_steps_for_workflow,
             commands::get_step,
             commands::create_step,
             commands::update_step,
             commands::delete_step,
-            // Workflow execution commands
             commands::run_workflow,
             commands::stop_run,
             commands::orchestrate_task,
             commands::stop_orchestrator,
-            // Provider-neutral local chat commands
             commands::get_supported_local_chat_harnesses,
             commands::get_local_file_editors,
             commands::get_local_font_families,
@@ -272,7 +254,6 @@ fn create_builder() -> Builder {
             commands::save_worktree_file,
             commands::delete_local_chat_annotations,
             commands::resolve_permission_request,
-            // WebSocket status command
             commands::get_websocket_status,
             commands::get_sacrum_connection_identity,
             commands::list_daemon_fleet,
@@ -285,26 +266,27 @@ fn create_builder() -> Builder {
             commands::revoke_daemon,
             commands::unregister_daemon,
             commands::rotate_daemon_credentials,
-            // Application lifecycle
             commands::quit_application,
-            // Update diagnostics
             commands::check_gui_update_channels,
             commands::check_local_backend_update,
             commands::apply_approved_local_backend_update,
             commands::diagnose_gui_update_check,
-            // Installer flow commands (first-run welcome screen)
             install::installation_status,
             install::install_components,
             update::apply_approved_component_update,
             update::relaunch_application,
-            // Vertebrae model download (Settings)
             vertebrae_model::get_vertebrae_model,
             vertebrae_model::download_vertebrae_model,
             vertebrae_model::cancel_vertebrae_model_download,
             vertebrae_model::delete_vertebrae_model,
             vertebrae_model::set_vertebrae_model_path,
-        ])
-        .events(collect_events![
+        ]
+    };
+}
+
+macro_rules! registered_events {
+    () => {
+        collect_events![
             commands::chat_catalog::ReviewThreadChanged,
             commands::ReviewStoryProgress,
             commands::chat_catalog::ReviewThreadCatalogRecovered,
@@ -329,7 +311,6 @@ fn create_builder() -> Builder {
             crate::events::TaskRelationsChangedEvent,
             SectionChangedEvent,
             PermissionRequestEvent,
-            // Provider-neutral local chat events
             LocalChatSessionInitEvent,
             LocalChatTurnStartedEvent,
             crate::local_chat::LocalChatSteeringInputEvent,
@@ -347,20 +328,21 @@ fn create_builder() -> Builder {
             LocalChatBackgroundRosterEvent,
             LocalChatAnnotationEvent,
             vertebrae_model::VertebraeModelSnapshot,
-        ])
+        ]
+    };
+}
+
+fn create_builder() -> Builder {
+    Builder::<tauri::Wry>::new()
+        .commands(registered_commands!())
+        .events(registered_events!())
         .typ::<vertebrae_code_scoring::catalog::ProbeCatalog>()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn run() {
     let builder = create_builder();
-    let tauri_app_builder = tauri::Builder::default()
+    let app = match tauri::Builder::default()
         .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
         .manage(commands::chat_catalog::ReviewThreadObservations::default())
@@ -380,210 +362,224 @@ pub fn run() {
             tauri_plugin_log::Builder::default()
                 .level(log::LevelFilter::Info)
                 .build(),
-        );
-
-    tauri_app_builder
+        )
         .invoke_handler(builder.invoke_handler())
-        .setup(move |app| {
-            builder.mount_events(app);
-
-            if let Err(error) = install::install_added_upgrade_components() {
-                log::warn!("[STARTUP] Could not install a bundled upgrade component: {}", error.message);
-            }
-
-            let (observability_config, provider_profiles) =
-                match vertebrae_sacrum_client::load_config_file() {
-                    Ok(config) => (config.observability, config.providers),
-                    Err(error) => {
-                        log::warn!("Failed to load config.toml; OpenTelemetry collection and custom providers are disabled: {error}");
-                        (
-                            vertebrae_sacrum_client::ObservabilityConfig::default(),
-                            Default::default(),
-                        )
-                    }
-                };
-            for (id, profile) in &provider_profiles {
-                match profile.validate(id) {
-                    Ok(()) => log::info!(
-                        "[STARTUP] Custom provider '{id}' configured for the {} harness",
-                        profile.harness
-                    ),
-                    Err(error) => log::warn!("[STARTUP] Ignoring invalid custom provider: {error}"),
-                }
-            }
-            let telemetry_guard = tauri::async_runtime::block_on(async move {
-                telemetry::TelemetryGuard::initialize(observability_config)
-            });
-            app.manage(telemetry_guard);
-
-            // Keep the provider-neutral managed skill bundle outside project
-            // initialization. Provider integrations discover this app-data
-            // root directly and never need project-local skill links.
-            match provision_managed_skills() {
-                Ok((root, installed)) => log::info!(
-                    "[STARTUP] Staged {installed} managed skill files in {}",
-                    root.display()
-                ),
-                Err(error) => log::warn!("[STARTUP] Failed to stage managed skills: {error}"),
-            }
-
-            // Local chat sessions receive the agent-context root index with
-            // absolute links into this staged copy and read docs on demand.
-            match provision_agent_context_docs() {
-                Ok((root, installed)) => log::info!(
-                    "[STARTUP] Staged {installed} agent-context docs in {}",
-                    root.display()
-                ),
-                Err(error) => log::warn!("[STARTUP] Failed to stage agent-context docs: {error}"),
-            }
-
-            // Initialize project configuration
-            let project_config = ProjectConfig::new().expect("Failed to initialize project config");
-            let current_slug = project_config.get_current_project();
-            let compatibility_working_dir = current_slug
-                .as_deref()
-                .and_then(|slug| {
-                    project_config
-                        .get_projects()
-                        .into_iter()
-                        .find(|project| project.slug == slug)
-                })
-                .map(|project| PathBuf::from(project.path))
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_else(|| PathBuf::from("."));
-            let claude_startup_capabilities =
-                ClaudeStartupCapabilities::resolve(&compatibility_working_dir);
-            if let Some(diagnostic) = &claude_startup_capabilities.shell_environment.diagnostic {
-                log::warn!("[STARTUP] Using the GUI environment after shell startup failure: {diagnostic}");
-            }
-            match (
-                &claude_startup_capabilities.plugin_resolution.plugin_root,
-                &claude_startup_capabilities.plugin_resolution.warning,
-            ) {
-                (Some(plugin_root), _) => log::info!(
-                    "[STARTUP] Cached Claude installed-skill compatibility: {}",
-                    plugin_root.display()
-                ),
-                (None, Some(warning)) => {
-                    log::warn!("[STARTUP] Cached Claude installed-skill compatibility: {warning}")
-                }
-                (None, None) => {
-                    log::info!("[STARTUP] Cached Claude installed-skill compatibility: unavailable")
-                }
-            }
-            log::info!(
-                "[STARTUP] Claude provider, compatibility, and skill discovery are cached until restart"
-            );
-
-            let local_backend_startup = tauri::async_runtime::block_on(
-                local_backend::ensure_for_startup(),
-            );
-            if let Err(error) = &local_backend_startup {
-                log::warn!("[STARTUP] Failed to ensure the configured local backend: {error}");
-            }
-
-            let sacrum_config = if local_backend_startup.is_err() {
-                None
-            } else if current_slug.is_none() {
-                SacrumConfig::load_account().ok()
-            } else {
-                current_slug.as_deref().and_then(|slug| {
-                    match SacrumConfig::load_for_project(slug) {
-                        Ok(config) => {
-                            log::info!(
-                                "Found Sacrum config for project '{}' with ID: {}",
-                                slug,
-                                config.project_id
-                            );
-                            Some(config)
-                        }
-                        Err(e) => {
-                            log::info!("Failed to load config for project '{}': {}", slug, e);
-                            None
-                        }
-                    }
-                })
-            };
-
-            let (service, client_arc) = match sacrum_config.as_ref() {
-                Some(config) => {
-                    let client = GraphqlClient::new(config.clone());
-                    let client_arc = std::sync::Arc::new(client);
-                    (current_slug.as_ref().map(|_| client_arc.clone()), Some(client_arc))
-                }
-                None => (None, None),
-            };
-
-            // Manage application state with optional services
-            app.manage(AppState {
-                services: RwLock::new(service),
-                sacrum_client: RwLock::new(client_arc),
-                project_config,
-            });
-
-            // Initialize local chat session manager (owns Claude + Codex harnesses)
-            let annotation_store = LocalChatAnnotationStore::in_app_data_dir(
-                local_chat::LocalChatEventSink::tauri(app.handle().clone()),
-            );
-            let local_chat_manager =
-                LocalChatSessionManager::with_claude_startup_capabilities(
-                    claude_startup_capabilities,
-                    provider_profiles,
-                )
-                .with_annotation_store(annotation_store.clone());
-            local_chat_manager.prewarm();
-            app.manage(local_chat_manager);
-            app.manage(annotation_store);
-            log::info!("[STARTUP] Local chat session manager initialized");
-
-            match vertebrae_model::VertebraeModel::for_app(app.handle().clone()) {
-                Ok(model) => {
-                    app.manage(model);
-                }
-                Err(error) => log::warn!("[STARTUP] Vertebrae model unavailable: {error}"),
-            }
-
-            // Start WebSocket connection to Sacrum for real-time updates
-            let socket = if let Some(config) = sacrum_config {
-                log::info!("[STARTUP] Starting WebSocket connection to Sacrum");
-                let mut socket = websocket_client::SacrumSocket::new(
-                    config.base_url,
-                    config.api_token,
-                );
-                socket.connect(app.handle());
-                socket
-            } else {
-                log::info!("[STARTUP] No project config available, WebSocket starts disconnected");
-                websocket_client::SacrumSocket::disconnected()
-            };
-            // Always manage socket so the command can access it.
-            // Wrapped in a Mutex so set_current_project can swap it out when the
-            // user selects a different project at runtime.
-            app.manage(tokio::sync::Mutex::new(socket));
-
-            Ok(())
-        })
+        .setup(move |app| setup_application(app, builder))
         .build(tauri::generate_context!())
-        .expect("error while building Tauri application")
-        .run(|app_handle, event| {
-            if matches!(event, RunEvent::ExitRequested { .. }) {
-                log::info!("[SHUTDOWN] Closing active local chat harness sessions");
-                let local_chat_manager = app_handle.state::<LocalChatSessionManager>();
-                tauri::async_runtime::block_on(local_chat_manager.shutdown());
+    {
+        Ok(app) => app,
+        Err(error) => {
+            log::error!("error while building Tauri application: {error}");
+            std::process::exit(1);
+        }
+    };
 
-                log::info!("[SHUTDOWN] Closing Sacrum websocket");
-                let socket = app_handle
-                    .state::<tokio::sync::Mutex<websocket_client::SacrumSocket>>();
-                tauri::async_runtime::block_on(async {
-                    socket.lock().await.shutdown().await;
-                });
+    app.run(handle_run_event);
+}
 
-                if let Some(telemetry) = app_handle.try_state::<telemetry::TelemetryGuard>() {
-                    log::info!("[SHUTDOWN] Flushing configured OpenTelemetry exporters");
-                    telemetry.shutdown();
-                }
-            }
+fn setup_application(
+    app: &mut tauri::App,
+    builder: Builder,
+) -> Result<(), Box<dyn std::error::Error>> {
+    builder.mount_events(app);
+    if let Err(error) = install::install_added_upgrade_components() {
+        log::warn!(
+            "[STARTUP] Could not install a bundled upgrade component: {}",
+            error.message
+        );
+    }
+
+    let provider_profiles = init_startup_telemetry_and_providers(app);
+    provision_startup_assets();
+
+    let project_config = ProjectConfig::new()
+        .map_err(|error| format!("Failed to initialize project config: {error}"))?;
+    let current_slug = project_config.get_current_project();
+    let compatibility_working_dir =
+        resolve_compatibility_working_dir(&project_config, current_slug.as_deref());
+    let claude_startup_capabilities = resolve_claude_capabilities(&compatibility_working_dir);
+
+    let sacrum_config = load_startup_sacrum_config(current_slug.as_deref());
+    let (service, client_arc) = match sacrum_config.as_ref() {
+        Some(config) => {
+            let client_arc = std::sync::Arc::new(GraphqlClient::new(config.clone()));
+            (
+                current_slug.as_ref().map(|_| client_arc.clone()),
+                Some(client_arc),
+            )
+        }
+        None => (None, None),
+    };
+    app.manage(AppState {
+        services: RwLock::new(service),
+        sacrum_client: RwLock::new(client_arc),
+        project_config,
+    });
+
+    let annotation_store = LocalChatAnnotationStore::in_app_data_dir(
+        local_chat::LocalChatEventSink::tauri(app.handle().clone()),
+    );
+    let local_chat_manager = LocalChatSessionManager::with_claude_startup_capabilities(
+        claude_startup_capabilities,
+        provider_profiles,
+    )
+    .with_annotation_store(annotation_store.clone());
+    local_chat_manager.prewarm();
+    app.manage(local_chat_manager);
+    app.manage(annotation_store);
+    log::info!("[STARTUP] Local chat session manager initialized");
+
+    match vertebrae_model::VertebraeModel::for_app(app.handle().clone()) {
+        Ok(model) => {
+            app.manage(model);
+        }
+        Err(error) => log::warn!("[STARTUP] Vertebrae model unavailable: {error}"),
+    }
+
+    let socket = if let Some(config) = sacrum_config {
+        log::info!("[STARTUP] Starting WebSocket connection to Sacrum");
+        let mut socket = websocket_client::SacrumSocket::new(config.base_url, config.api_token);
+        socket.connect(app.handle());
+        socket
+    } else {
+        log::info!("[STARTUP] No project config available, WebSocket starts disconnected");
+        websocket_client::SacrumSocket::disconnected()
+    };
+    app.manage(tokio::sync::Mutex::new(socket));
+    Ok(())
+}
+
+fn init_startup_telemetry_and_providers(
+    app: &tauri::App,
+) -> std::collections::BTreeMap<vertebrae_core::ProviderId, vertebrae_core::ProviderProfile> {
+    let (observability_config, provider_profiles) = match vertebrae_sacrum_client::load_config_file(
+    ) {
+        Ok(config) => (config.observability, config.providers),
+        Err(error) => {
+            log::warn!("Failed to load config.toml; OpenTelemetry collection and custom providers are disabled: {error}");
+            (
+                vertebrae_sacrum_client::ObservabilityConfig::default(),
+                Default::default(),
+            )
+        }
+    };
+    for (id, profile) in &provider_profiles {
+        match profile.validate(id) {
+            Ok(()) => log::info!(
+                "[STARTUP] Custom provider '{id}' configured for the {} harness",
+                profile.harness
+            ),
+            Err(error) => log::warn!("[STARTUP] Ignoring invalid custom provider: {error}"),
+        }
+    }
+    let telemetry_guard = tauri::async_runtime::block_on(async move {
+        telemetry::TelemetryGuard::initialize(observability_config)
+    });
+    app.manage(telemetry_guard);
+    provider_profiles
+}
+
+fn provision_startup_assets() {
+    match provision_managed_skills() {
+        Ok((root, installed)) => log::info!(
+            "[STARTUP] Staged {installed} managed skill files in {}",
+            root.display()
+        ),
+        Err(error) => log::warn!("[STARTUP] Failed to stage managed skills: {error}"),
+    }
+    match provision_agent_context_docs() {
+        Ok((root, installed)) => log::info!(
+            "[STARTUP] Staged {installed} agent-context docs in {}",
+            root.display()
+        ),
+        Err(error) => log::warn!("[STARTUP] Failed to stage agent-context docs: {error}"),
+    }
+}
+
+fn resolve_compatibility_working_dir(
+    project_config: &ProjectConfig,
+    current_slug: Option<&str>,
+) -> PathBuf {
+    current_slug
+        .and_then(|slug| {
+            project_config
+                .get_projects()
+                .into_iter()
+                .find(|project| project.slug == slug)
         })
+        .map(|project| PathBuf::from(project.path))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn resolve_claude_capabilities(working_dir: &std::path::Path) -> ClaudeStartupCapabilities {
+    let capabilities = ClaudeStartupCapabilities::resolve(working_dir);
+    if let Some(diagnostic) = &capabilities.shell_environment.diagnostic {
+        log::warn!("[STARTUP] Using the GUI environment after shell startup failure: {diagnostic}");
+    }
+    match (
+        &capabilities.plugin_resolution.plugin_root,
+        &capabilities.plugin_resolution.warning,
+    ) {
+        (Some(plugin_root), _) => log::info!(
+            "[STARTUP] Cached Claude installed-skill compatibility: {}",
+            plugin_root.display()
+        ),
+        (None, Some(warning)) => {
+            log::warn!("[STARTUP] Cached Claude installed-skill compatibility: {warning}")
+        }
+        (None, None) => {
+            log::info!("[STARTUP] Cached Claude installed-skill compatibility: unavailable")
+        }
+    }
+    log::info!(
+        "[STARTUP] Claude provider, compatibility, and skill discovery are cached until restart"
+    );
+    capabilities
+}
+
+fn load_startup_sacrum_config(current_slug: Option<&str>) -> Option<SacrumConfig> {
+    if let Err(error) = tauri::async_runtime::block_on(local_backend::ensure_for_startup()) {
+        log::warn!("[STARTUP] Failed to ensure the configured local backend: {error}");
+        return None;
+    }
+    let Some(slug) = current_slug else {
+        return SacrumConfig::load_account().ok();
+    };
+    match SacrumConfig::load_for_project(slug) {
+        Ok(config) => {
+            log::info!(
+                "Found Sacrum config for project '{}' with ID: {}",
+                slug,
+                config.project_id
+            );
+            Some(config)
+        }
+        Err(error) => {
+            log::info!("Failed to load config for project '{}': {}", slug, error);
+            None
+        }
+    }
+}
+
+fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
+    if !matches!(event, RunEvent::ExitRequested { .. }) {
+        return;
+    }
+    log::info!("[SHUTDOWN] Closing active local chat harness sessions");
+    let local_chat_manager = app_handle.state::<LocalChatSessionManager>();
+    tauri::async_runtime::block_on(local_chat_manager.shutdown());
+
+    log::info!("[SHUTDOWN] Closing Sacrum websocket");
+    let socket = app_handle.state::<tokio::sync::Mutex<websocket_client::SacrumSocket>>();
+    tauri::async_runtime::block_on(async {
+        socket.lock().await.shutdown().await;
+    });
+
+    if let Some(telemetry) = app_handle.try_state::<telemetry::TelemetryGuard>() {
+        log::info!("[SHUTDOWN] Flushing configured OpenTelemetry exporters");
+        telemetry.shutdown();
+    }
 }
 
 fn provision_managed_skills() -> Result<(PathBuf, usize), String> {

@@ -224,32 +224,52 @@ fn precedence(change: &DeclarationChange) -> u8 {
     }
 }
 
+struct Entry {
+    diff: DeclarationDiff,
+    named_new: bool,
+    edits: Vec<SemanticChange>,
+}
+
+impl Entry {
+    fn into_diff(self) -> DeclarationDiff {
+        let mut diff = self.diff;
+        let main = self
+            .edits
+            .iter()
+            .enumerate()
+            .filter(|(_, change)| change.declares)
+            .filter_map(|(index, change)| Some((index, whole(change)?)))
+            .min_by_key(|(_, change)| precedence(change));
+        if let Some((index, change)) = &main {
+            diff.change = change.clone();
+            diff.facts = self.edits[*index].facts.clone();
+        }
+        diff.parts = self
+            .edits
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| main.as_ref().map(|(main, _)| main) != Some(index))
+            .map(|(_, change)| part(change))
+            .collect();
+        diff
+    }
+}
+
 /// Node-level changes (in line order) by declaration, in order of each
 /// declaration's first change. Scopes are named as on the new side where
 /// a change was seen there.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn group(changes: Vec<SemanticChange>) -> Vec<DeclarationDiff> {
-    struct Entry {
-        diff: DeclarationDiff,
-        /// Its names come from the new side.
-        named_new: bool,
-        edits: Vec<SemanticChange>,
-    }
     let mut entries: Vec<Entry> = Vec::new();
     for change in changes {
         let new_side = !matches!(change.edit, Edit::Delete { .. });
         let declared = change.declares && whole(&change).is_some();
         let mut scope = change.scope.clone();
-        // The declaration changed as a whole is the subject; otherwise the
-        // innermost container around the change.
         if !declared {
             scope.retain(|segment| !segment.kind.member());
         }
         let subject = scope.pop();
         scope.retain(|segment| !segment.kind.member());
+
         let found = entries
             .iter()
             .position(|entry| same_place(&entry.diff, &scope, subject.as_ref()));
@@ -275,29 +295,5 @@ pub(crate) fn group(changes: Vec<SemanticChange>) -> Vec<DeclarationDiff> {
         }
         entry.edits.push(change);
     }
-    entries
-        .into_iter()
-        .map(|entry| {
-            let mut diff = entry.diff;
-            let main = entry
-                .edits
-                .iter()
-                .enumerate()
-                .filter(|(_, change)| change.declares)
-                .filter_map(|(index, change)| Some((index, whole(change)?)))
-                .min_by_key(|(_, change)| precedence(change));
-            if let Some((index, change)) = &main {
-                diff.change = change.clone();
-                diff.facts = entry.edits[*index].facts.clone();
-            }
-            diff.parts = entry
-                .edits
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| main.as_ref().map(|(main, _)| main) != Some(index))
-                .map(|(_, change)| part(change))
-                .collect();
-            diff
-        })
-        .collect()
+    entries.into_iter().map(Entry::into_diff).collect()
 }

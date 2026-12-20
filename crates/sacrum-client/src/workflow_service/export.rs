@@ -138,10 +138,6 @@ impl GraphqlClient {
         Ok(workflow)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn validate_export_snapshot(snapshot: &WorkflowExportSnapshot) -> ServiceResult<()> {
         let workflow_ids: HashSet<&str> = snapshot
             .workflows
@@ -162,86 +158,8 @@ impl GraphqlClient {
                     workflow.id, workflow.project_id, snapshot.project_id
                 )));
             }
-
-            let step_ids: HashSet<&str> = workflow
-                .workflow_steps
-                .iter()
-                .map(|step| step.id.as_str())
-                .collect();
-            if step_ids.len() != workflow.workflow_steps.len() {
-                return Err(ServiceError::invalid_input(format!(
-                    "workflow {} export contains duplicate step IDs",
-                    workflow.id
-                )));
-            }
-            if step_ids
-                .iter()
-                .any(|step_id| !all_step_ids.insert(*step_id))
-            {
-                return Err(ServiceError::invalid_input(
-                    "workflow export contains duplicate step IDs across workflows",
-                ));
-            }
-
-            if let Some(initial_step_id) = &workflow.initial_step_id
-                && !step_ids.contains(initial_step_id.as_str())
-            {
-                return Err(ServiceError::invalid_input(format!(
-                    "workflow {} export references missing initial step {}",
-                    workflow.id, initial_step_id
-                )));
-            }
-
-            for step in &workflow.workflow_steps {
-                if step.workflow_id != workflow.id {
-                    return Err(ServiceError::invalid_input(format!(
-                        "step {} belongs to workflow {}, expected {}",
-                        step.id, step.workflow_id, workflow.id
-                    )));
-                }
-                if step.project_id != snapshot.project_id {
-                    return Err(ServiceError::invalid_input(format!(
-                        "step {} belongs to project {}, expected {}",
-                        step.id, step.project_id, snapshot.project_id
-                    )));
-                }
-                for transition in &step.transitions {
-                    if !step_ids.contains(transition.to_step_id.as_str()) {
-                        return Err(ServiceError::invalid_input(format!(
-                            "step {} transition {} references missing step {}",
-                            step.id, transition.id, transition.to_step_id
-                        )));
-                    }
-                }
-            }
-
-            for transition in &workflow.transitions {
-                let Some(target_workflow) = snapshot
-                    .workflows
-                    .iter()
-                    .find(|candidate| candidate.id == transition.to_workflow_id)
-                else {
-                    return Err(closed_bundle_error(
-                        &workflow.id,
-                        &transition.to_workflow_id,
-                        format!(
-                            "workflow transition {} has missing destination workflow {}",
-                            transition.id, transition.to_workflow_id
-                        ),
-                    ));
-                };
-                if let Some(target_step_id) = &transition.target_step_id
-                    && !target_workflow
-                        .workflow_steps
-                        .iter()
-                        .any(|step| step.id == *target_step_id)
-                {
-                    return Err(ServiceError::invalid_input(format!(
-                        "workflow {} transition {} references missing target step {} in workflow {}",
-                        workflow.id, transition.id, target_step_id, target_workflow.id
-                    )));
-                }
-            }
+            validate_workflow_steps(&snapshot.project_id, workflow, &mut all_step_ids)?;
+            validate_workflow_transitions(snapshot, workflow)?;
         }
 
         Ok(())
@@ -273,13 +191,121 @@ impl ReferenceMaps {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn validate_workflow_steps<'a>(
+    project_id: &str,
+    workflow: &'a WorkflowExport,
+    all_step_ids: &mut HashSet<&'a str>,
+) -> ServiceResult<()> {
+    let step_ids: HashSet<&str> = workflow
+        .workflow_steps
+        .iter()
+        .map(|step| step.id.as_str())
+        .collect();
+    if step_ids.len() != workflow.workflow_steps.len() {
+        return Err(ServiceError::invalid_input(format!(
+            "workflow {} export contains duplicate step IDs",
+            workflow.id
+        )));
+    }
+    if step_ids
+        .iter()
+        .any(|step_id| !all_step_ids.insert(*step_id))
+    {
+        return Err(ServiceError::invalid_input(
+            "workflow export contains duplicate step IDs across workflows",
+        ));
+    }
+    if let Some(initial_step_id) = &workflow.initial_step_id
+        && !step_ids.contains(initial_step_id.as_str())
+    {
+        return Err(ServiceError::invalid_input(format!(
+            "workflow {} export references missing initial step {}",
+            workflow.id, initial_step_id
+        )));
+    }
+
+    for step in &workflow.workflow_steps {
+        if step.workflow_id != workflow.id {
+            return Err(ServiceError::invalid_input(format!(
+                "step {} belongs to workflow {}, expected {}",
+                step.id, step.workflow_id, workflow.id
+            )));
+        }
+        if step.project_id != project_id {
+            return Err(ServiceError::invalid_input(format!(
+                "step {} belongs to project {}, expected {}",
+                step.id, step.project_id, project_id
+            )));
+        }
+        for transition in &step.transitions {
+            if !step_ids.contains(transition.to_step_id.as_str()) {
+                return Err(ServiceError::invalid_input(format!(
+                    "step {} transition {} references missing step {}",
+                    step.id, transition.id, transition.to_step_id
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_workflow_transitions(
+    snapshot: &WorkflowExportSnapshot,
+    workflow: &WorkflowExport,
+) -> ServiceResult<()> {
+    for transition in &workflow.transitions {
+        let Some(target_workflow) = snapshot
+            .workflows
+            .iter()
+            .find(|candidate| candidate.id == transition.to_workflow_id)
+        else {
+            return Err(closed_bundle_error(
+                &workflow.id,
+                &transition.to_workflow_id,
+                format!(
+                    "workflow transition {} has missing destination workflow {}",
+                    transition.id, transition.to_workflow_id
+                ),
+            ));
+        };
+        if let Some(target_step_id) = &transition.target_step_id
+            && !target_workflow
+                .workflow_steps
+                .iter()
+                .any(|step| step.id == *target_step_id)
+        {
+            return Err(ServiceError::invalid_input(format!(
+                "workflow {} transition {} references missing target step {} in workflow {}",
+                workflow.id, transition.id, target_step_id, target_workflow.id
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<WorkflowBundleManifest> {
     let mut refs = ReferenceMaps::default();
+    let workflows = build_workflow_manifests(snapshot, &mut refs)?;
+    let step_edges = build_step_edges(snapshot, &refs)?;
+    let workflow_edges = build_workflow_edges(snapshot, &refs)?;
+
+    let bundle = WorkflowBundleManifest {
+        workflows,
+        step_edges,
+        workflow_edges,
+    };
+    bundle.validate().map_err(|error| {
+        ServiceError::invalid_input(format!("workflow export validation failed: {error}"))
+    })?;
+    Ok(bundle)
+}
+
+fn build_workflow_manifests(
+    snapshot: &WorkflowExportSnapshot,
+    refs: &mut ReferenceMaps,
+) -> ServiceResult<Vec<WorkflowManifest>> {
     let workflow_order = ordered_workflows(&snapshot.workflows);
     let mut workflow_names = BTreeMap::new();
     for workflow in &workflow_order {
@@ -288,13 +314,13 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
         refs.workflow_refs.insert(workflow.id.clone(), workflow_ref);
     }
 
-    let mut workflow_manifests = Vec::with_capacity(snapshot.workflows.len());
+    let mut manifests = Vec::with_capacity(snapshot.workflows.len());
     for workflow in &workflow_order {
         let workflow_ref = refs
             .workflow_refs
             .get(&workflow.id)
-            .expect("every workflow has a generated ref")
-            .clone();
+            .cloned()
+            .ok_or_else(|| missing_ref("workflow", &workflow.id))?;
         let step_order = ordered_steps(&workflow.workflow_steps);
         let mut step_names = BTreeMap::new();
         for step in &step_order {
@@ -320,10 +346,10 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
 
         let steps = step_order
             .iter()
-            .map(|step| convert_step(step, &workflow.id, &workflow_ref, &refs))
+            .map(|step| convert_step(step, &workflow.id, &workflow_ref, refs))
             .collect::<ServiceResult<Vec<_>>>()?;
 
-        workflow_manifests.push(WorkflowManifest {
+        manifests.push(WorkflowManifest {
             workflow_ref,
             name: workflow.name.clone(),
             description: workflow.description.clone(),
@@ -337,6 +363,13 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
         });
     }
 
+    Ok(manifests)
+}
+
+fn build_step_edges(
+    snapshot: &WorkflowExportSnapshot,
+    refs: &ReferenceMaps,
+) -> ServiceResult<Vec<StepEdge>> {
     let mut step_edges = Vec::new();
     for workflow in &snapshot.workflows {
         for step in &workflow.workflow_steps {
@@ -363,7 +396,7 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
                 let session = transition
                     .session
                     .as_ref()
-                    .map(|session| edge_session(session, &from, &refs))
+                    .map(|session| edge_session(session, &from, refs))
                     .transpose()
                     .map_err(|step_id| {
                         ServiceError::invalid_input(format!(
@@ -380,7 +413,13 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
             }
         }
     }
+    Ok(step_edges)
+}
 
+fn build_workflow_edges(
+    snapshot: &WorkflowExportSnapshot,
+    refs: &ReferenceMaps,
+) -> ServiceResult<Vec<WorkflowEdge>> {
     let mut workflow_edges = Vec::new();
     for workflow in &snapshot.workflows {
         let from_workflow_ref = refs
@@ -427,16 +466,7 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
             });
         }
     }
-
-    let bundle = WorkflowBundleManifest {
-        workflows: workflow_manifests,
-        step_edges,
-        workflow_edges,
-    };
-    bundle.validate().map_err(|error| {
-        ServiceError::invalid_input(format!("workflow export validation failed: {error}"))
-    })?;
-    Ok(bundle)
+    Ok(workflow_edges)
 }
 
 /// Names an edge directive's conversation step by its ref in the edge's

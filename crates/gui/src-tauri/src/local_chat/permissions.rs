@@ -93,10 +93,6 @@ fn required_nonempty_string(
 }
 
 #[cfg(unix)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn parse_ask_user_question_input(input: &serde_json::Value) -> Result<Vec<UserQuestion>, String> {
     let questions = input
         .get("questions")
@@ -110,57 +106,37 @@ fn parse_ask_user_question_input(input: &serde_json::Value) -> Result<Vec<UserQu
         .iter()
         .enumerate()
         .map(|(index, value)| {
-            let record = value.as_object().ok_or_else(|| {
-                format!("AskUserQuestion question {} must be an object", index + 1)
-            })?;
-            let question_context = format!("AskUserQuestion question {}", index + 1);
+            let ctx = format!("AskUserQuestion question {}", index + 1);
+            let record = value
+                .as_object()
+                .ok_or_else(|| format!("{ctx} must be an object"))?;
             let options = record
                 .get("options")
                 .and_then(serde_json::Value::as_array)
-                .ok_or_else(|| {
-                    format!(
-                        "AskUserQuestion question {} must contain an options array",
-                        index + 1
-                    )
-                })?
+                .ok_or_else(|| format!("{ctx} must contain an options array"))?
                 .iter()
                 .enumerate()
-                .map(|(option_index, option)| {
-                    let option = option.as_object().ok_or_else(|| {
-                        format!(
-                            "AskUserQuestion question {} option {} must be an object",
-                            index + 1,
-                            option_index + 1
-                        )
-                    })?;
-                    let option_context = format!(
-                        "AskUserQuestion question {} option {}",
-                        index + 1,
-                        option_index + 1
-                    );
+                .map(|(opt_index, option)| {
+                    let opt_ctx = format!("{ctx} option {}", opt_index + 1);
+                    let option = option
+                        .as_object()
+                        .ok_or_else(|| format!("{opt_ctx} must be an object"))?;
                     Ok(UserQuestionOption {
-                        label: required_nonempty_string(option, "label", &option_context)?,
-                        description: required_nonempty_string(
-                            option,
-                            "description",
-                            &option_context,
-                        )?,
+                        label: required_nonempty_string(option, "label", &opt_ctx)?,
+                        description: required_nonempty_string(option, "description", &opt_ctx)?,
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
 
             Ok(UserQuestion {
-                question: required_nonempty_string(record, "question", &question_context)?,
-                header: required_nonempty_string(record, "header", &question_context)?,
+                question: required_nonempty_string(record, "question", &ctx)?,
+                header: required_nonempty_string(record, "header", &ctx)?,
                 options,
                 multi_select: match record.get("multiSelect") {
                     None => false,
-                    Some(value) => value.as_bool().ok_or_else(|| {
-                        format!(
-                            "AskUserQuestion question {} requires boolean multiSelect",
-                            index + 1
-                        )
-                    })?,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| format!("{ctx} requires boolean multiSelect"))?,
                 },
             })
         })
@@ -388,15 +364,16 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub(crate) fn start_socket<R: tauri::Runtime>(
-        &self,
+    fn bind_permission_socket(
         session_id: &str,
-        app_handle: tauri::AppHandle<R>,
-    ) -> Result<PermissionSocketGuard, String> {
+    ) -> Result<
+        (
+            std::path::PathBuf,
+            std::path::PathBuf,
+            std::os::unix::net::UnixListener,
+        ),
+        String,
+    > {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::UnixListener;
@@ -428,11 +405,21 @@ impl PermissionBridge {
         listener
             .set_nonblocking(true)
             .map_err(|err| format!("failed to set permission socket nonblocking: {err}"))?;
+        Ok((path, directory, listener))
+    }
 
+    #[cfg(unix)]
+    pub(crate) fn start_socket<R: tauri::Runtime>(
+        &self,
+        session_id: &str,
+        app_handle: tauri::AppHandle<R>,
+    ) -> Result<PermissionSocketGuard, String> {
+        let (path, directory, listener) = Self::bind_permission_socket(session_id)?;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_for_thread = stop.clone();
         let session_id_for_listener = session_id.to_string();
         let bridge = self.clone();
+
         std::thread::spawn(move || {
             while !stop_for_thread.load(std::sync::atomic::Ordering::Relaxed) {
                 match listener.accept() {
@@ -550,69 +537,78 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    fn read_permission_socket_request(
+        stream: &mut std::os::unix::net::UnixStream,
+    ) -> Result<PermissionSocketRequest, String> {
+        stream
+            .set_nonblocking(false)
+            .map_err(|err| format!("failed to make permission socket blocking: {err}"))?;
+        stream
+            .set_read_timeout(Some(PERMISSION_SOCKET_READ_TIMEOUT))
+            .map_err(|err| format!("failed to set permission socket read timeout: {err}"))?;
+        let reader_stream = stream
+            .try_clone()
+            .map_err(|err| format!("failed to clone permission socket stream: {err}"))?;
+        let mut reader = std::io::BufReader::new(reader_stream);
+        let mut line = String::new();
+        let bytes = reader
+            .read_line(&mut line)
+            .map_err(|err| format!("failed to read permission socket request: {err}"))?;
+        if bytes == 0 {
+            return Err("permission socket closed before a request was sent".to_string());
+        }
+        serde_json::from_str(line.trim_end())
+            .map_err(|err| format!("invalid permission socket request: {err}"))
+    }
+
+    #[cfg(unix)]
+    fn socket_permission_event(
+        request: PermissionSocketRequest,
+        session_id: String,
+    ) -> PermissionRequestEvent {
+        let (questions, input_error) = if request.tool_name == ASK_USER_QUESTION_TOOL {
+            match parse_ask_user_question_input(&request.input) {
+                Ok(questions) => (Some(questions), None),
+                Err(error) => {
+                    log::warn!(
+                        "Malformed AskUserQuestion permission request {}: {}",
+                        request.request_id,
+                        error
+                    );
+                    (None, Some(error))
+                }
+            }
+        } else {
+            (None, None)
+        };
+        PermissionRequestEvent {
+            scope: None,
+            question_presentation: None,
+            request_id: request.request_id,
+            session_id: Some(session_id),
+            turn_id: None,
+            thread_id: None,
+            is_root: true,
+            message: Some(format!("{} needs approval", request.tool_name)),
+            tool_name: request.tool_name,
+            tool_use_id: request.tool_use_id,
+            input: request.input,
+            questions,
+            input_error,
+        }
+    }
+
+    #[cfg(unix)]
     fn handle_permission_socket_connection<R: tauri::Runtime>(
         &self,
         mut stream: std::os::unix::net::UnixStream,
         session_id: String,
         app_handle: tauri::AppHandle<R>,
     ) {
-        // Accepted streams inherit the listener's non-blocking mode on macOS;
-        // reading before the client writes would then fail with EAGAIN.
-        if let Err(err) = stream.set_nonblocking(false) {
-            let _ = Self::write_permission_socket_error(
-                &mut stream,
-                format!("failed to make permission socket blocking: {err}"),
-            );
-            return;
-        }
-        if let Err(err) = stream.set_read_timeout(Some(PERMISSION_SOCKET_READ_TIMEOUT)) {
-            let _ = Self::write_permission_socket_error(
-                &mut stream,
-                format!("failed to set permission socket read timeout: {err}"),
-            );
-            return;
-        }
-        let reader_stream = match stream.try_clone() {
-            Ok(stream) => stream,
-            Err(err) => {
-                let _ = Self::write_permission_socket_error(
-                    &mut stream,
-                    format!("failed to clone permission socket stream: {err}"),
-                );
-                return;
-            }
-        };
-        let mut reader = std::io::BufReader::new(reader_stream);
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) => {
-                let _ = Self::write_permission_socket_error(
-                    &mut stream,
-                    "permission socket closed before a request was sent".to_string(),
-                );
-                return;
-            }
-            Ok(_) => {}
-            Err(err) => {
-                let _ = Self::write_permission_socket_error(
-                    &mut stream,
-                    format!("failed to read permission socket request: {err}"),
-                );
-                return;
-            }
-        }
-
-        let request: PermissionSocketRequest = match serde_json::from_str(line.trim_end()) {
+        let request = match Self::read_permission_socket_request(&mut stream) {
             Ok(request) => request,
-            Err(err) => {
-                let _ = Self::write_permission_socket_error(
-                    &mut stream,
-                    format!("invalid permission socket request: {err}"),
-                );
+            Err(message) => {
+                let _ = Self::write_permission_socket_error(&mut stream, message);
                 return;
             }
         };
@@ -632,50 +628,15 @@ impl PermissionBridge {
         }
 
         let (response_tx, response_rx) = std::sync::mpsc::channel();
-        if let Err(message) = self.register_pending_request(
-            &request.request_id,
-            &session_id,
-            &request.tool_name,
-            request.input.clone(),
-            response_tx,
-        ) {
+        if let Err(message) = self.register_pending_request(&request, &session_id, response_tx) {
             let _ = Self::write_permission_socket_error(&mut stream, message);
             return;
         }
 
-        let (questions, input_error) = if request.tool_name == ASK_USER_QUESTION_TOOL {
-            match parse_ask_user_question_input(&request.input) {
-                Ok(questions) => (Some(questions), None),
-                Err(error) => {
-                    log::warn!(
-                        "Malformed AskUserQuestion permission request {}: {}",
-                        request.request_id,
-                        error
-                    );
-                    (None, Some(error))
-                }
-            }
-        } else {
-            (None, None)
-        };
-        let event = PermissionRequestEvent {
-            scope: None,
-            question_presentation: None,
-            request_id: request.request_id.clone(),
-            session_id: Some(session_id),
-            turn_id: None,
-            thread_id: None,
-            is_root: true,
-            tool_name: request.tool_name.clone(),
-            tool_use_id: request.tool_use_id,
-            input: request.input,
-            message: Some(format!("{} needs approval", request.tool_name)),
-            questions,
-            input_error,
-        };
-
+        let request_id = request.request_id.clone();
+        let event = Self::socket_permission_event(request, session_id);
         if let Err(err) = app_handle.emit("permission-request-event", &event) {
-            self.remove_pending_request(&request.request_id);
+            self.remove_pending_request(&request_id);
             let _ = Self::write_permission_socket_error(
                 &mut stream,
                 format!("failed to emit permission request event: {err}"),
@@ -684,19 +645,14 @@ impl PermissionBridge {
         }
 
         match response_rx.recv() {
-            Ok(decision) => match serde_json::to_string(&decision) {
-                Ok(line) => {
-                    let _ = stream.write_all(line.as_bytes());
-                    let _ = stream.write_all(b"\n");
-                    let _ = stream.flush();
-                }
-                Err(err) => {
+            Ok(decision) => {
+                if let Err(err) = Self::write_permission_socket_decision(&mut stream, &decision) {
                     let _ = Self::write_permission_socket_error(
                         &mut stream,
                         format!("failed to serialize permission decision: {err}"),
                     );
                 }
-            },
+            }
             Err(_) => {
                 let _ = Self::write_permission_socket_error(
                     &mut stream,
@@ -707,31 +663,28 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn register_pending_request(
         &self,
-        request_id: &str,
+        request: &PermissionSocketRequest,
         session_id: &str,
-        tool_name: &str,
-        input: serde_json::Value,
         response_tx: std::sync::mpsc::Sender<LocalPermissionDecision>,
     ) -> Result<(), String> {
         let mut pending = self
             .pending_permissions
             .lock()
             .map_err(|_| "permission responder lock is poisoned".to_string())?;
-        if pending.contains_key(request_id) {
-            return Err(format!("duplicate permission request id: {request_id}"));
+        if pending.contains_key(&request.request_id) {
+            return Err(format!(
+                "duplicate permission request id: {}",
+                request.request_id
+            ));
         }
         pending.insert(
-            request_id.to_string(),
+            request.request_id.clone(),
             PendingPermission {
                 session_id: session_id.to_string(),
-                tool_name: tool_name.to_string(),
-                input,
+                tool_name: request.tool_name.clone(),
+                input: request.input.clone(),
                 response_tx,
             },
         );
@@ -885,80 +838,95 @@ impl PermissionBridge {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+type RequestParts = (
+    String,
+    String,
+    serde_json::Value,
+    Option<String>,
+    Option<Vec<crate::events::UserQuestion>>,
+);
+
+fn user_question_event_parts(
+    request_id: &str,
+    questions: &[vertebrae_core::session::UserQuestion],
+) -> RequestParts {
+    let provider_questions = questions
+        .iter()
+        .map(|question| {
+            serde_json::json!({
+                "question": question.prompt,
+                "header": question.header.as_deref().unwrap_or("Question"),
+                "options": question.options.iter().map(|option| serde_json::json!({
+                    "label": option.label,
+                    "description": option.description.clone().unwrap_or_default(),
+                })).collect::<Vec<_>>(),
+                "multiSelect": question.multiple,
+            })
+        })
+        .collect::<Vec<_>>();
+    let ui_questions = questions
+        .iter()
+        .map(|question| crate::events::UserQuestion {
+            question: question.prompt.clone(),
+            header: question.header.clone().unwrap_or_else(|| "Question".into()),
+            options: question
+                .options
+                .iter()
+                .map(|option| crate::events::UserQuestionOption {
+                    label: option.label.clone(),
+                    description: option.description.clone().unwrap_or_default(),
+                })
+                .collect(),
+            multi_select: question.multiple,
+        })
+        .collect();
+    (
+        ASK_USER_QUESTION_TOOL.into(),
+        request_id.to_string(),
+        serde_json::json!({ "questions": provider_questions }),
+        Some("Claude needs an answer".into()),
+        Some(ui_questions),
+    )
+}
+
+fn approval_event_parts(
+    request_id: &str,
+    approval: &vertebrae_core::session::ApprovalRequest,
+) -> RequestParts {
+    let details = approval.details.as_ref();
+    let tool_name = details
+        .and_then(|d| d.get("tool_name"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(&approval.title)
+        .to_string();
+    let tool_use_id = details
+        .and_then(|d| d.get("tool_use_id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(request_id)
+        .to_string();
+    let input = details
+        .and_then(|d| d.get("input"))
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    (
+        tool_name,
+        tool_use_id,
+        input,
+        Some(approval.title.clone()),
+        None,
+    )
+}
+
 fn harness_permission_event(
     backend_session_id: &str,
     request: &ControlRequestEnvelope,
 ) -> Result<crate::events::PermissionRequestEvent, HarnessError> {
     let (tool_name, tool_use_id, input, message, questions) = match &request.request {
         ControlRequest::Approval(approval) => {
-            let details = approval
-                .details
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({}));
-            let tool_name = details
-                .get("tool_name")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(&approval.title)
-                .to_string();
-            let tool_use_id = details
-                .get("tool_use_id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(request.request_id.as_str())
-                .to_string();
-            let input = details
-                .get("input")
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!({}));
-            (
-                tool_name,
-                tool_use_id,
-                input,
-                Some(approval.title.clone()),
-                None,
-            )
+            approval_event_parts(request.request_id.as_str(), approval)
         }
         ControlRequest::UserQuestion { questions } => {
-            let provider_questions = questions
-                .iter()
-                .map(|question| {
-                    serde_json::json!({
-                        "question": question.prompt,
-                        "header": question.header.as_deref().unwrap_or("Question"),
-                        "options": question.options.iter().map(|option| serde_json::json!({
-                            "label": option.label,
-                            "description": option.description.clone().unwrap_or_default(),
-                        })).collect::<Vec<_>>(),
-                        "multiSelect": question.multiple,
-                    })
-                })
-                .collect::<Vec<_>>();
-            let ui_questions = questions
-                .iter()
-                .map(|question| crate::events::UserQuestion {
-                    question: question.prompt.clone(),
-                    header: question.header.clone().unwrap_or_else(|| "Question".into()),
-                    options: question
-                        .options
-                        .iter()
-                        .map(|option| crate::events::UserQuestionOption {
-                            label: option.label.clone(),
-                            description: option.description.clone().unwrap_or_default(),
-                        })
-                        .collect(),
-                    multi_select: question.multiple,
-                })
-                .collect();
-            (
-                ASK_USER_QUESTION_TOOL.into(),
-                request.request_id.to_string(),
-                serde_json::json!({ "questions": provider_questions }),
-                Some("Claude needs an answer".into()),
-                Some(ui_questions),
-            )
+            user_question_event_parts(request.request_id.as_str(), questions)
         }
         ControlRequest::PermissionGrant(_) => (
             "PermissionGrant".into(),
@@ -1069,10 +1037,6 @@ fn requested_command(request: &ControlRequestEnvelope) -> Option<&str> {
         .and_then(serde_json::Value::as_str)
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn local_decision_to_control_resolution(
     request: &ControlRequestEnvelope,
     decision: LocalPermissionDecision,
@@ -1115,7 +1079,7 @@ fn local_decision_to_control_resolution(
                         .collect(),
                 )
             }
-            _ => decision
+            ControlRequest::Approval(_) | ControlRequest::PermissionGrant(_) => decision
                 .updated_input
                 .map(ControlDecision::Modified)
                 .unwrap_or(ControlDecision::AllowOnce),

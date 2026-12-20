@@ -137,6 +137,19 @@ enum Binding {
     Local,
 }
 
+#[derive(Clone, Copy)]
+struct Site<'a> {
+    rules: &'a Rules,
+    path: &'a Arc<str>,
+    file: &'a Arc<FileSymbols>,
+    at: usize,
+}
+
+enum HeadExpansion {
+    Expanded(Vec<String>, Option<(String, String)>),
+    Module(ModuleLoc),
+}
+
 impl Ctx<'_> {
     pub(super) fn resolve_call(
         &self,
@@ -148,17 +161,21 @@ impl Ctx<'_> {
             return Res::Unresolved;
         };
         let call = &file.calls[index];
+        let site = Site {
+            rules,
+            path,
+            file,
+            at: call.byte,
+        };
         let wanted = Wanted::Callable(call.arity);
         match &call.qualifier {
-            None => self.bare(rules, path, file, call.byte, &call.name, wanted),
+            None => self.bare(site, &call.name, wanted),
             Some(Qualifier::Receiver(receiver))
                 if matches!(rules.modules, Modules::Declared { .. }) =>
             {
-                self.declared_call(rules, path, file, call.byte, receiver, &call.name, wanted)
+                self.declared_call(site, receiver, &call.name, wanted)
             }
-            Some(qualifier) => {
-                self.qualified(rules, path, file, call.byte, qualifier, &call.name, wanted)
-            }
+            Some(qualifier) => self.qualified(site, qualifier, &call.name, wanted),
         }
     }
 
@@ -171,7 +188,16 @@ impl Ctx<'_> {
         name: &str,
     ) -> Res {
         match file.grammar.rules() {
-            Some(rules) => self.bare(rules, path, file, at, name, Wanted::Any),
+            Some(rules) => self.bare(
+                Site {
+                    rules,
+                    path,
+                    file,
+                    at,
+                },
+                name,
+                Wanted::Any,
+            ),
             None => Res::Unresolved,
         }
     }
@@ -184,29 +210,21 @@ impl Ctx<'_> {
         index: usize,
     ) -> Res {
         match file.grammar.rules() {
-            Some(rules) => Res::bound(self.import_targets(rules, path, file, index, None)),
+            Some(rules) => Res::bound(self.import_targets(rules, (path, file), index, None)),
             None => Res::Unresolved,
         }
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn bare(
-        &self,
-        rules: &Rules,
-        path: &Arc<str>,
-        file: &Arc<FileSymbols>,
-        at: usize,
+    fn collect_def_and_local_bindings(
+        site: Site<'_>,
         name: &str,
         wanted: Wanted,
-    ) -> Res {
+        bindings: &mut Vec<(usize, Binding)>,
+    ) -> bool {
+        let Site {
+            rules, file, at, ..
+        } = site;
         let here = file.enclosing(at);
-        // Where modules are scopes, only the use's own module's items and
-        // imports are visible.
         let module_of = |index: Option<usize>| {
             rules
                 .module_scopes
@@ -214,28 +232,23 @@ impl Ctx<'_> {
                 .flatten()
         };
         let site_module = module_of(here);
-        let mut bindings: Vec<(usize, Binding)> = Vec::new();
+
         for (index, def) in file.defs.iter().enumerate() {
             if def.name != name || !wanted.matches(def) || file.is_member(index) {
                 continue;
             }
-            // Visible where its container encloses the use.
-            let visible = match def.container {
-                None => true,
-                Some(container) => file.within(here, container),
-            };
+            let visible = def.container.is_none_or(|c| file.within(here, c));
             if visible && module_of(def.container) == site_module {
                 bindings.push((depth(file, def.container), Binding::Def(index)));
             }
         }
-        // Parameters and local variables shadow definitions without being
-        // one; nested functions see them where the language says so.
-        // Where a variable is not called by name, it binds no call.
+
         let locals_bind = rules.local_calls || !matches!(wanted, Wanted::Callable(_));
-        for local in file.locals.iter().filter(|_| locals_bind) {
-            if local.name != name {
-                continue;
-            }
+        for local in file
+            .locals
+            .iter()
+            .filter(|local| locals_bind && local.name == name)
+        {
             let visible = match local.scope {
                 None => true,
                 Some(scope) if rules.nested_sees_locals => file.within(here, scope),
@@ -243,45 +256,76 @@ impl Ctx<'_> {
             };
             if visible && module_of(local.scope) == site_module {
                 if rules.locals_hide_call_targets && matches!(wanted, Wanted::Callable(_)) {
-                    return Res::Unresolved;
+                    return false;
                 }
                 bindings.push((depth(file, local.scope) + 1, Binding::Local));
             }
         }
+        true
+    }
+
+    fn collect_import_bindings(
+        &self,
+        site: Site<'_>,
+        (name, wanted): (&str, Wanted),
+        bindings: &mut Vec<(usize, Binding)>,
+    ) -> Vec<usize> {
+        let Site {
+            rules,
+            path,
+            file,
+            at,
+        } = site;
+        let here = file.enclosing(at);
+        let module_of = |index: Option<usize>| {
+            rules
+                .module_scopes
+                .then(|| enclosing_module(file, index))
+                .flatten()
+        };
+        let site_module = module_of(here);
         let mut globs = Vec::new();
         for (index, import) in file.imports.iter().enumerate() {
-            let in_scope = match import.scope {
-                None => true,
-                Some(scope) => file.within(here, scope),
-            };
+            let in_scope = import.scope.is_none_or(|scope| file.within(here, scope));
             if !in_scope || module_of(file.enclosing(import.byte)) != site_module {
                 continue;
             }
             if matches!(import.target, ImportTarget::Glob { .. }) {
                 globs.push(index);
             } else if import.local == name {
-                // An import of other arities binds nothing here.
                 let arity = wanted.arity();
                 let mismatched = arity.is_some()
                     && (import.arity.is_some_and(|only| Some(only) != arity)
                         || !self
-                            .import_targets(rules, path, file, index, None)
+                            .import_targets(rules, (path, file), index, None)
                             .is_empty()
                             && self
-                                .import_targets(rules, path, file, index, arity)
+                                .import_targets(rules, (path, file), index, arity)
                                 .is_empty());
                 if !mismatched {
                     bindings.push((depth(file, import.scope), Binding::Import(index)));
                 }
             }
         }
+        globs
+    }
+
+    fn collect_external_bindings(
+        &self,
+        site: Site<'_>,
+        (name, wanted): (&str, Wanted),
+        globs: &[usize],
+        bindings: &mut Vec<(usize, Binding)>,
+    ) {
+        let Site {
+            rules, path, file, ..
+        } = site;
         for other in self.reach_files(rules, path) {
             let Some(other_file) = self.file(&other) else {
                 continue;
             };
             let other: Arc<str> = Arc::from(other.as_str());
-            for index in 0..other_file.defs.len() {
-                let def = &other_file.defs[index];
+            for (index, def) in other_file.defs.iter().enumerate() {
                 if def.container.is_none() && def.name == name && wanted.matches(def) {
                     bindings.push((
                         0,
@@ -294,50 +338,66 @@ impl Ctx<'_> {
                 }
             }
         }
-        // Explicit bindings shadow glob imports.
-        if bindings.is_empty() {
-            for index in globs {
-                let import = &file.imports[index];
-                let ImportTarget::Glob { source, except } = &import.target else {
-                    continue;
-                };
-                let left_out = except.iter().any(|(left_out, arity)| {
-                    left_out == name
-                        && (arity.is_none() || wanted.arity().is_none() || *arity == wanted.arity())
-                });
-                if left_out {
-                    continue;
-                }
-                if let Some(module) = self.import_module(rules, path, file, import.byte, source) {
-                    for found in self.items(&module, name, wanted.arity()) {
-                        if reachable(rules, &found) {
-                            bindings.push((0, Binding::Elsewhere(found)));
-                        }
+
+        if !bindings.is_empty() {
+            return;
+        }
+        for &index in globs {
+            let import = &file.imports[index];
+            let ImportTarget::Glob { source, except } = &import.target else {
+                continue;
+            };
+            let left_out = except.iter().any(|(left_out, arity)| {
+                left_out == name
+                    && (arity.is_none() || wanted.arity().is_none() || *arity == wanted.arity())
+            });
+            if left_out {
+                continue;
+            }
+            if let Some(module) = self.import_module(rules, (path, file, import.byte), source) {
+                for found in self.items(&module, name, wanted.arity()) {
+                    if reachable(rules, &found) {
+                        bindings.push((0, Binding::Elsewhere(found)));
                     }
                 }
             }
         }
-        // Innermost first; source order within a level.
+    }
+
+    fn bare(&self, site: Site<'_>, name: &str, wanted: Wanted) -> Res {
+        let mut bindings = Vec::new();
+        if !Self::collect_def_and_local_bindings(site, name, wanted, &mut bindings) {
+            return Res::Unresolved;
+        }
+        let globs = self.collect_import_bindings(site, (name, wanted), &mut bindings);
+        self.collect_external_bindings(site, (name, wanted), &globs, &mut bindings);
+
         bindings.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
         let count = bindings.len();
         let mut targets = Vec::new();
         for (_, binding) in bindings {
             match binding {
                 Binding::Def(index) => targets.push(Found {
-                    path: path.clone(),
-                    file: file.clone(),
+                    path: site.path.clone(),
+                    file: site.file.clone(),
                     index,
                 }),
                 Binding::Import(index) => {
-                    targets.extend(self.import_targets(rules, path, file, index, wanted.arity()));
+                    targets.extend(self.import_targets(
+                        site.rules,
+                        (site.path, site.file),
+                        index,
+                        wanted.arity(),
+                    ));
                 }
                 Binding::Local => {}
                 Binding::Elsewhere(found) => targets.push(found),
             }
         }
+
         match count {
-            0 if !rules.unbound_search => Res::Unresolved,
-            0 => self.exported_search(rules, path, name, wanted),
+            0 if !site.rules.unbound_search => Res::Unresolved,
+            0 => self.exported_search(site.rules, site.path, name, wanted),
             1 => Res::bound(targets),
             _ => {
                 dedup(&mut targets);
@@ -351,10 +411,6 @@ impl Ctx<'_> {
     }
 
     /// Files whose top-level definitions `path` sees without importing.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn reach_files(&self, rules: &Rules, path: &str) -> Vec<String> {
         let dir = match rules.reach {
             Reach::File => return Vec::new(),
@@ -366,7 +422,9 @@ impl Ctx<'_> {
             .filter(|other| *other != path)
             .filter(|other| match rules.reach {
                 Reach::PackageDirectory => parent(other) == dir,
-                _ => dir.is_empty() || other.starts_with(&format!("{dir}/")),
+                Reach::ModuleTarget | Reach::File => {
+                    dir.is_empty() || other.starts_with(&format!("{dir}/"))
+                }
             })
             .filter(|other| {
                 crate::Grammar::for_path(other)
@@ -447,21 +505,33 @@ impl Ctx<'_> {
     /// (`__MODULE__`). Only its public definitions are reached. A receiver
     /// that is a value (`mod.f()`) or an atom (`:ets`) is dynamic or
     /// external: unresolved.
-    #[allow(clippy::too_many_arguments, reason = "the call site's parts")]
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn declared_call(
-        &self,
-        rules: &Rules,
-        path: &Arc<str>,
-        file: &Arc<FileSymbols>,
-        at: usize,
-        receiver: &str,
-        name: &str,
-        wanted: Wanted,
-    ) -> Res {
+    fn nested_declared_module(&self, site: Site<'_>, separator: &str, receiver: &str) -> String {
+        let mut scopes: Vec<String> = Vec::new();
+        let mut next = site.file.enclosing(site.at);
+        while let Some(index) = next {
+            if site.file.defs[index].kind == DeclarationKind::Module {
+                scopes.extend(declared_name(site.file, Some(index), separator));
+            }
+            next = site.file.defs[index].container;
+        }
+        scopes
+            .into_iter()
+            .map(|scope| format!("{scope}{separator}{receiver}"))
+            .find(|nested| {
+                !self
+                    .declared_modules(site.rules, site.path, nested)
+                    .is_empty()
+            })
+            .unwrap_or_else(|| receiver.to_owned())
+    }
+
+    fn declared_call(&self, site: Site<'_>, receiver: &str, name: &str, wanted: Wanted) -> Res {
+        let Site {
+            rules,
+            path,
+            file,
+            at,
+        } = site;
         let Modules::Declared {
             separator, current, ..
         } = &rules.modules
@@ -479,36 +549,21 @@ impl Ctx<'_> {
                 .collect::<Vec<_>>()
                 .join(separator)
         };
-        let here = file.enclosing(at);
-        let enclosing = declared_name(file, here, separator);
         let module = if head == *current {
-            match &enclosing {
-                Some(enclosing) => joined(enclosing),
-                None => return Res::Unresolved,
-            }
+            let Some(enclosing) = declared_name(file, file.enclosing(at), separator) else {
+                return Res::Unresolved;
+            };
+            joined(&enclosing)
         } else if !head.starts_with(|c: char| c.is_uppercase()) {
             return Res::Unresolved;
         } else if let Some(import) = self.visible_import(file, at, head) {
-            match &import.target {
-                ImportTarget::Path(full) => joined(full),
-                _ => receiver.to_owned(),
+            if let ImportTarget::Path(full) = &import.target {
+                joined(full)
+            } else {
+                receiver.to_owned()
             }
         } else {
-            // `Inner` inside `Outer` (or a module nested in it) may name
-            // `Outer.Inner`, innermost first; else the name is absolute.
-            let mut scopes: Vec<String> = Vec::new();
-            let mut next = here;
-            while let Some(index) = next {
-                if file.defs[index].kind == DeclarationKind::Module {
-                    scopes.extend(declared_name(file, Some(index), separator));
-                }
-                next = file.defs[index].container;
-            }
-            scopes
-                .into_iter()
-                .map(|scope| format!("{scope}{separator}{receiver}"))
-                .find(|nested| !self.declared_modules(rules, path, nested).is_empty())
-                .unwrap_or_else(|| receiver.to_owned())
+            self.nested_declared_module(site, separator, receiver)
         };
         let mut found = Vec::new();
         for module in self.declared_modules(rules, path, &module) {
@@ -521,23 +576,113 @@ impl Ctx<'_> {
         Res::bound(found)
     }
 
-    #[allow(clippy::too_many_arguments, reason = "the call site's parts")]
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn qualified(
+    fn expand_imported_head(
         &self,
-        rules: &Rules,
-        path: &Arc<str>,
-        file: &Arc<FileSymbols>,
-        at: usize,
-        qualifier: &Qualifier,
+        site: Site<'_>,
+        segments: &[String],
+        dotted_modules: bool,
+    ) -> HeadExpansion {
+        let mut expanded = segments.to_vec();
+        let mut head_item = None;
+        if let Some(import) = self.visible_import(site.file, site.at, &segments[0]) {
+            match &import.target {
+                ImportTarget::Path(full) => {
+                    let mut replaced: Vec<String> = full
+                        .split(site.rules.modules.separator())
+                        .map(str::to_owned)
+                        .collect();
+                    replaced.extend(segments[1..].iter().cloned());
+                    expanded = replaced;
+                }
+                ImportTarget::Module { source } if dotted_modules => {
+                    if segments.len() == 1 {
+                        if let Some(module) = self.module_from_source(site.rules, site.path, source)
+                        {
+                            return HeadExpansion::Module(module);
+                        }
+                    }
+                    let mut replaced: Vec<String> = source.split('.').map(str::to_owned).collect();
+                    replaced.extend(segments[1..].iter().cloned());
+                    expanded = replaced;
+                }
+                ImportTarget::Item { source, name: item } => {
+                    head_item = Some((source.clone(), item.clone()));
+                    let mut replaced = vec![source.clone(), item.clone()];
+                    replaced.extend(segments[1..].iter().cloned());
+                    expanded = replaced;
+                }
+                ImportTarget::Module { .. }
+                | ImportTarget::Default { .. }
+                | ImportTarget::Glob { .. } => {}
+            }
+        }
+        HeadExpansion::Expanded(expanded, head_item)
+    }
+
+    fn resolve_type_members(
+        &self,
+        site: Site<'_>,
+        head_item: Option<&(String, String)>,
+        paths: (&[String], &[String]),
         name: &str,
-        wanted: Wanted,
     ) -> Res {
+        let (segments, expanded) = paths;
+        let owner = segments.last().cloned().unwrap_or_default();
+        let types = match (head_item, segments.len()) {
+            (Some((source, item)), 1) => self
+                .module_from_source(site.rules, site.path, source)
+                .map_or(Res::Unresolved, |module| {
+                    Res::bound(self.items(&module, item, None))
+                }),
+            (None, 1) => self.bare(site, &owner, Wanted::Type),
+            _ => {
+                let module_path = &expanded[..expanded.len() - 1];
+                self.module_at(site.rules, (site.path, site.file, site.at), module_path)
+                    .map_or(Res::Unresolved, |module| {
+                        Res::bound(self.items(&module, &owner, None))
+                    })
+            }
+        };
+        let type_names: Vec<String> = match &types {
+            Res::Exact(found) | Res::NameMatch(found) => vec![type_name_of(found)],
+            Res::Ambiguous(found) => found.iter().map(type_name_of).collect(),
+            Res::Unresolved => vec![bare_type_name(&owner)],
+        };
+
+        let mut members = Vec::new();
+        if let Res::Exact(found) | Res::NameMatch(found) = &types {
+            members.extend(type_members_in(
+                &found.path,
+                &found.file,
+                &type_names[0],
+                name,
+            ));
+            if found.path != *site.path {
+                members.extend(type_members_in(site.path, site.file, &type_names[0], name));
+            }
+        }
+        dedup(&mut members);
+        if !members.is_empty() {
+            return if matches!(types, Res::Exact(_)) {
+                Res::bound(members)
+            } else {
+                Res::by_name(members)
+            };
+        }
+        let mut found = Vec::new();
+        for owner in &type_names {
+            found.extend(self.member_search(site.rules, site.path, Some(owner), name));
+        }
+        Res::by_name(found)
+    }
+
+    fn qualified(&self, site: Site<'_>, qualifier: &Qualifier, name: &str, wanted: Wanted) -> Res {
+        let Site {
+            rules,
+            path,
+            file,
+            at,
+        } = site;
         let arity = wanted.arity();
         let (text, is_path) = match qualifier {
             Qualifier::Path(text) => (text.as_str(), true),
@@ -553,69 +698,26 @@ impl Ctx<'_> {
                 .is_some_and(|apis| apis.knows_call(Some((is_path, text)), name))
         };
         let Some(segments) = segments else {
-            // A computed receiver (`f().g()`): a value.
             return self.value_member(rules, path, name, known(self));
         };
         if segments.len() == 1 && rules.receivers.contains(&segments[0].as_str()) {
-            return self.self_member(rules, path, file, at, name);
+            return self.self_member(site, name);
         }
         let dotted_modules = !matches!(rules.modules, Modules::Crate { .. });
         if !is_path && !dotted_modules {
-            // Rust receivers are values.
             return self.value_member(rules, path, name, known(self));
         }
-        if !is_path {
-            // `.` joins modules and types too: only when the head is
-            // bound to an import or a type here.
-            let head = &segments[0];
-            let here = file.enclosing(at);
-            let head_bound = self.visible_import(file, at, head).is_some()
-                || file.defs.iter().enumerate().any(|(index, def)| {
-                    def.name == *head
-                        && Wanted::Type.accepts(def.kind)
-                        && !file.is_member(index)
-                        && def
-                            .container
-                            .is_none_or(|container| file.within(here, container))
-                });
-            if !head_bound {
-                return self.value_member(rules, path, name, known(self));
-            }
+        if !is_path && !self.head_is_bound(file, at, &segments[0]) {
+            return self.value_member(rules, path, name, known(self));
         }
-        // Substitute an imported head.
-        let mut expanded = segments.clone();
-        let mut head_item = None;
-        if let Some(import) = self.visible_import(file, at, &segments[0]) {
-            match &import.target {
-                ImportTarget::Path(full) => {
-                    let mut replaced: Vec<String> = full
-                        .split(rules.modules.separator())
-                        .map(str::to_owned)
-                        .collect();
-                    replaced.extend(segments[1..].iter().cloned());
-                    expanded = replaced;
-                }
-                ImportTarget::Module { source } if dotted_modules => {
-                    if let Some(module) = self.module_from_source(rules, path, source) {
-                        if segments.len() == 1 {
-                            return Res::bound(self.items(&module, name, arity));
-                        }
-                    }
-                    let mut replaced: Vec<String> = source.split('.').map(str::to_owned).collect();
-                    replaced.extend(segments[1..].iter().cloned());
-                    expanded = replaced;
-                }
-                ImportTarget::Item { source, name: item } => {
-                    head_item = Some((source.clone(), item.clone()));
-                    let mut replaced = vec![source.clone(), item.clone()];
-                    replaced.extend(segments[1..].iter().cloned());
-                    expanded = replaced;
-                }
-                _ => {}
-            }
-        }
+
+        let (expanded, head_item) = match self.expand_imported_head(site, &segments, dotted_modules)
+        {
+            HeadExpansion::Expanded(expanded, head_item) => (expanded, head_item),
+            HeadExpansion::Module(module) => return Res::bound(self.items(&module, name, arity)),
+        };
+
         let module = match &head_item {
-            // `from a import b; b.f()`: `b` may be module `a.b`.
             Some((source, item)) if segments.len() == 1 => {
                 let joined = if source.ends_with('.') {
                     format!("{source}{item}")
@@ -625,74 +727,35 @@ impl Ctx<'_> {
                 self.module_from_source(rules, path, &joined)
             }
             Some(_) => None,
-            None => self.module_at(rules, path, file, at, &expanded),
+            None => self.module_at(rules, (path, file, at), &expanded),
         };
         if let Some(module) = module {
             return Res::bound(self.items(&module, name, arity));
         }
-        // A type: `Type::f`, `mod::Type::f`, `Class.f`.
-        let owner = segments.last().cloned().unwrap_or_default();
-        let types = match (&head_item, segments.len()) {
-            (Some((source, item)), 1) => self
-                .module_from_source(rules, path, source)
-                .map_or(Res::Unresolved, |module| {
-                    Res::bound(self.items(&module, item, None))
-                }),
-            (None, 1) => self.bare(rules, path, file, at, &owner, Wanted::Type),
-            _ => {
-                let module_path = &expanded[..expanded.len() - 1];
-                self.module_at(rules, path, file, at, module_path)
-                    .map_or(Res::Unresolved, |module| {
-                        Res::bound(self.items(&module, &owner, None))
-                    })
-            }
-        };
-        let type_names: Vec<String> = match &types {
-            Res::Exact(found) | Res::NameMatch(found) => vec![type_name_of(found)],
-            Res::Ambiguous(found) => found.iter().map(type_name_of).collect(),
-            Res::Unresolved => vec![bare_type_name(&owner)],
-        };
-        // Members in the type's file (its body, impls beside it) and in
-        // the calling file.
-        let mut members = Vec::new();
-        if let Res::Exact(found) | Res::NameMatch(found) = &types {
-            members.extend(type_members_in(
-                &found.path,
-                &found.file,
-                &type_names[0],
-                name,
-            ));
-            if found.path != *path {
-                members.extend(type_members_in(path, file, &type_names[0], name));
-            }
-        }
-        dedup(&mut members);
-        if !members.is_empty() {
-            return match types {
-                Res::Exact(_) => Res::bound(members),
-                _ => Res::by_name(members),
-            };
-        }
-        let mut found = Vec::new();
-        for owner in &type_names {
-            found.extend(self.member_search(rules, path, Some(owner), name));
-        }
-        Res::by_name(found)
+        self.resolve_type_members(site, head_item.as_ref(), (&segments, &expanded), name)
+    }
+
+    fn head_is_bound(&self, file: &FileSymbols, at: usize, head: &str) -> bool {
+        let here = file.enclosing(at);
+        self.visible_import(file, at, head).is_some()
+            || file.defs.iter().enumerate().any(|(index, def)| {
+                def.name == *head
+                    && Wanted::Type.accepts(def.kind)
+                    && !file.is_member(index)
+                    && def
+                        .container
+                        .is_none_or(|container| file.within(here, container))
+            })
     }
 
     /// `self.m()`: methods of the enclosing type, else members by name.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn self_member(
-        &self,
-        rules: &Rules,
-        path: &Arc<str>,
-        file: &Arc<FileSymbols>,
-        at: usize,
-        name: &str,
-    ) -> Res {
+    fn self_member(&self, site: Site<'_>, name: &str) -> Res {
+        let Site {
+            rules,
+            path,
+            file,
+            at,
+        } = site;
         let mut next = file.enclosing(at);
         let mut owner = None;
         while let Some(index) = next {
@@ -745,49 +808,35 @@ impl Ctx<'_> {
 
     /// The module an import source names, as seen where the import is
     /// (Rust paths depend on the inline module it sits in).
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn import_module(
         &self,
         rules: &Rules,
-        path: &Arc<str>,
-        file: &FileSymbols,
-        at: usize,
+        (path, file, at): (&Arc<str>, &FileSymbols, usize),
         source: &str,
     ) -> Option<ModuleLoc> {
-        match rules.modules {
-            Modules::Crate { separator, .. } => {
-                let segments: Vec<String> = source.split(separator).map(str::to_owned).collect();
-                self.module_at(rules, path, file, at, &segments)
-            }
-            _ => self.module_from_source(rules, path, source),
+        if let Modules::Crate { separator, .. } = rules.modules {
+            let segments: Vec<String> = source.split(separator).map(str::to_owned).collect();
+            self.module_at(rules, (path, file, at), &segments)
+        } else {
+            self.module_from_source(rules, path, source)
         }
     }
 
     /// The definitions an import's target names (taking `arity`
     /// arguments, when given).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn import_targets(
         &self,
         rules: &Rules,
-        path: &Arc<str>,
-        file: &FileSymbols,
+        (path, file): (&Arc<str>, &FileSymbols),
         index: usize,
         arity: Option<u32>,
     ) -> Vec<Found> {
         let import = &file.imports[index];
         let at = import.byte;
-        // An import of one arity names only definitions taking it.
         let arity = arity.or(import.arity);
         let mut targets = match &import.target {
             ImportTarget::Item { source, name } => self
-                .import_module(rules, path, file, at, source)
+                .import_module(rules, (path, file, at), source)
                 .map(|module| self.items(&module, name, arity))
                 .unwrap_or_default(),
             ImportTarget::Path(full) => {
@@ -795,7 +844,7 @@ impl Ctx<'_> {
                 let Some((module, name)) = full.rsplit_once(separator) else {
                     return Vec::new();
                 };
-                self.import_module(rules, path, file, at, module)
+                self.import_module(rules, (path, file, at), module)
                     .map(|module| self.items(&module, name, arity))
                     .unwrap_or_default()
             }

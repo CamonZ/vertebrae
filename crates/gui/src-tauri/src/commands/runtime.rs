@@ -89,10 +89,35 @@ pub async fn check_gui_update_channels(
     statuses
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+async fn run_gui_updater_check(
+    app_handle: &tauri::AppHandle,
+    channel: &str,
+    endpoint: &str,
+) -> Result<(Option<tauri_plugin_updater::Update>, bool), tauri_plugin_updater::Error> {
+    let is_update = Arc::new(AtomicBool::new(false));
+    let comparator_state = Arc::clone(&is_update);
+    let is_master = channel == "master";
+
+    let endpoint_url = Url::parse(endpoint)?;
+    let updater = app_handle
+        .updater_builder()
+        .endpoints(vec![endpoint_url])?
+        .version_comparator(move |current, release| {
+            let is_newer = if is_master {
+                is_newer_master_version(&current, &release.version)
+            } else {
+                release.version > current
+            };
+            comparator_state.store(is_newer, Ordering::Relaxed);
+            true
+        })
+        .timeout(Duration::from_secs(10))
+        .build()?;
+
+    let update = updater.check().await?;
+    Ok((update, is_update.load(Ordering::Relaxed)))
+}
+
 async fn check_gui_update_channel(
     app_handle: &tauri::AppHandle,
     channel: &str,
@@ -104,34 +129,8 @@ async fn check_gui_update_channel(
         }
     }
 
-    let is_update = Arc::new(AtomicBool::new(false));
-    let comparator_state = Arc::clone(&is_update);
-    let is_master = channel == "master";
-    let result = async {
-        let endpoint_url = Url::parse(endpoint)?;
-        let updater = app_handle
-            .updater_builder()
-            .endpoints(vec![endpoint_url])?
-            // Ask the updater to return valid metadata even when the channel
-            // is current; the flag records whether it is actually newer.
-            .version_comparator(move |current, release| {
-                let is_newer = if is_master {
-                    is_newer_master_version(&current, &release.version)
-                } else {
-                    release.version > current
-                };
-                comparator_state.store(is_newer, Ordering::Relaxed);
-                true
-            })
-            .timeout(Duration::from_secs(10))
-            .build()?;
-
-        updater.check().await
-    }
-    .await;
-
-    match result {
-        Ok(Some(update)) => GuiUpdateChannelStatus {
+    match run_gui_updater_check(app_handle, channel, endpoint).await {
+        Ok((Some(update), is_update)) => GuiUpdateChannelStatus {
             channel: channel.to_string(),
             endpoint: endpoint.to_string(),
             available: true,
@@ -141,11 +140,11 @@ async fn check_gui_update_channel(
                 date: update.date.map(|date| date.to_string()),
                 body: update.body,
                 raw_json: update.raw_json,
-                is_update: is_update.load(Ordering::Relaxed),
+                is_update,
             }),
             error: None,
         },
-        Ok(None) => unavailable_channel_status(
+        Ok((None, _)) => unavailable_channel_status(
             channel,
             endpoint,
             "The signed channel returned no release metadata.",

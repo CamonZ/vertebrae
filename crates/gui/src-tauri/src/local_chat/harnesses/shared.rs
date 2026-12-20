@@ -203,17 +203,17 @@ impl EventSink for LocalChatHarnessEventSink {
         let observed_at = event.timestamp.to_rfc3339();
 
         self.recording
-            .forward(
-                &event.payload,
-                event.semantics,
+            .forward(crate::local_chat::worktree_delta::ForwardedEvent {
+                payload: &event.payload,
+                semantics: event.semantics,
                 is_root_stream,
-                parent_tool_use_id.as_deref(),
-                turn_id.as_deref(),
-                thread_id
+                parent_tool_id: parent_tool_use_id.as_deref(),
+                turn_id: turn_id.as_deref(),
+                reply: thread_id
                     .as_deref()
                     .zip(reply_id.map(|id| id.as_str()))
                     .filter(|(thread, item)| !thread.is_empty() && !item.is_empty()),
-            )
+            })
             .await;
 
         let ctx = Context {

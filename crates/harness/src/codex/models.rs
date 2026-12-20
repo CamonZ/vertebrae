@@ -196,102 +196,40 @@ async fn discover_from_bundled_catalog(
     Ok(capabilities_from_catalog(catalog))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn capabilities_from_app_server(catalog: Vec<CodexAppServerModel>) -> HarnessCapabilities {
     let mut visible_models: Vec<_> = catalog.into_iter().filter(|model| !model.hidden).collect();
     visible_models.sort_by_key(|model| (!model.is_default, model.model.clone()));
 
-    let default_reasoning_efforts = visible_models
-        .iter()
-        .flat_map(|model| {
-            model
-                .supported_reasoning_efforts
-                .iter()
-                .map(|effort| effort.reasoning_effort.clone())
-        })
-        .collect();
-    let default_speed_tiers = visible_models
-        .iter()
-        .flat_map(|model| supported_app_server_speed_tiers(model).into_iter())
-        .collect();
     let default_supports_personality = aggregate_personality_support(
         visible_models
             .iter()
             .map(|model| model.supports_personality),
     );
-
-    let mut models = vec![ModelCapability {
-        id: CODEX_DEFAULT_MODEL_ID.into(),
-        label: CODEX_DEFAULT_MODEL_LABEL.into(),
-        reasoning_efforts: default_reasoning_efforts,
-        supported_speed_tiers: default_speed_tiers,
-        supports_personality: default_supports_personality,
-    }];
-    models.extend(visible_models.into_iter().map(|model| {
-        let id = if model.model.is_empty() {
-            model.id.clone()
-        } else {
-            model.model.clone()
-        };
-        let reasoning_efforts = model
-            .supported_reasoning_efforts
-            .iter()
-            .map(|effort| effort.reasoning_effort.clone())
-            .collect();
-        let supported_speed_tiers = supported_app_server_speed_tiers(&model);
-        ModelCapability {
-            id,
-            label: model.display_name,
-            reasoning_efforts,
-            supported_speed_tiers,
-            supports_personality: Some(model.supports_personality),
-        }
-    }));
-
-    HarnessCapabilities {
-        provider: "openai".into(),
-        available: true,
-        unavailable_reason: None,
-        persistent_sessions: true,
-        one_shot_runs: true,
-        structured_inference: false,
-        session_resumption: true,
-        default_model: Some(CODEX_DEFAULT_MODEL_ID.into()),
-        models,
-        default_permission_mode: Some("default".into()),
-        permission_modes: vec![
-            PermissionModeCapability {
-                id: "default".into(),
-                label: "Ask for approval".into(),
-                is_default: true,
-            },
-            PermissionModeCapability {
-                id: "auto".into(),
-                label: "Approve for me".into(),
-                is_default: false,
-            },
-            PermissionModeCapability {
-                id: "bypass_permissions".into(),
-                label: "Full access".into(),
-                is_default: false,
-            },
-        ],
-        approval_categories: [
-            ApprovalCategory::CommandExecution,
-            ApprovalCategory::FileChange,
-            ApprovalCategory::AdditionalPermission,
-        ]
+    let models = visible_models
         .into_iter()
-        .collect(),
-        questions: QuestionCapabilities {
-            multiple_selection: true,
-            free_form_answers: true,
-            automatic_resolution: true,
-        },
-    }
+        .map(|model| {
+            let id = if model.model.is_empty() {
+                model.id.clone()
+            } else {
+                model.model.clone()
+            };
+            let reasoning_efforts = model
+                .supported_reasoning_efforts
+                .iter()
+                .map(|effort| effort.reasoning_effort.clone())
+                .collect();
+            let supported_speed_tiers = supported_app_server_speed_tiers(&model);
+            ModelCapability {
+                id,
+                label: model.display_name,
+                reasoning_efforts,
+                supported_speed_tiers,
+                supports_personality: Some(model.supports_personality),
+            }
+        })
+        .collect();
+
+    codex_capabilities(models, default_supports_personality)
 }
 
 fn aggregate_personality_support(supports: impl IntoIterator<Item = bool>) -> Option<bool> {
@@ -323,10 +261,6 @@ fn supported_app_server_speed_tiers(model: &CodexAppServerModel) -> BTreeSet<Spe
     tiers
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn capabilities_from_catalog(mut catalog: CodexModelCatalog) -> HarnessCapabilities {
     catalog.models.sort_by_key(|model| model.priority);
 
@@ -340,59 +274,60 @@ fn capabilities_from_catalog(mut catalog: CodexModelCatalog) -> HarnessCapabilit
                 .supported_reasoning_levels
                 .into_iter()
                 .map(|level| level.effort)
-                .collect::<BTreeSet<_>>();
+                .collect();
             let supports_personality = model
                 .supports_personality
                 .or_else(|| legacy_personality_support(&model.slug));
-            (
-                model.slug,
-                model.display_name,
+            ModelCapability {
+                id: model.slug,
+                label: model.display_name,
                 reasoning_efforts,
                 supported_speed_tiers,
                 supports_personality,
-            )
+            }
         })
         .collect();
-    let default_reasoning_efforts = visible_models
-        .iter()
-        .flat_map(|(_, _, efforts, _, _)| efforts.iter().cloned())
-        .collect();
-    let default_speed_tiers = visible_models
-        .iter()
-        .flat_map(|(_, _, _, tiers, _)| tiers.iter().copied())
-        .collect();
+
     let default_supports_personality = if visible_models
         .iter()
-        .any(|(_, _, _, _, supports)| *supports == Some(true))
+        .any(|model| model.supports_personality == Some(true))
     {
         Some(true)
-    } else if visible_models
-        .iter()
-        .all(|(_, _, _, _, supports)| *supports == Some(false))
-        && !visible_models.is_empty()
+    } else if !visible_models.is_empty()
+        && visible_models
+            .iter()
+            .all(|model| model.supports_personality == Some(false))
     {
         Some(false)
     } else {
         None
     };
-    let mut models = vec![ModelCapability {
+
+    codex_capabilities(visible_models, default_supports_personality)
+}
+
+fn codex_capabilities(
+    visible_models: Vec<ModelCapability>,
+    default_supports_personality: Option<bool>,
+) -> HarnessCapabilities {
+    let default_reasoning_efforts = visible_models
+        .iter()
+        .flat_map(|model| model.reasoning_efforts.iter().cloned())
+        .collect();
+    let default_speed_tiers = visible_models
+        .iter()
+        .flat_map(|model| model.supported_speed_tiers.iter().copied())
+        .collect();
+
+    let mut models = Vec::with_capacity(visible_models.len() + 1);
+    models.push(ModelCapability {
         id: CODEX_DEFAULT_MODEL_ID.into(),
         label: CODEX_DEFAULT_MODEL_LABEL.into(),
         reasoning_efforts: default_reasoning_efforts,
         supported_speed_tiers: default_speed_tiers,
         supports_personality: default_supports_personality,
-    }];
-    for (id, label, reasoning_efforts, supported_speed_tiers, supports_personality) in
-        visible_models
-    {
-        models.push(ModelCapability {
-            id,
-            label,
-            reasoning_efforts,
-            supported_speed_tiers,
-            supports_personality,
-        });
-    }
+    });
+    models.extend(visible_models);
 
     HarnessCapabilities {
         provider: "openai".into(),
@@ -405,23 +340,7 @@ fn capabilities_from_catalog(mut catalog: CodexModelCatalog) -> HarnessCapabilit
         default_model: Some(CODEX_DEFAULT_MODEL_ID.into()),
         models,
         default_permission_mode: Some("default".into()),
-        permission_modes: vec![
-            PermissionModeCapability {
-                id: "default".into(),
-                label: "Ask for approval".into(),
-                is_default: true,
-            },
-            PermissionModeCapability {
-                id: "auto".into(),
-                label: "Approve for me".into(),
-                is_default: false,
-            },
-            PermissionModeCapability {
-                id: "bypass_permissions".into(),
-                label: "Full access".into(),
-                is_default: false,
-            },
-        ],
+        permission_modes: codex_permission_modes(),
         approval_categories: [
             ApprovalCategory::CommandExecution,
             ApprovalCategory::FileChange,
@@ -435,6 +354,26 @@ fn capabilities_from_catalog(mut catalog: CodexModelCatalog) -> HarnessCapabilit
             automatic_resolution: true,
         },
     }
+}
+
+fn codex_permission_modes() -> Vec<PermissionModeCapability> {
+    vec![
+        PermissionModeCapability {
+            id: "default".into(),
+            label: "Ask for approval".into(),
+            is_default: true,
+        },
+        PermissionModeCapability {
+            id: "auto".into(),
+            label: "Approve for me".into(),
+            is_default: false,
+        },
+        PermissionModeCapability {
+            id: "bypass_permissions".into(),
+            label: "Full access".into(),
+            is_default: false,
+        },
+    ]
 }
 
 /// Compatibility projection for Codex versions whose bundled catalog omits

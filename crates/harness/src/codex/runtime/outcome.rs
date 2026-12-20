@@ -240,10 +240,6 @@ pub(crate) fn completion_status(status: &str) -> CompletionStatus {
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn outcome_from_completion(
     params: &Value,
     status: String,
@@ -265,9 +261,10 @@ pub(crate) fn outcome_from_completion(
             ["/turn/result", "/result"]
                 .iter()
                 .find_map(|pointer| params.pointer(pointer))
-                .and_then(|value| match value {
-                    Value::String(value) => serde_json::from_str(value).ok(),
-                    value => Some(value.clone()),
+                .and_then(|value| {
+                    value
+                        .as_str()
+                        .map_or_else(|| Some(value.clone()), |raw| serde_json::from_str(raw).ok())
                 })
         });
     TurnOutcome {

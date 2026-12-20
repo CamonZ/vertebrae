@@ -169,10 +169,6 @@ impl Heads {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn heads(dir: &Path) -> Result<Heads> {
     let mut manifest: Manifest =
         serde_json::from_slice(&fs::read(dir.join("heads_manifest.json"))?)?;
@@ -194,7 +190,9 @@ fn heads(dir: &Path) -> Result<Heads> {
             n > 0 && labels.iter().collect::<HashSet<_>>().len() == n,
             "invalid {key} labels"
         );
-        let entry = crate::catalog::head(name).expect("every head has a catalog entry");
+        let Some(entry) = crate::catalog::head(name) else {
+            anyhow::bail!("head {name} has no catalog entry");
+        };
         if let Some(label) = labels.iter().find(|label| entry.probe(label).is_none()) {
             anyhow::bail!("{key} label {label} has no probe catalog entry");
         }

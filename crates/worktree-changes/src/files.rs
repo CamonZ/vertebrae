@@ -136,10 +136,6 @@ pub fn worktree_root(worktree: &Path) -> Result<PathBuf, FilesError> {
 }
 
 /// Validate a worktree-relative path, returning it with `/` separators.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn relative(path: &str) -> Result<String, FilesError> {
     let mut parts = Vec::new();
     for component in Path::new(path).components() {
@@ -149,10 +145,13 @@ pub fn relative(path: &str) -> Result<String, FilesError> {
                     .ok_or_else(|| FilesError::Invalid("path is not UTF-8".into()))?,
             ),
             Component::CurDir => {}
-            _ => {
+            Component::Normal(_)
+            | Component::Prefix(_)
+            | Component::RootDir
+            | Component::ParentDir => {
                 return Err(FilesError::Invalid(format!(
                     "invalid worktree path: {path}"
-                )))
+                )));
             }
         }
     }
@@ -207,10 +206,6 @@ fn read_bounded(target: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// List one directory; `""` is the worktree root. `.git` is never listed.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, FilesError> {
     let root = worktree_root(worktree)?;
     let path = if path.is_empty() {
@@ -227,19 +222,18 @@ pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, F
     if !directory.is_dir() {
         return Err(FilesError::Invalid(format!("{path} is not a directory")));
     }
+
     let mut entries = Vec::new();
     let mut truncated = false;
     for entry in fs::read_dir(&directory).map_err(io)? {
         let entry = entry.map_err(io)?;
         let file_name = entry.file_name();
-        // Names that cannot round-trip through the UI are left out.
         let Some(name) = file_name.to_str() else {
             continue;
         };
         if is_git_dir(&file_name) {
             continue;
         }
-        // Stop reading rather than hold an unbounded directory in memory.
         if entries.len() == DIRECTORY_LIMIT {
             truncated = true;
             break;
@@ -251,19 +245,7 @@ pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, F
         };
         let file_type = entry.file_type().map_err(io)?;
         let symlink = file_type.is_symlink();
-        let kind = if symlink {
-            match resolve(&root, &entry_path) {
-                Ok(Some(target)) if target.is_dir() => EntryKind::Directory,
-                Ok(Some(target)) if target.is_file() => EntryKind::File,
-                _ => EntryKind::Other,
-            }
-        } else if file_type.is_dir() {
-            EntryKind::Directory
-        } else if file_type.is_file() {
-            EntryKind::File
-        } else {
-            EntryKind::Other
-        };
+        let kind = entry_kind(&root, &entry_path, file_type);
         entries.push(DirectoryEntry {
             name: name.into(),
             path: entry_path,
@@ -271,6 +253,7 @@ pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, F
             symlink,
         });
     }
+
     entries.sort_by(|a, b| {
         (a.kind != EntryKind::Directory)
             .cmp(&(b.kind != EntryKind::Directory))
@@ -281,6 +264,22 @@ pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, F
         entries,
         truncated,
     })
+}
+
+fn entry_kind(root: &Path, entry_path: &str, file_type: fs::FileType) -> EntryKind {
+    if file_type.is_symlink() {
+        match resolve(root, entry_path) {
+            Ok(Some(target)) if target.is_dir() => EntryKind::Directory,
+            Ok(Some(target)) if target.is_file() => EntryKind::File,
+            _ => EntryKind::Other,
+        }
+    } else if file_type.is_dir() {
+        EntryKind::Directory
+    } else if file_type.is_file() {
+        EntryKind::File
+    } else {
+        EntryKind::Other
+    }
 }
 
 /// Read the working copy of one file.
@@ -348,10 +347,6 @@ pub fn read_commit(worktree: &Path, path: &str, commit: &str) -> Result<FileBody
 }
 
 /// Replace a text file only if it still holds `expected_revision`.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn save_file(
     worktree: &Path,
     path: &str,
@@ -372,13 +367,13 @@ pub fn save_file(
     if !target.is_file() {
         return Err(FilesError::Invalid(format!("{path} is not a regular file")));
     }
-    let current = match read_bounded(&target).map_err(io)? {
-        Some(bytes) => match classify(bytes) {
-            FileBody::Text { revision, .. } => Some(revision),
-            _ => None,
-        },
-        None => None,
-    };
+    let current = read_bounded(&target).map_err(io)?.and_then(|bytes| {
+        if let FileBody::Text { revision, .. } = classify(bytes) {
+            Some(revision)
+        } else {
+            None
+        }
+    });
     if current.as_deref() != Some(expected_revision) {
         return Ok(SaveOutcome::Conflict { current });
     }
@@ -447,10 +442,10 @@ mod tests {
     }
 
     fn text(body: FileBody) -> (String, String) {
-        match body {
-            FileBody::Text { contents, revision } => (contents, revision),
-            other => panic!("expected text, got {other:?}"),
-        }
+        let FileBody::Text { contents, revision } = body else {
+            panic!("expected text, got {body:?}");
+        };
+        (contents, revision)
     }
 
     #[test]

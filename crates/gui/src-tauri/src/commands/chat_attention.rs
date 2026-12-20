@@ -125,24 +125,26 @@ pub(super) struct Judgement {
     pub store: Option<Classification>,
 }
 
+fn judgement_only(attention: TurnAttention) -> Judgement {
+    Judgement {
+        attention,
+        store: None,
+    }
+}
+
 /// Reuses a stored answer for the same turn, input and decision settings;
 /// otherwise asks `judge` once when inference is allowed. A missing judge
 /// (disabled decision model) or a failed answer falls back to your-turn and
 /// is never stored.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) async fn judge_turn(
     judge: Option<&dyn TurnJudge>,
     fingerprint: &str,
-    turn_key: &str,
-    message: &str,
+    turn: (&str, &str),
     persisted: &[Classification],
     allow_inference: bool,
 ) -> Judgement {
-    let message = judged_message(message);
+    let (turn_key, raw_message) = turn;
+    let message = judged_message(raw_message);
     let tool_id = turn_id(turn_key);
     let input_hash = digest(message.as_bytes());
     if let Some(found) = persisted.iter().find(|entry| {
@@ -152,33 +154,21 @@ pub(super) async fn judge_turn(
     }) {
         tracing::debug!(target: LOG_TARGET, event = "durable_hit", turn = %tool_id);
         let needs_user = found.labels.iter().any(|label| label == NEEDS_USER_LABEL);
-        return Judgement {
-            attention: if needs_user {
-                TurnAttention::NeedsYou
-            } else {
-                TurnAttention::YourTurn
-            },
-            store: None,
-        };
+        return judgement_only(if needs_user {
+            TurnAttention::NeedsYou
+        } else {
+            TurnAttention::YourTurn
+        });
     }
     if !allow_inference {
-        return Judgement {
-            attention: TurnAttention::Undecided,
-            store: None,
-        };
+        return judgement_only(TurnAttention::Undecided);
     }
     let Some(judge) = judge else {
         tracing::debug!(target: LOG_TARGET, event = "fallback", reason = "decision_model_disabled");
-        return Judgement {
-            attention: TurnAttention::YourTurn,
-            store: None,
-        };
+        return judgement_only(TurnAttention::YourTurn);
     };
     if message.is_empty() {
-        return Judgement {
-            attention: TurnAttention::YourTurn,
-            store: None,
-        };
+        return judgement_only(TurnAttention::YourTurn);
     }
     match judge.needs_user(&message).await {
         Ok(probability) => {
@@ -191,35 +181,36 @@ pub(super) async fn judge_turn(
                     tool_id,
                     input_hash,
                     classifier_fingerprint: fingerprint.to_owned(),
-                    labels: if attention == TurnAttention::NeedsYou {
-                        vec![NEEDS_USER_LABEL.into()]
-                    } else {
-                        vec![]
-                    },
+                    labels: (attention == TurnAttention::NeedsYou)
+                        .then(|| NEEDS_USER_LABEL.into())
+                        .into_iter()
+                        .collect(),
                 }),
             }
         }
         Err(error) => {
             tracing::warn!(target: LOG_TARGET, event = "fallback", reason = %failure(&error));
-            Judgement {
-                attention: TurnAttention::YourTurn,
-                store: None,
-            }
+            judgement_only(TurnAttention::YourTurn)
         }
     }
 }
 
 /// Fixed categories only: never log provider payloads, URLs or credentials.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn failure(error: &HarnessError) -> &'static str {
     match error {
         HarnessError::Unavailable(_) => "decision_provider_unavailable",
         HarnessError::Unsupported(_) => "structured_inference_unsupported",
-        _ if error.to_string().to_lowercase().contains("timed out") => "timeout",
-        _ => "provider_failed_or_malformed",
+        HarnessError::InvalidRequest(_)
+        | HarnessError::SessionNotFound(_)
+        | HarnessError::Operation(_)
+        | HarnessError::EventSink(_)
+        | HarnessError::Control(_) => {
+            if error.to_string().to_lowercase().contains("timed out") {
+                "timeout"
+            } else {
+                "provider_failed_or_malformed"
+            }
+        }
     }
 }
 
@@ -354,8 +345,7 @@ pub async fn classify_chat_turn_attention(
     let judgement = judge_turn(
         judge.as_ref().map(|j| j as &dyn TurnJudge),
         &fingerprint,
-        &input.turn_key,
-        &input.message,
+        (&input.turn_key, &input.message),
         persisted
             .as_ref()
             .map_or(&[], |(_, entries)| entries.as_slice()),
@@ -424,8 +414,7 @@ mod tests {
         let asked = judge_turn(
             Some(&judge),
             FINGERPRINT,
-            "t1",
-            "Want me to create it?",
+            ("t1", "Want me to create it?"),
             &[],
             true,
         )
@@ -433,8 +422,7 @@ mod tests {
         let done = judge_turn(
             Some(&judge),
             FINGERPRINT,
-            "t2",
-            "Done, all tests pass.",
+            ("t2", "Done, all tests pass."),
             &[],
             true,
         )
@@ -442,7 +430,6 @@ mod tests {
         assert_eq!(asked.attention, TurnAttention::NeedsYou);
         assert_eq!(asked.store.unwrap().labels, vec!["needs_user"]);
         assert_eq!(done.attention, TurnAttention::YourTurn);
-        // A successful "no" is stored too, so replay never asks again.
         assert_eq!(done.store.unwrap().labels, Vec::<String>::new());
         assert_eq!(judge.0.load(Ordering::SeqCst), 2);
     }
@@ -455,7 +442,7 @@ mod tests {
             (THRESHOLD - 0.001, TurnAttention::YourTurn),
         ] {
             let judge = CountingJudge::new(Ok(probability));
-            let judgement = judge_turn(Some(&judge), FINGERPRINT, "t", "Ok?", &[], true).await;
+            let judgement = judge_turn(Some(&judge), FINGERPRINT, ("t", "Ok?"), &[], true).await;
             assert_eq!(judgement.attention, expected, "p={probability}");
         }
     }
@@ -463,15 +450,14 @@ mod tests {
     #[tokio::test]
     async fn replaying_a_stored_turn_makes_no_additional_calls() {
         let judge = CountingJudge::new(Ok(0.9));
-        let first = judge_turn(Some(&judge), FINGERPRINT, "turn", "Proceed?", &[], true).await;
+        let first = judge_turn(Some(&judge), FINGERPRINT, ("turn", "Proceed?"), &[], true).await;
         let stored: Vec<Classification> =
             serde_json::from_slice(&serde_json::to_vec(&[first.store.unwrap()]).unwrap()).unwrap();
         for allow_inference in [true, false] {
             let replay = judge_turn(
                 Some(&judge),
                 FINGERPRINT,
-                "turn",
-                "Proceed?",
+                ("turn", "Proceed?"),
                 &stored,
                 allow_inference,
             )
@@ -485,7 +471,7 @@ mod tests {
     #[tokio::test]
     async fn replay_without_a_stored_answer_never_asks() {
         let judge = CountingJudge::new(Ok(0.9));
-        let replay = judge_turn(Some(&judge), FINGERPRINT, "turn", "Proceed?", &[], false).await;
+        let replay = judge_turn(Some(&judge), FINGERPRINT, ("turn", "Proceed?"), &[], false).await;
         assert_eq!(replay.attention, TurnAttention::Undecided);
         assert_eq!(judge.calls(), 0);
     }
@@ -493,13 +479,12 @@ mod tests {
     #[tokio::test]
     async fn changed_settings_or_input_invalidate_the_stored_answer() {
         let judge = CountingJudge::new(Ok(0.9));
-        let first = judge_turn(Some(&judge), FINGERPRINT, "turn", "Proceed?", &[], true).await;
+        let first = judge_turn(Some(&judge), FINGERPRINT, ("turn", "Proceed?"), &[], true).await;
         let stored = vec![first.store.unwrap()];
         judge_turn(
             Some(&judge),
             "other-settings",
-            "turn",
-            "Proceed?",
+            ("turn", "Proceed?"),
             &stored,
             true,
         )
@@ -507,8 +492,7 @@ mod tests {
         judge_turn(
             Some(&judge),
             FINGERPRINT,
-            "turn",
-            "Proceed now?",
+            ("turn", "Proceed now?"),
             &stored,
             true,
         )
@@ -521,25 +505,19 @@ mod tests {
         let judgement = judge_turn(
             None,
             FINGERPRINT,
-            "turn",
-            "Want me to create it?",
+            ("turn", "Want me to create it?"),
             &[],
             true,
         )
         .await;
-        assert_eq!(
-            judgement,
-            Judgement {
-                attention: TurnAttention::YourTurn,
-                store: None
-            }
-        );
+        assert_eq!(judgement, judgement_only(TurnAttention::YourTurn));
     }
 
     #[tokio::test]
     async fn failures_fall_back_to_your_turn_and_are_not_stored() {
         let judge = CountingJudge::new(Err(()));
-        let judgement = judge_turn(Some(&judge), FINGERPRINT, "turn", "Proceed?", &[], true).await;
+        let judgement =
+            judge_turn(Some(&judge), FINGERPRINT, ("turn", "Proceed?"), &[], true).await;
         assert_eq!(judgement.attention, TurnAttention::YourTurn);
         assert!(judgement.store.is_none());
         assert_eq!(judge.calls(), 1);

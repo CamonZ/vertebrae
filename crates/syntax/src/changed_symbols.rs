@@ -136,16 +136,67 @@ fn edit_kind(declaration: &DeclarationDiff) -> EditKind {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn merge_moved_symbols(
+    symbols: &mut [Option<ChangedSymbol>],
+    removed: HashMap<MoveKey, Vec<usize>>,
+    added: &HashMap<MoveKey, Vec<usize>>,
+) {
+    for (key, from) in removed {
+        let ([from], Some([to])) = (from.as_slice(), added.get(&key).map(Vec::as_slice)) else {
+            continue;
+        };
+        let (Some(source), Some(target)) = (&symbols[*from], &symbols[*to]) else {
+            continue;
+        };
+        if source.id.path == target.id.path {
+            continue;
+        }
+        if let Some(mut source) = symbols[*from].take() {
+            if let Some(target) = symbols[*to].as_mut() {
+                target.change = EditKind::Moved;
+                target.edits.append(&mut source.edits);
+            }
+        }
+    }
+}
+
+fn move_candidate(
+    change: &DeclarationChange,
+    kind: Option<DeclarationKind>,
+    old_src: &str,
+    new_src: &str,
+) -> Option<(bool, MoveKey)> {
+    match *change {
+        DeclarationChange::Added { new, head } => move_key(
+            kind,
+            new_src,
+            LineSpan {
+                start: head,
+                end: new.end,
+            },
+        )
+        .map(|key| (true, key)),
+        DeclarationChange::Removed { old, head } => move_key(
+            kind,
+            old_src,
+            LineSpan {
+                start: head,
+                end: old.end,
+            },
+        )
+        .map(|key| (false, key)),
+        DeclarationChange::Moved { .. }
+        | DeclarationChange::Renamed { .. }
+        | DeclarationChange::Modified => None,
+    }
+}
+
 fn collect_symbols(files: Vec<ChangedFile<'_>>) -> Vec<ChangedSymbol> {
     let mut symbols = Vec::new();
     let mut removed: HashMap<MoveKey, Vec<usize>> = HashMap::new();
     let mut added: HashMap<MoveKey, Vec<usize>> = HashMap::new();
     let mut occurrences = HashMap::new();
+
     for file in files {
         for (index, declaration) in file.declarations.into_iter().enumerate() {
             let change = edit_kind(&declaration);
@@ -169,30 +220,14 @@ fn collect_symbols(files: Vec<ChangedFile<'_>>) -> Vec<ChangedSymbol> {
                 occurrence: *occurrence,
             };
             *occurrence += 1;
-            let candidate = match declaration.change {
-                DeclarationChange::Added { new, head } => move_key(
-                    kind,
-                    file.new,
-                    LineSpan {
-                        start: head,
-                        end: new.end,
-                    },
-                )
-                .map(|key| (&mut added, key)),
-                DeclarationChange::Removed { old, head } => move_key(
-                    kind,
-                    file.old,
-                    LineSpan {
-                        start: head,
-                        end: old.end,
-                    },
-                )
-                .map(|key| (&mut removed, key)),
-                _ => None,
-            };
-            if let Some((index, key)) = candidate {
-                index.entry(key).or_default().push(symbols.len());
+
+            if let Some((is_added, key)) =
+                move_candidate(&declaration.change, kind, file.old, file.new)
+            {
+                let bucket = if is_added { &mut added } else { &mut removed };
+                bucket.entry(key).or_default().push(symbols.len());
             }
+
             symbols.push(Some(ChangedSymbol {
                 id,
                 change,
@@ -208,23 +243,8 @@ fn collect_symbols(files: Vec<ChangedFile<'_>>) -> Vec<ChangedSymbol> {
             }));
         }
     }
-    for (key, from) in removed {
-        let ([from], Some([to])) = (from.as_slice(), added.get(&key).map(Vec::as_slice)) else {
-            continue;
-        };
-        let (Some(source), Some(target)) = (&symbols[*from], &symbols[*to]) else {
-            continue;
-        };
-        if source.id.path == target.id.path {
-            continue;
-        }
-        if let Some(mut source) = symbols[*from].take() {
-            if let Some(target) = symbols[*to].as_mut() {
-                target.change = EditKind::Moved;
-                target.edits.append(&mut source.edits);
-            }
-        }
-    }
+
+    merge_moved_symbols(&mut symbols, removed, &added);
     symbols.into_iter().flatten().collect()
 }
 
@@ -257,6 +277,31 @@ fn call_effect(call: &Call) -> Option<EffectKind> {
 struct ChangedEndpoints {
     definitions: HashMap<SymbolKey, u32>,
     top_level: HashMap<String, u32>,
+}
+
+fn build_comparison_call(side: Side, call: Call, endpoints: &ChangedEndpoints) -> ComparisonCall {
+    let changed_caller = match &call.caller {
+        Some(caller) => endpoints.definitions.get(&caller.key()),
+        None => endpoints.top_level.get(&call.site.path),
+    }
+    .copied();
+    let mut changed_targets: Vec<_> = call
+        .resolution
+        .targets()
+        .iter()
+        .filter_map(|target| endpoints.definitions.get(&target.key()).copied())
+        .collect();
+    changed_targets.sort_unstable();
+    changed_targets.dedup();
+    let effect = call_effect(&call);
+    ComparisonCall {
+        side,
+        call,
+        changed_caller,
+        changed_targets,
+        effect,
+        callee_effects: Vec::new(),
+    }
 }
 
 struct Projection<'a> {
@@ -294,21 +339,18 @@ impl Projection<'_> {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn calls(
+    fn changed_endpoints(
         &mut self,
         snapshot: &dyn Snapshot,
         side: Side,
         symbols: &[ChangedSymbol],
-    ) -> Vec<ComparisonCall> {
+    ) -> (ChangedEndpoints, Vec<SymbolKey>, Vec<String>) {
         let provider = self.provider;
         let mut definitions = HashMap::new();
         let mut endpoints = ChangedEndpoints::default();
         let mut keys = Vec::new();
         let mut top_paths = Vec::new();
+
         for (index, symbol) in symbols.iter().enumerate() {
             for edit in &symbol.edits {
                 let (path, revision) = match side {
@@ -354,6 +396,18 @@ impl Projection<'_> {
             }
         }
 
+        (endpoints, keys, top_paths)
+    }
+
+    fn calls(
+        &mut self,
+        snapshot: &dyn Snapshot,
+        side: Side,
+        symbols: &[ChangedSymbol],
+    ) -> Vec<ComparisonCall> {
+        let provider = self.provider;
+        let (endpoints, keys, top_paths) = self.changed_endpoints(snapshot, side, symbols);
+
         let mut calls = Vec::new();
         let mut result_limit = false;
         let mut seen = HashSet::new();
@@ -363,52 +417,26 @@ impl Projection<'_> {
                 result_limit |= !seen.contains(&call);
                 return;
             }
-            if !seen.insert(call.clone()) {
-                return;
+            if seen.insert(call.clone()) {
+                calls.push(build_comparison_call(side, call, &endpoints));
             }
-            let changed_caller = match &call.caller {
-                Some(caller) => endpoints.definitions.get(&caller.key()),
-                None => endpoints.top_level.get(&call.site.path),
-            }
-            .copied();
-            let mut changed_targets = call
-                .resolution
-                .targets()
-                .iter()
-                .filter_map(|target| endpoints.definitions.get(&target.key()).copied())
-                .collect::<Vec<_>>();
-            changed_targets.sort_unstable();
-            changed_targets.dedup();
-            let effect = call_effect(&call);
-            calls.push(ComparisonCall {
-                side,
-                call,
-                changed_caller,
-                changed_targets,
-                effect,
-                callee_effects: Vec::new(),
-            });
         };
-        // Let every changed symbol make progress even if one definition's
-        // unresolved calls spend their share searching the whole snapshot.
         for (index, key) in keys.iter().enumerate() {
             let share = 2 * (keys.len() - index + top_paths.len());
-            self.request(share, |budget| {
-                provider.outgoing_calls(snapshot, key, budget)
-            })
-            .into_iter()
-            .for_each(&mut record);
+            self.request(share, |b| provider.outgoing_calls(snapshot, key, b))
+                .into_iter()
+                .for_each(&mut record);
         }
         for (index, path) in top_paths.iter().enumerate() {
-            self.request(2 * (top_paths.len() - index), |budget| {
-                provider.module_calls(snapshot, path, budget)
+            self.request(2 * (top_paths.len() - index), |b| {
+                provider.module_calls(snapshot, path, b)
             })
             .into_iter()
             .for_each(&mut record);
         }
         for (index, key) in keys.iter().enumerate() {
-            self.request(2 * (keys.len() - index), |budget| {
-                provider.incoming_calls(snapshot, key, 1, budget)
+            self.request(2 * (keys.len() - index), |b| {
+                provider.incoming_calls(snapshot, key, 1, b)
             })
             .into_iter()
             .map(|edge| edge.call)

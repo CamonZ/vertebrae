@@ -27,6 +27,10 @@ const MAX_PROVIDER_ID_LEN: usize = 64;
 pub struct ProviderId(String);
 
 impl ProviderId {
+    pub(crate) fn from_builtin(builtin: BuiltinProvider) -> Self {
+        Self(builtin.as_str().to_string())
+    }
+
     pub fn anthropic() -> Self {
         BuiltinProvider::Anthropic.id()
     }
@@ -213,29 +217,26 @@ impl ProviderProfile {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn validate(&self, id: &ProviderId) -> Result<(), String> {
         if let Some(builtin) = BuiltinProvider::parse_alias(id.as_str()) {
             return Err(format!(
                 "provider ID '{id}' is reserved for the built-in {builtin} provider; choose another ID for [providers.{id}]"
             ));
         }
-        let invalid = |message: String| Err(format!("provider '{id}': {message}"));
+
+        let invalid = |message: &str| Err(format!("provider '{id}': {message}"));
         if self.models.iter().any(|model| model.trim().is_empty()) {
-            return invalid("models must not contain blank entries".into());
+            return invalid("models must not contain blank entries");
         }
         if self.models.is_empty() && self.harness != StepHarness::Acp {
-            return invalid("models must list at least one model".into());
+            return invalid("models must list at least one model");
         }
         if let Some(default_model) = &self.default_model
             && ((!self.models.is_empty() && !self.models.contains(default_model))
                 || default_model.trim().is_empty())
         {
-            return invalid(format!(
-                "default_model '{default_model}' is not listed in models"
+            return Err(format!(
+                "provider '{id}': default_model '{default_model}' is not listed in models"
             ));
         }
         if self
@@ -243,25 +244,31 @@ impl ProviderProfile {
             .as_deref()
             .is_some_and(|name| name.trim().is_empty())
         {
-            return invalid("api_key_env must not be blank".into());
+            return invalid("api_key_env must not be blank");
         }
         if self.env.keys().any(|key| key.trim().is_empty()) {
-            return invalid("env keys must not be blank".into());
+            return invalid("env keys must not be blank");
         }
         if self.harness != StepHarness::Acp && (self.executable.is_some() || !self.args.is_empty())
         {
-            return invalid("executable and args are supported only by the ACP harness".into());
+            return invalid("executable and args are supported only by the ACP harness");
         }
+
+        self.validate_harness()
+            .map_err(|message| format!("provider '{id}': {message}"))
+    }
+
+    fn validate_harness(&self) -> Result<(), String> {
         match self.harness {
             StepHarness::Claude | StepHarness::Codex => {
                 if self.url.is_some() {
-                    return invalid(format!(
+                    return Err(format!(
                         "url is only supported for the typesafe harness; use base_url for the {} harness",
                         self.harness
                     ));
                 }
                 if self.harness == StepHarness::Claude && self.wire_api.is_some() {
-                    return invalid("wire_api is only supported for the codex harness".into());
+                    return Err("wire_api is only supported for the codex harness".into());
                 }
             }
             StepHarness::Acp => {
@@ -270,10 +277,10 @@ impl ProviderProfile {
                     .as_deref()
                     .is_none_or(|path| path.as_os_str().is_empty())
                 {
-                    return invalid("set the ACP executable".into());
+                    return Err("set the ACP executable".into());
                 }
                 if self.args.iter().any(|arg| arg.contains('\0')) {
-                    return invalid("ACP arguments cannot contain a NUL character".into());
+                    return Err("ACP arguments cannot contain a NUL character".into());
                 }
                 if self.base_url.is_some()
                     || self.url.is_some()
@@ -282,20 +289,23 @@ impl ProviderProfile {
                     || self.api_key_secret.is_some()
                     || self.wire_api.is_some()
                 {
-                    return invalid("ACP credentials and endpoints are configured by the agent or its environment".into());
+                    return Err(
+                        "ACP credentials and endpoints are configured by the agent or its environment"
+                            .into(),
+                    );
                 }
             }
             StepHarness::Typesafe => {
                 if self.base_url.is_some() {
-                    return invalid(
+                    return Err(
                         "base_url is not supported for the typesafe harness; use url".into(),
                     );
                 }
                 if !self.env.is_empty() {
-                    return invalid("env is not supported for the typesafe harness".into());
+                    return Err("env is not supported for the typesafe harness".into());
                 }
                 if self.wire_api.is_some() {
-                    return invalid("wire_api is only supported for the codex harness".into());
+                    return Err("wire_api is only supported for the codex harness".into());
                 }
             }
         }

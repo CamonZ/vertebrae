@@ -439,11 +439,11 @@ impl LocalChatSessionManager {
         {
             return Ok(false);
         }
-        let (harness, provider) = self.resolve_launch(&input).await?;
+        let target = self.resolve_launch(&input).await?;
         let backend_session_id = input.backend_session_id.clone();
         let is_live = self.is_registered(&backend_session_id);
         self.standbys
-            .stand_by(input, provider, harness, runtime, is_live)
+            .stand_by(input, target, runtime, is_live)
             .await
     }
 
@@ -811,10 +811,44 @@ impl LocalChatSessionManager {
         self.close_all_sessions_locked(permission_message).await;
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    async fn close_session_with_timeout(
+        &self,
+        session_id: String,
+        harness_kind: LocalChatHarnessKind,
+    ) -> bool {
+        let Ok(harness) = self.harness(harness_kind) else {
+            log::error!(
+                "[LOCAL_CHAT] close_all_sessions cannot resolve harness {harness_kind:?} for session {session_id}"
+            );
+            return true;
+        };
+        match tokio::time::timeout(
+            LOCAL_CHAT_SHUTDOWN_TIMEOUT,
+            harness.close_session(&session_id),
+        )
+        .await
+        {
+            Ok(Ok(())) | Ok(Err(LocalChatSessionError::SessionNotFound(_))) => {
+                log::debug!(
+                    "[LOCAL_CHAT] close_all_sessions closed session {session_id} via {harness_kind:?}"
+                );
+                false
+            }
+            Ok(Err(error)) => {
+                log::warn!(
+                    "[LOCAL_CHAT] close_all_sessions failed for session {session_id} via {harness_kind:?}: {error}"
+                );
+                true
+            }
+            Err(_) => {
+                log::error!(
+                    "[LOCAL_CHAT] close_all_sessions timed out closing session {session_id} via {harness_kind:?}"
+                );
+                true
+            }
+        }
+    }
+
     async fn close_all_sessions_locked(&self, permission_message: &str) {
         for (stop, _) in self
             .structured_runs
@@ -847,39 +881,7 @@ impl LocalChatSessionManager {
         self.recordings.end_all();
 
         let results = futures::future::join_all(session_entries.into_iter().map(
-            |(session_id, harness_kind)| async move {
-                let Ok(harness) = self.harness(harness_kind) else {
-                    log::error!(
-                        "[LOCAL_CHAT] close_all_sessions cannot resolve harness {harness_kind:?} for session {session_id}"
-                    );
-                    return true;
-                };
-                match tokio::time::timeout(
-                    LOCAL_CHAT_SHUTDOWN_TIMEOUT,
-                    harness.close_session(&session_id),
-                )
-                .await
-                {
-                Ok(Ok(())) | Ok(Err(LocalChatSessionError::SessionNotFound(_))) => {
-                    log::debug!(
-                        "[LOCAL_CHAT] close_all_sessions closed session {session_id} via {harness_kind:?}"
-                    );
-                    false
-                }
-                Ok(Err(error)) => {
-                    log::warn!(
-                        "[LOCAL_CHAT] close_all_sessions failed for session {session_id} via {harness_kind:?}: {error}"
-                    );
-                    true
-                }
-                Err(_) => {
-                    log::error!(
-                        "[LOCAL_CHAT] close_all_sessions timed out closing session {session_id} via {harness_kind:?}"
-                    );
-                    true
-                }
-                }
-            },
+            |(session_id, harness_kind)| self.close_session_with_timeout(session_id, harness_kind),
         ))
         .await;
         let failures = results.into_iter().filter(|failed| *failed).count();

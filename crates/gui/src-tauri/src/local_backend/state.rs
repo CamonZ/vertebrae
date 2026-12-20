@@ -101,68 +101,26 @@ pub enum LocalBackendError {
 }
 
 impl LocalBackendError {
-    /// Build a stable, redacted diagnostic for GUI display.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn diagnostic(&self) -> LocalBackendDiagnostic {
         let detail = redact_diagnostic_detail(&self.to_string());
         let (code, retryable, hint) = match self {
-            Self::DataDirectory(_) | Self::FileSystem { .. } => (
-                "local_setup_persistence",
-                true,
-                "Vertebrae could not persist local setup data. Check the application-data directory permissions and available disk space, then retry.",
-            ),
-            Self::Podman(_) => (
-                "podman_local_backend", true,
-                "Check the installed Podman runtime, running rootless local machine/socket and saved Compose provider (podman-compose or docker-compose). Existing data was preserved.",
-            ),
-            Self::SecretGeneration(_) => (
-                "secure_randomness",
-                true,
-                "The operating system did not provide secure randomness. Retry local setup after checking the system entropy source.",
-            ),
-            Self::DockerCliNotFound { .. } => (
-                "docker_unavailable",
-                false,
-                "Docker was not found. Install Docker Desktop or Docker Engine, start it, and retry local setup.",
-            ),
-            Self::DockerDaemonUnreachable(_) => (
-                "docker_daemon_unreachable",
-                true,
-                "Docker is not reachable. Start Docker and verify that the selected local context is running, then retry.",
-            ),
-            Self::DockerDaemonPermissionDenied(_) => (
-                "docker_permission_denied",
-                false,
-                "The current user cannot access Docker. Fix Docker socket permissions or membership, then retry local setup.",
-            ),
-            Self::UnsupportedDockerContext { .. } | Self::DockerContextChanged { .. } => (
-                "docker_context_invalid",
-                true,
-                "The selected Docker context is not a supported local endpoint. Select a running local Docker context and retry.",
-            ),
-            Self::ComposeUnavailable(_) => (
-                "docker_compose_unavailable",
-                false,
-                "Docker Compose is unavailable. Install or enable the Docker Compose plugin, then retry local setup.",
-            ),
-            Self::UnsupportedEngineVersion { .. } => (
-                "docker_engine_unsupported",
-                false,
-                "The Docker Engine is too old for safe loopback publishing. Upgrade Docker and retry local setup.",
-            ),
-            Self::PersistentVolumeUnavailable { .. } => (
-                "persistent_volume_unavailable",
-                false,
-                "The existing database volume is unavailable or has unexpected metadata. Restore the named volume or correct the Docker context; Vertebrae will not delete or recreate it automatically.",
-            ),
-            Self::PortUnavailable { .. } => (
-                "local_port_unavailable",
-                true,
-                "The local backend port is already in use. Stop the conflicting process or choose another local port, then retry.",
-            ),
+            Self::DataDirectory(_) | Self::FileSystem { .. } => {
+                diagnostic_entry("local_setup_persistence")
+            }
+            Self::Podman(_) => diagnostic_entry("podman_local_backend"),
+            Self::SecretGeneration(_) => diagnostic_entry("secure_randomness"),
+            Self::DockerCliNotFound { .. } => diagnostic_entry("docker_unavailable"),
+            Self::DockerDaemonUnreachable(_) => diagnostic_entry("docker_daemon_unreachable"),
+            Self::DockerDaemonPermissionDenied(_) => diagnostic_entry("docker_permission_denied"),
+            Self::UnsupportedDockerContext { .. } | Self::DockerContextChanged { .. } => {
+                diagnostic_entry("docker_context_invalid")
+            }
+            Self::ComposeUnavailable(_) => diagnostic_entry("docker_compose_unavailable"),
+            Self::UnsupportedEngineVersion { .. } => diagnostic_entry("docker_engine_unsupported"),
+            Self::PersistentVolumeUnavailable { .. } => {
+                diagnostic_entry("persistent_volume_unavailable")
+            }
+            Self::PortUnavailable { .. } => diagnostic_entry("local_port_unavailable"),
             Self::HealthTimedOut { logs, .. } => {
                 let hint = if logs.to_ascii_lowercase().contains("postgres") {
                     "PostgreSQL or the local backend did not become ready. Review the redacted service details, confirm Docker has enough resources, and retry; existing data is preserved."
@@ -171,50 +129,20 @@ impl LocalBackendError {
                 };
                 ("sacrum_health_timeout", true, hint)
             }
-            Self::BackendAuthenticationFailed { .. } => (
-                "backend_authentication_failed",
-                true,
-                "The configured backend API token was rejected. Set VTB_TOKEN or update [sacrum].token, then retry; adoption did not overwrite the shared config.",
-            ),
-            Self::BackendTokenMissing => (
-                "backend_token_missing",
-                false,
-                "Configure VTB_TOKEN or [sacrum].token before adopting the existing local backend; Vertebrae will not generate or replace its credentials.",
-            ),
+            Self::BackendAuthenticationFailed { .. } => {
+                diagnostic_entry("backend_authentication_failed")
+            }
+            Self::BackendTokenMissing => diagnostic_entry("backend_token_missing"),
             Self::CommandFailed { action, output, .. }
             | Self::CommandTimedOut { action, output, .. } => {
                 classify_command_failure(action, output)
             }
-            Self::InvalidState(_) => (
-                "local_setup_state_invalid",
-                false,
-                "Local backend setup state is invalid. Do not remove the database volume; inspect the redacted setup error and repair the reported file or context before retrying.",
-            ),
-            Self::UnsafeLegacyStack(_) => (
-                "legacy_stack_unsafe",
-                false,
-                "The existing vertebrae-dev stack does not match the supported development layout. It was left untouched; inspect it before choosing adoption.",
-            ),
-            Self::AdoptionNotConfirmed => (
-                "legacy_adoption_not_confirmed",
-                false,
-                "Adopting the existing development stack requires explicit confirmation.",
-            ),
-            Self::LegacyHostPortRequired => (
-                "legacy_host_port_required",
-                false,
-                "The preserved development volume requires its existing host port. Provide that port to adopt the stack without changing its data.",
-            ),
-            Self::BackendManifestFetch { .. } => (
-                "backend_manifest_unavailable",
-                true,
-                "The local backend update manifest could not be fetched. Check network access and retry without deleting the database volume.",
-            ),
-            Self::BackendManifestInvalid(_) => (
-                "backend_manifest_invalid",
-                true,
-                "The local backend update manifest was invalid. Retry later or continue using the current backend image; existing data is preserved.",
-            ),
+            Self::InvalidState(_) => diagnostic_entry("local_setup_state_invalid"),
+            Self::UnsafeLegacyStack(_) => diagnostic_entry("legacy_stack_unsafe"),
+            Self::AdoptionNotConfirmed => diagnostic_entry("legacy_adoption_not_confirmed"),
+            Self::LegacyHostPortRequired => diagnostic_entry("legacy_host_port_required"),
+            Self::BackendManifestFetch { .. } => diagnostic_entry("backend_manifest_unavailable"),
+            Self::BackendManifestInvalid(_) => diagnostic_entry("backend_manifest_invalid"),
         };
 
         LocalBackendDiagnostic {
@@ -227,6 +155,36 @@ impl LocalBackendError {
     pub fn actionable_message(&self) -> String {
         self.diagnostic().message
     }
+}
+
+const DIAGNOSTIC_TABLE: &[(&str, bool, &str)] = &[
+    ("local_setup_persistence", true, "Vertebrae could not persist local setup data. Check the application-data directory permissions and available disk space, then retry."),
+    ("podman_local_backend", true, "Check the installed Podman runtime, running rootless local machine/socket and saved Compose provider (podman-compose or docker-compose). Existing data was preserved."),
+    ("secure_randomness", true, "The operating system did not provide secure randomness. Retry local setup after checking the system entropy source."),
+    ("docker_unavailable", false, "Docker was not found. Install Docker Desktop or Docker Engine, start it, and retry local setup."),
+    ("docker_daemon_unreachable", true, "Docker is not reachable. Start Docker and verify that the selected local context is running, then retry."),
+    ("docker_permission_denied", false, "The current user cannot access Docker. Fix Docker socket permissions or membership, then retry local setup."),
+    ("docker_context_invalid", true, "The selected Docker context is not a supported local endpoint. Select a running local Docker context and retry."),
+    ("docker_compose_unavailable", false, "Docker Compose is unavailable. Install or enable the Docker Compose plugin, then retry local setup."),
+    ("docker_engine_unsupported", false, "The Docker Engine is too old for safe loopback publishing. Upgrade Docker and retry local setup."),
+    ("persistent_volume_unavailable", false, "The existing database volume is unavailable or has unexpected metadata. Restore the named volume or correct the Docker context; Vertebrae will not delete or recreate it automatically."),
+    ("local_port_unavailable", true, "The local backend port is already in use. Stop the conflicting process or choose another local port, then retry."),
+    ("backend_authentication_failed", true, "The configured backend API token was rejected. Set VTB_TOKEN or update [sacrum].token, then retry; adoption did not overwrite the shared config."),
+    ("backend_token_missing", false, "Configure VTB_TOKEN or [sacrum].token before adopting the existing local backend; Vertebrae will not generate or replace its credentials."),
+    ("local_setup_state_invalid", false, "Local backend setup state is invalid. Do not remove the database volume; inspect the redacted setup error and repair the reported file or context before retrying."),
+    ("legacy_stack_unsafe", false, "The existing vertebrae-dev stack does not match the supported development layout. It was left untouched; inspect it before choosing adoption."),
+    ("legacy_adoption_not_confirmed", false, "Adopting the existing development stack requires explicit confirmation."),
+    ("legacy_host_port_required", false, "The preserved development volume requires its existing host port. Provide that port to adopt the stack without changing its data."),
+    ("backend_manifest_unavailable", true, "The local backend update manifest could not be fetched. Check network access and retry without deleting the database volume."),
+    ("backend_manifest_invalid", true, "The local backend update manifest was invalid. Retry later or continue using the current backend image; existing data is preserved."),
+];
+
+fn diagnostic_entry(code: &'static str) -> (&'static str, bool, &'static str) {
+    DIAGNOSTIC_TABLE
+        .iter()
+        .copied()
+        .find(|(entry_code, _, _)| *entry_code == code)
+        .unwrap_or((code, false, "Local backend setup failed."))
 }
 
 fn classify_command_failure(action: &str, output: &str) -> (&'static str, bool, &'static str) {
@@ -755,11 +713,8 @@ impl ManagedStackState {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn validate(&self) -> Result<(), LocalBackendError> {
+        let invalid = |msg: &str| LocalBackendError::InvalidState(msg.to_string());
         if self.schema_version != 1 && self.schema_version != 2 {
             return Err(LocalBackendError::InvalidState(format!(
                 "unsupported schema version {}",
@@ -767,32 +722,30 @@ impl ManagedStackState {
             )));
         }
         if self.installation_id.is_nil() {
-            return Err(LocalBackendError::InvalidState(
-                "installation ID must not be nil".to_string(),
-            ));
+            return Err(invalid("installation ID must not be nil"));
         }
         if self.kind == StackKind::AdoptedLegacy && !self.postgres_volume_initialized {
-            return Err(LocalBackendError::InvalidState(
-                "adopted legacy database volume must be initialized".to_string(),
+            return Err(invalid(
+                "adopted legacy database volume must be initialized",
             ));
         }
+
         match (self.runtime, &self.docker_target, &self.podman_target) {
             (RuntimeKind::Docker, Some(target), None) => target.validate()?,
             (RuntimeKind::Podman, None, Some(target))
                 if self.schema_version == 2 && self.kind == StackKind::Managed =>
             {
-                target.validate()?
+                target.validate()?;
             }
             _ => {
-                return Err(LocalBackendError::InvalidState(
-                    "runtime identity does not match the saved schema or stack kind".to_string(),
-                ))
+                return Err(invalid(
+                    "runtime identity does not match the saved schema or stack kind",
+                ));
             }
         }
+
         if self.host_port == 0 {
-            return Err(LocalBackendError::InvalidState(
-                "host port must be between 1 and 65535".to_string(),
-            ));
+            return Err(invalid("host port must be between 1 and 65535"));
         }
         let bind_host_valid = match self.kind {
             StackKind::Managed => self.sacrum_bind_host == "127.0.0.1",
@@ -801,26 +754,21 @@ impl ManagedStackState {
             }
         };
         if !bind_host_valid {
-            return Err(LocalBackendError::InvalidState(
-                "Backend bind host does not match the stack kind".to_string(),
-            ));
+            return Err(invalid("Backend bind host does not match the stack kind"));
         }
-        let valid_image = match self.kind {
-            StackKind::Managed => is_valid_backend_image_ref(&self.sacrum_image_ref),
-            StackKind::AdoptedLegacy => is_valid_legacy_backend_image_ref(&self.sacrum_image_ref),
+
+        let (valid_image, image_error) = match self.kind {
+            StackKind::Managed => (
+                is_valid_backend_image_ref(&self.sacrum_image_ref),
+                "Backend image must be an official digest-pinned Sacrum image reference",
+            ),
+            StackKind::AdoptedLegacy => (
+                is_valid_legacy_backend_image_ref(&self.sacrum_image_ref),
+                "Backend image must be an official Sacrum image reference",
+            ),
         };
         if !valid_image {
-            return Err(LocalBackendError::InvalidState(
-                match self.kind {
-                    StackKind::Managed => {
-                        "Backend image must be an official digest-pinned Sacrum image reference"
-                    }
-                    StackKind::AdoptedLegacy => {
-                        "Backend image must be an official Sacrum image reference"
-                    }
-                }
-                .to_string(),
-            ));
+            return Err(invalid(image_error));
         }
         Ok(())
     }
@@ -1290,16 +1238,12 @@ fn sync_parent(_path: &Path) -> Result<(), LocalBackendError> {
     Ok(())
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn to_hex(bytes: &[u8]) -> String {
-    use fmt::Write as _;
-
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(encoded, "{byte:02x}").expect("writing to a String cannot fail");
+    for &byte in bytes {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
     }
     encoded
 }

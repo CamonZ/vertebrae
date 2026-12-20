@@ -101,10 +101,6 @@ pub(super) fn amend_schema() -> Value {
     }))
 }
 
-#[expect(
-    clippy::redundant_clone,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) fn compose_schema() -> Value {
     let text = json!({ "type": "string" });
     closed(json!({
@@ -112,7 +108,7 @@ pub(super) fn compose_schema() -> Value {
         "chapters": list(closed(json!({
             "title": text,
             "summary": text,
-            "sections": list(text.clone()),
+            "sections": list(text),
         }))),
     }))
 }

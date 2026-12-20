@@ -91,10 +91,53 @@ fn github_api(mut args: &[Option<String>]) -> Option<&'static str> {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn gh(verb: &str, rest: &[Option<String>]) -> Option<&'static str> {
+    if verb == "api" {
+        return github_api(rest);
+    }
+    if has("search status browse", verb) {
+        return Some("GitHub inspection");
+    }
+
+    let (sub, _) = command(rest, "-R --repo --hostname", "")?;
+    if !has("pr issue run workflow release repo gist project discussion cache secret variable label ruleset auth config", verb) {
+        return None;
+    }
+    if has("list view status diff checks watch download get", sub) {
+        return Some("GitHub inspection");
+    }
+    if (verb, sub) == ("pr", "checkout") {
+        return Some("Git changes");
+    }
+    has("create edit delete close reopen merge review comment ready lock unlock transfer pin unpin rerun cancel run enable disable upload set fork archive unarchive sync rename", sub).then_some("GitHub changes")
+}
+
+fn git_branch_or_tag(verb: &str, rest: &[Option<String>]) -> Option<&'static str> {
+    if rest.iter().any(Option::is_none) {
+        return None;
+    }
+    let mutating = (verb == "tag" && any(rest, "-a"))
+        || rest.iter().flatten().any(|arg| {
+            option("-d -D --delete -m -M --move -c -C --copy -s -f --force --set-upstream-to --unset-upstream --edit-description -u", arg).is_some()
+        });
+    if mutating {
+        return Some("Git changes");
+    }
+    let inspecting = any(
+        rest,
+        "--list -l --show-current --contains --merged --no-merged",
+    ) || rest
+        .iter()
+        .flatten()
+        .any(|arg| arg.starts_with("--contains=") || arg.starts_with("--format="))
+        || rest.iter().flatten().all(|arg| arg.starts_with('-'));
+    Some(if inspecting {
+        "Git inspection"
+    } else {
+        "Git changes"
+    })
+}
+
 fn git(name: &str, args: &[Option<String>]) -> Option<&'static str> {
     let parsed = match name {
         "git" => command(
@@ -112,24 +155,9 @@ fn git(name: &str, args: &[Option<String>]) -> Option<&'static str> {
         return Some("documentation");
     }
     if name == "gh" {
-        if verb == "api" {
-            return github_api(rest);
-        }
-        if has("search status browse", verb) {
-            return Some("GitHub inspection");
-        }
-        let (sub, _) = command(rest, "-R --repo --hostname", "")?;
-        if !has("pr issue run workflow release repo gist project discussion cache secret variable label ruleset auth config", verb) {
-            return None;
-        }
-        if has("list view status diff checks watch download get", sub) {
-            return Some("GitHub inspection");
-        }
-        if (verb, sub) == ("pr", "checkout") {
-            return Some("Git changes");
-        }
-        return has("create edit delete close reopen merge review comment ready lock unlock transfer pin unpin rerun cancel run enable disable upload set fork archive unarchive sync rename", sub).then_some("GitHub changes");
+        return gh(verb, rest);
     }
+
     let first = rest.first().and_then(Option::as_deref).unwrap_or_default();
     let label = match verb {
         "status" | "diff" | "log" | "show" | "ls-files" | "ls-tree" | "rev-parse" | "rev-list"
@@ -140,22 +168,7 @@ fn git(name: &str, args: &[Option<String>]) -> Option<&'static str> {
         "worktree" if has("add remove prune move lock unlock repair", first) => {
             "environment management"
         }
-        "branch" | "tag" => {
-            if rest.iter().any(Option::is_none) {
-                return None;
-            }
-            if (verb == "tag" && any(rest, "-a")) || rest.iter().flatten().any(|arg| {
-                option("-d -D --delete -m -M --move -c -C --copy -s -f --force --set-upstream-to --unset-upstream --edit-description -u", arg).is_some()
-            }) {
-                "Git changes"
-            } else if any(rest, "--list -l --show-current --contains --merged --no-merged")
-                || rest.iter().flatten().any(|arg| arg.starts_with("--contains=") || arg.starts_with("--format="))
-                || rest.iter().flatten().all(|arg| arg.starts_with('-')) {
-                "Git inspection"
-            } else {
-                "Git changes"
-            }
-        }
+        "branch" | "tag" => return git_branch_or_tag(verb, rest),
         "remote"
             if rest
                 .iter()

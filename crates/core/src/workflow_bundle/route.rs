@@ -205,18 +205,17 @@ fn rewrite_target(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+pub(super) struct RouteValidationContext<'a> {
+    pub(super) workflow_ref: &'a str,
+    pub(super) local_steps: &'a BTreeMap<String, usize>,
+    pub(super) workflows: &'a BTreeMap<String, usize>,
+    pub(super) outgoing_steps: Option<&'a BTreeSet<StepAddress>>,
+    pub(super) outgoing_workflows: &'a BTreeSet<(String, String)>,
+}
+
 pub(super) fn validate_route_config(
     route_config: &Value,
-    workflow_ref: &str,
-    local_steps: &BTreeMap<String, usize>,
-    workflows: &BTreeMap<String, usize>,
-    outgoing_steps: Option<&BTreeSet<StepAddress>>,
-    outgoing_workflows: &BTreeSet<(String, String)>,
+    ctx: &RouteValidationContext<'_>,
     path: String,
 ) -> Result<(), ManifestValidationError> {
     let object = route_config.as_object().ok_or_else(|| {
@@ -234,87 +233,76 @@ pub(super) fn validate_route_config(
             "match_policy exactly_one is required",
         ));
     }
+
     let rules = object
         .get("rules")
         .and_then(Value::as_array)
+        .filter(|rules| !rules.is_empty())
         .ok_or_else(|| {
             ManifestValidationError::new(format!("{path}.rules"), "rules must be a non-empty array")
         })?;
-    if rules.is_empty() {
-        return Err(ManifestValidationError::new(
-            format!("{path}.rules"),
-            "rules must be a non-empty array",
-        ));
-    }
     let mut rule_ids = BTreeSet::new();
     for (index, rule) in rules.iter().enumerate() {
-        let rule_path = format!("{path}.rules[{index}]");
-        let rule = rule.as_object().ok_or_else(|| {
-            ManifestValidationError::new(rule_path.clone(), "rule must be an object")
+        validate_route_rule(rule, ctx, &mut rule_ids, format!("{path}.rules[{index}]"))?;
+    }
+
+    if let Some(default) = object.get("default").filter(|default| !default.is_null()) {
+        let default = default.as_object().ok_or_else(|| {
+            ManifestValidationError::new(format!("{path}.default"), "default must be an object")
         })?;
-        let rule_id = rule.get("id").and_then(Value::as_str).ok_or_else(|| {
-            ManifestValidationError::new(format!("{rule_path}.id"), "rule id must be a string")
-        })?;
-        if rule_id.is_empty() || !rule_ids.insert(rule_id) {
-            return Err(ManifestValidationError::new(
-                format!("{rule_path}.id"),
-                "rule id must be non-empty and unique",
-            ));
-        }
-        if !rule.contains_key("when") {
-            return Err(ManifestValidationError::new(
-                format!("{rule_path}.when"),
-                "rule condition is required",
-            ));
-        }
         validate_route_transition(
-            rule.get("transition"),
-            workflow_ref,
-            local_steps,
-            workflows,
-            outgoing_steps,
-            outgoing_workflows,
-            format!("{rule_path}.transition"),
+            default.get("transition"),
+            ctx,
+            format!("{path}.default.transition"),
         )?;
         validate_route_session(
-            rule.get("session"),
-            workflow_ref,
-            local_steps,
-            format!("{rule_path}.session"),
+            default.get("session"),
+            ctx,
+            format!("{path}.default.session"),
         )?;
     }
-    match object.get("default") {
-        Some(default) if !default.is_null() => {
-            let default = default.as_object().ok_or_else(|| {
-                ManifestValidationError::new(format!("{path}.default"), "default must be an object")
-            })?;
-            validate_route_transition(
-                default.get("transition"),
-                workflow_ref,
-                local_steps,
-                workflows,
-                outgoing_steps,
-                outgoing_workflows,
-                format!("{path}.default.transition"),
-            )?;
-            validate_route_session(
-                default.get("session"),
-                workflow_ref,
-                local_steps,
-                format!("{path}.default.session"),
-            )?;
-        }
-        _ => {}
-    }
+
     Ok(())
+}
+
+fn validate_route_rule<'a>(
+    rule: &'a Value,
+    ctx: &RouteValidationContext<'_>,
+    rule_ids: &mut BTreeSet<&'a str>,
+    rule_path: String,
+) -> Result<(), ManifestValidationError> {
+    let rule = rule
+        .as_object()
+        .ok_or_else(|| ManifestValidationError::new(rule_path.clone(), "rule must be an object"))?;
+    let rule_id = rule.get("id").and_then(Value::as_str).ok_or_else(|| {
+        ManifestValidationError::new(format!("{rule_path}.id"), "rule id must be a string")
+    })?;
+    if rule_id.is_empty() || !rule_ids.insert(rule_id) {
+        return Err(ManifestValidationError::new(
+            format!("{rule_path}.id"),
+            "rule id must be non-empty and unique",
+        ));
+    }
+    if !rule.contains_key("when") {
+        return Err(ManifestValidationError::new(
+            format!("{rule_path}.when"),
+            "rule condition is required",
+        ));
+    }
+
+    validate_route_transition(
+        rule.get("transition"),
+        ctx,
+        format!("{rule_path}.transition"),
+    )?;
+    validate_route_session(rule.get("session"), ctx, format!("{rule_path}.session"))
 }
 
 // Sacrum validates mode and destination; the bundle only checks that the
 // referenced step is portable and belongs to the route's workflow.
 fn validate_route_session(
     session: Option<&Value>,
-    workflow_ref: &str,
-    local_steps: &BTreeMap<String, usize>,
+    ctx: &RouteValidationContext<'_>,
     path: String,
 ) -> Result<(), ManifestValidationError> {
     let Some(session) = session else {
@@ -323,18 +311,16 @@ fn validate_route_session(
     let session = session.as_object().ok_or_else(|| {
         ManifestValidationError::new(path.clone(), "session must be a JSON object")
     })?;
-    if session.contains_key("step_id") {
-        return Err(ManifestValidationError::new(
-            format!("{path}.step_id"),
-            "persisted step_id is not portable; use step_ref",
-        ));
-    }
+    reject_persisted_ref(session, "step_id", "step_ref", &path)?;
     match session.get("step_ref") {
         None => Ok(()),
-        Some(Value::String(step_ref)) if local_steps.contains_key(step_ref) => Ok(()),
+        Some(Value::String(step_ref)) if ctx.local_steps.contains_key(step_ref) => Ok(()),
         Some(Value::String(step_ref)) => Err(ManifestValidationError::new(
             format!("{path}.step_ref"),
-            format!("unresolved step ref {step_ref:?} in workflow {workflow_ref:?}"),
+            format!(
+                "unresolved step ref {step_ref:?} in workflow {:?}",
+                ctx.workflow_ref
+            ),
         )),
         Some(_) => Err(ManifestValidationError::new(
             format!("{path}.step_ref"),
@@ -343,18 +329,9 @@ fn validate_route_session(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn validate_route_transition(
     transition: Option<&Value>,
-    workflow_ref: &str,
-    local_steps: &BTreeMap<String, usize>,
-    workflows: &BTreeMap<String, usize>,
-    outgoing_steps: Option<&BTreeSet<StepAddress>>,
-    outgoing_workflows: &BTreeSet<(String, String)>,
+    ctx: &RouteValidationContext<'_>,
     path: String,
 ) -> Result<(), ManifestValidationError> {
     let transition = transition.ok_or_else(|| {
@@ -363,89 +340,104 @@ fn validate_route_transition(
     let transition = transition.as_object().ok_or_else(|| {
         ManifestValidationError::new(path.clone(), "transition must be a JSON object")
     })?;
+
     match transition.get("type").and_then(Value::as_str) {
-        Some("intra_workflow") => {
-            if transition.contains_key("workflow_id") {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.workflow_id"),
-                    "persisted workflow_id is not portable; use workflow_ref",
-                ));
-            }
-            if transition.contains_key("step_id") {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.step_id"),
-                    "persisted step_id is not portable; use step_ref",
-                ));
-            }
-            let step_ref = transition
-                .get("step_ref")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ManifestValidationError::new(
-                        format!("{path}.step_ref"),
-                        "symbolic step_ref is required",
-                    )
-                })?;
-            if !local_steps.contains_key(step_ref) {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.step_ref"),
-                    format!("unresolved step ref {step_ref:?} in workflow {workflow_ref:?}"),
-                ));
-            }
-            if !outgoing_steps
-                .is_some_and(|targets| targets.contains(&StepAddress::new(workflow_ref, step_ref)))
-            {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.step_ref"),
-                    format!("route target {step_ref:?} is not an outgoing step edge"),
-                ));
-            }
-        }
-        Some("inter_workflow") => {
-            if transition.contains_key("workflow_id") {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.workflow_id"),
-                    "persisted workflow_id is not portable; use workflow_ref",
-                ));
-            }
-            let destination_workflow = transition
-                .get("workflow_ref")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ManifestValidationError::new(
-                        format!("{path}.workflow_ref"),
-                        "symbolic workflow_ref is required",
-                    )
-                })?;
-            if !workflows.contains_key(destination_workflow) {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.workflow_ref"),
-                    format!("unresolved workflow ref {destination_workflow:?}"),
-                ));
-            }
-            if !outgoing_workflows
-                .contains(&(workflow_ref.to_string(), destination_workflow.into()))
-            {
-                return Err(ManifestValidationError::new(
-                    format!("{path}.workflow_ref"),
-                    format!(
-                        "route target {destination_workflow:?} is not an outgoing workflow edge"
-                    ),
-                ));
-            }
-        }
-        Some(other) => {
-            return Err(ManifestValidationError::new(
-                format!("{path}.type"),
-                format!("unsupported route transition type {other:?}"),
-            ));
-        }
-        None => {
-            return Err(ManifestValidationError::new(
-                format!("{path}.type"),
-                "route transition type is required",
-            ));
-        }
+        Some("intra_workflow") => validate_intra_workflow_transition(transition, ctx, &path),
+        Some("inter_workflow") => validate_inter_workflow_transition(transition, ctx, &path),
+        Some(other) => Err(ManifestValidationError::new(
+            format!("{path}.type"),
+            format!("unsupported route transition type {other:?}"),
+        )),
+        None => Err(ManifestValidationError::new(
+            format!("{path}.type"),
+            "route transition type is required",
+        )),
+    }
+}
+
+fn validate_intra_workflow_transition(
+    transition: &Map<String, Value>,
+    ctx: &RouteValidationContext<'_>,
+    path: &str,
+) -> Result<(), ManifestValidationError> {
+    reject_persisted_ref(transition, "workflow_id", "workflow_ref", path)?;
+    reject_persisted_ref(transition, "step_id", "step_ref", path)?;
+
+    let step_ref = transition
+        .get("step_ref")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ManifestValidationError::new(
+                format!("{path}.step_ref"),
+                "symbolic step_ref is required",
+            )
+        })?;
+    if !ctx.local_steps.contains_key(step_ref) {
+        return Err(ManifestValidationError::new(
+            format!("{path}.step_ref"),
+            format!(
+                "unresolved step ref {step_ref:?} in workflow {:?}",
+                ctx.workflow_ref
+            ),
+        ));
+    }
+    if !ctx
+        .outgoing_steps
+        .is_some_and(|targets| targets.contains(&StepAddress::new(ctx.workflow_ref, step_ref)))
+    {
+        return Err(ManifestValidationError::new(
+            format!("{path}.step_ref"),
+            format!("route target {step_ref:?} is not an outgoing step edge"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_inter_workflow_transition(
+    transition: &Map<String, Value>,
+    ctx: &RouteValidationContext<'_>,
+    path: &str,
+) -> Result<(), ManifestValidationError> {
+    reject_persisted_ref(transition, "workflow_id", "workflow_ref", path)?;
+
+    let destination_workflow = transition
+        .get("workflow_ref")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ManifestValidationError::new(
+                format!("{path}.workflow_ref"),
+                "symbolic workflow_ref is required",
+            )
+        })?;
+    if !ctx.workflows.contains_key(destination_workflow) {
+        return Err(ManifestValidationError::new(
+            format!("{path}.workflow_ref"),
+            format!("unresolved workflow ref {destination_workflow:?}"),
+        ));
+    }
+    if !ctx
+        .outgoing_workflows
+        .contains(&(ctx.workflow_ref.to_string(), destination_workflow.into()))
+    {
+        return Err(ManifestValidationError::new(
+            format!("{path}.workflow_ref"),
+            format!("route target {destination_workflow:?} is not an outgoing workflow edge"),
+        ));
+    }
+    Ok(())
+}
+
+fn reject_persisted_ref(
+    object: &Map<String, Value>,
+    forbidden: &str,
+    replacement: &str,
+    path: &str,
+) -> Result<(), ManifestValidationError> {
+    if object.contains_key(forbidden) {
+        return Err(ManifestValidationError::new(
+            format!("{path}.{forbidden}"),
+            format!("persisted {forbidden} is not portable; use {replacement}"),
+        ));
     }
     Ok(())
 }

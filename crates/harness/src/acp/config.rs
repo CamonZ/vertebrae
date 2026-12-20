@@ -129,17 +129,12 @@ impl SessionConfig {
             })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) async fn set(
         &mut self,
         process: &mut Process,
         id: u64,
         session: &str,
-        category: &str,
-        value: &str,
+        (category, value): (&str, &str),
     ) -> Result<(), HarnessError> {
         let option = self.select(category).ok_or_else(|| {
             HarnessError::InvalidRequest(format!(
@@ -193,7 +188,7 @@ impl SessionConfig {
         ] {
             if let Some(value) = value {
                 *id += 1;
-                self.set(process, *id, session, category, value).await?;
+                self.set(process, *id, session, (category, value)).await?;
             }
         }
         if let Some(mode) = &settings.permission_mode {
@@ -204,7 +199,7 @@ impl SessionConfig {
             if let Some(value) = value {
                 *id += 1;
                 if self.select("mode").is_some() {
-                    self.set(process, *id, session, "mode", &value).await?;
+                    self.set(process, *id, session, ("mode", &value)).await?;
                 } else if let Some(modes) = &mut self.legacy_modes
                     && modes.current_mode_id != value
                 {

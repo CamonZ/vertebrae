@@ -103,18 +103,140 @@ async fn send_frame(writer: &AsyncMutex<WsSink>, value: Value) -> Result<(), Har
         })
 }
 
+struct ReaderContext {
+    writer: Arc<AsyncMutex<WsSink>>,
+    pending: Arc<AsyncMutex<HashMap<String, PendingResponse>>>,
+    root_turn_identity: Arc<RootTurnIdentity>,
+    owned_threads: Arc<OwnedThreads>,
+    notification_tx: mpsc::Sender<NotificationMessage>,
+    controls: crate::runtime::controls::ControlBroker<Value>,
+}
+
+impl ReaderContext {
+    async fn run(mut self, mut reader: WsSource, closed: watch::Sender<Option<String>>) {
+        let failure = loop {
+            let frame = tokio::select! {
+                frame = reader.next() => frame,
+                Some(answer) = self.controls.next(), if !self.controls.is_empty() => {
+                    if let Err(error) = send_frame(&self.writer, control_response(answer)).await {
+                        break error.to_string();
+                    }
+                    continue;
+                }
+            };
+
+            let Some(frame) = frame else {
+                break "Codex App Server websocket ended".to_string();
+            };
+            let frame = match frame {
+                Ok(frame) => frame,
+                Err(error) => break format!("Codex App Server websocket read failed: {error}"),
+            };
+            let text = match frame {
+                Message::Text(text) => text.to_string(),
+                Message::Close(_) => break "Codex App Server websocket closed".into(),
+                Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {
+                    continue;
+                }
+            };
+
+            log_raw_traffic("recv", &text);
+            let message: crate::codex::CodexRpcMessage = match serde_json::from_str(&text) {
+                Ok(message) => message,
+                Err(error) => break format!("malformed Codex App Server JSON: {error}"),
+            };
+            if let Err(reason) = self.handle_message(message).await {
+                break reason;
+            }
+        };
+
+        let pending = std::mem::take(&mut *self.pending.lock().await);
+        let _ = closed.send(Some(failure.clone()));
+        for (_, entry) in pending {
+            let _ = entry.tx.send(Err(HarnessError::Operation(failure.clone())));
+        }
+    }
+
+    async fn handle_message(
+        &mut self,
+        message: crate::codex::CodexRpcMessage,
+    ) -> Result<(), String> {
+        if let Some(id) = message.id {
+            if message.method.is_none() {
+                self.resolve_pending(&id.to_string(), message.result, message.error)
+                    .await;
+                return Ok(());
+            }
+            if let Some(method) = message.method {
+                let params = message.params.unwrap_or(Value::Null);
+                if let Some(response) = dispatch_control(
+                    &mut self.controls,
+                    &self.root_turn_identity,
+                    id,
+                    &method,
+                    &params,
+                ) {
+                    send_frame(&self.writer, response)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
+                return Ok(());
+            }
+        }
+
+        if let Some(method) = message.method {
+            let params = message.params.unwrap_or(Value::Null);
+            if self.owned_threads.admits(&method, &params)
+                && self
+                    .notification_tx
+                    .send(NotificationMessage { method, params })
+                    .await
+                    .is_err()
+            {
+                return Err("Codex notification queue closed".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    async fn resolve_pending(
+        &self,
+        key: &str,
+        result: Option<Value>,
+        error: Option<crate::codex::protocol::CodexRpcError>,
+    ) {
+        let Some(pending) = self.pending.lock().await.remove(key) else {
+            return;
+        };
+        let outcome = match error {
+            Some(error) => Err(HarnessError::Operation(format!(
+                "{} ({})",
+                error.message, error.code
+            ))),
+            None => Ok(result.unwrap_or(Value::Null)),
+        };
+        if let (Some(normalized_turn_id), Ok(response)) =
+            (pending.normalized_root_turn_id, &outcome)
+            && let Ok(provider_turn_id) = required_string(
+                response.get("turn").unwrap_or(response),
+                &["/id", "/turn/id"],
+                "turn/start response turn id",
+            )
+        {
+            self.root_turn_identity
+                .bind_provider_turn(&provider_turn_id, normalized_turn_id);
+        }
+        let _ = pending.tx.send(outcome);
+    }
+}
+
 impl CodexConnection {
-    #[expect(
-        clippy::too_many_lines,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) async fn connect(
         endpoint: &CodexAppServerEndpoint,
         control_sink: Arc<dyn ControlSink>,
         owned_threads: Arc<OwnedThreads>,
     ) -> Result<Arc<Self>, HarnessError> {
-        let (writer, mut reader) = open_websocket(endpoint).await?;
+        let (writer, reader) = open_websocket(endpoint).await?;
         let (notification_tx, notification_rx) = mpsc::channel(512);
         let (closed, _) = watch::channel(None);
         let root_turn_identity = Arc::new(RootTurnIdentity::default());
@@ -127,103 +249,16 @@ impl CodexConnection {
             reader: AsyncMutex::new(None),
             root_turn_identity: Arc::clone(&root_turn_identity),
         });
-        let pending = Arc::clone(&connection.pending);
-        let writer = Arc::clone(&connection.writer);
-        let connection_closed = connection.closed.clone();
-        let reader_task = tokio::spawn(async move {
-            let mut controls = crate::runtime::controls::ControlBroker::new("Codex", control_sink);
-            let failure = loop {
-                let frame = tokio::select! {
-                    frame = reader.next() => frame,
-                    Some(answer) = controls.next(), if !controls.is_empty() => {
-                        if let Err(error) = send_frame(&writer, control_response(answer)).await {
-                            break error.to_string();
-                        }
-                        continue;
-                    }
-                };
-                let Some(frame) = frame else {
-                    break "Codex App Server websocket ended".to_string();
-                };
-                let frame = match frame {
-                    Ok(frame) => frame,
-                    Err(error) => break format!("Codex App Server websocket read failed: {error}"),
-                };
-                let Some(text) = (match frame {
-                    Message::Text(text) => Some(text.to_string()),
-                    Message::Close(_) => None,
-                    _ => continue,
-                }) else {
-                    break "Codex App Server websocket closed".into();
-                };
-                log_raw_traffic("recv", &text);
-                let message: crate::codex::CodexRpcMessage = match serde_json::from_str(&text) {
-                    Ok(message) => message,
-                    Err(error) => break format!("malformed Codex App Server JSON: {error}"),
-                };
-                if let Some(id) = message.id.clone() {
-                    if message.method.is_none() {
-                        let key = id.to_string();
-                        if let Some(pending) = pending.lock().await.remove(&key) {
-                            let result = match message.error {
-                                Some(error) => Err(HarnessError::Operation(format!(
-                                    "{} ({})",
-                                    error.message, error.code
-                                ))),
-                                None => Ok(message.result.unwrap_or(Value::Null)),
-                            };
-                            if let (Some(normalized_turn_id), Ok(response)) =
-                                (pending.normalized_root_turn_id, &result)
-                                && let Ok(provider_turn_id) = required_string(
-                                    response.get("turn").unwrap_or(response),
-                                    &["/id", "/turn/id"],
-                                    "turn/start response turn id",
-                                )
-                            {
-                                root_turn_identity
-                                    .bind_provider_turn(&provider_turn_id, normalized_turn_id);
-                            }
-                            let _ = pending.tx.send(result);
-                        }
-                        continue;
-                    }
-                    if let Some(method) = message.method {
-                        let params = message.params.unwrap_or(Value::Null);
-                        if let Some(response) = dispatch_control(
-                            &mut controls,
-                            &root_turn_identity,
-                            id,
-                            &method,
-                            &params,
-                        ) && let Err(error) = send_frame(&writer, response).await
-                        {
-                            break error.to_string();
-                        }
-                        continue;
-                    }
-                }
-                if let Some(method) = message.method
-                    && owned_threads
-                        .admits(&method, message.params.as_ref().unwrap_or(&Value::Null))
-                    && notification_tx
-                        .send(NotificationMessage {
-                            method,
-                            params: message.params.unwrap_or(Value::Null),
-                        })
-                        .await
-                        .is_err()
-                {
-                    break "Codex notification queue closed".to_string();
-                }
-            };
-            let pending = std::mem::take(&mut *pending.lock().await);
-            let _ = connection_closed.send(Some(failure.clone()));
-            for (_, pending) in pending {
-                let _ = pending
-                    .tx
-                    .send(Err(HarnessError::Operation(failure.clone())));
-            }
-        });
+
+        let context = ReaderContext {
+            writer: Arc::clone(&connection.writer),
+            pending: Arc::clone(&connection.pending),
+            root_turn_identity,
+            owned_threads,
+            notification_tx,
+            controls: crate::runtime::controls::ControlBroker::new("Codex", control_sink),
+        };
+        let reader_task = tokio::spawn(context.run(reader, connection.closed.clone()));
         *connection.reader.lock().await = Some(reader_task);
         Ok(connection)
     }

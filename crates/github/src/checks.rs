@@ -16,8 +16,6 @@ use crate::{
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
-/// Contexts read per pull request; more are reported as `truncated`.
-const CONTEXTS_PER_PR: u32 = 100;
 /// Pull requests per query, bounding response size and query cost.
 pub const PULL_REQUESTS_PER_QUERY: usize = 10;
 /// Step lookups per refresh; later refreshes pick up the rest from the cache.
@@ -35,45 +33,27 @@ query CheckRunSteps($ids: [ID!]!) {
 }
 "#;
 
-/// The query for a set of pull requests in one repository. Numbers are
-/// integers, so interpolating them as aliases and arguments is safe.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn checks_query(numbers: &[u64]) -> String {
-    let pulls: String = numbers
-        .iter()
-        .map(|number| format!("    pr{number}: pullRequest(number: {number}) {{ ...PrChecks }}\n"))
-        .collect();
-    format!(
-        r#"query PullRequestChecks($owner: String!, $repo: String!) {{
-  repository(owner: $owner, name: $repo) {{
-    viewerPermission
-{pulls}  }}
-}}
-
-fragment PrChecks on PullRequest {{
+const PR_CHECKS_FRAGMENT: &str = r#"fragment PrChecks on PullRequest {
   number
   title
   state
   isDraft
   headRefName
-  headRepository {{ nameWithOwner }}
+  headRepository { nameWithOwner }
   baseRefName
   url
-  author {{ login }}
+  author { login }
   updatedAt
   headRefOid
-  commits(last: 1) {{
-    nodes {{
-      commit {{
-        statusCheckRollup {{
-          contexts(first: {CONTEXTS_PER_PR}) {{
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          contexts(first: 100) {
             totalCount
-            nodes {{
+            nodes {
               __typename
-              ... on CheckRun {{
+              ... on CheckRun {
                 id
                 databaseId
                 name
@@ -84,26 +64,36 @@ fragment PrChecks on PullRequest {{
                 url
                 detailsUrl
                 title
-                checkSuite {{
-                  app {{ name slug }}
-                  workflowRun {{ databaseId }}
-                }}
-              }}
-              ... on StatusContext {{
+                checkSuite {
+                  app { name slug }
+                  workflowRun { databaseId }
+                }
+              }
+              ... on StatusContext {
                 context
                 state
                 description
                 targetUrl
                 createdAt
-              }}
-            }}
-          }}
-        }}
-      }}
-    }}
-  }}
-}}
-"#
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+
+/// The query for a set of pull requests in one repository. Numbers are
+/// integers, so interpolating them as aliases and arguments is safe.
+fn checks_query(numbers: &[u64]) -> String {
+    let pulls: String = numbers
+        .iter()
+        .map(|number| format!("    pr{number}: pullRequest(number: {number}) {{ ...PrChecks }}\n"))
+        .collect();
+    format!(
+        "query PullRequestChecks($owner: String!, $repo: String!) {{\n  repository(owner: $owner, name: $repo) {{\n    viewerPermission\n{pulls}  }}\n}}\n\n{PR_CHECKS_FRAGMENT}"
     )
 }
 
@@ -492,14 +482,26 @@ fn error_alias<'a>(error: &'a GraphQlError, aliases: &HashSet<String>) -> Option
     }
 }
 
+fn partition_chunk_errors(
+    errors: Vec<GraphQlError>,
+    chunk: &[u64],
+) -> (HashMap<String, Vec<GraphQlError>>, Vec<GraphQlError>) {
+    let aliases: HashSet<String> = chunk.iter().map(|number| format!("pr{number}")).collect();
+    let mut alias_errors: HashMap<String, Vec<GraphQlError>> = HashMap::new();
+    let mut request_errors = Vec::new();
+    for error in errors {
+        match error_alias(&error, &aliases).map(str::to_owned) {
+            Some(alias) => alias_errors.entry(alias).or_default().push(error),
+            None => request_errors.push(error),
+        }
+    }
+    (alias_errors, request_errors)
+}
+
 impl GitHubClient {
     /// Every check reported for the head commit of each pull request, in
     /// one GraphQL request per [`PULL_REQUESTS_PER_QUERY`] pull requests,
     /// plus at most one request for the failing steps of newly failed jobs.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn pull_requests_checks(
         &self,
         token: &GitHubToken,
@@ -511,6 +513,7 @@ impl GitHubClient {
                 message: "Pull request number must be greater than zero".into(),
             });
         }
+
         let mut unique = numbers.to_vec();
         unique.sort_unstable();
         unique.dedup();
@@ -530,48 +533,35 @@ impl GitHubClient {
                 .await?;
             batch.rate_limit = RateLimitStatus::tightest(batch.rate_limit, rate_limit);
 
-            let aliases: HashSet<String> =
-                chunk.iter().map(|number| format!("pr{number}")).collect();
-            let (alias_errors, request_errors): (Vec<_>, Vec<_>) = envelope
-                .errors
-                .into_iter()
-                .partition(|error| error_alias(error, &aliases).is_some());
-            let Some(repository) = envelope.data.and_then(|data| data.repository) else {
-                return Err(if request_errors.is_empty() {
-                    GitHubError::NotFound {
-                        message: format!("Repository {} not found", repo.full_name()),
-                    }
-                } else {
-                    map_graphql_errors(request_errors, rate_limit)
-                });
-            };
+            let (mut alias_errors, request_errors) = partition_chunk_errors(envelope.errors, chunk);
             if !request_errors.is_empty() {
                 return Err(map_graphql_errors(request_errors, rate_limit));
             }
+            let Some(repository) = envelope.data.and_then(|data| data.repository) else {
+                return Err(GitHubError::NotFound {
+                    message: format!("Repository {} not found", repo.full_name()),
+                });
+            };
 
             let viewer_can_write = can_write(repository.viewer_permission.as_deref());
             let mut nodes = repository.pull_requests;
             for &number in chunk {
                 let alias = format!("pr{number}");
-                let errors: Vec<_> = alias_errors
-                    .iter()
-                    .filter(|error| error_alias(error, &aliases) == Some(alias.as_str()))
-                    .cloned()
-                    .collect();
-                let result = match nodes.remove(&alias).flatten() {
-                    // A partly resolved PR could show missing checks as none.
-                    Some(_) if !errors.is_empty() => Err(map_graphql_errors(errors, rate_limit)),
-                    Some(node) => checks_from_node(node, viewer_can_write).map(|(checks, runs)| {
+                let errors = alias_errors.remove(&alias).unwrap_or_default();
+                let result = if !errors.is_empty() {
+                    Err(map_graphql_errors(errors, rate_limit))
+                } else if let Some(node) = nodes.remove(&alias).flatten() {
+                    checks_from_node(node, viewer_can_write).map(|(checks, runs)| {
                         failed_runs.extend(runs.into_iter().map(|run| (number, run)));
                         checks
-                    }),
-                    None if errors.is_empty() => Err(GitHubError::NotFound {
+                    })
+                } else {
+                    Err(GitHubError::NotFound {
                         message: format!(
                             "Pull request #{number} not found in {}",
                             repo.full_name()
                         ),
-                    }),
-                    None => Err(map_graphql_errors(errors, rate_limit)),
+                    })
                 };
                 batch.pull_requests.insert(number, result);
             }

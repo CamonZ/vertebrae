@@ -20,16 +20,12 @@ pub struct ReqwestHealthProbe {
 }
 
 impl Default for ReqwestHealthProbe {
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn default() -> Self {
         Self {
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(3))
                 .build()
-                .expect("valid health probe client"),
+                .unwrap_or_default(),
         }
     }
 }

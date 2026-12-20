@@ -74,6 +74,15 @@ pub(crate) struct HistoryRecorder {
     replies: Arc<Mutex<TurnReplies>>,
 }
 
+pub(crate) struct HistoryStart<'a> {
+    pub(crate) session: &'a str,
+    pub(crate) worktree: &'a Path,
+    pub(crate) store: &'a LocalChatAnnotationStore,
+    pub(crate) snapshot: Option<&'a git::Snapshot>,
+    pub(crate) limits: &'a git::Limits,
+    pub(crate) gate: Option<&'a RecorderGate>,
+}
+
 impl HistoryRecorder {
     #[cfg(test)]
     pub(crate) fn start(
@@ -83,39 +92,77 @@ impl HistoryRecorder {
         snapshot: Option<&git::Snapshot>,
         limits: &git::Limits,
     ) -> Self {
-        Self::start_active(session, worktree, store, snapshot, limits, None)
+        Self::start_active(HistoryStart {
+            session,
+            worktree,
+            store,
+            snapshot,
+            limits,
+            gate: None,
+        })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub(crate) fn start_active(
-        session: &str,
-        worktree: &Path,
-        store: &LocalChatAnnotationStore,
-        snapshot: Option<&git::Snapshot>,
-        limits: &git::Limits,
-        gate: Option<&RecorderGate>,
-    ) -> Self {
-        Self::start_with_hook(session, worktree, store, snapshot, limits, gate, || {})
+    pub(crate) fn start_active(ctx: HistoryStart<'_>) -> Self {
+        Self::start_with_hook(ctx, || {})
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn start_with_hook(
-        session: &str,
-        worktree: &Path,
-        store: &LocalChatAnnotationStore,
-        snapshot: Option<&git::Snapshot>,
-        limits: &git::Limits,
-        gate: Option<&RecorderGate>,
-        after_anchor: impl FnOnce(),
-    ) -> Self {
-        if let Err(error) = store.load(session) {
+    fn anchor_baseline(ctx: &HistoryStart<'_>, capture: &mut Capture) -> Result<(), git::GitError> {
+        let repo = git::repository(ctx.worktree)?;
+        capture.repository = repo
+            .commondir()
+            .canonicalize()
+            .map_err(|error| git::GitError::Failed(error.to_string()))?;
+        let Some(head) = &capture.base_head else {
+            return Ok(());
+        };
+        let mut owner = LocalChatAnnotation::new(
+            ctx.session,
+            "",
+            "worktree_retention",
+            serde_json::json!({
+                "epoch": capture.epoch,
+                "repository": capture.repository,
+                "base_head": head,
+            }),
+        );
+        owner.subject = Some(AnnotationSubject::Association(capture.epoch.clone()));
+        let ownership = ctx
+            .store
+            .publish_record(owner, None, || ctx.gate.is_none_or(RecorderGate::is_active))
+            .map_err(|e| git::GitError::Failed(e.to_string()))?;
+        if !matches!(
+            ownership,
+            PublishOutcome::Written | PublishOutcome::Existing
+        ) {
+            return Err(git::GitError::Failed(
+                "Conversation history is no longer active".into(),
+            ));
+        }
+        let id = head.parse()?;
+        let retained = ctx
+            .store
+            .while_session_live(ctx.session, || {
+                repo.reference(
+                    &format!("refs/vertebrae/chat-history/{}", capture.epoch),
+                    id,
+                    false,
+                    "retain conversation history baseline",
+                )
+            })
+            .map_err(|e| git::GitError::Failed(e.to_string()))?;
+        match retained {
+            Some(result) => {
+                result?;
+                Ok(())
+            }
+            None => Err(git::GitError::Failed(
+                "Conversation was deleted before retention".into(),
+            )),
+        }
+    }
+
+    fn start_with_hook(ctx: HistoryStart<'_>, after_anchor: impl FnOnce()) -> Self {
+        if let Err(error) = ctx.store.load(ctx.session) {
             log::warn!("[CHAT_HISTORY] metadata load failed: {error}");
         }
         let epoch = uuid::Uuid::new_v4().to_string();
@@ -123,32 +170,15 @@ impl HistoryRecorder {
             version: VERSION,
             epoch: epoch.clone(),
             repository: PathBuf::new(),
-            worktree: worktree.to_owned(),
-            base_head: snapshot.and_then(|s| s.head.clone()),
-            side_bytes: limits.side_bytes,
+            worktree: ctx.worktree.to_owned(),
+            base_head: ctx.snapshot.and_then(|s| s.head.clone()),
+            side_bytes: ctx.limits.side_bytes,
             replies: None,
             state: CaptureState::Unavailable {
                 message: "Initial state could not be captured".into(),
             },
         };
-        let anchored = git::repository(worktree).and_then(|repo| {
-            capture.repository = repo
-                .commondir()
-                .canonicalize()
-                .map_err(|error| git::GitError::Failed(error.to_string()))?;
-            if let Some(head) = &capture.base_head {
-                let mut owner=LocalChatAnnotation::new(session,"","worktree_retention",serde_json::json!({"epoch":epoch,"repository":capture.repository,"base_head":head}));
-                owner.subject=Some(AnnotationSubject::Association(epoch.clone()));
-                let ownership=store.publish_record(owner,None,||gate.is_none_or(RecorderGate::is_active)).map_err(|e|git::GitError::Failed(e.to_string()))?;
-                if !matches!(ownership,PublishOutcome::Written|PublishOutcome::Existing) {return Err(git::GitError::Failed("Conversation history is no longer active".into()));}
-                let id=head.parse()?;
-                let retained=store.while_session_live(session,||repo.reference(&format!("refs/vertebrae/chat-history/{epoch}"),id,false,"retain conversation history baseline"))
-                    .map_err(|e|git::GitError::Failed(e.to_string()))?;
-                match retained {Some(result)=>{result?;},None=>return Err(git::GitError::Failed("Conversation was deleted before retention".into()))}
-
-            }
-            Ok(())
-        });
+        let anchored = Self::anchor_baseline(&ctx, &mut capture);
         if let Err(error) = &anchored {
             capture.state = CaptureState::Unavailable {
                 message: error.to_string(),
@@ -156,24 +186,27 @@ impl HistoryRecorder {
         }
         after_anchor();
         let mut recorder = Self {
-            session: session.into(),
+            session: ctx.session.into(),
             capture,
-            limits: *limits,
-            baseline_ready: anchored.is_ok() && snapshot.is_some(),
+            limits: *ctx.limits,
+            baseline_ready: anchored.is_ok() && ctx.snapshot.is_some(),
             attempted_turns: Arc::new(Mutex::new(HashSet::new())),
             replies: Arc::default(),
         };
         let state = if anchored.is_ok() {
-            recorder.state(snapshot)
+            recorder.state(ctx.snapshot)
         } else {
             recorder.capture.state.clone()
         };
-        let saved = recorder.append(store, AnnotationSubject::Association(epoch), state, || {
-            gate.is_none_or(RecorderGate::is_active)
-        });
+        let saved = recorder.append(
+            ctx.store,
+            AnnotationSubject::Association(epoch),
+            state,
+            || ctx.gate.is_none_or(RecorderGate::is_active),
+        );
         if !saved {
             let mut annotation = LocalChatAnnotation::new(
-                session,
+                ctx.session,
                 "",
                 HISTORY_KIND,
                 serde_json::to_value(&recorder.capture).unwrap_or_default(),
@@ -318,52 +351,36 @@ impl HistoryRecorder {
         snapshot: Option<&git::Snapshot>,
         valid: impl Fn() -> bool,
     ) {
-        self.capture_with_hook(turn, store, snapshot, valid, || {});
+        self.capture_with_hook(turn, store, snapshot, (valid, || {}));
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn capture_with_hook(
         &self,
         turn: &str,
         store: &LocalChatAnnotationStore,
         snapshot: Option<&git::Snapshot>,
-        valid: impl Fn() -> bool,
-        after_prepare: impl FnOnce(),
+        (valid, after_prepare): (impl Fn() -> bool, impl FnOnce()),
     ) {
-        if self.contains_turn(turn, store) {
-            return;
-        }
-        if !self
-            .attempted_turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(turn.into())
+        if self.contains_turn(turn, store)
+            || !self
+                .attempted_turns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(turn.into())
         {
             return;
         }
-        let origin = store.read_record(
-            &self.session,
-            "worktree_origin",
-            &AnnotationSubject::Turn(turn.into()),
-        );
-        let matches_origin = origin
-            .as_ref()
+        let origin = store
+            .read_record(
+                &self.session,
+                "worktree_origin",
+                &AnnotationSubject::Turn(turn.into()),
+            )
             .ok()
-            .and_then(|v| v.as_ref())
-            .and_then(|v| v.get("worktree"))
-            .and_then(|v| v.as_str())
-            == self.capture.worktree.to_str()
-            && origin
-                .as_ref()
-                .ok()
-                .and_then(|v| v.as_ref())
-                .and_then(|v| v.get("epoch"))
-                .and_then(|v| v.as_str())
-                == Some(self.capture.epoch.as_str());
+            .flatten();
+        let origin_field = |key| origin.as_ref().and_then(|v| v.get(key)?.as_str());
+        let matches_origin = origin_field("worktree") == self.capture.worktree.to_str()
+            && origin_field("epoch") == Some(self.capture.epoch.as_str());
         let state = if matches_origin {
             self.state(snapshot)
         } else {
@@ -372,17 +389,16 @@ impl HistoryRecorder {
             }
         };
         after_prepare();
-        let replies = {
-            let mut active = self
-                .replies
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if active.turn == turn {
-                active.keys.drain(..).collect()
-            } else {
-                BTreeSet::new()
-            }
+        let mut active = self
+            .replies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let replies = if active.turn == turn {
+            active.keys.drain(..).collect()
+        } else {
+            BTreeSet::new()
         };
+        drop(active);
         let mut capture = Capture {
             state,
             replies: Some(replies),
@@ -393,14 +409,22 @@ impl HistoryRecorder {
             capture.repository = PathBuf::new();
             capture.base_head = None;
         }
-        if let Ok(Some(origin)) = origin {
-            if let Some(root) = origin.get("worktree").and_then(|v| v.as_str()) {
-                capture.worktree = root.into();
-            }
-            if let Some(epoch) = origin.get("epoch").and_then(|v| v.as_str()) {
-                capture.epoch = epoch.into();
-            }
+        if let Some(root) = origin_field("worktree") {
+            capture.worktree = root.into();
         }
+        if let Some(epoch) = origin_field("epoch") {
+            capture.epoch = epoch.into();
+        }
+        self.publish_turn_capture(turn, store, capture, valid);
+    }
+
+    fn publish_turn_capture(
+        &self,
+        turn: &str,
+        store: &LocalChatAnnotationStore,
+        capture: Capture,
+        valid: impl Fn() -> bool,
+    ) {
         let subject = AnnotationSubject::Turn(turn.into());
         let make = |capture: &Capture| -> Result<LocalChatAnnotation, serde_json::Error> {
             let mut entry = LocalChatAnnotation::new(
@@ -418,9 +442,7 @@ impl HistoryRecorder {
             },
             ..capture.clone()
         };
-        let result =
-            make(&capture).and_then(|entry| make(&expired).map(|expired| (entry, expired)));
-        match result {
+        match make(&capture).and_then(|entry| make(&expired).map(|expired| (entry, expired))) {
             Ok((entry, expired)) => {
                 if let Err(error) = store.publish_record(entry, Some(expired), valid) {
                     log::warn!("[CHAT_HISTORY] capture failed: {error}");
@@ -594,10 +616,16 @@ fn read_file(
     reconstruct(&capture, &path)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn marker_reason_message(reason: git::MarkerReason) -> &'static str {
+    match reason {
+        git::MarkerReason::Binary => "Binary contents were not retained for this turn.",
+        git::MarkerReason::TooLarge => "This file exceeded the historical capture size limit.",
+        git::MarkerReason::BaselineUnavailable => "The file's starting contents were not captured.",
+        git::MarkerReason::PatchLimit => "This file exceeded the turn's patch budget.",
+        git::MarkerReason::Unreadable => "This file could not be read when the turn was captured.",
+    }
+}
+
 fn reconstruct(capture: &Capture, path: &str) -> Result<FileBody, HistoryFailure> {
     if capture.version != VERSION {
         return Err("Unsupported history format".into());
@@ -614,18 +642,7 @@ fn reconstruct(capture: &Capture, path: &str) -> Result<FileBody, HistoryFailure
         .iter()
         .find(|file| file.path == path || file.old_path.as_deref() == Some(path));
     if let Some(marker) = file.and_then(|file| file.marker.as_ref()) {
-        let message = match marker.reason {
-            git::MarkerReason::Binary => "Binary contents were not retained for this turn.",
-            git::MarkerReason::TooLarge => "This file exceeded the historical capture size limit.",
-            git::MarkerReason::BaselineUnavailable => {
-                "The file's starting contents were not captured."
-            }
-            git::MarkerReason::PatchLimit => "This file exceeded the turn's patch budget.",
-            git::MarkerReason::Unreadable => {
-                "This file could not be read when the turn was captured."
-            }
-        };
-        return Err(message.into());
+        return Err(marker_reason_message(marker.reason).into());
     }
     let repo = git2::Repository::open(&capture.repository)?;
     let base = capture
@@ -634,7 +651,7 @@ fn reconstruct(capture: &Capture, path: &str) -> Result<FileBody, HistoryFailure
         .map(|id| repo.find_commit(id.parse()?))
         .transpose()?;
     let tree = base.map(|commit| commit.tree()).transpose()?;
-    if file.is_none() {
+    let Some(file) = file else {
         if unsafe_clean_paths
             .as_ref()
             .is_none_or(|paths| paths.contains(path))
@@ -644,11 +661,27 @@ fn reconstruct(capture: &Capture, path: &str) -> Result<FileBody, HistoryFailure
             });
         }
         return read_tree(&repo, tree.as_ref(), path, capture.side_bytes);
-    }
-    // A rename's old path is absent in this state. Never silently follow it.
-    if file.is_some_and(|file| file.path != path) {
+    };
+    if file.path != path {
         return Ok(FileBody::Missing);
     }
+    let old_path = file.old_path.as_deref().unwrap_or(path);
+    apply_patch_in_memory(
+        &repo,
+        tree.as_ref(),
+        patch,
+        (path, old_path),
+        capture.side_bytes,
+    )
+}
+
+fn apply_patch_in_memory(
+    repo: &git2::Repository,
+    tree: Option<&git2::Tree<'_>>,
+    patch: &str,
+    (path, old_path): (&str, &str),
+    side_bytes: u64,
+) -> Result<FileBody, HistoryFailure> {
     let diff = git2::Diff::from_buffer(patch.as_bytes())?;
     let index = diff
         .deltas()
@@ -660,15 +693,9 @@ fn reconstruct(capture: &Capture, path: &str) -> Result<FileBody, HistoryFailure
     let selected = git2::Diff::from_buffer(&bytes)?;
     let memory = patch::memory_repository().map_err(|error| error.to_string())?;
     let mut baseline = git2::Index::new()?;
-    let old_path = file
-        .and_then(|file| file.old_path.as_deref())
-        .unwrap_or(path);
-    if let Some(entry) = tree
-        .as_ref()
-        .and_then(|tree| tree.get_path(Path::new(old_path)).ok())
-    {
+    if let Some(entry) = tree.and_then(|tree| tree.get_path(Path::new(old_path)).ok()) {
         let blob = repo.find_blob(entry.id())?;
-        if blob.size() as u64 > capture.side_bytes {
+        if blob.size() as u64 > side_bytes {
             return Ok(FileBody::TooLarge);
         }
         baseline.add(&git2::IndexEntry {

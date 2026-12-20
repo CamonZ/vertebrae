@@ -31,7 +31,7 @@ use vertebrae_core::session::{
 
 use handles::CodexSessionHandle;
 use outcome::cancelled_outcome;
-use setup::setup_session;
+use setup::{SessionSetup, setup_session};
 
 #[derive(Clone)]
 pub(crate) struct CodexRuntime {
@@ -87,9 +87,11 @@ impl HarnessRuntime for CodexRuntime {
     ) -> Result<Arc<dyn SessionHandle>, HarnessError> {
         let state = setup_session(
             Arc::clone(&self.config),
-            request.stream_id,
-            request.config,
-            request.mode,
+            SessionSetup {
+                stream_id: request.stream_id,
+                request_config: request.config,
+                mode: request.mode,
+            },
             event_sink,
             control_sink,
         )
@@ -103,10 +105,6 @@ impl HarnessRuntime for CodexRuntime {
         Ok(Arc::new(handle))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn run_once(
         &self,
         request: RunRequest,
@@ -115,67 +113,27 @@ impl HarnessRuntime for CodexRuntime {
     ) -> Result<Arc<dyn RunHandle>, HarnessError> {
         let state = setup_session(
             Arc::clone(&self.config),
-            request.stream_id,
-            request.config,
-            SessionMode::New,
+            SessionSetup {
+                stream_id: request.stream_id,
+                request_config: request.config,
+                mode: SessionMode::New,
+            },
             event_sink,
             control_sink,
         )
         .await?;
         let (tx, rx) = watch::channel(OutcomeState::Pending);
         let (cancel, cancel_rx) = watch::channel(false);
-        let run_id = request.run_id.clone();
-        let task_run_id = run_id.clone();
-        let task_state = Arc::clone(&state);
-        let turn_key = format!("{}:turn", task_run_id);
-        tokio::spawn(async move {
-            let _gate = task_state.root_turn_gate.lock().await;
-            let outcome = if *task_state.closed_rx.borrow() {
-                Ok(cancelled_outcome(CompletionStatus::Cancelled, None))
-            } else {
-                task_state
-                    .execute_turn(
-                        vertebrae_core::session::SendTurnRequest {
-                            turn_id: TurnId::new(turn_key.clone()),
-                            content: request.prompt,
-                            output_schema: task_state.default_output_schema.clone(),
-                            settings: Default::default(),
-                        },
-                        Some(task_run_id.clone()),
-                        TurnInputProvenance::Human,
-                        cancel_rx,
-                    )
-                    .await
-            };
-            let run = match outcome {
-                Ok(outcome) => RunOutcome {
-                    status: outcome.status,
-                    result_text: outcome.result_text,
-                    structured_output: outcome.structured_output,
-                    usage: outcome.usage,
-                    metrics: outcome.metrics,
-                    error: outcome.error,
-                },
-                Err(error) => RunOutcome {
-                    status: CompletionStatus::Failed,
-                    result_text: None,
-                    structured_output: None,
-                    usage: None,
-                    metrics: OutcomeMetrics::default(),
-                    error: Some(error.to_string()),
-                },
-            };
-            let _ = task_state
-                .sink
-                .emit_snapshot(
-                    task_state.root_stream_id.clone(),
-                    task_state.root_correlation(None, Some(task_run_id.clone())),
-                    HarnessEventPayloadV1::RunFinished(run.clone()),
-                )
-                .await;
-            let _ = task_state.close(SessionCloseStatus::Closed, None).await;
-            let _ = tx.send(OutcomeState::Ready(run));
-        });
+        let run_id = request.run_id;
+
+        tokio::spawn(execute_run_once(
+            state,
+            run_id.clone(),
+            request.prompt,
+            cancel_rx,
+            tx,
+        ));
+
         Ok(Arc::new(ChannelRunHandle {
             run_id,
             cancel: RunCancel::Signal(cancel),
@@ -183,4 +141,61 @@ impl HarnessRuntime for CodexRuntime {
             dropped: "Codex run ended without an outcome",
         }))
     }
+}
+
+async fn execute_run_once(
+    state: Arc<session::SessionState>,
+    run_id: vertebrae_core::session::RunId,
+    prompt: String,
+    cancel_rx: watch::Receiver<bool>,
+    tx: watch::Sender<OutcomeState<RunOutcome>>,
+) {
+    let _gate = state.root_turn_gate.lock().await;
+    let outcome = if *state.closed_rx.borrow() {
+        Ok(cancelled_outcome(CompletionStatus::Cancelled, None))
+    } else {
+        state
+            .execute_turn(
+                vertebrae_core::session::SendTurnRequest {
+                    turn_id: TurnId::new(format!("{run_id}:turn")),
+                    content: prompt,
+                    output_schema: state.default_output_schema.clone(),
+                    settings: Default::default(),
+                },
+                Some(run_id.clone()),
+                TurnInputProvenance::Human,
+                cancel_rx,
+            )
+            .await
+    };
+
+    let run = match outcome {
+        Ok(outcome) => RunOutcome {
+            status: outcome.status,
+            result_text: outcome.result_text,
+            structured_output: outcome.structured_output,
+            usage: outcome.usage,
+            metrics: outcome.metrics,
+            error: outcome.error,
+        },
+        Err(error) => RunOutcome {
+            status: CompletionStatus::Failed,
+            result_text: None,
+            structured_output: None,
+            usage: None,
+            metrics: OutcomeMetrics::default(),
+            error: Some(error.to_string()),
+        },
+    };
+
+    let _ = state
+        .sink
+        .emit_snapshot(
+            state.root_stream_id.clone(),
+            state.root_correlation(None, Some(run_id)),
+            HarnessEventPayloadV1::RunFinished(run.clone()),
+        )
+        .await;
+    let _ = state.close(SessionCloseStatus::Closed, None).await;
+    let _ = tx.send(OutcomeState::Ready(run));
 }

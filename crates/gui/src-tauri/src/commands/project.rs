@@ -439,14 +439,44 @@ pub async fn get_current_project_scope(
         .map(crate::events::ProjectScope::from_client))
 }
 
+fn load_project_sacrum_config(
+    slug: Option<&str>,
+) -> Result<Option<vertebrae_sacrum_client::SacrumConfig>, CommandError> {
+    match slug {
+        Some(project_slug) => vertebrae_sacrum_client::SacrumConfig::load_for_project(project_slug)
+            .map(Some)
+            .map_err(|e| CommandError {
+                message: format!("Failed to load backend configuration: {}", e),
+            }),
+        None => Ok(vertebrae_sacrum_client::SacrumConfig::load_account().ok()),
+    }
+}
+
+async fn sync_realtime_socket(
+    socket_state: &tokio::sync::Mutex<crate::websocket_client::SacrumSocket>,
+    app_handle: &tauri::AppHandle,
+    sacrum_config: Option<&vertebrae_sacrum_client::SacrumConfig>,
+) {
+    let mut socket = socket_state.lock().await;
+    if let Some(config) = sacrum_config {
+        if !socket.has_backend(&config.base_url, &config.api_token) || !socket.is_running() {
+            socket.shutdown().await;
+            *socket = crate::websocket_client::SacrumSocket::new(
+                config.base_url.clone(),
+                config.api_token.clone(),
+            );
+            socket.connect(app_handle);
+        }
+    } else {
+        log::info!("[WebSocket] No authenticated account, shutting down realtime socket");
+        socket.shutdown().await;
+        *socket = crate::websocket_client::SacrumSocket::disconnected();
+    }
+}
+
 /// Select a project and report whether it shares the previous authenticated connection.
 #[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub async fn set_current_project(
     app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -456,20 +486,7 @@ pub async fn set_current_project(
 ) -> Result<ProjectSelection, CommandError> {
     log::info!("set_current_project called with slug: {:?}", slug);
 
-    // Load Sacrum config once (used for both services and WebSocket)
-    let sacrum_config = if let Some(ref project_slug) = slug {
-        match vertebrae_sacrum_client::SacrumConfig::load_for_project(project_slug) {
-            Ok(config) => Some(config),
-            Err(e) => {
-                return Err(CommandError {
-                    message: format!("Failed to load backend configuration: {}", e),
-                });
-            }
-        }
-    } else {
-        vertebrae_sacrum_client::SacrumConfig::load_account().ok()
-    };
-
+    let sacrum_config = load_project_sacrum_config(slug.as_deref())?;
     let selection = local_chat_manager.lock_project_selection().await;
     let client = sacrum_config
         .clone()
@@ -483,6 +500,7 @@ pub async fn set_current_project(
             message: "Selected project has no project ID".into(),
         });
     }
+
     let same_connection = match (&*state.sacrum_client.read().await, &client) {
         (Some(previous), Some(next)) => {
             previous.connection_identity() == next.connection_identity()
@@ -499,42 +517,13 @@ pub async fn set_current_project(
         local_chat_manager.retire_project_sessions(&selection).await;
     }
 
-    // A project selection shares the existing authenticated account stream.
-    {
-        let mut socket = socket_state.lock().await;
-        if let Some(config) = sacrum_config.as_ref() {
-            if !socket.has_backend(&config.base_url, &config.api_token) || !socket.is_running() {
-                socket.shutdown().await;
-                *socket = crate::websocket_client::SacrumSocket::new(
-                    config.base_url.clone(),
-                    config.api_token.clone(),
-                );
-                socket.connect(&app_handle);
-            }
-        } else {
-            log::info!("[WebSocket] No authenticated account, shutting down realtime socket");
-            socket.shutdown().await;
-            *socket = crate::websocket_client::SacrumSocket::disconnected();
-        }
-    }
+    sync_realtime_socket(&socket_state, &app_handle, sacrum_config.as_ref()).await;
 
-    // Update REST services after requesting the realtime channel switch. The
-    // websocket actor keeps retrying in the background if the live join fails.
-    {
-        let mut service_lock = state.services.write().await;
-        let mut client_lock = state.sacrum_client.write().await;
-        match client {
-            Some(client) => {
-                let client_arc = std::sync::Arc::new(client);
-                *service_lock = slug.as_ref().map(|_| client_arc.clone());
-                *client_lock = Some(client_arc);
-            }
-            None => {
-                *service_lock = None;
-                *client_lock = None;
-            }
-        }
-    }
+    let mut service_lock = state.services.write().await;
+    let mut client_lock = state.sacrum_client.write().await;
+    let client_arc = client.map(std::sync::Arc::new);
+    *service_lock = slug.as_ref().and(client_arc.clone());
+    *client_lock = client_arc;
 
     Ok(ProjectSelection {
         scope,

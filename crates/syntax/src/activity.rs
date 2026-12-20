@@ -1,13 +1,9 @@
 use crate::classification::{classify_command, classify_tool, CommandActivity};
 use crate::Grammar;
 use indexmap::IndexMap;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
-use std::{
-    sync::LazyLock,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use tree_sitter::Node;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -31,14 +27,11 @@ pub enum ActivityValue {
 }
 
 impl ActivityValue {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::String(value) => Some(value),
-            _ => None,
+        if let Self::String(value) = self {
+            Some(value)
+        } else {
+            None
         }
     }
 }
@@ -267,10 +260,12 @@ fn property_index(key: &str) -> u32 {
     u32::MAX
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn push_json_string(value: &str, output: &mut String) {
+    if let Ok(encoded) = serde_json::to_string(value) {
+        output.push_str(&encoded);
+    }
+}
+
 fn write_js_object(values: &IndexMap<String, ActivityValue>, output: &mut String) {
     output.push('{');
     let mut entries: Vec<_> = values.iter().collect();
@@ -279,17 +274,13 @@ fn write_js_object(values: &IndexMap<String, ActivityValue>, output: &mut String
         if index > 0 {
             output.push(',');
         }
-        output.push_str(&serde_json::to_string(key).expect("JSON string serialization"));
+        push_json_string(key, output);
         output.push(':');
         write_js_json(value, output);
     }
     output.push('}');
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn write_js_json(value: &ActivityValue, output: &mut String) {
     match value {
         ActivityValue::Number(n) => output.push_str(&js_number(n)),
@@ -304,9 +295,7 @@ fn write_js_json(value: &ActivityValue, output: &mut String) {
             output.push(']');
         }
         ActivityValue::Object(values) => write_js_object(values, output),
-        ActivityValue::String(value) => {
-            output.push_str(&serde_json::to_string(value).expect("JSON string serialization"));
-        }
+        ActivityValue::String(value) => push_json_string(value, output),
         ActivityValue::Bool(value) => output.push_str(if *value { "true" } else { "false" }),
         ActivityValue::Null => output.push_str("null"),
     }
@@ -396,11 +385,6 @@ impl Analyzer {
         None
     }
 
-    #[expect(
-        clippy::expect_used,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn tool(&mut self, qualified: &str, input: &IndexMap<String, ActivityValue>, rel: &[String]) {
         let name = qualified.rsplit('.').next().unwrap_or(qualified);
         match name {
@@ -409,7 +393,10 @@ impl Analyzer {
                     ActivityValue::Null | ActivityValue::Bool(false) => true,
                     ActivityValue::Number(n) if n.as_f64() == Some(0.) => true,
                     ActivityValue::String(shell) => shell.is_empty() || shell.ends_with("sh"),
-                    _ => js_string(value).ends_with("sh"),
+                    ActivityValue::Bool(true)
+                    | ActivityValue::Number(_)
+                    | ActivityValue::Array(_)
+                    | ActivityValue::Object(_) => js_string(value).ends_with("sh"),
                 });
                 match first_value(input, &["cmd", "command"]).and_then(ActivityValue::as_str) {
                     Some(code) if shell_supported => self.shell(code, rel),
@@ -438,9 +425,9 @@ impl Analyzer {
                         .extend(activities.iter().map(|label| (*label).into()));
                     self.operations.push(op);
                 } else if lower.starts_with("mcp__") || lower.starts_with("tidewave.") {
-                    // Preserve decision request identities written by the frontend parser.
-                    let name = serde_json::to_string(qualified).expect("JSON string serialization");
-                    let mut source = format!(r#"{{"tool":{name},"input":"#);
+                    let mut source = String::from(r#"{"tool":"#);
+                    push_json_string(qualified, &mut source);
+                    source.push_str(r#","input":"#);
                     write_js_object(input, &mut source);
                     source.push('}');
                     self.unknown(
@@ -456,15 +443,7 @@ impl Analyzer {
         }
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn javascript(&mut self, code: &str) {
-        static TOOL: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^tools\.[A-Za-z_][A-Za-z_0-9]*$").unwrap());
         let Some(tree) = self.parse(Grammar::JavaScript, code) else {
             return;
         };
@@ -476,7 +455,7 @@ impl Analyzer {
             let name = node
                 .child_by_field_name("function")
                 .map_or("", |node| text(node, code));
-            if !TOOL.is_match(name) {
+            if !is_js_tool_name(name) {
                 if !matches!(
                     name,
                     "text"
@@ -491,64 +470,10 @@ impl Analyzer {
                 }
                 continue;
             }
-            let mut input = IndexMap::new();
-            let mut dynamic = false;
-            if let Some(object) = node
-                .child_by_field_name("arguments")
-                .and_then(|args| args.named_child(0))
-                .filter(|arg| arg.kind() == "object")
-            {
-                for pair in children(object) {
-                    if pair.kind() != "pair" {
-                        dynamic = true;
-                        continue;
-                    }
-                    let key = pair
-                        .child_by_field_name("key")
-                        .and_then(|key| literal(key, code, false));
-                    let value = pair
-                        .child_by_field_name("value")
-                        .filter(|value| matches!(value.kind(), "string" | "template_string"))
-                        .and_then(|value| literal(value, code, false));
-                    match (key, value) {
-                        (Some(key), Some(value)) if !key.is_empty() => {
-                            // Assignment of a string to the JS object prototype setter is ignored.
-                            if key != "__proto__" {
-                                input.insert(key, ActivityValue::String(value));
-                            }
-                        }
-                        (Some(key), _)
-                            if !key.is_empty()
-                                && !matches!(key.as_str(), "cmd" | "command" | "shell") => {}
-                        _ => dynamic = true,
-                    }
-                }
-            }
-            let mut rel = vec!["nested invocation (requested)".into()];
-            for parent in ancestors(node) {
-                if Instant::now() >= deadline {
-                    return;
-                }
-                if parent.kind() == "call_expression"
-                    && parent.child_by_field_name("function").is_some_and(|f| {
-                        let name = text(f, code);
-                        name.ends_with("Promise.all") || name.ends_with("Promise.allSettled")
-                    })
-                {
-                    rel.push("parallel requests".into());
-                }
-                if matches!(
-                    parent.kind(),
-                    "if_statement"
-                        | "ternary_expression"
-                        | "for_statement"
-                        | "while_statement"
-                        | "function_declaration"
-                        | "arrow_function"
-                ) {
-                    rel.push("conditional / deferred".into());
-                }
-            }
+            let (input, dynamic) = js_call_input(node, code);
+            let Some(rel) = js_call_relationships(node, code, deadline) else {
+                return;
+            };
             if dynamic {
                 self.unknown(
                     text(node, code),
@@ -615,11 +540,6 @@ impl Analyzer {
         true
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn shell(&mut self, code: &str, inherited: &[String]) {
         let Some(tree) = self.parse(Grammar::Bash, code) else {
             return;
@@ -629,94 +549,83 @@ impl Analyzer {
             .take_while(|_| Instant::now() < deadline)
             .filter(|node| node.kind() == "command")
         {
-            let Some(mut rel) = shell_relationships(node, inherited, deadline) else {
+            if !self.shell_command(node, code, inherited) {
                 return;
-            };
-            let mut deferred = false;
-            for parent in ancestors(node) {
-                if Instant::now() >= deadline {
-                    return;
-                }
-                match parent.kind() {
-                    "function_definition" | "heredoc_body" | "heredoc_redirect" => deferred = true,
-                    "command_substitution" => rel.push("nested command substitution".into()),
-                    _ => {}
-                }
             }
+        }
+    }
 
-            let start = self.operations.len();
-            let parent = node.parent();
-            let redirected = parent.filter(|p| p.kind() == "redirected_statement");
-            let name_node = node.child_by_field_name("name");
-            let name = name_node.map_or("", |name| text(name, code));
-            let children = children(node);
-            let operands: Vec<_> = children
-                .iter()
-                .copied()
-                .filter(|child| Some(*child) != name_node && child.kind() != "variable_assignment")
-                .collect();
-            let args: Vec<_> = operands
-                .iter()
-                .map(|arg| literal(*arg, code, true))
-                .collect();
-            let wrapper = matches!(name.rsplit('/').next(), Some("sh" | "bash" | "zsh"));
-            let source = text(node, code);
-            if deferred {
-                self.unknown(
-                    source,
-                    &rel,
-                    "Deferred function or payload; invocation unresolved",
-                    false,
-                );
-            } else if wrapper {
-                static FLAGS: LazyLock<Regex> =
-                    LazyLock::new(|| Regex::new(r"^-[il]*c[il]*$").unwrap());
-                match args.as_slice() {
-                    [Some(flags), Some(payload)] if FLAGS.is_match(flags) => {
-                        rel.push("shell wrapper (requested)".into());
-                        self.shell(payload, &rel);
-                    }
-                    _ => self.unknown(source, &rel, "Dynamic or unsupported shell wrapper", false),
-                }
-                continue;
-            } else {
-                let words: Vec<_> = args.iter().filter_map(Option::as_deref).collect();
-                if args.iter().any(Option::is_none) {
-                    self.unknown(source, &rel, "Dynamic or unsupported argument", false);
-                }
-                let redirects = redirected.map(self::children).unwrap_or_default();
-                let pipeline_filter = parent
-                    .is_some_and(|p| p.kind() == "pipeline" && p.named_child(0) != Some(node));
-                self.shell_evidence(ShellCommand {
-                    source,
-                    name,
-                    code,
-                    rel: &rel,
-                    operands: &operands,
-                    args: &args,
-                    words: &words,
-                    redirects: &redirects,
-                    pipeline_filter,
-                    start,
-                });
-            }
+    fn shell_command(&mut self, node: Node<'_>, code: &str, inherited: &[String]) -> bool {
+        let Some((rel, deferred)) = shell_command_context(node, inherited, self.deadline) else {
+            return false;
+        };
 
-            let literal_command = (!deferred
-                && parent.is_some_and(|p| p.kind() == "program")
-                && !children
-                    .iter()
-                    .any(|child| child.kind() == "variable_assignment"))
-            .then(|| args.into_iter().collect::<Option<Vec<_>>>())
-            .flatten()
-            .map(|args| LiteralCommand {
-                name: name.into(),
-                args,
-            });
-            self.merge_shell(
-                start,
-                redirected.map_or(source, |p| text(p, code)),
-                literal_command,
+        let start = self.operations.len();
+        let parent = node.parent();
+        let redirected = parent.filter(|p| p.kind() == "redirected_statement");
+        let name_node = node.child_by_field_name("name");
+        let name = name_node.map_or("", |name| text(name, code));
+        let children = children(node);
+        let operands: Vec<_> = children
+            .iter()
+            .copied()
+            .filter(|child| Some(*child) != name_node && child.kind() != "variable_assignment")
+            .collect();
+        let args: Vec<_> = operands
+            .iter()
+            .map(|arg| literal(*arg, code, true))
+            .collect();
+        let source = text(node, code);
+        if deferred {
+            self.unknown(
+                source,
+                &rel,
+                "Deferred function or payload; invocation unresolved",
+                false,
             );
+        } else if matches!(name.rsplit('/').next(), Some("sh" | "bash" | "zsh")) {
+            self.shell_wrapper(source, &args, rel);
+            return true;
+        } else {
+            let words: Vec<_> = args.iter().filter_map(Option::as_deref).collect();
+            if args.iter().any(Option::is_none) {
+                self.unknown(source, &rel, "Dynamic or unsupported argument", false);
+            }
+            let redirects = redirected.map(self::children).unwrap_or_default();
+            let pipeline_filter =
+                parent.is_some_and(|p| p.kind() == "pipeline" && p.named_child(0) != Some(node));
+            self.shell_evidence(ShellCommand {
+                source,
+                name,
+                code,
+                rel: &rel,
+                operands: &operands,
+                args: &args,
+                words: &words,
+                redirects: &redirects,
+                pipeline_filter,
+                start,
+            });
+        }
+
+        let literal_command = (!deferred)
+            .then(|| literal_shell_command(parent, &children, name, args))
+            .flatten();
+        self.merge_shell(
+            start,
+            redirected.map_or(source, |p| text(p, code)),
+            literal_command,
+        );
+        true
+    }
+
+    fn shell_wrapper(&mut self, source: &str, args: &[Option<String>], mut rel: Vec<String>) {
+        match args {
+            [Some(flags), Some(payload)] if is_shell_c_flag(flags) => {
+                rel.push("shell wrapper (requested)".into());
+                self.shell(payload, &rel);
+            }
+            _ => self.unknown(source, &rel, "Dynamic or unsupported shell wrapper", false),
         }
     }
 
@@ -742,11 +651,6 @@ impl Analyzer {
         self.operations.push(merged);
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn shell_evidence(&mut self, command: ShellCommand<'_, '_>) {
         let ShellCommand {
             source,
@@ -760,13 +664,9 @@ impl Analyzer {
             pipeline_filter,
             start: _,
         } = command;
-        static WRITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^1?\s*>").unwrap());
-        static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/|\.[a-zA-Z]+$").unwrap());
-        static DOC: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?i)\.md$|\.rst$|(^|/)docs/").unwrap());
         let writes: Vec<_> = redirects
             .iter()
-            .filter(|r| r.kind() == "file_redirect" && WRITE.is_match(text(**r, code)))
+            .filter(|r| r.kind() == "file_redirect" && is_write_redirect(text(**r, code)))
             .map(|r| text(*r, code))
             .collect();
         if !writes.is_empty() && matches!(name, "cat" | "echo" | "printf" | "tee") {
@@ -791,9 +691,9 @@ impl Analyzer {
                     }
                     if let Some(path) = arg
                         .as_deref()
-                        .filter(|path| !path.starts_with('-') && PATH.is_match(path))
+                        .filter(|path| !path.starts_with('-') && looks_like_path(path))
                     {
-                        let label = if DOC.is_match(path) {
+                        let label = if is_doc_path(path) {
                             "documentation"
                         } else {
                             "source inspection"
@@ -866,4 +766,148 @@ struct ShellCommand<'a, 'tree> {
     redirects: &'a [Node<'tree>],
     pipeline_filter: bool,
     start: usize,
+}
+
+fn is_js_tool_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("tools.") else {
+        return false;
+    };
+    let mut bytes = rest.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn js_call_input(node: Node<'_>, code: &str) -> (IndexMap<String, ActivityValue>, bool) {
+    let mut input = IndexMap::new();
+    let mut dynamic = false;
+    let Some(object) = node
+        .child_by_field_name("arguments")
+        .and_then(|args| args.named_child(0))
+        .filter(|arg| arg.kind() == "object")
+    else {
+        return (input, dynamic);
+    };
+    for pair in children(object) {
+        if pair.kind() != "pair" {
+            dynamic = true;
+            continue;
+        }
+        let key = pair
+            .child_by_field_name("key")
+            .and_then(|key| literal(key, code, false));
+        let value = pair
+            .child_by_field_name("value")
+            .filter(|value| matches!(value.kind(), "string" | "template_string"))
+            .and_then(|value| literal(value, code, false));
+        match (key, value) {
+            (Some(key), Some(value)) if !key.is_empty() => {
+                if key != "__proto__" {
+                    input.insert(key, ActivityValue::String(value));
+                }
+            }
+            (Some(key), _)
+                if !key.is_empty() && !matches!(key.as_str(), "cmd" | "command" | "shell") => {}
+            _ => dynamic = true,
+        }
+    }
+    (input, dynamic)
+}
+
+fn js_call_relationships(node: Node<'_>, code: &str, deadline: Instant) -> Option<Vec<String>> {
+    let mut rel = vec!["nested invocation (requested)".into()];
+    for parent in ancestors(node) {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        if parent.kind() == "call_expression"
+            && parent.child_by_field_name("function").is_some_and(|f| {
+                let name = text(f, code);
+                name.ends_with("Promise.all") || name.ends_with("Promise.allSettled")
+            })
+        {
+            rel.push("parallel requests".into());
+        }
+        if matches!(
+            parent.kind(),
+            "if_statement"
+                | "ternary_expression"
+                | "for_statement"
+                | "while_statement"
+                | "function_declaration"
+                | "arrow_function"
+        ) {
+            rel.push("conditional / deferred".into());
+        }
+    }
+    Some(rel)
+}
+
+fn is_shell_c_flag(flags: &str) -> bool {
+    let Some(rest) = flags.strip_prefix('-') else {
+        return false;
+    };
+    rest.bytes().filter(|&b| b == b'c').count() == 1
+        && rest.bytes().all(|b| matches!(b, b'c' | b'i' | b'l'))
+}
+
+fn shell_command_context(
+    node: Node<'_>,
+    inherited: &[String],
+    deadline: Instant,
+) -> Option<(Vec<String>, bool)> {
+    let mut rel = shell_relationships(node, inherited, deadline)?;
+    let mut deferred = false;
+    for parent in ancestors(node) {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        match parent.kind() {
+            "function_definition" | "heredoc_body" | "heredoc_redirect" => deferred = true,
+            "command_substitution" => rel.push("nested command substitution".into()),
+            _ => {}
+        }
+    }
+    Some((rel, deferred))
+}
+
+fn literal_shell_command(
+    parent: Option<Node<'_>>,
+    children: &[Node<'_>],
+    name: &str,
+    args: Vec<Option<String>>,
+) -> Option<LiteralCommand> {
+    if !parent.is_some_and(|p| p.kind() == "program")
+        || children.iter().any(|c| c.kind() == "variable_assignment")
+    {
+        return None;
+    }
+    let args = args.into_iter().collect::<Option<Vec<_>>>()?;
+    Some(LiteralCommand {
+        name: name.into(),
+        args,
+    })
+}
+
+fn is_write_redirect(text: &str) -> bool {
+    text.strip_prefix('1')
+        .unwrap_or(text)
+        .trim_start()
+        .starts_with('>')
+}
+
+fn looks_like_path(path: &str) -> bool {
+    path.contains('/')
+        || path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphabetic()))
+}
+
+fn is_doc_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".md")
+        || lower.ends_with(".rst")
+        || lower.starts_with("docs/")
+        || lower.contains("/docs/")
 }

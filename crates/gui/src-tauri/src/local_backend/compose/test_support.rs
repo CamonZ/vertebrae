@@ -237,9 +237,12 @@ pub(crate) async fn postgres_exec(
     controller
         .runtime
         .checked_stack(
-            controller
-                .runtime
-                .compose_request(paths, state, action, args, Duration::from_secs(30)),
+            controller.runtime.compose_request(
+                (paths, state),
+                action,
+                args,
+                Duration::from_secs(30),
+            ),
             secrets,
         )
         .await

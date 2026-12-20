@@ -121,41 +121,66 @@ fn map_import_client_error(error: SacrumClientError) -> ServiceError {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn validate_import_response(
     bundle: &WorkflowBundleManifest,
     response: WorkflowBundleImportResponse,
 ) -> ServiceResult<WorkflowBundleImportResult> {
-    let expected_workflows: BTreeSet<&str> = bundle
+    let mut seen_ids = HashSet::new();
+    let workflow_mappings =
+        validate_workflow_mappings(bundle, response.workflow_mappings, &mut seen_ids)?;
+    let step_mappings = validate_step_mappings(bundle, response.step_mappings, &mut seen_ids)?;
+
+    validate_count("workflow", response.workflow_count, workflow_mappings.len())?;
+    validate_count("step", response.step_count, step_mappings.len())?;
+    validate_count(
+        "step edge",
+        response.step_edge_count,
+        bundle.step_edges.len(),
+    )?;
+    validate_count(
+        "workflow edge",
+        response.workflow_edge_count,
+        bundle.workflow_edges.len(),
+    )?;
+
+    Ok(WorkflowBundleImportResult {
+        workflow_mappings,
+        step_mappings,
+        warnings: Vec::new(),
+    })
+}
+
+fn validate_workflow_mappings(
+    bundle: &WorkflowBundleManifest,
+    received: BTreeMap<String, String>,
+    seen_ids: &mut HashSet<String>,
+) -> ServiceResult<BTreeMap<WorkflowRef, vertebrae_core::WorkflowId>> {
+    let expected: BTreeSet<&str> = bundle
         .workflows
         .iter()
         .map(|workflow| workflow.workflow_ref.as_str())
         .collect();
 
-    if response.workflow_mappings.len() != expected_workflows.len() {
+    if received.len() != expected.len() {
         return Err(protocol_error(format!(
             "expected {} workflow mappings, received {}",
-            expected_workflows.len(),
-            response.workflow_mappings.len()
+            expected.len(),
+            received.len()
         )));
     }
 
-    let mut seen_ids = HashSet::new();
     let mut workflow_mappings = BTreeMap::new();
-    for (workflow_ref, id) in response.workflow_mappings {
-        if !expected_workflows.contains(workflow_ref.as_str()) {
+    for (workflow_ref, id) in received {
+        if !expected.contains(workflow_ref.as_str()) {
             return Err(protocol_error(format!(
                 "unexpected workflow mapping for ref {workflow_ref:?}"
             )));
         }
-        let id = parse_generated_id("workflow", workflow_ref.as_str(), &id, &mut seen_ids)?;
+        let id = parse_generated_id("workflow", workflow_ref.as_str(), &id, seen_ids)?;
         workflow_mappings.insert(workflow_ref, id);
     }
 
-    for workflow_ref in &expected_workflows {
+    for workflow_ref in &expected {
         if !workflow_mappings.contains_key(*workflow_ref) {
             return Err(protocol_error(format!(
                 "missing workflow mapping for ref {workflow_ref:?}"
@@ -163,7 +188,15 @@ fn validate_import_response(
         }
     }
 
-    let expected_steps: BTreeMap<WorkflowRef, BTreeSet<&str>> = bundle
+    Ok(workflow_mappings)
+}
+
+fn validate_step_mappings(
+    bundle: &WorkflowBundleManifest,
+    received: BTreeMap<String, BTreeMap<String, String>>,
+    seen_ids: &mut HashSet<String>,
+) -> ServiceResult<BTreeMap<StepAddress, vertebrae_core::StepId>> {
+    let expected: BTreeMap<WorkflowRef, BTreeSet<&str>> = bundle
         .workflows
         .iter()
         .map(|workflow| {
@@ -178,17 +211,17 @@ fn validate_import_response(
         })
         .collect();
 
-    if response.step_mappings.len() != expected_steps.len() {
+    if received.len() != expected.len() {
         return Err(protocol_error(format!(
             "expected step mappings for {} workflows, received {}",
-            expected_steps.len(),
-            response.step_mappings.len()
+            expected.len(),
+            received.len()
         )));
     }
 
     let mut step_mappings = BTreeMap::new();
-    for (workflow_ref, mappings) in response.step_mappings {
-        let Some(expected_refs) = expected_steps.get(&workflow_ref) else {
+    for (workflow_ref, mappings) in received {
+        let Some(expected_refs) = expected.get(&workflow_ref) else {
             return Err(protocol_error(format!(
                 "unexpected step mappings for workflow ref {workflow_ref:?}"
             )));
@@ -208,13 +241,8 @@ fn validate_import_response(
                     "unexpected step mapping for ref {workflow_ref:?}/{step_ref:?}"
                 )));
             }
-
-            let id = parse_generated_id(
-                "step",
-                &format!("{workflow_ref}/{step_ref}"),
-                &id,
-                &mut seen_ids,
-            )?;
+            let id =
+                parse_generated_id("step", &format!("{workflow_ref}/{step_ref}"), &id, seen_ids)?;
             step_mappings.insert(StepAddress::new(workflow_ref.clone(), step_ref), id);
         }
 
@@ -228,28 +256,7 @@ fn validate_import_response(
         }
     }
 
-    validate_count(
-        "workflow",
-        response.workflow_count,
-        expected_workflows.len(),
-    )?;
-    validate_count("step", response.step_count, step_mappings.len())?;
-    validate_count(
-        "step edge",
-        response.step_edge_count,
-        bundle.step_edges.len(),
-    )?;
-    validate_count(
-        "workflow edge",
-        response.workflow_edge_count,
-        bundle.workflow_edges.len(),
-    )?;
-
-    Ok(WorkflowBundleImportResult {
-        workflow_mappings,
-        step_mappings,
-        warnings: Vec::new(),
-    })
+    Ok(step_mappings)
 }
 
 fn parse_generated_id<K>(

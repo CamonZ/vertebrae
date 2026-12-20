@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use vertebrae_core::session::{
     ControlSink, DiagnosticEvent, EventCorrelation, EventSink, HarnessError, HarnessEventPayloadV1,
-    ProviderResumeId, ProviderThreadRef, SessionCloseStatus, SessionId, SessionMode,
+    ProviderResumeId, ProviderThreadRef, RequestConfig, SessionCloseStatus, SessionId, SessionMode,
     SessionStarted, SpeedTier, StreamId, ThreadDeclared, ThreadId, ThreadKind,
 };
 
@@ -24,57 +24,103 @@ use crate::codex::{
     optional_string, required_string,
 };
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+pub(crate) struct SessionSetup {
+    pub(crate) stream_id: StreamId,
+    pub(crate) request_config: RequestConfig,
+    pub(crate) mode: SessionMode,
+}
+
 pub(crate) async fn setup_session(
     config: Arc<CodexProviderConfig>,
-    stream_id: StreamId,
-    request_config: vertebrae_core::session::RequestConfig,
-    mode: SessionMode,
+    setup: SessionSetup,
     event_sink: Arc<dyn EventSink>,
     control_sink: Arc<dyn ControlSink>,
 ) -> Result<Arc<SessionState>, HarnessError> {
+    let SessionSetup {
+        stream_id,
+        request_config,
+        mode,
+    } = setup;
     config.validate_request(&request_config)?;
-    let default_output_schema = request_config.output_schema.clone();
-    // `thread/start` carries the effort for a new thread; a resumed or
-    // forked thread gets it with each `turn/start` instead.
-    let reasoning_effort = mode
-        .source_id()
-        .and(request_config.reasoning_effort.clone());
+
     let mut thread_params = thread_params(&config, &request_config);
-    let (method, params) = match &mode {
-        SessionMode::New => {
-            let mut params = thread_params.clone();
-            params["serviceName"] = json!("vertebrae");
-            ("thread/start", params)
-        }
-        SessionMode::Resume(resume) => (
-            "thread/resume",
-            resume_params(&thread_params, resume.as_str()),
-        ),
-        SessionMode::Fork(source) => ("thread/fork", fork_params(&thread_params, source.as_str())),
-    };
     let owned_threads = Arc::new(OwnedThreads::default());
-    let (connection, response, skill_root_warnings) = attach(
+    let (connection, response, thread, skill_root_warnings) = attach_root_thread(
         &config,
         &control_sink,
         &owned_threads,
-        Some((method, &params)),
+        &mode,
+        &thread_params,
     )
-    .await
-    .map_err(|error| match mode.source_id() {
-        Some(source) if is_missing_thread(&error) => HarnessError::SessionNotFound(format!(
-            "Codex thread {source} cannot be resumed from this CODEX_HOME: {error}"
-        )),
-        _ => error,
-    })?;
+    .await?;
+
     let sink = Arc::new(SequencedEventSink::new(
         Arc::new(EventSequencer::default()),
         event_sink,
     ));
+    owned_threads.insert(thread.clone());
+    trace_connection_attached(&thread, attach_method(&mode), &stream_id);
+    emit_startup_warnings(&sink, &stream_id, skill_root_warnings, &connection).await?;
+
+    let speed_tier = request_config.speed_tier.or_else(|| {
+        crate::codex::speed_tier::service_tier(response.get("serviceTier").and_then(Value::as_str))
+    });
+    if let Some(tier) = speed_tier {
+        add_service_tier(&mut thread_params, Some(tier));
+    }
+    let model = optional_string(&response, &["/model"])
+        .or(request_config.model)
+        .unwrap_or_else(|| "Codex default".into());
+
+    let state = build_session_state(SessionStateInputs {
+        config,
+        connection,
+        control_sink,
+        owned_threads,
+        sink,
+        thread: thread.clone(),
+        stream_id,
+        resume_params: resume_params(&thread_params, &thread),
+        default_output_schema: request_config.output_schema,
+        overrides: TurnOverrides {
+            speed_tier,
+            model: Some(model.clone()),
+            reasoning_effort: mode.source_id().and(request_config.reasoning_effort),
+            permission: Default::default(),
+        },
+    });
+    emit_initial_session_events(&state, &thread, model, speed_tier).await?;
+    Ok(state)
+}
+
+fn attach_method(mode: &SessionMode) -> &'static str {
+    match mode {
+        SessionMode::New => "thread/start",
+        SessionMode::Resume(_) => "thread/resume",
+        SessionMode::Fork(_) => "thread/fork",
+    }
+}
+
+async fn attach_root_thread(
+    config: &CodexProviderConfig,
+    control_sink: &Arc<dyn ControlSink>,
+    owned_threads: &Arc<OwnedThreads>,
+    mode: &SessionMode,
+    thread_params: &Value,
+) -> Result<(Arc<CodexConnection>, Value, String, Vec<DiagnosticEvent>), HarnessError> {
+    let (method, params) = thread_attach_request(mode, thread_params);
+    let (connection, response, warnings) =
+        attach(config, control_sink, owned_threads, Some((method, &params)))
+            .await
+            .map_err(|error| match mode.source_id() {
+                Some(source) if is_missing_thread(&error) => {
+                    HarnessError::SessionNotFound(format!(
+                        "Codex thread {source} cannot be resumed from this CODEX_HOME: {error}"
+                    ))
+                }
+                _ => error,
+            })?;
+
     let thread = match required_string(
         response.get("thread").unwrap_or(&response),
         &["/id", "/thread/id"],
@@ -86,11 +132,74 @@ pub(crate) async fn setup_session(
             return Err(HarnessError::Operation(error));
         }
     };
-    owned_threads.insert(thread.clone());
+    Ok((connection, response, thread, warnings))
+}
+
+struct SessionStateInputs {
+    config: Arc<CodexProviderConfig>,
+    connection: Arc<CodexConnection>,
+    control_sink: Arc<dyn ControlSink>,
+    owned_threads: Arc<OwnedThreads>,
+    sink: Arc<SequencedEventSink>,
+    thread: String,
+    stream_id: StreamId,
+    resume_params: Value,
+    default_output_schema: Option<Value>,
+    overrides: TurnOverrides,
+}
+
+fn build_session_state(inputs: SessionStateInputs) -> Arc<SessionState> {
+    let root_thread_id = ThreadId::new(inputs.thread.clone());
+    inputs.connection.set_root_thread(root_thread_id.clone());
+    let (closed, closed_rx) = watch::channel(false);
+    let mut overrides = inputs.overrides;
+    overrides.permission = inputs.config.permission.clone();
+
+    Arc::new(SessionState {
+        connection: Mutex::new(inputs.connection),
+        reconnect_gate: AsyncMutex::new(()),
+        control_sink: inputs.control_sink,
+        owned_threads: inputs.owned_threads,
+        resume_params: inputs.resume_params,
+        config: inputs.config,
+        sink: inputs.sink,
+        root_stream_id: inputs.stream_id,
+        root_session_id: SessionId::new(inputs.thread.clone()),
+        root_thread_id,
+        default_output_schema: inputs.default_output_schema,
+        turn_overrides: Mutex::new(overrides),
+        root_turn_gate: AsyncMutex::new(()),
+        cleanup: AsyncMutex::new(None),
+        children: Mutex::new(HashMap::new()),
+        declared_threads: Mutex::new([inputs.thread].into_iter().collect()),
+        closed,
+        closed_rx,
+        background_commands: Mutex::default(),
+        foreground_claims: watch::channel(0).0,
+        connection_generation: watch::channel(0).0,
+    })
+}
+
+fn thread_attach_request(mode: &SessionMode, thread_params: &Value) -> (&'static str, Value) {
+    match mode {
+        SessionMode::New => {
+            let mut params = thread_params.clone();
+            params["serviceName"] = json!("vertebrae");
+            ("thread/start", params)
+        }
+        SessionMode::Resume(resume) => (
+            "thread/resume",
+            resume_params(thread_params, resume.as_str()),
+        ),
+        SessionMode::Fork(source) => ("thread/fork", fork_params(thread_params, source.as_str())),
+    }
+}
+
+fn trace_connection_attached(thread: &str, method: &str, stream_id: &StreamId) {
     trace(
         TraceSource::Codex,
         TraceRecord {
-            session_id: Some(&thread),
+            session_id: Some(thread),
             kind: "connection.attached",
             direction: "internal",
             turn_id: None,
@@ -99,7 +208,15 @@ pub(crate) async fn setup_session(
             payload: None,
         },
     );
-    for warning in skill_root_warnings {
+}
+
+async fn emit_startup_warnings(
+    sink: &SequencedEventSink,
+    stream_id: &StreamId,
+    warnings: Vec<DiagnosticEvent>,
+    connection: &CodexConnection,
+) -> Result<(), HarnessError> {
+    for warning in warnings {
         if let Err(error) = sink
             .emit_snapshot(
                 stream_id.clone(),
@@ -112,91 +229,50 @@ pub(crate) async fn setup_session(
             return Err(error);
         }
     }
-    let speed_tier = request_config.speed_tier.or_else(|| {
-        crate::codex::speed_tier::service_tier(response.get("serviceTier").and_then(Value::as_str))
-    });
-    if let Some(tier) = speed_tier {
-        add_service_tier(&mut thread_params, Some(tier));
+    Ok(())
+}
+
+async fn emit_initial_session_events(
+    state: &Arc<SessionState>,
+    thread: &str,
+    model: String,
+    speed_tier: Option<SpeedTier>,
+) -> Result<(), HarnessError> {
+    let payloads = [
+        HarnessEventPayloadV1::SessionStarted(SessionStarted {
+            provider: "openai".into(),
+            model: Some(model),
+            provider_resume_id: Some(ProviderResumeId::new(thread.to_string())),
+            speed_tier_status: crate::codex::speed_tier::requested_status(speed_tier),
+            tools: Vec::new(),
+        }),
+        HarnessEventPayloadV1::ThreadDeclared(ThreadDeclared {
+            thread_id: state.root_thread_id.clone(),
+            parent_thread_id: None,
+            kind: ThreadKind::Root,
+            caused_by_tool_call_id: None,
+            provider_thread_ref: Some(ProviderThreadRef::new(thread.to_string())),
+            agent_metadata: None,
+        }),
+    ];
+
+    for payload in payloads {
+        if let Err(error) = state
+            .sink
+            .emit_snapshot(
+                state.root_stream_id.clone(),
+                state.root_correlation(None, None),
+                payload,
+            )
+            .await
+        {
+            let _ = state
+                .close(SessionCloseStatus::Failed, Some(error.to_string()))
+                .await;
+            return Err(error);
+        }
     }
-    let model = optional_string(&response, &["/model"])
-        .or(request_config.model)
-        .unwrap_or_else(|| "Codex default".into());
-    let root_session_id = SessionId::new(thread.clone());
-    let root_thread_id = ThreadId::new(thread.clone());
-    connection.set_root_thread(root_thread_id.clone());
-    let provider_ref = ProviderThreadRef::new(thread.clone());
-    let (closed, closed_rx) = watch::channel(false);
-    let turn_overrides = Mutex::new(TurnOverrides {
-        speed_tier,
-        model: Some(model.clone()),
-        reasoning_effort,
-        permission: config.permission.clone(),
-    });
-    let state = Arc::new(SessionState {
-        connection: Mutex::new(connection),
-        reconnect_gate: AsyncMutex::new(()),
-        control_sink,
-        owned_threads,
-        resume_params: resume_params(&thread_params, &thread),
-        config,
-        sink,
-        root_stream_id: stream_id.clone(),
-        root_session_id: root_session_id.clone(),
-        root_thread_id: root_thread_id.clone(),
-        default_output_schema,
-        turn_overrides,
-        root_turn_gate: AsyncMutex::new(()),
-        cleanup: AsyncMutex::new(None),
-        children: Mutex::new(HashMap::new()),
-        declared_threads: Mutex::new([thread.clone()].into_iter().collect()),
-        closed,
-        closed_rx,
-        background_commands: Mutex::default(),
-        foreground_claims: watch::channel(0).0,
-        connection_generation: watch::channel(0).0,
-    });
-    if let Err(error) = state
-        .sink
-        .emit_snapshot(
-            stream_id.clone(),
-            state.root_correlation(None, None),
-            HarnessEventPayloadV1::SessionStarted(SessionStarted {
-                provider: "openai".into(),
-                model: Some(model),
-                provider_resume_id: Some(ProviderResumeId::new(thread.clone())),
-                speed_tier_status: crate::codex::speed_tier::requested_status(speed_tier),
-                tools: Vec::new(),
-            }),
-        )
-        .await
-    {
-        let _ = state
-            .close(SessionCloseStatus::Failed, Some(error.to_string()))
-            .await;
-        return Err(error);
-    }
-    if let Err(error) = state
-        .sink
-        .emit_snapshot(
-            stream_id.clone(),
-            state.root_correlation(None, None),
-            HarnessEventPayloadV1::ThreadDeclared(ThreadDeclared {
-                thread_id: root_thread_id,
-                parent_thread_id: None,
-                kind: ThreadKind::Root,
-                caused_by_tool_call_id: None,
-                provider_thread_ref: Some(provider_ref),
-                agent_metadata: None,
-            }),
-        )
-        .await
-    {
-        let _ = state
-            .close(SessionCloseStatus::Failed, Some(error.to_string()))
-            .await;
-        return Err(error);
-    }
-    Ok(state)
+    Ok(())
 }
 
 fn add_developer_instructions(

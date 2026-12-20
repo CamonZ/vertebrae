@@ -12,7 +12,6 @@
 
 use crate::semantic::LineSpan;
 use crate::Grammar;
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tree_sitter::Node;
 
@@ -96,20 +95,38 @@ const VALUES: &[&str] = &[
     "let_declaration",
 ];
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-static ELIXIR_IMPORT: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^(alias|import|require|use)\b").unwrap());
+fn is_elixir_import(text: &str) -> bool {
+    ["alias", "import", "require", "use"].iter().any(|kw| {
+        text.strip_prefix(kw).is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+        })
+    })
+}
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-static ELIXIR_FUNCTION: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"^\s*(?:defp?|defmacrop?|defguardp?)\s+([a-zA-Z_?!0-9]+)").unwrap()
-});
+fn elixir_function_name(text: &str) -> Option<&str> {
+    let rest = text.trim_start();
+    let after = [
+        "defmacrop",
+        "defmacro",
+        "defguardp",
+        "defguard",
+        "defp",
+        "def",
+    ]
+    .iter()
+    .find_map(|kw| rest.strip_prefix(kw))?;
+    let name = after.trim_start();
+    if name.len() == after.len() {
+        return None;
+    }
+    let len = name
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'?' | b'!'))
+        .count();
+    (len > 0).then(|| &name[..len])
+}
 
 /// The source's code blocks, 1-based and inclusive, in order and without
 /// overlap; every non-blank line is in one. `None` when the path is not one
@@ -178,7 +195,7 @@ impl<'s> Cutter<'s> {
         if kind == "export_statement" && node.child_by_field_name("source").is_some() {
             return "import";
         }
-        if IMPORTS.contains(&kind) || (kind == "call" && ELIXIR_IMPORT.is_match(self.text(node))) {
+        if IMPORTS.contains(&kind) || (kind == "call" && is_elixir_import(self.text(node))) {
             return "import";
         }
         if TYPES.contains(&kind) {
@@ -222,7 +239,7 @@ impl<'s> Cutter<'s> {
                     | "anonymous_function"
                     | "closure_expression"
                     | "lambda"
-            ) || (node.kind() == "call" && ELIXIR_FUNCTION.is_match(self.text(node)))
+            ) || (node.kind() == "call" && elixir_function_name(self.text(node)).is_some())
             {
                 return None;
             }
@@ -265,10 +282,7 @@ impl<'s> Cutter<'s> {
             }
             let start = leading.take().unwrap_or(node.start_position().row);
             let end = node.end_position().row;
-            let function = ELIXIR_FUNCTION
-                .captures(self.text(node))
-                .and_then(|captures| captures.get(1))
-                .map(|name| name.as_str());
+            let function = elixir_function_name(self.text(node));
             // Another clause of the function before it.
             if let Some(last) = units
                 .last_mut()

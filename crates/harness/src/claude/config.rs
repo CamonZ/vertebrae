@@ -365,11 +365,6 @@ impl ClaudeProviderConfig {
         .resolve()
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn command_spec(
         &self,
         mode: ClaudeLaunchMode<'_>,
@@ -381,31 +376,40 @@ impl ClaudeProviderConfig {
                 "output verbosity is not supported by the Claude provider".into(),
             ));
         }
+
         let program = self.resolve_executable()?;
         let mut args = Vec::new();
-        let mut settings = serde_json::Map::new();
+        let declares_mcp_servers = self.append_settings_and_prelude(request, &mut args);
+        append_persistent_stream_args(mode, request.read_only, &mut args);
+        args.extend(
+            self.mcp_policy
+                .cli_args(self.mcp_config.as_ref(), declares_mcp_servers),
+        );
+        self.append_option_args(mode, request, &mut args);
+        append_mode_args(mode, &mut args);
+        args.extend(self.extra_args.clone());
 
-        if let Some(personality) = request
-            .personality
-            .as_deref()
-            .map(str::trim)
-            .filter(|personality| !personality.is_empty())
-        {
+        Ok(ClaudeCommandSpec {
+            program,
+            args,
+            current_dir: request.working_directory.clone(),
+            environment: self.build_environment(request),
+        })
+    }
+
+    fn append_settings_and_prelude(&self, request: &RequestConfig, args: &mut Vec<String>) -> bool {
+        let mut settings = serde_json::Map::new();
+        if let Some(personality) = trimmed_non_empty(request.personality.as_deref()) {
             settings.insert("outputStyle".into(), json!(personality));
         } else if let Some(path) = &self.prelude.settings_path {
-            args.push("--settings".into());
-            args.push(path.to_string_lossy().into_owned());
+            args.extend(["--settings".into(), path.to_string_lossy().into_owned()]);
         }
-
         if let Some(speed_tier) = request.speed_tier {
             settings.insert("fastMode".into(), json!(speed_tier == SpeedTier::Fast));
         }
 
-        // Keep native options and the enforced read-only settings together.
-        // Preserve prelude precedence without relying on repeated JSON flags.
         let mut prelude_args = Vec::new();
         let mut prelude = self.prelude.args.iter().peekable();
-
         while let Some(argument) = prelude.next() {
             if argument == "--settings"
                 && let Some(value) = prelude.peek()
@@ -415,137 +419,61 @@ impl ClaudeProviderConfig {
                 prelude.next();
                 continue;
             }
-
-            // A process allowed no MCP servers takes none from its prelude.
             if self.mcp_policy == ClaudeMcpPolicy::Disabled && argument == "--mcp-config" {
                 prelude.next();
                 continue;
             }
-
             prelude_args.push(argument.clone());
         }
 
         if !settings.is_empty() {
-            let encoded_settings = Value::Object(settings).to_string();
-
-            args.push("--settings".into());
-            args.push(encoded_settings);
+            args.extend(["--settings".into(), Value::Object(settings).to_string()]);
         }
-
         let declares_mcp_servers = prelude_args.iter().any(|arg| arg == "--mcp-config");
         args.extend(prelude_args);
-        match mode {
-            ClaudeLaunchMode::Persistent { .. }
-            | ClaudeLaunchMode::PersistentNew { .. }
-            | ClaudeLaunchMode::PersistentFork { .. } => {
-                args.extend([
-                    "--print".into(),
-                    "--output-format".into(),
-                    "stream-json".into(),
-                    "--input-format".into(),
-                    "stream-json".into(),
-                    "--verbose".into(),
-                    "--include-partial-messages".into(),
-                    "--replay-user-messages".into(),
-                ]);
-                // Make bypass selectable on a later turn without enabling it
-                // until the user explicitly requests that mode. Read-only
-                // sessions can never switch to it.
-                if !request.read_only {
-                    args.push("--allow-dangerously-skip-permissions".into());
-                }
-            }
-            ClaudeLaunchMode::OneShot { .. } => {}
-        }
-        args.extend(
-            self.mcp_policy
-                .cli_args(self.mcp_config.as_ref(), declares_mcp_servers),
-        );
+        declares_mcp_servers
+    }
+
+    fn append_option_args(
+        &self,
+        mode: ClaudeLaunchMode<'_>,
+        request: &RequestConfig,
+        args: &mut Vec<String>,
+    ) {
         if let Some(tool) = &self.permission_prompt_tool {
-            args.push("--permission-prompt-tool".into());
-            args.push(tool.clone());
+            args.extend(["--permission-prompt-tool".into(), tool.clone()]);
         }
         for root in self.plugin_roots.iter().chain(&self.installed_skills_roots) {
-            args.push("--plugin-dir".into());
-            args.push(root.to_string_lossy().into_owned());
+            args.extend(["--plugin-dir".into(), root.to_string_lossy().into_owned()]);
         }
         for path in &self.agent_paths {
-            args.push("--agent".into());
-            args.push(path.to_string_lossy().into_owned());
+            args.extend(["--agent".into(), path.to_string_lossy().into_owned()]);
         }
-        if let Some(model) = request
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            args.push("--model".into());
-            args.push(model.into());
+        if let Some(model) = trimmed_non_empty(request.model.as_deref()) {
+            args.extend(["--model".into(), model.into()]);
         }
-        if let Some(effort) = request
-            .reasoning_effort
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            args.push("--effort".into());
-            args.push(effort.into());
+        if let Some(effort) = trimmed_non_empty(request.reasoning_effort.as_deref()) {
+            args.extend(["--effort".into(), effort.into()]);
         }
         if let Some(mode) = &self.permission_mode {
-            args.push("--permission-mode".into());
-            args.push(as_cli_value(mode).into());
+            args.extend(["--permission-mode".into(), as_cli_value(mode).into()]);
         }
         if let Some(schema) = &request.output_schema {
-            args.push("--json-schema".into());
-            args.push(schema.to_string());
+            args.extend(["--json-schema".into(), schema.to_string()]);
         }
-        // Claude pins the system prompt when a conversation is created and
-        // ignores --append-system-prompt on --resume, forks included.
         let resuming = matches!(
             mode,
             ClaudeLaunchMode::Persistent { resume_id: Some(_) }
                 | ClaudeLaunchMode::PersistentFork { .. }
         );
-        if let Some(instructions) = request
-            .developer_instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|instructions| !instructions.is_empty() && !resuming)
+        if !resuming
+            && let Some(instructions) = trimmed_non_empty(request.developer_instructions.as_deref())
         {
-            args.push("--append-system-prompt".into());
-            args.push(instructions.into());
+            args.extend(["--append-system-prompt".into(), instructions.into()]);
         }
-        match mode {
-            ClaudeLaunchMode::Persistent { resume_id } => {
-                if let Some(resume_id) = resume_id {
-                    args.push(format!("--resume={resume_id}"));
-                }
-            }
-            ClaudeLaunchMode::PersistentNew { session_id } => {
-                args.push("--session-id".into());
-                args.push(session_id.into());
-            }
-            ClaudeLaunchMode::PersistentFork {
-                source_id,
-                session_id,
-            } => {
-                args.push(format!("--resume={source_id}"));
-                args.push("--fork-session".into());
-                args.push("--session-id".into());
-                args.push(session_id.into());
-            }
-            ClaudeLaunchMode::OneShot { prompt } => {
-                args.extend([
-                    "--print".into(),
-                    prompt.into(),
-                    "--output-format".into(),
-                    "stream-json".into(),
-                    "--verbose".into(),
-                    "--include-partial-messages".into(),
-                ]);
-            }
-        }
-        args.extend(self.extra_args.clone());
+    }
+
+    fn build_environment(&self, request: &RequestConfig) -> BTreeMap<String, String> {
         let mut environment = self.environment.clone();
         if let Some(endpoint) = &self.endpoint {
             environment.extend(endpoint.launch_environment());
@@ -554,12 +482,68 @@ impl ClaudeProviderConfig {
             environment.insert("PATH".into(), search_path.to_string_lossy().into_owned());
         }
         environment.extend(request.environment.clone());
-        Ok(ClaudeCommandSpec {
-            program,
-            args,
-            current_dir: request.working_directory.clone(),
-            environment,
-        })
+        environment
+    }
+}
+
+fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn append_persistent_stream_args(
+    mode: ClaudeLaunchMode<'_>,
+    read_only: bool,
+    args: &mut Vec<String>,
+) {
+    if matches!(mode, ClaudeLaunchMode::OneShot { .. }) {
+        return;
+    }
+    args.extend([
+        "--print".into(),
+        "--output-format".into(),
+        "stream-json".into(),
+        "--input-format".into(),
+        "stream-json".into(),
+        "--verbose".into(),
+        "--include-partial-messages".into(),
+        "--replay-user-messages".into(),
+    ]);
+    if !read_only {
+        args.push("--allow-dangerously-skip-permissions".into());
+    }
+}
+
+fn append_mode_args(mode: ClaudeLaunchMode<'_>, args: &mut Vec<String>) {
+    match mode {
+        ClaudeLaunchMode::Persistent { resume_id } => {
+            if let Some(resume_id) = resume_id {
+                args.push(format!("--resume={resume_id}"));
+            }
+        }
+        ClaudeLaunchMode::PersistentNew { session_id } => {
+            args.extend(["--session-id".into(), session_id.into()]);
+        }
+        ClaudeLaunchMode::PersistentFork {
+            source_id,
+            session_id,
+        } => {
+            args.extend([
+                format!("--resume={source_id}"),
+                "--fork-session".into(),
+                "--session-id".into(),
+                session_id.into(),
+            ]);
+        }
+        ClaudeLaunchMode::OneShot { prompt } => {
+            args.extend([
+                "--print".into(),
+                prompt.into(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--verbose".into(),
+                "--include-partial-messages".into(),
+            ]);
+        }
     }
 }
 

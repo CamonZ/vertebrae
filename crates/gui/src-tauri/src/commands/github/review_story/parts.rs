@@ -136,17 +136,14 @@ enum Failure {
 }
 
 impl From<LocalChatSessionError> for Failure {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn from(error: LocalChatSessionError) -> Self {
         let message = CommandError {
             message: error.to_string(),
         };
-        match error {
-            LocalChatSessionError::RunFailed(_) => Self::Transient(message),
-            _ => Self::Final(message),
+        if matches!(error, LocalChatSessionError::RunFailed(_)) {
+            Self::Transient(message)
+        } else {
+            Self::Final(message)
         }
     }
 }
@@ -328,7 +325,7 @@ where
         let of = parts.len();
         if of == 1 {
             return self
-                .read_parts::<ReviewStoryDraft>(&parts, &sections, |_| Ask::Story, &about, 0)
+                .read_parts::<ReviewStoryDraft>(&parts, |_| Ask::Story, (&sections, &about, 0))
                 .await?
                 .pop()
                 .ok_or_else(|| invalid("The model wrote no review story. Try again."));
@@ -336,10 +333,8 @@ where
         let read = self
             .read_parts::<ReviewStoryDraft>(
                 &parts,
-                &sections,
                 |number| Ask::Part { number, of },
-                &about,
-                0,
+                (&sections, &about, 0),
             )
             .await?;
         self.compose(&about, read).await
@@ -355,7 +350,7 @@ where
         let parts = self.plan(&sections, preamble(ask, &about).len())?;
         let existing = outline.chapters.len();
         let read = self
-            .read_parts::<ReviewStoryAmendment>(&parts, &sections, |_| ask, &about, existing)
+            .read_parts::<ReviewStoryAmendment>(&parts, |_| ask, (&sections, &about, existing))
             .await?;
         Ok(merged(existing, read))
     }
@@ -399,17 +394,11 @@ where
         })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn read_parts<'o, A: Answer>(
         &self,
         parts: &[Vec<usize>],
-        sections: &[String],
         ask: impl Fn(usize) -> Ask<'o>,
-        about: &str,
-        existing: usize,
+        context: (&[String], &str, usize),
     ) -> Result<Vec<A>, CommandError> {
         self.progress.enter(if parts.len() == 1 {
             ReviewStoryPhase::Writing
@@ -419,19 +408,12 @@ where
                 parts: u32::try_from(parts.len()).unwrap_or(u32::MAX),
             }
         });
-        // Made before they are streamed: a stream of a closure's futures
-        // is not known to be `Send` across the command's await.
         let reads: Vec<_> = parts
             .iter()
             .enumerate()
             .map(|(index, part)| {
                 let ask = ask(index + 1);
-                async move {
-                    let read = self
-                        .read_part::<A>(part, sections, ask, about, existing)
-                        .await;
-                    (index, read)
-                }
+                async move { (index, self.read_part::<A>(part, ask, context).await) }
             })
             .collect();
         let mut reading = stream::iter(reads).buffer_unordered(self.limits.concurrency.max(1));
@@ -466,18 +448,13 @@ where
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn read_part<A: Answer>(
         &self,
         part: &[usize],
-        sections: &[String],
         ask: Ask<'_>,
-        about: &str,
-        existing: usize,
+        context: (&[String], &str, usize),
     ) -> PartOutcome<A> {
+        let (sections, about, existing) = context;
         let ids: HashSet<&str> = part.iter().map(|&i| self.hunks()[i].id.as_str()).collect();
         let prompt_of = |hunks: &[usize]| {
             let mut prompt = preamble(ask, about);

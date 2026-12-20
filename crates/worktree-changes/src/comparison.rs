@@ -246,16 +246,70 @@ pub fn load(root: &Path, whole_branch: bool) -> Result<WorktreeChanges, GitError
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn load_comparison(
     root: &Path,
     request: ComparisonRequest,
 ) -> Result<WorktreeChanges, GitError> {
     let repo = git::repository(root)?;
+    let resolved = resolve_comparison(root, &repo, &request)?;
+    let limits = Limits {
+        side_bytes: FILE_LIMIT as u64,
+        cache_paths: 2_000,
+        status_entries: 2_000,
+        patch_bytes: TOTAL_LIMIT,
+        file_patch_bytes: Some(FILE_LIMIT),
+        ..Limits::default()
+    };
 
+    let (before, after) = load_sides(root, &resolved.comparison, &limits)?;
+    let rendered = patch::compare(&before, &after, &limits)?;
+    let counter = totals::Counter {
+        repo: &repo,
+        root,
+        comparison: &resolved.comparison,
+        before: &before,
+        after: &after,
+    };
+
+    let mut files = Vec::with_capacity(rendered.len());
+    for (entry, patch) in rendered {
+        let totals = counter.count(&entry.path, entry.old_path.as_deref())?;
+        files.push(WorktreeChange {
+            path: entry.path,
+            old_path: entry.old_path,
+            status: entry.status,
+            patch,
+            marker: entry.marker.map(|marker| marker.reason),
+            totals,
+        });
+    }
+
+    Ok(WorktreeChanges {
+        base_unavailable: resolved.default_base.is_none().then(|| {
+            "Default branch is unavailable; explicit comparison endpoints are in use.".into()
+        }),
+        base_branch: resolved
+            .base_branch
+            .or_else(|| resolved.default_base.map(|(name, _)| name)),
+        comparison: resolved.comparison,
+        totals: sum_totals(&files)?,
+        files,
+    })
+}
+
+type SideMap = BTreeMap<String, Side>;
+
+struct ResolvedComparison {
+    comparison: ComparisonSnapshot,
+    base_branch: Option<String>,
+    default_base: Option<(String, String)>,
+}
+
+fn resolve_comparison(
+    root: &Path,
+    repo: &git2::Repository,
+    request: &ComparisonRequest,
+) -> Result<ResolvedComparison, GitError> {
     if matches!(request.base, Some(ComparisonEndpoint::WorkingTree)) {
         return Err(GitError::Failed(
             "Working tree is only supported as the target".into(),
@@ -264,7 +318,7 @@ pub fn load_comparison(
 
     let target_commit = resolve_endpoint(root, &request.target)?;
     let working_tree = matches!(request.target, ComparisonEndpoint::WorkingTree);
-    let default_base = branch_base(&repo)?;
+    let default_base = branch_base(repo)?;
 
     let (base_branch, base_commit) = match request.base {
         Some(ref endpoint) => (
@@ -304,30 +358,31 @@ pub fn load_comparison(
         base_commit
     };
 
-    let comparison = ComparisonSnapshot {
-        base_commit,
-        selected_base_commit,
-        target_commit,
-        working_tree,
-        merge_base: request.merge_base,
-    };
+    Ok(ResolvedComparison {
+        comparison: ComparisonSnapshot {
+            base_commit,
+            selected_base_commit,
+            target_commit,
+            working_tree,
+            merge_base: request.merge_base,
+        },
+        base_branch,
+        default_base,
+    })
+}
 
-    let limits = Limits {
-        side_bytes: FILE_LIMIT as u64,
-        cache_paths: 2_000,
-        status_entries: 2_000,
-        patch_bytes: TOTAL_LIMIT,
-        file_patch_bytes: Some(FILE_LIMIT),
-        ..Limits::default()
-    };
-
+fn load_sides(
+    root: &Path,
+    comparison: &ComparisonSnapshot,
+    limits: &Limits,
+) -> Result<(SideMap, SideMap), GitError> {
     let mut paths = git::changed_between(
         root,
         Some(&comparison.base_commit),
         &comparison.target_commit,
     )?;
-    if working_tree {
-        paths.extend(git::status(root, &limits)?);
+    if comparison.working_tree {
+        paths.extend(git::status(root, limits)?);
     }
     if paths.len() > limits.status_entries {
         return Err(GitError::TooManyEntries(paths.len()));
@@ -337,69 +392,40 @@ pub fn load_comparison(
         .iter()
         .map(|path| (path.clone(), git::DEFAULT_MODE))
         .collect();
-    let before = git::commit_sides(root, &comparison.base_commit, &requested, &limits)?;
-    let after: BTreeMap<String, Side> = if working_tree {
-        let mut budget = git::CacheBudget::new(&limits);
+    let before = git::commit_sides(root, &comparison.base_commit, &requested, limits)?;
+    let after = if comparison.working_tree {
+        let mut budget = git::CacheBudget::new(limits);
         paths
             .iter()
             .map(|path| {
                 (
                     path.clone(),
-                    git::read_side(root, path, &limits, &mut budget),
+                    git::read_side(root, path, limits, &mut budget),
                 )
             })
             .collect()
     } else {
-        git::commit_sides(root, &comparison.target_commit, &requested, &limits)?
+        git::commit_sides(root, &comparison.target_commit, &requested, limits)?
     };
+    Ok((before, after))
+}
 
-    let rendered = patch::compare(&before, &after, &limits)?;
-
-    let counter = totals::Counter {
-        repo: &repo,
-        root,
-        comparison: &comparison,
-        before: &before,
-        after: &after,
-    };
-    let mut files = Vec::with_capacity(rendered.len());
-
-    for (entry, patch) in rendered {
-        let totals = counter.count(&entry.path, entry.old_path.as_deref())?;
-
-        files.push(WorktreeChange {
-            path: entry.path,
-            old_path: entry.old_path,
-            status: entry.status,
-            patch,
-            marker: entry.marker.map(|marker| marker.reason),
-            totals,
-        });
-    }
-
-    Ok(WorktreeChanges {
-        base_unavailable: default_base.is_none().then(|| {
-            "Default branch is unavailable; explicit comparison endpoints are in use.".into()
-        }),
-        base_branch: base_branch.or_else(|| default_base.map(|(name, _)| name)),
-        comparison,
-        totals: files
-            .iter()
-            .try_fold(DiffTotals::default(), |mut sum, file| {
-                let overflow = || GitError::Malformed("diff totals overflow".into());
-                sum.additions = sum
-                    .additions
-                    .checked_add(file.totals.additions)
-                    .ok_or_else(overflow)?;
-                sum.deletions = sum
-                    .deletions
-                    .checked_add(file.totals.deletions)
-                    .ok_or_else(overflow)?;
-                sum.binary_files += file.totals.binary_files;
-                Ok::<_, GitError>(sum)
-            })?,
-        files,
-    })
+fn sum_totals(files: &[WorktreeChange]) -> Result<DiffTotals, GitError> {
+    files
+        .iter()
+        .try_fold(DiffTotals::default(), |mut sum, file| {
+            let overflow = || GitError::Malformed("diff totals overflow".into());
+            sum.additions = sum
+                .additions
+                .checked_add(file.totals.additions)
+                .ok_or_else(overflow)?;
+            sum.deletions = sum
+                .deletions
+                .checked_add(file.totals.deletions)
+                .ok_or_else(overflow)?;
+            sum.binary_files += file.totals.binary_files;
+            Ok(sum)
+        })
 }
 
 #[cfg(test)]

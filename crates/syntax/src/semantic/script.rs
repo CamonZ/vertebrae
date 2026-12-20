@@ -38,13 +38,8 @@ struct Script<'a, 's> {
     deadline: &'a Deadline,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn changes(
-    old: &SyntaxTree,
-    new: &SyntaxTree,
+    [old, new]: [&SyntaxTree; 2],
     m: &Mapping,
     profile: &'static Profile,
     apis: &ApiTable,
@@ -180,10 +175,53 @@ impl<'s> Script<'_, 's> {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    fn emit_renames(
+        &self,
+        renames: BTreeMap<(&str, &str), Vec<(NodeId, NodeId)>>,
+        out: &mut Vec<SemanticChange>,
+    ) -> Result<(), FallbackReason> {
+        for ((from, to), sites) in renames {
+            let binding = sites.iter().copied().find(|&(_, b)| {
+                matches!(self.new.nodes[b].field, Some("name" | "pattern" | "left"))
+                    || self.declared_by(b).is_some()
+            });
+            let evidence = binding.is_some() || sites.len() > 1;
+            if !evidence || !self.consistent_rename(from, to, &sites)? {
+                for (a, b) in sites {
+                    let edit = Edit::Update {
+                        old: self.old.nodes[a].lines,
+                        new: self.new.nodes[b].lines,
+                    };
+                    let facts = self.facts(Some(a..a + 1), Some(b..b + 1), Reach::Full)?;
+                    out.push(self.change(edit, Side::New, b, facts));
+                }
+                continue;
+            }
+            let (a, b) = binding.unwrap_or(sites[0]);
+            let occurrences = sites
+                .iter()
+                .map(|&(a, b)| Occurrence {
+                    old_line: self.old.nodes[a].lines.start,
+                    new_line: self.new.nodes[b].lines.start,
+                })
+                .collect();
+            let edit = Edit::Rename {
+                old: self.old.nodes[a].lines,
+                new: self.new.nodes[b].lines,
+                from: from.into(),
+                to: to.into(),
+                occurrences,
+            };
+            let named = self.declared_by(b);
+            let facts = self.facts(Some(a..a + 1), Some(b..b + 1), Reach::Context)?;
+            out.push(match named {
+                Some(declaration) => self.declaring(edit, Side::New, declaration, facts),
+                None => self.change(edit, Side::New, b, facts),
+            });
+        }
+        Ok(())
+    }
+
     fn updates(&self, out: &mut Vec<SemanticChange>) -> Result<(), FallbackReason> {
         let mut renames: BTreeMap<(&str, &str), Vec<(NodeId, NodeId)>> = BTreeMap::new();
         for a in 0..self.old.len() {
@@ -216,49 +254,7 @@ impl<'s> Script<'_, 's> {
                 facts,
             ));
         }
-        for ((from, to), sites) in renames {
-            let binding = sites.iter().copied().find(|&(_, b)| {
-                matches!(self.new.nodes[b].field, Some("name" | "pattern" | "left"))
-                    || self.declared_by(b).is_some()
-            });
-            // One unbound pair is as likely two unrelated names lined up
-            // inside rewritten code.
-            let evidence = binding.is_some() || sites.len() > 1;
-            if !evidence || !self.consistent_rename(from, to, &sites)? {
-                for (a, b) in sites {
-                    let edit = Edit::Update {
-                        old: self.old.nodes[a].lines,
-                        new: self.new.nodes[b].lines,
-                    };
-                    let facts = self.facts(Some(a..a + 1), Some(b..b + 1), Reach::Full)?;
-                    out.push(self.change(edit, Side::New, b, facts));
-                }
-                continue;
-            }
-            // Anchor on the binding (`let x`, `fn x`, `x =`) when there is one.
-            let (a, b) = binding.unwrap_or(sites[0]);
-            let occurrences = sites
-                .iter()
-                .map(|&(a, b)| Occurrence {
-                    old_line: self.old.nodes[a].lines.start,
-                    new_line: self.new.nodes[b].lines.start,
-                })
-                .collect();
-            let edit = Edit::Rename {
-                old: self.old.nodes[a].lines,
-                new: self.new.nodes[b].lines,
-                from: from.into(),
-                to: to.into(),
-                occurrences,
-            };
-            let named = self.declared_by(b);
-            let facts = self.facts(Some(a..a + 1), Some(b..b + 1), Reach::Context)?;
-            out.push(match named {
-                Some(declaration) => self.declaring(edit, Side::New, declaration, facts),
-                None => self.change(edit, Side::New, b, facts),
-            });
-        }
-        Ok(())
+        self.emit_renames(renames, out)
     }
 
     /// The declaration whose name is node `b` of the new side: the nearest
@@ -315,12 +311,7 @@ impl<'s> Script<'_, 's> {
         0
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn moves(&self, out: &mut Vec<SemanticChange>) -> Result<(), FallbackReason> {
+    fn collect_moved_pairs(&self) -> Result<Vec<(NodeId, NodeId)>, FallbackReason> {
         let mut moved = Vec::new();
         for a in 0..self.old.len() {
             let Some(b) = self.m.partner_of_a(a) else {
@@ -329,8 +320,6 @@ impl<'s> Script<'_, 's> {
             let (Some(pa), Some(pb)) = (self.old.nodes[a].parent, self.new.nodes[b].parent) else {
                 continue;
             };
-            // Wrapping or unwrapping (an unmatched parent) is reported by
-            // that parent's insertion or deletion.
             if let Some(partner) = self.m.partner_of_a(pa) {
                 if partner != pb && self.m.partner_of_b(pb).is_some() && self.old.nodes[a].named {
                     moved.push((a, b));
@@ -344,45 +333,15 @@ impl<'s> Script<'_, 's> {
                 }
             }
         }
-        // A single token "moving", or a pair that shares little, is a
-        // pairing artefact; it is reported as the removal and addition a
-        // reader sees, unless it travels with the moved node it belongs to
-        // on both sides: the one after it (a leading comment or attribute),
-        // or the one before it on the same line (a trailing comment).
-        let partners: BTreeMap<NodeId, NodeId> = moved.iter().copied().collect();
-        // A comment always travels with its node when that node moved too.
-        let artefact = |a: NodeId, b: NodeId| {
-            self.old.nodes[a].is_leaf() || self.changed_callee(a, b) || !self.alike(a, b)
-        };
-        let attached =
-            |a: NodeId, b: NodeId| artefact(a, b) || self.old.nodes[a].kind.contains("comment");
-        let mut spans: BTreeMap<NodeId, (NodeId, LineSpan, LineSpan)> = BTreeMap::new();
-        let mut loose = Vec::new();
-        for &(a, b) in moved.iter().rev() {
-            self.deadline
-                .tick(self.old.nodes[a].size + self.new.nodes[b].size)?;
-            let trailing = self.old.trails(a) && self.new.trails(b);
-            let mut target = (a, b);
-            while attached(target.0, target.1) {
-                let (x, y) = (self.old.siblings(target.0), self.new.siblings(target.1));
-                match if trailing { (x.0, y.0) } else { (x.1, y.1) } {
-                    (Some(na), Some(nb)) if partners.get(&na) == Some(&nb) => target = (na, nb),
-                    _ => break,
-                }
-            }
-            if artefact(target.0, target.1) {
-                loose.push((a, b));
-                continue;
-            }
-            let (old, new) = (self.old.nodes[a].lines, self.new.nodes[b].lines);
-            let entry = spans.entry(target.0).or_insert((
-                target.1,
-                self.old.nodes[target.0].lines,
-                self.new.nodes[target.1].lines,
-            ));
-            entry.1 = union(entry.1, old);
-            entry.2 = union(entry.2, new);
-        }
+        Ok(moved)
+    }
+
+    fn emit_moves(
+        &self,
+        loose: Vec<(NodeId, NodeId)>,
+        spans: BTreeMap<NodeId, (NodeId, LineSpan, LineSpan)>,
+        out: &mut Vec<SemanticChange>,
+    ) -> Result<(), FallbackReason> {
         for (a, b) in loose {
             let facts = self.facts_on(Side::Old, self.subtree(Side::Old, a), Reach::Alone)?;
             out.push(self.change(
@@ -416,6 +375,45 @@ impl<'s> Script<'_, 's> {
             });
         }
         Ok(())
+    }
+
+    fn moves(&self, out: &mut Vec<SemanticChange>) -> Result<(), FallbackReason> {
+        let moved = self.collect_moved_pairs()?;
+        let partners: BTreeMap<NodeId, NodeId> = moved.iter().copied().collect();
+        let artefact = |a: NodeId, b: NodeId| {
+            self.old.nodes[a].is_leaf() || self.changed_callee(a, b) || !self.alike(a, b)
+        };
+        let attached =
+            |a: NodeId, b: NodeId| artefact(a, b) || self.old.nodes[a].kind.contains("comment");
+
+        let mut spans: BTreeMap<NodeId, (NodeId, LineSpan, LineSpan)> = BTreeMap::new();
+        let mut loose = Vec::new();
+        for &(a, b) in moved.iter().rev() {
+            self.deadline
+                .tick(self.old.nodes[a].size + self.new.nodes[b].size)?;
+            let trailing = self.old.trails(a) && self.new.trails(b);
+            let mut target = (a, b);
+            while attached(target.0, target.1) {
+                let (x, y) = (self.old.siblings(target.0), self.new.siblings(target.1));
+                match if trailing { (x.0, y.0) } else { (x.1, y.1) } {
+                    (Some(na), Some(nb)) if partners.get(&na) == Some(&nb) => target = (na, nb),
+                    _ => break,
+                }
+            }
+            if artefact(target.0, target.1) {
+                loose.push((a, b));
+                continue;
+            }
+            let (old, new) = (self.old.nodes[a].lines, self.new.nodes[b].lines);
+            let entry = spans.entry(target.0).or_insert((
+                target.1,
+                self.old.nodes[target.0].lines,
+                self.new.nodes[target.1].lines,
+            ));
+            entry.1 = union(entry.1, old);
+            entry.2 = union(entry.2, new);
+        }
+        self.emit_moves(loose, spans, out)
     }
 
     /// Shared arguments can make calls with different callees look alike.
