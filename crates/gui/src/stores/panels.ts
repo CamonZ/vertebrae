@@ -12,6 +12,7 @@ export type EntityPanelSelection =
   | { type: "draft"; parentId: string | null; target: ProjectTarget }
   | { type: "workflow"; workflowId: string; target: ProjectTarget }
   | { type: "workflow_draft"; factoryName: string | null; target: ProjectTarget }
+  | { type: "step_draft"; workflowId: string; target: ProjectTarget }
   | {
       type: "step";
       stepId: string;

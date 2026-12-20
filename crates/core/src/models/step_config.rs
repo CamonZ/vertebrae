@@ -98,8 +98,9 @@ impl Default for StructuredInferenceConfig {
 pub struct ExecuteConfig {
     pub version: i32,
     pub script: String,
-    /// Complete PromptContext data on a rendered execution; definitions and
-    /// unrendered snapshots carry no context. Separate from StepExecution.context.
+    /// Authored static inputs on a definition, which Sacrum merges under
+    /// `inputs`; the complete PromptContext on a rendered execution. Separate
+    /// from StepExecution.context.
     #[serde(default)]
     pub context: Option<serde_json::Value>,
     pub output_schema: serde_json::Value,
@@ -193,16 +194,6 @@ impl ExecuteConfig {
         }
         validate_execute_json_bounds(&self.output_schema, "$.output_schema")?;
         Ok(())
-    }
-
-    /// Serialize only authored fields when reusing a read execution snapshot
-    /// to create or update a workflow definition.
-    pub fn definition_value(&self) -> serde_json::Value {
-        serde_json::json!({
-            "version": self.version,
-            "script": self.script,
-            "output_schema": self.output_schema,
-        })
     }
 }
 
@@ -525,7 +516,7 @@ mod tests {
     use crate::models::StepExecution;
 
     #[test]
-    fn execute_config_round_trips_read_only_context_and_separate_audit_metadata() {
+    fn execute_config_round_trips_context_and_separate_audit_metadata() {
         for context in [
             serde_json::json!({
                 "task": {"id": crate::fixture_id("task1"), "title": "quotes\"\n\\ {{ unchanged }}"},
@@ -548,12 +539,6 @@ mod tests {
             assert_eq!(
                 config.execute().unwrap().context.as_ref(),
                 (!context.is_null()).then_some(&context)
-            );
-            assert_eq!(
-                config.execute().unwrap().definition_value(),
-                serde_json::json!({
-                    "version": 1, "script": "execution.previous_output.quantity * 12", "output_schema": {"type": "number"}
-                })
             );
             assert_eq!(config.output_schema(), Some(&value["output_schema"]));
             assert_eq!(config.prompt(), None);

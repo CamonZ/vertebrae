@@ -167,7 +167,7 @@ async fn step_transitions(world: &mut GuiWorld, workflow: &str, step: &str) -> V
         .unwrap_or_else(|| panic!("step '{step}' is not in workflow '{workflow}'"));
 
     let detail = vtb_json(world, &["step", "show", &step_id]).await;
-    detail["transitions_to"]
+    let mut targets: Vec<String> = detail["transitions_to"]
         .as_array()
         .into_iter()
         .flatten()
@@ -178,7 +178,10 @@ async fn step_transitions(world: &mut GuiWorld, workflow: &str, step: &str) -> V
                 |(_, name)| name.clone(),
             )
         })
-        .collect()
+        .collect();
+
+    targets.sort();
+    targets
 }
 
 async fn workflow_routes(world: &mut GuiWorld, workflow: &str) -> Vec<String> {
@@ -619,7 +622,8 @@ async fn cli_step_transitions(
     workflow: String,
     expected: String,
 ) {
-    let expected = names(&expected);
+    let mut expected = names(&expected);
+    expected.sort();
 
     eventually(
         world,

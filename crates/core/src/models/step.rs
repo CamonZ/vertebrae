@@ -84,7 +84,7 @@ impl StepType {
                 "agent_config",
             ]),
             StepType::StructuredInference => Some(&["provider", "model", "state", "questions"]),
-            StepType::Execute => Some(&["version", "script", "output_schema"]),
+            StepType::Execute => Some(&["version", "script", "context", "output_schema"]),
             StepType::Route => Some(&["route_config"]),
             StepType::WaitChildren => Some(&["output_schema", "session"]),
             StepType::HumanInput => Some(&["role", "question", "artifact", "output_schema"]),
@@ -991,7 +991,7 @@ mod tests {
         assert_eq!(StepType::Route.config_fields(), Some(&["route_config"][..]));
         assert_eq!(
             StepType::Execute.config_fields(),
-            Some(&["version", "script", "output_schema"][..])
+            Some(&["version", "script", "context", "output_schema"][..])
         );
         assert_eq!(
             StepType::WaitChildren.config_fields(),

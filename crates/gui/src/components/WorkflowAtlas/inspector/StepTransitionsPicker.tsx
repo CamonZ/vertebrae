@@ -57,10 +57,8 @@ export function StepTransitionsPicker({ label, help, steps, selfId, value, limit
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="wfd-field" role="group" aria-label={label} data-testid="step-transitions-picker">
-      <span>
-        {label} {help && <span className="wfd-help">{help}</span>}
-      </span>
+    <div className="flex flex-col gap-1.5" role="group" aria-label={label} data-testid="step-transitions-picker">
+      <span className="text-secondary text-[var(--color-fg-mute)]">{label}</span>
 
       <div className="wfd-chiprow">
         {value.map((id) => (
@@ -84,6 +82,8 @@ export function StepTransitionsPicker({ label, help, steps, selfId, value, limit
           onClose={() => { setOpen(false); }}
         />
       )}
+
+      {help && <span className="text-meta text-[var(--color-fg-faint)]">{help}</span>}
     </div>
   );
 }

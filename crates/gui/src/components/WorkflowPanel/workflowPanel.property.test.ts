@@ -3,7 +3,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { test } from "vitest";
 import type { PipelineStep, StepType, UpdateWorkflowOptions } from "../../bindings";
 import { makePipelineStep, makePipelineWorkflow } from "../../test/pipelineFixtures";
-import { stepTransitions } from "../WorkflowAtlas/inspector/stepDraft";
+import { stepTransitions } from "../WorkflowAtlas/inspector/stepTransitions";
 import { dropIndex } from "./useDragReorder";
 import { cascadeNotice } from "./WorkflowDeleteConfirmation";
 import { parseWorkflowOrder, workflowUpdate, type WorkflowFields, type WorkflowPatch } from "./workflowFields";

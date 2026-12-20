@@ -4,6 +4,7 @@ import type { PipelineWorkflow, Step, StepHarness } from "../../../bindings";
 import { useStep, useSteps } from "../../../hooks";
 import { useUIStore } from "../../../stores/uiStore";
 import { makePipelineStep as makeStep, makePipelineWorkflow as makeWorkflow } from "../../../test/pipelineFixtures";
+import { chooseDropdownValue } from "../../../test/dropdown";
 import { createMockAgentConfig, testProjectScope } from "../../../test/test-utils";
 import { StepInspector } from "./StepInspector";
 
@@ -99,7 +100,7 @@ describe("StepInspector", () => {
     }));
     render(inspect(WORKFLOWS, "s1"));
     expect(screen.getByText("Draft a plan")).toBeInTheDocument();
-    expect(screen.getByTestId("step-harness-value")).toHaveTextContent("Sacrum default");
+    expect(screen.getByTestId("step-harness-value")).toHaveTextContent("No harness");
     expect(screen.getByText("architect")).toBeInTheDocument();
     expect(screen.getByText("planning")).toBeInTheDocument();
     expect(screen.getByText("claude-opus")).toBeInTheDocument();
@@ -108,23 +109,41 @@ describe("StepInspector", () => {
     expect(openStep).toHaveBeenCalledWith("s2", "wf-build", expect.anything());
   });
 
-  it("edits inference step, preserves unchanged transitions, validates persistence, and drops incompatible reasoning effort", async () => {
+  it("edits an inference step in place of its details and takes the harness from the provider", async () => {
     mockUseStep(makeFullStep({ harness: "claude" as StepHarness }));
     render(inspect(WORKFLOWS, "s1"));
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Plan v2" } });
-    fireEvent.change(screen.getByLabelText("Step harness"), { target: { value: "typesafe" } });
-    expect(screen.queryByLabelText("Reasoning effort")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Persistence options"), { target: { value: "{bad" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save step" }));
-    expect(screen.getByText("Persistence options must be valid JSON.")).toBeInTheDocument();
+    expect(screen.queryByText("Draft a plan", { selector: ".wfd-text" })).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Persistence options"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Step name"), { target: { value: "Plan v2" } });
+    fireEvent.change(screen.getByLabelText("System prompt"), { target: { value: "Be terse" } });
+    expect(screen.getByTestId("step-provider-select")).toHaveTextContent("Anthropic");
+    chooseDropdownValue(screen.getByTestId("step-provider-select"), "openai");
+    expect(screen.getByText("Runs on the Codex harness")).toBeInTheDocument();
+    expect(screen.getByLabelText("Verbosity")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Save output as artifact" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save step" }));
+    expect(screen.getByText("Name the artifact")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Artifact name"), { target: { value: "plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save step" }));
+    expect(screen.getByText("Saving needs an output schema")).toBeInTheDocument();
+    expect(mocks.updateStep).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Save output as artifact" }));
     fireEvent.click(screen.getByRole("button", { name: "Save step" }));
     await waitFor(() => {
       expect(mocks.updateStep).toHaveBeenCalledWith(
-        expect.objectContaining({ step_id: "s1", name: "Plan v2", transitions_to: null, harness: "typesafe" }),
+        expect.objectContaining({
+          step_id: "s1",
+          name: "Plan v2",
+          transitions_to: null,
+          harness: "codex",
+          clear_persistence_options: true,
+          config: expect.objectContaining({ agent_config: { system_prompt: "Be terse" } }) as unknown,
+        }),
         testProjectScope,
       );
     });
@@ -179,7 +198,7 @@ describe("StepInspector", () => {
     expect(screen.getByTestId("step-conversation-section")).toHaveTextContent("Decide · retry");
   });
 
-  it("renders execute script and validates required output schema on save", async () => {
+  it("edits an execute step's script, output schema and context", async () => {
     const execWorkflows = [makeWorkflow("wf-e", [makeStep("e1", "wf-e", 0, { name: "Run", step_type: "execute" })])];
     mockUseStep(makeFullStep({
       id: "e1", workflow_id: "wf-e", name: "Run", step_type: "execute",
@@ -190,15 +209,23 @@ describe("StepInspector", () => {
     expect(screen.queryByTestId("step-harness-section")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByTestId("step-harness-select")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Output schema"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Context"), { target: { value: "[1]" } });
     fireEvent.click(screen.getByRole("button", { name: "Save step" }));
-    expect(screen.getByText("Execute steps require a valid output schema.")).toBeInTheDocument();
+    expect(screen.getByText("Add an output schema")).toBeInTheDocument();
+    expect(screen.getByText("Context must be a JSON object")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Output schema"), { target: { value: '{"type":"object"}' } });
+    fireEvent.change(screen.getByLabelText("Context"), { target: { value: '{"limit":2}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save step" }));
     await waitFor(() => {
       expect(mocks.updateStep).toHaveBeenCalledWith(
-        expect.objectContaining({ step_id: "e1", harness: null }),
+        expect.objectContaining({
+          step_id: "e1",
+          harness: null,
+          config: { version: 1, script: "let x = 1;", output_schema: { type: "object" }, context: { limit: 2 } },
+        }),
         testProjectScope,
       );
     });

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 use vertebrae_core::StepHarness;
 use vertebrae_core::error::{ServiceError, ServiceResult};
-use vertebrae_core::models::{SessionDirective, Step, StepConfig, StepType, StepUpdate};
+use vertebrae_core::models::{SessionDirective, Step, StepType, StepUpdate};
 
 use vertebrae_core::validate_step_config;
 
@@ -117,15 +117,7 @@ impl GraphqlClient {
             variables["harness"] = json!(harness.as_str());
         }
         if let Some(config) = step.config() {
-            variables["config"] = json!(match config {
-                StepConfig::Execute(config) =>
-                    Self::json_variable(&config.definition_value(), "config")?,
-                StepConfig::LlmInference(_)
-                | StepConfig::StructuredInference(_)
-                | StepConfig::Route(_)
-                | StepConfig::WaitChildren(_)
-                | StepConfig::HumanInput(_) => Self::json_variable(config, "config")?,
-            });
+            variables["config"] = json!(Self::json_variable(config, "config")?);
         }
         if let Some(options) = &step.persistence_options {
             variables["persistence_options"] =
@@ -279,11 +271,7 @@ impl GraphqlClient {
             variables["harness"] = json!(harness.as_str());
         }
         if let Some(config) = &updates.config {
-            let mut config = config.clone();
-            // Context is a read-only execute snapshot, never a definition key.
-            // Drop it when a caller builds a patch from a read config object.
-            config.remove("context");
-            variables["config"] = json!(Self::json_variable(&config, "config")?);
+            variables["config"] = json!(Self::json_variable(config, "config")?);
         }
         if let Some(order) = updates.order {
             variables["step_order"] = json!(order);
@@ -381,6 +369,7 @@ mod tests {
     use super::*;
     use crate::config::SacrumConfig;
     use vertebrae_core::StepHarness;
+    use vertebrae_core::models::StepConfig;
     use vertebrae_core::{Id, fixture_id as fid};
 
     fn step_response(step_type: Option<&str>, config: serde_json::Value) -> serde_json::Value {
@@ -700,18 +689,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_step_create_read_update_round_trips_without_harness_defaults() {
+    async fn execute_step_create_read_update_round_trips_authored_context_without_harness() {
         use wiremock::matchers::body_partial_json;
 
         let server = MockServer::start().await;
         let config = json!({
             "version": 1,
             "script": "#{ name: execution.previous_output.name, total: execution.previous_output.quantity * execution.previous_output.unit_price }",
-            "context": {"task": {"id":fid("task1")}, "execution": {"previous_output":{"name":"example","quantity":3,"unit_price":12}}, "inputs": {}, "steps": {}, "workflow": {}, "artifacts": {}},
+            "context": {"unit_price": 12},
             "output_schema": {"type": "object", "properties": {"total": {"type": "number"}}}
         });
-        let mut definition = config.clone();
-        definition.as_object_mut().unwrap().remove("context");
         let mut response = make_step_response("step-execute", "Transform", "wf-1", 0);
         response["step_type"] = json!("execute");
         response["config"] = config.clone();
@@ -798,7 +785,7 @@ mod tests {
                 create["variables"]["config"].as_str().unwrap()
             )
             .unwrap(),
-            definition
+            config
         );
         let update: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
         assert_eq!(
@@ -806,7 +793,7 @@ mod tests {
                 update["variables"]["config"].as_str().unwrap()
             )
             .unwrap(),
-            definition
+            config
         );
     }
 

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import type { PipelineStep, PipelineWorkflow, StepHarness } from "../../bindings";
 import { useSteps } from "../../hooks/useStep";
+import { useUIStore } from "../../stores/uiStore";
 import { errorMessage } from "../../query";
 import type { ProjectTarget } from "../../query/projectTarget";
 import { Button } from "../atoms/Button";
 import { GroupLabel } from "../TaskDetail/FieldLabel";
 import { kindFor } from "../WorkflowAtlas/adapter/buildAtlasModel";
-import { AddStepForm } from "../WorkflowAtlas/inspector/AddStepForm";
 import { kindClass } from "../WorkflowAtlas/inspector/selection";
 import { STEP_HARNESS_LABELS } from "../WorkflowAtlas/inspector/stepHarnessOptions";
 import { KIND_LABELS } from "../WorkflowAtlas/stepKinds";
@@ -27,7 +27,7 @@ function harnessLabel(step: PipelineStep, harness: StepHarness | null | undefine
   const kind = kindFor(step);
   if (kind !== "llm" && kind !== "structured") return null;
 
-  return harness ? STEP_HARNESS_LABELS[harness] : "Default harness";
+  return harness ? STEP_HARNESS_LABELS[harness] : "No harness";
 }
 
 function DragHandle({ label, ...handlers }: { label: string } & ReturnType<ReturnType<typeof useDragReorder>["handleProps"]>) {
@@ -76,7 +76,6 @@ export function WorkflowStepList({ workflow, target, edits, onOpenStep }: Workfl
   const configs = useSteps(steps.map((step) => step.id), true, target);
   const harnessOf = (stepId: string) => configs.find((config) => config?.id === stepId)?.harness;
 
-  const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,23 +107,10 @@ export function WorkflowStepList({ workflow, target, edits, onOpenStep }: Workfl
     <section className="space-y-2" data-testid="workflow-steps">
       <div className="flex items-center justify-between">
         <GroupLabel count={steps.length}>Steps</GroupLabel>
-        {!adding && <Button size="sm" variant="ghost" onClick={() => { setAdding(true); }} data-testid="workflow-add-step">Add step</Button>}
+        <Button size="sm" variant="ghost" onClick={() => { useUIStore.getState().openStepDraft(workflow.id, target); }} data-testid="workflow-add-step">Add step</Button>
       </div>
 
-      {adding && (
-        <AddStepForm
-          workflowId={workflow.id}
-          steps={steps}
-          scope={edits.scope}
-          onCreated={() => {
-            setAdding(false);
-            void edits.refresh();
-          }}
-          onCancel={() => { setAdding(false); }}
-        />
-      )}
-
-      {steps.length === 0 && !adding && (
+      {steps.length === 0 && (
         <p className="text-secondary text-[var(--color-fg-mute)]">
           No steps yet. Add the first step; tasks start at the top of this list.
         </p>
