@@ -76,6 +76,15 @@ export function presentChatShortcut(
   };
 }
 
+export const CONVERSATION_TAB_ACTIONS = {
+  open: { label: "New conversation", shortcut: isApplePlatform(currentPlatform()) ? "⌘N" : undefined },
+  close: { label: "Close tab", shortcut: isApplePlatform(currentPlatform()) ? "⌘W" : undefined },
+} as const;
+
+export const FRESH_ACTIVE_SESSION = def(
+  ["alt", "shift"], ["n", "N"], "N", "Fresh chat in current project (active pane)", ["KeyN"]
+);
+
 export const CHAT_AREA_SHORTCUT = def(["meta", "alt"], ["ArrowLeft", "ArrowRight"], "← / →", "Move between composer and side column");
 export const CHAT_HISTORY_SHORTCUT = def(["meta"], ["b", "B"], "B", "Show or hide chat history", ["KeyB"]);
 export const CHAT_FIND_SHORTCUT = def(["meta"], ["f", "F"], "F", "Find in conversation", ["KeyF"]);

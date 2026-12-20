@@ -1,3 +1,9 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect } from "react";
+import { closeActiveChatPane } from "../hooks/useChatPaneManagement";
+import { listenUntilDisposed } from "../stores/projectSelection";
+import { openFreshChat } from "../utils/chatVisibility";
 import type { ReactNode } from "react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
@@ -12,6 +18,17 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
+  useEffect(() => {
+    if (!isTauri()) return;
+    return listenUntilDisposed<"open" | "close">(
+      { listen: (handler) => listen("conversation-tab-action", handler) },
+      ({ payload }) => {
+        if (payload === "open") void openFreshChat();
+        if (payload === "close") closeActiveChatPane();
+      }
+    );
+  }, []);
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-chrome)]">
       <Header />

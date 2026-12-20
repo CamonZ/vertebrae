@@ -79,7 +79,10 @@ describe("useChatPaneManagement", () => {
     act(() => { seed([pane1, pane2], { activeId: "p1" }); });
     act(() => { expect(result.current.closeActivePane()).toBe(true); });
     expect(layout().order.map((p) => p.id)).toEqual(["p2"]);
+    act(() => { expect(result.current.closeActivePane()).toBe(true); });
+    expect(layout()).toEqual(EMPTY_WORKSPACE);
+    expect(useChatStore.getState().activeSessionId).toBeNull();
+    expect(useChatStore.getState().panelOpen).toBe(false);
     expect(result.current.closeActivePane()).toBe(false);
-    expect(layout().order).toHaveLength(1);
   });
 });

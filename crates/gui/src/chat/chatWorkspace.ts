@@ -190,12 +190,11 @@ export function retargetEntry(
 
 /**
  * Close entry `id` (its session stays in history). Closing the active tab
- * activates the chat to its right, else to its left. The last open chat
- * cannot be closed.
+ * activates the chat to its right, else to its left.
  */
 export function closeEntry(layout: ChatWorkspaceLayout, id: string): ChatWorkspaceLayout {
   const at = indexOf(layout, id);
-  if (at < 0 || layout.order.length <= 1) return layout;
+  if (at < 0) return layout;
   const order = layout.order.filter((pane) => pane.id !== id);
   const neighbour = (order.at(at) ?? order.at(at - 1))?.id ?? null;
   return { order, activeId: layout.activeId === id ? neighbour : layout.activeId };

@@ -73,11 +73,6 @@ describe("closeEntry", () => {
     expect(closeEntry(workspace(3, { activeId: "e3" }), "e3").activeId).toBe("e2");
   });
 
-  it("keeps the last open chat", () => {
-    const layout = workspace(1);
-    expect(closeEntry(layout, "e1")).toBe(layout);
-  });
-
   it("keeps the active tab when closing another", () => {
     const next = closeEntry(workspace(3, { activeId: "e3" }), "e1");
     expect(ids(next)).toEqual(["e2", "e3"]);

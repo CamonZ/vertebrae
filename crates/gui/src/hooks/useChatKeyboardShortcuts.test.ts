@@ -108,6 +108,9 @@ describe("useChatKeyboardShortcuts", () => {
     fireKey({ key: "n", code: "KeyN", metaKey: true, altKey: true });
     fireKey({ key: "n", code: "KeyN", metaKey: true, altKey: true, shiftKey: true });
     expect(d.startFreshActiveSession).toHaveBeenCalledTimes(1);
+    expect(fireKey({ key: "Dead", code: "KeyN", altKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    fireKey({ key: "Dead", code: "KeyN", altKey: true, shiftKey: true, repeat: true });
+    expect(d.startFreshActiveSession).toHaveBeenCalledTimes(2);
 
     fireKey({ key: "h", code: "KeyH", metaKey: true, altKey: true });
     fireKey({ key: "h", code: "KeyH", metaKey: true, altKey: true, shiftKey: true });

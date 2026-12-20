@@ -61,6 +61,11 @@ development port 1420 must be available.
 For Linux GUI acceptance, see
 [GUI-managed Docker smoke tests](testing.md#gui-managed-docker-smoke-tests).
 
+The native File menu binds ⌘N to New Conversation and ⌘W to Close Tab.
+⌘H hides the app, the red window button hides the main window, and ⌘Q quits.
+These native shortcuts and window behaviors are macOS-only. The tab strip and
+command palette are available on Linux.
+
 ### Verify a GUI change on macOS
 
 1. Start the launcher from the assigned worktree and keep its terminal open.

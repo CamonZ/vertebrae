@@ -22,6 +22,7 @@ import {
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 import {
   CHAT_FIND_SHORTCUT,
+  CONVERSATION_TAB_ACTIONS,
   CHAT_HELP_SHORTCUT,
   CHAT_HISTORY_SHORTCUT,
   SIDE_COLUMN_SHORTCUTS,
@@ -154,12 +155,16 @@ export function workspaceChatItems(commands: WorkspaceCommands): PaletteItem[] {
     item("move-right", WORKSPACE_SHORTCUTS.moveChatRight, () =>
       commands.moveActivePane(1)
     ),
-    item("fresh", WORKSPACE_SHORTCUTS.freshChat, () =>
-      commands.openFreshChat()
-    ),
-    item("close", WORKSPACE_SHORTCUTS.closeChat, () =>
-      commands.closeActivePane()
-    ),
+    {
+      ...item("fresh", WORKSPACE_SHORTCUTS.freshChat, () => commands.openFreshChat()),
+      label: CONVERSATION_TAB_ACTIONS.open.label,
+      access: { key: CONVERSATION_TAB_ACTIONS.open.shortcut ?? shortcutText(WORKSPACE_SHORTCUTS.freshChat) },
+    },
+    {
+      ...item("close", WORKSPACE_SHORTCUTS.closeChat, () => commands.closeActivePane()),
+      label: CONVERSATION_TAB_ACTIONS.close.label,
+      access: { key: CONVERSATION_TAB_ACTIONS.close.shortcut ?? shortcutText(WORKSPACE_SHORTCUTS.closeChat) },
+    },
     item("find", CHAT_FIND_SHORTCUT, () => commands.openPaneFind()),
     item("history", CHAT_HISTORY_SHORTCUT, () =>
       { commands.toggleHistoryVisibility(); }
