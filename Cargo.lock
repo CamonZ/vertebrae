@@ -2628,6 +2628,7 @@ dependencies = [
  "vertebrae-skills-assets",
  "vertebrae-syntax",
  "vertebrae-worktree-changes",
+ "whoami",
  "wiremock",
  "zeroize",
 ]

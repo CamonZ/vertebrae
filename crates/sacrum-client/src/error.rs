@@ -22,6 +22,9 @@ pub struct GraphqlErrorItem {
     #[serde(default)]
     pub code: Option<String>,
     pub extensions: Option<serde_json::Value>,
+    /// Changeset field Sacrum sets beside `message`, which it prefixes with `<field>: `.
+    #[serde(default)]
+    pub field: Option<String>,
     /// Draft keys `unknown_draft_field` rejected.
     #[serde(default)]
     pub fields: Option<Vec<String>>,
@@ -267,6 +270,7 @@ mod tests {
                 path: Some(vec!["createDaemon".to_string()]),
                 code: None,
                 extensions: Some(serde_json::json!({ "field": "name" })),
+                field: None,
                 fields: None,
                 missing: None,
             }],

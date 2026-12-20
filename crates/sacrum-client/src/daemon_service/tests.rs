@@ -497,6 +497,7 @@ fn graphql_item(
         path: path.map(|path| path.into_iter().map(str::to_string).collect()),
         code: None,
         extensions,
+        field: None,
         fields: None,
         missing: None,
     }
@@ -551,6 +552,32 @@ async fn refusal_codes_in_extensions_classify_without_matching_english_copy() {
         adapted,
         DaemonServiceError::Refused(DaemonRefusal::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn a_taken_name_from_create_daemon_is_an_invalid_name() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("CreateDaemon"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": null,
+            "errors": [{
+                "message": "name: has already been taken",
+                "path": ["createDaemon"],
+                "field": "name",
+                "locations": [{ "line": 1, "column": 40 }]
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = service(&server).create_daemon(Some("Farm bot")).await;
+    assert!(
+        matches!(result, Err(DaemonServiceError::InvalidName(message)) if message == "has already been taken")
+    );
+    server.verify().await;
 }
 
 #[tokio::test]

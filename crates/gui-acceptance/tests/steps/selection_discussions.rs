@@ -1522,11 +1522,6 @@ async fn dirty(world: &mut GuiWorld) {
         "#
     );
 
-    client.execute(&focus_editor_script, vec![]).await.unwrap();
-
-    let editor = client.active_element().await.unwrap();
-    editor.send_keys("unsaved").await.unwrap();
-
     let dirty_document_script = r#"
         const documentView = document.querySelector('[aria-label="Document selection.ts"]');
         const status = documentView?.querySelector('[role="status"]');
@@ -1534,14 +1529,32 @@ async fn dirty(world: &mut GuiWorld) {
         return status?.textContent.includes("Unsaved");
     "#;
 
-    gui_acceptance::wait_for_js(
-        &client,
-        "document marked unsaved before closing Changes",
-        dirty_document_script,
-        vec![],
-        Duration::from_secs(5),
-    )
-    .await;
+    let mut marked_unsaved = Err("the editor never took the edit".to_string());
+    for _ in 0..3 {
+        client.execute(&focus_editor_script, vec![]).await.unwrap();
+        let editor = client.active_element().await.unwrap();
+        editor.send_keys("unsaved").await.unwrap();
+
+        marked_unsaved = gui_acceptance::wait_until(
+            "document marked unsaved before closing Changes",
+            Duration::from_secs(5),
+            || async {
+                client
+                    .execute(dirty_document_script, vec![])
+                    .await
+                    .map(|marked| marked == json!(true))
+                    .map_err(|error| error.to_string())
+            },
+        )
+        .await;
+        if marked_unsaved.is_ok() {
+            break;
+        }
+    }
+    if let Err(error) = marked_unsaved {
+        world.screenshot(&client, "fail-document-unsaved").await;
+        panic!("{error}");
+    }
 
     gui_acceptance::click_when_ready(
         &client,

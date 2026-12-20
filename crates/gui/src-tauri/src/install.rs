@@ -1,6 +1,6 @@
 //! Tauri commands that drive the first-run installer flow.
 //!
-//! These commands are consumed by the React welcome screen to:
+//! These commands are consumed by the machine setup checklist to:
 //! 1. Probe the current installation state (`installation_status`).
 //! 2. Stage the bundled `vtb`, `vtb-daemon`, `vtb-gate`, and `vtb-scorer` sidecars into
 //!    `~/.local/bin`
@@ -57,7 +57,7 @@ const COMPONENTS_ADDED_ON_UPGRADE: [&str; 1] = [SCORER_BIN];
 /// State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
 /// this machine.
 ///
-/// The welcome screen renders different copy depending on whether the user
+/// The machine setup checklist renders different copy depending on whether the user
 /// already has the binary available from a previous `cargo install`,
 /// package-manager install, or GUI-managed install. We surface the managed
 /// refresh signal separately so PATH-only binaries keep satisfying first-run
@@ -132,7 +132,7 @@ pub async fn installation_status() -> Result<InstallationStatus, CommandError> {
     compute_status()
 }
 
-/// Which bundled components to install; the welcome screen's checkboxes.
+/// Which bundled components to install; the machine setup checklist's consent checkboxes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct InstallSelection {
     pub cli: bool,
@@ -145,9 +145,11 @@ pub struct InstallSelection {
 ///
 /// Each selected component's sidecar (`<exe_dir>/<name>`) is handed to
 /// `vertebrae_installer::install_binary`, which copies it into the per-OS
-/// data dir, sets `0o755`, and symlinks it into `~/.local/bin`. The daemon
-/// is also registered with launchd / systemd `--user` so it starts at
-/// login; the scorer needs no service, since its clients start it.
+/// data dir, sets `0o755`, and symlinks it into `~/.local/bin`. Once every
+/// binary is in place the daemon is also registered with launchd / systemd
+/// `--user` so it starts at login. A failure there is logged rather than
+/// returned: the machine setup daemon row owns the service and retries it.
+/// The scorer needs no service, since its clients start it.
 ///
 /// Returns the post-install [`InstallationStatus`] so the caller can refresh
 /// its UI without a follow-up `installation_status()` round-trip.
@@ -167,6 +169,7 @@ pub async fn install_components(
         record_upgrade_component_handled(&upgrade_component_marker(SCORER_BIN)?)?;
     }
 
+    let mut daemon_service = None;
     for (selected, name) in [
         (cli, CLI_BIN),
         (daemon, DAEMON_BIN),
@@ -179,11 +182,13 @@ pub async fn install_components(
 
         let source = resolve_sidecar_path(name)?;
         let staged = install_binary(name, &source).map_err(installer_error)?;
-
         if name == DAEMON_BIN {
-            // Idempotent across reruns.
-            install_service(&staged).map_err(installer_error)?;
+            daemon_service = Some(staged);
         }
+    }
+
+    if let Some(Err(error)) = daemon_service.map(|staged| install_service(&staged)) {
+        log::warn!("[INSTALL] Could not set vtb-daemon to start at login: {error}");
     }
 
     compute_status()
@@ -191,7 +196,7 @@ pub async fn install_components(
 
 /// Adopt bundled components that the previous updater could not install.
 /// A managed core identifies an existing app install. Fresh installs still
-/// use the welcome screen, which records an explicit choice to skip a component.
+/// use the machine setup checklist, which records an explicit choice to skip a component.
 pub(crate) fn install_added_upgrade_components() -> Result<(), CommandError> {
     let staged = data_bin_dir().map_err(installer_error)?;
     let links = bin_dir().map_err(installer_error)?;
@@ -336,6 +341,13 @@ fn component_status_from_paths(
     }
 }
 
+pub(crate) fn resolve_component(name: &str) -> Option<PathBuf> {
+    symlink_path(name)
+        .ok()
+        .filter(|link| installed_at_symlink_path(link))
+        .or_else(|| find_on_path(name))
+}
+
 fn installed_at_symlink_path(link: &Path) -> bool {
     // `symlink_metadata` so we treat a dangling symlink as "not installed"
     // — that means the staged target was removed and the symlink is junk.
@@ -417,19 +429,17 @@ fn same_file_contents(left: &Path, right: &Path) -> bool {
 /// Search every directory in `$PATH` for an executable named `name`.
 ///
 /// Pure-Rust mini-`which` so we don't pull in the `which` crate just for
-/// the welcome screen. Honors `PATHEXT` on Windows; on Unix any regular
+/// the machine setup checklist. Honors `PATHEXT` on Windows; on Unix any regular
 /// file with the user-exec bit counts.
 fn is_on_path(name: &str) -> bool {
-    let Some(path_var) = env::var_os("PATH") else {
-        return false;
-    };
-    for dir in env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if is_executable_file(&candidate) {
-            return true;
-        }
-    }
-    false
+    find_on_path(name).is_some()
+}
+
+pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    env::split_paths(&path_var)
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable_file(candidate))
 }
 
 #[cfg(unix)]

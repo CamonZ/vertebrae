@@ -222,6 +222,39 @@ pub fn daemon_config_path() -> Result<PathBuf, ConfigError> {
         .ok_or_else(|| ConfigError::LoadFailed("could not determine config directory".to_string()))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum EnrollmentStatus {
+    NotEnrolled,
+    Enrolled { daemon_id: String, endpoint: String },
+    Retired { daemon_id: String, endpoint: String },
+    Legacy { daemon_id: String, endpoint: String },
+}
+
+pub fn enrollment_status() -> Result<EnrollmentStatus, ConfigError> {
+    enrollment_status_at(&daemon_config_path()?)
+}
+
+fn enrollment_status_at(path: &Path) -> Result<EnrollmentStatus, ConfigError> {
+    let status = match load_daemon_state_at(path)? {
+        None => EnrollmentStatus::NotEnrolled,
+        Some(PersistedDaemonState::Active(identity)) => EnrollmentStatus::Enrolled {
+            daemon_id: identity.daemon_id,
+            endpoint: identity.endpoint,
+        },
+        Some(PersistedDaemonState::Retired(identity)) => EnrollmentStatus::Retired {
+            daemon_id: identity.daemon_id,
+            endpoint: identity.endpoint,
+        },
+        Some(PersistedDaemonState::Legacy(identity)) => EnrollmentStatus::Legacy {
+            daemon_id: identity.daemon_id,
+            endpoint: identity.endpoint,
+        },
+    };
+
+    Ok(status)
+}
+
 pub fn load_daemon_identity() -> Result<Option<DaemonIdentity>, ConfigError> {
     load_daemon_identity_at(&daemon_config_path()?)
 }
@@ -628,6 +661,57 @@ mod tests {
             !std::fs::read_to_string(path)
                 .unwrap()
                 .contains("old-secret")
+        );
+    }
+
+    #[test]
+    fn enrollment_status_reports_each_state_without_secrets() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("daemon.toml");
+        assert_eq!(
+            enrollment_status_at(&path).unwrap(),
+            EnrollmentStatus::NotEnrolled
+        );
+
+        let enrolled = identity("daemon-1", "status-secret");
+        save_daemon_identity_at(&path, &enrolled, false).unwrap();
+        let status = enrollment_status_at(&path).unwrap();
+        assert_eq!(
+            status,
+            EnrollmentStatus::Enrolled {
+                daemon_id: "daemon-1".to_string(),
+                endpoint: enrolled.endpoint.clone(),
+            }
+        );
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(json.contains(r#""state":"enrolled""#));
+        assert!(!json.contains("status-secret"));
+
+        DaemonEnrollmentStorage::begin_at(&path, "daemon-1", true)
+            .unwrap()
+            .retire()
+            .unwrap();
+        assert_eq!(
+            enrollment_status_at(&path).unwrap(),
+            EnrollmentStatus::Retired {
+                daemon_id: "daemon-1".to_string(),
+                endpoint: enrolled.endpoint,
+            }
+        );
+    }
+
+    #[test]
+    fn enrollment_status_flags_legacy_credentials() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("daemon.toml");
+        std::fs::write(&path, "endpoint = \"https://sacrum.example.test\"\ndaemon_id = \"daemon-1\"\nreconnect_token = \"old-secret\"\nexpires_at = \"2099-01-01T00:00:00Z\"\n").unwrap();
+
+        assert_eq!(
+            enrollment_status_at(&path).unwrap(),
+            EnrollmentStatus::Legacy {
+                daemon_id: "daemon-1".to_string(),
+                endpoint: "https://sacrum.example.test".to_string(),
+            }
         );
     }
 

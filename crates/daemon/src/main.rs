@@ -40,6 +40,8 @@ struct DaemonCli {
 #[derive(Debug, Subcommand)]
 enum DaemonCommand {
     Enroll(EnrollArgs),
+    /// Print this machine's enrollment as JSON, without credentials.
+    EnrollmentStatus,
 }
 
 #[derive(Debug, clap::Args)]
@@ -146,8 +148,16 @@ fn build_startup_capabilities(
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = DaemonCli::parse();
-    if let Some(DaemonCommand::Enroll(args)) = cli.command {
-        return enroll(args).await;
+    match cli.command {
+        Some(DaemonCommand::Enroll(args)) => return enroll(args).await,
+        Some(DaemonCommand::EnrollmentStatus) => {
+            println!(
+                "{}",
+                serde_json::to_string(&vertebrae_daemon::enrollment_status()?)?
+            );
+            return Ok(());
+        }
+        None => {}
     }
 
     let ResolvedConfig {

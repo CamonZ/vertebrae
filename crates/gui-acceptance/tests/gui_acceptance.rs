@@ -722,7 +722,7 @@ async fn main() {
 /// `true` when the scenario (or its feature) carries the `@first_run` tag.
 /// cucumber-rs strips the leading `@`, so we match the bare `first_run`.
 /// First-run scenarios skip the project-selection setup and instead exercise
-/// the install welcome screen, so the before/after hooks branch on this.
+/// machine setup, so the before/after hooks branch on this.
 fn is_first_run(
     feature: &cucumber::gherkin::Feature,
     scenario: &cucumber::gherkin::Scenario,

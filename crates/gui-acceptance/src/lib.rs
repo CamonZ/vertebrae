@@ -307,7 +307,6 @@ pub async fn wait_for_page(client: &Client, path: &str, project: Option<&str>) {
         "/tasks" => "[data-testid='task-search-button']",
         "/design" => ".uv-controls",
         "/artifacts" => "[role='tree'][aria-label='Project artifacts']",
-        "/welcome" => "[data-testid='welcome-install']",
         "/settings" => "[data-testid='settings-page']",
         _ => "main",
     };

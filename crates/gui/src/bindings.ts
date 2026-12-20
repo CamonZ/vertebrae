@@ -2067,6 +2067,46 @@ async installComponents(selection: InstallSelection) : Promise<Result<Installati
     else return { status: "error", error: e  as any };
 }
 },
+async machineAssetsStatus() : Promise<Result<MachineAssets, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("machine_assets_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async provisionMachineAssets() : Promise<Result<MachineAssets, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("provision_machine_assets") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async localDaemonStatus() : Promise<Result<LocalDaemonStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("local_daemon_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async registerLocalDaemon() : Promise<Result<LocalDaemonStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("register_local_daemon") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async startLocalDaemonService() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_local_daemon_service") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * The approval gate runs before any network or filesystem work.
  */
@@ -2327,6 +2367,7 @@ export type ArtifactChangedEvent = { scope: ProjectScope; artifact_id: string; t
  * forward-compatible data belongs in `extensions` and is preserved exactly.
  */
 export type ArtifactLinkMetadata = { version: number; content_kind: string; format: string; origin: string; presentation: string; extensions: Partial<{ [key in string]: JsonValue }> }
+export type AssetInstall = { state: "installed"; path: string; files: number } | { state: "failed"; message: string }
 export type AssociationEntity = { id: string; title: string; level: Level }
 export type AssociationEventKind = "user" | "tool"
 export type AssociationInput = { attempt_id: string | null; project_root: string; event_kind: AssociationEventKind; text: string; 
@@ -2472,7 +2513,7 @@ export type ComparisonSnapshot = { base_commit: string; selected_base_commit: st
  * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
  * this machine.
  * 
- * The welcome screen renders different copy depending on whether the user
+ * The machine setup checklist renders different copy depending on whether the user
  * already has the binary available from a previous `cargo install`,
  * package-manager install, or GUI-managed install. We surface the managed
  * refresh signal separately so PATH-only binaries keep satisfying first-run
@@ -2576,6 +2617,7 @@ export type DaemonChangedEvent = { connection_id: string; daemon_id: string; cha
 export type DaemonCommandError = { kind: DaemonErrorKind; message: string }
 export type DaemonCredentialMetadata = { id: string; credential_kind: string; status: string; expires_at: string; consumed_at: string | null; revoked_at: string | null; inserted_at: string | null; updated_at: string | null }
 export type DaemonDetailSnapshot = { connection_id: string; daemon: Daemon | null }
+export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
 export type DaemonEnrollmentMetadata = { daemon_id: string; status: string; enrolled_at: string | null; credentials: DaemonCredentialMetadata[] }
 export type DaemonEnrollmentSnapshot = { connection_id: string; metadata: DaemonEnrollmentMetadata | null }
 export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "ownership_unknown" | "invalid_name" | "invalid_input" | "unknown_refusal"
@@ -3163,7 +3205,7 @@ path: string;
  */
 project_created: boolean }
 /**
- * Which bundled components to install; the welcome screen's checkboxes.
+ * Which bundled components to install; the machine setup checklist's consent checkboxes.
  */
 export type InstallSelection = { cli: boolean; daemon: boolean; gate: boolean; scorer: boolean }
 /**
@@ -3434,6 +3476,7 @@ export type LocalChatToolResultEvent = { backend_session_id: string; harness: Lo
  */
 export type LocalChatTurnSettings = { speed_tier?: string | null; model_id?: string | null; reasoning_effort?: string | null; permission_mode?: PermissionMode | null }
 export type LocalChatTurnStartedEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id: string; thread_id?: string | null; is_root: boolean }
+export type LocalDaemonStatus = { enrollment: DaemonEnrollment; computer_name: string; registered_name: string | null }
 /**
  * An application or editor command that can open local source/text files.
  */
@@ -3467,6 +3510,7 @@ commits: number;
  * Staged, unstaged or untracked edits.
  */
 uncommitted: boolean }
+export type MachineAssets = { skills: AssetInstall; agent_context: AssetInstall }
 /**
  * Where a selection's lines are in another version of the file.
  */

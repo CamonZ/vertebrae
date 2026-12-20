@@ -226,7 +226,8 @@ fn classify_graphql_items(items: &[GraphqlErrorItem]) -> Option<DaemonServiceErr
         return None;
     }
     if let Some(item) = items.iter().find(|item| is_name_field_error(item)) {
-        return Some(DaemonServiceError::InvalidName(item.message.clone()));
+        let message = item.message.strip_prefix("name: ").unwrap_or(&item.message);
+        return Some(DaemonServiceError::InvalidName(message.to_string()));
     }
     for item in items {
         if let Some(code) = extension_str(item, "code").or_else(|| extension_str(item, "kind"))
@@ -274,7 +275,10 @@ fn extension_str<'a>(item: &'a GraphqlErrorItem, key: &str) -> Option<&'a str> {
 }
 
 fn is_name_field_error(item: &GraphqlErrorItem) -> bool {
-    extension_str(item, "field").is_some_and(|field| field == "name")
+    item.field
+        .as_deref()
+        .or_else(|| extension_str(item, "field"))
+        == Some("name")
 }
 
 fn parse_timestamp(

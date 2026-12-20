@@ -339,7 +339,7 @@ folder chooser.
 
 ### GUI-managed Docker smoke tests
 
-For GUI-driven project setup against the local Colima engine, run:
+For GUI-driven machine and project setup against the local Colima engine, run:
 
 ```bash
 python3 scripts/acceptance-colima.py
@@ -347,8 +347,9 @@ python3 scripts/acceptance-colima.py
 
 The opt-in lane runs the actual Linux Tauri UI with WebDriver and the native
 GTK folder chooser against the host Colima Docker socket. It uses a disposable
-app home and a unique managed database. It clicks backend selection, runtime
-selection, Refresh, folder selection, project creation and entry into the app.
+app home and a unique managed database. In the machine setup checklist it
+chooses Docker and starts the local backend, waits for this computer to be
+registered, then chooses the folder, creates the project and enters the app.
 It never invokes setup/project commands directly. Component binaries and mock
 AI executables are fixture prerequisites; backend configuration and projects
 start absent. This does not verify the macOS WebView or component installer.

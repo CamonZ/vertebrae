@@ -67,8 +67,9 @@ For Linux GUI acceptance, see
    In another terminal, run `scripts/gui-macos.sh status` with the same
    `DOCKER_CONTEXT`. Wait for Sacrum and Postgres to report healthy and for the
    foreground log to show the worktree's `target/debug/gui` running.
-2. On first launch, select **Use an existing backend** in Project Setup and
-   continue with the backend preconfigured by the launcher. Choose the worktree
+2. On first launch the app shows **Add your first project** when the launcher
+   preconfigured the backend, or the **Set up this machine** checklist when
+   tools or the backend are missing; finish its rows first. Choose the worktree
    or a disposable fixture folder, create the project, and enter it. Confirm
    the active project in the sidebar before testing. A new project starts with
    an empty task list. Create any needed fixtures in this test backend.
@@ -747,29 +748,55 @@ thin adapters over the shared [`vertebrae-installer`](../crates/installer)
 crate. The GUI is the supported owner of daemon installation, so all installer
 UI and lifecycle changes should be made through this flow.
 
-### Welcome / consent screen
+### Machine setup checklist
 
-`src/pages/WelcomeInstallPage.tsx` renders the consent screen at `/welcome`.
-It:
+First launch opens the normal app shell. When this machine is not ready, the
+content area shows **Set up this machine**: the `MachineSetupChecklist` in
+`src/machineSetup/`. Settings › **This machine** renders the same component.
 
-- Calls `installation_status` to pre-check the boxes and show each
-  component's symlink target path.
-- Offers four components — **vtb CLI**, **vtb-daemon** (background workflow
-  runner), **vtb-gate** (Claude permission bridge), and **vtb-scorer** (local
-  code scorer) — each as an opt-out checkbox. The scorer is tagged "optional":
-  a missing scorer never routes to `/welcome`. A component already installed at our symlink path and current with
-  the bundled sidecar is shown as "already installed" and its checkbox is
-  disabled; a managed component whose staged binary differs from the bundled
-  sidecar stays checked and is tagged "update available"; a component found
-  elsewhere on `$PATH` is tagged "found on PATH".
-- **Install** calls
-  `install_components(selection)` with an `InstallSelection` of the checked
-  components, which stages
-  the chosen sidecars and (if the daemon was selected) registers the daemon
-  service. The user then proceeds to `/setup` (or `/` if a project was already
-  selected).
-- **Cancel** calls `quit_application`, which exits the app. Installation is
-  required to continue — there is no "skip and install later".
+The only decision is where the backend runs; everything else follows from it.
+Rows are listed backend, tools, daemon, agents, skills. Only the first row that
+needs the user is open, plus any row that is working or failed; a row whose
+prerequisites are missing shows **Waiting**. Each row can still be opened.
+
+- **Backend** defaults to running the backend locally on Docker or Podman
+  (`local_backend_runtimes`, `setup_local_backend`, with
+  `LocalBackendProgressEvent` stages shown in the row) or connects to an
+  existing backend URL and token (`save_sacrum_settings`). Its note says what
+  follows: Vertebrae registers this computer with the backend.
+- **Tools** lists `vtb`, `vtb-daemon`, `vtb-gate` and `vtb-scorer` from
+  `installation_status`. Every tool that is neither installed nor on `PATH` is
+  installed as soon as the checklist opens (`install_components`), without a
+  click. A failed install is tried once and then waits for **Try again**.
+- **Daemon** registers this computer under its computer name, without asking,
+  once `vtb-daemon` is installed and the backend is connected.
+  `local_daemon_status` runs `vtb-daemon enrollment-status`, which prints the
+  enrollment without credentials, and reads the registered name from the
+  backend (bounded to two seconds; the computer name stands in when it cannot).
+  `register_local_daemon` creates the daemon on the backend; when the name is
+  taken it tries `<name> 2`, `<name> 3` and so on. It pipes the one-time token
+  to `vtb-daemon enroll --token-stdin` (with `--replace-existing` when this
+  computer was registered before), then restarts the service, or installs it
+  to start at login when no launch agent is registered. If enrollment fails,
+  the new daemon is unregistered. Registration runs once per backend URL;
+  after a failure it waits for **Try again**. The row is ready when the
+  enrollment points at the configured backend URL. A registered daemon whose
+  service is not loaded is set to start at login (`start_local_daemon_service`)
+  once, with **Try again** on failure.
+- **Agents** shows whether Claude and Codex are available, from the local chat
+  harness catalog, with the reason and how to install and sign in. It never
+  blocks setup.
+- **Skills and agent context** shows the outcome of the launch-time staging of
+  managed skills and agent-context docs (`machine_assets_status`) and can stage
+  them again (`provision_machine_assets`).
+
+The machine is ready when Tools (or its probe failed), Backend and Daemon (or
+its probe failed) are ready. Agents and skills never block.
+
+Once the checklist has been shown, it stays on screen while later probes run,
+so connecting a backend never blanks the page.
+
+There is no way to quit from the checklist; the app stays usable.
 
 ### What gets installed
 
@@ -855,21 +882,20 @@ crate. `forge test --workspace --exclude acceptance --exclude gui-acceptance
 removes `externalBin` from Tauri's build configuration unless
 `VERTEBRAE_BUNDLE_SIDECARS=1` is set by the Tauri packaging scripts.
 
-### When the welcome screen is shown
+### When the checklist is shown
 
-`InstallationGuard` in `src/router.tsx` decides on mount. It calls
-`installation_status` and redirects to `/welcome` when any required component
-is missing:
+`MachineGuard` in `src/machineSetup/FirstRun.tsx` wraps every page. The pure
+rules live in `machineReadiness` (`src/machineSetup/machineChecklist.ts`): the
+machine is ready when every required tool is installed at the symlink path we
+manage or resolvable on `$PATH`, and the shared config has a backend URL and
+API token. Agents, skills, the optional scorer, and a managed binary's
+`needs_refresh` flag never bring the checklist back; stale managed binaries are
+refreshed silently. A failed tools probe does not block an already-working
+install. Once the machine is ready and no project exists, the content area
+shows **Add your first project**, which opens `/setup`.
 
-```
-!component.installed_at_symlink && !component.on_path
-```
-
-In words: a component is missing only when it is neither installed at the
-symlink path we manage nor resolvable anywhere on `$PATH`. If the status probe
-fails, the guard intentionally falls through to its children rather than
-blocking an already-working install. `InstallationGuard` sits above
-`ProjectGuard`, so the welcome screen comes before `/setup`.
+Launch a dev build with `VITE_FORCE_WELCOME=1` to show the checklist even on a
+ready machine; **Continue** releases it once the required rows are ready.
 
 ### Fresh local backend setup
 
@@ -889,7 +915,7 @@ and Settings badge intact. A newer GUI version adds one application-panel
 notification per channel/release identity. Cleanup stops the timer and ignores
 callbacks from an in-flight request. The check does not download, install,
 relaunch, or restart anything. Component installation remains the explicit
-first-run sidecar flow described above; the CLI, daemon, and gate do not update
+machine setup flow described above; the CLI, daemon, and gate do not update
 themselves.
 
 ### Install Locations
@@ -956,9 +982,9 @@ There is no GUI uninstall flow. Undo an install from the terminal:
    rm -rf ~/.local/share/vertebrae/bin
    ```
 
-   Removing the binaries and symlinks is enough to re-trigger the welcome
-   screen on next launch, provided none of `vtb`, `vtb-daemon`, or `vtb-gate`
-   is otherwise resolvable on `$PATH`.
+   Removing the binaries and symlinks is enough to bring back the machine
+   setup checklist on next launch, provided none of `vtb`, `vtb-daemon`, or
+   `vtb-gate` is otherwise resolvable on `$PATH`.
 
 ## Real-Time Sync
 

@@ -3,7 +3,7 @@ import { commands, events, type LocalChatHarnessCatalog, type LocalFileEditor } 
 import type { ConfigSection } from "../../components/settings/SharedConfigSettings";
 import { useGuiUpdateStore } from "../../stores/guiUpdateStore";
 
-export type SettingsSection = "chat" | "appearance" | "code_editor" | "updates" | ConfigSection;
+export type SettingsSection = "chat" | "appearance" | "code_editor" | "machine" | "updates" | ConfigSection;
 
 export const CONFIG_SECTIONS = new Set<SettingsSection>([
   "decision_model", "providers", "connection", "observability",
@@ -13,6 +13,7 @@ export const SETTINGS_COPY: Record<SettingsSection, { title: string; description
   chat: { title: "Chat", description: "Chat sessions are agent runs. These settings apply to new sessions; open and resumed sessions keep the configuration they started with." },
   appearance: { title: "Appearance", description: "Choose how Vertebrae should look across the application." },
   code_editor: { title: "Diffs & code editor", description: "Configure code and diff presentation, file links and inline code discussions." },
+  machine: { title: "This machine", description: "The tools, agents, backend and agent files Vertebrae uses on this computer. Open a row to change or fix it." },
   updates: { title: "Updates", description: "Review signed release metadata before deciding whether to approve an update." },
   providers: { title: "Providers & Models", description: "Configure the providers and models available on this machine." },
   connection: { title: "Connection", description: "Manage the backend connection saved on this machine." },
