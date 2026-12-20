@@ -149,30 +149,24 @@ impl ClaudeStreamDecoder {
         block_index
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn draft(
         &self,
-        stream_id: StreamId,
-        thread_id: &ThreadId,
-        parent_tool_call_id: Option<ToolCallId>,
+        target: DraftTarget<'_>,
         semantics: UpdateSemantics,
         payload: HarnessEventPayloadV1,
     ) -> HarnessEventDraftV1 {
         HarnessEventDraftV1 {
-            stream_id,
+            stream_id: target.stream_id.clone(),
             correlation: EventCorrelation {
                 session_id: if self.root_declared {
                     self.context.session_id.clone()
                 } else {
                     None
                 },
-                thread_id: self.root_declared.then(|| thread_id.clone()),
+                thread_id: self.root_declared.then(|| target.thread_id.clone()),
                 turn_id: self.context.turn_id.clone(),
                 run_id: self.context.run_id.clone(),
-                parent_tool_call_id,
+                parent_tool_call_id: target.parent.cloned(),
                 provider_resume_id: if self.root_declared {
                     self.context.provider_resume_id.clone()
                 } else {
@@ -186,6 +180,13 @@ impl ClaudeStreamDecoder {
             payload,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DraftTarget<'a> {
+    pub(super) stream_id: &'a StreamId,
+    pub(super) thread_id: &'a ThreadId,
+    pub(super) parent: Option<&'a ToolCallId>,
 }
 
 pub(super) fn string<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {

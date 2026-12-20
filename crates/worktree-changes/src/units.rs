@@ -12,7 +12,7 @@ use vertebrae_code_scoring::{HunkLines, Job, Source, Touched};
 use vertebrae_syntax::{
     code_blocks::code_blocks,
     intelligence::{Budget, CodeIntelligence, EmbeddedProvider, MemorySnapshot, Snapshot},
-    semantic::{DeclarationKind, LineSpan, SemanticOutcome},
+    semantic::{DeclarationDiff, DeclarationKind, LineSpan, SemanticOutcome},
 };
 
 /// What a unit covers. A hunk unit is named by its walk step's identity
@@ -65,40 +65,92 @@ pub fn units(
 
 /// [`units`] over already-loaded sides; `target` opens the revision a test
 /// file's subject is read from.
-#[expect(
-    clippy::too_many_lines,
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn units_for_sides(
     change: &WorktreeChange,
     title: &str,
     sides: sides::ChangeSides,
     target: impl FnOnce() -> Option<Box<dyn Snapshot>>,
 ) -> Vec<ScoringUnit> {
-    let path = &change.path;
-    let declarations = match &sides.semantic {
-        Some(SemanticOutcome::Semantic { declarations, .. }) => declarations.as_slice(),
-        _ => &[],
+    let declarations = if let Some(SemanticOutcome::Semantic { declarations, .. }) = &sides.semantic
+    {
+        declarations.as_slice()
+    } else {
+        &[]
     };
-    // Deleted files are read as empty; binary ones only through their hunks.
     let present = matches!(&sides.new, FileBody::Text { .. });
     let after = match sides.new {
         FileBody::Text { contents, .. } => Some(contents),
         FileBody::Missing => Some(String::new()),
-        _ => None,
+        FileBody::Binary | FileBody::TooLarge | FileBody::Unreadable { .. } => None,
     };
-    let mut source = Source::new(path.clone(), after.clone().unwrap_or_default());
+
+    let mut source = Source::new(change.path.clone(), after.clone().unwrap_or_default());
     source.find_subject(target, intelligence::embedded(), &intelligence::budget());
+
+    let (mut units, changed_ranges) = hunk_units(change, title, declarations, &source);
+    let Some(after) = after else {
+        return units;
+    };
+
+    let mut push = |scope, lines, job: Option<Job>| {
+        if let Some(job) = job {
+            units.push(ScoringUnit {
+                scope,
+                lines,
+                job,
+                declarations: Vec::new(),
+                fingerprint: None,
+                patch: None,
+            });
+        }
+    };
+
+    let whole = LineSpan {
+        start: 1,
+        end: after.lines().count().max(1) as u32,
+    };
+    push(UnitScope::Diff, whole, source.diff(change.patch.clone()));
+
+    if !changed_ranges.is_empty() {
+        let changed = |span: &LineSpan| {
+            changed_ranges
+                .iter()
+                .any(|range| span.overlaps(range.start, range.end))
+        };
+        for span in code_blocks(&change.path, &after).unwrap_or_default() {
+            if changed(&span) {
+                push(UnitScope::Block, span, source.block(span));
+            }
+        }
+        for span in functions(&change.path, &after, &source)
+            .into_iter()
+            .filter(changed)
+        {
+            push(UnitScope::Function, span, source.function(span));
+        }
+    }
+
+    if present {
+        push(UnitScope::File, whole, source.file());
+    }
+    units
+}
+
+fn hunk_units(
+    change: &WorktreeChange,
+    title: &str,
+    declarations: &[DeclarationDiff],
+    source: &Source,
+) -> (Vec<ScoringUnit>, Vec<LineSpan>) {
     let mut units = Vec::new();
     let mut changed_ranges = Vec::new();
+
     for step in walk::steps(change) {
         let (old, new, hunk) = match &step.kind {
             StepKind::WholeFile => continue,
             StepKind::Hunk { old, new, hunk } => (*old, *new, hunk),
             StepKind::Piece { lines, hunk, .. } => (None, Some(*lines), hunk),
         };
-        // A deletion is placed on the old side.
         let Some(lines) = new.or(old) else {
             continue;
         };
@@ -115,49 +167,7 @@ pub fn units_for_sides(
         });
     }
 
-    let Some(after) = after else {
-        return units;
-    };
-
-    let mut push = |scope, lines, job: Option<Job>| {
-        if let Some(job) = job {
-            units.push(ScoringUnit {
-                scope,
-                lines,
-                job,
-                declarations: Vec::new(),
-                fingerprint: None,
-                patch: None,
-            })
-        }
-    };
-
-    let whole = LineSpan {
-        start: 1,
-        end: after.lines().count().max(1) as u32,
-    };
-    push(UnitScope::Diff, whole, source.diff(change.patch.clone()));
-
-    if !changed_ranges.is_empty() {
-        let changed = |span: &LineSpan| {
-            changed_ranges
-                .iter()
-                .any(|range| span.overlaps(range.start, range.end))
-        };
-        for span in code_blocks(path, &after).unwrap_or_default() {
-            if changed(&span) {
-                push(UnitScope::Block, span, source.block(span));
-            }
-        }
-        for span in functions(path, &after, &source).into_iter().filter(changed) {
-            push(UnitScope::Function, span, source.function(span));
-        }
-    }
-
-    if present {
-        push(UnitScope::File, whole, source.file());
-    }
-    units
+    (units, changed_ranges)
 }
 
 /// Declared functions and methods, plus test cases that are not

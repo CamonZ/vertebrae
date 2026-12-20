@@ -165,15 +165,14 @@ impl Model {
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn ready_directory(&self, cache: &Path) -> Option<PathBuf> {
         match self.state {
             State::Ready(VertebraeModelSource::Download) => Some(cache.to_path_buf()),
             State::Ready(VertebraeModelSource::LocalPath) => self.local_path.clone(),
-            _ => None,
+            State::NotDownloaded
+            | State::Downloading { .. }
+            | State::Checking
+            | State::Failed(_) => None,
         }
     }
 }
@@ -226,10 +225,6 @@ impl VertebraeModel {
     }
 
     /// Starts by checking what is already on disk.
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn new(config: Config) -> Result<Self, ModelError> {
         let location = pinned::read_location(&config.root);
         let inner = Arc::new(Inner {
@@ -242,11 +237,7 @@ impl VertebraeModel {
                 job: None,
             }),
         });
-        {
-            let mut model = inner
-                .model
-                .try_lock()
-                .expect("nothing else holds a new model");
+        if let Ok(mut model) = inner.model.try_lock() {
             inner.start_check(&mut model);
         }
         Ok(Self { inner })
@@ -301,10 +292,6 @@ impl VertebraeModel {
     }
 
     /// Remove the downloaded files.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) async fn delete(&self) -> Result<(), ModelError> {
         let mut model = self.inner.model.lock().await;
         if model.local_path.is_some() {
@@ -315,7 +302,9 @@ impl VertebraeModel {
         match model.state {
             State::Ready(VertebraeModelSource::Download) | State::Failed(_) => {}
             State::NotDownloaded => return Ok(()),
-            _ => {
+            State::Downloading { .. }
+            | State::Checking
+            | State::Ready(VertebraeModelSource::LocalPath) => {
                 return Err(ModelError::Refused(
                     "Wait for the model to finish before deleting it",
                 ))
@@ -414,17 +403,13 @@ impl Inner {
             };
             match (self.config.free_space)(&self.cache) {
                 Ok(available) => {
-                    let origin = &self.config.origin;
-                    fetch::download_all(
-                        &self.client,
-                        origin,
-                        &self.cache,
-                        files,
-                        available,
-                        &cancel,
-                        &mut report,
-                    )
-                    .await
+                    let ctx = fetch::FetchContext {
+                        client: &self.client,
+                        origin: &self.config.origin,
+                        cache: &self.cache,
+                        cancel: &cancel,
+                    };
+                    fetch::download_all(&ctx, files, available, &mut report).await
                 }
                 Err(error) => Err(ModelError::FreeSpace(error)),
             }

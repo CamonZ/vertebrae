@@ -62,78 +62,100 @@ struct ReconciliationDiagnostic<'a> {
     annotations_retained: &'a BTreeMap<String, migration::AnnotationInventory>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn record_chat_entry<'a>(
+    project: &'a str,
+    entry: DiagnosticChatEntry<'a>,
+    rejection: Option<RejectionCode>,
+    projects: &mut BTreeMap<&'a str, Vec<DiagnosticChatEntry<'a>>>,
+    rejected: &mut Vec<RejectedEntry<'a>>,
+) -> String {
+    let chat_id = entry.chat_id;
+    projects.entry(project).or_default().push(entry);
+
+    if let Some(code) = rejection {
+        rejected.push(RejectedEntry::Chat {
+            project_id: project,
+            chat_id,
+            code,
+        });
+    }
+
+    chat_id.to_owned()
+}
+
+fn record_thread_entry<'a>(
+    project: &'a str,
+    thread_id: String,
+    rejection: Option<RejectionCode>,
+    rejected: &mut Vec<RejectedEntry<'a>>,
+) -> String {
+    if let Some(code) = rejection {
+        rejected.push(RejectedEntry::Thread {
+            project_id: project,
+            thread_id: thread_id.clone(),
+            code,
+        });
+    }
+
+    thread_id
+}
+
 fn build_diagnostic<'a>(
     root: &Path,
     state: &'a Catalog,
 ) -> Result<ReconciliationDiagnostic<'a>, CommandError> {
     let mut projects: BTreeMap<&'a str, Vec<DiagnosticChatEntry<'a>>> = BTreeMap::new();
-    let mut pending = Vec::new();
-    let mut conflicted = Vec::new();
-    let mut pending_threads = Vec::new();
-    let mut conflicted_threads = Vec::new();
+    let (mut pending, mut conflicted) = (Vec::new(), Vec::new());
+    let (mut pending_threads, mut conflicted_threads) = (Vec::new(), Vec::new());
     let mut rejected = Vec::new();
 
     for (project, records) in &state.projects {
         for (id, record) in records {
-            match id {
+            let (id_str, target_pending, target_conflicted) = match id {
                 EntityKey::Chat(chat) => {
-                    projects
-                        .entry(project.as_str())
-                        .or_default()
-                        .push(DiagnosticChatEntry {
-                            chat_id: &chat.0,
-                            revision: record.remote.revision,
-                            payload: record.visible(),
-                        });
-                    if record.is_pending() {
-                        pending.push(chat.0.clone());
-                    }
-                    if record.is_conflicted() {
-                        conflicted.push(chat.0.clone());
-                    }
-                    if let Some(code) = record.rejection_code() {
-                        rejected.push(RejectedEntry::Chat {
-                            project_id: project,
-                            chat_id: &chat.0,
-                            code,
-                        });
-                    }
+                    let entry = DiagnosticChatEntry {
+                        chat_id: &chat.0,
+                        revision: record.remote.revision,
+                        payload: record.visible(),
+                    };
+                    let id = record_chat_entry(
+                        project,
+                        entry,
+                        record.rejection_code(),
+                        &mut projects,
+                        &mut rejected,
+                    );
+                    (id, &mut pending, &mut conflicted)
                 }
                 EntityKey::Thread(thread) => {
-                    let thread_id = thread.0.to_string();
-                    if record.is_pending() {
-                        pending_threads.push(thread_id.clone());
-                    }
-                    if record.is_conflicted() {
-                        conflicted_threads.push(thread_id.clone());
-                    }
-                    if let Some(code) = record.rejection_code() {
-                        rejected.push(RejectedEntry::Thread {
-                            project_id: project,
-                            thread_id,
-                            code,
-                        });
-                    }
+                    let id = record_thread_entry(
+                        project,
+                        thread.0.to_string(),
+                        record.rejection_code(),
+                        &mut rejected,
+                    );
+                    (id, &mut pending_threads, &mut conflicted_threads)
                 }
+            };
+
+            if record.is_pending() {
+                target_pending.push(id_str.clone());
+            }
+            if record.is_conflicted() {
+                target_conflicted.push(id_str);
             }
         }
     }
 
-    let projects = projects
-        .into_iter()
-        .map(|(project_id, entries)| DiagnosticProject {
-            project_id,
-            entries,
-        })
-        .collect();
-
     Ok(ReconciliationDiagnostic {
         installation_id: installation(root)?,
-        projects,
+        projects: projects
+            .into_iter()
+            .map(|(project_id, entries)| DiagnosticProject {
+                project_id,
+                entries,
+            })
+            .collect(),
         pending,
         conflicted,
         pending_threads,

@@ -149,10 +149,6 @@ impl ClaudeTranscriptReplay {
         Ok(home.join(".claude"))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn read_drafts(
         &self,
         path: &Path,
@@ -164,19 +160,12 @@ impl ClaudeTranscriptReplay {
                 path.display()
             ))
         })?;
-        let mut decoder = ClaudeStreamDecoder::new(ClaudeDecodeContext::interactive(
-            SessionId::new(request.provider_resume_id.as_str()),
-            request.stream_id.clone(),
-        ));
-        decoder.context_mut().provider_resume_id = Some(request.provider_resume_id.clone());
-        decoder
-            .resolve_root_locator(ProviderThreadRef::new(path.to_string_lossy()))
-            .map_err(|error| HarnessError::Operation(error.to_string()))?;
-
+        let mut decoder = new_replay_decoder(path, request, false)?;
         let mut reader = BufReader::new(file);
         let mut drafts = Vec::new();
         let mut offset = 0_u64;
         let mut bytes = Vec::new();
+
         loop {
             bytes.clear();
             let read = reader.read_until(b'\n', &mut bytes).map_err(|error| {
@@ -190,28 +179,15 @@ impl ClaudeTranscriptReplay {
             }
             let source = offset.saturating_add(1);
             offset = offset.saturating_add(read as u64);
-            let line = String::from_utf8_lossy(&bytes).into_owned();
+            let line = String::from_utf8_lossy(&bytes);
             if line.trim().is_empty() {
                 continue;
             }
-            if request.provider_resume_id.as_str().starts_with("agent-")
-                && !bytes.ends_with(b"\n")
-                && serde_json::from_str::<Value>(&line).is_err()
-            {
-                log::warn!(
-                    "ignoring truncated Claude child transcript record {} at byte {}",
-                    path.display(),
-                    source - 1
-                );
+            let Some(value) =
+                parse_replay_line(path, request, &line, source, bytes.ends_with(b"\n"))?
+            else {
                 break;
-            }
-            let value: Value = serde_json::from_str(&line).map_err(|error| {
-                HarnessError::Operation(format!(
-                    "malformed Claude transcript {} at byte {}: {error}",
-                    path.display(),
-                    source - 1
-                ))
-            })?;
+            };
             decode_claude_line(
                 &mut decoder,
                 selected_session_record(value, request),
@@ -223,10 +199,6 @@ impl ClaudeTranscriptReplay {
         Ok(drafts)
     }
 
-    /// Decode a bounded tail window for a cold newest page. A record that
-    /// needs context outside the window (subagent lineage, tool pairing)
-    /// defers the whole page to the full-normalization path instead of
-    /// producing a misleading partial projection.
     fn read_tail(
         &self,
         request: &TranscriptReplayRequest,
@@ -245,18 +217,7 @@ impl ClaudeTranscriptReplay {
             older_records_exist: true,
             bytes_read: tail.bytes_read,
         };
-        let mut decoder = ClaudeStreamDecoder::new(ClaudeDecodeContext::interactive(
-            SessionId::new(request.provider_resume_id.as_str()),
-            request.stream_id.clone(),
-        ));
-        decoder.context_mut().provider_resume_id = Some(request.provider_resume_id.clone());
-        let locator = ProviderThreadRef::new(path.to_string_lossy());
-        decoder
-            .resolve_root_locator(locator.clone())
-            .map_err(|error| HarnessError::Operation(error.to_string()))?;
-        if tail.older_records_exist {
-            decoder.prepare_bounded_replay_tail(locator);
-        }
+        let mut decoder = new_replay_decoder(&path, request, tail.older_records_exist)?;
         let mut drafts = Vec::new();
         for (source, line) in &tail.lines {
             if line.trim().is_empty() {
@@ -286,6 +247,51 @@ impl ClaudeTranscriptReplay {
             older_records_exist: tail.older_records_exist,
             bytes_read: tail.bytes_read,
         })
+    }
+}
+
+fn new_replay_decoder(
+    path: &Path,
+    request: &TranscriptReplayRequest,
+    bounded_tail: bool,
+) -> Result<ClaudeStreamDecoder, HarnessError> {
+    let mut decoder = ClaudeStreamDecoder::new(ClaudeDecodeContext::interactive(
+        SessionId::new(request.provider_resume_id.as_str()),
+        request.stream_id.clone(),
+    ));
+    decoder.context_mut().provider_resume_id = Some(request.provider_resume_id.clone());
+    let locator = ProviderThreadRef::new(path.to_string_lossy());
+    decoder
+        .resolve_root_locator(locator.clone())
+        .map_err(|error| HarnessError::Operation(error.to_string()))?;
+    if bounded_tail {
+        decoder.prepare_bounded_replay_tail(locator);
+    }
+    Ok(decoder)
+}
+
+fn parse_replay_line(
+    path: &Path,
+    request: &TranscriptReplayRequest,
+    line: &str,
+    source: u64,
+    terminated: bool,
+) -> Result<Option<Value>, HarnessError> {
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) => Ok(Some(value)),
+        Err(_) if request.provider_resume_id.as_str().starts_with("agent-") && !terminated => {
+            log::warn!(
+                "ignoring truncated Claude child transcript record {} at byte {}",
+                path.display(),
+                source - 1
+            );
+            Ok(None)
+        }
+        Err(error) => Err(HarnessError::Operation(format!(
+            "malformed Claude transcript {} at byte {}: {error}",
+            path.display(),
+            source - 1
+        ))),
     }
 }
 
@@ -353,12 +359,6 @@ fn decode_claude_line(
     }));
 }
 
-// Some durable records include the final answer a second time in the result.
-// Only compare text from the same stream and an observed, still-open turn.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn result_repeats_reply(
     drafts: &[HarnessEventDraftV1],
     stream: &vertebrae_core::session::StreamId,
@@ -370,11 +370,14 @@ fn result_repeats_reply(
         .rev()
         .filter(|draft| &draft.stream_id == stream)
     {
-        match &draft.payload {
-            HarnessEventPayloadV1::TurnStarted(_) => return repeated,
-            HarnessEventPayloadV1::TurnFinished(_) => return false,
-            HarnessEventPayloadV1::Text(text) => repeated |= text.text.trim() == result.trim(),
-            _ => {}
+        if matches!(draft.payload, HarnessEventPayloadV1::TurnStarted(_)) {
+            return repeated;
+        }
+        if matches!(draft.payload, HarnessEventPayloadV1::TurnFinished(_)) {
+            return false;
+        }
+        if let HarnessEventPayloadV1::Text(text) = &draft.payload {
+            repeated |= text.text.trim() == result.trim();
         }
     }
     false

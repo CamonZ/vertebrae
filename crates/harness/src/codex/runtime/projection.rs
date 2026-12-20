@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use vertebrae_core::session::{
-    DiagnosticEvent, FileChange, FileChangeEvent, FileChangeKind, HarnessError,
-    HarnessEventPayloadV1, ItemId, SessionTitle, TextEvent, ThreadId, ToolCallEvent, ToolCallId,
-    ToolOutputEvent, ToolStatus, TurnId, TurnInput, TurnInputProvenance, TurnOutcome,
+    DiagnosticEvent, EventCorrelation, FileChange, FileChangeEvent, FileChangeKind, HarnessError,
+    HarnessEventPayloadV1, ItemId, SessionTitle, StreamId, TextEvent, ThreadId, ToolCallEvent,
+    ToolCallId, ToolOutputEvent, ToolStatus, TurnId, TurnInput, TurnInputProvenance, TurnOutcome,
     UpdateSemantics, UsageEvent,
 };
 
@@ -10,12 +10,14 @@ use super::outcome::{TurnAccumulator, outcome_from_completion, parse_usage, usag
 use super::session::SessionState;
 use crate::codex::{CodexNotification, optional_string, required_string};
 
+struct NotificationTarget {
+    stream: StreamId,
+    correlation: EventCorrelation,
+    thread_id: Option<String>,
+    is_child: bool,
+}
+
 impl SessionState {
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) async fn process_notification(
         &self,
         notification: CodexNotification,
@@ -27,287 +29,402 @@ impl SessionState {
         self.emit_background(notification.method(), &params, normalized_root_turn)
             .await?;
 
-        let thread_id = optional_string(&params, &["/threadId", "/thread/id"]);
-        let is_child = thread_id
-            .as_deref()
-            .is_some_and(|id| id != self.root_thread_id.as_str());
-        let (stream, mut correlation) = if is_child {
-            let Some((_, stream, correlation)) = self.declare_child(&params).await? else {
-                return Ok(None);
-            };
-            (stream, correlation)
-        } else {
-            if let Some(expected) = expected_provider_turn {
-                let actual = optional_string(&params, &["/turnId", "/turn/id"]);
-                if actual.as_deref().is_some_and(|actual| actual != expected) {
-                    log::warn!(
-                        "[Codex] dropping {} for mismatched turn_id actual={actual:?} expected={expected}",
-                        notification.method()
-                    );
-                    return Ok(None);
-                }
-            }
-            (
-                self.root_stream_id.clone(),
-                self.root_correlation(normalized_root_turn.cloned(), None),
+        let Some(target) = self
+            .resolve_notification_target(
+                notification.method(),
+                &params,
+                expected_provider_turn,
+                normalized_root_turn,
             )
+            .await?
+        else {
+            return Ok(None);
         };
-        if let Some(item) = params.get("item")
-            && item.get("type").and_then(Value::as_str) == Some("subAgentActivity")
-            && item.get("kind").and_then(Value::as_str) == Some("started")
-            && let Some(id) = item.get("id").and_then(Value::as_str)
-        {
-            let parent_thread = thread_id
-                .as_deref()
-                .map(ThreadId::new)
-                .unwrap_or_else(|| self.root_thread_id.clone());
-            self.remember_spawn(item, id, parent_thread).await;
-        }
+
+        self.maybe_remember_subagent_start(&params, target.thread_id.as_deref())
+            .await;
 
         match notification {
             CodexNotification::AgentMessageDelta(params) => {
-                correlation.item_id = Some(root_turn.message_id(
-                    optional_string(&params, &["/itemId", "/item_id", "/item/id"]),
-                    stream.as_str(),
-                    turn_key(&correlation),
-                    false,
-                ));
-                let text = required_string(&params, &["/delta"], "agent message delta")
-                    .map_err(HarnessError::Operation)?;
-                if !is_child {
-                    root_turn.text.push_str(&text);
-                }
-                self.sink
-                    .emit_payload(
-                        stream,
-                        correlation,
-                        HarnessEventPayloadV1::Text(TextEvent {
-                            text,
-                            ..Default::default()
-                        }),
-                        UpdateSemantics::Delta,
-                    )
+                self.project_agent_message_delta(target, &params, root_turn)
                     .await?;
             }
             CodexNotification::ItemStarted(params) => {
-                let Some(item) = params.get("item") else {
-                    return Err(HarnessError::Operation(
-                        "Codex item/started is missing item".into(),
-                    ));
-                };
-                let item_id =
-                    optional_string(item, &["/id", "/itemId", "/item_id"]).map(ItemId::new);
-                correlation.item_id = item_id;
-                if let Some(file_change) = file_change_event(item) {
-                    correlation.tool_call_id = file_change.tool_call_id.clone();
-                    self.sink
-                        .emit_snapshot(
-                            stream,
-                            correlation,
-                            HarnessEventPayloadV1::FileChange(file_change),
-                        )
-                        .await?;
-                } else if let Some((tool_id, name, input, is_spawn)) = tool_call(item) {
-                    correlation.tool_call_id = Some(ToolCallId::new(tool_id.clone()));
-                    if is_spawn {
-                        let parent_thread = thread_id
-                            .as_deref()
-                            .map(ThreadId::new)
-                            .unwrap_or_else(|| self.root_thread_id.clone());
-                        self.remember_spawn(item, &tool_id, parent_thread).await;
-                    }
-                    self.sink
-                        .emit_snapshot(
-                            stream,
-                            correlation,
-                            HarnessEventPayloadV1::ToolCall(ToolCallEvent {
-                                summary: None,
-                                tool_call_id: ToolCallId::new(tool_id),
-                                name,
-                                input,
-                                status: ToolStatus::Started,
-                            }),
-                        )
-                        .await?;
-                }
+                self.project_item_started(target, &params).await?;
             }
             CodexNotification::ItemCompleted(params) => {
-                let Some(item) = params.get("item") else {
-                    return Err(HarnessError::Operation(
-                        "Codex item/completed is missing item".into(),
-                    ));
-                };
-                let item_id =
-                    optional_string(item, &["/id", "/itemId", "/item_id"]).map(ItemId::new);
-                correlation.item_id = item_id;
-                if let Some(file_change) = file_change_event(item) {
-                    correlation.tool_call_id = file_change.tool_call_id.clone();
-                    self.sink
-                        .emit_snapshot(
-                            stream,
-                            correlation,
-                            HarnessEventPayloadV1::FileChange(file_change),
-                        )
-                        .await?;
-                } else {
-                    match item.get("type").and_then(Value::as_str) {
-                        Some("userMessage") if !is_child => {
-                            if let Some(id) = item["clientId"]
-                                .as_str()
-                                .filter(|id| id.starts_with("steer:"))
-                                && root_turn.steering_inputs.insert(id.to_owned())
-                            {
-                                correlation.item_id = Some(ItemId::new(id));
-                                self.sink
-                                    .emit_snapshot(
-                                        stream,
-                                        correlation,
-                                        HarnessEventPayloadV1::TurnInput(TurnInput {
-                                            thread_id: self.root_thread_id.clone(),
-                                            run_id: None,
-                                            content: crate::codex::rollout::content_text(
-                                                item.get("content"),
-                                            ),
-                                            provenance: TurnInputProvenance::Human,
-                                        }),
-                                    )
-                                    .await?;
-                            }
-                        }
-                        Some("agentMessage") => {
-                            correlation.item_id = Some(root_turn.message_id(
-                                optional_string(item, &["/id", "/itemId", "/item_id"]),
-                                stream.as_str(),
-                                turn_key(&correlation),
-                                true,
-                            ));
-                            if let Some(text) = item.get("text").and_then(Value::as_str) {
-                                if !is_child {
-                                    root_turn.text = text.to_string();
-                                }
-                                self.sink.emit_snapshot(stream,correlation,HarnessEventPayloadV1::Text(TextEvent {
-                                        text: text.into(),
-                                        completion_status: Some(
-                                            vertebrae_core::session::CompletionStatus::Completed,
-                                        ),
-                                    }))
-                                .await?;
-                            }
-                        }
-                        _ => {
-                            if let Some((tool_id, output, failed)) = tool_output(item) {
-                                correlation.tool_call_id = Some(ToolCallId::new(tool_id.clone()));
-                                self.sink
-                                    .emit_snapshot(
-                                        stream,
-                                        correlation,
-                                        HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
-                                            tool_call_id: ToolCallId::new(tool_id),
-                                            output,
-                                            status: if failed {
-                                                ToolStatus::Failed
-                                            } else {
-                                                ToolStatus::Completed
-                                            },
-                                            content_semantics: UpdateSemantics::Snapshot,
-                                        }),
-                                    )
-                                    .await?;
-                            }
-                        }
-                    }
-                }
-            }
-            CodexNotification::TokenUsageUpdated(params) => {
-                let usage = parse_usage(&params);
-                let turn_delta = if !is_child {
-                    let turn_delta = usage.0.as_ref().map(|current| {
-                        let delta = usage_delta(root_turn.last_usage.as_ref(), current);
-                        root_turn.last_usage = Some(current.clone());
-                        root_turn.usage = Some(current.clone());
-                        delta
-                    });
-                    root_turn.context_tokens = usage
-                        .1
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.context_tokens);
-                    root_turn.context_window = usage
-                        .1
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.context_window);
-                    turn_delta
-                } else {
-                    usage.0.clone()
-                };
-                self.sink
-                    .emit_snapshot(
-                        stream,
-                        correlation,
-                        HarnessEventPayloadV1::Usage(UsageEvent {
-                            turn_delta,
-                            session_snapshot: usage.1,
-                        }),
-                    )
+                self.project_item_completed(target, &params, root_turn)
                     .await?;
             }
+            CodexNotification::TokenUsageUpdated(params) => {
+                self.project_token_usage(target, &params, root_turn).await?;
+            }
             CodexNotification::TurnCompleted(params) => {
-                let status = optional_string(&params, &["/turn/status", "/status"])
-                    .unwrap_or_else(|| "completed".into());
-                let actual_turn = optional_string(&params, &["/turnId", "/turn/id"]);
-                log::info!(
-                    "[Codex] turn/completed received thread_id={thread_id:?} turn_id={actual_turn:?} expected_turn={expected_provider_turn:?} status={status}"
-                );
-                let outcome = outcome_from_completion(&params, status, root_turn);
-                if is_child {
-                    self.sink
-                        .emit_snapshot(
-                            stream,
-                            correlation,
-                            HarnessEventPayloadV1::TurnFinished(outcome),
-                        )
-                        .await?;
-                } else {
-                    return Ok(Some(outcome));
-                }
+                return self
+                    .project_turn_completed(target, &params, expected_provider_turn, root_turn)
+                    .await;
             }
             CodexNotification::Error(params) => {
-                let payload = error_payload(&params);
                 self.sink
-                    .emit_snapshot(stream, correlation, payload)
+                    .emit_snapshot(target.stream, target.correlation, error_payload(&params))
                     .await?;
             }
             CodexNotification::ThreadStarted(_)
             | CodexNotification::ThreadStatusChanged(_)
             | CodexNotification::ThreadNameUpdated(_)
             | CodexNotification::ThreadUpdated(_) => {
-                if !is_child {
-                    if let Some(title) =
-                        optional_string(&params, &["/threadName", "/thread/name", "/name"])
-                            .filter(|title| !title.trim().is_empty())
-                    {
-                        self.sink
-                            .emit_snapshot(
-                                stream,
-                                correlation,
-                                HarnessEventPayloadV1::SessionTitle(SessionTitle { title }),
-                            )
-                            .await?;
-                    }
-                } else {
-                    let _ = self.declare_child(&params).await?;
-                }
+                self.project_thread_update(target, &params).await?;
             }
-            CodexNotification::Unknown { .. } => {
-                // App Server notifications are an extensible provider
-                // protocol. Routine lifecycle and capability notifications
-                // are not chat content, and surfacing them as warnings makes
-                // the local chat transcript provider-version dependent. Keep
-                // the unknown value observable at the protocol boundary, but
-                // let the provider-neutral stream ignore notifications it does
-                // not project into V1 events.
-            }
+            CodexNotification::Unknown { .. } => {}
         }
         Ok(None)
+    }
+
+    async fn resolve_notification_target(
+        &self,
+        method: &str,
+        params: &Value,
+        expected_provider_turn: Option<&str>,
+        normalized_root_turn: Option<&TurnId>,
+    ) -> Result<Option<NotificationTarget>, HarnessError> {
+        let thread_id = optional_string(params, &["/threadId", "/thread/id"]);
+        let is_child = thread_id
+            .as_deref()
+            .is_some_and(|id| id != self.root_thread_id.as_str());
+
+        if is_child {
+            let Some((_, stream, correlation)) = self.declare_child(params).await? else {
+                return Ok(None);
+            };
+            return Ok(Some(NotificationTarget {
+                stream,
+                correlation,
+                thread_id,
+                is_child: true,
+            }));
+        }
+
+        if let Some(expected) = expected_provider_turn {
+            let actual = optional_string(params, &["/turnId", "/turn/id"]);
+            if actual.as_deref().is_some_and(|actual| actual != expected) {
+                log::warn!(
+                    "[Codex] dropping {method} for mismatched turn_id actual={actual:?} expected={expected}"
+                );
+                return Ok(None);
+            }
+        }
+
+        Ok(Some(NotificationTarget {
+            stream: self.root_stream_id.clone(),
+            correlation: self.root_correlation(normalized_root_turn.cloned(), None),
+            thread_id,
+            is_child: false,
+        }))
+    }
+
+    async fn maybe_remember_subagent_start(&self, params: &Value, thread_id: Option<&str>) {
+        if let Some(item) = params.get("item")
+            && item.get("type").and_then(Value::as_str) == Some("subAgentActivity")
+            && item.get("kind").and_then(Value::as_str) == Some("started")
+            && let Some(id) = item.get("id").and_then(Value::as_str)
+        {
+            let parent_thread = thread_id
+                .map(ThreadId::new)
+                .unwrap_or_else(|| self.root_thread_id.clone());
+            self.remember_spawn(item, id, parent_thread).await;
+        }
+    }
+
+    async fn project_agent_message_delta(
+        &self,
+        mut target: NotificationTarget,
+        params: &Value,
+        root_turn: &mut TurnAccumulator,
+    ) -> Result<(), HarnessError> {
+        target.correlation.item_id = Some(root_turn.message_id(
+            optional_string(params, &["/itemId", "/item_id", "/item/id"]),
+            target.stream.as_str(),
+            turn_key(&target.correlation),
+            false,
+        ));
+        let text = required_string(params, &["/delta"], "agent message delta")
+            .map_err(HarnessError::Operation)?;
+        if !target.is_child {
+            root_turn.text.push_str(&text);
+        }
+        self.sink
+            .emit_payload(
+                target.stream,
+                target.correlation,
+                HarnessEventPayloadV1::Text(TextEvent {
+                    text,
+                    ..Default::default()
+                }),
+                UpdateSemantics::Delta,
+            )
+            .await
+    }
+
+    async fn project_item_started(
+        &self,
+        mut target: NotificationTarget,
+        params: &Value,
+    ) -> Result<(), HarnessError> {
+        let Some(item) = params.get("item") else {
+            return Err(HarnessError::Operation(
+                "Codex item/started is missing item".into(),
+            ));
+        };
+        target.correlation.item_id =
+            optional_string(item, &["/id", "/itemId", "/item_id"]).map(ItemId::new);
+
+        if let Some(file_change) = file_change_event(item) {
+            target.correlation.tool_call_id = file_change.tool_call_id.clone();
+            return self
+                .sink
+                .emit_snapshot(
+                    target.stream,
+                    target.correlation,
+                    HarnessEventPayloadV1::FileChange(file_change),
+                )
+                .await;
+        }
+
+        if let Some((tool_id, name, input, is_spawn)) = tool_call(item) {
+            target.correlation.tool_call_id = Some(ToolCallId::new(tool_id.clone()));
+            if is_spawn {
+                let parent_thread = target
+                    .thread_id
+                    .as_deref()
+                    .map(ThreadId::new)
+                    .unwrap_or_else(|| self.root_thread_id.clone());
+                self.remember_spawn(item, &tool_id, parent_thread).await;
+            }
+            self.sink
+                .emit_snapshot(
+                    target.stream,
+                    target.correlation,
+                    HarnessEventPayloadV1::ToolCall(ToolCallEvent {
+                        summary: None,
+                        tool_call_id: ToolCallId::new(tool_id),
+                        name,
+                        input,
+                        status: ToolStatus::Started,
+                    }),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn project_item_completed(
+        &self,
+        mut target: NotificationTarget,
+        params: &Value,
+        root_turn: &mut TurnAccumulator,
+    ) -> Result<(), HarnessError> {
+        let Some(item) = params.get("item") else {
+            return Err(HarnessError::Operation(
+                "Codex item/completed is missing item".into(),
+            ));
+        };
+        target.correlation.item_id =
+            optional_string(item, &["/id", "/itemId", "/item_id"]).map(ItemId::new);
+
+        if let Some(file_change) = file_change_event(item) {
+            target.correlation.tool_call_id = file_change.tool_call_id.clone();
+            return self
+                .sink
+                .emit_snapshot(
+                    target.stream,
+                    target.correlation,
+                    HarnessEventPayloadV1::FileChange(file_change),
+                )
+                .await;
+        }
+
+        match item.get("type").and_then(Value::as_str) {
+            Some("userMessage") if !target.is_child => {
+                self.project_steering_user_message(target, item, root_turn)
+                    .await
+            }
+            Some("agentMessage") => {
+                self.project_completed_agent_message(target, item, root_turn)
+                    .await
+            }
+            _ => self.project_completed_tool_output(target, item).await,
+        }
+    }
+
+    async fn project_steering_user_message(
+        &self,
+        mut target: NotificationTarget,
+        item: &Value,
+        root_turn: &mut TurnAccumulator,
+    ) -> Result<(), HarnessError> {
+        let Some(id) = item["clientId"]
+            .as_str()
+            .filter(|id| id.starts_with("steer:"))
+        else {
+            return Ok(());
+        };
+        if !root_turn.steering_inputs.insert(id.to_owned()) {
+            return Ok(());
+        }
+        target.correlation.item_id = Some(ItemId::new(id));
+        self.sink
+            .emit_snapshot(
+                target.stream,
+                target.correlation,
+                HarnessEventPayloadV1::TurnInput(TurnInput {
+                    thread_id: self.root_thread_id.clone(),
+                    run_id: None,
+                    content: crate::codex::rollout::content_text(item.get("content")),
+                    provenance: TurnInputProvenance::Human,
+                }),
+            )
+            .await
+    }
+
+    async fn project_completed_agent_message(
+        &self,
+        mut target: NotificationTarget,
+        item: &Value,
+        root_turn: &mut TurnAccumulator,
+    ) -> Result<(), HarnessError> {
+        target.correlation.item_id = Some(root_turn.message_id(
+            optional_string(item, &["/id", "/itemId", "/item_id"]),
+            target.stream.as_str(),
+            turn_key(&target.correlation),
+            true,
+        ));
+        let Some(text) = item.get("text").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        if !target.is_child {
+            root_turn.text = text.to_string();
+        }
+        self.sink
+            .emit_snapshot(
+                target.stream,
+                target.correlation,
+                HarnessEventPayloadV1::Text(TextEvent {
+                    text: text.into(),
+                    completion_status: Some(vertebrae_core::session::CompletionStatus::Completed),
+                }),
+            )
+            .await
+    }
+
+    async fn project_completed_tool_output(
+        &self,
+        mut target: NotificationTarget,
+        item: &Value,
+    ) -> Result<(), HarnessError> {
+        let Some((tool_id, output, failed)) = tool_output(item) else {
+            return Ok(());
+        };
+        target.correlation.tool_call_id = Some(ToolCallId::new(tool_id.clone()));
+        self.sink
+            .emit_snapshot(
+                target.stream,
+                target.correlation,
+                HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
+                    tool_call_id: ToolCallId::new(tool_id),
+                    output,
+                    status: if failed {
+                        ToolStatus::Failed
+                    } else {
+                        ToolStatus::Completed
+                    },
+                    content_semantics: UpdateSemantics::Snapshot,
+                }),
+            )
+            .await
+    }
+
+    async fn project_turn_completed(
+        &self,
+        target: NotificationTarget,
+        params: &Value,
+        expected_provider_turn: Option<&str>,
+        root_turn: &TurnAccumulator,
+    ) -> Result<Option<TurnOutcome>, HarnessError> {
+        let status = optional_string(params, &["/turn/status", "/status"])
+            .unwrap_or_else(|| "completed".into());
+        let actual_turn = optional_string(params, &["/turnId", "/turn/id"]);
+        log::info!(
+            "[Codex] turn/completed received thread_id={:?} turn_id={actual_turn:?} expected_turn={expected_provider_turn:?} status={status}",
+            target.thread_id
+        );
+        let outcome = outcome_from_completion(params, status, root_turn);
+        if target.is_child {
+            self.sink
+                .emit_snapshot(
+                    target.stream,
+                    target.correlation,
+                    HarnessEventPayloadV1::TurnFinished(outcome),
+                )
+                .await?;
+            Ok(None)
+        } else {
+            Ok(Some(outcome))
+        }
+    }
+
+    async fn project_token_usage(
+        &self,
+        target: NotificationTarget,
+        params: &Value,
+        root_turn: &mut TurnAccumulator,
+    ) -> Result<(), HarnessError> {
+        let usage = parse_usage(params);
+        let turn_delta = if !target.is_child {
+            let turn_delta = usage.0.as_ref().map(|current| {
+                let delta = usage_delta(root_turn.last_usage.as_ref(), current);
+                root_turn.last_usage = Some(current.clone());
+                root_turn.usage = Some(current.clone());
+                delta
+            });
+            root_turn.context_tokens = usage.1.as_ref().and_then(|s| s.context_tokens);
+            root_turn.context_window = usage.1.as_ref().and_then(|s| s.context_window);
+            turn_delta
+        } else {
+            usage.0
+        };
+        self.sink
+            .emit_snapshot(
+                target.stream,
+                target.correlation,
+                HarnessEventPayloadV1::Usage(UsageEvent {
+                    turn_delta,
+                    session_snapshot: usage.1,
+                }),
+            )
+            .await
+    }
+
+    async fn project_thread_update(
+        &self,
+        target: NotificationTarget,
+        params: &Value,
+    ) -> Result<(), HarnessError> {
+        if target.is_child {
+            let _ = self.declare_child(params).await?;
+            return Ok(());
+        }
+        if let Some(title) = optional_string(params, &["/threadName", "/thread/name", "/name"])
+            .filter(|title| !title.trim().is_empty())
+        {
+            self.sink
+                .emit_snapshot(
+                    target.stream,
+                    target.correlation,
+                    HarnessEventPayloadV1::SessionTitle(SessionTitle { title }),
+                )
+                .await?;
+        }
+        Ok(())
     }
 }
 

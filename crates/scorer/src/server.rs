@@ -87,15 +87,92 @@ async fn elapsed(timer: &mut IdleTimer) {
     }
 }
 
+struct Server {
+    listener: UnixListener,
+    jobs: sync_mpsc::Sender<Job>,
+    outcomes: mpsc::Receiver<Outcome>,
+    events: mpsc::Sender<Event>,
+    requests: mpsc::Receiver<Event>,
+    connections: JoinSet<()>,
+    state: State,
+    idle: Duration,
+    idle_timer: IdleTimer,
+    next_client: u64,
+}
+
+impl Server {
+    async fn serve(&mut self) -> io::Result<Exit> {
+        loop {
+            if let Some(job) = self.state.start() {
+                if self.jobs.send(job).is_err() {
+                    return Err(worker_stopped(&mut self.state));
+                }
+            }
+
+            self.refresh_idle_timer();
+
+            tokio::select! {
+                accepted = self.listener.accept() => self.accept(accepted).await,
+                Some(event) = self.requests.recv() => self.handle_event(event),
+                outcome = self.outcomes.recv() => match outcome {
+                    Some(outcome) => self.state.finish(outcome),
+                    None => return Err(worker_stopped(&mut self.state)),
+                },
+                Some(ended) = self.connections.join_next(), if !self.connections.is_empty() => {
+                    if let Err(error) = ended {
+                        tracing::warn!(%error, "scorer connection task failed");
+                    }
+                }
+                () = elapsed(&mut self.idle_timer) => return Ok(Exit::Idle),
+            }
+        }
+    }
+
+    fn refresh_idle_timer(&mut self) {
+        if !self.state.is_idle() {
+            self.idle_timer = None;
+        } else if self.idle_timer.is_none() {
+            self.idle_timer = Some(Box::pin(tokio::time::sleep(self.idle)));
+        }
+    }
+
+    async fn accept(&mut self, accepted: io::Result<(UnixStream, tokio::net::unix::SocketAddr)>) {
+        match accepted {
+            Ok((stream, _)) => {
+                let client = ClientId(self.next_client);
+                self.next_client += 1;
+
+                let (outbox, inbox) = mpsc::channel(OUTBOX);
+                self.state.connect(client, outbox);
+                self.connections
+                    .spawn(connection(client, stream, inbox, self.events.clone()));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "scorer could not accept a connection");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: Event) {
+        match event {
+            Event::Request { client, request } => self.state.request(client, request),
+            Event::Refused { client, rejection } => self.state.refuse(client, rejection),
+            Event::Disconnected(client) => self.state.disconnect(client),
+        }
+    }
+
+    async fn shutdown(mut self) {
+        drop(self.listener);
+        self.connections.shutdown().await;
+        drop(self.jobs);
+    }
+}
+
 /// Serves the scorer of `config.data_dir` until it is idle. `worker` runs
 /// on its own thread and owns the model: it reads each unit from its
 /// receiver, one at a time, and reports its outcome through `Done` before
 /// the next arrives; it returns once the receiver ends.
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub async fn run<W>(config: Config, worker: W) -> io::Result<Exit>
 where
     W: FnOnce(sync_mpsc::Receiver<Job>, Done) + Send + 'static,
@@ -113,8 +190,7 @@ where
     tracing::info!(socket = %socket.display(), "scorer listening");
 
     let (jobs, units) = sync_mpsc::channel();
-    // One unit runs at a time, so one outcome is ever in flight.
-    let (done, mut outcomes) = mpsc::channel(1);
+    let (done, outcomes) = mpsc::channel(1);
     let model = std::thread::Builder::new()
         .name("vtb-scorer-model".into())
         .spawn(move || {
@@ -126,68 +202,27 @@ where
             )
         })?;
 
-    let (events, mut requests) = mpsc::channel(EVENTS);
-    let mut connections = JoinSet::new();
-    let mut state = State::new(config.capacity);
-    let mut idle_timer: IdleTimer = None;
-    let mut next_client = 0;
-
-    let exit = loop {
-        // The state starts nothing while the model reads a unit.
-        if let Some(job) = state.start() {
-            if jobs.send(job).is_err() {
-                break Err(worker_stopped(&mut state));
-            }
-        }
-
-        if !state.is_idle() {
-            idle_timer = None;
-        } else if idle_timer.is_none() {
-            idle_timer = Some(Box::pin(tokio::time::sleep(config.idle)));
-        }
-
-        tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
-                    let client = ClientId(next_client);
-                    next_client += 1;
-
-                    let (outbox, inbox) = mpsc::channel(OUTBOX);
-                    state.connect(client, outbox);
-                    connections.spawn(connection(client, stream, inbox, events.clone()));
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "scorer could not accept a connection");
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-            },
-            Some(event) = requests.recv() => match event {
-                Event::Request { client, request } => state.request(client, request),
-                Event::Refused { client, rejection } => state.refuse(client, rejection),
-                Event::Disconnected(client) => state.disconnect(client),
-            },
-            outcome = outcomes.recv() => match outcome {
-                Some(outcome) => state.finish(outcome),
-                None => break Err(worker_stopped(&mut state)),
-            },
-            Some(ended) = connections.join_next(), if !connections.is_empty() => {
-                if let Err(error) = ended {
-                    tracing::warn!(%error, "scorer connection task failed");
-                }
-            }
-            () = elapsed(&mut idle_timer) => break Ok(Exit::Idle),
-        }
+    let (events, requests) = mpsc::channel(EVENTS);
+    let mut server = Server {
+        listener,
+        jobs,
+        outcomes,
+        events,
+        requests,
+        connections: JoinSet::new(),
+        state: State::new(config.capacity),
+        idle: config.idle,
+        idle_timer: None,
+        next_client: 0,
     };
 
-    // Stop intake first: a client connecting now finds no scorer and starts
-    // one, which waits for this one's lock.
+    let exit = server.serve().await;
+
     if let Err(error) = fs::remove_file(&socket) {
         tracing::warn!(%error, "scorer socket not removed");
     }
-    drop(listener);
-    connections.shutdown().await;
+    server.shutdown().await;
 
-    drop(jobs);
     let joined = tokio::task::spawn_blocking(move || model.join()).await;
     if joined.map_or(true, |joined| joined.is_err()) {
         tracing::warn!("the model worker panicked");

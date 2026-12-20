@@ -64,14 +64,11 @@ impl StepType {
     }
 
     /// Version of the config this step type carries.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn config_version(&self) -> i32 {
-        match self {
-            StepType::HumanInput => HUMAN_INPUT_CONFIG_VERSION,
-            _ => STEP_CONFIG_VERSION,
+        if *self == StepType::HumanInput {
+            HUMAN_INPUT_CONFIG_VERSION
+        } else {
+            STEP_CONFIG_VERSION
         }
     }
 

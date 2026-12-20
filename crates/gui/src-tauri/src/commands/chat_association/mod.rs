@@ -127,72 +127,39 @@ pub async fn resolve_chat_association(
     outcome
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-async fn resolve(
-    input: AssociationInput,
-    attempt: &str,
-) -> Result<AssociationResult, CommandError> {
-    if input.text.chars().count() > 24_000 {
-        return Err(invalid("The association message is too large."));
-    }
-
-    if input.candidates.len() > 1_024 {
-        return Err(invalid(
-            "Too many cached entities for a single decision (maximum 1024).",
-        ));
-    }
-    log::info!(target: "chat_association", "attempt={} phase=context project={} worktree={} cache={}", attempt, fingerprint(&input.project_root), input.worktree_path.as_deref().map(fingerprint).unwrap_or_default(), input.candidate_project_root.as_deref().map(fingerprint).unwrap_or_default());
-    let mut result = AssociationResult {
+fn empty_result() -> AssociationResult {
+    AssociationResult {
         selection: AssociationSelection::Keep,
         worktree: None,
         worktrees: vec![],
         create_worktree: false,
         create_ticket: false,
         diagnostic: None,
-    };
-
-    let state = inference::State {
-        current_entity: input.entity.as_ref(),
-        worktree_path: input.worktree_path.as_deref(),
-    };
-
-    if input.event_kind == AssociationEventKind::User
-        && inference::questions(&input.text, state, None).is_empty()
-    {
-        return Ok(result);
     }
+}
 
-    let blocking = input.clone();
-    let scope = tokio::task::spawn_blocking(move || inventory::scope(&blocking.project_root))
-        .await
-        .map_err(|_| invalid("Could not inspect the conversation workspace."))??;
-    log::info!(target: "chat_association", "attempt={} phase=inventory worktrees={} path_fingerprints={:?}", attempt, scope.worktrees.len(), scope.worktrees.iter().take(8).map(|w| fingerprint(&w.path)).collect::<Vec<_>>());
-    if input.event_kind == AssociationEventKind::Tool {
-        result.worktrees =
-            inventory::observed_worktrees(&input.text, &scope.root, &scope.worktrees);
-        return Ok(result);
-    }
-
+async fn resolve_with_scope(
+    input: &AssociationInput,
+    scope: inventory::Scope,
+    state: inference::State<'_>,
+    attempt: &str,
+) -> AssociationResult {
+    let mut result = empty_result();
     if !scope.config.decision_model.enabled {
         result.diagnostic = Some("Decision model disabled in Settings.".into());
-        return Ok(result);
+        return result;
     }
-    // Cached candidates count only for this conversation's own project;
-    // explicit IDs still resolve through the project's own backend.
-    let cache_root = input
+
+    let own_cache = input
         .candidate_project_root
         .as_deref()
-        .and_then(|root| std::fs::canonicalize(root).ok());
-    let own_cache = cache_root.is_some_and(|root| scope.owns_cache_root(&root));
+        .and_then(|root| std::fs::canonicalize(root).ok())
+        .is_some_and(|root| scope.owns_cache_root(&root));
     let candidates = if own_cache {
         &input.candidates[..]
     } else {
         &[]
     };
-
     let lookup = ProjectEntities {
         project: scope.project.clone(),
     };
@@ -209,6 +176,7 @@ async fn resolve(
         attempt,
     )
     .await;
+
     result.worktrees = scope.worktrees;
     match decision {
         Ok(decision) => {
@@ -223,8 +191,48 @@ async fn resolve(
         }
         Err(error) => result.diagnostic = Some(inference::diagnostic(&error)),
     }
+    result
+}
 
-    Ok(result)
+async fn resolve(
+    input: AssociationInput,
+    attempt: &str,
+) -> Result<AssociationResult, CommandError> {
+    if input.text.chars().count() > 24_000 {
+        return Err(invalid("The association message is too large."));
+    }
+    if input.candidates.len() > 1_024 {
+        return Err(invalid(
+            "Too many cached entities for a single decision (maximum 1024).",
+        ));
+    }
+
+    log::info!(target: "chat_association", "attempt={} phase=context project={} worktree={} cache={}", attempt, fingerprint(&input.project_root), input.worktree_path.as_deref().map(fingerprint).unwrap_or_default(), input.candidate_project_root.as_deref().map(fingerprint).unwrap_or_default());
+
+    let state = inference::State {
+        current_entity: input.entity.as_ref(),
+        worktree_path: input.worktree_path.as_deref(),
+    };
+    if input.event_kind == AssociationEventKind::User
+        && inference::questions(&input.text, state, None).is_empty()
+    {
+        return Ok(empty_result());
+    }
+
+    let project_root = input.project_root.clone();
+    let scope = tokio::task::spawn_blocking(move || inventory::scope(&project_root))
+        .await
+        .map_err(|_| invalid("Could not inspect the conversation workspace."))??;
+    log::info!(target: "chat_association", "attempt={} phase=inventory worktrees={} path_fingerprints={:?}", attempt, scope.worktrees.len(), scope.worktrees.iter().take(8).map(|w| fingerprint(&w.path)).collect::<Vec<_>>());
+
+    if input.event_kind == AssociationEventKind::Tool {
+        let mut result = empty_result();
+        result.worktrees =
+            inventory::observed_worktrees(&input.text, &scope.root, &scope.worktrees);
+        return Ok(result);
+    }
+
+    Ok(resolve_with_scope(&input, scope, state, attempt).await)
 }
 
 /// Entities of the conversation's registered project, independent of the

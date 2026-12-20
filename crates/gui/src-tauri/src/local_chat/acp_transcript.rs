@@ -34,14 +34,12 @@ fn too_large() -> io::Error {
     )
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) async fn save(session_id: String, messages: Vec<Value>) -> io::Result<()> {
     tokio::task::spawn_blocking(move || {
         let path = path(&session_id)?;
-        let directory = path.parent().expect("transcript path has a parent");
+        let directory = path
+            .parent()
+            .ok_or_else(|| io::Error::other("transcript path has no parent"))?;
         if !messages.is_empty() {
             fs::create_dir_all(directory)?;
         } else if !directory.try_exists()? {

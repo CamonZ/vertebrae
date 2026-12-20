@@ -133,14 +133,9 @@ where
         sanitized_docker_request(action, &self.docker_cli, contextual_args, timeout)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn compose_request(
         &self,
-        paths: &ManagedStackPaths,
-        state: &ManagedStackState,
+        (paths, state): (&ManagedStackPaths, &ManagedStackState),
         action: &str,
         operation: impl IntoIterator<Item = impl Into<OsString>>,
         timeout: Duration,
@@ -240,8 +235,7 @@ where
         let secrets = self.validate_stack_files(paths, state)?;
         let request = self
             .compose_request(
-                paths,
-                state,
+                (paths, state),
                 "seed local backend account",
                 ["run", "--rm", "--no-deps", "seeder"],
                 self.reconcile_timeout,

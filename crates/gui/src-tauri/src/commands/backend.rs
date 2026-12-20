@@ -110,12 +110,16 @@ pub async fn check_local_backend_update() -> Result<LocalBackendUpdateStatus, Co
         .map_err(local_backend_error)?;
     let available = manifest.requires_image_update(&state);
     let (current_version, current_build, current_generated_at) = current_backend_release_metadata(
-        state.sacrum_version,
-        state.sacrum_build,
-        state.sacrum_image_created_at,
-        &manifest.version,
-        &manifest.build,
-        manifest.generated_at.as_deref(),
+        (
+            state.sacrum_version,
+            state.sacrum_build,
+            state.sacrum_image_created_at,
+        ),
+        (
+            &manifest.version,
+            &manifest.build,
+            manifest.generated_at.as_deref(),
+        ),
         available,
     );
 
@@ -306,19 +310,13 @@ fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn current_backend_release_metadata(
-    stored_version: Option<String>,
-    stored_build: Option<String>,
-    stored_generated_at: Option<String>,
-    manifest_version: &str,
-    manifest_build: &str,
-    manifest_generated_at: Option<&str>,
+    stored: (Option<String>, Option<String>, Option<String>),
+    manifest: (&str, &str, Option<&str>),
     update_available: bool,
 ) -> (Option<String>, Option<String>, Option<String>) {
+    let (stored_version, stored_build, stored_generated_at) = stored;
+    let (manifest_version, manifest_build, manifest_generated_at) = manifest;
     (
         stored_version.or_else(|| (!update_available).then(|| manifest_version.to_string())),
         stored_build.or_else(|| (!update_available).then(|| manifest_build.to_string())),
@@ -468,12 +466,8 @@ mod tests {
     fn uses_manifest_metadata_when_the_current_image_is_up_to_date() {
         assert_eq!(
             current_backend_release_metadata(
-                None,
-                None,
-                None,
-                "0.4.0",
-                "abcdef12",
-                Some("2026-08-21T00:00:00Z"),
+                (None, None, None),
+                ("0.4.0", "abcdef12", Some("2026-08-21T00:00:00Z")),
                 false,
             ),
             (
@@ -488,12 +482,8 @@ mod tests {
     fn does_not_use_latest_manifest_metadata_for_an_older_image() {
         assert_eq!(
             current_backend_release_metadata(
-                None,
-                None,
-                None,
-                "0.5.0",
-                "12345678",
-                Some("2026-08-22T00:00:00Z"),
+                (None, None, None),
+                ("0.5.0", "12345678", Some("2026-08-22T00:00:00Z")),
                 true,
             ),
             (None, None, None)
@@ -636,127 +626,106 @@ fn adoption_ready_result(backend_url: String) -> LocalBackendAdoptionResult {
     }
 }
 
+async fn resolve_setup_state(
+    compose: &SystemBackend,
+    paths: &ManagedStackPaths,
+    detection: &LegacyStackDetection,
+    adopt_legacy: bool,
+) -> Result<Option<crate::local_backend::state::ManagedStackState>, LocalBackendError> {
+    match detection {
+        LegacyStackDetection::Compatible(_) if !adopt_legacy => Ok(None),
+        LegacyStackDetection::HostPortRequired => Err(LocalBackendError::LegacyHostPortRequired),
+        LegacyStackDetection::Unsafe(reason) => {
+            Err(LocalBackendError::UnsafeLegacyStack(reason.clone()))
+        }
+        LegacyStackDetection::Compatible(_) => compose
+            .adopt_legacy_stack(paths, detection, BackendImageChannel::BackendMaster, true)
+            .await
+            .map(Some),
+        LegacyStackDetection::Absent => match paths.load_state()? {
+            Some(existing) if existing.kind == StackKind::AdoptedLegacy => {
+                Err(LocalBackendError::UnsafeLegacyStack(
+                    "saved adoption state exists but vertebrae-dev was not detected".to_string(),
+                ))
+            }
+            Some(existing) => Ok(Some(existing)),
+            None => {
+                let channel = BackendImageChannel::BackendMaster;
+                let manifest = BackendManifestClient::default().fetch(channel).await?;
+                let port = crate::local_backend::state::select_host_port(0)?;
+                let mut state = compose.fresh_state(&manifest.image_ref, port, channel)?;
+                state.sacrum_version = Some(manifest.version);
+                state.sacrum_build = Some(manifest.build);
+                state.sacrum_image_created_at = manifest.generated_at;
+                Ok(Some(state))
+            }
+        },
+    }
+}
+
+async fn setup_local_backend_inner(
+    app_handle: &AppHandle,
+    adopt_legacy: bool,
+    runtime: Option<RuntimeKind>,
+) -> Result<LocalBackendSetupResult, LocalBackendError> {
+    let paths = ManagedStackPaths::new()?;
+    let saved = paths.load_state()?;
+    let selected = crate::local_backend::selection::select_runtime(saved.as_ref(), runtime)?;
+    let compose = match &saved {
+        Some(state) => SystemBackend::for_state(state)?,
+        None => SystemBackend::system(selected).await?,
+    };
+    let detection = compose.detect_legacy_stack().await?;
+
+    let Some(mut state) = resolve_setup_state(&compose, &paths, &detection, adopt_legacy).await?
+    else {
+        return Ok(LocalBackendSetupResult {
+            status: LocalBackendSetupStatus::AdoptionRequired,
+            backend_url: None,
+            adoption_message: Some(
+                "An existing vertebrae-dev backend was found. Confirm adoption to preserve its database and continue setup.".to_string(),
+            ),
+        });
+    };
+
+    let progress = |stage| emit_progress(app_handle, stage);
+    if state.provisioning_state == ProvisioningState::Ready {
+        compose.up_detached(&paths, &mut state).await?;
+        progress(ProvisioningStage::Health);
+        compose.wait_until_healthy(&paths, &state).await?;
+        let _services = compose.status(&paths, &state).await?;
+        let api_token = provisioning::ensure_api_token(&paths)?;
+        compose.authenticate_backend(&state, &api_token).await?;
+        provisioning::persist_local_client_config(&state.backend_url(), &api_token)?;
+        return Ok(ready_result(state.backend_url()));
+    }
+
+    let result = if state.kind == StackKind::AdoptedLegacy {
+        let api_token = configured_api_token()?;
+        compose
+            .provision_adopted(&paths, &mut state, api_token, progress)
+            .await?
+    } else {
+        let account = SeedAccount::generated_for_installation(state.installation_id)?;
+        compose
+            .provision_fresh_with_progress(&paths, &mut state, account, progress)
+            .await?
+    };
+
+    Ok(ready_result_from_provisioning(result))
+}
+
 /// Provision or adopt the local Sacrum backend and persist its generated
 /// connection settings before project initialization begins.
 #[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub async fn setup_local_backend(
     app_handle: AppHandle,
     adopt_legacy: bool,
     runtime: Option<RuntimeKind>,
 ) -> Result<LocalBackendSetupResult, CommandError> {
-    let paths = ManagedStackPaths::new().map_err(local_backend_error)?;
-    let saved = paths.load_state().map_err(local_backend_error)?;
-    let selected = crate::local_backend::selection::select_runtime(saved.as_ref(), runtime)
-        .map_err(local_backend_error)?;
-    let compose = if let Some(state) = &saved {
-        SystemBackend::for_state(state)
-    } else {
-        SystemBackend::system(selected).await
-    }
-    .map_err(local_backend_error)?;
-    let detection = compose
-        .detect_legacy_stack()
+    setup_local_backend_inner(&app_handle, adopt_legacy, runtime)
         .await
-        .map_err(local_backend_error)?;
-
-    let mut state = match &detection {
-        LegacyStackDetection::Compatible(_candidate) if !adopt_legacy => {
-            return Ok(LocalBackendSetupResult {
-                status: LocalBackendSetupStatus::AdoptionRequired,
-                backend_url: None,
-                adoption_message: Some(
-                    "An existing vertebrae-dev backend was found. Confirm adoption to preserve its database and continue setup.".to_string(),
-                ),
-            });
-        }
-        LegacyStackDetection::HostPortRequired => {
-            return Err(local_backend_error(
-                LocalBackendError::LegacyHostPortRequired,
-            ));
-        }
-        LegacyStackDetection::Unsafe(reason) => {
-            return Err(local_backend_error(LocalBackendError::UnsafeLegacyStack(
-                reason.clone(),
-            )));
-        }
-        LegacyStackDetection::Compatible(_candidate) => compose
-            .adopt_legacy_stack(&paths, &detection, BackendImageChannel::BackendMaster, true)
-            .await
-            .map_err(local_backend_error)?,
-        LegacyStackDetection::Absent => match paths.load_state().map_err(local_backend_error)? {
-            Some(existing) if existing.kind == StackKind::AdoptedLegacy => {
-                return Err(local_backend_error(LocalBackendError::UnsafeLegacyStack(
-                    "saved adoption state exists but vertebrae-dev was not detected".to_string(),
-                )));
-            }
-            Some(existing) => existing,
-            None => {
-                let channel = BackendImageChannel::BackendMaster;
-                let manifest = BackendManifestClient::default()
-                    .fetch(channel)
-                    .await
-                    .map_err(local_backend_error)?;
-                let mut state = compose
-                    .fresh_state(
-                        &manifest.image_ref,
-                        crate::local_backend::state::select_host_port(0)
-                            .map_err(local_backend_error)?,
-                        channel,
-                    )
-                    .map_err(local_backend_error)?;
-                state.sacrum_version = Some(manifest.version);
-                state.sacrum_build = Some(manifest.build);
-                state.sacrum_image_created_at = manifest.generated_at;
-                state
-            }
-        },
-    };
-
-    let progress = |stage| emit_progress(&app_handle, stage);
-    if state.provisioning_state == ProvisioningState::Ready {
-        compose
-            .up_detached(&paths, &mut state)
-            .await
-            .map_err(local_backend_error)?;
-        progress(ProvisioningStage::Health);
-        compose
-            .wait_until_healthy(&paths, &state)
-            .await
-            .map_err(local_backend_error)?;
-        let _services = compose
-            .status(&paths, &state)
-            .await
-            .map_err(local_backend_error)?;
-        let api_token = provisioning::ensure_api_token(&paths).map_err(local_backend_error)?;
-        compose
-            .authenticate_backend(&state, &api_token)
-            .await
-            .map_err(local_backend_error)?;
-        provisioning::persist_local_client_config(&state.backend_url(), &api_token)
-            .map_err(local_backend_error)?;
-        return Ok(ready_result(state.backend_url()));
-    }
-
-    let result = if state.kind == StackKind::AdoptedLegacy {
-        let api_token = configured_api_token().map_err(local_backend_error)?;
-        compose
-            .provision_adopted(&paths, &mut state, api_token, progress)
-            .await
-    } else {
-        let account = SeedAccount::generated_for_installation(state.installation_id)
-            .map_err(local_backend_error)?;
-        compose
-            .provision_fresh_with_progress(&paths, &mut state, account, progress)
-            .await
-    };
-
-    result
-        .map(ready_result_from_provisioning)
         .map_err(local_backend_error)
 }
 

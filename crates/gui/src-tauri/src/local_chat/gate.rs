@@ -391,55 +391,38 @@ fn program_name(word: &str) -> &str {
 /// more than quote removal: expansion, globbing, redirection, pipes,
 /// chaining, subshells or comments. Only that subset is safe to approve by
 /// inspecting the words.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn shell_words(command: &str) -> Option<Vec<String>> {
     enum Quote {
         None,
         Single,
         Double,
     }
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut quote = Quote::None;
+    let (mut words, mut word, mut in_word, mut quote) =
+        (Vec::new(), String::new(), false, Quote::None);
     let mut chars = command.trim().chars();
+
     while let Some(c) = chars.next() {
         match quote {
-            Quote::Single => match c {
-                '\'' => quote = Quote::None,
-                c => word.push(c),
-            },
+            Quote::Single if c == '\'' => quote = Quote::None,
+            Quote::Single => word.push(c),
             Quote::Double => match c {
                 '"' => quote = Quote::None,
                 '\\' => match chars.next()? {
                     escaped @ ('"' | '\\') => word.push(escaped),
                     '$' | '`' | '\n' => return None,
-                    other => {
-                        word.push('\\');
-                        word.push(other);
-                    }
+                    other => word.extend(['\\', other]),
                 },
                 '$' | '`' | '!' => return None,
                 c => word.push(c),
             },
             Quote::None => match c {
                 ' ' | '\t' => {
-                    if in_word {
+                    if std::mem::take(&mut in_word) {
                         words.push(std::mem::take(&mut word));
-                        in_word = false;
                     }
                 }
-                '\'' => {
-                    quote = Quote::Single;
-                    in_word = true;
-                }
-                '"' => {
-                    quote = Quote::Double;
-                    in_word = true;
-                }
+                '\'' => (quote, in_word) = (Quote::Single, true),
+                '"' => (quote, in_word) = (Quote::Double, true),
                 '\\' => match chars.next()? {
                     '\n' => return None,
                     escaped => {
@@ -455,13 +438,13 @@ fn shell_words(command: &str) -> Option<Vec<String>> {
             },
         }
     }
-    if !matches!(quote, Quote::None) {
-        return None;
-    }
-    if in_word {
-        words.push(word);
-    }
-    Some(words)
+
+    matches!(quote, Quote::None).then(|| {
+        if in_word {
+            words.push(word);
+        }
+        words
+    })
 }
 
 /// Hidden protocol instructions for a gate chat. Harnesses append them to

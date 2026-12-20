@@ -6,20 +6,44 @@ use serde_json::Value;
 
 use crate::models::{SessionMode, StepType};
 
-use super::route::validate_route_config;
-use super::{StepAddress, StepEdgeSession, WorkflowBundleManifest};
+use super::route::{RouteValidationContext, validate_route_config};
+use super::{
+    StepAddress, StepEdge, StepEdgeSession, WorkflowBundleManifest, WorkflowEdge, WorkflowManifest,
+};
 
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+struct ValidatedNamespaces {
+    workflows: BTreeMap<String, usize>,
+    step_maps: Vec<BTreeMap<String, usize>>,
+    step_addresses: BTreeSet<StepAddress>,
+}
+
 pub(super) fn validate_bundle(
     bundle: &WorkflowBundleManifest,
 ) -> Result<(), ManifestValidationError> {
+    let namespaces = validate_workflows(&bundle.workflows)?;
+    let outgoing_step_edges = validate_step_edges(&bundle.step_edges, &namespaces.step_addresses)?;
+    let outgoing_workflow_edges = validate_workflow_edges(
+        &bundle.workflow_edges,
+        &namespaces.workflows,
+        &namespaces.step_addresses,
+    )?;
+
+    validate_post_graph_step_configs(
+        &bundle.workflows,
+        &namespaces,
+        &outgoing_step_edges,
+        &outgoing_workflow_edges,
+    )
+}
+
+fn validate_workflows(
+    manifest_workflows: &[WorkflowManifest],
+) -> Result<ValidatedNamespaces, ManifestValidationError> {
     let mut workflows = BTreeMap::new();
-    let mut step_maps = BTreeMap::new();
-    for (index, workflow) in bundle.workflows.iter().enumerate() {
+    let mut step_maps = Vec::with_capacity(manifest_workflows.len());
+    let mut step_addresses = BTreeSet::new();
+
+    for (index, workflow) in manifest_workflows.iter().enumerate() {
         let path = format!("workflows[{index}]");
         require_ref(&workflow.workflow_ref, format!("{path}.workflow_ref"))?;
         require_text(&workflow.name, format!("{path}.name"))?;
@@ -43,33 +67,7 @@ pub(super) fn validate_bundle(
             ));
         }
 
-        let mut steps = BTreeMap::new();
-        for (step_index, step) in workflow.steps.iter().enumerate() {
-            let step_path = format!("{path}.steps[{step_index}]");
-            require_ref(&step.step_ref, format!("{step_path}.step_ref"))?;
-            require_text(&step.name, format!("{step_path}.name"))?;
-            if steps.insert(step.step_ref.clone(), step_index).is_some() {
-                return Err(ManifestValidationError::new(
-                    format!("{step_path}.step_ref"),
-                    format!(
-                        "duplicate step ref {:?} in workflow {:?}",
-                        step.step_ref, workflow.workflow_ref
-                    ),
-                ));
-            }
-            if matches!(step.step_type, StepType::Unsupported(_)) {
-                return Err(ManifestValidationError::new(
-                    format!("{step_path}.step_type"),
-                    format!("unsupported step type {:?}", step.step_type.as_str()),
-                ));
-            }
-            validate_step_config(step, &step_path)?;
-            validate_json_object_or_null(
-                step.persistence_options.as_ref(),
-                format!("{step_path}.persistence_options"),
-            )?;
-        }
-
+        let steps = validate_workflow_steps(workflow, &path, &mut step_addresses)?;
         if let Some(initial) = &workflow.initial_step {
             validate_step_address(
                 initial,
@@ -79,23 +77,59 @@ pub(super) fn validate_bundle(
                 "initial step",
             )?;
         }
-        step_maps.insert(workflow.workflow_ref.clone(), steps);
+        step_maps.push(steps);
     }
 
-    let step_addresses = bundle
-        .workflows
-        .iter()
-        .flat_map(|workflow| {
-            workflow
-                .steps
-                .iter()
-                .map(move |step| StepAddress::new(&workflow.workflow_ref, &step.step_ref))
-        })
-        .collect::<BTreeSet<_>>();
+    Ok(ValidatedNamespaces {
+        workflows,
+        step_maps,
+        step_addresses,
+    })
+}
 
+fn validate_workflow_steps(
+    workflow: &WorkflowManifest,
+    workflow_path: &str,
+    step_addresses: &mut BTreeSet<StepAddress>,
+) -> Result<BTreeMap<String, usize>, ManifestValidationError> {
+    let mut steps = BTreeMap::new();
+    for (step_index, step) in workflow.steps.iter().enumerate() {
+        let step_path = format!("{workflow_path}.steps[{step_index}]");
+        require_ref(&step.step_ref, format!("{step_path}.step_ref"))?;
+        require_text(&step.name, format!("{step_path}.name"))?;
+        if steps.insert(step.step_ref.clone(), step_index).is_some() {
+            return Err(ManifestValidationError::new(
+                format!("{step_path}.step_ref"),
+                format!(
+                    "duplicate step ref {:?} in workflow {:?}",
+                    step.step_ref, workflow.workflow_ref
+                ),
+            ));
+        }
+        if matches!(step.step_type, StepType::Unsupported(_)) {
+            return Err(ManifestValidationError::new(
+                format!("{step_path}.step_type"),
+                format!("unsupported step type {:?}", step.step_type.as_str()),
+            ));
+        }
+        validate_step_config(step, &step_path)?;
+        validate_json_object_or_null(
+            step.persistence_options.as_ref(),
+            format!("{step_path}.persistence_options"),
+        )?;
+        step_addresses.insert(StepAddress::new(&workflow.workflow_ref, &step.step_ref));
+    }
+    Ok(steps)
+}
+
+fn validate_step_edges(
+    edges: &[StepEdge],
+    step_addresses: &BTreeSet<StepAddress>,
+) -> Result<BTreeMap<StepAddress, BTreeSet<StepAddress>>, ManifestValidationError> {
     let mut step_edges = BTreeSet::new();
     let mut outgoing_step_edges: BTreeMap<StepAddress, BTreeSet<StepAddress>> = BTreeMap::new();
-    for (index, edge) in bundle.step_edges.iter().enumerate() {
+
+    for (index, edge) in edges.iter().enumerate() {
         let path = format!("step_edges[{index}]");
         if edge.from.workflow_ref != edge.to.workflow_ref {
             return Err(ManifestValidationError::new(
@@ -119,10 +153,9 @@ pub(super) fn validate_bundle(
             ));
         }
         if let Some(session) = &edge.session {
-            validate_edge_session(session, &edge.from, &step_addresses, &path)?;
+            validate_edge_session(session, &edge.from, step_addresses, &path)?;
         }
-        let key = (edge.from.clone(), edge.to.clone());
-        if !step_edges.insert(key) {
+        if !step_edges.insert((edge.from.clone(), edge.to.clone())) {
             return Err(ManifestValidationError::new(
                 path,
                 "duplicate step edge (same endpoints)",
@@ -134,18 +167,25 @@ pub(super) fn validate_bundle(
             .insert(edge.to.clone());
     }
 
-    let workflow_refs = workflows.keys().cloned().collect::<BTreeSet<_>>();
-    let mut workflow_edges = BTreeSet::new();
+    Ok(outgoing_step_edges)
+}
+
+fn validate_workflow_edges(
+    edges: &[WorkflowEdge],
+    workflows: &BTreeMap<String, usize>,
+    step_addresses: &BTreeSet<StepAddress>,
+) -> Result<BTreeSet<(String, String)>, ManifestValidationError> {
     let mut outgoing_workflow_edges = BTreeSet::new();
-    for (index, edge) in bundle.workflow_edges.iter().enumerate() {
+
+    for (index, edge) in edges.iter().enumerate() {
         let path = format!("workflow_edges[{index}]");
-        if !workflow_refs.contains(&edge.from_workflow_ref) {
+        if !workflows.contains_key(&edge.from_workflow_ref) {
             return Err(ManifestValidationError::new(
                 format!("{path}.from_workflow_ref"),
                 format!("unresolved workflow ref {:?}", edge.from_workflow_ref),
             ));
         }
-        if !workflow_refs.contains(&edge.to_workflow_ref) {
+        if !workflows.contains_key(&edge.to_workflow_ref) {
             return Err(ManifestValidationError::new(
                 format!("{path}.to_workflow_ref"),
                 format!("unresolved workflow ref {:?}", edge.to_workflow_ref),
@@ -165,23 +205,30 @@ pub(super) fn validate_bundle(
                 ));
             }
         }
-        let key = (edge.from_workflow_ref.clone(), edge.to_workflow_ref.clone());
-        if !workflow_edges.insert(key) {
+        if !outgoing_workflow_edges
+            .insert((edge.from_workflow_ref.clone(), edge.to_workflow_ref.clone()))
+        {
             return Err(ManifestValidationError::new(
                 path,
                 "duplicate workflow edge (same endpoints)",
             ));
         }
-        outgoing_workflow_edges
-            .insert((edge.from_workflow_ref.clone(), edge.to_workflow_ref.clone()));
     }
 
-    // Route targets are validated after the complete workflow and graph
-    // namespaces are known, so declaration order does not matter.
-    for (workflow_index, workflow) in bundle.workflows.iter().enumerate() {
-        let steps = step_maps
-            .get(&workflow.workflow_ref)
-            .expect("step map is created with every workflow");
+    Ok(outgoing_workflow_edges)
+}
+
+fn validate_post_graph_step_configs(
+    manifest_workflows: &[WorkflowManifest],
+    namespaces: &ValidatedNamespaces,
+    outgoing_step_edges: &BTreeMap<StepAddress, BTreeSet<StepAddress>>,
+    outgoing_workflow_edges: &BTreeSet<(String, String)>,
+) -> Result<(), ManifestValidationError> {
+    for (workflow_index, (workflow, steps)) in manifest_workflows
+        .iter()
+        .zip(&namespaces.step_maps)
+        .enumerate()
+    {
         for (step_index, step) in workflow.steps.iter().enumerate() {
             if step.step_type == StepType::WaitChildren
                 && let Some(session) = step
@@ -202,14 +249,17 @@ pub(super) fn validate_bundle(
                 .as_ref()
                 .and_then(|config| config.get("route_config"))
             {
+                let ctx = RouteValidationContext {
+                    workflow_ref: &workflow.workflow_ref,
+                    local_steps: steps,
+                    workflows: &namespaces.workflows,
+                    outgoing_steps: outgoing_step_edges
+                        .get(&StepAddress::new(&workflow.workflow_ref, &step.step_ref)),
+                    outgoing_workflows: outgoing_workflow_edges,
+                };
                 validate_route_config(
                     route_config,
-                    &workflow.workflow_ref,
-                    steps,
-                    &workflows,
-                    outgoing_step_edges
-                        .get(&StepAddress::new(&workflow.workflow_ref, &step.step_ref)),
-                    &outgoing_workflow_edges,
+                    &ctx,
                     format!("workflows[{workflow_index}].steps[{step_index}].config.route_config"),
                 )?;
             }
@@ -219,36 +269,31 @@ pub(super) fn validate_bundle(
     Ok(())
 }
 
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn validate_step_config(
     step: &super::StepManifest,
     step_path: &str,
 ) -> Result<(), ManifestValidationError> {
     let path = format!("{step_path}.config");
-    let Some(config) = &step.config else {
-        if step.step_type.config_fields().is_some() {
+    let (config, allowed) = match (&step.config, step.step_type.config_fields()) {
+        (None, None) => return Ok(()),
+        (None, Some(_)) => {
             return Err(ManifestValidationError::new(
                 path,
                 "config must be an object",
             ));
         }
-        return Ok(());
+        (Some(_), None) => {
+            return Err(ManifestValidationError::new(
+                path,
+                "config must be null for this step type",
+            ));
+        }
+        (Some(config), Some(allowed)) => (config, allowed),
     };
-    if step.step_type.config_fields().is_none() {
-        return Err(ManifestValidationError::new(
-            path,
-            "config must be null for this step type",
-        ));
-    }
+
     let object = config.as_object().ok_or_else(|| {
         ManifestValidationError::new(&path, "config must be a JSON object or null")
     })?;
-    let allowed = step.step_type.config_fields().expect("checked above");
     for key in object.keys() {
         if key != "version" && !allowed.contains(&key.as_str()) {
             return Err(ManifestValidationError::new(
@@ -274,15 +319,29 @@ fn validate_step_config(
             "unsupported step config version",
         ));
     }
-    let decode_error = match &step.step_type {
+
+    validate_typed_step_config(&step.step_type, config, path)
+}
+
+fn validate_typed_step_config(
+    step_type: &StepType,
+    config: &Value,
+    path: String,
+) -> Result<(), ManifestValidationError> {
+    let decode_error = match step_type {
         StepType::LlmInference => decode_config::<crate::models::LlmInferenceConfig>(config),
         StepType::StructuredInference => {
             decode_config::<crate::models::StructuredInferenceConfig>(config)
         }
         StepType::Route => decode_config::<crate::models::RouteConfig>(config),
         StepType::WaitChildren => decode_config::<crate::models::WaitChildrenConfig>(config),
-        _ => None,
+        StepType::Execute
+        | StepType::HumanInput
+        | StepType::Stop
+        | StepType::Finish
+        | StepType::Unsupported(_) => None,
     };
+
     if let Some((field_path, message)) = decode_error {
         let field_path = if field_path.is_empty() {
             message

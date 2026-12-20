@@ -17,16 +17,15 @@ pub(crate) enum Source {
     WorkingTree,
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn open_head(repo: &Repository) -> Result<Oid, AnchorError> {
     Ok(repo
         .head()
-        .map_err(|error| match error.code() {
-            ErrorCode::UnbornBranch | ErrorCode::NotFound => AnchorError::UnbornHead,
-            _ => error.into(),
+        .map_err(|error| {
+            if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) {
+                AnchorError::UnbornHead
+            } else {
+                error.into()
+            }
         })?
         .peel_to_commit()?
         .id())
@@ -61,17 +60,10 @@ pub(crate) fn commit_file(
 
 /// `relative` (a normalized repository path) in the working tree; `None`
 /// when absent.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn working_file(
     repo: &Repository,
     relative: &str,
 ) -> Result<Option<Vec<u8>>, AnchorError> {
-    // The app only opens user-selected checkouts. Within that trust
-    // boundary, reject directory symlinks before the recorder reads the Git
-    // path. The final component may itself be a Git symlink.
     let root = repo
         .workdir()
         .ok_or(AnchorError::NotRepository)?
@@ -95,11 +87,12 @@ pub(crate) fn working_file(
         }
         Err(_) => return Err(AnchorError::Unreadable),
     }
+
     let limits = Limits::default();
     match git::read_side(&root, relative, &limits, &mut CacheBudget::new(&limits)) {
         Side::Content { bytes, .. } => Ok(Some(bytes.to_vec())),
         Side::Absent => Ok(None),
-        _ => Err(AnchorError::Unreadable),
+        Side::Opaque { .. } | Side::Unreadable => Err(AnchorError::Unreadable),
     }
 }
 

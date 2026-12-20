@@ -1,15 +1,23 @@
 #![allow(unused_must_use)]
 
-use super::*;
-use crate::commands::chat_catalog::{
-    enqueue, exchange, load, merge, save,
-    storage::retry_rejections,
+use super::super::{
+    apply_entry, deliver_or_log, enqueue_entity,
+    entity::fetch_pages,
+    storage::{decode, encode, retry_rejections},
     tests::{accept, empty_thread_snapshot, payload},
-    EntityKind, ThreadId,
+    write_expected_diagnostic, EntityKind, HistoryQuery, ReviewThreadInput, ThreadId,
 };
+use super::*;
+use crate::commands::chat_catalog::{enqueue, exchange, load, merge, save};
 use hegel::{generators as gs, TestCase};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use vertebrae_sacrum_client::SacrumConfig;
 use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
 
@@ -53,59 +61,141 @@ async fn writes(server: &MockServer) -> Vec<(String, String, String)> {
         .collect()
 }
 
+async fn write_ids(server: &MockServer) -> Vec<String> {
+    writes(server)
+        .await
+        .into_iter()
+        .map(|(_, chat, _)| chat)
+        .collect()
+}
+
+fn json_ok(body: Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(body)
+}
+
 fn accepted(body: &Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({"data": accept(body, 1)}))
+    json_ok(json!({"data": accept(body, 1)}))
+}
+
+fn error_response(message: &str, code: Option<&str>) -> ResponseTemplate {
+    let err = match code {
+        Some(code) => json!({"message": message, "code": code}),
+        None => json!({"message": message}),
+    };
+    json_ok(json!({"errors": [err]}))
+}
+
+fn catalog_response(entries: Value) -> ResponseTemplate {
+    json_ok(json!({"data": {"chatCatalog": {"entries": entries, "nextCursor": null}}}))
+}
+
+fn catalog_file(catalog: &Catalog) -> (tempfile::TempDir, PathBuf, DurableCatalog) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.json");
+    save(&path, catalog).unwrap();
+    let store = DurableCatalog::load(path.clone()).unwrap();
+    (dir, path, store)
+}
+
+fn expected_diagnostics(path: &Path, catalog: &Catalog) -> Value {
+    assert!(!path.with_extension("expected.json").exists());
+    let expected_path = write_expected_diagnostic(path, catalog).unwrap();
+    serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap()
+}
+
+fn thread_key(uuid: Uuid) -> EntityKey {
+    EntityKey::Thread(ThreadId(uuid))
+}
+
+fn discussion_payload(id: u8, parent: &str) -> Value {
+    let mut value = payload(id);
+    value["metadata"]["kind"] = json!("discussion");
+    value["parent_chat_id"] = json!(parent);
+    value
+}
+
+fn deleted_payload(mut value: Value) -> Value {
+    value["deleted"] = json!(true);
+    value
+}
+
+fn merge_entry(
+    catalog: &mut Catalog,
+    project: &str,
+    id: &EntityKey,
+    revision: u64,
+    payload: Value,
+) -> super::super::Mutation {
+    merge(
+        catalog,
+        project,
+        Entry {
+            id: id.clone(),
+            revision,
+            payload,
+        },
+    )
+}
+
+fn thread_payload(parent: &str) -> Value {
+    json!({"parent_chat_id": parent, "path": "src/lib.rs", "deleted": false})
+}
+
+fn linked_discussion(parent: &str, thread: Uuid) -> Value {
+    let mut discussion = discussion_payload(1, parent);
+    discussion["review_thread_id"] = json!(thread);
+    discussion
+}
+
+fn accept_catalog_entry(body: &Value) -> ResponseTemplate {
+    if body["query"].as_str().unwrap().contains("putReviewThread") {
+        let vars = &body["variables"];
+        let payload: Value = serde_json::from_str(vars["v"].as_str().unwrap()).unwrap();
+        return json_ok(json!({
+            "data": {"putReviewThread": {"status": "accepted", "entry": {
+                "threadId": vars["c"],
+                "revision": vars["r"].as_u64().unwrap() + 1,
+                "payload": payload
+            }}}
+        }));
+    }
+    accepted(body)
 }
 
 #[tokio::test]
 async fn contracted_rejections_are_persisted_and_other_writes_continue() {
     for rejected_mask in 0..16 {
         let (server, client) = server(move |body| {
-            let vars = &body["variables"];
-            let chat: u8 = vars["c"].as_str().unwrap().parse().unwrap();
+            let chat: u8 = body["variables"]["c"].as_str().unwrap().parse().unwrap();
             if rejected_mask & (1 << chat) != 0 {
                 let code = if chat % 2 == 0 {
                     "invalid_payload"
                 } else {
                     "not_found"
                 };
-                return ResponseTemplate::new(200).set_body_json(json!({
-                    "errors": [{"message": "rejected", "code": code}]
-                }));
+                return error_response("rejected", Some(code));
             }
             accepted(body)
         })
         .await;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("catalog.json");
         let mut catalog = Catalog::default();
         for chat in 0..4 {
             let project = if chat < 2 { "project" } else { "other" };
-            let _ = enqueue(&mut catalog, project, &chat.to_string(), payload(chat));
+            enqueue(&mut catalog, project, &chat.to_string(), payload(chat));
         }
-        save(&path, &catalog).unwrap();
-        let mut store = DurableCatalog::load(path.clone()).unwrap();
+        let (_dir, path, mut store) = catalog_file(&catalog);
         for project in ["project", "other"] {
             deliver(&client, project, "machine", &mut store)
                 .await
                 .unwrap();
         }
 
-        assert_eq!(
-            writes(&server)
-                .await
-                .into_iter()
-                .map(|(_, chat, _)| chat)
-                .collect::<Vec<_>>(),
-            ["0", "1", "2", "3"]
-        );
+        assert_eq!(write_ids(&server).await, ["0", "1", "2", "3"]);
         let catalog = load(&path).unwrap();
-        assert!(!path.with_extension("expected.json").exists());
-        let expected_path = super::super::write_expected_diagnostic(&path, &catalog).unwrap();
-        let diagnostics: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
+        let diagnostics = expected_diagnostics(&path, &catalog);
         for chat in 0..4 {
             let project = if chat < 2 { "project" } else { "other" };
-            let record = &catalog.chat(project, &chat.to_string()).unwrap();
+            let record = catalog.chat(project, &chat.to_string()).unwrap();
             if rejected_mask & (1 << chat) == 0 {
                 assert_eq!(record.remote.payload, payload(chat));
                 assert!(record.desired().is_none());
@@ -126,13 +216,12 @@ async fn contracted_rejections_are_persisted_and_other_writes_continue() {
 
 #[tokio::test]
 async fn transport_errors_preserve_unsent_intents_after_partial_delivery() {
-    for response in [
+    let responses = [
         ResponseTemplate::new(503),
-        ResponseTemplate::new(200).set_body_json(json!({"errors": [{"message": "unavailable"}]})),
-        ResponseTemplate::new(200).set_body_json(json!({
-            "errors": [{"message": "unavailable", "code": "service_unavailable"}]
-        })),
-    ] {
+        error_response("unavailable", None),
+        error_response("unavailable", Some("service_unavailable")),
+    ];
+    for response in responses {
         for failed_chat in ["a", "b", "c"] {
             let response = response.clone();
             let (server, client) = server(move |body| {
@@ -143,28 +232,20 @@ async fn transport_errors_preserve_unsent_intents_after_partial_delivery() {
                 }
             })
             .await;
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("catalog.json");
             let mut catalog = Catalog::default();
             let chats = ["a", "b", "c"];
             for chat in chats {
-                let _ = enqueue(&mut catalog, "project", chat, payload(1));
+                enqueue(&mut catalog, "project", chat, payload(1));
             }
-            save(&path, &catalog).unwrap();
+            let (_dir, path, mut store) = catalog_file(&catalog);
             let original = load(&path).unwrap();
-            let mut store = DurableCatalog::load(path.clone()).unwrap();
             assert!(deliver(&client, "project", "machine", &mut store)
                 .await
                 .is_err());
+
             let persisted = load(&path).unwrap();
-            assert_eq!(
-                writes(&server)
-                    .await
-                    .into_iter()
-                    .map(|(_, chat, _)| chat)
-                    .collect::<Vec<_>>(),
-                chats[..=chats.iter().position(|chat| *chat == failed_chat).unwrap()]
-            );
+            let failed_pos = chats.iter().position(|chat| *chat == failed_chat).unwrap();
+            assert_eq!(write_ids(&server).await, chats[..=failed_pos]);
             for chat in chats {
                 let record = persisted.chat("project", chat).unwrap();
                 if chat < failed_chat {
@@ -185,37 +266,30 @@ async fn transport_errors_preserve_unsent_intents_after_partial_delivery() {
 async fn recovery_delivers_main_chats_before_discussions_and_parents_before_children() {
     let (server, client) = server(|body| {
         if body["variables"]["c"].is_null() {
-            return ResponseTemplate::new(200).set_body_json(json!({
-                "data": {"chatCatalog": {"entries": [], "nextCursor": null}}
-            }));
+            return catalog_response(json!([]));
         }
         accepted(body)
     })
     .await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
     let mut catalog = Catalog::default();
-    let mut discussion = payload(1);
-    discussion["metadata"]["kind"] = json!("discussion");
-    discussion["parent_chat_id"] = json!("z-parent");
-    enqueue(&mut catalog, "project", "a-discussion", discussion);
+    enqueue(
+        &mut catalog,
+        "project",
+        "a-discussion",
+        discussion_payload(1, "z-parent"),
+    );
     let mut child = payload(2);
     child["parent_chat_id"] = json!("z-parent");
     enqueue(&mut catalog, "project", "b-chat", child);
     enqueue(&mut catalog, "project", "y-unrelated-main", payload(3));
     enqueue(&mut catalog, "project", "z-parent", payload(4));
-    save(&path, &catalog).unwrap();
 
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let (_dir, _path, mut store) = catalog_file(&catalog);
     exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     assert_eq!(
-        writes(&server)
-            .await
-            .into_iter()
-            .map(|(_, chat, _)| chat)
-            .collect::<Vec<_>>(),
+        write_ids(&server).await,
         ["y-unrelated-main", "z-parent", "b-chat", "a-discussion"]
     );
     assert!(store
@@ -226,31 +300,18 @@ async fn recovery_delivers_main_chats_before_discussions_and_parents_before_chil
 
 #[tokio::test]
 async fn rejected_child_is_discarded_once_recovery_observes_remote_parent_tombstone() {
-    let mut deleted = payload(3);
-    deleted["deleted"] = json!(true);
+    let deleted = deleted_payload(payload(3));
     let (server, client) = server(move |body| match body["variables"]["c"].as_str() {
-        None => ResponseTemplate::new(200).set_body_json(json!({
-            "data": {"chatCatalog": {"entries": [{
-                "chatId": "parent",
-                "revision": 2,
-                "payload": deleted,
-            }], "nextCursor": null}}
-        })),
-        Some("child") => ResponseTemplate::new(200).set_body_json(json!({
-            "errors": [{"message": "not found", "code": "not_found"}]
-        })),
+        None => catalog_response(json!([{"chatId": "parent", "revision": 2, "payload": deleted}])),
+        Some("child") => error_response("not found", Some("not_found")),
         Some(_) => accepted(body),
     })
     .await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
     let mut catalog = Catalog::default();
-    let mut child = payload(1);
-    child["metadata"]["kind"] = json!("discussion");
-    child["parent_chat_id"] = json!("parent");
-    let _ = enqueue(&mut catalog, "project", "child", child.clone());
-    save(&path, &catalog).unwrap();
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let child = discussion_payload(1, "parent");
+    enqueue(&mut catalog, "project", "child", child.clone());
+    let (_dir, path, mut store) = catalog_file(&catalog);
+
     deliver(&client, "project", "machine", &mut store)
         .await
         .unwrap();
@@ -261,12 +322,12 @@ async fn rejected_child_is_discarded_once_recovery_observes_remote_parent_tombst
 
     let mut ordinary_child = payload(2);
     ordinary_child["parent_chat_id"] = json!("parent");
-    let _ = store
-        .apply(|catalog| enqueue(catalog, "project", "ordinary-child", ordinary_child.clone()));
+    store.apply(|catalog| enqueue(catalog, "project", "ordinary-child", ordinary_child.clone()));
     exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
+
+    let mut store = DurableCatalog::load(path).unwrap();
     assert!(store.catalog().chat("project", "child").is_none());
     assert_eq!(
         store
@@ -277,18 +338,11 @@ async fn rejected_child_is_discarded_once_recovery_observes_remote_parent_tombst
             .payload["deleted"],
         true
     );
-    let _ = store.apply(|catalog| enqueue(catalog, "project", "child", child));
+    store.apply(|catalog| enqueue(catalog, "project", "child", child));
     deliver(&client, "project", "machine", &mut store)
         .await
         .unwrap();
-    assert_eq!(
-        writes(&server)
-            .await
-            .into_iter()
-            .map(|(_, chat, _)| chat)
-            .collect::<Vec<_>>(),
-        ["child", "ordinary-child"]
-    );
+    assert_eq!(write_ids(&server).await, ["child", "ordinary-child"]);
     assert!(store.catalog().chat("project", "child").is_none());
     assert_eq!(
         store
@@ -305,34 +359,29 @@ async fn rejected_child_is_discarded_once_recovery_observes_remote_parent_tombst
 async fn recovery_retries_the_same_mutation_only_in_the_recovered_project() {
     let (server, client) = server(|body| {
         if body["variables"]["c"].is_null() {
-            return ResponseTemplate::new(200).set_body_json(json!({
-                "data": {"chatCatalog": {"entries": [], "nextCursor": null}}
-            }));
+            return catalog_response(json!([]));
         }
         accepted(body)
     })
     .await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
     let mut catalog = Catalog::default();
     for project in ["project", "other"] {
-        let _ = enqueue(&mut catalog, project, "chat", payload(1));
-        let _ = apply_outcome(
+        enqueue(&mut catalog, project, "chat", payload(1));
+        apply_outcome(
             &mut catalog,
             project,
             &EntityKey::chat("chat"),
             Outcome::Rejected(RejectionCode::NotFound),
         );
     }
-    save(&path, &catalog).unwrap();
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let (_dir, path, mut store) = catalog_file(&catalog);
     let mutation = store
         .catalog()
         .chat("project", "chat")
         .unwrap()
         .mutation_id()
         .to_owned();
-    let _ = store.apply(|catalog| enqueue(catalog, "project", "chat", payload(1)));
+    store.apply(|catalog| enqueue(catalog, "project", "chat", payload(1)));
     deliver(&client, "project", "machine", &mut store)
         .await
         .unwrap();
@@ -346,12 +395,9 @@ async fn recovery_retries_the_same_mutation_only_in_the_recovered_project() {
         [("project".into(), "chat".into(), mutation)]
     );
     let catalog = load(&path).unwrap();
-    assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
-    assert!(catalog
-        .chat("project", "chat")
-        .unwrap()
-        .rejection_code()
-        .is_none());
+    let project_chat = catalog.chat("project", "chat").unwrap();
+    assert!(project_chat.desired().is_none());
+    assert!(project_chat.rejection_code().is_none());
     assert_eq!(
         catalog.chat("other", "chat").unwrap().rejection_code(),
         Some(RejectionCode::NotFound)
@@ -361,7 +407,6 @@ async fn recovery_retries_the_same_mutation_only_in_the_recovered_project() {
 #[test]
 fn ordering_matches_an_exhaustive_small_graph_oracle() {
     let names = ["a", "b", "c"];
-    // Parents 0..=2 refer to nodes, 3 to a missing parent, 4 to no parent.
     for graph in 0..125 {
         let parents = [graph % 5, graph / 5 % 5, graph / 25];
         for pending in 0..8 {
@@ -378,14 +423,13 @@ fn ordering_matches_an_exhaustive_small_graph_oracle() {
                     if discussions & (1 << node) != 0 {
                         desired["metadata"]["kind"] = json!("discussion");
                     }
-                    let id = EntityKey::chat(chat);
                     if pending & (1 << node) != 0 {
-                        let _ = enqueue(&mut catalog, "project", chat, desired.clone());
+                        enqueue(&mut catalog, "project", chat, desired.clone());
                         expected.insert(node);
                     } else {
-                        catalog.upsert("project", &id);
+                        catalog.upsert("project", &EntityKey::chat(chat));
                     }
-                    let _ = enqueue(&mut catalog, "other", chat, desired);
+                    enqueue(&mut catalog, "other", chat, desired);
                 }
                 let actual = pending_order(&catalog, "project");
                 assert_eq!(actual.len(), expected.len());
@@ -400,7 +444,6 @@ fn ordering_matches_an_exhaustive_small_graph_oracle() {
                         .filter(|candidate| !expected.contains(&parents[*candidate]))
                         .collect();
                     if ready.is_empty() {
-                        // A parent walk must return to this node for it to be on a cycle.
                         let mut ancestor = parents[node];
                         assert!(
                             (0..names.len()).any(|_| {
@@ -442,17 +485,19 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
         let chat = ["a", "b"][node];
         match op {
             0..=1 => {
-                let mut desired = payload(value);
-                desired["metadata"]["kind"] = json!("discussion");
-                desired["parent_chat_id"] = json!("parent");
-                enqueue(&mut catalog, "project", chat, desired);
+                enqueue(
+                    &mut catalog,
+                    "project",
+                    chat,
+                    discussion_payload(value, "parent"),
+                );
                 if !parent_deleted && intent[node].or(acknowledged[node]) != Some(value) {
                     intent[node] = Some(value);
                     rejected[node] = false;
                 }
             }
             2 if intent[node].is_some() => {
-                let _ = apply_outcome(
+                apply_outcome(
                     &mut catalog,
                     "project",
                     &EntityKey::chat(chat),
@@ -462,18 +507,14 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
             }
             3..=5 => {
                 if op == 4 {
-                    let _ = retry_rejections(&mut catalog, "project");
+                    retry_rejections(&mut catalog, "project");
                     rejected.fill(false);
                 }
                 let writes = pending_order(&catalog, "project");
-                let expected: Vec<_> = (0..2)
+                let mut all_ids: Vec<_> = (0..2)
                     .filter(|&n| intent[n].is_some() && !rejected[n])
+                    .map(|n| EntityKey::chat(["a", "b"][n]))
                     .collect();
-                let expected_ids: Vec<_> = expected
-                    .iter()
-                    .map(|&n| EntityKey::chat(["a", "b"][n]))
-                    .collect();
-                let mut all_ids = expected_ids;
                 if local_tombstone {
                     all_ids.insert(0, EntityKey::chat("parent"));
                 }
@@ -504,24 +545,21 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
                         let n = usize::from(entry.id.to_string() == "b");
                         acknowledged[n] = intent[n].take();
                     }
-                    let _ = apply_outcome(&mut catalog, "project", &id, Outcome::Accepted(entry));
+                    apply_outcome(&mut catalog, "project", &id, Outcome::Accepted(entry));
                 }
             }
             6 if !parent_deleted => {
-                let mut deleted = payload(0);
-                deleted["deleted"] = json!(true);
+                let deleted = deleted_payload(payload(0));
                 if value % 2 == 0 {
-                    let _ = enqueue(&mut catalog, "project", "parent", deleted);
+                    enqueue(&mut catalog, "project", "parent", deleted);
                     local_tombstone = true;
                 } else {
-                    let _ = merge(
+                    merge_entry(
                         &mut catalog,
                         "project",
-                        Entry {
-                            id: EntityKey::chat("parent"),
-                            revision: 1,
-                            payload: deleted,
-                        },
+                        &EntityKey::chat("parent"),
+                        1,
+                        deleted,
                     );
                     local_tombstone = false;
                     parent_deleted = true;
@@ -553,42 +591,12 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
     }
 }
 
-fn thread_payload(parent: &str) -> Value {
-    json!({"parent_chat_id": parent, "path": "src/lib.rs", "deleted": false})
-}
-
-fn linked_discussion(parent: &str, thread: Uuid) -> Value {
-    let mut discussion = payload(1);
-    discussion["metadata"]["kind"] = json!("discussion");
-    discussion["parent_chat_id"] = json!(parent);
-    discussion["review_thread_id"] = json!(thread);
-    discussion
-}
-
-fn accept_catalog_entry(body: &Value) -> ResponseTemplate {
-    let query = body["query"].as_str().unwrap();
-    if query.contains("putReviewThread") {
-        let vars = &body["variables"];
-        let payload: Value = serde_json::from_str(vars["v"].as_str().unwrap()).unwrap();
-        return ResponseTemplate::new(200).set_body_json(json!({
-            "data": {"putReviewThread": {"status": "accepted", "entry": {
-                "threadId": vars["c"],
-                "revision": vars["r"].as_u64().unwrap() + 1,
-                "payload": payload
-            }}}
-        }));
-    }
-    accepted(body)
-}
-
 #[tokio::test]
 async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
-    let durable = path.clone();
     let thread = Uuid::new_v4();
+    let thread_id = thread_key(thread);
     let mut catalog = Catalog::default();
-    let thread_input: super::super::ReviewThreadInput = serde_json::from_value(json!({
+    let thread_input: ReviewThreadInput = serde_json::from_value(json!({
         "parentChatId": "z-parent", "path": "src/lib.rs", "side": "RIGHT",
         "homeKind": "worktree", "toolUseId": null,
         "originalCommitId": "a".repeat(40), "originalBlobId": "b".repeat(40),
@@ -597,10 +605,10 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
         "selectedText": "private selection", "review_images": "private file"
     }))
     .unwrap();
-    super::super::enqueue_entity(
+    enqueue_entity(
         &mut catalog,
         "project",
-        &EntityKey::Thread(ThreadId(thread)),
+        &thread_id,
         thread_input.into_wire(),
     );
     enqueue(
@@ -610,15 +618,15 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
         linked_discussion("z-parent", thread),
     );
     enqueue(&mut catalog, "project", "z-parent", payload(1));
-    save(&path, &catalog).unwrap();
+    let (_dir, path, mut store) = catalog_file(&catalog);
+    let durable = path.clone();
 
-    let rejected_once = std::sync::atomic::AtomicBool::new(false);
+    let rejected_once = AtomicBool::new(false);
     let (server, client) = server(move |body| {
-        let id = body["variables"]["c"].as_str().unwrap();
-        if id == "z-parent" && !rejected_once.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if body["variables"]["c"] == "z-parent" && !rejected_once.swap(true, Ordering::Relaxed) {
             let disk = load(&durable).unwrap();
             assert!(disk
-                .record("project", &EntityKey::Thread(ThreadId(thread)))
+                .record("project", &thread_key(thread))
                 .unwrap()
                 .desired()
                 .is_some());
@@ -632,7 +640,7 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
         if body["query"].as_str().unwrap().contains("putReviewThread") {
             let wire: Value =
                 serde_json::from_str(body["variables"]["v"].as_str().unwrap()).unwrap();
-            let fields: std::collections::BTreeSet<_> = wire
+            let fields: BTreeSet<_> = wire
                 .as_object()
                 .unwrap()
                 .keys()
@@ -667,32 +675,24 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
     })
     .await;
 
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
     assert!(deliver(&client, "project", "machine", &mut store)
         .await
         .is_err());
 
     let mut restarted = DurableCatalog::load(path.clone()).unwrap();
-
     assert_eq!(
         deliver(&client, "project", "machine", &mut restarted)
             .await
             .unwrap(),
         3
     );
-
-    let ids: Vec<_> = writes(&server)
-        .await
-        .into_iter()
-        .map(|(_, id, _)| id)
-        .collect();
     assert_eq!(
-        ids,
+        write_ids(&server).await,
         ["z-parent", "z-parent", &thread.to_string(), "a-discussion"]
     );
     assert!(load(&path)
         .unwrap()
-        .record("project", &EntityKey::Thread(ThreadId(thread)))
+        .record("project", &thread_id)
         .unwrap()
         .desired()
         .is_none());
@@ -703,27 +703,23 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
     let rejected = Uuid::new_v4();
     let rejected_id = rejected.to_string();
     let good = Uuid::new_v4();
-
     let (server, client) = server(move |body| {
         let vars = &body["variables"];
         if vars["c"] == rejected_id && vars["v"].as_str().unwrap().contains("src/lib.rs") {
-            return ResponseTemplate::new(200).set_body_json(json!({
-                "errors": [{"message": "invalid thread", "code": "invalid_payload"}]
-            }));
+            return error_response("invalid thread", Some("invalid_payload"));
         }
         accept_catalog_entry(body)
     })
     .await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
+
     let mut catalog = Catalog::default();
     enqueue(&mut catalog, "project", "parent", payload(1));
     enqueue(&mut catalog, "other", "unrelated", payload(2));
     for thread in [rejected, good] {
-        super::super::enqueue_entity(
+        enqueue_entity(
             &mut catalog,
             "project",
-            &EntityKey::Thread(ThreadId(thread)),
+            &thread_key(thread),
             thread_payload("parent"),
         );
     }
@@ -739,8 +735,7 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
         "discussion",
         linked_discussion("parent", good),
     );
-    save(&path, &catalog).unwrap();
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let (_dir, path, mut store) = catalog_file(&catalog);
 
     for project in ["project", "other", "project"] {
         deliver(&client, project, "machine", &mut store)
@@ -749,16 +744,10 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
     }
 
     let disk = load(&path).unwrap();
+    let rejected_row = disk.record("project", &thread_key(rejected)).unwrap();
+    assert_eq!(rejected_row.desired(), Some(&thread_payload("parent")));
     assert_eq!(
-        disk.record("project", &EntityKey::Thread(ThreadId(rejected)))
-            .unwrap()
-            .desired(),
-        Some(&thread_payload("parent"))
-    );
-    assert_eq!(
-        disk.record("project", &EntityKey::Thread(ThreadId(rejected)))
-            .unwrap()
-            .rejection_code(),
+        rejected_row.rejection_code(),
         Some(RejectionCode::InvalidPayload)
     );
     assert!(disk.chat("project", "blocked").unwrap().desired().is_some());
@@ -769,34 +758,23 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
         .is_none());
     assert!(disk.chat("other", "unrelated").unwrap().desired().is_none());
     assert_eq!(
-        writes(&server)
+        write_ids(&server)
             .await
             .iter()
-            .filter(|(_, id, _)| id == &rejected.to_string())
+            .filter(|id| *id == &rejected.to_string())
             .count(),
         1
     );
 
-    assert!(!path.with_extension("expected.json").exists());
-    let expected_path = super::super::write_expected_diagnostic(&path, &disk).unwrap();
-    let diagnostics: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
+    let diagnostics = expected_diagnostics(&path, &disk);
     assert_eq!(
         diagnostics["rejected"],
-        json!([
-            {"project_id": "project", "thread_id": rejected, "code": "invalid_payload"}
-        ])
+        json!([{"project_id": "project", "thread_id": rejected, "code": "invalid_payload"}])
     );
 
     let mut corrected = thread_payload("parent");
     corrected["path"] = json!("src/main.rs");
-    let _ = store.apply(|catalog| {
-        super::super::enqueue_entity(
-            catalog,
-            "project",
-            &EntityKey::Thread(ThreadId(rejected)),
-            corrected,
-        )
-    });
+    store.apply(|catalog| enqueue_entity(catalog, "project", &thread_key(rejected), corrected));
     store.commit(SaveTrigger::LocalEdit).unwrap();
 
     assert_eq!(
@@ -817,33 +795,24 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
 fn tombstones_discard_pending_descendants_for_both_entity_kinds() {
     let mut catalog = Catalog::default();
     let thread = Uuid::new_v4();
-
+    let thread_id = thread_key(thread);
     let thread_intent = thread_payload("parent");
     let discussion = linked_discussion("parent", thread);
-    merge(
+    merge_entry(
         &mut catalog,
         "project",
-        Entry {
-            id: EntityKey::Thread(ThreadId(thread)),
-            revision: 1,
-            payload: thread_intent.clone(),
-        },
+        &thread_id,
+        1,
+        thread_intent.clone(),
     );
 
     let mut updated = thread_intent.clone();
     updated["path"] = json!("src/main.rs");
-    super::super::enqueue_entity(
-        &mut catalog,
-        "project",
-        &EntityKey::Thread(ThreadId(thread)),
-        updated,
-    );
+    enqueue_entity(&mut catalog, "project", &thread_id, updated);
     enqueue(&mut catalog, "project", "discussion", discussion.clone());
     let parent = EntityKey::chat("parent");
     enqueue(&mut catalog, "project", "parent", payload(1));
 
-    let mut deleted_parent = payload(1);
-    deleted_parent["deleted"] = json!(true);
     apply_outcome(
         &mut catalog,
         "project",
@@ -851,61 +820,37 @@ fn tombstones_discard_pending_descendants_for_both_entity_kinds() {
         Outcome::Accepted(Entry {
             id: parent.clone(),
             revision: 2,
-            payload: deleted_parent,
+            payload: deleted_payload(payload(1)),
         }),
     );
     assert!(catalog
-        .record("project", &EntityKey::Thread(ThreadId(thread)))
+        .record("project", &thread_id)
         .unwrap()
         .desired()
         .is_none());
     assert!(pending_order(&catalog, "project").is_empty());
     assert!(catalog.chat("project", "discussion").is_none());
 
-    // A cascaded physical delete may follow a normal update at the same revision.
-    let _ = enqueue(&mut catalog, "other", "discussion", discussion.clone());
-    let _ = merge(
-        &mut catalog,
-        "other",
-        Entry {
-            id: EntityKey::Thread(ThreadId(thread)),
-            revision: 1,
-            payload: thread_intent.clone(),
-        },
-    );
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
-    save(&path, &catalog).unwrap();
-    let mut store = DurableCatalog::load(path).unwrap();
-    let mut tombstone = thread_intent.clone();
-    tombstone["deleted"] = json!(true);
-    assert!(super::super::apply_entry(
+    enqueue(&mut catalog, "other", "discussion", discussion.clone());
+    merge_entry(&mut catalog, "other", &thread_id, 1, thread_intent.clone());
+    let (_dir, _path, mut store) = catalog_file(&catalog);
+    assert!(apply_entry(
         &mut store,
         "other",
         Entry {
-            id: EntityKey::Thread(ThreadId(thread)),
+            id: thread_id.clone(),
             revision: 1,
-            payload: tombstone,
+            payload: deleted_payload(thread_intent.clone()),
         },
     )
     .unwrap());
-    let _ = store.apply(|catalog| enqueue(catalog, "other", "discussion", discussion));
+    store.apply(|catalog| enqueue(catalog, "other", "discussion", discussion));
     assert!(store.catalog().chat("other", "discussion").is_none());
-    let _ = store.apply(|catalog| {
-        merge(
-            catalog,
-            "other",
-            Entry {
-                id: EntityKey::Thread(ThreadId(thread)),
-                revision: 2,
-                payload: thread_intent,
-            },
-        )
-    });
-    let catalog = store.catalog();
+    store.apply(|catalog| merge_entry(catalog, "other", &thread_id, 2, thread_intent));
     assert_eq!(
-        catalog
-            .record("other", &EntityKey::Thread(ThreadId(thread)))
+        store
+            .catalog()
+            .record("other", &thread_id)
             .unwrap()
             .remote
             .payload["deleted"],
@@ -916,7 +861,7 @@ fn tombstones_discard_pending_descendants_for_both_entity_kinds() {
 #[hegel::test]
 fn mixed_graph_waits_for_both_references(tc: TestCase) {
     let thread = Uuid::from_u128(1);
-    let thread_key = EntityKey::Thread(ThreadId(thread));
+    let thread_id = thread_key(thread);
     let main = EntityKey::chat("main");
     let secondary = EntityKey::chat("secondary");
     let discussion = EntityKey::chat("discussion");
@@ -924,10 +869,10 @@ fn mixed_graph_waits_for_both_references(tc: TestCase) {
         (
             discussion,
             linked_discussion("secondary", thread),
-            vec![secondary.clone(), thread_key.clone()],
+            vec![secondary.clone(), thread_id.clone()],
         ),
         (secondary, payload(2), vec![]),
-        (thread_key, thread_payload("main"), vec![main.clone()]),
+        (thread_id, thread_payload("main"), vec![main.clone()]),
         (main, payload(1), vec![]),
     ];
 
@@ -935,9 +880,9 @@ fn mixed_graph_waits_for_both_references(tc: TestCase) {
     let mut catalog = Catalog::default();
     for (index, (id, payload, _)) in entries.iter().enumerate() {
         if selected & (1 << index) != 0 {
-            super::super::enqueue_entity(&mut catalog, "project", id, payload.clone());
+            enqueue_entity(&mut catalog, "project", id, payload.clone());
         }
-        super::super::enqueue_entity(&mut catalog, "other", id, payload.clone());
+        enqueue_entity(&mut catalog, "other", id, payload.clone());
     }
 
     let mut waiting: BTreeMap<_, _> = entries
@@ -961,37 +906,32 @@ fn mixed_graph_waits_for_both_references(tc: TestCase) {
 async fn conflicted_missing_thread_keeps_live_revision_and_pending_intent() {
     let (server, client) = server(|body| {
         if body["query"].as_str().unwrap().contains("putReviewThread") {
-            return ResponseTemplate::new(200).set_body_json(json!({
+            return json_ok(json!({
                 "data": {"putReviewThread": {"status": "conflict", "entry": null}}
             }));
         }
         accepted(body)
     })
     .await;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
     let mut catalog = Catalog::default();
-    let thread = EntityKey::Thread(ThreadId(Uuid::new_v4()));
-    merge(
+    let thread = thread_key(Uuid::new_v4());
+    merge_entry(
         &mut catalog,
         "project",
-        Entry {
-            id: thread.clone(),
-            revision: 8,
-            payload: thread_payload("parent"),
-        },
+        &thread,
+        8,
+        thread_payload("parent"),
     );
 
     let mut desired = thread_payload("parent");
     desired["path"] = json!("src/new.rs");
-    let _ = super::super::enqueue_entity(&mut catalog, "project", &thread, desired.clone());
+    enqueue_entity(&mut catalog, "project", &thread, desired.clone());
     let mutation = catalog
         .record("project", &thread)
         .unwrap()
         .mutation_id()
         .to_owned();
-    save(&path, &catalog).unwrap();
-    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let (_dir, path, mut store) = catalog_file(&catalog);
 
     assert_eq!(
         deliver(&client, "project", "machine", &mut store)
@@ -1009,9 +949,7 @@ async fn conflicted_missing_thread_keeps_live_revision_and_pending_intent() {
     assert!(record.is_conflicted() && !record.tombstoned());
     assert_eq!(writes(&server).await.len(), 1);
 
-    assert!(!path.with_extension("expected.json").exists());
-    let expected_path = super::super::write_expected_diagnostic(&path, &disk).unwrap();
-    let diagnostics: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
+    let diagnostics = expected_diagnostics(&path, &disk);
     assert_eq!(diagnostics["pending_threads"], json!([thread.to_string()]));
     assert_eq!(
         diagnostics["conflicted_threads"],
@@ -1023,7 +961,7 @@ async fn conflicted_missing_thread_keeps_live_revision_and_pending_intent() {
 fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: TestCase) {
     let uuid = Uuid::from_u128(7);
     let main = EntityKey::chat("main");
-    let thread = EntityKey::Thread(ThreadId(uuid));
+    let thread = thread_key(uuid);
     let discussion = EntityKey::chat("discussion");
     let main_payload = payload(1);
     let original_thread = thread_payload("main");
@@ -1034,44 +972,28 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
     let mut catalog = Catalog::default();
     for project in ["project", "other"] {
         for (id, payload) in [(&main, &main_payload), (&thread, &original_thread)] {
-            merge(
-                &mut catalog,
-                project,
-                Entry {
-                    id: id.clone(),
-                    revision: 2,
-                    payload: payload.clone(),
-                },
-            );
+            merge_entry(&mut catalog, project, id, 2, payload.clone());
         }
     }
-    super::super::enqueue_entity(
+    enqueue_entity(
         &mut catalog,
         "other",
         &discussion,
         edited_discussion.clone(),
     );
 
-    let mut main_deleted = false;
-    let mut thread_deleted = false;
-    let mut thread_pending = false;
-    let mut discussion_pending = false;
-    let mut thread_rejected = false;
+    let (mut main_deleted, mut thread_deleted) = (false, false);
+    let (mut thread_pending, mut discussion_pending, mut thread_rejected) = (false, false, false);
 
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(30));
     for _ in 0..count {
         match tc.draw(gs::integers::<u8>().max_value(7)) {
             0 => {
-                super::super::enqueue_entity(
-                    &mut catalog,
-                    "project",
-                    &thread,
-                    edited_thread.clone(),
-                );
+                enqueue_entity(&mut catalog, "project", &thread, edited_thread.clone());
                 thread_pending = !main_deleted && !thread_deleted;
             }
             1 => {
-                super::super::enqueue_entity(
+                enqueue_entity(
                     &mut catalog,
                     "project",
                     &discussion,
@@ -1080,7 +1002,7 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
                 discussion_pending = !main_deleted && !thread_deleted;
             }
             2 if thread_pending => {
-                let _ = apply_outcome(
+                apply_outcome(
                     &mut catalog,
                     "project",
                     &thread,
@@ -1089,67 +1011,35 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
                 thread_rejected = true;
             }
             3 => {
-                let _ = retry_rejections(&mut catalog, "project");
+                retry_rejections(&mut catalog, "project");
                 thread_rejected = false;
             }
             4 => {
-                let mut tombstone = main_payload.clone();
-                tombstone["deleted"] = json!(true);
-                merge(
+                merge_entry(
                     &mut catalog,
                     "project",
-                    Entry {
-                        id: main.clone(),
-                        revision: 3,
-                        payload: tombstone,
-                    },
+                    &main,
+                    3,
+                    deleted_payload(main_payload.clone()),
                 );
                 main_deleted = true;
-                thread_pending = false;
-                discussion_pending = false;
-                thread_rejected = false;
+                (thread_pending, discussion_pending, thread_rejected) = (false, false, false);
             }
             5 => {
-                let mut tombstone = original_thread.clone();
-                tombstone["deleted"] = json!(true);
-                merge(
+                merge_entry(
                     &mut catalog,
                     "project",
-                    Entry {
-                        id: thread.clone(),
-                        revision: 2,
-                        payload: tombstone,
-                    },
+                    &thread,
+                    2,
+                    deleted_payload(original_thread.clone()),
                 );
                 thread_deleted = true;
-                thread_pending = false;
-                discussion_pending = false;
-                thread_rejected = false;
+                (thread_pending, discussion_pending, thread_rejected) = (false, false, false);
             }
-            6 => {
-                let bytes = super::super::storage::encode(&catalog).unwrap();
-                catalog = super::super::storage::decode(&bytes).unwrap();
-            }
+            6 => catalog = decode(&encode(&catalog).unwrap()).unwrap(),
             7 => {
-                // Neither a stale row nor a duplicate live revision removes intent.
-                merge(
-                    &mut catalog,
-                    "project",
-                    Entry {
-                        id: thread.clone(),
-                        revision: 1,
-                        payload: edited_thread.clone(),
-                    },
-                );
-                merge(
-                    &mut catalog,
-                    "project",
-                    Entry {
-                        id: thread.clone(),
-                        revision: 2,
-                        payload: original_thread.clone(),
-                    },
-                );
+                merge_entry(&mut catalog, "project", &thread, 1, edited_thread.clone());
+                merge_entry(&mut catalog, "project", &thread, 2, original_thread.clone());
             }
             _ => {}
         }
@@ -1182,7 +1072,7 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
 
 #[tokio::test]
 async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
-    let completed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let completed = Arc::new(Mutex::new(None));
     let (server, client) = server(move |body| {
         let query = body["query"].as_str().unwrap();
         if query.contains("chatCatalog(") {
@@ -1192,19 +1082,15 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
                 assert!(query.contains("includeCompleted:false"));
                 vec![]
             };
-            return ResponseTemplate::new(200).set_body_json(json!({
-                "data": {"chatCatalog": {"entries": entries, "nextCursor": null}}
-            }));
+            return catalog_response(json!(entries));
         }
         let vars = &body["variables"];
         if vars["c"] == "still-invalid" {
-            return ResponseTemplate::new(200).set_body_json(json!({
-                "errors": [{"message": "rejected", "code": "invalid_payload"}]
-            }));
+            return error_response("rejected", Some("invalid_payload"));
         }
         let revision = vars["r"].as_u64().unwrap();
         if vars["c"] == "retry-update" && revision == 4 {
-            return ResponseTemplate::new(200).set_body_json(json!({"data": {
+            return json_ok(json!({"data": {
                 "putChatCatalog": {"status": "conflict", "entry": {
                     "chatId": "retry-update", "revision": 5, "payload": payload(1)
                 }}
@@ -1215,9 +1101,10 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
             assert_eq!(revision, 5);
             *completed.lock().unwrap() = Some(data["putChatCatalog"]["entry"].clone());
         }
-        ResponseTemplate::new(200).set_body_json(json!({"data": data}))
+        json_ok(json!({"data": data}))
     })
     .await;
+
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("catalog.json");
     let mut catalog = Catalog::default();
@@ -1228,7 +1115,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
             "project",
             "acp",
             0,
-            Some("invalid_payload"),
+            Some(RejectionCode::InvalidPayload),
             true,
         ),
         ("new", "project", "acp", 0, None, true),
@@ -1237,7 +1124,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
             "project",
             "acp",
             0,
-            Some("invalid_payload"),
+            Some(RejectionCode::InvalidPayload),
             true,
         ),
         (
@@ -1245,7 +1132,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
             "project",
             "acp",
             4,
-            Some("invalid_payload"),
+            Some(RejectionCode::InvalidPayload),
             true,
         ),
         (
@@ -1253,54 +1140,49 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
             "project",
             "codex",
             0,
-            Some("invalid_payload"),
+            Some(RejectionCode::InvalidPayload),
             false,
         ),
-        ("missing", "project", "acp", 0, Some("not_found"), false),
+        (
+            "missing",
+            "project",
+            "acp",
+            0,
+            Some(RejectionCode::NotFound),
+            false,
+        ),
         (
             "other-project",
             "other",
             "acp",
             0,
-            Some("invalid_payload"),
+            Some(RejectionCode::InvalidPayload),
             false,
         ),
     ] {
         let id = EntityKey::chat(chat);
         if revision != 0 {
-            merge(
-                &mut catalog,
-                project,
-                Entry {
-                    id: id.clone(),
-                    revision,
-                    payload: payload(1),
-                },
-            );
+            merge_entry(&mut catalog, project, &id, revision, payload(1));
         }
         let ticket = Uuid::new_v4().to_string();
         let mut desired = payload(2);
         desired["task_id"] = json!(ticket);
         desired["metadata"]["harness"] = json!(harness);
-        let _ = enqueue(&mut catalog, project, chat, desired);
+        enqueue(&mut catalog, project, chat, desired);
         let record = catalog.record_mut(project, &id).unwrap();
         if let Some(code) = rejection {
-            record.mark_rejected(match code {
-                "invalid_payload" => RejectionCode::InvalidPayload,
-                "not_found" => RejectionCode::NotFound,
-                other => panic!("unexpected rejection code {other}"),
-            });
+            record.mark_rejected(code);
         }
         if should_send {
             expected.push((id, revision, ticket, record.mutation_id().to_owned()));
         }
     }
-    let mut legacy: Value =
-        serde_json::from_slice(&super::super::storage::encode(&catalog).unwrap()).unwrap();
+    let mut legacy: Value = serde_json::from_slice(&encode(&catalog).unwrap()).unwrap();
     legacy["version"] = json!(2);
     fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
     let mut store = DurableCatalog::load(path.clone()).unwrap();
-    super::super::deliver_or_log(&client, "project", "machine", &mut store).await;
+    deliver_or_log(&client, "project", "machine", &mut store).await;
     let mut store = DurableCatalog::load(path.clone()).unwrap();
     assert_eq!(
         deliver(&client, "project", "machine", &mut store)
@@ -1308,6 +1190,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
             .unwrap(),
         0
     );
+
     let mut catalog = load(&path).unwrap();
     let mut observed = writes(&server).await;
     observed.sort();
@@ -1318,7 +1201,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         if id.to_string() == "still-invalid" {
             assert_eq!(record.rejection_code(), Some(RejectionCode::InvalidPayload));
             assert_eq!(record.visible()["task_id"], ticket);
-            let _ = retry_rejections(&mut catalog, "project");
+            retry_rejections(&mut catalog, "project");
             assert_eq!(
                 catalog.record("project", &id).unwrap().rejection_code(),
                 Some(RejectionCode::InvalidPayload)
@@ -1343,13 +1226,11 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
     expected_writes.sort();
     assert_eq!(observed, expected_writes);
 
-    let project = "project";
     for include_completed in [false, true] {
-        let query =
-            super::super::HistoryQuery::begin(store.catalog(), project, "/work", include_completed);
-        let snapshot = super::super::entity::fetch_pages(
+        let query = HistoryQuery::begin(store.catalog(), "project", "/work", include_completed);
+        let snapshot = fetch_pages(
             &client,
-            project,
+            "project",
             "machine",
             EntityKind::Chat,
             include_completed,
@@ -1375,13 +1256,14 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
 async fn stale_write_follows_the_authoritative_owner_without_retrying_the_source() {
     let (server, client) = server(|body| {
         assert!(body["query"].as_str().unwrap().contains("projectId revision"));
-        ResponseTemplate::new(200).set_body_json(json!({"data":{"putChatCatalog":{
+        json_ok(json!({"data":{"putChatCatalog":{
             "status":"conflict","entry":{"id":"chat","projectId":"new","revision":2,"payload":payload(1)}
         }}}))
-    }).await;
+    })
+    .await;
     let dir = tempfile::tempdir().unwrap();
     let mut store = DurableCatalog::load(dir.path().join("catalog.json")).unwrap();
-    let _ = store.apply(|catalog| enqueue(catalog, "old", "chat", payload(2)));
+    store.apply(|catalog| enqueue(catalog, "old", "chat", payload(2)));
     deliver(&client, "old", "machine", &mut store)
         .await
         .unwrap();

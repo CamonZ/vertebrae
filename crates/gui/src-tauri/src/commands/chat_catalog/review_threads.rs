@@ -355,10 +355,27 @@ impl RecentThreadRevisions {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+async fn open_thread_change_store(
+    state: &AppState,
+    connection_id: &str,
+    change: &ReviewThreadChange,
+) -> Result<Option<(std::path::PathBuf, DurableCatalog)>, CommandError> {
+    let Some(access) = CatalogAccess::open(state).await? else {
+        return Ok(None);
+    };
+    if access.client.connection_identity() != connection_id
+        || change.installation_id != access.machine
+        || configured_project(state.project_config.get_projects(), &change.project_id).is_none()
+    {
+        return Ok(None);
+    }
+    let Ok(path) = access.path(false).await else {
+        return Ok(None);
+    };
+    let store = DurableCatalog::load(path.clone())?;
+    Ok(Some((path, store)))
+}
+
 pub(crate) async fn apply_review_thread_change<R: Runtime>(
     state: &AppState,
     app: &AppHandle<R>,
@@ -366,22 +383,10 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
     change: ReviewThreadChange,
     deleted: bool,
 ) -> Result<(), CommandError> {
-    let Some(access) = CatalogAccess::open(state).await? else {
+    let Some((path, mut store)) = open_thread_change_store(state, connection_id, &change).await?
+    else {
         return Ok(());
     };
-    if access.client.connection_identity() != connection_id {
-        return Ok(());
-    }
-    if change.installation_id != access.machine {
-        return Ok(());
-    }
-    if configured_project(state.project_config.get_projects(), &change.project_id).is_none() {
-        return Ok(());
-    }
-    let Ok(path) = access.path(false).await else {
-        return Ok(());
-    };
-    let mut store = DurableCatalog::load(path.clone())?;
 
     let mut payload = change.payload;
     let fields = payload.as_object_mut().ok_or_else(error)?;
@@ -424,8 +429,6 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
         return Ok(());
     }
 
-    // Another GUI process can have already written the same CDC row into
-    // our shared catalog. Its write doesn't notify this process's webview.
     if let Some(thread) = shared_thread_notification(
         &before,
         store.catalog(),
@@ -499,21 +502,16 @@ pub struct ReviewThreadPosition {
     line: Option<u32>,
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn edit_review_thread(
     current: Option<&Record>,
     update: ReviewThreadUpdate,
 ) -> Result<Option<Value>, CommandError> {
     let Some(record) = current else {
-        return match update {
-            ReviewThreadUpdate::Anchor { mut anchor } => {
-                anchor.links = merged_links(&[], anchor.links).map_err(link_error)?;
-                Ok(Some(anchor.into_wire()))
-            }
-            _ => Err(thread_error("Review thread was not found.")),
+        return if let ReviewThreadUpdate::Anchor { mut anchor } = update {
+            anchor.links = merged_links(&[], anchor.links).map_err(link_error)?;
+            Ok(Some(anchor.into_wire()))
+        } else {
+            Err(thread_error("Review thread was not found."))
         };
     };
     if record.tombstoned() {

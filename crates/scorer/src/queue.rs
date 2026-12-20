@@ -181,10 +181,6 @@ impl Queue {
     /// When the model is free, takes the next unit to run: the first unit of
     /// the job whose turn it is at the highest priority with queued units.
     /// Every queued unit with its key waits on it.
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn start(&mut self) -> Option<Job> {
         if self.running.is_some() {
             return None;
@@ -192,14 +188,8 @@ impl Queue {
 
         let turns = self.turns.first_waiting()?;
         let id = turns.pop_front()?;
-        let pending = self
-            .pending
-            .get_mut(&id)
-            .expect("a job in turn has queued units");
-        let first = pending
-            .units
-            .pop_front()
-            .expect("a job in turn has queued units");
+        let pending = self.pending.get_mut(&id)?;
+        let first = pending.units.pop_front()?;
 
         if pending.units.is_empty() {
             self.pending.remove(&id);

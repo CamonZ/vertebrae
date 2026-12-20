@@ -44,10 +44,6 @@ struct Connection {
     default: bool,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) async fn inspect_machine<R: ProcessRunner>(
     runner: &R,
     cli: &std::path::Path,
@@ -64,21 +60,8 @@ pub(super) async fn inspect_machine<R: ProcessRunner>(
     )
     .await?;
     let connections: Vec<Connection> = parse(&output)?;
-    let connection = if connection_name.is_empty() {
-        let defaults = connections.iter().filter(|c| c.default).collect::<Vec<_>>();
-        if defaults.len() != 1 {
-            return Err(problem(
-                "select a running local rootless Podman machine connection",
-            ));
-        }
-        defaults[0]
-    } else {
-        connections
-            .iter()
-            .find(|c| c.name == connection_name)
-            .ok_or_else(|| problem("saved Podman machine connection is missing"))?
-    };
-    // The local machine registry must independently attest the selected connection.
+    let connection = select_connection(&connections, connection_name)?;
+
     let listing = checked(
         runner,
         clean_request(
@@ -104,6 +87,7 @@ pub(super) async fn inspect_machine<R: ProcessRunner>(
     if name.starts_with('-') {
         return Err(problem("invalid Podman machine name"));
     }
+
     let output = checked(
         runner,
         clean_request(
@@ -115,10 +99,37 @@ pub(super) async fn inspect_machine<R: ProcessRunner>(
     )
     .await?;
     let machines: Vec<Value> = parse(&output)?;
-    if machines.len() != 1 {
+    let [machine] = machines.as_slice() else {
         return Err(problem("expected one local Podman machine"));
+    };
+    validate_machine_connection(machine, name, connection)
+}
+
+fn select_connection<'a>(
+    connections: &'a [Connection],
+    connection_name: &str,
+) -> Result<&'a Connection, LocalBackendError> {
+    if connection_name.is_empty() {
+        let defaults = connections.iter().filter(|c| c.default).collect::<Vec<_>>();
+        match defaults.as_slice() {
+            [only] => Ok(*only),
+            _ => Err(problem(
+                "select a running local rootless Podman machine connection",
+            )),
+        }
+    } else {
+        connections
+            .iter()
+            .find(|c| c.name == connection_name)
+            .ok_or_else(|| problem("saved Podman machine connection is missing"))
     }
-    let machine = &machines[0];
+}
+
+fn validate_machine_connection(
+    machine: &Value,
+    name: &str,
+    connection: &Connection,
+) -> Result<(String, PodmanMachineTarget), LocalBackendError> {
     let endpoint = machine
         .pointer("/ConnectionInfo/PodmanSocket/Path")
         .and_then(Value::as_str)
@@ -132,6 +143,7 @@ pub(super) async fn inspect_machine<R: ProcessRunner>(
     if machine["Rootful"].as_bool() != Some(false) {
         return Err(problem("select the rootless Podman machine connection"));
     }
+
     let port = machine
         .pointer("/SSHConfig/Port")
         .and_then(Value::as_u64)
@@ -146,6 +158,7 @@ pub(super) async fn inspect_machine<R: ProcessRunner>(
         .pointer("/SSHConfig/RemoteUsername")
         .and_then(Value::as_str)
         .unwrap_or_default();
+
     let uri = url::Url::parse(&connection.uri)
         .map_err(|_| problem("invalid Podman machine connection URI"))?;
     if uri.scheme() != "ssh"
@@ -164,6 +177,7 @@ pub(super) async fn inspect_machine<R: ProcessRunner>(
             "Podman connection does not match the registered local machine's rootless identity",
         ));
     }
+
     Ok((
         format!("unix://{endpoint}"),
         PodmanMachineTarget {

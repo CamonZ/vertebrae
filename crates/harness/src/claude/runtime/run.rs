@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{process::ExitStatus, sync::Arc, time::Duration};
 
 use crate::runtime::{EventSequencer, SequencedEventSink};
 use tokio::{
@@ -6,7 +6,8 @@ use tokio::{
     sync::{mpsc, watch},
 };
 use vertebrae_core::session::{
-    CompletionStatus, ControlSink, EventSink, HarnessEventPayloadV1, ResolutionSource, RunOutcome,
+    CompletionStatus, ControlSink, EventSink, HarnessEventPayloadV1, OutcomeMetrics,
+    ResolutionSource, RunId, RunOutcome, StreamId, TurnInput, TurnInputProvenance,
 };
 
 use crate::claude::{ClaudeDecodeContext, ClaudeRootLocatorResolver, ClaudeStreamDecoder};
@@ -18,242 +19,394 @@ use super::{
     process::{ProcessOutput, reap, spawn_output_readers},
 };
 
-#[allow(clippy::too_many_arguments)]
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-pub(super) async fn run_one_shot_process_v2(
-    mut child: crate::runtime::process::ProcessGuard,
-    mut stdin: ChildStdin,
-    stdout: tokio::process::ChildStdout,
-    stderr: tokio::process::ChildStderr,
-    mut cancel_rx: mpsc::UnboundedReceiver<()>,
-    outcome_tx: watch::Sender<OutcomeState<RunOutcome>>,
-    context: ClaudeDecodeContext,
-    prompt: String,
-    event_sink: Arc<dyn EventSink>,
-    control_sink: Arc<dyn ControlSink>,
-    cleanup_timeout: std::time::Duration,
-    terminal_exit_timeout: std::time::Duration,
-    root_locator_resolver: Option<Arc<dyn ClaudeRootLocatorResolver>>,
-) {
-    let stream_id = context.root_stream_id.clone();
-    let run_id = context.run_id.clone().expect("one-shot context has run id");
-    let sequenced = SequencedEventSink::new(Arc::new(EventSequencer::default()), event_sink);
-    let mut decoder =
-        ClaudeStreamDecoder::with_root_locator_resolver(context, root_locator_resolver);
-    let mut output = spawn_output_readers(stdout, stderr);
-    let mut controls = Controls::new("Claude", control_sink);
-    let mut input = Some(prompt);
-    let mut terminal: Option<RunOutcome> = None;
-    let mut failure: Option<String> = None;
-    let mut cancelled = false;
-    let mut stdout_closed = false;
-    let mut stderr_closed = false;
+pub(super) struct OneShotProcess {
+    pub(super) child: crate::runtime::process::ProcessGuard,
+    pub(super) stdin: ChildStdin,
+    pub(super) stdout: tokio::process::ChildStdout,
+    pub(super) stderr: tokio::process::ChildStderr,
+    pub(super) cancel_rx: mpsc::UnboundedReceiver<()>,
+    pub(super) outcome_tx: watch::Sender<OutcomeState<RunOutcome>>,
+    pub(super) run_id: RunId,
+    pub(super) context: ClaudeDecodeContext,
+    pub(super) prompt: String,
+    pub(super) event_sink: Arc<dyn EventSink>,
+    pub(super) control_sink: Arc<dyn ControlSink>,
+    pub(super) cleanup_timeout: Duration,
+    pub(super) terminal_exit_timeout: Duration,
+    pub(super) root_locator_resolver: Option<Arc<dyn ClaudeRootLocatorResolver>>,
+}
 
-    'process: loop {
-        tokio::select! {
-            cancel = cancel_rx.recv() => {
-                if cancel.is_some() { cancelled = true; }
-                break 'process;
-            }
-            Some(completion) = controls.next(), if !controls.is_empty() => {
-                if let Err(error) = answer_control(completion, &sequenced, &mut stdin).await {
-                    failure = Some(error);
-                    break 'process;
-                }
-            }
-            message = output.recv() => match message {
-                Some(ProcessOutput::Stdout(line)) => match decoder.decode_line(&line) {
-                    Ok(drafts) => {
-                        for draft in drafts {
-                            let lifecycle_correlation = draft.correlation.clone();
-                            let lifecycle_thread = lifecycle_correlation.thread_id.clone();
-                            let root_declaration = matches!(&draft.payload, HarnessEventPayloadV1::ThreadDeclared(declaration) if declaration.kind == vertebrae_core::session::ThreadKind::Root);
-                            if let HarnessEventPayloadV1::RunFinished(outcome) = &draft.payload {
-                                terminal = Some(outcome.clone());
-                                break;
-                            }
-                            if let Err(error) = dispatch_provider_draft(&sequenced, &mut controls, draft, &mut decoder).await {
-                                failure = Some(error.to_string());
-                                break 'process;
-                            }
-                            if root_declaration
-                                && let Some(prompt) = input.take()
-                                && let Some(thread_id) = lifecycle_thread
-                                && emit_run_input(&sequenced, stream_id.clone(), lifecycle_correlation, thread_id, run_id.clone(), prompt).await.is_err()
-                            {
-                                failure = Some("event sink failed while starting Claude run".into());
-                                break 'process;
-                            }
-                        }
-                        if terminal.is_some() { break 'process; }
-                    }
-                    Err(error) => {
-                        failure = Some(malformed_record(&sequenced, &decoder, error.to_string()).await);
-                        break 'process;
-                    }
-                },
-                Some(ProcessOutput::Stderr(line)) => {
-                    if let Err(error) = emit_stderr(&sequenced, decoder.context(), decoder.root_declared(), line).await {
-                        failure = Some(error);
-                        break 'process;
-                    }
-                }
-                Some(ProcessOutput::ReadError(error)) => { failure = Some(error); break 'process; }
-                Some(ProcessOutput::StdoutClosed) => {
-                    stdout_closed = true;
-                    if stderr_closed {
-                        break 'process;
-                    }
-                }
-                Some(ProcessOutput::StderrClosed) => {
-                    stderr_closed = true;
-                    if stdout_closed {
-                        break 'process;
-                    }
-                }
-                None => break 'process,
-            }
+struct RunLoopState {
+    stream_id: StreamId,
+    run_id: RunId,
+    sequenced: SequencedEventSink,
+    decoder: ClaudeStreamDecoder,
+    controls: Controls,
+    input: Option<String>,
+    terminal: Option<RunOutcome>,
+    failure: Option<String>,
+    cancelled: bool,
+    stdout_closed: bool,
+    stderr_closed: bool,
+}
+
+impl OneShotProcess {
+    pub(super) async fn run(mut self) {
+        let mut output = spawn_output_readers(self.stdout, self.stderr);
+        let sequenced =
+            SequencedEventSink::new(Arc::new(EventSequencer::default()), self.event_sink);
+        let decoder = ClaudeStreamDecoder::with_root_locator_resolver(
+            self.context,
+            self.root_locator_resolver,
+        );
+        let mut state = RunLoopState {
+            stream_id: decoder.context().root_stream_id.clone(),
+            run_id: self.run_id,
+            sequenced,
+            decoder,
+            controls: Controls::new("Claude", self.control_sink),
+            input: Some(self.prompt),
+            terminal: None,
+            failure: None,
+            cancelled: false,
+            stdout_closed: false,
+            stderr_closed: false,
+        };
+
+        drive_one_shot(
+            &mut state,
+            &mut self.stdin,
+            &mut self.cancel_rx,
+            &mut output,
+        )
+        .await;
+        settle_one_shot(&mut state).await;
+
+        let root_declared = state.decoder.root_declared();
+        let context = state.decoder.context().clone();
+        let exit = wait_for_exit(
+            &mut self.child.inner,
+            &mut output,
+            &state.sequenced,
+            (&context, root_declared),
+            (
+                state.terminal.is_some(),
+                self.terminal_exit_timeout,
+                self.cleanup_timeout,
+                &mut state.failure,
+            ),
+        )
+        .await;
+        if state.terminal.is_some() {
+            drain_stderr(
+                &mut output,
+                &state.sequenced,
+                (&context, root_declared),
+                self.terminal_exit_timeout,
+                &mut state.failure,
+            )
+            .await;
+        }
+
+        emit_fallback_input(&mut state, &context, root_declared).await;
+        finish_one_shot(state, &context, root_declared, exit, self.outcome_tx).await;
+    }
+}
+
+async fn settle_one_shot(state: &mut RunLoopState) {
+    for draft in state.decoder.unresolved_diagnostics() {
+        if state.sequenced.emit(draft).await.is_err() {
+            state.failure =
+                Some("event sink failed while reporting unresolved Claude agents".into());
         }
     }
-
-    let root_declared = decoder.root_declared();
-    for draft in decoder.unresolved_diagnostics() {
-        if sequenced.emit(draft).await.is_err() {
-            failure = Some("event sink failed while reporting unresolved Claude agents".into());
-        }
-    }
-    let control_source = if cancelled {
+    let source = if state.cancelled {
         ResolutionSource::Cancelled
     } else {
         ResolutionSource::Fallback
     };
-    if let Err(error) = controls
-        .settle(&sequenced, control_source, "Claude run ended")
+    if let Err(error) = state
+        .controls
+        .settle(&state.sequenced, source, "Claude run ended")
         .await
     {
-        failure = Some(format!(
+        state.failure = Some(format!(
             "event sink failed while settling Claude controls: {error}"
         ));
     }
-    let context = decoder.context().clone();
-    let (status, forced) = if terminal.is_some() {
-        let deadline = tokio::time::sleep(terminal_exit_timeout);
-        tokio::pin!(deadline);
-        loop {
-            tokio::select! {
-                result = child.inner.wait() => {
-                    break (result.ok(), false);
+}
+
+async fn finish_one_shot(
+    state: RunLoopState,
+    context: &ClaudeDecodeContext,
+    root_declared: bool,
+    (status, forced): (Option<ExitStatus>, bool),
+    outcome_tx: watch::Sender<OutcomeState<RunOutcome>>,
+) {
+    let outcome = build_run_outcome(
+        state.cancelled,
+        state.failure,
+        state.terminal,
+        status,
+        forced,
+    );
+    let correlation = canonical_diagnostic_correlation(context, root_declared);
+    let sent = state
+        .sequenced
+        .emit_snapshot(
+            state.stream_id,
+            correlation,
+            HarnessEventPayloadV1::RunFinished(outcome.clone()),
+        )
+        .await;
+    let final_state = match sent {
+        Ok(()) => OutcomeState::Ready(outcome),
+        Err(_) => OutcomeState::Failed(vertebrae_core::session::HarnessError::EventSink(
+            "event sink failed while finishing Claude run".into(),
+        )),
+    };
+    let _ = outcome_tx.send(final_state);
+}
+
+async fn drive_one_shot(
+    state: &mut RunLoopState,
+    stdin: &mut ChildStdin,
+    cancel_rx: &mut mpsc::UnboundedReceiver<()>,
+    output: &mut mpsc::Receiver<ProcessOutput>,
+) {
+    loop {
+        tokio::select! {
+            cancel = cancel_rx.recv() => {
+                if cancel.is_some() {
+                    state.cancelled = true;
                 }
-                message = output.recv() => match message {
-                    Some(ProcessOutput::Stderr(line)) => {
-                        if let Err(error) = emit_stderr(&sequenced, &context, root_declared, line).await {
-                            failure = Some(error);
-                        }
-                    }
-                    Some(ProcessOutput::ReadError(error)) => failure = Some(error),
-                    Some(ProcessOutput::StdoutClosed | ProcessOutput::StderrClosed) | None => {}
-                    Some(ProcessOutput::Stdout(_)) => {}
-                },
-                () = &mut deadline => {
-                    break (reap(&mut child.inner, cleanup_timeout).await, true);
+                break;
+            }
+            Some(completion) = state.controls.next(), if !state.controls.is_empty() => {
+                if let Err(error) = answer_control(completion, &state.sequenced, stdin).await {
+                    state.failure = Some(error);
+                    break;
                 }
             }
-        }
-    } else {
-        (reap(&mut child.inner, cleanup_timeout).await, true)
-    };
-    if terminal.is_some() {
-        let drain_deadline = tokio::time::sleep(terminal_exit_timeout);
-        tokio::pin!(drain_deadline);
-        loop {
-            tokio::select! {
-                message = output.recv() => match message {
-                    Some(ProcessOutput::Stderr(line)) => {
-                        if let Err(error) = emit_stderr(&sequenced, &context, root_declared, line).await {
-                            failure = Some(error);
-                            break;
-                        }
-                    }
-                    Some(ProcessOutput::ReadError(error)) => failure = Some(error),
-                    Some(ProcessOutput::StdoutClosed | ProcessOutput::StderrClosed) => {}
-                    Some(ProcessOutput::Stdout(_)) => {}
-                    None => break,
-                },
-                () = &mut drain_deadline => break,
+            message = output.recv() => {
+                if !handle_process_output(state, message).await {
+                    break;
+                }
             }
         }
     }
-    if root_declared && let Some(prompt) = input.take() {
-        let fallback_thread = context.root_thread_id.clone();
-        if emit_run_input(
-            &sequenced,
-            stream_id.clone(),
-            super::events::correlation(
-                context.session_id.clone(),
-                &fallback_thread,
-                None,
-                Some(run_id.clone()),
-            ),
-            fallback_thread,
-            run_id.clone(),
-            prompt,
+}
+
+async fn handle_process_output(state: &mut RunLoopState, message: Option<ProcessOutput>) -> bool {
+    match message {
+        Some(ProcessOutput::Stdout(line)) => handle_stdout_line(state, &line).await,
+        Some(ProcessOutput::Stderr(line)) => {
+            if let Err(error) = emit_stderr(
+                &state.sequenced,
+                state.decoder.context(),
+                state.decoder.root_declared(),
+                line,
+            )
+            .await
+            {
+                state.failure = Some(error);
+                return false;
+            }
+            true
+        }
+        Some(ProcessOutput::ReadError(error)) => {
+            state.failure = Some(error);
+            false
+        }
+        Some(ProcessOutput::StdoutClosed) => {
+            state.stdout_closed = true;
+            !state.stderr_closed
+        }
+        Some(ProcessOutput::StderrClosed) => {
+            state.stderr_closed = true;
+            !state.stdout_closed
+        }
+        None => false,
+    }
+}
+
+async fn handle_stdout_line(state: &mut RunLoopState, line: &str) -> bool {
+    let drafts = match state.decoder.decode_line(line) {
+        Ok(drafts) => drafts,
+        Err(error) => {
+            state.failure =
+                Some(malformed_record(&state.sequenced, &state.decoder, error.to_string()).await);
+            return false;
+        }
+    };
+
+    for draft in drafts {
+        let lifecycle_correlation = draft.correlation.clone();
+        let lifecycle_thread = lifecycle_correlation.thread_id.clone();
+        let root_declaration = matches!(
+            &draft.payload,
+            HarnessEventPayloadV1::ThreadDeclared(declaration)
+                if declaration.kind == vertebrae_core::session::ThreadKind::Root
+        );
+        if let HarnessEventPayloadV1::RunFinished(outcome) = &draft.payload {
+            state.terminal = Some(outcome.clone());
+            break;
+        }
+        if let Err(error) = dispatch_provider_draft(
+            &state.sequenced,
+            &mut state.controls,
+            draft,
+            &mut state.decoder,
         )
         .await
-        .is_err()
         {
-            failure = Some("event sink failed while starting Claude run".into());
+            state.failure = Some(error.to_string());
+            return false;
+        }
+        if root_declaration
+            && let Some(prompt) = state.input.take()
+            && let Some(thread_id) = lifecycle_thread
+            && emit_run_input(
+                &state.sequenced,
+                state.stream_id.clone(),
+                lifecycle_correlation,
+                TurnInput {
+                    thread_id,
+                    run_id: Some(state.run_id.clone()),
+                    content: prompt,
+                    provenance: TurnInputProvenance::Human,
+                },
+            )
+            .await
+            .is_err()
+        {
+            state.failure = Some("event sink failed while starting Claude run".into());
+            return false;
         }
     }
+    state.terminal.is_none()
+}
+
+async fn wait_for_exit(
+    child: &mut tokio::process::Child,
+    output: &mut mpsc::Receiver<ProcessOutput>,
+    sequenced: &SequencedEventSink,
+    (context, root_declared): (&ClaudeDecodeContext, bool),
+    (has_terminal, terminal_exit_timeout, cleanup_timeout, failure): (
+        bool,
+        Duration,
+        Duration,
+        &mut Option<String>,
+    ),
+) -> (Option<ExitStatus>, bool) {
+    if !has_terminal {
+        return (reap(child, cleanup_timeout).await, true);
+    }
+
+    let deadline = tokio::time::sleep(terminal_exit_timeout);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            result = child.wait() => return (result.ok(), false),
+            message = output.recv() => match message {
+                Some(ProcessOutput::Stderr(line)) => {
+                    if let Err(error) = emit_stderr(sequenced, context, root_declared, line).await {
+                        *failure = Some(error);
+                    }
+                }
+                Some(ProcessOutput::ReadError(error)) => *failure = Some(error),
+                Some(ProcessOutput::Stdout(_) | ProcessOutput::StdoutClosed | ProcessOutput::StderrClosed) | None => {}
+            },
+            () = &mut deadline => return (reap(child, cleanup_timeout).await, true),
+        }
+    }
+}
+
+async fn drain_stderr(
+    output: &mut mpsc::Receiver<ProcessOutput>,
+    sequenced: &SequencedEventSink,
+    (context, root_declared): (&ClaudeDecodeContext, bool),
+    timeout: Duration,
+    failure: &mut Option<String>,
+) {
+    let deadline = tokio::time::sleep(timeout);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            message = output.recv() => match message {
+                Some(ProcessOutput::Stderr(line)) => {
+                    if let Err(error) = emit_stderr(sequenced, context, root_declared, line).await {
+                        *failure = Some(error);
+                        break;
+                    }
+                }
+                Some(ProcessOutput::ReadError(error)) => *failure = Some(error),
+                Some(ProcessOutput::Stdout(_) | ProcessOutput::StdoutClosed | ProcessOutput::StderrClosed) => {}
+                None => break,
+            },
+            () = &mut deadline => break,
+        }
+    }
+}
+
+async fn emit_fallback_input(
+    state: &mut RunLoopState,
+    context: &ClaudeDecodeContext,
+    root_declared: bool,
+) {
+    if !root_declared {
+        return;
+    }
+    let Some(prompt) = state.input.take() else {
+        return;
+    };
+    let fallback_thread = context.root_thread_id.clone();
+    let correlation = super::events::correlation(
+        context.session_id.clone(),
+        &fallback_thread,
+        None,
+        Some(state.run_id.clone()),
+    );
+    if emit_run_input(
+        &state.sequenced,
+        state.stream_id.clone(),
+        correlation,
+        TurnInput {
+            thread_id: fallback_thread,
+            run_id: Some(state.run_id.clone()),
+            content: prompt,
+            provenance: TurnInputProvenance::Human,
+        },
+    )
+    .await
+    .is_err()
+    {
+        state.failure = Some("event sink failed while starting Claude run".into());
+    }
+}
+
+fn build_run_outcome(
+    cancelled: bool,
+    failure: Option<String>,
+    terminal: Option<RunOutcome>,
+    status: Option<ExitStatus>,
+    forced: bool,
+) -> RunOutcome {
     let mut outcome = if cancelled {
-        RunOutcome {
-            status: CompletionStatus::Cancelled,
-            result_text: None,
-            structured_output: None,
-            usage: None,
-            metrics: vertebrae_core::session::OutcomeMetrics::default(),
-            error: None,
-        }
+        simple_outcome(CompletionStatus::Cancelled, None)
     } else if let Some(error) = failure {
-        RunOutcome {
-            status: CompletionStatus::Failed,
-            result_text: None,
-            structured_output: None,
-            usage: None,
-            metrics: vertebrae_core::session::OutcomeMetrics::default(),
-            error: Some(error),
-        }
+        simple_outcome(CompletionStatus::Failed, Some(error))
     } else if let Some(outcome) = terminal {
         outcome
     } else if status.is_some_and(|status| status.success()) {
-        RunOutcome {
-            status: CompletionStatus::Completed,
-            result_text: None,
-            structured_output: None,
-            usage: None,
-            metrics: vertebrae_core::session::OutcomeMetrics::default(),
-            error: None,
-        }
+        simple_outcome(CompletionStatus::Completed, None)
     } else {
-        RunOutcome {
-            status: CompletionStatus::Failed,
-            result_text: None,
-            structured_output: None,
-            usage: None,
-            metrics: vertebrae_core::session::OutcomeMetrics::default(),
-            error: Some(
-                status
-                    .map(|status| {
-                        format!("Claude exited with status {status} without a result record")
-                    })
-                    .unwrap_or_else(|| "Claude exited without a result record".into()),
-            ),
-        }
+        let error = status
+            .map(|status| format!("Claude exited with status {status} without a result record"))
+            .unwrap_or_else(|| "Claude exited without a result record".into());
+        simple_outcome(CompletionStatus::Failed, Some(error))
     };
+
     if !forced
         && matches!(outcome.status, CompletionStatus::Completed)
         && let Some(status) = status
@@ -262,23 +415,17 @@ pub(super) async fn run_one_shot_process_v2(
         outcome.status = CompletionStatus::Failed;
         outcome.error = Some(format!("Claude exited with status {status}"));
     }
-    let terminal_correlation = canonical_diagnostic_correlation(&context, root_declared);
-    if sequenced
-        .emit_snapshot(
-            stream_id,
-            terminal_correlation,
-            HarnessEventPayloadV1::RunFinished(outcome.clone()),
-        )
-        .await
-        .is_err()
-    {
-        let _ = outcome_tx.send(OutcomeState::Failed(
-            vertebrae_core::session::HarnessError::EventSink(
-                "event sink failed while finishing Claude run".into(),
-            ),
-        ));
-    } else {
-        let _ = outcome_tx.send(OutcomeState::Ready(outcome));
+    outcome
+}
+
+fn simple_outcome(status: CompletionStatus, error: Option<String>) -> RunOutcome {
+    RunOutcome {
+        status,
+        result_text: None,
+        structured_output: None,
+        usage: None,
+        metrics: OutcomeMetrics::default(),
+        error,
     }
 }
 

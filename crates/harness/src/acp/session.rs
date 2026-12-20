@@ -240,46 +240,44 @@ struct InteractivePrompt<'a> {
     controls: &'a Arc<dyn ControlSink>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+pub(crate) struct StartSession<'a> {
+    pub(crate) process: Process,
+    pub(crate) session_id: SessionId,
+    pub(crate) stream_id: StreamId,
+    pub(crate) initial_instructions: Option<String>,
+    pub(crate) settings: &'a TurnSettings,
+    pub(crate) session: AgentSession,
+    pub(crate) events: Arc<dyn EventSink>,
+    pub(crate) controls: Arc<dyn ControlSink>,
+}
+
 pub(crate) async fn start(
-    process: Process,
-    session_id: SessionId,
-    stream_id: StreamId,
-    initial_instructions: Option<String>,
-    settings: &TurnSettings,
-    session: AgentSession,
-    events: Arc<dyn EventSink>,
-    controls: Arc<dyn ControlSink>,
+    request: StartSession<'_>,
 ) -> Result<Arc<dyn SessionHandle>, HarnessError> {
     let (turns, receiver) = mpsc::channel(1);
     let (steering, steers) = mpsc::channel(1);
     let (closing, close_receiver) = watch::channel(false);
     let (closed_sender, closed) = watch::channel(OutcomeState::Pending);
-    let provider_resume_id = session
-        .capabilities
+    let capabilities = request.session.capabilities;
+    let provider_resume_id = capabilities
         .continues()
-        .then(|| ProviderResumeId::new(session.id.clone()));
-    let output_schema = session
-        .output
-        .as_ref()
-        .map(|output| output.schema().clone());
+        .then(|| ProviderResumeId::new(request.session.id.clone()));
+    let output_schema = request.session.output.as_ref().map(|o| o.schema().clone());
+    let session_id = request.session_id;
+    let events = Arc::new(SequencedEventSink::new(
+        Arc::new(EventSequencer::default()),
+        request.events,
+    ));
     let mut actor = Actor {
-        initial_instructions,
+        initial_instructions: request.initial_instructions,
         client: SessionClient {
-            process,
-            agent_session: session.id,
-            config: session.config,
+            process: request.process,
+            agent_session: request.session.id,
+            config: request.session.config,
             next_id: 2,
-            stream: stream_id,
-            events: Arc::new(SequencedEventSink::new(
-                Arc::new(EventSequencer::default()),
-                events,
-            )),
-            output: session.output,
+            stream: request.stream_id,
+            events,
+            output: request.session.output,
         },
         steers,
         correlation: EventCorrelation {
@@ -287,56 +285,71 @@ pub(crate) async fn start(
             thread_id: Some(ThreadId::new(session_id.as_str())),
             ..Default::default()
         },
-        controls,
+        controls: request.controls,
     };
 
-    if let Err(error) = actor.client.apply_settings(settings).await {
+    if let Err(error) = actor
+        .initialize(
+            request.settings,
+            request.session.initial_events,
+            provider_resume_id.clone(),
+        )
+        .await
+    {
         actor.client.release().await;
         return Err(error);
     }
 
-    let started = actor
-        .client
-        .emit(
-            Event::SessionStarted(SessionStarted {
-                provider: "acp".into(),
-                model: actor.client.config.current("model").map(str::to_owned),
-                provider_resume_id: provider_resume_id.clone(),
-                speed_tier_status: None,
-                tools: Vec::new(),
-            }),
-            UpdateSemantics::Snapshot,
-            &actor.correlation,
-        )
-        .await;
-    if let Err(error) = started {
-        actor.client.release().await;
-        return Err(error);
-    }
-    for event in session.initial_events {
-        if let Err(error) = actor
-            .client
-            .emit(event, UpdateSemantics::Snapshot, &actor.correlation)
-            .await
-        {
-            actor.client.release().await;
-            return Err(error);
-        }
-    }
     tokio::spawn(actor.run(receiver, close_receiver, closed_sender));
     Ok(Arc::new(Session {
         id: session_id,
         provider_resume_id,
         output_schema,
         turns,
-        steering: session.capabilities.steering.then_some(steering),
+        steering: capabilities.steering.then_some(steering),
         available: Arc::new(Semaphore::new(1)),
         closing,
         closed,
     }))
 }
 
+struct TurnExecution {
+    status: CompletionStatus,
+    result_text: Option<String>,
+    structured_output: Option<Value>,
+    failure: Option<HarnessError>,
+    fatal: bool,
+}
+
 impl Actor {
+    async fn initialize(
+        &mut self,
+        settings: &TurnSettings,
+        initial_events: Vec<Event>,
+        provider_resume_id: Option<ProviderResumeId>,
+    ) -> Result<(), HarnessError> {
+        self.client.apply_settings(settings).await?;
+        self.client
+            .emit(
+                Event::SessionStarted(SessionStarted {
+                    provider: "acp".into(),
+                    model: self.client.config.current("model").map(str::to_owned),
+                    provider_resume_id,
+                    speed_tier_status: None,
+                    tools: Vec::new(),
+                }),
+                UpdateSemantics::Snapshot,
+                &self.correlation,
+            )
+            .await?;
+        for event in initial_events {
+            self.client
+                .emit(event, UpdateSemantics::Snapshot, &self.correlation)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn next_steer(receiver: &mut mpsc::Receiver<Steer>) -> Steer {
         match receiver.recv().await {
             Some(steer) => steer,
@@ -344,11 +357,28 @@ impl Actor {
         }
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    async fn handle_idle_message(
+        &mut self,
+        message: Result<Value, HarnessError>,
+    ) -> Result<(), HarnessError> {
+        let message = message?;
+        if message["method"] == "session/update" {
+            let params = &message["params"];
+            self.client.update_config(params);
+            if params["sessionId"] == self.client.agent_session
+                && let Some(event) = crate::acp::updates::session_snapshot(&params["update"])
+            {
+                return self
+                    .client
+                    .emit(event, UpdateSemantics::Snapshot, &self.correlation)
+                    .await;
+            }
+        } else if message.get("method").is_some() && message.get("id").is_some() {
+            return self.client.process.reject(&message["id"]).await;
+        }
+        Ok(())
+    }
+
     async fn run(
         mut self,
         mut turns: mpsc::Receiver<Turn>,
@@ -371,25 +401,7 @@ impl Actor {
                 }
                 _ = wait_for_signal(&mut closing) => break,
                 message = self.client.process.read() => {
-                    let result = match message {
-                        Ok(message) if message["method"] == "session/update" => {
-                            let params = &message["params"];
-                            self.client.update_config(params);
-                            if params["sessionId"] == self.client.agent_session
-                                && let Some(event) = crate::acp::updates::session_snapshot(&params["update"])
-                            {
-                                self.client.emit(event, UpdateSemantics::Snapshot, &self.correlation).await
-                            } else {
-                                Ok(())
-                            }
-                        }
-                        Ok(message) if message.get("method").is_some() && message.get("id").is_some() => {
-                            self.client.process.reject(&message["id"]).await
-                        }
-                        Ok(_) => Ok(()),
-                        Err(error) => Err(error),
-                    };
-                    if let Err(error) = result {
+                    if let Err(error) = self.handle_idle_message(message).await {
                         let _ = self.client.emit(
                             Event::Error(DiagnosticEvent { message: error.to_string(), code: None }),
                             UpdateSemantics::Snapshot,
@@ -401,6 +413,15 @@ impl Actor {
                 }
             }
         }
+        self.finish(turns, failure, closed).await;
+    }
+
+    async fn finish(
+        mut self,
+        mut turns: mpsc::Receiver<Turn>,
+        failure: Option<HarnessError>,
+        closed: watch::Sender<OutcomeState<SessionCloseOutcome>>,
+    ) {
         turns.close();
         if let Some(turn) = turns.recv().await {
             let mut stopping = watch::channel(true).1;
@@ -427,11 +448,95 @@ impl Actor {
         closed.send_replace(result.into());
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    async fn execute_turn(
+        &mut self,
+        turn: &mut Turn,
+        correlation: &EventCorrelation,
+        closing: &mut watch::Receiver<bool>,
+    ) -> TurnExecution {
+        if *closing.borrow() || *turn.interrupt.borrow() {
+            return TurnExecution {
+                status: CompletionStatus::Interrupted,
+                result_text: None,
+                structured_output: None,
+                failure: None,
+                fatal: false,
+            };
+        }
+
+        let original_config = self.client.config.clone();
+        let settings = tokio::select! {
+            biased;
+            _ = wait_for_signal(closing) => None,
+            _ = wait_for_signal(&mut turn.interrupt) => None,
+            result = self.client.apply_settings(&turn.request.settings) => Some(result),
+        };
+
+        match settings {
+            None => TurnExecution {
+                status: CompletionStatus::Interrupted,
+                result_text: None,
+                structured_output: None,
+                failure: Some(operation(
+                    "ACP session closed because a settings change was interrupted",
+                )),
+                fatal: true,
+            },
+            Some(Ok(())) => self.prompt_turn(turn, correlation, closing).await,
+            Some(Err(error)) => {
+                let fatal = !matches!(error, HarnessError::InvalidRequest(_))
+                    || self.client.config != original_config;
+                TurnExecution {
+                    status: CompletionStatus::Failed,
+                    result_text: None,
+                    structured_output: None,
+                    failure: Some(error),
+                    fatal,
+                }
+            }
+        }
+    }
+
+    async fn prompt_turn(
+        &mut self,
+        turn: &mut Turn,
+        correlation: &EventCorrelation,
+        closing: &mut watch::Receiver<bool>,
+    ) -> TurnExecution {
+        let mode = PromptMode::Interactive(InteractivePrompt {
+            initial_instructions: self.initial_instructions.take(),
+            structured: turn.request.output_schema.is_some(),
+            closing,
+            steers: &mut self.steers,
+            controls: &self.controls,
+        });
+        match self
+            .client
+            .prompt(
+                &turn.request.content,
+                &mut turn.interrupt,
+                correlation,
+                mode,
+            )
+            .await
+        {
+            Ok(reply) => TurnExecution {
+                status: reply.status,
+                result_text: (reply.status == CompletionStatus::Completed).then_some(reply.text),
+                structured_output: reply.structured_output,
+                failure: reply.failure,
+                fatal: false,
+            },
+            Err(error) => TurnExecution {
+                status: CompletionStatus::Failed,
+                result_text: None,
+                structured_output: None,
+                failure: Some(error),
+                fatal: true,
+            },
+        }
+    }
+
     async fn run_turn(
         &mut self,
         mut turn: Turn,
@@ -441,15 +546,12 @@ impl Actor {
             turn_id: Some(turn.request.turn_id.clone()),
             ..self.correlation.clone()
         };
+        let started = Event::TurnStarted(TurnStarted {
+            input_summary: None,
+        });
         if let Err(error) = self
             .client
-            .emit(
-                Event::TurnStarted(TurnStarted {
-                    input_summary: None,
-                }),
-                UpdateSemantics::Snapshot,
-                &correlation,
-            )
+            .emit(started, UpdateSemantics::Snapshot, &correlation)
             .await
         {
             turn.result
@@ -457,104 +559,45 @@ impl Actor {
             return Err(error);
         }
 
-        let mut structured_output = None;
-        let (status, result_text, failure, fatal) = if *closing.borrow() || *turn.interrupt.borrow()
-        {
-            (CompletionStatus::Interrupted, None, None, false)
-        } else {
-            let original_config = self.client.config.clone();
-            let settings = tokio::select! {
-                biased;
-                _ = wait_for_signal(closing) => None,
-                _ = wait_for_signal(&mut turn.interrupt) => None,
-                result = self.client.apply_settings(&turn.request.settings) => Some(result),
-            };
-            match settings {
-                None => (
-                    CompletionStatus::Interrupted,
-                    None,
-                    Some(operation(
-                        "ACP session closed because a settings change was interrupted",
-                    )),
-                    true,
-                ),
-                Some(Ok(())) => match self
-                    .client
-                    .prompt(
-                        &turn.request.content,
-                        &mut turn.interrupt,
-                        &correlation,
-                        PromptMode::Interactive(InteractivePrompt {
-                            initial_instructions: self.initial_instructions.take(),
-                            structured: turn.request.output_schema.is_some(),
-                            closing,
-                            steers: &mut self.steers,
-                            controls: &self.controls,
-                        }),
-                    )
-                    .await
-                {
-                    Ok(reply) => {
-                        structured_output = reply.structured_output;
-                        (
-                            reply.status,
-                            (reply.status == CompletionStatus::Completed).then_some(reply.text),
-                            reply.failure,
-                            false,
-                        )
-                    }
-                    Err(error) => (CompletionStatus::Failed, None, Some(error), true),
-                },
-                Some(Err(error)) => {
-                    let fatal = !matches!(error, HarnessError::InvalidRequest(_))
-                        || self.client.config != original_config;
-                    (CompletionStatus::Failed, None, Some(error), fatal)
-                }
-            }
-        };
-        if let Some(error) = &failure {
+        let execution = self.execute_turn(&mut turn, &correlation, closing).await;
+        if let Some(error) = &execution.failure {
             let diagnostic = DiagnosticEvent {
                 message: error.to_string(),
                 code: None,
             };
+            let event = if execution.fatal {
+                Event::Error(diagnostic)
+            } else {
+                Event::Warning(diagnostic)
+            };
             let _ = self
                 .client
-                .emit(
-                    if fatal {
-                        Event::Error(diagnostic)
-                    } else {
-                        Event::Warning(diagnostic)
-                    },
-                    UpdateSemantics::Snapshot,
-                    &correlation,
-                )
+                .emit(event, UpdateSemantics::Snapshot, &correlation)
                 .await;
         }
+
         let outcome = TurnOutcome {
-            status,
-            result_text,
-            structured_output,
+            status: execution.status,
+            result_text: execution.result_text,
+            structured_output: execution.structured_output,
             usage: None,
             metrics: Default::default(),
-            error: failure.as_ref().map(ToString::to_string),
+            error: execution.failure.as_ref().map(ToString::to_string),
         };
         drop(turn.permit);
+        let finished = Event::TurnFinished(outcome.clone());
         let delivered = self
             .client
-            .emit(
-                Event::TurnFinished(outcome.clone()),
-                UpdateSemantics::Snapshot,
-                &correlation,
-            )
+            .emit(finished, UpdateSemantics::Snapshot, &correlation)
             .await;
         turn.result
             .send_replace(delivered.clone().map(|()| outcome).into());
         delivered?;
-        if fatal {
-            failure.map_or(Ok(()), Err)
-        } else {
-            Ok(())
-        }
+        execution
+            .fatal
+            .then_some(execution.failure)
+            .flatten()
+            .map_or(Ok(()), Err)
     }
 }
 
@@ -742,15 +785,9 @@ impl SessionClient {
         }
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::expect_used,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn read_prompt(
         &mut self,
-        mut latest: u64,
+        latest: u64,
         exchange: &mut Exchange<'_, '_>,
     ) -> Result<CompletionStatus, HarnessError> {
         let Exchange {
@@ -760,7 +797,6 @@ impl SessionClient {
             text,
         } = exchange;
         let correlation = *correlation;
-        let mut tool_calls = ToolCalls::default();
         let (mut closing, mut steers, controls, cancel_status) = match mode {
             PromptMode::Interactive(interactive) => (
                 Some(&mut *interactive.closing),
@@ -770,120 +806,181 @@ impl SessionClient {
             ),
             PromptMode::OneShot(controls) => (None, None, *controls, CompletionStatus::Cancelled),
         };
-        let mut pending = HashSet::from([latest]);
-        let mut status = CompletionStatus::Completed;
-        let mut approval = crate::runtime::controls::ControlBroker::new("ACP", controls.clone());
-        let mut deadline = None;
+        let mut state = PromptState {
+            latest,
+            pending: HashSet::from([latest]),
+            status: CompletionStatus::Completed,
+            cancel_status,
+            tool_calls: ToolCalls::default(),
+            approval: crate::runtime::controls::ControlBroker::new("ACP", controls.clone()),
+            deadline: None,
+        };
+
         loop {
             tokio::select! {
                 biased;
-                _ = wait_for_signal(interrupt), if deadline.is_none() => {
-                    self.cancel(&mut approval).await?;
-                    deadline = Some(Instant::now() + Duration::from_secs(5));
+                _ = wait_for_signal(interrupt), if state.deadline.is_none() => {
+                    self.begin_cancel(&mut state).await?;
                 }
-                _ = async {
-                    match closing.as_deref_mut() {
-                        Some(closing) => wait_for_signal(closing).await,
-                        None => std::future::pending().await,
-                    }
-                }, if deadline.is_none() => {
-                    self.cancel(&mut approval).await?;
-                    deadline = Some(Instant::now() + Duration::from_secs(5));
+                _ = wait_optional_signal(closing.as_deref_mut()), if state.deadline.is_none() => {
+                    self.begin_cancel(&mut state).await?;
                 }
-                _ = async { sleep_until(deadline.expect("deadline set")).await }, if deadline.is_some() => {
+                _ = wait_until(state.deadline), if state.deadline.is_some() => {
                     return Err(operation("ACP agent did not acknowledge cancellation"));
                 }
-                Some(answer) = approval.next(), if !approval.is_empty() => {
+                Some(answer) = state.approval.next(), if !state.approval.is_empty() => {
                     let PendingApproval { rpc_id, options } = answer.pending.meta;
                     self.process.write(permission_response(
                         &rpc_id, &answer.pending.request, &options, answer.result.ok(),
                     )).await?;
                 }
-                steer = async {
-                    match steers.as_deref_mut() {
-                        Some(steers) => Actor::next_steer(steers).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    if deadline.is_some() || correlation.turn_id.as_ref() != Some(&steer.expected_turn) {
-                        let _ = steer.result.send(Err(operation("ACP turn is no longer active")));
-                    } else if !approval.is_empty() {
-                        let _ = steer.result.send(Err(operation("Answer the agent before steering")));
-                    } else {
-                        latest = self.write_prompt(&steer.content, None).await?;
-                        self.finish_prose(text, correlation, CompletionStatus::Completed).await?;
-                        pending.insert(latest);
-                        let mut item = correlation.clone();
-                        item.item_id = Some(ItemId::new(format!("steer:{}", uuid::Uuid::new_v4())));
-                        self.emit(Event::TurnInput(TurnInput {
-                            thread_id: item.thread_id.clone().expect("interactive thread"),
-                            run_id: None,
-                            content: steer.content,
-                            provenance: TurnInputProvenance::Human,
-                        }), UpdateSemantics::Snapshot, &item).await?;
-                        let _ = steer.result.send(Ok(()));
-                    }
+                steer = wait_optional_steer(steers.as_deref_mut()) => {
+                    self.handle_steer(steer, &mut state, text, correlation).await?;
                 }
                 message = self.process.read() => {
-                    let message = message?;
-                    if message.get("method").is_none()
-                        && let Some(id) = message["id"].as_u64()
-                        && pending.remove(&id)
+                    if let Some(done) = self
+                        .handle_prompt_message(message?, &mut state, text, correlation)
+                        .await?
                     {
-                        let stop = response(message, "session/prompt")?;
-                        let completion = match stop["stopReason"].as_str() {
-                            Some("cancelled") => cancel_status,
-                            Some("end_turn" | "max_tokens" | "max_turn_requests" | "refusal") => CompletionStatus::Completed,
-                            _ => return Err(operation("ACP prompt returned an invalid stop reason")),
-                        };
-                        if id == latest {
-                            status = completion;
-                        }
-                        if pending.is_empty() {
-                            return Ok(status);
-                        }
-                        continue;
-                    }
-                    let params = &message["params"];
-                    match (message["method"].as_str(), message.get("id")) {
-                        (Some("session/update"), None) if params["sessionId"] == self.agent_session => {
-                            self.update_config(params);
-                            let payload = &params["update"];
-                            let events = tool_calls.update(payload)
-                                .unwrap_or_else(|| update(payload).into_iter().collect());
-                            self.emit_updates(events, text, correlation).await?;
-                        }
-                        (Some("session/request_permission"), Some(rpc_id)) => {
-                            let output_approval = self
-                                .output
-                                .as_ref()
-                                .filter(|_| deadline.is_none() && params["sessionId"] == self.agent_session)
-                                .and_then(|_| structured_output::approve(rpc_id, params));
-                            if let Some(output_approval) = output_approval {
-                                self.process.write(output_approval).await?;
-                            } else if deadline.is_none() && approval.is_empty() && params["sessionId"] == self.agent_session
-                                && let Some(request) = permission(params, correlation) {
-                                self.finish_prose(text, correlation, CompletionStatus::Completed).await?;
-                                approval.start(request, PendingApproval {
-                                    rpc_id: rpc_id.clone(),
-                                    options: params["options"].clone(),
-                                });
-                            } else {
-                                self.process.write(cancel_permission(rpc_id)).await?;
-                            }
-                        }
-                        (Some(_), Some(id)) => self.process.reject(id).await?,
-                        _ => {}
+                        return Ok(done);
                     }
                 }
             }
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    async fn begin_cancel(&mut self, state: &mut PromptState) -> Result<(), HarnessError> {
+        self.cancel(&mut state.approval).await?;
+        state.deadline = Some(Instant::now() + Duration::from_secs(5));
+        Ok(())
+    }
+
+    async fn handle_steer(
+        &mut self,
+        steer: Steer,
+        state: &mut PromptState,
+        text: &mut TextTracker,
+        correlation: &EventCorrelation,
+    ) -> Result<(), HarnessError> {
+        if state.deadline.is_some() || correlation.turn_id.as_ref() != Some(&steer.expected_turn) {
+            let _ = steer
+                .result
+                .send(Err(operation("ACP turn is no longer active")));
+            return Ok(());
+        }
+        if !state.approval.is_empty() {
+            let _ = steer
+                .result
+                .send(Err(operation("Answer the agent before steering")));
+            return Ok(());
+        }
+
+        state.latest = self.write_prompt(&steer.content, None).await?;
+        self.finish_prose(text, correlation, CompletionStatus::Completed)
+            .await?;
+        state.pending.insert(state.latest);
+        let mut item = correlation.clone();
+        item.item_id = Some(ItemId::new(format!("steer:{}", uuid::Uuid::new_v4())));
+        let thread_id = item
+            .thread_id
+            .clone()
+            .ok_or_else(|| operation("ACP interactive session missing thread id"))?;
+        self.emit(
+            Event::TurnInput(TurnInput {
+                thread_id,
+                run_id: None,
+                content: steer.content,
+                provenance: TurnInputProvenance::Human,
+            }),
+            UpdateSemantics::Snapshot,
+            &item,
+        )
+        .await?;
+        let _ = steer.result.send(Ok(()));
+        Ok(())
+    }
+
+    async fn handle_prompt_message(
+        &mut self,
+        message: Value,
+        state: &mut PromptState,
+        text: &mut TextTracker,
+        correlation: &EventCorrelation,
+    ) -> Result<Option<CompletionStatus>, HarnessError> {
+        if message.get("method").is_none()
+            && let Some(id) = message["id"].as_u64()
+            && state.pending.remove(&id)
+        {
+            let stop = response(message, "session/prompt")?;
+            let completion = match stop["stopReason"].as_str() {
+                Some("cancelled") => state.cancel_status,
+                Some("end_turn" | "max_tokens" | "max_turn_requests" | "refusal") => {
+                    CompletionStatus::Completed
+                }
+                _ => return Err(operation("ACP prompt returned an invalid stop reason")),
+            };
+            if id == state.latest {
+                state.status = completion;
+            }
+            return Ok(state.pending.is_empty().then_some(state.status));
+        }
+
+        let params = &message["params"];
+        match (message["method"].as_str(), message.get("id")) {
+            (Some("session/update"), None) if params["sessionId"] == self.agent_session => {
+                self.update_config(params);
+                let payload = &params["update"];
+                let events = state
+                    .tool_calls
+                    .update(payload)
+                    .unwrap_or_else(|| update(payload).into_iter().collect());
+                self.emit_updates(events, text, correlation).await?;
+            }
+            (Some("session/request_permission"), Some(rpc_id)) => {
+                self.handle_permission_request((rpc_id, params), state, text, correlation)
+                    .await?;
+            }
+            (Some(_), Some(id)) => self.process.reject(id).await?,
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    async fn handle_permission_request(
+        &mut self,
+        (rpc_id, params): (&Value, &Value),
+        state: &mut PromptState,
+        text: &mut TextTracker,
+        correlation: &EventCorrelation,
+    ) -> Result<(), HarnessError> {
+        let same_session = params["sessionId"] == self.agent_session;
+        let output_approval = self
+            .output
+            .as_ref()
+            .filter(|_| state.deadline.is_none() && same_session)
+            .and_then(|_| structured_output::approve(rpc_id, params));
+        if let Some(output_approval) = output_approval {
+            self.process.write(output_approval).await?;
+        } else if state.deadline.is_none()
+            && state.approval.is_empty()
+            && same_session
+            && let Some(request) = permission(params, correlation)
+        {
+            self.finish_prose(text, correlation, CompletionStatus::Completed)
+                .await?;
+            state.approval.start(
+                request,
+                PendingApproval {
+                    rpc_id: rpc_id.clone(),
+                    options: params["options"].clone(),
+                },
+            );
+        } else {
+            self.process.write(cancel_permission(rpc_id)).await?;
+        }
+        Ok(())
+    }
+
     async fn emit_updates(
         &self,
         events: Vec<(Event, UpdateSemantics)>,
@@ -892,11 +989,12 @@ impl SessionClient {
     ) -> Result<(), HarnessError> {
         for (event, semantics) in events {
             let mut item = correlation.clone();
-            match &event {
-                Event::Text(chunk) => item.item_id = Some(text.push(&chunk.text)),
-                Event::ToolCall(call) => item.tool_call_id = Some(call.tool_call_id.clone()),
-                Event::ToolOutput(output) => item.tool_call_id = Some(output.tool_call_id.clone()),
-                _ => {}
+            if let Event::Text(chunk) = &event {
+                item.item_id = Some(text.push(&chunk.text));
+            } else if let Event::ToolCall(call) = &event {
+                item.tool_call_id = Some(call.tool_call_id.clone());
+            } else if let Event::ToolOutput(output) = &event {
+                item.tool_call_id = Some(output.tool_call_id.clone());
             }
             if item.tool_call_id.is_some() {
                 self.finish_prose(text, correlation, CompletionStatus::Completed)
@@ -973,6 +1071,37 @@ impl<'t, 'm> Exchange<'t, 'm> {
             .collect();
 
         (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+}
+
+struct PromptState {
+    latest: u64,
+    pending: HashSet<u64>,
+    status: CompletionStatus,
+    cancel_status: CompletionStatus,
+    tool_calls: ToolCalls,
+    approval: crate::runtime::controls::ControlBroker<PendingApproval>,
+    deadline: Option<Instant>,
+}
+
+async fn wait_optional_signal(receiver: Option<&mut watch::Receiver<bool>>) {
+    match receiver {
+        Some(receiver) => wait_for_signal(receiver).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait_optional_steer(receiver: Option<&mut mpsc::Receiver<Steer>>) -> Steer {
+    match receiver {
+        Some(receiver) => Actor::next_steer(receiver).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

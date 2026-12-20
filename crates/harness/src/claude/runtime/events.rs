@@ -3,7 +3,7 @@ use crate::runtime::SequencedEventSink;
 use tokio::{io::AsyncWriteExt, process::ChildStdin};
 use vertebrae_core::session::{
     DiagnosticEvent, EventCorrelation, HarnessError, HarnessEventPayloadV1, RunId, SessionId,
-    StreamId, ThreadId, TurnInput, TurnInputProvenance, TurnStarted,
+    StreamId, ThreadId, TurnInput, TurnStarted,
 };
 
 use super::ClaudeDecodeContext;
@@ -85,35 +85,24 @@ pub(super) fn correlation(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) async fn emit_run_input(
     sink: &SequencedEventSink,
     stream_id: StreamId,
     correlation: EventCorrelation,
-    thread_id: ThreadId,
-    run_id: RunId,
-    prompt: String,
+    input: TurnInput,
 ) -> Result<(), HarnessError> {
     sink.emit_snapshot(
         stream_id.clone(),
         correlation.clone(),
         HarnessEventPayloadV1::TurnStarted(TurnStarted {
-            input_summary: summary(&prompt),
+            input_summary: summary(&input.content),
         }),
     )
     .await?;
     sink.emit_snapshot(
         stream_id,
         correlation,
-        HarnessEventPayloadV1::TurnInput(TurnInput {
-            thread_id,
-            run_id: Some(run_id),
-            content: prompt,
-            provenance: TurnInputProvenance::Human,
-        }),
+        HarnessEventPayloadV1::TurnInput(input),
     )
     .await
 }

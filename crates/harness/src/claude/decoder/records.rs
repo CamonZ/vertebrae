@@ -2,9 +2,9 @@ use serde_json::{Map, Value};
 use vertebrae_core::session::{
     CompactionEvent, CompactionState, ControlDecision, ControlResolution, DiagnosticEvent,
     HarnessEventDraftV1, HarnessEventPayloadV1, ItemId, ProviderResumeId, ResolutionSource,
-    SessionId, SessionStarted, SessionTitle, SpeedTier, SpeedTierStatus, StreamId, TextEvent,
-    ThreadDeclared, ThreadId, ThreadKind, ToolCallId, ToolOutputEvent, ToolStatus, TurnId,
-    TurnInput, TurnInputProvenance, UpdateSemantics,
+    SessionId, SessionStarted, SessionTitle, SpeedTier, SpeedTierStatus, TextEvent, ThreadDeclared,
+    ThreadId, ThreadKind, ToolCallId, ToolOutputEvent, ToolStatus, TurnId, TurnInput,
+    TurnInputProvenance, UpdateSemantics,
 };
 
 use super::background;
@@ -13,141 +13,59 @@ use super::drafts::{
     RateLimitClassification, classify_rate_limit_event, claude_init_tools,
     required_nonempty_string, string,
 };
-use super::{ClaudeDecodeError, ClaudeStreamDecoder};
+use super::{ClaudeDecodeError, ClaudeStreamDecoder, DraftTarget};
 use crate::claude::config::claude_model_supports_fast_mode;
 
 impl ClaudeStreamDecoder {
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::expect_used,
-        clippy::redundant_clone,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn decode_canonical_value(
         &mut self,
         value: Value,
         provider_sequence: u64,
     ) -> Result<Vec<HarnessEventDraftV1>, ClaudeDecodeError> {
         self.provider_sequence = provider_sequence;
-        let object = value.as_object().expect("validated Claude record object");
-        let record_type = string(object, "type").expect("validated Claude record type");
+        let object = value
+            .as_object()
+            .ok_or_else(|| ClaudeDecodeError::Malformed("record is not an object".into()))?;
+        let record_type = string(object, "type")
+            .ok_or_else(|| ClaudeDecodeError::Malformed("record has no string type".into()))?;
         let parent_tool_call = string(object, "parent_tool_use_id").map(ToolCallId::new);
         let agent_id = string(object, "agent_id")
             .or_else(|| string(object, "agentId"))
             .map(str::to_owned);
         let (thread_id, stream_id, declaration) = self.resolve_thread(object, agent_id.as_deref());
+        let target = DraftTarget {
+            stream_id: &stream_id,
+            thread_id: &thread_id,
+            parent: parent_tool_call.as_ref(),
+        };
         let mut drafts = Vec::new();
         if let Some(declaration) = declaration {
-            let spawn = declaration
-                .caused_by_tool_call_id
-                .clone()
-                .and_then(|id| self.spawn_tools.get(&id).cloned());
-            drafts.push(self.draft(
-                stream_id.clone(),
-                &thread_id,
-                parent_tool_call.clone(),
-                UpdateSemantics::Snapshot,
-                HarnessEventPayloadV1::ThreadDeclared(declaration),
-            ));
-            if let Some(prompt) = spawn.and_then(|spawn| spawn.prompt) {
-                drafts.push(self.draft(
-                    stream_id.clone(),
-                    &thread_id,
-                    parent_tool_call.clone(),
-                    UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::TurnInput(TurnInput {
-                        thread_id: thread_id.clone(),
-                        run_id: self.context.run_id.clone(),
-                        content: prompt,
-                        provenance: TurnInputProvenance::Agent,
-                    }),
-                ));
-            }
+            self.push_thread_declaration(declaration, target, &mut drafts);
         }
 
         if matches!(record_type, "ai-title" | "custom-title") {
-            let title = object
-                .get(if record_type == "ai-title" {
-                    "aiTitle"
-                } else {
-                    "customTitle"
-                })
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|title| !title.is_empty());
-            if let Some(title) = title {
-                drafts.push(self.draft(
-                    stream_id,
-                    &thread_id,
-                    parent_tool_call,
-                    UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::SessionTitle(SessionTitle {
-                        title: title.into(),
-                    }),
-                ));
-            }
+            self.decode_title_record(record_type, object, target, &mut drafts);
             return Ok(drafts);
         }
 
+        self.dispatch_record_type(
+            (record_type, agent_id.is_none()),
+            object,
+            target,
+            &mut drafts,
+        )?;
+        Ok(drafts)
+    }
+
+    fn dispatch_record_type(
+        &mut self,
+        (record_type, is_root): (&str, bool),
+        object: &Map<String, Value>,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) -> Result<(), ClaudeDecodeError> {
         match record_type {
-            "system" if agent_id.is_none() && string(object, "subtype") == Some("init") => {
-                let conversation_id = string(object, "session_id")
-                    .or_else(|| string(object, "uuid"))
-                    .unwrap_or(self.context.root_thread_id.as_str())
-                    .to_owned();
-                let session_id = SessionId::new(conversation_id.clone());
-                self.context.session_id = Some(session_id.clone());
-                self.context.root_thread_id = ThreadId::new(conversation_id.clone());
-                self.context.provider_resume_id = Some(ProviderResumeId::new(conversation_id));
-                self.root_declared = true;
-                let root = self.context.root_thread_id.clone();
-                let root_stream = self.context.root_stream_id.clone();
-                let model = string(object, "model").map(str::to_owned);
-                let speed_tier_status = self.speed_tier_status(object, model.as_deref());
-                self.fast_mode_state = string(object, "fast_mode_state").map(str::to_owned);
-                drafts.push(self.draft(
-                    root_stream.clone(),
-                    &root,
-                    None,
-                    UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::SessionStarted(SessionStarted {
-                        provider: "anthropic".into(),
-                        model,
-                        provider_resume_id: self.context.provider_resume_id.clone(),
-                        speed_tier_status: speed_tier_status.clone(),
-                        tools: claude_init_tools(object),
-                    }),
-                ));
-                if let Some(diagnostic) = speed_tier_status.and_then(|status| status.diagnostic) {
-                    drafts.push(self.draft(
-                        root_stream.clone(),
-                        &root,
-                        None,
-                        UpdateSemantics::Snapshot,
-                        HarnessEventPayloadV1::Warning(DiagnosticEvent {
-                            message: diagnostic,
-                            code: Some("claude_fast_mode".into()),
-                        }),
-                    ));
-                }
-                if self.declared_threads.insert(root.clone()) {
-                    drafts.push(self.draft(
-                        root_stream,
-                        &root,
-                        None,
-                        UpdateSemantics::Snapshot,
-                        HarnessEventPayloadV1::ThreadDeclared(ThreadDeclared {
-                            thread_id: root.clone(),
-                            parent_thread_id: None,
-                            kind: ThreadKind::Root,
-                            caused_by_tool_call_id: None,
-                            provider_thread_ref: self.root_locator.clone(),
-                            agent_metadata: None,
-                        }),
-                    ));
-                }
-            }
+            "system" => self.decode_system_record(object, is_root, target, drafts),
             "stream_event" => {
                 let event = object
                     .get("event")
@@ -157,64 +75,225 @@ impl ClaudeStreamDecoder {
                             "stream_event has no nested event object".into(),
                         )
                     })?;
-                self.decode_stream_event(
-                    event,
-                    &thread_id,
-                    &stream_id,
-                    parent_tool_call,
-                    &mut drafts,
-                )?;
+                self.decode_stream_event(event, target, drafts)?;
             }
             "content_block_delta" => {
                 self.decode_delta(
                     object.get("delta").and_then(Value::as_object),
                     object.get("index").and_then(Value::as_u64).unwrap_or(0),
-                    &thread_id,
-                    &stream_id,
-                    parent_tool_call,
-                    &mut drafts,
+                    target,
+                    drafts,
                 )?;
             }
             "assistant" => {
-                self.decode_fast_mode_state(object, &thread_id, &stream_id, &mut drafts);
-                let streamed_item_id = self.borrow_assistant_item_id(&stream_id, object);
-                let result = self.decode_message(
-                    object,
-                    true,
-                    &thread_id,
-                    &stream_id,
-                    parent_tool_call,
-                    &mut drafts,
-                );
-                self.stream_message_mut(&stream_id).current_item_id = streamed_item_id;
+                self.decode_fast_mode_state(object, target, drafts);
+                let streamed_item_id = self.borrow_assistant_item_id(target.stream_id, object);
+                let result = self.decode_message(object, true, target, drafts);
+                self.stream_message_mut(target.stream_id).current_item_id = streamed_item_id;
                 result?;
             }
-            "user" => self.decode_message(
-                object,
-                false,
-                &thread_id,
-                &stream_id,
-                parent_tool_call,
-                &mut drafts,
-            )?,
+            "user" => self.decode_message(object, false, target, drafts)?,
             "result" => {
-                self.decode_fast_mode_state(object, &thread_id, &stream_id, &mut drafts);
-                self.stream_messages.remove(&stream_id);
-                self.decode_result(
-                    object,
-                    &thread_id,
-                    &stream_id,
-                    parent_tool_call,
-                    &mut drafts,
-                );
+                self.decode_fast_mode_state(object, target, drafts);
+                self.stream_messages.remove(target.stream_id);
+                self.decode_result(object, target, drafts);
             }
-            "tool_progress" => self.decode_tool_progress(
-                object,
-                &thread_id,
-                &stream_id,
-                parent_tool_call,
-                &mut drafts,
-            )?,
+            "tool_progress" => self.decode_tool_progress(object, target, drafts)?,
+            "control_request" | "control_cancel_request" | "control_response" => {
+                self.decode_control_record(record_type, object, target, drafts)?;
+            }
+            "rate_limit_event" => self.decode_rate_limit_record(object, target, drafts),
+            "command_lifecycle"
+            | "content_block_start"
+            | "content_block_stop"
+            | "message_start"
+            | "message_stop" => {}
+            unknown => drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::Warning(DiagnosticEvent {
+                    message: format!("ignored unknown Claude stream-json record type: {unknown}"),
+                    code: Some("claude_unknown_record".into()),
+                }),
+            )),
+        }
+        Ok(())
+    }
+
+    fn push_thread_declaration(
+        &self,
+        declaration: ThreadDeclared,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) {
+        let prompt = declaration
+            .caused_by_tool_call_id
+            .as_ref()
+            .and_then(|id| self.spawn_tools.get(id))
+            .and_then(|spawn| spawn.prompt.clone());
+        drafts.push(self.draft(
+            target,
+            UpdateSemantics::Snapshot,
+            HarnessEventPayloadV1::ThreadDeclared(declaration),
+        ));
+        if let Some(prompt) = prompt {
+            drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::TurnInput(TurnInput {
+                    thread_id: target.thread_id.clone(),
+                    run_id: self.context.run_id.clone(),
+                    content: prompt,
+                    provenance: TurnInputProvenance::Agent,
+                }),
+            ));
+        }
+    }
+
+    fn decode_title_record(
+        &self,
+        record_type: &str,
+        object: &Map<String, Value>,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) {
+        let key = if record_type == "ai-title" {
+            "aiTitle"
+        } else {
+            "customTitle"
+        };
+        if let Some(title) = string(object, key)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::SessionTitle(SessionTitle {
+                    title: title.into(),
+                }),
+            ));
+        }
+    }
+
+    fn decode_system_record(
+        &mut self,
+        object: &Map<String, Value>,
+        is_root: bool,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) {
+        match string(object, "subtype") {
+            Some("init") if is_root => self.decode_init_record(object, drafts),
+            Some(subtype) if background::is_background_subtype(subtype) => {
+                if subtype == "task_notification"
+                    && self.root_declared
+                    && self.context.turn_id.is_none()
+                    && self.context.run_id.is_none()
+                    && self.pending_background_turn.is_none()
+                {
+                    self.pending_background_turn = Some(TurnId::new(format!(
+                        "claude-task-notification-{}",
+                        self.provider_sequence
+                    )));
+                }
+                drafts.extend(self.decode_background_record(subtype, object, target));
+            }
+            Some("status") => self.decode_compaction_status(object, target, drafts),
+            Some("compact_boundary") if !self.compaction_boundary_emitted => {
+                let metadata = object.get("compact_metadata").and_then(Value::as_object);
+                drafts.push(
+                    self.draft(
+                        target,
+                        UpdateSemantics::Snapshot,
+                        HarnessEventPayloadV1::Compaction(CompactionEvent {
+                            state: CompactionState::Completed,
+                            trigger: metadata
+                                .and_then(|metadata| string(metadata, "trigger"))
+                                .map(str::to_owned),
+                            pre_tokens: metadata
+                                .and_then(|metadata| metadata.get("pre_tokens"))
+                                .and_then(Value::as_u64),
+                        }),
+                    ),
+                );
+                self.compaction_active = false;
+                self.compaction_boundary_emitted = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn decode_init_record(
+        &mut self,
+        object: &Map<String, Value>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) {
+        let conversation_id = string(object, "session_id")
+            .or_else(|| string(object, "uuid"))
+            .unwrap_or(self.context.root_thread_id.as_str())
+            .to_owned();
+        let root = ThreadId::new(conversation_id.clone());
+        self.context.session_id = Some(SessionId::new(conversation_id.clone()));
+        self.context.root_thread_id = root.clone();
+        self.context.provider_resume_id = Some(ProviderResumeId::new(conversation_id));
+        self.root_declared = true;
+
+        let model = string(object, "model").map(str::to_owned);
+        let speed_tier_status = self.speed_tier_status(object, model.as_deref());
+        self.fast_mode_state = string(object, "fast_mode_state").map(str::to_owned);
+        let root_stream = self.context.root_stream_id.clone();
+        let target = DraftTarget {
+            stream_id: &root_stream,
+            thread_id: &root,
+            parent: None,
+        };
+
+        drafts.push(self.draft(
+            target,
+            UpdateSemantics::Snapshot,
+            HarnessEventPayloadV1::SessionStarted(SessionStarted {
+                provider: "anthropic".into(),
+                model,
+                provider_resume_id: self.context.provider_resume_id.clone(),
+                speed_tier_status: speed_tier_status.clone(),
+                tools: claude_init_tools(object),
+            }),
+        ));
+        if let Some(diagnostic) = speed_tier_status.and_then(|status| status.diagnostic) {
+            drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::Warning(DiagnosticEvent {
+                    message: diagnostic,
+                    code: Some("claude_fast_mode".into()),
+                }),
+            ));
+        }
+        if self.declared_threads.insert(root.clone()) {
+            drafts.push(self.draft(
+                target,
+                UpdateSemantics::Snapshot,
+                HarnessEventPayloadV1::ThreadDeclared(ThreadDeclared {
+                    thread_id: root.clone(),
+                    parent_thread_id: None,
+                    kind: ThreadKind::Root,
+                    caused_by_tool_call_id: None,
+                    provider_thread_ref: self.root_locator.clone(),
+                    agent_metadata: None,
+                }),
+            ));
+        }
+    }
+
+    fn decode_control_record(
+        &mut self,
+        record_type: &str,
+        object: &Map<String, Value>,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) -> Result<(), ClaudeDecodeError> {
+        match record_type {
             "control_request" => {
                 let control = decode_control_request(object, &self.context)?;
                 if let Some(input) = object
@@ -227,9 +306,7 @@ impl ClaudeStreamDecoder {
                         .insert(control.request_id.clone(), input);
                 }
                 drafts.push(self.draft(
-                    stream_id,
-                    &thread_id,
-                    parent_tool_call,
+                    target,
                     UpdateSemantics::Snapshot,
                     HarnessEventPayloadV1::ControlRequested(Box::new(control)),
                 ));
@@ -241,9 +318,7 @@ impl ClaudeStreamDecoder {
                 let request_id = super::ControlRequestId::new(request_id);
                 self.provider_control_inputs.remove(&request_id);
                 drafts.push(self.draft(
-                    stream_id,
-                    &thread_id,
-                    parent_tool_call,
+                    target,
                     UpdateSemantics::Snapshot,
                     HarnessEventPayloadV1::ControlResolved(ControlResolution {
                         request_id,
@@ -253,105 +328,14 @@ impl ClaudeStreamDecoder {
                     }),
                 ));
             }
-            "system"
-                if string(object, "subtype").is_some_and(background::is_background_subtype) =>
-            {
-                let subtype = string(object, "subtype").unwrap_or_default();
-                if subtype == "task_notification"
-                    && self.root_declared
-                    && self.context.turn_id.is_none()
-                    && self.context.run_id.is_none()
-                    && self.pending_background_turn.is_none()
-                {
-                    self.pending_background_turn = Some(TurnId::new(format!(
-                        "claude-task-notification-{provider_sequence}"
-                    )));
-                }
-
-                drafts.extend(self.decode_background_record(
-                    subtype,
-                    object,
-                    &stream_id,
-                    &thread_id,
-                    parent_tool_call.as_ref(),
-                ));
-            }
-            "system" if string(object, "subtype") == Some("status") => {
-                self.decode_compaction_status(
-                    object,
-                    &stream_id,
-                    &thread_id,
-                    parent_tool_call,
-                    &mut drafts,
-                );
-            }
-            "system" if string(object, "subtype") == Some("compact_boundary") => {
-                if !self.compaction_boundary_emitted {
-                    let compact_metadata =
-                        object.get("compact_metadata").and_then(Value::as_object);
-                    drafts.push(
-                        self.draft(
-                            stream_id,
-                            &thread_id,
-                            parent_tool_call,
-                            UpdateSemantics::Snapshot,
-                            HarnessEventPayloadV1::Compaction(CompactionEvent {
-                                state: CompactionState::Completed,
-                                trigger: compact_metadata
-                                    .and_then(|metadata| string(metadata, "trigger"))
-                                    .map(str::to_owned),
-                                pre_tokens: compact_metadata
-                                    .and_then(|metadata| metadata.get("pre_tokens"))
-                                    .and_then(Value::as_u64),
-                            }),
-                        ),
-                    );
-                    self.compaction_active = false;
-                    self.compaction_boundary_emitted = true;
-                }
-            }
-            // Claude emits several system telemetry/status records during a
-            // normal turn. They are provider protocol, not user-facing
-            // diagnostics; only the explicitly modeled init/task progress
-            // records above produce normalized events.
-            "system" => {}
-            "rate_limit_event" => {
-                if let Some(classification) = classify_rate_limit_event(object) {
-                    let payload = match classification {
-                        RateLimitClassification::Advisory(message) => {
-                            HarnessEventPayloadV1::Warning(DiagnosticEvent {
-                                message,
-                                code: Some("claude_rate_limit_warning".into()),
-                            })
-                        }
-                        RateLimitClassification::Fatal(message) => {
-                            HarnessEventPayloadV1::Error(DiagnosticEvent {
-                                message,
-                                code: Some("claude_rate_limited".into()),
-                            })
-                        }
-                    };
-                    drafts.push(self.draft(
-                        stream_id,
-                        &thread_id,
-                        parent_tool_call,
-                        UpdateSemantics::Snapshot,
-                        payload,
-                    ));
-                }
-            }
             "control_response" => {
-                // Answers to the harness's own settings requests. Claude keeps
-                // its previous setting when it rejects one, so say so.
                 let response = object.get("response").and_then(Value::as_object);
                 if let Some(response) =
                     response.filter(|response| string(response, "subtype") == Some("error"))
                 {
                     let error = string(response, "error").unwrap_or("no reason given");
                     drafts.push(self.draft(
-                        stream_id,
-                        &thread_id,
-                        parent_tool_call,
+                        target,
                         UpdateSemantics::Snapshot,
                         HarnessEventPayloadV1::Warning(DiagnosticEvent {
                             message: format!(
@@ -362,22 +346,35 @@ impl ClaudeStreamDecoder {
                     ));
                 }
             }
-            // Input-queue telemetry. Only the UUID-matched user echo confirms
-            // steering and establishes which turn received the input.
-            "command_lifecycle" => {}
-            "content_block_start" | "content_block_stop" | "message_start" | "message_stop" => {}
-            unknown => drafts.push(self.draft(
-                stream_id,
-                &thread_id,
-                parent_tool_call,
-                UpdateSemantics::Snapshot,
-                HarnessEventPayloadV1::Warning(DiagnosticEvent {
-                    message: format!("ignored unknown Claude stream-json record type: {unknown}"),
-                    code: Some("claude_unknown_record".into()),
-                }),
-            )),
+            _ => {}
         }
-        Ok(drafts)
+        Ok(())
+    }
+
+    fn decode_rate_limit_record(
+        &self,
+        object: &Map<String, Value>,
+        target: DraftTarget<'_>,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) {
+        let Some(classification) = classify_rate_limit_event(object) else {
+            return;
+        };
+        let payload = match classification {
+            RateLimitClassification::Advisory(message) => {
+                HarnessEventPayloadV1::Warning(DiagnosticEvent {
+                    message,
+                    code: Some("claude_rate_limit_warning".into()),
+                })
+            }
+            RateLimitClassification::Fatal(message) => {
+                HarnessEventPayloadV1::Error(DiagnosticEvent {
+                    message,
+                    code: Some("claude_rate_limited".into()),
+                })
+            }
+        };
+        drafts.push(self.draft(target, UpdateSemantics::Snapshot, payload));
     }
 
     fn speed_tier_status(
@@ -442,8 +439,7 @@ impl ClaudeStreamDecoder {
     fn decode_fast_mode_state(
         &mut self,
         object: &Map<String, Value>,
-        thread_id: &ThreadId,
-        stream_id: &StreamId,
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) {
         let state = string(object, "fast_mode_state").map(str::to_owned);
@@ -455,9 +451,10 @@ impl ClaudeStreamDecoder {
             && self.context.requested_speed_tier == Some(SpeedTier::Fast)
         {
             drafts.push(self.draft(
-                stream_id.clone(),
-                thread_id,
-                None,
+                DraftTarget {
+                    parent: None,
+                    ..target
+                },
                 UpdateSemantics::Snapshot,
                 HarnessEventPayloadV1::Warning(DiagnosticEvent {
                     message: "Claude fast mode fell back to standard mode while its rate limit cools down.".into(),
@@ -467,62 +464,40 @@ impl ClaudeStreamDecoder {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn decode_compaction_status(
         &mut self,
         object: &Map<String, Value>,
-        stream_id: &StreamId,
-        thread_id: &ThreadId,
-        parent: Option<ToolCallId>,
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) {
-        if string(object, "status") == Some("compacting") {
+        let state = if string(object, "status") == Some("compacting") {
             if self.compaction_active {
                 return;
             }
             self.compaction_active = true;
-            self.compaction_boundary_emitted = false;
-            drafts.push(self.draft(
-                stream_id.clone(),
-                thread_id,
-                parent,
-                UpdateSemantics::Snapshot,
-                HarnessEventPayloadV1::Compaction(CompactionEvent {
-                    state: CompactionState::Active,
-                    trigger: None,
-                    pre_tokens: None,
-                }),
-            ));
+            CompactionState::Active
         } else if self.compaction_active {
             self.compaction_active = false;
-            self.compaction_boundary_emitted = false;
-            drafts.push(self.draft(
-                stream_id.clone(),
-                thread_id,
-                parent,
-                UpdateSemantics::Snapshot,
-                HarnessEventPayloadV1::Compaction(CompactionEvent {
-                    state: CompactionState::Cleared,
-                    trigger: None,
-                    pre_tokens: None,
-                }),
-            ));
-        }
+            CompactionState::Cleared
+        } else {
+            return;
+        };
+        self.compaction_boundary_emitted = false;
+        drafts.push(self.draft(
+            target,
+            UpdateSemantics::Snapshot,
+            HarnessEventPayloadV1::Compaction(CompactionEvent {
+                state,
+                trigger: None,
+                pre_tokens: None,
+            }),
+        ));
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn decode_tool_progress(
         &self,
         object: &Map<String, Value>,
-        thread_id: &ThreadId,
-        stream_id: &StreamId,
-        parent: Option<ToolCallId>,
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) -> Result<(), ClaudeDecodeError> {
         let tool_call_id = required_nonempty_string(object, "tool_use_id", "tool_progress")?;
@@ -542,17 +517,11 @@ impl ClaudeStreamDecoder {
             })?;
         let task_id = match object.get("task_id") {
             None | Some(Value::Null) => None,
-            Some(value) => {
-                let task_id = value.as_str().ok_or_else(|| {
-                    ClaudeDecodeError::Malformed("tool_progress task_id is not a string".into())
-                })?;
-                Some(task_id)
-            }
+            Some(value) => Some(value.as_str().ok_or_else(|| {
+                ClaudeDecodeError::Malformed("tool_progress task_id is not a string".into())
+            })?),
         };
 
-        // The V1 contract already represents an in-flight tool update as a
-        // running ToolOutput delta. Keep the output object provider-neutral;
-        // Claude's elapsed_time_seconds wire name does not escape the adapter.
         let mut progress = Map::new();
         progress.insert("kind".into(), Value::String("progress".into()));
         progress.insert("tool_name".into(), Value::String(tool_name.into()));
@@ -562,9 +531,7 @@ impl ClaudeStreamDecoder {
         }
 
         drafts.push(self.draft(
-            stream_id.clone(),
-            thread_id,
-            parent,
+            target,
             UpdateSemantics::Delta,
             HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
                 tool_call_id: ToolCallId::new(tool_call_id),
@@ -576,26 +543,17 @@ impl ClaudeStreamDecoder {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn decode_stream_event(
         &mut self,
         event: &Map<String, Value>,
-        thread_id: &ThreadId,
-        stream_id: &StreamId,
-        parent: Option<ToolCallId>,
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) -> Result<(), ClaudeDecodeError> {
         match string(event, "type") {
             Some("content_block_delta") => self.decode_delta(
                 event.get("delta").and_then(Value::as_object),
                 event.get("index").and_then(Value::as_u64).unwrap_or(0),
-                thread_id,
-                stream_id,
-                parent,
+                target,
                 drafts,
             )?,
             Some("message_delta") => {
@@ -603,21 +561,13 @@ impl ClaudeStreamDecoder {
                     let usage = usage.as_object().ok_or_else(|| {
                         ClaudeDecodeError::Malformed("message_delta usage is not an object".into())
                     })?;
-                    drafts.push(self.usage_draft(stream_id.clone(), thread_id, parent, usage));
+                    drafts.push(self.usage_draft(target, usage));
                 }
             }
-            Some("message_start") => {
-                let state = self.stream_message_mut(stream_id);
-                state.current_item_id = event
-                    .get("message")
-                    .and_then(Value::as_object)
-                    .and_then(|message| string(message, "id"))
-                    .map(ItemId::new);
-                state.streamed_text_blocks.clear();
-                state.streamed_reasoning_blocks.clear();
-                state.snapshot_state = None;
+            Some("message_start") => self.start_stream_message(target.stream_id, event),
+            Some("message_stop") => {
+                self.stream_message_mut(target.stream_id).current_item_id = None;
             }
-            Some("message_stop") => self.stream_message_mut(stream_id).current_item_id = None,
             Some("content_block_start" | "content_block_stop" | "ping") => {}
             Some("error") => {
                 let message = event
@@ -630,9 +580,7 @@ impl ClaudeStreamDecoder {
                         )
                     })?;
                 drafts.push(self.draft(
-                    stream_id.clone(),
-                    thread_id,
-                    parent,
+                    target,
                     UpdateSemantics::Snapshot,
                     HarnessEventPayloadV1::Error(DiagnosticEvent {
                         message: message.into(),
@@ -641,9 +589,7 @@ impl ClaudeStreamDecoder {
                 ));
             }
             Some(unknown) => drafts.push(self.draft(
-                stream_id.clone(),
-                thread_id,
-                parent,
+                target,
                 UpdateSemantics::Snapshot,
                 HarnessEventPayloadV1::Warning(DiagnosticEvent {
                     message: format!("ignored unknown Claude nested stream event type: {unknown}"),
@@ -659,17 +605,27 @@ impl ClaudeStreamDecoder {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    fn start_stream_message(
+        &mut self,
+        stream_id: &vertebrae_core::session::StreamId,
+        event: &Map<String, Value>,
+    ) {
+        let state = self.stream_message_mut(stream_id);
+        state.current_item_id = event
+            .get("message")
+            .and_then(Value::as_object)
+            .and_then(|message| string(message, "id"))
+            .map(ItemId::new);
+        state.streamed_text_blocks.clear();
+        state.streamed_reasoning_blocks.clear();
+        state.snapshot_state = None;
+    }
+
     pub(super) fn decode_delta(
         &mut self,
         delta: Option<&Map<String, Value>>,
         block_index: u64,
-        thread_id: &ThreadId,
-        stream_id: &StreamId,
-        parent: Option<ToolCallId>,
+        target: DraftTarget<'_>,
         drafts: &mut Vec<HarnessEventDraftV1>,
     ) -> Result<(), ClaudeDecodeError> {
         let delta = delta.ok_or_else(|| {
@@ -680,7 +636,7 @@ impl ClaudeStreamDecoder {
                 let text = string(delta, "thinking").ok_or_else(|| {
                     ClaudeDecodeError::Malformed("thinking_delta has no thinking text".into())
                 })?;
-                self.stream_message_mut(stream_id)
+                self.stream_message_mut(target.stream_id)
                     .streamed_reasoning_blocks
                     .entry(block_index)
                     .or_default()
@@ -692,7 +648,7 @@ impl ClaudeStreamDecoder {
             Some("text_delta") => {
                 let text = string(delta, "text")
                     .ok_or_else(|| ClaudeDecodeError::Malformed("text_delta has no text".into()))?;
-                self.stream_message_mut(stream_id)
+                self.stream_message_mut(target.stream_id)
                     .streamed_text_blocks
                     .entry(block_index)
                     .or_default()
@@ -702,15 +658,10 @@ impl ClaudeStreamDecoder {
                     ..Default::default()
                 })
             }
-            // Claude streams tool arguments as partial JSON before emitting
-            // the completed assistant tool_use snapshot. The fragments are
-            // transport protocol and have no standalone neutral event.
             Some("input_json_delta" | "signature_delta") => return Ok(()),
             Some(unknown) => {
                 drafts.push(self.draft(
-                    stream_id.clone(),
-                    thread_id,
-                    parent,
+                    target,
                     UpdateSemantics::Snapshot,
                     HarnessEventPayloadV1::Warning(DiagnosticEvent {
                         message: format!("ignored unknown Claude content delta type: {unknown}"),
@@ -725,14 +676,8 @@ impl ClaudeStreamDecoder {
                 ));
             }
         };
-        let mut draft = self.draft(
-            stream_id.clone(),
-            thread_id,
-            parent,
-            UpdateSemantics::Delta,
-            payload,
-        );
-        draft.correlation.item_id = Some(self.content_block_item_id(stream_id, block_index));
+        let mut draft = self.draft(target, UpdateSemantics::Delta, payload);
+        draft.correlation.item_id = Some(self.content_block_item_id(target.stream_id, block_index));
         drafts.push(draft);
         Ok(())
     }

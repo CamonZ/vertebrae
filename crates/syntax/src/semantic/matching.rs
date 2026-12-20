@@ -367,11 +367,43 @@ impl HeightQueue {
     }
 }
 
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn match_level(
+    ta: &SyntaxTree,
+    tb: &SyntaxTree,
+    m: &mut Mapping,
+    levels: (&[NodeId], &[NodeId]),
+    ambiguous: &mut Vec<(NodeId, NodeId)>,
+) -> (HashSet<NodeId>, HashSet<NodeId>) {
+    let mut groups: BTreeMap<u64, (Vec<NodeId>, Vec<NodeId>)> = BTreeMap::new();
+    for &id in levels.0 {
+        groups.entry(ta.nodes[id].hash).or_default().0.push(id);
+    }
+    for &id in levels.1 {
+        groups.entry(tb.nodes[id].hash).or_default().1.push(id);
+    }
+
+    let mut kept_a = HashSet::new();
+    let mut kept_b = HashSet::new();
+    for (xs, ys) in groups.values() {
+        match (xs.as_slice(), ys.as_slice()) {
+            ([x], [y]) => m.link_subtree(ta, *x, *y),
+            (xs, ys)
+                if !xs.is_empty() && !ys.is_empty() && xs.len() * ys.len() <= MAX_AMBIGUOUS =>
+            {
+                for &x in xs {
+                    for &y in ys {
+                        ambiguous.push((x, y));
+                    }
+                }
+                kept_a.extend(xs.iter().copied());
+                kept_b.extend(ys.iter().copied());
+            }
+            _ => {}
+        }
+    }
+    (kept_a, kept_b)
+}
+
 fn top_down(
     ta: &SyntaxTree,
     tb: &SyntaxTree,
@@ -385,45 +417,21 @@ fn top_down(
     while qa.max().min(qb.max()) >= MIN_HEIGHT {
         deadline.check()?;
         let (ha, hb) = (qa.max(), qb.max());
-        if ha != hb {
-            if ha > hb {
-                for id in qa.pop_max() {
-                    qa.open(id, ta);
-                }
-            } else {
-                for id in qb.pop_max() {
-                    qb.open(id, tb);
-                }
+        if ha > hb {
+            for id in qa.pop_max() {
+                qa.open(id, ta);
             }
             continue;
         }
-        let (level_a, level_b) = (qa.pop_max(), qb.pop_max());
-        let mut groups: BTreeMap<u64, (Vec<NodeId>, Vec<NodeId>)> = BTreeMap::new();
-        for &id in &level_a {
-            groups.entry(ta.nodes[id].hash).or_default().0.push(id);
-        }
-        for &id in &level_b {
-            groups.entry(tb.nodes[id].hash).or_default().1.push(id);
-        }
-        let mut kept_a = HashSet::new();
-        let mut kept_b = HashSet::new();
-        for (xs, ys) in groups.values() {
-            match (xs.as_slice(), ys.as_slice()) {
-                ([x], [y]) => m.link_subtree(ta, *x, *y),
-                (xs, ys)
-                    if !xs.is_empty() && !ys.is_empty() && xs.len() * ys.len() <= MAX_AMBIGUOUS =>
-                {
-                    for &x in xs {
-                        for &y in ys {
-                            ambiguous.push((x, y));
-                        }
-                    }
-                    kept_a.extend(xs.iter().copied());
-                    kept_b.extend(ys.iter().copied());
-                }
-                _ => {}
+        if hb > ha {
+            for id in qb.pop_max() {
+                qb.open(id, tb);
             }
+            continue;
         }
+
+        let (level_a, level_b) = (qa.pop_max(), qb.pop_max());
+        let (kept_a, kept_b) = match_level(ta, tb, m, (&level_a, &level_b), &mut ambiguous);
         for id in level_a {
             if m.a_to_b[id].is_none() && !kept_a.contains(&id) {
                 qa.open(id, ta);
@@ -522,33 +530,128 @@ fn bottom_up(
 /// Children with their position among the free children of one parent.
 type Indexed = Vec<(usize, NodeId)>;
 
+fn pair_identical_beside(
+    ta: &SyntaxTree,
+    tb: &SyntaxTree,
+    m: &mut Mapping,
+    free: (&[NodeId], &[NodeId]),
+    deadline: &Deadline,
+) -> Result<(), FallbackReason> {
+    let mut identical: BTreeMap<u64, (Vec<NodeId>, Vec<NodeId>)> = BTreeMap::new();
+    for &x in free.0 {
+        identical.entry(ta.nodes[x].hash).or_default().0.push(x);
+    }
+    for &y in free.1 {
+        identical.entry(tb.nodes[y].hash).or_default().1.push(y);
+    }
+
+    let mut beside = Vec::new();
+    for (xs, ys) in identical.values() {
+        if xs.len() * ys.len() > MAX_AMBIGUOUS {
+            continue;
+        }
+        for &x in xs {
+            for &y in ys {
+                deadline.tick(1)?;
+                let neighbors = aligned_neighbors(ta, tb, m, x, y);
+                if neighbors > 0 {
+                    let rank = Rank {
+                        neighbors: Reverse(neighbors),
+                        ..Rank::new(x, y)
+                    };
+                    beside.push((rank, x, y));
+                }
+            }
+        }
+    }
+    accept_symmetric(beside, m, |m, x, y| m.link_subtree(ta, x, y));
+    Ok(())
+}
+
+fn pair_by_kind(
+    ta: &SyntaxTree,
+    tb: &SyntaxTree,
+    m: &mut Mapping,
+    free: (&[NodeId], &[NodeId]),
+    deadline: &Deadline,
+) -> Result<(), FallbackReason> {
+    let mut by_kind: BTreeMap<u16, (Indexed, Indexed)> = BTreeMap::new();
+    for (index, &c) in free.0.iter().enumerate() {
+        by_kind
+            .entry(ta.nodes[c].kind_id)
+            .or_default()
+            .0
+            .push((index, c));
+    }
+    for (index, &c) in free.1.iter().enumerate() {
+        by_kind
+            .entry(tb.nodes[c].kind_id)
+            .or_default()
+            .1
+            .push((index, c));
+    }
+
+    for (xs, ys) in by_kind.values() {
+        if xs.is_empty() || ys.is_empty() || xs.len() * ys.len() > MAX_AMBIGUOUS {
+            continue;
+        }
+        let one_to_one = xs.len() == 1 && ys.len() == 1;
+        let mut candidates = Vec::new();
+        for &(i, x) in xs {
+            for &(j, y) in ys {
+                let (nx, ny) = (&ta.nodes[x], &tb.nodes[y]);
+                deadline.tick(nx.size + ny.size)?;
+                let similarity = if nx.is_comment() && ny.is_comment() {
+                    comment_similarity(ta.text(x), tb.text(y))
+                } else if nx.is_leaf() && ny.is_leaf() {
+                    f64::from(u8::from(nx.own == ny.own))
+                } else {
+                    dice(ta, tb, m, x, y).max(token_similarity(ta, tb, x, y))
+                };
+                let leaves = nx.is_leaf() && ny.is_leaf();
+                if !(leaves || one_to_one || similarity >= 0.3)
+                    || (renamed_declaration(ta, tb, x, y) && similarity < 0.5)
+                {
+                    continue;
+                }
+                let position = (i * free.1.len()).abs_diff(j * free.0.len());
+                let rank = Rank {
+                    named: Reverse(same_name(ta, tb, x, y)),
+                    similarity: Reverse(scaled(similarity)),
+                    neighbors: Reverse(aligned_neighbors(ta, tb, m, x, y)),
+                    position,
+                    ..Rank::new(x, y)
+                };
+                candidates.push((rank, x, y));
+            }
+        }
+        accept_symmetric(candidates, m, Mapping::link);
+    }
+    Ok(())
+}
+
 /// Pairs the unmatched children of every matched pair, parents first, so
 /// newly matched children are recovered in turn.
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn recover(
     ta: &SyntaxTree,
     tb: &SyntaxTree,
     m: &mut Mapping,
     deadline: &Deadline,
 ) -> Result<(), FallbackReason> {
-    // Ids ascend in preorder: children are visited after their parent.
     for a in 0..ta.len() {
         deadline.tick(1)?;
         let Some(b) = m.a_to_b[a] else { continue };
         if ta.nodes[a].hash == tb.nodes[b].hash && ta.nodes[a].size == tb.nodes[b].size {
             continue;
         }
-        let free_a: Vec<_> = ta.nodes[a]
+
+        let mut free_a: Vec<_> = ta.nodes[a]
             .children
             .iter()
             .copied()
             .filter(|&c| m.a_to_b[c].is_none())
             .collect();
-        let free_b: Vec<_> = tb.nodes[b]
+        let mut free_b: Vec<_> = tb.nodes[b]
             .children
             .iter()
             .copied()
@@ -557,125 +660,28 @@ fn recover(
         if free_a.is_empty() || free_b.is_empty() {
             continue;
         }
-        // Identical children beside matched neighbours pair first: a
-        // comment or attribute stays with the declaration it sits next to.
-        let mut identical: BTreeMap<u64, (Vec<NodeId>, Vec<NodeId>)> = BTreeMap::new();
-        for &x in &free_a {
-            identical.entry(ta.nodes[x].hash).or_default().0.push(x);
-        }
-        for &y in &free_b {
-            identical.entry(tb.nodes[y].hash).or_default().1.push(y);
-        }
-        let mut beside = Vec::new();
-        for (xs, ys) in identical.values() {
-            if xs.len() * ys.len() > MAX_AMBIGUOUS {
-                continue;
-            }
-            for &x in xs {
-                for &y in ys {
-                    deadline.tick(1)?;
-                    let neighbors = aligned_neighbors(ta, tb, m, x, y);
-                    if neighbors > 0 {
-                        let rank = Rank {
-                            neighbors: Reverse(neighbors),
-                            ..Rank::new(x, y)
-                        };
-                        beside.push((rank, x, y));
-                    }
-                }
-            }
-        }
-        accept_symmetric(beside, m, |m, x, y| m.link_subtree(ta, x, y));
-        let free_a: Vec<_> = free_a
-            .into_iter()
-            .filter(|&c| m.a_to_b[c].is_none())
-            .collect();
-        let free_b: Vec<_> = free_b
-            .into_iter()
-            .filter(|&c| m.b_to_a[c].is_none())
-            .collect();
-        // Then identical children in order (long token trees, lists).
+
+        pair_identical_beside(ta, tb, m, (&free_a, &free_b), deadline)?;
+        free_a.retain(|&c| m.a_to_b[c].is_none());
+        free_b.retain(|&c| m.b_to_a[c].is_none());
+
         for (x, y) in patience(ta, tb, &free_a, &free_b, deadline)? {
             m.link_subtree(ta, x, y);
         }
-        let free_a: Vec<_> = free_a
-            .into_iter()
-            .filter(|&c| m.a_to_b[c].is_none())
-            .collect();
-        let free_b: Vec<_> = free_b
-            .into_iter()
-            .filter(|&c| m.b_to_a[c].is_none())
-            .collect();
+        free_a.retain(|&c| m.a_to_b[c].is_none());
+        free_b.retain(|&c| m.b_to_a[c].is_none());
         if free_a.is_empty() || free_b.is_empty() {
             continue;
         }
-        let mut by_kind: BTreeMap<u16, (Indexed, Indexed)> = BTreeMap::new();
-        for (index, &c) in free_a.iter().enumerate() {
-            by_kind
-                .entry(ta.nodes[c].kind_id)
-                .or_default()
-                .0
-                .push((index, c));
-        }
-        for (index, &c) in free_b.iter().enumerate() {
-            by_kind
-                .entry(tb.nodes[c].kind_id)
-                .or_default()
-                .1
-                .push((index, c));
-        }
-        for (xs, ys) in by_kind.values() {
-            if xs.is_empty() || ys.is_empty() || xs.len() * ys.len() > MAX_AMBIGUOUS {
-                continue;
-            }
-            let one_to_one = xs.len() == 1 && ys.len() == 1;
-            let mut candidates = Vec::new();
-            for &(i, x) in xs {
-                for &(j, y) in ys {
-                    let (nx, ny) = (&ta.nodes[x], &tb.nodes[y]);
-                    deadline.tick(nx.size + ny.size)?;
-                    let similarity = if nx.is_comment() && ny.is_comment() {
-                        comment_similarity(ta.text(x), tb.text(y))
-                    } else if nx.is_leaf() && ny.is_leaf() {
-                        f64::from(u8::from(nx.own == ny.own))
-                    } else {
-                        dice(ta, tb, m, x, y).max(token_similarity(ta, tb, x, y))
-                    };
-                    let leaves = nx.is_leaf() && ny.is_leaf();
-                    if !(leaves || one_to_one || similarity >= 0.3) {
-                        continue;
-                    }
-                    // Two differently named declarations in one place are
-                    // a replacement unless the code is mostly the same (a
-                    // rename).
-                    if renamed_declaration(ta, tb, x, y) && similarity < 0.5 {
-                        continue;
-                    }
-                    // Relative positions among the free children, scaled to
-                    // compare lists of different lengths symmetrically.
-                    let position = (i * free_b.len()).abs_diff(j * free_a.len());
-                    let rank = Rank {
-                        named: Reverse(same_name(ta, tb, x, y)),
-                        similarity: Reverse(scaled(similarity)),
-                        neighbors: Reverse(aligned_neighbors(ta, tb, m, x, y)),
-                        position,
-                        ..Rank::new(x, y)
-                    };
-                    candidates.push((rank, x, y));
-                }
-            }
-            accept_symmetric(candidates, m, Mapping::link);
-        }
-        // A token swapped for another kind (`true` → `false`, `+` → `-`)
-        // when it is the only leaf left on each side.
+
+        pair_by_kind(ta, tb, m, (&free_a, &free_b), deadline)?;
+
         let leaf_a: Vec<_> = free_a
-            .iter()
-            .copied()
+            .into_iter()
             .filter(|&c| m.a_to_b[c].is_none() && ta.nodes[c].is_leaf())
             .collect();
         let leaf_b: Vec<_> = free_b
-            .iter()
-            .copied()
+            .into_iter()
             .filter(|&c| m.b_to_a[c].is_none() && tb.nodes[c].is_leaf())
             .collect();
         if let ([x], [y]) = (leaf_a.as_slice(), leaf_b.as_slice()) {

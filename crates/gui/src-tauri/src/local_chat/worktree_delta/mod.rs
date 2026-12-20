@@ -33,6 +33,15 @@ pub(crate) struct RecordingTap {
     active: Arc<Mutex<Option<ActiveRecorder>>>,
 }
 
+pub(crate) struct ForwardedEvent<'a> {
+    pub(crate) payload: &'a HarnessEventPayloadV1,
+    pub(crate) semantics: UpdateSemantics,
+    pub(crate) is_root_stream: bool,
+    pub(crate) parent_tool_id: Option<&'a str>,
+    pub(crate) turn_id: Option<&'a str>,
+    pub(crate) reply: Option<(&'a str, &'a str)>,
+}
+
 impl RecordingTap {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<ActiveRecorder>> {
         self.active
@@ -43,106 +52,61 @@ impl RecordingTap {
     /// Forward the recording-relevant part of a projected harness event.
     /// Tools never wait. A terminal event waits at most five seconds for its
     /// capture before the UI may submit another turn.
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub(crate) async fn forward(
-        &self,
-        payload: &HarnessEventPayloadV1,
-        semantics: UpdateSemantics,
-        is_root_stream: bool,
-        parent_tool_id: Option<&str>,
-        turn_id: Option<&str>,
-        reply: Option<(&str, &str)>,
-    ) {
-        let (completion, mut completed) = tokio::sync::oneshot::channel();
-        let checkpoint = is_root_stream
-            && parent_tool_id.is_none()
-            && turn_id.is_some()
+    pub(crate) async fn forward(&self, event: ForwardedEvent<'_>) {
+        let checkpoint = event.is_root_stream
+            && event.parent_tool_id.is_none()
+            && event.turn_id.is_some()
             && matches!(
-                payload,
+                event.payload,
                 HarnessEventPayloadV1::TurnFinished(_) | HarnessEventPayloadV1::RunFinished(_)
             );
-        {
-            let active = self.lock();
-            let event = recorder_event(payload, semantics, is_root_stream, parent_tool_id);
-            let event = if is_root_stream && parent_tool_id.is_none() {
-                match (&event, turn_id) {
-                    (None, Some(turn_id))
-                        if reply.is_some()
-                            && matches!(payload, HarnessEventPayloadV1::Text(_))
-                            && semantics == UpdateSemantics::Snapshot =>
-                    {
-                        reply.map(|(thread, item)| RecorderEvent::Reply {
-                            turn_id: turn_id.into(),
-                            key: reply_key(thread, item),
-                        })
-                    }
-                    (Some(RecorderEvent::TurnEnded), Some(id)) => {
-                        Some(RecorderEvent::TurnCheckpoint {
-                            turn_id: id.to_owned(),
-                            completion: Some(completion),
-                        })
-                    }
-                    (Some(RecorderEvent::TurnStarted), Some(id)) => {
-                        Some(RecorderEvent::TurnIdentity { turn_id: id.into() })
-                    }
-                    _ => event,
-                }
-            } else {
-                event
-            };
-            let Some(recorder) = active.as_ref() else {
-                if matches!(event, Some(RecorderEvent::Started { .. })) {
-                    log::info!("[WORKTREE_DELTA] tool start seen but no recorder is active");
-                }
-                return;
-            };
-            let Some(event) = event else {
-                return;
-            };
-            if let RecorderEvent::TurnCheckpoint { turn_id, .. } = &event {
-                if !recorder.gate.accept_terminal(turn_id) {
-                    return;
-                }
-            }
-            let start = matches!(event, RecorderEvent::Started { .. });
-            if start {
-                recorder.gate.start_queued();
-            }
-            let sent = recorder.sender.try_send(event);
-            if start && sent.is_err() {
-                recorder.gate.start_dequeued();
-            }
-            if let Err(mpsc::error::TrySendError::Full(_)) = sent {
-                if recorder.gate.mark_overflow() {
-                    log::warn!(
-                        "[WORKTREE_DELTA] recorder for {} is behind; dropping the open segment",
-                        recorder.worktree.display()
-                    );
-                }
-            }
-        }
+        let (completion, mut completed) = tokio::sync::oneshot::channel();
+        let recorder_event = resolve_recorder_event(&event, completion);
+        self.enqueue(recorder_event);
         if checkpoint {
-            // If the recorder is unhealthy, finish the turn rather than hang
-            // chat. The closed receipt prevents it publishing a late state.
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut completed).await;
         }
     }
 
+    fn enqueue(&self, event: Option<RecorderEvent>) {
+        let active = self.lock();
+        let Some(recorder) = active.as_ref() else {
+            if matches!(event, Some(RecorderEvent::Started { .. })) {
+                log::info!("[WORKTREE_DELTA] tool start seen but no recorder is active");
+            }
+            return;
+        };
+        let Some(event) = event else {
+            return;
+        };
+        if let RecorderEvent::TurnCheckpoint { turn_id, .. } = &event {
+            if !recorder.gate.accept_terminal(turn_id) {
+                return;
+            }
+        }
+        let start = matches!(event, RecorderEvent::Started { .. });
+        if start {
+            recorder.gate.start_queued();
+        }
+        let sent = recorder.sender.try_send(event);
+        if start && sent.is_err() {
+            recorder.gate.start_dequeued();
+        }
+        if let Err(mpsc::error::TrySendError::Full(_)) = sent {
+            if recorder.gate.mark_overflow() {
+                log::warn!(
+                    "[WORKTREE_DELTA] recorder for {} is behind; dropping the open segment",
+                    recorder.worktree.display()
+                );
+            }
+        }
+    }
+
     /// Start recording into `worktree`, replacing any current recorder.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn start(
         &self,
         chat_session_id: String,
-        worktree: PathBuf,
-        intended_branch: Option<String>,
+        (worktree, intended_branch): (PathBuf, Option<String>),
         store: LocalChatAnnotationStore,
         config: RecorderConfig,
     ) {
@@ -198,30 +162,51 @@ impl RecordingTap {
 
 /// Root-stream tool boundaries open and close windows; any other tool or
 /// turn activity on a child stream marks the spawning window as aggregate.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn recorder_event(
-    payload: &HarnessEventPayloadV1,
-    semantics: UpdateSemantics,
-    is_root_stream: bool,
-    parent_tool_id: Option<&str>,
+fn resolve_recorder_event(
+    event: &ForwardedEvent<'_>,
+    completion: tokio::sync::oneshot::Sender<()>,
 ) -> Option<RecorderEvent> {
-    if !is_root_stream || parent_tool_id.is_some() {
-        let child_activity = match payload {
-            HarnessEventPayloadV1::Text(_) => semantics != UpdateSemantics::Delta,
+    if !event.is_root_stream || event.parent_tool_id.is_some() {
+        let child_activity = matches!(
+            event.payload,
             HarnessEventPayloadV1::TurnStarted(_)
-            | HarnessEventPayloadV1::ToolCall(_)
-            | HarnessEventPayloadV1::ToolOutput(_)
-            | HarnessEventPayloadV1::FileChange(_) => true,
-            _ => false,
-        };
+                | HarnessEventPayloadV1::ToolCall(_)
+                | HarnessEventPayloadV1::ToolOutput(_)
+                | HarnessEventPayloadV1::FileChange(_)
+        ) || (matches!(event.payload, HarnessEventPayloadV1::Text(_))
+            && event.semantics != UpdateSemantics::Delta);
         return child_activity.then(|| RecorderEvent::Child {
-            parent_tool_id: parent_tool_id.map(str::to_owned),
+            parent_tool_id: event.parent_tool_id.map(str::to_owned),
         });
     }
-    match payload {
+    root_recorder_event(event, completion)
+}
+
+fn file_change_event(change: &vertebrae_core::session::FileChangeEvent) -> Option<RecorderEvent> {
+    let tool_id = change.tool_call_id.as_ref()?.to_string();
+    let boundary = Boundary::FileChange;
+    Some(match change.status {
+        ToolStatus::Started | ToolStatus::Running => RecorderEvent::Started { tool_id, boundary },
+        ToolStatus::Completed
+        | ToolStatus::Failed
+        | ToolStatus::Declined
+        | ToolStatus::Cancelled => RecorderEvent::Finished { tool_id, boundary },
+    })
+}
+
+fn root_recorder_event(
+    event: &ForwardedEvent<'_>,
+    completion: tokio::sync::oneshot::Sender<()>,
+) -> Option<RecorderEvent> {
+    match event.payload {
+        HarnessEventPayloadV1::Text(_) if event.semantics == UpdateSemantics::Snapshot => {
+            let turn_id = event.turn_id?;
+            let (thread, item) = event.reply?;
+            Some(RecorderEvent::Reply {
+                turn_id: turn_id.into(),
+                key: reply_key(thread, item),
+            })
+        }
         HarnessEventPayloadV1::ToolCall(call) => Some(RecorderEvent::Started {
             tool_id: call.tool_call_id.to_string(),
             boundary: Boundary::ToolCall,
@@ -230,24 +215,37 @@ fn recorder_event(
             tool_id: output.tool_call_id.to_string(),
             boundary: Boundary::ToolCall,
         }),
-        HarnessEventPayloadV1::FileChange(change) => {
-            let tool_id = change.tool_call_id.as_ref()?.to_string();
-            let boundary = Boundary::FileChange;
-            Some(match change.status {
-                ToolStatus::Started | ToolStatus::Running => {
-                    RecorderEvent::Started { tool_id, boundary }
-                }
-                ToolStatus::Completed
-                | ToolStatus::Failed
-                | ToolStatus::Declined
-                | ToolStatus::Cancelled => RecorderEvent::Finished { tool_id, boundary },
+        HarnessEventPayloadV1::FileChange(change) => file_change_event(change),
+        HarnessEventPayloadV1::TurnStarted(_) => Some(match event.turn_id {
+            Some(id) => RecorderEvent::TurnIdentity { turn_id: id.into() },
+            None => RecorderEvent::TurnStarted,
+        }),
+        HarnessEventPayloadV1::TurnFinished(_) | HarnessEventPayloadV1::RunFinished(_) => {
+            Some(match event.turn_id {
+                Some(id) => RecorderEvent::TurnCheckpoint {
+                    turn_id: id.to_owned(),
+                    completion: Some(completion),
+                },
+                None => RecorderEvent::TurnEnded,
             })
         }
-        HarnessEventPayloadV1::TurnStarted(_) => Some(RecorderEvent::TurnStarted),
-        HarnessEventPayloadV1::TurnFinished(_) | HarnessEventPayloadV1::RunFinished(_) => {
-            Some(RecorderEvent::TurnEnded)
-        }
-        _ => None,
+        HarnessEventPayloadV1::SessionStarted(_)
+        | HarnessEventPayloadV1::SessionTitle(_)
+        | HarnessEventPayloadV1::ThreadDeclared(_)
+        | HarnessEventPayloadV1::TurnInput(_)
+        | HarnessEventPayloadV1::Text(_)
+        | HarnessEventPayloadV1::Reasoning(_)
+        | HarnessEventPayloadV1::Plan(_)
+        | HarnessEventPayloadV1::Usage(_)
+        | HarnessEventPayloadV1::Warning(_)
+        | HarnessEventPayloadV1::Error(_)
+        | HarnessEventPayloadV1::Compaction(_)
+        | HarnessEventPayloadV1::BackgroundWork(_)
+        | HarnessEventPayloadV1::BackgroundRoster(_)
+        | HarnessEventPayloadV1::ControlRequested(_)
+        | HarnessEventPayloadV1::ControlResolved(_)
+        | HarnessEventPayloadV1::SessionClosed(_)
+        | HarnessEventPayloadV1::Unknown { .. } => None,
     }
 }
 

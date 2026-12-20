@@ -67,10 +67,6 @@ impl<R> super::DockerRuntime<R>
 where
     R: ProcessRunner,
 {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn detect_legacy_stack(&self) -> Result<LegacyStackDetection, LocalBackendError> {
         self.check_prerequisites().await?;
         let containers = self
@@ -101,6 +97,13 @@ where
             });
         }
 
+        self.inspect_legacy_containers(&ids).await
+    }
+
+    async fn inspect_legacy_containers(
+        &self,
+        ids: &[&str],
+    ) -> Result<LegacyStackDetection, LocalBackendError> {
         let mut inspect_args = vec![
             OsString::from("inspect"),
             OsString::from("--format"),
@@ -119,6 +122,7 @@ where
                 "Docker container metadata exceeded the inspection limit".to_string(),
             ));
         }
+
         let containers = match parse_legacy_inspection(&inspected.stdout) {
             Ok(containers) => containers,
             Err(error) => {
@@ -131,24 +135,16 @@ where
             Ok(candidate) => candidate,
             Err(reason) => return Ok(LegacyStackDetection::Unsafe(reason)),
         };
+
         match self.legacy_volume_status().await? {
-            LegacyVolumeStatus::Compatible => {}
-            LegacyVolumeStatus::Absent => {
-                return Ok(LegacyStackDetection::Unsafe(
-                    "the vertebrae-dev_pgdata volume is missing".to_string(),
-                ));
-            }
-            LegacyVolumeStatus::Unsafe(reason) => {
-                return Ok(LegacyStackDetection::Unsafe(reason));
-            }
+            LegacyVolumeStatus::Compatible => Ok(LegacyStackDetection::Compatible(candidate)),
+            LegacyVolumeStatus::Absent => Ok(LegacyStackDetection::Unsafe(
+                "the vertebrae-dev_pgdata volume is missing".to_string(),
+            )),
+            LegacyVolumeStatus::Unsafe(reason) => Ok(LegacyStackDetection::Unsafe(reason)),
         }
-        Ok(LegacyStackDetection::Compatible(candidate))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn adopt_legacy_stack(
         &self,
         paths: &ManagedStackPaths,
@@ -165,13 +161,13 @@ where
                 "Docker state changed after adoption was offered".to_string(),
             ));
         }
-        let candidate = match &current {
-            LegacyStackDetection::Compatible(candidate) => candidate.clone(),
+        let candidate = match current {
+            LegacyStackDetection::Compatible(candidate) => candidate,
             LegacyStackDetection::HostPortRequired => {
                 return Err(LocalBackendError::LegacyHostPortRequired);
             }
             LegacyStackDetection::Unsafe(reason) => {
-                return Err(LocalBackendError::UnsafeLegacyStack(reason.clone()));
+                return Err(LocalBackendError::UnsafeLegacyStack(reason));
             }
             LegacyStackDetection::Absent => {
                 return Err(LocalBackendError::UnsafeLegacyStack(
@@ -179,33 +175,10 @@ where
                 ));
             }
         };
+
         let legacy_secrets = RuntimeSecrets::legacy_development();
         if let Some(existing) = paths.load_state()? {
-            if existing.kind != StackKind::AdoptedLegacy {
-                return Err(LocalBackendError::UnsafeLegacyStack(
-                    "a different managed local stack already exists".to_string(),
-                ));
-            }
-            if existing.docker_target()? != &self.target {
-                return Err(LocalBackendError::UnsafeLegacyStack(
-                    "saved Docker context does not match the adoption target".to_string(),
-                ));
-            }
-            if paths.load_runtime_secrets(StackKind::AdoptedLegacy)? != legacy_secrets {
-                return Err(LocalBackendError::UnsafeLegacyStack(
-                    "saved runtime secrets do not match the supported development stack"
-                        .to_string(),
-                ));
-            }
-            if existing.host_port != candidate.host_port
-                || existing.sacrum_bind_host != candidate.bind_host
-                || existing.sacrum_image_ref != candidate.sacrum_image_ref
-            {
-                return Err(LocalBackendError::UnsafeLegacyStack(
-                    "saved adopted state does not match the detected legacy port, bind host, or image"
-                        .to_string(),
-                ));
-            }
+            self.verify_existing_adopted_state(paths, &existing, &candidate, &legacy_secrets)?;
             return Ok(existing);
         }
         if paths.secrets_file.exists()
@@ -215,6 +188,7 @@ where
                 "an unrelated runtime secrets file already exists".to_string(),
             ));
         }
+
         let state = ManagedStackState::adopted_legacy(
             candidate.sacrum_image_ref,
             candidate.host_port,
@@ -226,6 +200,38 @@ where
         paths.ensure_runtime_secrets(&legacy_secrets, StackKind::AdoptedLegacy)?;
         paths.save_state(&state)?;
         Ok(state)
+    }
+
+    fn verify_existing_adopted_state(
+        &self,
+        paths: &ManagedStackPaths,
+        existing: &ManagedStackState,
+        candidate: &LegacyStackCandidate,
+        legacy_secrets: &RuntimeSecrets,
+    ) -> Result<(), LocalBackendError> {
+        let unsafe_err = |msg: &str| LocalBackendError::UnsafeLegacyStack(msg.to_string());
+        if existing.kind != StackKind::AdoptedLegacy {
+            return Err(unsafe_err("a different managed local stack already exists"));
+        }
+        if existing.docker_target()? != &self.target {
+            return Err(unsafe_err(
+                "saved Docker context does not match the adoption target",
+            ));
+        }
+        if paths.load_runtime_secrets(StackKind::AdoptedLegacy)? != *legacy_secrets {
+            return Err(unsafe_err(
+                "saved runtime secrets do not match the supported development stack",
+            ));
+        }
+        if existing.host_port != candidate.host_port
+            || existing.sacrum_bind_host != candidate.bind_host
+            || existing.sacrum_image_ref != candidate.sacrum_image_ref
+        {
+            return Err(unsafe_err(
+                "saved adopted state does not match the detected legacy port, bind host, or image",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) async fn legacy_volume_status(
@@ -329,10 +335,6 @@ fn parse_legacy_inspection(output: &str) -> Result<Vec<LegacyContainerInspect>, 
         .collect()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn validate_legacy_containers(
     containers: &[LegacyContainerInspect],
 ) -> Result<LegacyStackCandidate, String> {
@@ -351,6 +353,7 @@ fn validate_legacy_containers(
             return Err(format!("multiple '{service}' containers were found"));
         }
     }
+
     let postgres = by_service
         .get("postgres")
         .ok_or_else(|| "the postgres service is missing".to_string())?;
@@ -372,21 +375,28 @@ fn validate_legacy_containers(
             "postgres does not mount vertebrae-dev_pgdata at /var/lib/postgresql/data".to_string(),
         );
     }
+
+    validate_sacrum_container(sacrum)
+}
+
+fn validate_sacrum_container(
+    sacrum: &LegacyContainerInspect,
+) -> Result<LegacyStackCandidate, String> {
     let bindings = sacrum
         .port_bindings
         .get("4000/tcp")
         .and_then(Option::as_ref)
         .ok_or_else(|| "sacrum does not publish container port 4000".to_string())?;
-    if bindings.len() != 1 {
+    let [binding] = bindings.as_slice() else {
         return Err("sacrum must have exactly one host binding for port 4000".to_string());
-    }
-    let host_port = bindings[0]
+    };
+    let host_port = binding
         .host_port
         .parse::<u16>()
         .ok()
         .filter(|port| *port != 0)
         .ok_or_else(|| "sacrum has an invalid host port".to_string())?;
-    let bind_host = bindings[0].host_ip.clone();
+    let bind_host = binding.host_ip.clone();
     if !matches!(bind_host.as_str(), "" | "0.0.0.0" | "127.0.0.1") {
         return Err(format!(
             "sacrum has an unsupported host binding address '{bind_host}'"

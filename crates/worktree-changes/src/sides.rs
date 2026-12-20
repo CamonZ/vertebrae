@@ -214,10 +214,6 @@ pub fn target_snapshot(
 }
 
 /// Build the comparison graph on a blocking worker, reusing saved semantic diffs.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn changed_symbols(
     worktree: &Path,
     comparison: &ComparisonSnapshot,
@@ -226,10 +222,8 @@ pub fn changed_symbols(
     vertebrae_syntax::changed_symbols::ChangedSymbols,
     crate::intelligence::CodeIntelligenceError,
 > {
-    use crate::intelligence::{
-        self as code_intelligence, CodeIntelligenceError, IntelligenceSnapshot,
-    };
-    use vertebrae_syntax::changed_symbols::{self, ChangedFile};
+    use crate::intelligence::{self as code_intelligence, IntelligenceSnapshot};
+    use vertebrae_syntax::changed_symbols;
 
     let start = std::time::Instant::now();
     let mut budget = vertebrae_syntax::intelligence::Budget {
@@ -243,53 +237,9 @@ pub fn changed_symbols(
         },
     )?;
     let new = code_intelligence::open_snapshot(worktree, &target_snapshot(comparison))?;
-    let mut loaded = Vec::new();
-    let mut incomplete = false;
-    let mut bytes = 0;
-    let mut seen = std::collections::HashSet::new();
-    for file in &paths {
-        if start.elapsed() >= budget.time / 3 || bytes >= CACHE_BYTES {
-            incomplete = true;
-            break;
-        }
-        if !seen.insert(&file.path) || vertebrae_syntax::Grammar::for_path(&file.path).is_none() {
-            continue;
-        }
-        let sides = load(
-            worktree,
-            comparison,
-            &file.path,
-            file.old_path.as_deref(),
-            true,
-        )
-        .map_err(CodeIntelligenceError::files)?;
-        if let (Ok((old, _)), Ok((new, _))) = (text(&sides.old), text(&sides.new)) {
-            bytes += old.len() + new.len();
-        }
-        if !matches!(sides.semantic, Some(SemanticOutcome::Semantic { .. })) {
-            incomplete = true;
-        }
-        loaded.push((file, sides));
-    }
-    let files: Vec<_> = loaded
-        .iter_mut()
-        .filter_map(|(file, sides)| {
-            let SemanticOutcome::Semantic { declarations, .. } = sides.semantic.take()? else {
-                return None;
-            };
-            let (old, old_revision) = text(&sides.old).ok()?;
-            let (new, new_revision) = text(&sides.new).ok()?;
-            Some(ChangedFile {
-                path: &file.path,
-                old_path: file.old_path.as_deref().unwrap_or(&file.path),
-                old,
-                new,
-                old_revision: (!old_revision.is_empty()).then_some(old_revision),
-                new_revision: (!new_revision.is_empty()).then_some(new_revision),
-                declarations,
-            })
-        })
-        .collect();
+    let mut loaded = load_changed_sides(worktree, comparison, &paths, start + budget.time / 3)?;
+
+    let files = collect_changed_files(&mut loaded.entries);
     let base = GraphSnapshot {
         snapshot: old.as_ref(),
         changed: files
@@ -306,6 +256,7 @@ pub fn changed_symbols(
             .collect(),
         cached: Default::default(),
     };
+
     budget.time = budget.time.saturating_sub(start.elapsed());
     let mut graph = changed_symbols::project(
         files,
@@ -314,8 +265,79 @@ pub fn changed_symbols(
         &target,
         &budget,
     );
-    graph.incomplete |= incomplete;
+    graph.incomplete |= loaded.incomplete;
     Ok(graph)
+}
+
+struct LoadedSides<'a> {
+    entries: Vec<(&'a ChangedPath, ChangeSides)>,
+    incomplete: bool,
+}
+
+fn collect_changed_files<'a>(
+    loaded: &'a mut [(&'a ChangedPath, ChangeSides)],
+) -> Vec<vertebrae_syntax::changed_symbols::ChangedFile<'a>> {
+    loaded
+        .iter_mut()
+        .filter_map(|(file, sides)| {
+            let SemanticOutcome::Semantic { declarations, .. } = sides.semantic.take()? else {
+                return None;
+            };
+            let (old, old_revision) = text(&sides.old).ok()?;
+            let (new, new_revision) = text(&sides.new).ok()?;
+            Some(vertebrae_syntax::changed_symbols::ChangedFile {
+                path: &file.path,
+                old_path: file.old_path.as_deref().unwrap_or(&file.path),
+                old,
+                new,
+                old_revision: (!old_revision.is_empty()).then_some(old_revision),
+                new_revision: (!new_revision.is_empty()).then_some(new_revision),
+                declarations,
+            })
+        })
+        .collect()
+}
+
+fn load_changed_sides<'a>(
+    worktree: &Path,
+    comparison: &ComparisonSnapshot,
+    paths: &'a [ChangedPath],
+    deadline: std::time::Instant,
+) -> Result<LoadedSides<'a>, crate::intelligence::CodeIntelligenceError> {
+    let mut entries = Vec::new();
+    let mut incomplete = false;
+    let mut bytes = 0;
+    let mut seen = std::collections::HashSet::new();
+
+    for file in paths {
+        if std::time::Instant::now() >= deadline || bytes >= CACHE_BYTES {
+            incomplete = true;
+            break;
+        }
+        if !seen.insert(&file.path) || vertebrae_syntax::Grammar::for_path(&file.path).is_none() {
+            continue;
+        }
+        let sides = load(
+            worktree,
+            comparison,
+            &file.path,
+            file.old_path.as_deref(),
+            true,
+        )
+        .map_err(crate::intelligence::CodeIntelligenceError::files)?;
+        if let (Ok((old, _)), Ok((new, _))) = (text(&sides.old), text(&sides.new)) {
+            bytes += old.len() + new.len();
+        }
+        if !matches!(sides.semantic, Some(SemanticOutcome::Semantic { .. })) {
+            incomplete = true;
+        }
+        entries.push((file, sides));
+    }
+
+    Ok(LoadedSides {
+        entries,
+        incomplete,
+    })
 }
 
 #[cfg(test)]

@@ -29,14 +29,8 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         .map(|(value, _)| value)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn index_record(state: &mut ClaudeChildren, raw: &Value, ordinal: u64) -> bool {
-    let mut changed = false;
-    let content = raw.pointer("/message/content");
-    let text = content
+fn record_content_text(content: Option<&Value>) -> String {
+    content
         .and_then(Value::as_str)
         .map(str::to_owned)
         .unwrap_or_else(|| {
@@ -47,7 +41,64 @@ fn index_record(state: &mut ClaudeChildren, raw: &Value, ordinal: u64) -> bool {
                 .filter_map(|block| block.get("text").and_then(Value::as_str))
                 .collect::<Vec<_>>()
                 .join("\n")
+        })
+}
+
+fn index_content_block(
+    state: &mut ClaudeChildren,
+    raw: &Value,
+    block: &Value,
+    ordinal: u64,
+) -> bool {
+    let mut changed = false;
+
+    if block.get("type").and_then(Value::as_str) == Some("tool_use")
+        && matches!(
+            block.get("name").and_then(Value::as_str),
+            Some("Agent" | "Task")
+        )
+        && let Some(id) = block.get("id").and_then(Value::as_str)
+    {
+        changed |= !state.spawns.contains_key(id);
+        state.spawns.entry(id.to_owned()).or_insert_with(|| {
+            (
+                block
+                    .pointer("/input/description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Agent")
+                    .to_owned(),
+                ordinal,
+            )
         });
+    }
+
+    if let Some(id) = block.get("tool_use_id").and_then(Value::as_str) {
+        let result = raw.get("toolUseResult");
+        if state.spawns.contains_key(id)
+            && result
+                .and_then(|result| result.get("isAsync"))
+                .and_then(Value::as_bool)
+                != Some(true)
+        {
+            changed |= state.completed.insert(id.to_owned());
+        }
+
+        if let Some(agent) = result
+            .and_then(|result| result.get("agentId"))
+            .and_then(Value::as_str)
+        {
+            changed = true;
+            state.linked_agents.insert(agent.to_owned(), id.to_owned());
+        }
+    }
+
+    changed
+}
+
+fn index_record(state: &mut ClaudeChildren, raw: &Value, ordinal: u64) -> bool {
+    let mut changed = false;
+    let content = raw.pointer("/message/content");
+    let text = record_content_text(content);
 
     if text.contains("<task-notification>")
         && tag(&text, "status").is_some_and(|status| {
@@ -62,45 +113,7 @@ fn index_record(state: &mut ClaudeChildren, raw: &Value, ordinal: u64) -> bool {
     }
 
     for block in content.and_then(Value::as_array).into_iter().flatten() {
-        if block.get("type").and_then(Value::as_str) == Some("tool_use")
-            && matches!(
-                block.get("name").and_then(Value::as_str),
-                Some("Agent" | "Task")
-            )
-            && let Some(id) = block.get("id").and_then(Value::as_str)
-        {
-            changed |= !state.spawns.contains_key(id);
-            state.spawns.entry(id.to_owned()).or_insert_with(|| {
-                (
-                    block
-                        .pointer("/input/description")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Agent")
-                        .to_owned(),
-                    ordinal,
-                )
-            });
-        }
-
-        if let Some(id) = block.get("tool_use_id").and_then(Value::as_str) {
-            let result = raw.get("toolUseResult");
-            if state.spawns.contains_key(id)
-                && result
-                    .and_then(|result| result.get("isAsync"))
-                    .and_then(Value::as_bool)
-                    != Some(true)
-            {
-                changed |= state.completed.insert(id.to_owned());
-            }
-
-            if let Some(agent) = result
-                .and_then(|result| result.get("agentId"))
-                .and_then(Value::as_str)
-            {
-                changed = true;
-                state.linked_agents.insert(agent.to_owned(), id.to_owned());
-            }
-        }
+        changed |= index_content_block(state, raw, block, ordinal);
     }
 
     changed
@@ -173,11 +186,34 @@ fn child_has_finished(path: &std::path::Path) -> bool {
     }
 }
 
+fn load_child_metadata(
+    authority: &std::path::Path,
+    metadata_path: &std::path::Path,
+) -> Option<Value> {
+    let Some(path) = validated_file(authority, metadata_path) else {
+        metadata_diagnostic(
+            metadata_path,
+            "missing metadata or path outside provider directory",
+        );
+        return None;
+    };
+    let bytes = match read_metadata(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            metadata_diagnostic(metadata_path, &format!("unreadable metadata: {error}"));
+            return None;
+        }
+    };
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            metadata_diagnostic(metadata_path, &format!("malformed metadata: {error}"));
+            None
+        }
+    }
+}
+
 impl ClaudeTranscriptReplay {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn child_sessions(
         &self,
         request: &TranscriptReplayRequest,
@@ -191,9 +227,6 @@ impl ClaudeTranscriptReplay {
         let state = INDEX
             .get_or_init(TranscriptDiscoveryIndex::default)
             .read(&path, index_record)?;
-        let spawns = state.spawns;
-        let completed = state.completed;
-        let linked_agents = state.linked_agents;
 
         let Some(parent_dir) = path.parent() else {
             return Ok(Vec::new());
@@ -208,13 +241,13 @@ impl ClaudeTranscriptReplay {
             return Ok(Vec::new());
         }
 
-        let authority = self.provider_root()?.join("projects");
+        let provider_root = self.provider_root()?;
+        let authority = provider_root.join("projects");
         let entries = fs::read_dir(&directory).map_err(|error| {
             HarnessError::Operation(format!("failed to list Claude child sessions: {error}"))
         })?;
 
         let mut children = Vec::new();
-
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -223,114 +256,87 @@ impl ClaudeTranscriptReplay {
                     continue;
                 }
             };
-
-            let candidate = entry.path();
-            if candidate.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
-                continue;
+            if let Some(child) = inspect_child_entry(
+                &entry.path(),
+                &provider_root,
+                &authority,
+                request.provider_resume_id.as_str(),
+                &state,
+            ) {
+                children.push(child);
             }
-            let Some(stem) = candidate.file_stem().and_then(|stem| stem.to_str()) else {
-                continue;
-            };
-            let Some(agent) = stem.strip_prefix("agent-") else {
-                continue;
-            };
-            if stem == request.provider_resume_id.as_str() {
-                continue;
-            }
-
-            if validated_file(&authority, &candidate).is_none() {
-                metadata_diagnostic(
-                    &candidate,
-                    "child transcript is unavailable or outside provider directory",
-                );
-                continue;
-            }
-
-            let metadata_path = candidate.with_extension("meta.json");
-            let metadata = match validated_file(&authority, &metadata_path) {
-                Some(path) => match read_metadata(&path) {
-                    Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-                        Ok(value) => Some(value),
-                        Err(error) => {
-                            metadata_diagnostic(
-                                &metadata_path,
-                                &format!("malformed metadata: {error}"),
-                            );
-                            None
-                        }
-                    },
-                    Err(error) => {
-                        metadata_diagnostic(
-                            &metadata_path,
-                            &format!("unreadable metadata: {error}"),
-                        );
-                        None
-                    }
-                },
-                None => {
-                    metadata_diagnostic(
-                        &metadata_path,
-                        "missing metadata or path outside provider directory",
-                    );
-                    None
-                }
-            };
-
-            let tool_id = metadata
-                .as_ref()
-                .and_then(|meta| meta.get("toolUseId"))
-                .and_then(Value::as_str)
-                .or_else(|| linked_agents.get(agent).map(String::as_str));
-            let Some(tool_id) = tool_id else {
-                metadata_diagnostic(
-                    &metadata_path,
-                    "no spawning call could be linked to this child",
-                );
-                continue;
-            };
-
-            // A directory can also contain descendants owned by other agents.
-            if !spawns.contains_key(tool_id) {
-                continue;
-            }
-
-            let finished = metadata
-                .as_ref()
-                .and_then(|meta| meta.get("finished"))
-                .and_then(Value::as_bool);
-
-            crate::claude::replay::discovery_paths().remember(
-                &self.provider_root()?,
-                stem,
-                &candidate,
-            );
-            children.push(TranscriptChildSession {
-                provider_resume_id: ProviderResumeId::new(stem),
-                spawn_tool_call_id: Some(ToolCallId::new(tool_id)),
-                label: spawns[tool_id].0.clone(),
-                is_active: if finished == Some(true)
-                    || completed.contains(tool_id)
-                    || child_has_finished(&candidate)
-                {
-                    Some(false)
-                } else {
-                    // Missing `finished` occurs on historical completed agents.
-                    // Only an explicit provider value establishes activity.
-                    finished.map(|finished| !finished)
-                },
-            });
         }
 
         children.sort_by_key(|child| {
             child
                 .spawn_tool_call_id
                 .as_ref()
-                .and_then(|id| spawns.get(id.as_str()))
+                .and_then(|id| state.spawns.get(id.as_str()))
                 .map(|(_, ordinal)| *ordinal)
         });
-
         Ok(children)
     }
+}
+
+fn inspect_child_entry(
+    candidate: &std::path::Path,
+    provider_root: &std::path::Path,
+    authority: &std::path::Path,
+    parent_resume_id: &str,
+    state: &ClaudeChildren,
+) -> Option<TranscriptChildSession> {
+    if candidate.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+        return None;
+    }
+    let stem = candidate.file_stem().and_then(|stem| stem.to_str())?;
+    let agent = stem.strip_prefix("agent-")?;
+    if stem == parent_resume_id {
+        return None;
+    }
+    if validated_file(authority, candidate).is_none() {
+        metadata_diagnostic(
+            candidate,
+            "child transcript is unavailable or outside provider directory",
+        );
+        return None;
+    }
+
+    let metadata_path = candidate.with_extension("meta.json");
+    let metadata = load_child_metadata(authority, &metadata_path);
+    let Some(tool_id) = metadata
+        .as_ref()
+        .and_then(|meta| meta.get("toolUseId"))
+        .and_then(Value::as_str)
+        .or_else(|| state.linked_agents.get(agent).map(String::as_str))
+    else {
+        metadata_diagnostic(
+            &metadata_path,
+            "no spawning call could be linked to this child",
+        );
+        return None;
+    };
+
+    let (label, _) = state.spawns.get(tool_id)?;
+    let finished = metadata
+        .as_ref()
+        .and_then(|meta| meta.get("finished"))
+        .and_then(Value::as_bool);
+
+    crate::claude::replay::discovery_paths().remember(provider_root, stem, candidate);
+    let is_active = if finished == Some(true)
+        || state.completed.contains(tool_id)
+        || child_has_finished(candidate)
+    {
+        Some(false)
+    } else {
+        finished.map(|finished| !finished)
+    };
+    Some(TranscriptChildSession {
+        provider_resume_id: ProviderResumeId::new(stem),
+        spawn_tool_call_id: Some(ToolCallId::new(tool_id)),
+        label: label.clone(),
+        is_active,
+    })
 }
 
 #[cfg(test)]

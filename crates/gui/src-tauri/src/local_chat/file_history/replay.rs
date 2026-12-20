@@ -37,10 +37,6 @@ struct CachedLegacyReplay {
 }
 
 impl LegacyReplayCache {
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn get_or_build(
         &self,
         revision: &str,
@@ -55,13 +51,11 @@ impl LegacyReplayCache {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(position) = entries
+            if let Some(entry) = entries
                 .iter()
                 .position(|entry| entry.revision == revision && entry.windows == captures.legacy)
+                .and_then(|position| entries.remove(position))
             {
-                let entry = entries
-                    .remove(position)
-                    .expect("position came from the cache");
                 let replies = Arc::clone(&entry.replies);
                 entries.push_back(entry);
                 return Some(replies);
@@ -370,17 +364,10 @@ fn is_root(event: &HarnessEventV1, request: &TranscriptReplayRequest) -> bool {
     event.stream_id == request.stream_id && event.correlation.parent_tool_call_id.is_none()
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn is_reply(event: &HarnessEventV1) -> bool {
-    match &event.payload {
-        HarnessEventPayloadV1::Text(_) => true,
-        HarnessEventPayloadV1::TurnFinished(outcome) => outcome.result_text.is_some(),
-        HarnessEventPayloadV1::RunFinished(outcome) => outcome.result_text.is_some(),
-        _ => false,
-    }
+    matches!(&event.payload, HarnessEventPayloadV1::Text(_))
+        || matches!(&event.payload, HarnessEventPayloadV1::TurnFinished(o) if o.result_text.is_some())
+        || matches!(&event.payload, HarnessEventPayloadV1::RunFinished(o) if o.result_text.is_some())
 }
 
 #[cfg(test)]

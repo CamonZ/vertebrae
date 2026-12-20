@@ -158,15 +158,14 @@ impl ClaudeStreamDecoder {
         Ok(drafts)
     }
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn flush_agent(
         &mut self,
         agent_id: &str,
     ) -> Result<Vec<HarnessEventDraftV1>, ClaudeDecodeError> {
-        let records = std::mem::take(&mut self.pending_agents.get_mut(agent_id).unwrap().records);
+        let Some(agent) = self.pending_agents.get_mut(agent_id) else {
+            return Ok(Vec::new());
+        };
+        let records = std::mem::take(&mut agent.records);
         self.decode_pending(records)
     }
 
@@ -225,9 +224,11 @@ impl ClaudeStreamDecoder {
 
     fn lineage_warning(&self, message: String, code: &str) -> HarnessEventDraftV1 {
         self.draft(
-            self.context.root_stream_id.clone(),
-            &self.context.root_thread_id,
-            None,
+            super::DraftTarget {
+                stream_id: &self.context.root_stream_id,
+                thread_id: &self.context.root_thread_id,
+                parent: None,
+            },
             UpdateSemantics::Snapshot,
             HarnessEventPayloadV1::Warning(DiagnosticEvent {
                 message,
@@ -236,10 +237,6 @@ impl ClaudeStreamDecoder {
         )
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn resolve_thread(
         &mut self,
         object: &Map<String, Value>,
@@ -260,12 +257,16 @@ impl ClaudeStreamDecoder {
         if !self.declared_threads.insert(thread_id.clone()) {
             return (thread_id, stream_id, None);
         }
-        let agent = &self.pending_agents[agent_id];
-        let spawn_id = agent.spawn.as_ref().expect("resolvable agent has spawn id");
-        let spawn = self
-            .spawn_tools
-            .get(spawn_id)
-            .expect("resolvable agent has spawn record");
+        let Some(agent) = self.pending_agents.get(agent_id) else {
+            return (thread_id, stream_id, None);
+        };
+        let Some(spawn) = agent
+            .spawn
+            .as_ref()
+            .and_then(|spawn_id| self.spawn_tools.get(spawn_id))
+        else {
+            return (thread_id, stream_id, None);
+        };
         let parent_thread_id = spawn.parent_thread_id.clone();
         let metadata = if spawn.metadata != AgentMetadata::default() {
             Some(spawn.metadata.clone())

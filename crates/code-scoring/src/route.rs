@@ -152,10 +152,6 @@ impl Source {
     }
 
     /// Hunks are read whatever the file is.
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn hunk(
         &self,
         title: String,
@@ -164,47 +160,37 @@ impl Source {
         hunk: &str,
     ) -> Job {
         let unit = Unit::hunk(title, &self.path, declarations, lines, hunk);
-        self.job(unit, |unit| {
-            vec![(unit, [Head::HunkDoing, Head::HunkImportance].into())]
-        })
-        .expect("hunk heads always apply")
+        Job {
+            passes: vec![Pass {
+                prompt: unit.prompt(self.lang),
+                heads: [Head::HunkDoing, Head::HunkImportance].into(),
+            }],
+            gate: None,
+        }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn diff(&self, patch: String) -> Option<Job> {
-        let heads = match self.kind {
-            FileKind::Production(_) => BTreeSet::from([Head::AposdDiff]),
-            _ => BTreeSet::new(),
+        let FileKind::Production(_) = self.kind else {
+            return None;
         };
         let unit = Unit::Diff {
             after: self.text.clone(),
             diff: patch,
         };
-        self.job(unit, |unit| vec![(unit, heads)])
+        self.job(unit, |unit| vec![(unit, BTreeSet::from([Head::AposdDiff]))])
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn block(&self, lines: LineSpan) -> Option<Job> {
-        let heads = match self.kind {
-            FileKind::Other => BTreeSet::new(),
-            _ => [Head::BlockForm, Head::BlockSubject, Head::BlockFlags].into(),
-        };
+        if self.kind == FileKind::Other {
+            return None;
+        }
+        let heads = [Head::BlockForm, Head::BlockSubject, Head::BlockFlags].into();
         self.job(Unit::Block(self.cut(lines)?), |unit| vec![(unit, heads)])
     }
 
     /// A function or test case: test cases get the test-case head,
     /// production functions the function design head, helpers in test
     /// code neither.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn function(&self, lines: LineSpan) -> Option<Job> {
         let within = |spans: &[LineSpan]| {
             spans
@@ -220,7 +206,10 @@ impl Source {
             FileKind::Production(_) if !within(&self.tests.regions) => {
                 BTreeSet::from([Head::AposdFn])
             }
-            _ => BTreeSet::new(),
+            FileKind::Other
+            | FileKind::Support(_)
+            | FileKind::Test(_)
+            | FileKind::Production(_) => BTreeSet::new(),
         };
         self.job(Unit::Function(self.cut(lines)?), |unit| vec![(unit, heads)])
     }
@@ -324,10 +313,6 @@ impl Source {
 /// File design heads for production code in `language`: shell scripts have
 /// no types, domain model or actors; the concurrency and actor heads read
 /// only code that uses them (any Elixir code is actor code).
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn design_file_heads(language: Language, code: &str) -> BTreeSet<Head> {
     let mut heads = BTreeSet::from([Head::AposdFile, Head::ResilienceAndObservability]);
     if language != Language::Shell {
@@ -339,7 +324,9 @@ fn design_file_heads(language: Language, code: &str) -> BTreeSet<Head> {
     let actors = match language {
         Language::Elixir => true,
         Language::Shell => false,
-        _ => mentions(code, ACTORS),
+        Language::Rust | Language::TypeScript | Language::JavaScript | Language::Python => {
+            mentions(code, ACTORS)
+        }
     };
     if actors {
         heads.insert(Head::DistributedAndOtp);

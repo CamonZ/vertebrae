@@ -64,10 +64,6 @@ pub(super) fn decode_control_request(
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn decode_user_questions(
     request: &Map<String, Value>,
 ) -> Result<Vec<UserQuestion>, ClaudeDecodeError> {
@@ -85,75 +81,86 @@ fn decode_user_questions(
     questions
         .iter()
         .enumerate()
-        .map(|(question_index, question)| {
-            let question = question.as_object().ok_or_else(|| {
-                ClaudeDecodeError::Malformed(format!(
-                    "AskUserQuestion question {} is not an object",
-                    question_index + 1
-                ))
-            })?;
-            let prompt = string(question, "question")
-                .filter(|prompt| !prompt.trim().is_empty())
-                .ok_or_else(|| {
-                    ClaudeDecodeError::Malformed(format!(
-                        "AskUserQuestion question {} has no text",
-                        question_index + 1
-                    ))
-                })?
-                .to_owned();
-            let options = question
-                .get("options")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    ClaudeDecodeError::Malformed(format!(
-                        "AskUserQuestion question {} has no options array",
-                        question_index + 1
-                    ))
-                })?
-                .iter()
-                .enumerate()
-                .map(|(option_index, option)| {
-                    let option = option.as_object().ok_or_else(|| {
-                        ClaudeDecodeError::Malformed(format!(
-                            "AskUserQuestion question {} option {} is not an object",
-                            question_index + 1,
-                            option_index + 1
-                        ))
-                    })?;
-                    let label = string(option, "label")
-                        .filter(|label| !label.trim().is_empty())
-                        .ok_or_else(|| {
-                            ClaudeDecodeError::Malformed(format!(
-                                "AskUserQuestion question {} option {} has no label",
-                                question_index + 1,
-                                option_index + 1
-                            ))
-                        })?
-                        .to_owned();
-                    Ok(QuestionOption {
-                        id: label.clone(),
-                        label,
-                        description: string(option, "description").map(str::to_owned),
-                    })
-                })
-                .collect::<Result<Vec<_>, ClaudeDecodeError>>()?;
-            let multiple = match question.get("multiSelect") {
-                Some(value) => value.as_bool().ok_or_else(|| {
-                    ClaudeDecodeError::Malformed(format!(
-                        "AskUserQuestion question {} has non-boolean multiSelect",
-                        question_index + 1
-                    ))
-                })?,
-                None => false,
-            };
-            Ok(UserQuestion {
-                id: prompt.clone(),
-                prompt,
-                header: string(question, "header").map(str::to_owned),
-                options,
-                multiple,
-                free_form: true,
-            })
-        })
+        .map(|(index, question)| decode_user_question(index, question))
         .collect()
+}
+
+fn decode_user_question(
+    question_index: usize,
+    question: &Value,
+) -> Result<UserQuestion, ClaudeDecodeError> {
+    let question = question.as_object().ok_or_else(|| {
+        ClaudeDecodeError::Malformed(format!(
+            "AskUserQuestion question {} is not an object",
+            question_index + 1
+        ))
+    })?;
+    let prompt = string(question, "question")
+        .filter(|prompt| !prompt.trim().is_empty())
+        .ok_or_else(|| {
+            ClaudeDecodeError::Malformed(format!(
+                "AskUserQuestion question {} has no text",
+                question_index + 1
+            ))
+        })?
+        .to_owned();
+    let options = question
+        .get("options")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            ClaudeDecodeError::Malformed(format!(
+                "AskUserQuestion question {} has no options array",
+                question_index + 1
+            ))
+        })?
+        .iter()
+        .enumerate()
+        .map(|(option_index, option)| decode_question_option(question_index, option_index, option))
+        .collect::<Result<Vec<_>, _>>()?;
+    let multiple = match question.get("multiSelect") {
+        Some(value) => value.as_bool().ok_or_else(|| {
+            ClaudeDecodeError::Malformed(format!(
+                "AskUserQuestion question {} has non-boolean multiSelect",
+                question_index + 1
+            ))
+        })?,
+        None => false,
+    };
+    Ok(UserQuestion {
+        id: prompt.clone(),
+        prompt,
+        header: string(question, "header").map(str::to_owned),
+        options,
+        multiple,
+        free_form: true,
+    })
+}
+
+fn decode_question_option(
+    question_index: usize,
+    option_index: usize,
+    option: &Value,
+) -> Result<QuestionOption, ClaudeDecodeError> {
+    let option = option.as_object().ok_or_else(|| {
+        ClaudeDecodeError::Malformed(format!(
+            "AskUserQuestion question {} option {} is not an object",
+            question_index + 1,
+            option_index + 1
+        ))
+    })?;
+    let label = string(option, "label")
+        .filter(|label| !label.trim().is_empty())
+        .ok_or_else(|| {
+            ClaudeDecodeError::Malformed(format!(
+                "AskUserQuestion question {} option {} has no label",
+                question_index + 1,
+                option_index + 1
+            ))
+        })?
+        .to_owned();
+    Ok(QuestionOption {
+        id: label.clone(),
+        label,
+        description: string(option, "description").map(str::to_owned),
+    })
 }

@@ -524,10 +524,6 @@ impl CodeIntelligence for EmbeddedProvider {
         self.answer(&ctx, items)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn references(
         &self,
         snapshot: &dyn Snapshot,
@@ -544,64 +540,7 @@ impl CodeIntelligence for EmbeddedProvider {
         let name = target.file.defs[target.index].name.clone();
         let mut items = Vec::new();
         for path in ctx.search_any(rules.family, &Ctx::needles(&target)) {
-            let Some(file) = ctx.file(&path) else {
-                continue;
-            };
-            let path: Arc<str> = Arc::from(path.as_str());
-            let enclosing = |index: Option<usize>| {
-                index.map(|index| {
-                    ctx.symbol(&Found {
-                        path: path.clone(),
-                        file: file.clone(),
-                        index,
-                    })
-                })
-            };
-            let names = local_names(&file, &name);
-            for index in 0..file.calls.len() {
-                if !names.contains(&file.calls[index].name) {
-                    continue;
-                }
-                let res = ctx.resolve_call(&path, &file, index);
-                if res.includes(&target) {
-                    let call = ctx.call_resolved(&path, &file, index, &res);
-                    items.push(Reference {
-                        kind: ReferenceKind::Call,
-                        site: call.site,
-                        enclosing: call.caller,
-                        resolution: call.resolution,
-                    });
-                }
-            }
-            for (index, import) in file.imports.iter().enumerate() {
-                if !names.contains(&import.local) && !import_names(&import.target, &name) {
-                    continue;
-                }
-                let res = ctx.resolve_import(&path, &file, index);
-                if res.includes(&target) {
-                    items.push(Reference {
-                        kind: ReferenceKind::Import,
-                        site: location(&path, import.at),
-                        enclosing: enclosing(import.scope),
-                        resolution: ctx.resolution(&res),
-                    });
-                }
-            }
-            for (range, scope) in &file.uses {
-                let used = file.slice(range);
-                if !names.contains(used) {
-                    continue;
-                }
-                let res = ctx.resolve_use(&path, &file, range.start, used);
-                if res.includes(&target) {
-                    items.push(Reference {
-                        kind: ReferenceKind::Use,
-                        site: location(&path, file.position(range.start)),
-                        enclosing: enclosing(*scope),
-                        resolution: ctx.resolution(&res),
-                    });
-                }
-            }
+            collect_file_references(&ctx, &target, &name, &path, &mut items);
             if !ctx.within_budget() {
                 break;
             }
@@ -723,16 +662,82 @@ fn local_names(file: &FileSymbols, name: &str) -> BTreeSet<String> {
     names
 }
 
+fn collect_file_references(
+    ctx: &Ctx<'_>,
+    target: &Found,
+    name: &str,
+    path: &str,
+    items: &mut Vec<Reference>,
+) {
+    let Some(file) = ctx.file(path) else {
+        return;
+    };
+    let path: Arc<str> = Arc::from(path);
+    let enclosing = |index: Option<usize>| {
+        index.map(|index| {
+            ctx.symbol(&Found {
+                path: path.clone(),
+                file: file.clone(),
+                index,
+            })
+        })
+    };
+    let names = local_names(&file, name);
+
+    for index in 0..file.calls.len() {
+        if !names.contains(&file.calls[index].name) {
+            continue;
+        }
+        let res = ctx.resolve_call(&path, &file, index);
+        if res.includes(target) {
+            let call = ctx.call_resolved(&path, &file, index, &res);
+            items.push(Reference {
+                kind: ReferenceKind::Call,
+                site: call.site,
+                enclosing: call.caller,
+                resolution: call.resolution,
+            });
+        }
+    }
+    for (index, import) in file.imports.iter().enumerate() {
+        if !names.contains(&import.local) && !import_names(&import.target, name) {
+            continue;
+        }
+        let res = ctx.resolve_import(&path, &file, index);
+        if res.includes(target) {
+            items.push(Reference {
+                kind: ReferenceKind::Import,
+                site: location(&path, import.at),
+                enclosing: enclosing(import.scope),
+                resolution: ctx.resolution(&res),
+            });
+        }
+    }
+    for (range, scope) in &file.uses {
+        let used = file.slice(range);
+        if !names.contains(used) {
+            continue;
+        }
+        let res = ctx.resolve_use(&path, &file, range.start, used);
+        if res.includes(target) {
+            items.push(Reference {
+                kind: ReferenceKind::Use,
+                site: location(&path, file.position(range.start)),
+                enclosing: enclosing(*scope),
+                resolution: ctx.resolution(&res),
+            });
+        }
+    }
+}
+
 /// Whether an import names `name` (rather than only binding it locally).
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn import_names(target: &super::extract::ImportTarget, name: &str) -> bool {
     use super::extract::ImportTarget;
     match target {
         ImportTarget::Item { name: imported, .. } => imported == name,
         ImportTarget::Path(path) => path.rsplit("::").next() == Some(name),
-        _ => false,
+        ImportTarget::Module { .. } | ImportTarget::Default { .. } | ImportTarget::Glob { .. } => {
+            false
+        }
     }
 }

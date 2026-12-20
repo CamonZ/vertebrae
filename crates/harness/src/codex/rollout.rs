@@ -55,13 +55,7 @@ impl ReplayState {
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn finish(&self, drafts: &mut Vec<HarnessEventDraftV1>) {
-        // Legacy rollouts may contain a raw user message followed by its
-        // identity-bearing event. Keep the authoritative record if both exist.
         let mut duplicate = None;
         let mut suppress = HashSet::new();
         let mut seen = HashSet::new();
@@ -84,6 +78,7 @@ impl ReplayState {
                 duplicate = None;
             }
         }
+
         let mut index = 0;
         drafts.retain(|draft| {
             let keep = !suppress.contains(&index);
@@ -91,15 +86,29 @@ impl ReplayState {
             if !keep {
                 return false;
             }
-            let id = match &draft.payload {
-                HarnessEventPayloadV1::ToolCall(call) => Some(&call.tool_call_id),
-                HarnessEventPayloadV1::ToolOutput(output) => Some(&output.tool_call_id),
-                HarnessEventPayloadV1::FileChange(change) => change.tool_call_id.as_ref(),
-                _ => None,
-            };
-            id.and_then(|id| self.completed_item_sequences.get(id.as_str()))
+            payload_tool_call_id(&draft.payload)
+                .and_then(|id| self.completed_item_sequences.get(id.as_str()))
                 .is_none_or(|sequence| draft.provider_sequence == Some(*sequence))
         });
+    }
+
+    fn apply_header(&mut self, raw: &Value) -> u64 {
+        self.agent_path = raw
+            .pointer("/payload/agent_path")
+            .or_else(|| raw.pointer("/payload/source/subagent/thread_spawn/agent_path"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        self.selected_child = raw
+            .pointer("/payload/parent_thread_id")
+            .and_then(Value::as_str)
+            .is_some()
+            || self
+                .agent_path
+                .as_deref()
+                .is_some_and(|path| path != "/root");
+        raw.pointer("/payload/subagent_history_start_ordinal")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
     }
 
     fn correlation(&self) -> EventCorrelation {
@@ -182,12 +191,77 @@ impl ReplayState {
         }
         events
     }
+
+    fn ensure_session_start(
+        &mut self,
+        drafts: Vec<HarnessEventDraftV1>,
+        fallback_timestamp: DateTime<Utc>,
+        path: &Path,
+    ) -> Vec<HarnessEventDraftV1> {
+        if !self.emitted_session_start_ids.is_empty() {
+            return drafts;
+        }
+        let mut prefix = self.start_events(fallback_timestamp, 0, None, path);
+        prefix.extend(drafts);
+        prefix
+    }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn payload_tool_call_id(payload: &HarnessEventPayloadV1) -> Option<&ToolCallId> {
+    if let HarnessEventPayloadV1::ToolCall(call) = payload {
+        Some(&call.tool_call_id)
+    } else if let HarnessEventPayloadV1::ToolOutput(output) = payload {
+        Some(&output.tool_call_id)
+    } else if let HarnessEventPayloadV1::FileChange(change) = payload {
+        change.tool_call_id.as_ref()
+    } else {
+        None
+    }
+}
+
+fn decode_rollout_record(
+    bytes: &[u8],
+    path: &Path,
+    byte_offset: u64,
+) -> Result<Option<Value>, HarnessError> {
+    let truncated = !bytes.ends_with(b"\n");
+    let line = match std::str::from_utf8(bytes) {
+        Ok(line) => line,
+        Err(_) if truncated => {
+            log::warn!(
+                "ignoring truncated UTF-8 Codex transcript record path={} byte={byte_offset}",
+                path.display()
+            );
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(HarnessError::Operation(format!(
+                "malformed UTF-8 in Codex transcript {} at byte {byte_offset}: {error}",
+                path.display()
+            )));
+        }
+    };
+
+    if line.trim().is_empty() {
+        return Ok(None);
+    }
+
+    match serde_json::from_str::<Value>(line) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(_) if truncated => {
+            log::warn!(
+                "ignoring truncated Codex child transcript record {} at byte {byte_offset}",
+                path.display()
+            );
+            Ok(None)
+        }
+        Err(error) => Err(HarnessError::Operation(format!(
+            "malformed Codex transcript {} at byte {byte_offset}: {error}",
+            path.display()
+        ))),
+    }
+}
+
 pub(crate) fn read_rollout(
     path: &Path,
     request: &TranscriptReplayRequest,
@@ -198,15 +272,16 @@ pub(crate) fn read_rollout(
             path.display()
         ))
     })?;
+
     let mut state = ReplayState::new(request);
     let mut drafts = Vec::new();
     let mut first_timestamp = None;
     let mut ordinal = 0_u64;
     let mut history_start = 0_u64;
-
     let mut reader = BufReader::new(file);
     let mut offset = 0_u64;
     let mut bytes = Vec::new();
+
     loop {
         bytes.clear();
         let read = reader.read_until(b'\n', &mut bytes).map_err(|error| {
@@ -218,59 +293,17 @@ pub(crate) fn read_rollout(
         if read == 0 {
             break;
         }
+
+        let byte_offset = offset;
         let provider_sequence = offset.saturating_add(1);
         offset = offset.saturating_add(read as u64);
-        if !bytes.ends_with(b"\n") && std::str::from_utf8(&bytes).is_err() {
-            log::warn!(
-                "ignoring truncated UTF-8 Codex transcript record path={} byte={}",
-                path.display(),
-                provider_sequence - 1
-            );
-            break;
-        }
-        let line = std::str::from_utf8(&bytes).map_err(|error| {
-            HarnessError::Operation(format!(
-                "malformed UTF-8 in Codex transcript {} at byte {}: {error}",
-                path.display(),
-                provider_sequence - 1
-            ))
-        })?;
-        if line.trim().is_empty() {
+
+        let Some(raw) = decode_rollout_record(&bytes, path, byte_offset)? else {
             continue;
-        }
-        if !bytes.ends_with(b"\n") && serde_json::from_str::<Value>(line).is_err() {
-            log::warn!(
-                "ignoring truncated Codex child transcript record {} at byte {}",
-                path.display(),
-                provider_sequence - 1
-            );
-            break;
-        }
-        let raw: Value = serde_json::from_str(line).map_err(|error| {
-            HarnessError::Operation(format!(
-                "malformed Codex transcript {} at byte {}: {error}",
-                path.display(),
-                provider_sequence - 1
-            ))
-        })?;
+        };
+
         if ordinal == 0 {
-            state.agent_path = raw
-                .pointer("/payload/agent_path")
-                .or_else(|| raw.pointer("/payload/source/subagent/thread_spawn/agent_path"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            state.selected_child = raw
-                .pointer("/payload/parent_thread_id")
-                .and_then(Value::as_str)
-                .is_some()
-                || state
-                    .agent_path
-                    .as_deref()
-                    .is_some_and(|path| path != "/root");
-            history_start = raw
-                .pointer("/payload/subagent_history_start_ordinal")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            history_start = state.apply_header(&raw);
         }
         let current_ordinal = raw
             .get("ordinal")
@@ -280,6 +313,7 @@ pub(crate) fn read_rollout(
         if current_ordinal > 0 && current_ordinal < history_start {
             continue;
         }
+
         let timestamp = record_timestamp(&raw);
         first_timestamp.get_or_insert(timestamp);
         drafts.extend(parse_rollout_line(
@@ -292,26 +326,23 @@ pub(crate) fn read_rollout(
     }
 
     state.finish(&mut drafts);
-    if !state.emitted_session_start_ids.is_empty() {
-        return Ok(drafts);
-    }
     let timestamp = first_timestamp.unwrap_or(DateTime::UNIX_EPOCH);
-    let mut prefix = state.start_events(timestamp, 0, None, path);
-    prefix.extend(drafts);
-    Ok(prefix)
+    Ok(state.ensure_session_start(drafts, timestamp, path))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn deferred_tail(bytes_read: usize) -> TailReadOutcome {
+    TailReadOutcome {
+        drafts: Vec::new(),
+        older_records_exist: true,
+        bytes_read,
+    }
+}
+
 pub(crate) fn read_rollout_tail(
     path: &Path,
     request: &TranscriptReplayRequest,
     budget: usize,
 ) -> Result<TailReadOutcome, HarnessError> {
-    // A bounded tail does not know the physical ordinal of copied parent
-    // history. Defer a child file to full normalization rather than leak it.
     let mut header_bytes = Vec::new();
     let header_budget = (budget / 4).min(64 * 1024);
     BufReader::new(File::open(path).map_err(|error| HarnessError::Operation(error.to_string()))?)
@@ -319,44 +350,25 @@ pub(crate) fn read_rollout_tail(
         .read_until(b'\n', &mut header_bytes)
         .map_err(|error| HarnessError::Operation(error.to_string()))?;
 
-    let first_line = String::from_utf8_lossy(&header_bytes);
     let mut tail =
         TranscriptTailLines::read(path, budget.saturating_sub(header_bytes.len()), "Codex")?;
     tail.bytes_read += header_bytes.len();
 
     let incomplete_header = std::str::from_utf8(&header_bytes).is_err()
         || (header_bytes.len() == header_budget && !header_bytes.ends_with(b"\n"));
-
-    let child_boundary = serde_json::from_str::<Value>(&first_line)
-        .ok()
-        .and_then(|raw| {
-            raw.pointer("/payload/subagent_history_start_ordinal")
-                .and_then(Value::as_u64)
-        });
-
-    if child_boundary.is_some() || incomplete_header {
-        return Ok(TailReadOutcome {
-            drafts: Vec::new(),
-            older_records_exist: true,
-            bytes_read: tail.bytes_read,
-        });
+    let header = serde_json::from_str::<Value>(&String::from_utf8_lossy(&header_bytes)).ok();
+    let has_child_boundary = header.as_ref().is_some_and(|raw| {
+        raw.pointer("/payload/subagent_history_start_ordinal")
+            .and_then(Value::as_u64)
+            .is_some()
+    });
+    if has_child_boundary || incomplete_header {
+        return Ok(deferred_tail(tail.bytes_read));
     }
 
     let mut state = ReplayState::new(request);
-    if let Ok(header) = serde_json::from_str::<Value>(&first_line) {
-        state.agent_path = header
-            .pointer("/payload/agent_path")
-            .or_else(|| header.pointer("/payload/source/subagent/thread_spawn/agent_path"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        state.selected_child = header
-            .pointer("/payload/parent_thread_id")
-            .and_then(Value::as_str)
-            .is_some()
-            || state
-                .agent_path
-                .as_deref()
-                .is_some_and(|path| path != "/root");
+    if let Some(header) = header.as_ref() {
+        state.apply_header(header);
     }
 
     let mut drafts = Vec::new();
@@ -364,33 +376,12 @@ pub(crate) fn read_rollout_tail(
         if line.trim().is_empty() {
             continue;
         }
-        if serde_json::from_str::<Value>(line).is_err() {
-            return Ok(TailReadOutcome {
-                drafts: Vec::new(),
-                older_records_exist: true,
-                bytes_read: tail.bytes_read,
-            });
-        }
-
-        let raw: Value = serde_json::from_str(line).map_err(|error| {
-            HarnessError::Operation(format!(
-                "malformed Codex transcript {} at byte {}: {error}",
-                path.display(),
-                provider_sequence - 1
-            ))
-        })?;
-
-        // Legacy calls/outputs can refer to IDs or suppression state outside
-        // this window. Defer those tails to full normalization rather than
-        // inventing a duplicate or orphan output at the page boundary.
+        let Ok(raw) = serde_json::from_str::<Value>(line) else {
+            return Ok(deferred_tail(tail.bytes_read));
+        };
         if tail.older_records_exist && is_legacy_tool_record(&raw, &state) {
-            return Ok(TailReadOutcome {
-                drafts: Vec::new(),
-                older_records_exist: true,
-                bytes_read: tail.bytes_read,
-            });
+            return Ok(deferred_tail(tail.bytes_read));
         }
-
         let timestamp = record_timestamp(&raw);
         drafts.extend(parse_rollout_line(
             &raw,
@@ -400,15 +391,13 @@ pub(crate) fn read_rollout_tail(
             path,
         ));
     }
+
     state.finish(&mut drafts);
-    if !tail.older_records_exist && state.emitted_session_start_ids.is_empty() {
+    if !tail.older_records_exist {
         let timestamp = drafts
             .first()
-            .map(|draft| draft.timestamp)
-            .unwrap_or(DateTime::UNIX_EPOCH);
-        let mut prefix = state.start_events(timestamp, 0, None, path);
-        prefix.extend(drafts);
-        drafts = prefix;
+            .map_or(DateTime::UNIX_EPOCH, |draft| draft.timestamp);
+        drafts = state.ensure_session_start(drafts, timestamp, path);
     }
     Ok(TailReadOutcome {
         drafts,
@@ -475,10 +464,6 @@ fn parse_rollout_line(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn parse_response_item(
     payload: Option<&Map<String, Value>>,
     timestamp: DateTime<Utc>,
@@ -492,91 +477,20 @@ fn parse_response_item(
         return Vec::new();
     };
     match kind.as_str() {
-        "agent_message" => {
-            if !state.selected_child {
-                return Vec::new();
-            }
-
-            let recipient = payload.get("recipient").and_then(Value::as_str);
-            let selected = state.agent_path.as_deref().unwrap_or("/root");
-            if recipient.is_some_and(|recipient| recipient != selected) {
-                return Vec::new();
-            }
-
-            let mut text = content_text(payload.get("content"));
-            let encrypted = payload
-                .get("content")
-                .and_then(Value::as_array)
-                .is_some_and(|blocks| {
-                    blocks.iter().any(|block| {
-                        block.get("type").and_then(Value::as_str) == Some("encrypted_content")
-                    })
-                });
-            if encrypted {
-                text.push_str("\n[The prompt body is encrypted in this Codex transcript and is unavailable for replay.]");
-            }
-
-            if text.trim().is_empty() {
-                return Vec::new();
-            }
-
-            vec![state.item_draft(
-                timestamp,
-                provider_sequence,
-                string(payload, "id").map(ItemId::new),
-                HarnessEventPayloadV1::TurnInput(TurnInput {
-                    thread_id: state.thread_id.clone(),
-                    run_id: None,
-                    content: text,
-                    provenance: TurnInputProvenance::Agent,
-                }),
-            )]
-        }
-        "message" => {
-            let text = content_text(payload.get("content"));
+        "agent_message" => parse_agent_message_item(payload, timestamp, provider_sequence, state),
+        "message" => parse_message_item(payload, timestamp, provider_sequence, state),
+        "reasoning" => {
+            let text = content_text(payload.get("summary").or_else(|| payload.get("text")));
             if text.is_empty() {
                 return Vec::new();
             }
-            match string(payload, "role").as_deref() {
-                Some("user") => vec![state.draft(
-                    timestamp,
-                    provider_sequence,
-                    HarnessEventPayloadV1::TurnInput(TurnInput {
-                        thread_id: state.thread_id.clone(),
-                        run_id: None,
-                        content: text,
-                        provenance: TurnInputProvenance::Human,
-                    }),
-                )],
-                // Codex seeds every rollout with `developer` messages carrying
-                // the sandbox permissions, app, plugin, and skill instructions.
-                // They are provider-injected context, not model output, and
-                // replaying them renders the system prompt as a first turn.
-                Some("developer" | "system") => Vec::new(),
-                _ => vec![state.item_draft(
-                    timestamp,
-                    provider_sequence,
-                    line_item_id(string(payload, "id"), provider_sequence),
-                    HarnessEventPayloadV1::Text(TextEvent {
-                        text,
-                        completion_status: Some(CompletionStatus::Completed),
-                    }),
-                )],
-            }
+            vec![state.item_draft(
+                timestamp,
+                provider_sequence,
+                line_item_id(string(payload, "id"), provider_sequence),
+                HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent { text }),
+            )]
         }
-        "reasoning" => content_text(payload.get("summary").or_else(|| payload.get("text")))
-            .is_empty()
-            .then(Vec::new)
-            .unwrap_or_else(|| {
-                vec![state.item_draft(
-                    timestamp,
-                    provider_sequence,
-                    line_item_id(string(payload, "id"), provider_sequence),
-                    HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
-                        text: content_text(payload.get("summary").or_else(|| payload.get("text"))),
-                    }),
-                )]
-            }),
         "function_call" => tool_call_draft(payload, timestamp, provider_sequence, state),
         "function_call_output" => tool_output_draft(payload, timestamp, provider_sequence, state),
         "custom_tool_call" => custom_tool_call_draft(payload, timestamp, provider_sequence, state),
@@ -585,10 +499,87 @@ fn parse_response_item(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn parse_agent_message_item(
+    payload: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    if !state.selected_child {
+        return Vec::new();
+    }
+
+    let recipient = payload.get("recipient").and_then(Value::as_str);
+    let selected = state.agent_path.as_deref().unwrap_or("/root");
+    if recipient.is_some_and(|recipient| recipient != selected) {
+        return Vec::new();
+    }
+
+    let mut text = content_text(payload.get("content"));
+    let encrypted = payload
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|blocks| {
+            blocks
+                .iter()
+                .any(|block| block.get("type").and_then(Value::as_str) == Some("encrypted_content"))
+        });
+    if encrypted {
+        text.push_str(
+            "\n[The prompt body is encrypted in this Codex transcript and is unavailable for replay.]",
+        );
+    }
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+
+    vec![state.item_draft(
+        timestamp,
+        provider_sequence,
+        string(payload, "id").map(ItemId::new),
+        HarnessEventPayloadV1::TurnInput(TurnInput {
+            thread_id: state.thread_id.clone(),
+            run_id: None,
+            content: text,
+            provenance: TurnInputProvenance::Agent,
+        }),
+    )]
+}
+
+fn parse_message_item(
+    payload: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    let text = content_text(payload.get("content"));
+    if text.is_empty() {
+        return Vec::new();
+    }
+    match string(payload, "role").as_deref() {
+        Some("user") => vec![state.draft(
+            timestamp,
+            provider_sequence,
+            HarnessEventPayloadV1::TurnInput(TurnInput {
+                thread_id: state.thread_id.clone(),
+                run_id: None,
+                content: text,
+                provenance: TurnInputProvenance::Human,
+            }),
+        )],
+        Some("developer" | "system") => Vec::new(),
+        _ => vec![state.item_draft(
+            timestamp,
+            provider_sequence,
+            line_item_id(string(payload, "id"), provider_sequence),
+            HarnessEventPayloadV1::Text(TextEvent {
+                text,
+                completion_status: Some(CompletionStatus::Completed),
+            }),
+        )],
+    }
+}
+
 fn parse_event_msg(
     payload: Option<&Map<String, Value>>,
     timestamp: DateTime<Utc>,
@@ -599,65 +590,10 @@ fn parse_event_msg(
         return Vec::new();
     };
     match string(payload, "type").as_deref() {
-        Some("task_started") => {
-            let mut draft = state.draft(
-                timestamp,
-                provider_sequence,
-                HarnessEventPayloadV1::TurnStarted(TurnStarted {
-                    input_summary: None,
-                }),
-            );
-            // Keep a malformed start as a boundary, but give it an
-            // unmatchable identity so it cannot certify a legacy capture.
-            draft.correlation.turn_id = Some(TurnId::new(
-                string(payload, "turn_id")
-                    .filter(|id| !id.is_empty())
-                    .unwrap_or_else(|| format!("missing-turn-at-{provider_sequence}")),
-            ));
-            state.active_turn_id.clone_from(&draft.correlation.turn_id);
-            vec![draft]
-        }
-        Some("task_complete") => {
-            let mut draft = state.draft(
-                timestamp,
-                provider_sequence,
-                HarnessEventPayloadV1::TurnFinished(TurnOutcome {
-                    status: CompletionStatus::Completed,
-                    result_text: None,
-                    structured_output: None,
-                    usage: None,
-                    metrics: Default::default(),
-                    error: None,
-                }),
-            );
-            draft.correlation.turn_id = string(payload, "turn_id").map(TurnId::new);
-            state.active_turn_id = None;
-            vec![draft]
-        }
+        Some("task_started") => parse_task_started(payload, timestamp, provider_sequence, state),
+        Some("task_complete") => parse_task_complete(payload, timestamp, provider_sequence, state),
         Some("thread_settings_applied" | "session_configured") => {
-            let owner = payload.get("thread_id").and_then(Value::as_str);
-            if owner.is_some_and(|id| id != state.thread_id.as_str()) {
-                return Vec::new();
-            }
-            let settings = payload.get("thread_settings").unwrap_or(&Value::Null);
-            let settings = settings.as_object().unwrap_or(payload);
-            let tier = crate::codex::speed_tier::service_tier(
-                settings.get("service_tier").and_then(Value::as_str),
-            );
-            let Some(status) = crate::codex::speed_tier::requested_status(tier) else {
-                return Vec::new();
-            };
-            vec![state.draft(
-                timestamp,
-                provider_sequence,
-                HarnessEventPayloadV1::SessionStarted(SessionStarted {
-                    provider: "openai".into(),
-                    model: string(settings, "model"),
-                    provider_resume_id: Some(state.provider_resume_id.clone()),
-                    speed_tier_status: Some(status),
-                    tools: Vec::new(),
-                }),
-            )]
+            parse_thread_settings_event(payload, timestamp, provider_sequence, state)
         }
         Some("user_message") => {
             let Some(id) = string(payload, "client_id").filter(|id| id.starts_with("steer:"))
@@ -697,6 +633,84 @@ fn parse_event_msg(
         }
         _ => Vec::new(),
     }
+}
+
+fn parse_task_started(
+    payload: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &mut ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    let mut draft = state.draft(
+        timestamp,
+        provider_sequence,
+        HarnessEventPayloadV1::TurnStarted(TurnStarted {
+            input_summary: None,
+        }),
+    );
+    draft.correlation.turn_id = Some(TurnId::new(
+        string(payload, "turn_id")
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| format!("missing-turn-at-{provider_sequence}")),
+    ));
+    state.active_turn_id.clone_from(&draft.correlation.turn_id);
+    vec![draft]
+}
+
+fn parse_task_complete(
+    payload: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &mut ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    let mut draft = state.draft(
+        timestamp,
+        provider_sequence,
+        HarnessEventPayloadV1::TurnFinished(TurnOutcome {
+            status: CompletionStatus::Completed,
+            result_text: None,
+            structured_output: None,
+            usage: None,
+            metrics: Default::default(),
+            error: None,
+        }),
+    );
+    draft.correlation.turn_id = string(payload, "turn_id").map(TurnId::new);
+    state.active_turn_id = None;
+    vec![draft]
+}
+
+fn parse_thread_settings_event(
+    payload: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    let owner = payload.get("thread_id").and_then(Value::as_str);
+    if owner.is_some_and(|id| id != state.thread_id.as_str()) {
+        return Vec::new();
+    }
+    let settings = payload
+        .get("thread_settings")
+        .and_then(Value::as_object)
+        .unwrap_or(payload);
+    let tier = crate::codex::speed_tier::service_tier(
+        settings.get("service_tier").and_then(Value::as_str),
+    );
+    let Some(status) = crate::codex::speed_tier::requested_status(tier) else {
+        return Vec::new();
+    };
+    vec![state.draft(
+        timestamp,
+        provider_sequence,
+        HarnessEventPayloadV1::SessionStarted(SessionStarted {
+            provider: "openai".into(),
+            model: string(settings, "model"),
+            provider_resume_id: Some(state.provider_resume_id.clone()),
+            speed_tier_status: Some(status),
+            tools: Vec::new(),
+        }),
+    )]
 }
 
 /// Recognize only legacy tool records that need context beyond a bounded tail.
@@ -754,45 +768,8 @@ fn steering_replay_draft(
     draft
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn completed_item_drafts(
-    payload: &Map<String, Value>,
-    timestamp: DateTime<Utc>,
-    provider_sequence: u64,
-    state: &mut ReplayState,
-) -> Vec<HarnessEventDraftV1> {
-    use crate::codex::runtime::projection::{file_change_event, tool_call, tool_output};
-
-    let Some(mut item) = payload.get("item").cloned() else {
-        return Vec::new();
-    };
-    let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_owned) else {
-        return Vec::new();
-    };
+fn normalize_completed_item(item: &mut Value) -> bool {
     match item.get("type").and_then(Value::as_str) {
-        Some("UserMessage") => {
-            let Some(client_id) = item["client_id"]
-                .as_str()
-                .filter(|id| id.starts_with("steer:"))
-            else {
-                return Vec::new();
-            };
-            let text = content_text(item.get("content"));
-            let mut draft = steering_replay_draft(
-                state,
-                timestamp,
-                provider_sequence,
-                client_id.to_owned(),
-                text,
-            );
-            if let Some(turn_id) = string(payload, "turn_id") {
-                draft.correlation.turn_id = Some(TurnId::new(turn_id));
-            }
-            return vec![draft];
-        }
         Some("CommandExecution") => {
             item["type"] = json!("commandExecution");
             if let Some(command) = item.get("command").and_then(Value::as_array) {
@@ -801,7 +778,7 @@ fn completed_item_drafts(
                     .map(Value::as_str)
                     .collect::<Option<Vec<_>>>()
                 else {
-                    return Vec::new();
+                    return false;
                 };
                 let command = shlex::try_join(arguments)
                     .unwrap_or_else(|_| "<command included NUL byte>".into());
@@ -813,6 +790,7 @@ fn completed_item_drafts(
             {
                 item["cwd"] = json!(path.to_string_lossy());
             }
+            true
         }
         Some("FileChange") => {
             item["type"] = json!("fileChange");
@@ -834,14 +812,23 @@ fn completed_item_drafts(
                     .collect::<Vec<_>>();
                 item["changes"] = json!(changes);
             }
+            true
         }
-        Some("McpToolCall") => item["type"] = json!("mcpToolCall"),
-        _ => return Vec::new(),
+        Some("McpToolCall") => {
+            item["type"] = json!("mcpToolCall");
+            true
+        }
+        _ => false,
     }
+}
+
+fn completed_item_payloads(item: &Value) -> Vec<HarnessEventPayloadV1> {
+    use crate::codex::runtime::projection::{file_change_event, tool_call, tool_output};
+
     let mut events = Vec::new();
-    if let Some(change) = file_change_event(&item) {
+    if let Some(change) = file_change_event(item) {
         events.push(HarnessEventPayloadV1::FileChange(change));
-    } else if let Some((tool_id, name, input, _)) = tool_call(&item) {
+    } else if let Some((tool_id, name, input, _)) = tool_call(item) {
         events.push(HarnessEventPayloadV1::ToolCall(ToolCallEvent {
             summary: None,
             tool_call_id: ToolCallId::new(tool_id),
@@ -849,7 +836,7 @@ fn completed_item_drafts(
             input,
             status: ToolStatus::Started,
         }));
-        if let Some((tool_id, output, failed)) = tool_output(&item) {
+        if let Some((tool_id, output, failed)) = tool_output(item) {
             events.push(HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
                 tool_call_id: ToolCallId::new(tool_id),
                 output,
@@ -862,6 +849,45 @@ fn completed_item_drafts(
             }));
         }
     }
+    events
+}
+
+fn completed_item_drafts(
+    payload: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &mut ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    let Some(mut item) = payload.get("item").cloned() else {
+        return Vec::new();
+    };
+    let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_owned) else {
+        return Vec::new();
+    };
+    if item.get("type").and_then(Value::as_str) == Some("UserMessage") {
+        let Some(client_id) = item["client_id"]
+            .as_str()
+            .filter(|id| id.starts_with("steer:"))
+        else {
+            return Vec::new();
+        };
+        let mut draft = steering_replay_draft(
+            state,
+            timestamp,
+            provider_sequence,
+            client_id.to_owned(),
+            content_text(item.get("content")),
+        );
+        if let Some(turn_id) = string(payload, "turn_id") {
+            draft.correlation.turn_id = Some(TurnId::new(turn_id));
+        }
+        return vec![draft];
+    }
+    if !normalize_completed_item(&mut item) {
+        return Vec::new();
+    }
+
+    let events = completed_item_payloads(&item);
     if events.is_empty() {
         return Vec::new();
     }
@@ -883,10 +909,6 @@ fn completed_item_drafts(
         .collect()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn parse_exec_item(
     raw: &Value,
     timestamp: DateTime<Utc>,
@@ -924,50 +946,54 @@ fn parse_exec_item(
                 )]
             })
             .unwrap_or_default(),
-        Some("command_execution") => {
-            let tool_id =
-                string(item, "id").unwrap_or_else(|| format!("codex-line-{provider_sequence}"));
-            let command = string(item, "command").unwrap_or_default();
-            vec![
-                state.draft(
-                    timestamp,
-                    provider_sequence,
-                    HarnessEventPayloadV1::ToolCall(ToolCallEvent {
-                        summary: None,
-                        tool_call_id: ToolCallId::new(tool_id.clone()),
-                        name: "Bash".into(),
-                        input: json!({"command": command}),
-                        status: ToolStatus::Started,
-                    }),
-                ),
-                state.draft(
-                    timestamp,
-                    provider_sequence,
-                    HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
-                        tool_call_id: ToolCallId::new(tool_id),
-                        output: Value::String(
-                            string(item, "aggregated_output").unwrap_or_default(),
-                        ),
-                        status: if item
-                            .get("exit_code")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|code| code != 0)
-                        {
-                            ToolStatus::Failed
-                        } else {
-                            ToolStatus::Completed
-                        },
-                        content_semantics: UpdateSemantics::Snapshot,
-                    }),
-                ),
-            ]
-        }
-        Some("file_change") | Some("fileChange") => {
+        Some("command_execution") => exec_command_drafts(item, timestamp, provider_sequence, state),
+        Some("file_change" | "fileChange") => {
             file_change_item(item, timestamp, provider_sequence, state)
         }
         Some("todo_list") => todo_list_draft(item, timestamp, provider_sequence, state),
         _ => Vec::new(),
     }
+}
+
+fn exec_command_drafts(
+    item: &Map<String, Value>,
+    timestamp: DateTime<Utc>,
+    provider_sequence: u64,
+    state: &ReplayState,
+) -> Vec<HarnessEventDraftV1> {
+    let tool_id = string(item, "id").unwrap_or_else(|| format!("codex-line-{provider_sequence}"));
+    let command = string(item, "command").unwrap_or_default();
+    let failed = item
+        .get("exit_code")
+        .and_then(Value::as_i64)
+        .is_some_and(|code| code != 0);
+    vec![
+        state.draft(
+            timestamp,
+            provider_sequence,
+            HarnessEventPayloadV1::ToolCall(ToolCallEvent {
+                summary: None,
+                tool_call_id: ToolCallId::new(tool_id.clone()),
+                name: "Bash".into(),
+                input: json!({"command": command}),
+                status: ToolStatus::Started,
+            }),
+        ),
+        state.draft(
+            timestamp,
+            provider_sequence,
+            HarnessEventPayloadV1::ToolOutput(ToolOutputEvent {
+                tool_call_id: ToolCallId::new(tool_id),
+                output: Value::String(string(item, "aggregated_output").unwrap_or_default()),
+                status: if failed {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
+                },
+                content_semantics: UpdateSemantics::Snapshot,
+            }),
+        ),
+    ]
 }
 
 fn tool_call_draft(
@@ -1062,9 +1088,11 @@ fn custom_tool_call_draft(
     }
     let changes = apply_patch_changes(payload.get("input").or_else(|| payload.get("arguments")));
     file_change_draft(
-        changes,
-        Some(ToolCallId::new(tool_id)),
-        ToolStatus::Started,
+        FileChangeEvent {
+            tool_call_id: Some(ToolCallId::new(tool_id)),
+            changes,
+            status: ToolStatus::Started,
+        },
         timestamp,
         provider_sequence,
         state,
@@ -1096,12 +1124,14 @@ fn patch_apply_end_draft(
         })
         .unwrap_or_default();
     file_change_draft(
-        changes,
-        string(payload, "call_id").map(ToolCallId::new),
-        if payload.get("success").and_then(Value::as_bool) == Some(false) {
-            ToolStatus::Failed
-        } else {
-            ToolStatus::Completed
+        FileChangeEvent {
+            tool_call_id: string(payload, "call_id").map(ToolCallId::new),
+            changes,
+            status: if payload.get("success").and_then(Value::as_bool) == Some(false) {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Completed
+            },
         },
         timestamp,
         provider_sequence,
@@ -1135,9 +1165,11 @@ fn file_change_item(
         })
         .unwrap_or_default();
     file_change_draft(
-        changes,
-        string(item, "id").map(ToolCallId::new),
-        status(string(item, "status").as_deref()),
+        FileChangeEvent {
+            tool_call_id: string(item, "id").map(ToolCallId::new),
+            changes,
+            status: status(string(item, "status").as_deref()),
+        },
         timestamp,
         provider_sequence,
         state,
@@ -1185,29 +1217,19 @@ fn todo_list_draft(
     )]
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn file_change_draft(
-    changes: Vec<FileChange>,
-    tool_call_id: Option<ToolCallId>,
-    status: ToolStatus,
+    event: FileChangeEvent,
     timestamp: DateTime<Utc>,
     provider_sequence: u64,
     state: &ReplayState,
 ) -> Vec<HarnessEventDraftV1> {
-    if changes.is_empty() {
+    if event.changes.is_empty() {
         return Vec::new();
     }
     vec![state.draft(
         timestamp,
         provider_sequence,
-        HarnessEventPayloadV1::FileChange(FileChangeEvent {
-            tool_call_id,
-            changes,
-            status,
-        }),
+        HarnessEventPayloadV1::FileChange(event),
     )]
 }
 

@@ -66,10 +66,6 @@ pub(super) fn load(root: &Path, pr: &ReviewStoryPr, head: &str) -> Option<String
 }
 
 /// Keep `body` as the PR's newest story, for `head`.
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) fn save(
     root: &Path,
     pr: &ReviewStoryPr,
@@ -94,10 +90,13 @@ pub(super) fn save(
     });
     let excess = entries.len().saturating_sub(HEADS_PER_PR);
     entries.drain(..excess);
-    let parent = path.parent().expect("a story file has a directory");
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("Story path has no parent directory."))?;
     fs::create_dir_all(parent).map_err(io_error)?;
     let staged = path.with_extension("json.tmp");
-    let bytes = serde_json::to_vec(&entries).expect("stories serialize");
+    let bytes =
+        serde_json::to_vec(&entries).map_err(|_| invalid("Could not serialize review stories."))?;
     let written = fs::write(&staged, bytes).and_then(|()| fs::rename(&staged, &path));
     if written.is_err() {
         let _ = fs::remove_file(&staged);

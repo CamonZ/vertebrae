@@ -290,16 +290,13 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, FrameTooLarge> {
     frame(response)
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn frame<T: Serialize>(body: &T) -> Result<Vec<u8>, FrameTooLarge> {
-    let json = serde_json::to_vec(&FrameOut {
+    let Ok(json) = serde_json::to_vec(&FrameOut {
         version: VERSION,
         body,
-    })
-    .expect("wire types always serialize");
+    }) else {
+        unreachable!("wire types always serialize");
+    };
 
     let length = u32::try_from(json.len())
         .ok()

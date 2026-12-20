@@ -111,23 +111,12 @@ fn content(text: &str, literal: bool) -> impl Iterator<Item = u8> + '_ {
 }
 
 impl<'s> SyntaxTree<'s> {
-    #[allow(clippy::too_many_arguments, reason = "the profile's parts")]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub(crate) fn build(
-        source: &'s str,
+    fn collect_nodes(
         syntax: &'s Tree,
-        declarations: &Declarations,
-        facts: &FactsQuery,
-        literals: &[&str],
-        arity: Option<&Arity>,
         max_nodes: usize,
         deadline: &Deadline,
-    ) -> Result<Self, FallbackReason> {
+    ) -> Result<(Vec<Node<'s>>, HashMap<usize, NodeId>), FallbackReason> {
         let mut nodes: Vec<Node<'s>> = Vec::new();
-        // tree-sitter node ids to arena ids, for query captures.
         let mut ids: HashMap<usize, NodeId> = HashMap::new();
         let mut parents: Vec<NodeId> = Vec::new();
         let mut cursor = syntax.walk();
@@ -143,7 +132,6 @@ impl<'s> SyntaxTree<'s> {
             }
             let start = node.start_position();
             let end = node.end_position();
-            // A node ending at column 0 ends on the line before.
             let end_row = if end.column == 0 && end.row > start.row {
                 end.row
             } else {
@@ -168,8 +156,6 @@ impl<'s> SyntaxTree<'s> {
             if let Some(parent) = parent {
                 nodes[parent].children.push(id);
             }
-            // Match comments as a whole. Grammar-specific children such
-            // as Rust's doc markers are shared by unrelated comments.
             if !nodes[id].is_comment() && cursor.goto_first_child() {
                 parents.push(id);
                 continue;
@@ -179,20 +165,35 @@ impl<'s> SyntaxTree<'s> {
                     break;
                 }
                 if !cursor.goto_parent() {
-                    let mut tree = Self {
-                        source,
-                        nodes,
-                        scopes: HashMap::new(),
-                        captures: Captures::default(),
-                    };
-                    tree.summarize(literals);
-                    tree.scopes = tree.find_scopes(syntax, declarations, arity, &ids, deadline)?;
-                    tree.captures = Captures::find(&tree, syntax, facts, &ids, deadline)?;
-                    return Ok(tree);
+                    return Ok((nodes, ids));
                 }
                 parents.pop();
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the profile's parts")]
+    pub(crate) fn build(
+        source: &'s str,
+        syntax: &'s Tree,
+        declarations: &Declarations,
+        facts: &FactsQuery,
+        literals: &[&str],
+        arity: Option<&Arity>,
+        max_nodes: usize,
+        deadline: &Deadline,
+    ) -> Result<Self, FallbackReason> {
+        let (nodes, ids) = Self::collect_nodes(syntax, max_nodes, deadline)?;
+        let mut tree = Self {
+            source,
+            nodes,
+            scopes: HashMap::new(),
+            captures: Captures::default(),
+        };
+        tree.summarize(literals);
+        tree.scopes = tree.find_scopes(syntax, (declarations, arity), &ids, deadline)?;
+        tree.captures = Captures::find(&tree, syntax, facts, &ids, deadline)?;
+        Ok(tree)
     }
 
     /// Hashes, heights and sizes, children before parents. Whitespace is
@@ -244,25 +245,78 @@ impl<'s> SyntaxTree<'s> {
         }
     }
 
+    fn resolve_clauses(
+        &self,
+        found: &HashMap<NodeId, (DeclarationKind, NodeId, Option<NodeId>)>,
+        arities: &HashMap<NodeId, u32>,
+    ) -> HashMap<NodeId, NodeId> {
+        type Function<'t> = (Option<NodeId>, DeclarationKind, &'t str, u32);
+        let mut first_clause: HashMap<Function, NodeId> = HashMap::new();
+        let mut clauses: Vec<(NodeId, Function)> = found
+            .iter()
+            .filter_map(|(&id, &(kind, name, _))| {
+                let arity = *arities.get(&id)?;
+                Some((id, (self.nodes[id].parent, kind, self.text(name), arity)))
+            })
+            .collect();
+        clauses.sort_unstable_by_key(|(id, _)| *id);
+
+        let mut clause_of: HashMap<NodeId, NodeId> = HashMap::new();
+        for (id, key) in clauses {
+            match first_clause.entry(key) {
+                Entry::Vacant(entry) => {
+                    entry.insert(id);
+                }
+                Entry::Occupied(entry) => {
+                    clause_of.insert(id, *entry.get());
+                }
+            }
+        }
+        clause_of
+    }
+
+    fn build_declaration(
+        &self,
+        id: NodeId,
+        found: (DeclarationKind, NodeId, Option<NodeId>),
+        bodies: &HashMap<NodeId, NodeId>,
+        clause_of: &HashMap<NodeId, NodeId>,
+    ) -> Declaration {
+        let (kind, name_node, keyword_node) = found;
+        let name = self
+            .text(name_node)
+            .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+        let name = match self.field_child(id, "trait") {
+            Some(t) if kind == DeclarationKind::Impl => {
+                format!("{} for {name}", self.text(t))
+            }
+            _ => name.to_owned(),
+        };
+        let keyword = match keyword_node {
+            Some(node) => self.text(node).to_owned(),
+            None => self.keyword(id, name_node, kind),
+        };
+        Declaration {
+            kind,
+            keyword,
+            name: display_name(&name),
+            name_node,
+            body: bodies.get(&id).copied(),
+            clause_of: clause_of.get(&id).copied(),
+        }
+    }
+
     /// Declarations by node: the tags query's `@definition.*` captures,
     /// the most specific kind winning where one node is captured twice.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn find_scopes(
         &self,
         syntax: &Tree,
-        declarations: &Declarations,
-        arity: Option<&Arity>,
+        (declarations, arity): (&Declarations, Option<&Arity>),
         ids: &HashMap<usize, NodeId>,
         deadline: &Deadline,
     ) -> Result<HashMap<NodeId, Declaration>, FallbackReason> {
-        // Per node: kind, name node and the `@keyword` node if any.
         let mut found: HashMap<NodeId, (DeclarationKind, NodeId, Option<NodeId>)> = HashMap::new();
         let mut bodies: HashMap<NodeId, NodeId> = HashMap::new();
-        // Per callable node, the most arguments it takes.
         let mut arities: HashMap<NodeId, u32> = HashMap::new();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(
@@ -271,16 +325,14 @@ impl<'s> SyntaxTree<'s> {
             self.source.as_bytes(),
         );
         let mut seen: usize = 0;
+
         while let Some(found_match) = matches.next() {
             seen += 1;
             if seen.is_multiple_of(256) {
                 deadline.check()?;
             }
-            let mut name = None;
-            let mut keyword = None;
-            let mut body = None;
-            let mut parameters = None;
-            let mut declaration = None;
+            let (mut name, mut keyword, mut body, mut parameters, mut declaration) =
+                (None, None, None, None, None);
             for capture in found_match.captures() {
                 let id = ids.get(&capture.node.id()).copied();
                 if capture.index == declarations.name {
@@ -301,73 +353,25 @@ impl<'s> SyntaxTree<'s> {
             if let Some(body) = body {
                 bodies.entry(id).or_insert(body);
             }
-            let Some(name) = name else {
-                continue;
-            };
+            let Some(name) = name else { continue };
             if let (Some(arity), true) = (arity, kind.callable()) {
-                let (_, max) = arity.of_parameters(parameters, self.source.as_bytes());
-                arities.insert(id, max);
+                arities.insert(
+                    id,
+                    arity.of_parameters(parameters, self.source.as_bytes()).1,
+                );
             }
-            match found.entry(id) {
-                Entry::Vacant(entry) => {
-                    entry.insert((kind, name, keyword));
-                }
-                Entry::Occupied(mut entry) if kind.precedence() < entry.get().0.precedence() => {
-                    entry.insert((kind, name, keyword));
-                }
-                Entry::Occupied(_) => {}
-            }
-        }
-        // Clauses: callables sharing parent, kind, name and arity, the
-        // first in the source standing for all.
-        type Function<'t> = (Option<NodeId>, DeclarationKind, &'t str, u32);
-        let mut first_clause: HashMap<Function, NodeId> = HashMap::new();
-        let mut clauses: Vec<(NodeId, Function)> = found
-            .iter()
-            .filter_map(|(&id, &(kind, name, _))| {
-                let arity = *arities.get(&id)?;
-                Some((id, (self.nodes[id].parent, kind, self.text(name), arity)))
-            })
-            .collect();
-        clauses.sort_unstable_by_key(|(id, _)| *id);
-        let mut clause_of: HashMap<NodeId, NodeId> = HashMap::new();
-        for (id, key) in clauses {
-            match first_clause.entry(key) {
-                Entry::Vacant(entry) => {
-                    entry.insert(id);
-                }
-                Entry::Occupied(entry) => {
-                    clause_of.insert(id, *entry.get());
-                }
+            let replace = found
+                .get(&id)
+                .is_none_or(|existing| kind.precedence() < existing.0.precedence());
+            if replace {
+                found.insert(id, (kind, name, keyword));
             }
         }
+
+        let clause_of = self.resolve_clauses(&found, &arities);
         Ok(found
             .into_iter()
-            .map(|(id, (kind, name_node, keyword_node))| {
-                let name = self
-                    .text(name_node)
-                    .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
-                // A trait impl reads as `Display for Account`.
-                let name = match self.field_child(id, "trait") {
-                    Some(t) if kind == DeclarationKind::Impl => {
-                        format!("{} for {name}", self.text(t))
-                    }
-                    _ => name.to_owned(),
-                };
-                let keyword = match keyword_node {
-                    Some(node) => self.text(node).to_owned(),
-                    None => self.keyword(id, name_node, kind),
-                };
-                let declaration = Declaration {
-                    kind,
-                    keyword,
-                    name: display_name(&name),
-                    name_node,
-                    body: bodies.get(&id).copied(),
-                    clause_of: clause_of.get(&id).copied(),
-                };
-                (id, declaration)
-            })
+            .map(|(id, spec)| (id, self.build_declaration(id, spec, &bodies, &clause_of)))
             .collect())
     }
 

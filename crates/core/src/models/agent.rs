@@ -328,70 +328,33 @@ impl AgentConfig {
             && self.json_schema.is_none()
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub fn merge(mut self, other: AgentConfig) -> Self {
-        if other.provider.is_some() {
-            self.provider = other.provider;
+    pub fn merge(self, other: AgentConfig) -> Self {
+        Self {
+            provider: other.provider.or(self.provider),
+            model: other.model.or(self.model),
+            codex_model_provider: other.codex_model_provider.or(self.codex_model_provider),
+            reasoning_effort: other.reasoning_effort.or(self.reasoning_effort),
+            speed_tier: other.speed_tier.or(self.speed_tier),
+            personality: other.personality.or(self.personality),
+            verbosity: other.verbosity.or(self.verbosity),
+            fallback_model: other.fallback_model.or(self.fallback_model),
+            system_prompt: other.system_prompt.or(self.system_prompt),
+            append_system_prompt: other.append_system_prompt.or(self.append_system_prompt),
+            agents: other.agents.or(self.agents),
+            tools: override_vec(self.tools, other.tools),
+            allowed_tools: override_vec(self.allowed_tools, other.allowed_tools),
+            disallowed_tools: override_vec(self.disallowed_tools, other.disallowed_tools),
+            permission_mode: other.permission_mode.or(self.permission_mode),
+            max_budget_usd: other.max_budget_usd.or(self.max_budget_usd),
+            mcp_config: override_vec(self.mcp_config, other.mcp_config),
+            plugin_dirs: override_vec(self.plugin_dirs, other.plugin_dirs),
+            json_schema: other.json_schema.or(self.json_schema),
         }
-        if other.model.is_some() {
-            self.model = other.model;
-        }
-        if other.codex_model_provider.is_some() {
-            self.codex_model_provider = other.codex_model_provider;
-        }
-        if other.reasoning_effort.is_some() {
-            self.reasoning_effort = other.reasoning_effort;
-        }
-        if other.speed_tier.is_some() {
-            self.speed_tier = other.speed_tier;
-        }
-        if other.personality.is_some() {
-            self.personality = other.personality;
-        }
-        if other.verbosity.is_some() {
-            self.verbosity = other.verbosity;
-        }
-        if other.fallback_model.is_some() {
-            self.fallback_model = other.fallback_model;
-        }
-        if other.system_prompt.is_some() {
-            self.system_prompt = other.system_prompt;
-        }
-        if other.append_system_prompt.is_some() {
-            self.append_system_prompt = other.append_system_prompt;
-        }
-        if other.agents.is_some() {
-            self.agents = other.agents;
-        }
-        if !other.tools.is_empty() {
-            self.tools = other.tools;
-        }
-        if !other.allowed_tools.is_empty() {
-            self.allowed_tools = other.allowed_tools;
-        }
-        if !other.disallowed_tools.is_empty() {
-            self.disallowed_tools = other.disallowed_tools;
-        }
-        if other.permission_mode.is_some() {
-            self.permission_mode = other.permission_mode;
-        }
-        if other.max_budget_usd.is_some() {
-            self.max_budget_usd = other.max_budget_usd;
-        }
-        if !other.mcp_config.is_empty() {
-            self.mcp_config = other.mcp_config;
-        }
-        if !other.plugin_dirs.is_empty() {
-            self.plugin_dirs = other.plugin_dirs;
-        }
-        if other.json_schema.is_some() {
-            self.json_schema = other.json_schema;
-        }
-        self
     }
+}
+
+fn override_vec<T>(base: Vec<T>, overlay: Vec<T>) -> Vec<T> {
+    if overlay.is_empty() { base } else { overlay }
 }
 
 impl PartialEq for AgentConfig {

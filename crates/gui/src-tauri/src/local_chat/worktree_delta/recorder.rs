@@ -287,39 +287,45 @@ pub(crate) struct Recorder {
     pub(crate) gate: Arc<RecorderGate>,
 }
 
+struct RunState {
+    idle: Option<Arc<Snapshot>>,
+    checkpoint: Option<Arc<Snapshot>>,
+    windows: Windows,
+    in_turn: bool,
+    history: Option<crate::local_chat::file_history::HistoryRecorder>,
+}
+
 impl Recorder {
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub(crate) async fn run(self, mut events: mpsc::Receiver<RecorderEvent>) {
-        // Capture the pre-tool baseline before potentially slow native watch
-        // registration. Tool boundaries can already be queued during startup.
-        let mut idle = self.snapshot().await.map(Arc::new).ok();
-        let history_session = self.chat_session_id.clone();
-        let history_worktree = self.worktree.clone();
-        let history_store = self.store.clone();
-        let history_snapshot = idle.clone();
-        let history_limits = self.config.limits;
-        let history_gate = self.gate.clone();
-        let history = tokio::task::spawn_blocking(move || {
+    async fn start_history(
+        &self,
+        snapshot: Option<Arc<Snapshot>>,
+    ) -> Option<crate::local_chat::file_history::HistoryRecorder> {
+        let session = self.chat_session_id.clone();
+        let worktree = self.worktree.clone();
+        let store = self.store.clone();
+        let limits = self.config.limits;
+        let gate = self.gate.clone();
+        tokio::task::spawn_blocking(move || {
             crate::local_chat::file_history::HistoryRecorder::start_active(
-                &history_session,
-                &history_worktree,
-                &history_store,
-                history_snapshot.as_deref(),
-                &history_limits,
-                Some(&history_gate),
+                crate::local_chat::file_history::HistoryStart {
+                    session: &session,
+                    worktree: &worktree,
+                    store: &store,
+                    snapshot: snapshot.as_deref(),
+                    limits: &limits,
+                    gate: Some(&gate),
+                },
             )
         })
         .await
-        .ok();
+        .ok()
+    }
+
+    pub(crate) async fn run(self, mut events: mpsc::Receiver<RecorderEvent>) {
+        let idle = self.snapshot().await.map(Arc::new).ok();
+        let history = self.start_history(idle.clone()).await;
         let changed = Arc::new(Notify::new());
         let signal = changed.clone();
-        // Poll registration alongside tool events: installing a recursive
-        // watch must never hold up the recorder's boundary queue.
         let registration = crate::worktree_watch::subscribe(
             &self.worktree,
             Duration::from_millis(25),
@@ -327,262 +333,305 @@ impl Recorder {
         );
         tokio::pin!(registration);
         let mut subscription = None;
-        let mut windows = Windows::default();
-        let mut checkpoint: Option<Arc<Snapshot>> = None;
-        // Last observed state while no window is open. A provider can run a
-        // tool within milliseconds of announcing it, before a snapshot taken
-        // at the announcement completes, so the next window starts from this
-        // one. Filesystem notifications refresh it during a turn, so edits
-        // made between tools are absorbed rather than attributed, and it
-        // carries a cut-short settle's end state, so nothing between two
-        // tools is lost or doubled.
-        let mut in_turn = true;
+        let mut state = RunState {
+            idle,
+            checkpoint: None,
+            windows: Windows::default(),
+            in_turn: true,
+            history,
+        };
+
         loop {
             let event = tokio::select! {
                 biased;
                 event = events.recv() => event,
                 registered = &mut registration, if subscription.is_none() => {
-                    match registered {
-                        Ok(watch) => subscription = Some(watch),
-                        Err(error) => {
-                            self.gate.deactivate();
-                            log::warn!("[WORKTREE_DELTA] cannot watch {}; recording disabled: {}", self.worktree.display(), error.message);
-                            break;
-                        }
-                    }
-                    // Close the registration gap without replacing a tool's
-                    // baseline with edits it may already have made.
-                    if windows.is_empty() {
-                        self.refresh_idle(&mut idle).await;
+                    if !self.on_watch_registered(registered, &mut subscription, &mut state).await {
+                        break;
                     }
                     continue;
                 }
-                () = changed.notified(), if in_turn && windows.is_empty() => {
-                    self.refresh_idle(&mut idle).await;
+                () = changed.notified(), if state.in_turn && state.windows.is_empty() => {
+                    self.refresh_idle(&mut state.idle).await;
                     continue;
                 }
             };
             let Some(event) = event else {
                 break;
             };
-            if !self.gate.is_active() {
+            if !self.process_event(&mut state, event, &mut events).await {
                 break;
             }
-            if self.gate.take_overflow() {
-                // Boundaries were lost: discard the backlog with every open
-                // window rather than attribute a segment to the wrong tool.
-                let dropped = windows.drop_all();
-                checkpoint = None;
-                idle = None;
-                while let Ok(event) = events.try_recv() {
-                    if matches!(event, RecorderEvent::Started { .. }) {
-                        self.gate.start_dequeued();
-                    }
-                }
-                log::debug!(
-                    "[WORKTREE_DELTA] dropped open windows {dropped:?} after a recorder overflow"
+        }
+        self.finish_run(subscription, &mut state.windows).await;
+    }
+
+    async fn on_watch_registered(
+        &self,
+        registered: Result<crate::worktree_watch::Subscription, crate::commands::CommandError>,
+        subscription: &mut Option<crate::worktree_watch::Subscription>,
+        state: &mut RunState,
+    ) -> bool {
+        match registered {
+            Ok(watch) => *subscription = Some(watch),
+            Err(error) => {
+                self.gate.deactivate();
+                log::warn!(
+                    "[WORKTREE_DELTA] cannot watch {}; recording disabled: {}",
+                    self.worktree.display(),
+                    error.message
                 );
-                continue;
-            }
-            match event {
-                RecorderEvent::Started { tool_id, boundary } => {
-                    self.gate.start_dequeued();
-                    // A branch can switch without any file notification (even
-                    // when both branches name the same commit). Never hand a
-                    // previous branch's idle checkpoint into a new window.
-                    if !self.branch_matches().await {
-                        log::info!("[WORKTREE_DELTA] skipping tool {tool_id}: branch mismatch or unreadable branch");
-                        windows.discard(Some(&tool_id));
-                        checkpoint = None;
-                        idle = None;
-                        continue;
-                    }
-                    let opened = windows.start(&tool_id, boundary);
-                    log::info!(
-                        "[WORKTREE_DELTA] start tool={tool_id} boundary={boundary:?} opened={opened:?} worktree={}",
-                        self.worktree.display()
-                    );
-                    if opened == Some(true) {
-                        checkpoint = match idle.take() {
-                            Some(snapshot) => Some(snapshot),
-                            None => self.snapshot().await.map(Arc::new).ok(),
-                        };
-                        if checkpoint.is_none() {
-                            windows.discard(Some(&tool_id));
-                        }
-                    }
-                }
-                RecorderEvent::Finished { tool_id, boundary } => {
-                    let Some(window) = windows.finish(&tool_id, boundary) else {
-                        log::info!(
-                            "[WORKTREE_DELTA] finish tool={tool_id} boundary={boundary:?}: no matching open window"
-                        );
-                        if windows.is_empty() && windows.discarded.contains(&tool_id) {
-                            // A retired tool can still write after returning to
-                            // the intended branch. Notifications may lag behind
-                            // the next start, so never hand that stale idle
-                            // checkpoint into the next legitimate tool.
-                            idle = None;
-                        }
-                        continue;
-                    };
-                    // A tool that left the worktree as it found it needs no
-                    // settle: one snapshot equal to the checkpoint ends it.
-                    let mut observed = match &checkpoint {
-                        Some(_) => self.end_snapshot(checkpoint.clone()).await.ok(),
-                        None => None,
-                    };
-                    let (end, cut_short, unchanged) = match (&checkpoint, observed.take()) {
-                        (Some(start), Some(now)) if now.agrees_with(start) => {
-                            (Ok(Arc::new(now)), false, true)
-                        }
-                        (_, observed) => {
-                            let settled = self.settle(observed, checkpoint.clone()).await;
-                            let cut_short = matches!(settled, Ok((_, true)));
-                            (
-                                settled.map(|(snapshot, _)| Arc::new(snapshot)),
-                                cut_short,
-                                false,
-                            )
-                        }
-                    };
-                    log::info!(
-                        "[WORKTREE_DELTA] finish tool={tool_id} boundary={boundary:?} baseline={} unchanged={unchanged} cut_short={cut_short}",
-                        checkpoint.is_some()
-                    );
-                    if let Err(error) = &end {
-                        log::warn!(
-                            "[WORKTREE_DELTA] skipping tool {tool_id}: could not snapshot {}: {error}",
-                            self.worktree.display()
-                        );
-                    }
-                    if end.is_err() {
-                        windows.discard(None);
-                        checkpoint = None;
-                        idle = None;
-                        continue;
-                    }
-                    match (checkpoint.take(), &end) {
-                        (Some(_), Ok(_)) if unchanged => {}
-                        (Some(start), Ok(end)) => self.record(window, start, end.clone()).await,
-                        (None, Ok(_)) => log::warn!(
-                            "[WORKTREE_DELTA] skipping tool {tool_id}: no baseline for {}",
-                            self.worktree.display()
-                        ),
-                        (_, Err(_)) => {}
-                    }
-                    if windows.is_empty() {
-                        checkpoint = None;
-                        idle = end.ok();
-                    } else {
-                        checkpoint = end.ok();
-                    }
-                }
-                RecorderEvent::Child { parent_tool_id } => windows.child(parent_tool_id.as_deref()),
-                RecorderEvent::Reply { turn_id, key } => {
-                    if let Some(history) = &history {
-                        history.record_reply(&turn_id, key);
-                    }
-                }
-                RecorderEvent::TurnStarted | RecorderEvent::TurnIdentity { .. } => {
-                    if let RecorderEvent::TurnIdentity { turn_id } = &event {
-                        if let Some(history) = history.as_ref() {
-                            let history = history.clone();
-                            let turn_id = turn_id.clone();
-                            let store = self.store.clone();
-                            let gate = self.gate.clone();
-                            if let Err(error) = tokio::task::spawn_blocking(move || {
-                                history.record_origin_checked(&turn_id, &store, || gate.is_active())
-                            })
-                            .await
-                            {
-                                log::warn!("[CHAT_HISTORY] origin task failed: {error}");
-                            }
-                        }
-                    }
-                    in_turn = true;
-                    if windows.is_empty() {
-                        idle = self.snapshot().await.map(Arc::new).ok();
-                    }
-                }
-                RecorderEvent::TurnEnded | RecorderEvent::TurnCheckpoint { .. } => {
-                    let (history_turn, completion) = match event {
-                        RecorderEvent::TurnCheckpoint {
-                            turn_id,
-                            completion,
-                        } => (Some(turn_id), completion),
-                        _ => (None, None),
-                    };
-                    if let (Some(turn), Some(history)) = (history_turn.as_ref(), history.as_ref()) {
-                        if history.contains_turn(turn, &self.store) {
-                            if let Some(completion) = completion {
-                                let _ = completion.send(());
-                            }
-                            continue;
-                        }
-                    }
-                    let dropped = windows.end_turn();
-                    log::info!("[WORKTREE_DELTA] turn ended; dropped open windows {dropped:?}");
-                    checkpoint = None;
-                    in_turn = false;
-                    idle = self.snapshot().await.map(Arc::new).ok();
-                    let mut historical = idle.clone();
-                    // A boundary is an observation, not a filesystem lock.
-                    // Refuse a visibly changing state rather than assemble
-                    // a historical file from inconsistent observations.
-                    if history_turn.is_some() && !self.gate.start_pending() {
-                        let verified = self.snapshot().await.map(Arc::new).ok();
-                        if !idle
-                            .as_ref()
-                            .zip(verified.as_ref())
-                            .is_some_and(|(a, b)| a.agrees_with(b))
-                        {
-                            historical = None;
-                        }
-                    }
-                    if let (Some(turn_id), Some(history)) = (history_turn, history.as_ref()) {
-                        let history = history.clone();
-                        let snapshot = if self.gate.start_pending()
-                            || completion
-                                .as_ref()
-                                .is_some_and(tokio::sync::oneshot::Sender::is_closed)
-                        {
-                            None
-                        } else {
-                            historical
-                        };
-                        let store = self.store.clone();
-                        let gate = self.gate.clone();
-                        if let Err(error) = tokio::task::spawn_blocking(move || {
-                            history.capture_checked(&turn_id, &store, snapshot.as_deref(), || {
-                                gate.can_publish_history()
-                                    && !completion
-                                        .as_ref()
-                                        .is_some_and(tokio::sync::oneshot::Sender::is_closed)
-                            });
-                            if let Some(completion) = completion {
-                                let _ = completion.send(());
-                            }
-                        })
-                        .await
-                        {
-                            log::warn!("[CHAT_HISTORY] capture task failed: {error}");
-                        }
-                    }
-                    if !dropped.is_empty() {
-                        log::debug!(
-                            "[WORKTREE_DELTA] dropped windows {dropped:?} still open at turn end"
-                        );
-                    }
-                }
+                return false;
             }
         }
+        if state.windows.is_empty() {
+            self.refresh_idle(&mut state.idle).await;
+        }
+        true
+    }
+
+    async fn process_event(
+        &self,
+        state: &mut RunState,
+        event: RecorderEvent,
+        events: &mut mpsc::Receiver<RecorderEvent>,
+    ) -> bool {
+        if !self.gate.is_active() {
+            return false;
+        }
+        if self.gate.take_overflow() {
+            self.handle_overflow(state, events);
+            return true;
+        }
+        self.handle_event(state, event).await;
+        true
+    }
+
+    async fn finish_run(
+        &self,
+        subscription: Option<crate::worktree_watch::Subscription>,
+        windows: &mut Windows,
+    ) {
         if let Some(subscription) = subscription {
             subscription.stop().await;
         }
         let dropped = windows.drop_all();
         if !dropped.is_empty() {
             log::debug!("[WORKTREE_DELTA] recorder stopped with open windows {dropped:?}");
+        }
+    }
+
+    fn handle_overflow(&self, state: &mut RunState, events: &mut mpsc::Receiver<RecorderEvent>) {
+        let dropped = state.windows.drop_all();
+        state.checkpoint = None;
+        state.idle = None;
+        while let Ok(event) = events.try_recv() {
+            if matches!(event, RecorderEvent::Started { .. }) {
+                self.gate.start_dequeued();
+            }
+        }
+        log::debug!("[WORKTREE_DELTA] dropped open windows {dropped:?} after a recorder overflow");
+    }
+
+    async fn handle_event(&self, state: &mut RunState, event: RecorderEvent) {
+        match event {
+            RecorderEvent::Started { tool_id, boundary } => {
+                self.handle_started(state, tool_id, boundary).await;
+            }
+            RecorderEvent::Finished { tool_id, boundary } => {
+                self.handle_finished(state, tool_id, boundary).await;
+            }
+            RecorderEvent::Child { parent_tool_id } => {
+                state.windows.child(parent_tool_id.as_deref());
+            }
+            RecorderEvent::Reply { turn_id, key } => {
+                if let Some(history) = &state.history {
+                    history.record_reply(&turn_id, key);
+                }
+            }
+            RecorderEvent::TurnStarted => self.handle_turn_started(state, None).await,
+            RecorderEvent::TurnIdentity { turn_id } => {
+                self.handle_turn_started(state, Some(turn_id)).await;
+            }
+            RecorderEvent::TurnEnded => self.handle_turn_ended(state, None, None).await,
+            RecorderEvent::TurnCheckpoint {
+                turn_id,
+                completion,
+            } => {
+                self.handle_turn_ended(state, Some(turn_id), completion)
+                    .await;
+            }
+        }
+    }
+
+    async fn handle_started(&self, state: &mut RunState, tool_id: String, boundary: Boundary) {
+        self.gate.start_dequeued();
+        if !self.branch_matches().await {
+            log::info!(
+                "[WORKTREE_DELTA] skipping tool {tool_id}: branch mismatch or unreadable branch"
+            );
+            state.windows.discard(Some(&tool_id));
+            state.checkpoint = None;
+            state.idle = None;
+            return;
+        }
+        let opened = state.windows.start(&tool_id, boundary);
+        log::info!(
+            "[WORKTREE_DELTA] start tool={tool_id} boundary={boundary:?} opened={opened:?} worktree={}",
+            self.worktree.display()
+        );
+        if opened == Some(true) {
+            state.checkpoint = match state.idle.take() {
+                Some(snapshot) => Some(snapshot),
+                None => self.snapshot().await.map(Arc::new).ok(),
+            };
+            if state.checkpoint.is_none() {
+                state.windows.discard(Some(&tool_id));
+            }
+        }
+    }
+
+    async fn settle_finished(
+        &self,
+        checkpoint: &Option<Arc<Snapshot>>,
+    ) -> Result<(Arc<Snapshot>, bool, bool), git::GitError> {
+        let observed = match checkpoint {
+            Some(_) => self.end_snapshot(checkpoint.clone()).await.ok(),
+            None => None,
+        };
+        match (checkpoint, observed) {
+            (Some(start), Some(now)) if now.agrees_with(start) => Ok((Arc::new(now), false, true)),
+            (_, observed) => {
+                let (snapshot, cut_short) = self.settle(observed, checkpoint.clone()).await?;
+                Ok((Arc::new(snapshot), cut_short, false))
+            }
+        }
+    }
+
+    async fn handle_finished(&self, state: &mut RunState, tool_id: String, boundary: Boundary) {
+        let Some(window) = state.windows.finish(&tool_id, boundary) else {
+            log::info!(
+                "[WORKTREE_DELTA] finish tool={tool_id} boundary={boundary:?}: no matching open window"
+            );
+            if state.windows.is_empty() && state.windows.discarded.contains(&tool_id) {
+                state.idle = None;
+            }
+            return;
+        };
+        let (end, cut_short, unchanged) = match self.settle_finished(&state.checkpoint).await {
+            Ok(settled) => settled,
+            Err(error) => {
+                log::warn!(
+                    "[WORKTREE_DELTA] skipping tool {tool_id}: could not snapshot {}: {error}",
+                    self.worktree.display()
+                );
+                state.windows.discard(None);
+                state.checkpoint = None;
+                state.idle = None;
+                return;
+            }
+        };
+        log::info!(
+            "[WORKTREE_DELTA] finish tool={tool_id} boundary={boundary:?} baseline={} unchanged={unchanged} cut_short={cut_short}",
+            state.checkpoint.is_some()
+        );
+        match state.checkpoint.take() {
+            Some(_) if unchanged => {}
+            Some(start) => self.record(window, start, end.clone()).await,
+            None => log::warn!(
+                "[WORKTREE_DELTA] skipping tool {tool_id}: no baseline for {}",
+                self.worktree.display()
+            ),
+        }
+        if state.windows.is_empty() {
+            state.checkpoint = None;
+            state.idle = Some(end);
+        } else {
+            state.checkpoint = Some(end);
+        }
+    }
+
+    async fn handle_turn_started(&self, state: &mut RunState, turn_id: Option<String>) {
+        if let (Some(turn_id), Some(history)) = (turn_id, state.history.as_ref()) {
+            let history = history.clone();
+            let store = self.store.clone();
+            let gate = self.gate.clone();
+            if let Err(error) = tokio::task::spawn_blocking(move || {
+                history.record_origin_checked(&turn_id, &store, || gate.is_active())
+            })
+            .await
+            {
+                log::warn!("[CHAT_HISTORY] origin task failed: {error}");
+            }
+        }
+        state.in_turn = true;
+        if state.windows.is_empty() {
+            state.idle = self.snapshot().await.map(Arc::new).ok();
+        }
+    }
+
+    async fn handle_turn_ended(
+        &self,
+        state: &mut RunState,
+        history_turn: Option<String>,
+        completion: Option<tokio::sync::oneshot::Sender<()>>,
+    ) {
+        if let (Some(turn), Some(history)) = (history_turn.as_ref(), state.history.as_ref()) {
+            if history.contains_turn(turn, &self.store) {
+                let _ = completion.map(|tx| tx.send(()));
+                return;
+            }
+        }
+        let dropped = state.windows.end_turn();
+        log::info!("[WORKTREE_DELTA] turn ended; dropped open windows {dropped:?}");
+        state.checkpoint = None;
+        state.in_turn = false;
+        state.idle = self.snapshot().await.map(Arc::new).ok();
+        let mut historical = state.idle.clone();
+        if history_turn.is_some() && !self.gate.start_pending() {
+            let verified = self.snapshot().await.map(Arc::new).ok();
+            if !state
+                .idle
+                .as_ref()
+                .zip(verified.as_ref())
+                .is_some_and(|(a, b)| a.agrees_with(b))
+            {
+                historical = None;
+            }
+        }
+        if let (Some(turn_id), Some(history)) = (history_turn, state.history.as_ref()) {
+            self.capture_turn_history(history, turn_id, historical, completion)
+                .await;
+        }
+        if !dropped.is_empty() {
+            log::debug!("[WORKTREE_DELTA] dropped windows {dropped:?} still open at turn end");
+        }
+    }
+
+    async fn capture_turn_history(
+        &self,
+        history: &crate::local_chat::file_history::HistoryRecorder,
+        turn_id: String,
+        historical: Option<Arc<Snapshot>>,
+        completion: Option<tokio::sync::oneshot::Sender<()>>,
+    ) {
+        let closed = |tx: &Option<tokio::sync::oneshot::Sender<()>>| {
+            tx.as_ref()
+                .is_some_and(tokio::sync::oneshot::Sender::is_closed)
+        };
+        let snapshot = (!self.gate.start_pending() && !closed(&completion))
+            .then_some(historical)
+            .flatten();
+        let (history, store, gate) = (history.clone(), self.store.clone(), self.gate.clone());
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            history.capture_checked(&turn_id, &store, snapshot.as_deref(), || {
+                gate.can_publish_history() && !closed(&completion)
+            });
+            let _ = completion.map(|tx| tx.send(()));
+        })
+        .await
+        {
+            log::warn!("[CHAT_HISTORY] capture task failed: {error}");
         }
     }
 

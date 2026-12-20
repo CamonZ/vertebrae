@@ -160,10 +160,24 @@ fn placed(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn resolve_commits(
+    repo: &Repository,
+    request: &GithubThreadMappingRequest,
+) -> Result<Commits, GithubFailure> {
+    let head = parse_oid(&request.head_oid)?;
+    let base = parse_oid(&request.base_oid)?;
+    Ok(Commits {
+        base,
+        head,
+        published_base: repo.merge_base(base, head).unwrap_or(base),
+        shown_target: match request.shown_target.as_deref() {
+            Some(raw) => Source::Commit(parse_oid(raw)?),
+            None => Source::WorkingTree,
+        },
+        shown_base: parse_oid(&request.shown_base)?,
+    })
+}
+
 pub(super) fn map_threads(
     repo: &Repository,
     request: &GithubThreadMappingRequest,
@@ -174,19 +188,7 @@ pub(super) fn map_threads(
             request.threads.len()
         )));
     }
-    let head = parse_oid(&request.head_oid)?;
-    let base = parse_oid(&request.base_oid)?;
-    let commits = Commits {
-        base,
-        head,
-        published_base: repo.merge_base(base, head).unwrap_or(base),
-        shown_target: match request.shown_target.as_deref() {
-            Some(raw) => Source::Commit(parse_oid(raw)?),
-            None => Source::WorkingTree,
-        },
-        shown_base: parse_oid(&request.shown_base)?,
-    };
-    // Without a commit there is no comparison to show threads on.
+    let commits = resolve_commits(repo, request)?;
     let unborn = commits.shown_target == Source::WorkingTree
         && open_head(repo) == Err(AnchorError::UnbornHead);
 

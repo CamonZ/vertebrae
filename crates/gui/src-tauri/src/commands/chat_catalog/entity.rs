@@ -235,18 +235,13 @@ impl<'de> Deserialize<'de> for Record {
 }
 
 impl Record {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn from_wire_parts(
         remote: Remote,
         desired: Option<Value>,
         mutation_id: String,
-        conflicted: bool,
-        import_only: bool,
-        rejection_code: Option<RejectionCode>,
+        status_flags: (bool, bool, Option<RejectionCode>),
     ) -> Self {
+        let (conflicted, import_only, rejection_code) = status_flags;
         let outbox = match desired {
             None => Outbox::Synced {
                 last_mutation_id: mutation_id,
@@ -310,17 +305,15 @@ impl Record {
         )
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn rejection_code(&self) -> Option<RejectionCode> {
-        match self.outbox {
-            Outbox::Pending {
-                status: DeliveryStatus::Rejected(code),
-                ..
-            } => Some(code),
-            _ => None,
+        if let Outbox::Pending {
+            status: DeliveryStatus::Rejected(code),
+            ..
+        } = self.outbox
+        {
+            Some(code)
+        } else {
+            None
         }
     }
 

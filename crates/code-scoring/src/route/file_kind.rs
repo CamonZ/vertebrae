@@ -83,10 +83,6 @@ impl Language {
 
     /// The stem of the file a test file's stem says it tests: `foo` for
     /// `foo_test`, `foo.test`, `test_foo`.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn tested_stem(self, stem: &str) -> &str {
         let stripped = match self {
             Self::TypeScript | Self::JavaScript => stem
@@ -95,7 +91,7 @@ impl Language {
             Self::Python => stem
                 .strip_prefix("test_")
                 .or_else(|| stem.strip_suffix("_test")),
-            _ => stem.strip_suffix("_test"),
+            Self::Rust | Self::Elixir | Self::Shell => stem.strip_suffix("_test"),
         };
         stripped.unwrap_or(stem)
     }

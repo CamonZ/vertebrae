@@ -11,22 +11,19 @@ use vertebrae_code_scoring::{
 };
 
 #[tokio::main(flavor = "current_thread")]
-#[expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-async fn main() {
-    let data_dir = vertebrae_scorer::data_dir_argument(std::env::args_os().skip(1))
-        .unwrap()
-        .expect("--data-dir is required");
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = vertebrae_scorer::data_dir_argument(std::env::args_os().skip(1))?
+        .ok_or("--data-dir is required")?;
     let served = data_dir.join("served");
 
     let mut config = vertebrae_scorer::Config::new(&data_dir);
     config.idle = Duration::from_millis(400);
 
     vertebrae_scorer::run(config, move |units, mut done| {
-        record_serving(&served);
+        if let Err(error) = record_serving(&served) {
+            eprintln!("fake-scorer: failed to record serving pid: {error}");
+            return;
+        }
 
         for job in units {
             if let Some(busy) = sleep_marker(&job) {
@@ -40,30 +37,22 @@ async fn main() {
             }));
         }
     })
-    .await
-    .unwrap();
+    .await?;
+
+    Ok(())
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn record_serving(served: &Path) {
+fn record_serving(served: &Path) -> std::io::Result<()> {
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(served)
-        .unwrap();
+        .open(served)?;
 
-    writeln!(log, "{}", std::process::id()).unwrap();
+    writeln!(log, "{}", std::process::id())
 }
 
 /// Searches the job as the wire carries it, so the marker is found in any
 /// of its prompts.
-#[expect(
-    clippy::unwrap_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn sleep_marker(job: &Job) -> Option<Duration> {
     let submit = Request::Submit {
         job: "fake".into(),
@@ -71,9 +60,10 @@ fn sleep_marker(job: &Job) -> Option<Duration> {
         model: ModelVersion::pinned(),
         units: Units::one(job.clone()),
     };
-    let text = String::from_utf8_lossy(&wire::encode_request(&submit).unwrap()).into_owned();
+    let encoded = wire::encode_request(&submit).ok()?;
+    let text = String::from_utf8_lossy(&encoded);
 
     let ms = text.split("sleep:").nth(1)?.split(';').next()?;
 
-    Some(Duration::from_millis(ms.parse().unwrap()))
+    Some(Duration::from_millis(ms.parse().ok()?))
 }

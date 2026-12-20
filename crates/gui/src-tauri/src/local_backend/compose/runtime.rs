@@ -85,8 +85,7 @@ impl<R: ProcessRunner> ContainerRuntime for DockerRuntime<R> {
     ) -> Result<String, LocalBackendError> {
         self.checked_stack(
             self.compose_request(
-                paths,
-                state,
+                (paths, state),
                 "read local backend logs",
                 ["logs", "--no-color", "--tail", "80", "postgres", "sacrum"],
                 self.quick_timeout,

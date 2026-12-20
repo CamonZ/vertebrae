@@ -311,10 +311,6 @@ pub(super) fn release(repo: &Repository, thread: Uuid) -> Result<(), git2::Error
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn content(
     repo: &Repository,
     head: Oid,
@@ -323,17 +319,17 @@ fn content(
 ) -> Result<Option<Vec<u8>>, ReviewAnchorError> {
     if let ReviewAnchorSource::FullFile { turn: Some(turn) } = &location.source {
         let checkout = repo.workdir().ok_or(ReviewAnchorError::NotRepository)?;
-        return match file_history::read_for_checkout(
-            annotations,
-            &turn.session_id,
-            &turn.turn_id,
-            &location.path,
-            Some(checkout),
-        ) {
-            HistoryRead::File(worktree_files::FileBody::Text { contents, .. }) => {
-                Ok(Some(contents.into_bytes()))
-            }
-            _ => Err(ReviewAnchorError::ContentUnavailable),
+        return if let HistoryRead::File(worktree_files::FileBody::Text { contents, .. }) =
+            file_history::read_for_checkout(
+                annotations,
+                &turn.session_id,
+                &turn.turn_id,
+                &location.path,
+                Some(checkout),
+            ) {
+            Ok(Some(contents.into_bytes()))
+        } else {
+            Err(ReviewAnchorError::ContentUnavailable)
         };
     }
     let ReviewAnchorSource::ToolCall {
@@ -359,10 +355,6 @@ fn content(
         .map(|text| text.as_bytes().to_vec()))
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn worktree_content(
     repo: &Repository,
     head: Oid,
@@ -375,7 +367,11 @@ fn worktree_content(
         {
             worktree_files::FileBody::Text { contents, .. } => Ok(Some(contents.into_bytes())),
             worktree_files::FileBody::Missing => Ok(None),
-            _ => Err(ReviewAnchorError::ContentUnavailable),
+            worktree_files::FileBody::Binary
+            | worktree_files::FileBody::TooLarge
+            | worktree_files::FileBody::Unreadable { .. } => {
+                Err(ReviewAnchorError::ContentUnavailable)
+            }
         };
     }
     let relative =
@@ -435,54 +431,22 @@ pub async fn check_review_anchor_worktree(worktree: String) -> Result<(), Review
     git_job(move || open(&worktree).map(|_| ())).await
 }
 
-#[tauri::command]
-#[specta::specta]
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-pub async fn capture_review_anchor(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    annotations: State<'_, LocalChatAnnotationStore>,
-    request: ReviewAnchorRequest,
-) -> Result<CapturedReviewAnchor, ReviewAnchorError> {
-    let ReviewAnchorRequest {
-        worktree,
-        thread_id,
-        location,
-        range,
-        subject,
-        parent,
-        links,
-    } = request;
-    let parent = parent.ok_or(ReviewAnchorError::ParentUnavailable)?;
-    let CatalogHome {
-        home_kind,
-        tool_use_id,
-        origin_ref,
-        links,
-    } = catalog_home(&location.source, &subject, links)?;
-    if let ReviewAnchorSource::FullFile { turn } = &location.source {
-        if location.side != ReviewThreadSide::Right
-            || turn
-                .as_ref()
-                .is_some_and(|turn| turn.session_id != parent.chat_id)
-        {
-            return Err(ReviewAnchorError::ContentUnavailable);
-        }
-    }
-    let project_path = parent
-        .project_path
-        .ok_or(ReviewAnchorError::ParentUnavailable)?;
-    let project = super::project_id_for_path(&state, &project_path)
-        .map_err(|_| ReviewAnchorError::ParentUnavailable)?;
-    let annotations = annotations.inner().clone();
-    let checkout = worktree.clone();
-    // Stage the ref before acquiring the catalog lock. A process crash before
-    // the catalog save can leave it untracked; recovery only releases refs
-    // whose ownership was saved in the catalog.
-    let (anchor, location, common_dir) = git_job(move || {
+async fn stage_anchor_blob(
+    checkout: String,
+    thread_id: Uuid,
+    location: ReviewAnchorLocation,
+    selection: (ReviewLineRange, ReviewAnchorSubject),
+    annotations: LocalChatAnnotationStore,
+) -> Result<
+    (
+        CapturedReviewAnchor,
+        ReviewAnchorLocation,
+        std::path::PathBuf,
+    ),
+    ReviewAnchorError,
+> {
+    let (range, subject) = selection;
+    git_job(move || {
         let (repo, head) = open(&checkout)?;
         let common_dir = repo.commondir().canonicalize().map_err(|error| {
             tracing::warn!(kind = ?error.kind(), "review_anchor_repository_path_failed");
@@ -506,32 +470,20 @@ pub async fn capture_review_anchor(
             common_dir,
         ))
     })
-    .await?;
+    .await
+}
 
-    let payload = ReviewThreadInput {
-        parent_chat_id: parent.chat_id,
-        path: location.path,
-        side: location.side,
-        home_kind,
-        tool_use_id,
-        original_commit_id: anchor.original_commit_id.clone(),
-        original_blob_id: anchor.original_blob_id.clone(),
-        original_start_line: range.start_line,
-        original_line: range.line,
-        start_line: Some(range.start_line),
-        line: Some(range.line),
-        status: ReviewThreadStatus::Open,
-        outdated_noted: false,
-        origin_kind: ReviewThreadOrigin::Local,
-        origin_ref,
-        links,
-    };
-    let mut write = match ThreadWrite::open(&state, &project, thread_id).await {
-        Ok(write) => write,
-        Err(_) => {
-            rollback_ref(common_dir, thread_id).await;
-            return Err(ReviewAnchorError::CatalogUnavailable);
-        }
+async fn persist_captured_anchor(
+    app: &AppHandle,
+    state: &AppState,
+    project: &str,
+    target: (Uuid, String, std::path::PathBuf),
+    payload: ReviewThreadInput,
+) -> Result<(), ReviewAnchorError> {
+    let (thread_id, worktree, common_dir) = target;
+    let Ok(mut write) = ThreadWrite::open(state, project, thread_id).await else {
+        rollback_ref(common_dir, thread_id).await;
+        return Err(ReviewAnchorError::CatalogUnavailable);
     };
     if !write.can_create(&payload.parent_chat_id) {
         drop(write);
@@ -539,7 +491,7 @@ pub async fn capture_review_anchor(
         return Err(ReviewAnchorError::ParentUnavailable);
     }
     write.retain_in(common_dir.clone(), worktree);
-    if write.persist(&app, payload.into_wire()).await.is_err() {
+    if write.persist(app, payload.into_wire()).await.is_err() {
         let unregistered = write.registration_absent();
         drop(write);
         if unregistered {
@@ -547,6 +499,69 @@ pub async fn capture_review_anchor(
         }
         return Err(ReviewAnchorError::CatalogUnavailable);
     }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn capture_review_anchor(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    annotations: State<'_, LocalChatAnnotationStore>,
+    request: ReviewAnchorRequest,
+) -> Result<CapturedReviewAnchor, ReviewAnchorError> {
+    let parent = request.parent.ok_or(ReviewAnchorError::ParentUnavailable)?;
+    let home = catalog_home(&request.location.source, &request.subject, request.links)?;
+    if let ReviewAnchorSource::FullFile { turn } = &request.location.source {
+        if request.location.side != ReviewThreadSide::Right
+            || turn
+                .as_ref()
+                .is_some_and(|turn| turn.session_id != parent.chat_id)
+        {
+            return Err(ReviewAnchorError::ContentUnavailable);
+        }
+    }
+    let project_path = parent
+        .project_path
+        .ok_or(ReviewAnchorError::ParentUnavailable)?;
+    let project = super::project_id_for_path(&state, &project_path)
+        .map_err(|_| ReviewAnchorError::ParentUnavailable)?;
+
+    let (anchor, location, common_dir) = stage_anchor_blob(
+        request.worktree.clone(),
+        request.thread_id,
+        request.location,
+        (request.range, request.subject),
+        annotations.inner().clone(),
+    )
+    .await?;
+
+    let payload = ReviewThreadInput {
+        parent_chat_id: parent.chat_id,
+        path: location.path,
+        side: location.side,
+        home_kind: home.home_kind,
+        tool_use_id: home.tool_use_id,
+        original_commit_id: anchor.original_commit_id.clone(),
+        original_blob_id: anchor.original_blob_id.clone(),
+        original_start_line: request.range.start_line,
+        original_line: request.range.line,
+        start_line: Some(request.range.start_line),
+        line: Some(request.range.line),
+        status: ReviewThreadStatus::Open,
+        outdated_noted: false,
+        origin_kind: ReviewThreadOrigin::Local,
+        origin_ref: home.origin_ref,
+        links: home.links,
+    };
+    persist_captured_anchor(
+        &app,
+        &state,
+        &project,
+        (request.thread_id, request.worktree, common_dir),
+        payload,
+    )
+    .await?;
     Ok(anchor)
 }
 

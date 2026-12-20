@@ -422,12 +422,43 @@ pub(crate) struct Captures {
 }
 
 impl Captures {
+    fn finalize(
+        &mut self,
+        tree: &SyntaxTree,
+        mut markers: Vec<NodeId>,
+        mut ignored: Vec<std::ops::Range<usize>>,
+    ) {
+        markers.sort_unstable();
+        markers.dedup();
+        for &marker in &markers {
+            self.tests.push(marker);
+            let mut next = tree.siblings(marker).1;
+            while let Some(id) = next {
+                self.tests.push(id);
+                let kind = tree.nodes[id].kind;
+                if !(kind.contains("attribute") || kind.contains("comment")) {
+                    break;
+                }
+                next = tree.siblings(id).1;
+            }
+        }
+
+        ignored.sort_by_key(|range| range.start);
+        if !ignored.is_empty() {
+            self.all.retain(|c| {
+                !matches!(c.role, Role::Call | Role::Reference)
+                    || !inside(&ignored, &tree.nodes[c.node].bytes)
+            });
+        }
+
+        self.all.sort_by_key(|c| (c.node, c.role));
+        self.all.dedup_by_key(|c| (c.node, c.role));
+        self.tests.sort_unstable();
+        self.tests.dedup();
+        self.markers = markers;
+    }
+
     /// Runs the facts query; `ids` maps tree-sitter node ids to arena ids.
-    #[expect(
-        clippy::too_many_lines,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn find(
         tree: &SyntaxTree,
         syntax: &Tree,
@@ -441,6 +472,7 @@ impl Captures {
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&facts.query, syntax.root_node(), tree.source.as_bytes());
         let mut seen: usize = 0;
+
         while let Some(found) = matches.next() {
             seen += 1;
             if seen.is_multiple_of(256) {
@@ -453,7 +485,9 @@ impl Captures {
                         CaptureName::Part(of, part) if of == role && part == want => {
                             id(&capture.node)
                         }
-                        _ => None,
+                        CaptureName::Part(..) | CaptureName::Primary(_) | CaptureName::Ignored => {
+                            None
+                        }
                     }
                 })
             };
@@ -477,7 +511,7 @@ impl Captures {
                         ignored.push(tree.nodes[node].bytes.clone());
                         continue;
                     }
-                    _ => {}
+                    Role::Call | Role::Reference | Role::Annotation | Role::Fact(_) => {}
                 }
                 let qualifier = parts(role, Part::Receiver)
                     .map(|id| (Part::Receiver, id))
@@ -490,37 +524,8 @@ impl Captures {
                 });
             }
         }
-        // A marker (`#[test]`) marks itself, the attributes and comments
-        // after it, and the item they precede.
-        markers.sort_unstable();
-        markers.dedup();
-        for &marker in &markers {
-            out.tests.push(marker);
-            let mut next = tree.siblings(marker).1;
-            while let Some(id) = next {
-                out.tests.push(id);
-                let kind = tree.nodes[id].kind;
-                if !(kind.contains("attribute") || kind.contains("comment")) {
-                    break;
-                }
-                next = tree.siblings(id).1;
-            }
-        }
-        // Names in a head or attribute are not calls or uses.
-        ignored.sort_by_key(|range| range.start);
-        if !ignored.is_empty() {
-            out.all.retain(|c| {
-                !matches!(c.role, Role::Call | Role::Reference)
-                    || !inside(&ignored, &tree.nodes[c.node].bytes)
-            });
-        }
-        // One capture per node and role: patterns overlap, and a node is
-        // one thing.
-        out.all.sort_by_key(|c| (c.node, c.role));
-        out.all.dedup_by_key(|c| (c.node, c.role));
-        out.tests.sort_unstable();
-        out.tests.dedup();
-        out.markers = markers;
+
+        out.finalize(tree, markers, ignored);
         Ok(out)
     }
 
@@ -828,79 +833,36 @@ struct Seen {
     at_root: bool,
 }
 
-/// The facts of one change.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-pub(crate) fn derive(sides: [&Touched; 2], apis: &ApiTable) -> Facts {
-    let key = |tree: &SyntaxTree, c: &Captured| -> Key {
-        let qualifier = c.qualifier.map_or(0, |(part, id)| {
-            tree.nodes[id].hash ^ (part as u64 + 1).rotate_left(7)
-        });
-        (c.role, tree.nodes[c.subject].hash, qualifier)
-    };
-    let mut seen: [BTreeMap<Key, Seen>; 2] = [BTreeMap::new(), BTreeMap::new()];
-    for (side, touched) in sides.iter().enumerate() {
-        for &node in &touched.nodes {
-            let at = touched.tree.captures.all.partition_point(|c| c.node < node);
-            let root = touched.roots.binary_search(&node).is_ok();
-            for (index, capture) in touched.tree.captures.at(node).iter().enumerate() {
-                let entry = seen[side]
-                    .entry(key(touched.tree, capture))
-                    .or_insert(Seen {
-                        count: 0,
-                        first: node,
-                        side,
-                        capture: at + index,
-                        at_root: false,
-                    });
-                entry.count += 1;
-                entry.at_root |= root;
-            }
-        }
+fn describe_seen(sides: [&Touched; 2], apis: &ApiTable, seen: &Seen) -> Option<(FactKind, String)> {
+    let tree = sides[seen.side].tree;
+    let capture = &tree.captures.all[seen.capture];
+    if capture.role == Role::Fact(FactKind::Literal) {
+        return Some((FactKind::Literal, display_name(tree.text(capture.subject))));
     }
-    let describe = |seen: &Seen| -> Option<(FactKind, String)> {
-        let tree = sides[seen.side].tree;
-        let capture = &tree.captures.all[seen.capture];
-        if capture.role == Role::Fact(FactKind::Literal) {
-            return Some((FactKind::Literal, display_name(tree.text(capture.subject))));
-        }
-        let subject = compact(tree.text(capture.subject));
-        let Role::Fact(kind) = capture.role else {
-            let qualifier = capture
-                .qualifier
-                .map(|(part, id)| (part, compact(tree.text(id))));
-            let qualified = qualifier
-                .as_ref()
-                .map(|(part, text)| (*part, text.as_str()));
-            let name = qualified_segments(qualified, &subject);
-            let kind = match (apis.lookup(&name), capture.role) {
-                (Some(Api::Effect(effect)), _) => FactKind::Effect { effect },
-                (Some(Api::Spawn), _) => FactKind::Spawn,
-                (Some(Api::Lock), _) => FactKind::Lock,
-                (None, Role::Call) => FactKind::Call,
-                _ => return None,
-            };
-            return Some((kind, display_name(&call_name(qualified, &subject))));
+    let subject = compact(tree.text(capture.subject));
+    let Role::Fact(kind) = capture.role else {
+        let qualifier = capture
+            .qualifier
+            .map(|(part, id)| (part, compact(tree.text(id))));
+        let qualified = qualifier
+            .as_ref()
+            .map(|(part, text)| (*part, text.as_str()));
+        let name = qualified_segments(qualified, &subject);
+        let kind = match (apis.lookup(&name), capture.role) {
+            (Some(Api::Effect(effect)), _) => FactKind::Effect { effect },
+            (Some(Api::Spawn), _) => FactKind::Spawn,
+            (Some(Api::Lock), _) => FactKind::Lock,
+            (None, Role::Call) => FactKind::Call,
+            _ => return None,
         };
-        Some((kind, display_name(&subject)))
+        return Some((kind, display_name(&call_name(qualified, &subject))));
     };
-    // Differences, by kind: removed and added subjects in document order,
-    // and whether each is a changed node itself.
-    type Found = Vec<(NodeId, String, bool)>;
-    let mut found: BTreeMap<FactKind, [Found; 2]> = BTreeMap::new();
-    for (side, other) in [(0, 1), (1, 0)] {
-        for (key, here) in &seen[side] {
-            let there = seen[other].get(key).map_or(0, |s| s.count);
-            if here.count <= there {
-                continue;
-            }
-            if let Some((kind, subject)) = describe(here) {
-                found.entry(kind).or_default()[side].push((here.first, subject, here.at_root));
-            }
-        }
-    }
+    Some((kind, display_name(&subject)))
+}
+
+type FoundFacts = Vec<(NodeId, String, bool)>;
+
+fn build_facts(found: BTreeMap<FactKind, [FoundFacts; 2]>, in_test: bool) -> Facts {
     let mut facts = Vec::new();
     for (kind, [mut removed, mut added]) in found {
         removed.sort();
@@ -930,6 +892,7 @@ pub(crate) fn derive(sides: [&Touched; 2], apis: &ApiTable) -> Facts {
             });
         }
     }
+
     facts.sort();
     facts.dedup();
     let mut omitted = 0;
@@ -939,9 +902,6 @@ pub(crate) fn derive(sides: [&Touched; 2], apis: &ApiTable) -> Facts {
         facts.truncate(Facts::MAX);
         facts.sort();
     }
-    let in_test = sides
-        .iter()
-        .any(|touched| touched.roots.iter().any(|&root| touched.tree.in_test(root)));
     if in_test {
         facts.push(Fact {
             kind: FactKind::TestCode,
@@ -952,6 +912,54 @@ pub(crate) fn derive(sides: [&Touched; 2], apis: &ApiTable) -> Facts {
         items: facts,
         omitted,
     }
+}
+
+/// The facts of one change.
+pub(crate) fn derive(sides: [&Touched; 2], apis: &ApiTable) -> Facts {
+    let key = |tree: &SyntaxTree, c: &Captured| -> Key {
+        let qualifier = c.qualifier.map_or(0, |(part, id)| {
+            tree.nodes[id].hash ^ (part as u64 + 1).rotate_left(7)
+        });
+        (c.role, tree.nodes[c.subject].hash, qualifier)
+    };
+    let mut seen: [BTreeMap<Key, Seen>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    for (side, touched) in sides.iter().enumerate() {
+        for &node in &touched.nodes {
+            let at = touched.tree.captures.all.partition_point(|c| c.node < node);
+            let root = touched.roots.binary_search(&node).is_ok();
+            for (index, capture) in touched.tree.captures.at(node).iter().enumerate() {
+                let entry = seen[side]
+                    .entry(key(touched.tree, capture))
+                    .or_insert(Seen {
+                        count: 0,
+                        first: node,
+                        side,
+                        capture: at + index,
+                        at_root: false,
+                    });
+                entry.count += 1;
+                entry.at_root |= root;
+            }
+        }
+    }
+
+    let mut found: BTreeMap<FactKind, [FoundFacts; 2]> = BTreeMap::new();
+    for (side, other) in [(0, 1), (1, 0)] {
+        for (key, here) in &seen[side] {
+            let there = seen[other].get(key).map_or(0, |s| s.count);
+            if here.count <= there {
+                continue;
+            }
+            if let Some((kind, subject)) = describe_seen(sides, apis, here) {
+                found.entry(kind).or_default()[side].push((here.first, subject, here.at_root));
+            }
+        }
+    }
+
+    let in_test = sides
+        .iter()
+        .any(|touched| touched.roots.iter().any(|&root| touched.tree.in_test(root)));
+    build_facts(found, in_test)
 }
 
 impl SyntaxTree<'_> {

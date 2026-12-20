@@ -59,12 +59,8 @@ impl BuiltinProvider {
         }
     }
 
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn id(self) -> ProviderId {
-        ProviderId::new(self.as_str()).expect("built-in provider IDs are valid")
+        ProviderId::from_builtin(self)
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -197,10 +193,6 @@ pub fn validate_provider_model(
 /// Validate a built-in `(provider, model)` pair, allowing arbitrary Codex
 /// upstream model IDs only when the built-in provider is OpenAI/Codex and an
 /// explicit Codex model provider override is configured.
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub fn validate_provider_model_with_codex_provider(
     provider: BuiltinProvider,
     model: Option<&str>,
@@ -227,15 +219,17 @@ pub fn validate_provider_model_with_codex_provider(
         return Ok(());
     };
     let trimmed = model.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || provider == BuiltinProvider::Acp {
         return Ok(());
     }
-    if provider == BuiltinProvider::Acp {
-        return Ok(());
-    }
+
     match classify_model(trimmed) {
         Some(detected) if detected == provider => Ok(()),
-        Some(_) => Err(wrong_provider_error(provider, trimmed).expect("detected wrong provider")),
+        Some(detected) => Err(ProviderModelMismatch::WrongProvider {
+            requested: provider,
+            detected,
+            model: trimmed.to_string(),
+        }),
         None => Err(ProviderModelMismatch::UnknownModel {
             requested: provider,
             model: trimmed.to_string(),

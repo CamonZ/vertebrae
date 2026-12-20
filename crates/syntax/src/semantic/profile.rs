@@ -203,16 +203,20 @@ impl DeclarationKind {
     /// When one node is captured as several kinds, the most specific wins:
     /// a function inside an impl is a method; a constant whose value is a
     /// function is a function.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(crate) fn precedence(self) -> u8 {
         match self {
             Self::Method => 0,
             Self::Function => 1,
+            Self::Class
+            | Self::Interface
+            | Self::Module
+            | Self::Macro
+            | Self::Impl
+            | Self::Type
+            | Self::Field
+            | Self::Variant
+            | Self::Import => 2,
             Self::Constant => 3,
-            _ => 2,
         }
     }
 

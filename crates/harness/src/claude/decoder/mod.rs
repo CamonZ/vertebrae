@@ -23,7 +23,7 @@ mod records;
 
 pub(crate) use lineage::opaque_claude_root_locator;
 
-use drafts::{provider_thread_ref, string};
+use drafts::{DraftTarget, provider_thread_ref, string};
 
 const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 // Budget for unresolved lineage in one decoder. Charge retained JSON bytes
@@ -304,12 +304,6 @@ impl ClaudeStreamDecoder {
         }
     }
 
-    #[expect(
-        clippy::expect_used,
-        clippy::redundant_clone,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn decode_value(
         &mut self,
         value: Value,
@@ -328,56 +322,20 @@ impl ClaudeStreamDecoder {
         let previous_spawn_count = self.spawn_tools.len();
         let was_root_declared = self.root_declared;
         let mut drafts = Vec::new();
+
         if let Some(agent_id) = agent_id.as_deref() {
             if !self.declared_threads.contains(&ThreadId::new(agent_id)) {
-                let pending = self.pending_agents.get(agent_id);
-                let spawn = parent_tool_call
-                    .clone()
-                    .or_else(|| pending.and_then(|agent| agent.spawn.clone()));
-                let locator = provider_thread_ref(object)
-                    .or_else(|| pending.and_then(|agent| agent.locator.clone()));
-                if !self.agent_is_resolvable(spawn.as_ref()) {
-                    let Some(record) = self.admit_pending(&value, provider_sequence) else {
-                        return Ok(self.pending_overflow());
-                    };
-                    let agent = self.pending_agents.entry(agent_id.to_owned()).or_default();
-                    agent.spawn = spawn;
-                    agent.locator = locator;
-                    agent.records.push(record);
-                    return Ok(Vec::new());
-                }
-                let agent = self.pending_agents.entry(agent_id.to_owned()).or_default();
-                agent.spawn = spawn;
-                agent.locator = locator;
-                let result = self.flush_agent(agent_id).and_then(|mut events| {
-                    events.extend(self.decode_canonical_value(value, provider_sequence)?);
-                    Ok(events)
-                });
-                self.pending_agents.remove(agent_id);
-                drafts.extend(result?);
-                drafts.extend(self.flush_resolvable_agents()?);
-                return Ok(drafts);
+                return self.decode_undeclared_agent(
+                    agent_id,
+                    parent_tool_call,
+                    value,
+                    provider_sequence,
+                );
             }
-        } else {
-            self.observe_root_locator(object)?;
-            if self.root_init_seen && !self.root_declared {
-                if self.root_locator.is_none() {
-                    if let Some(record) = self.admit_pending(&value, provider_sequence) {
-                        self.pending_root_records.push(record);
-                        return Ok(Vec::new());
-                    }
-                    // A deferring resolver has run out of room. Keep root
-                    // events (including the terminal result) flowing.
-                    let session_id = self
-                        .context
-                        .session_id
-                        .as_ref()
-                        .expect("init populated session");
-                    self.root_locator = Some(opaque_claude_root_locator(session_id));
-                    drafts.extend(self.pending_overflow());
-                }
-                drafts.extend(self.flush_root_records()?);
-            }
+        } else if let Some(buffered) =
+            self.observe_or_buffer_root(object, &value, provider_sequence, &mut drafts)?
+        {
+            return Ok(buffered);
         }
 
         self.provider_sequence = provider_sequence;
@@ -392,6 +350,71 @@ impl ClaudeStreamDecoder {
             drafts.extend(self.flush_resolvable_agents()?);
         }
         Ok(drafts)
+    }
+
+    fn decode_undeclared_agent(
+        &mut self,
+        agent_id: &str,
+        parent_tool_call: Option<ToolCallId>,
+        value: Value,
+        provider_sequence: u64,
+    ) -> Result<Vec<HarnessEventDraftV1>, ClaudeDecodeError> {
+        let pending = self.pending_agents.get(agent_id);
+        let spawn = parent_tool_call.or_else(|| pending.and_then(|agent| agent.spawn.clone()));
+        let locator = value
+            .as_object()
+            .and_then(provider_thread_ref)
+            .or_else(|| pending.and_then(|agent| agent.locator.clone()));
+        if !self.agent_is_resolvable(spawn.as_ref()) {
+            let Some(record) = self.admit_pending(&value, provider_sequence) else {
+                return Ok(self.pending_overflow());
+            };
+            let agent = self.pending_agents.entry(agent_id.to_owned()).or_default();
+            agent.spawn = spawn;
+            agent.locator = locator;
+            agent.records.push(record);
+            return Ok(Vec::new());
+        }
+
+        let agent = self.pending_agents.entry(agent_id.to_owned()).or_default();
+        agent.spawn = spawn;
+        agent.locator = locator;
+        let result = self.flush_agent(agent_id).and_then(|mut events| {
+            events.extend(self.decode_canonical_value(value, provider_sequence)?);
+            Ok(events)
+        });
+        self.pending_agents.remove(agent_id);
+        let mut drafts = result?;
+        drafts.extend(self.flush_resolvable_agents()?);
+        Ok(drafts)
+    }
+
+    fn observe_or_buffer_root(
+        &mut self,
+        object: &Map<String, Value>,
+        value: &Value,
+        provider_sequence: u64,
+        drafts: &mut Vec<HarnessEventDraftV1>,
+    ) -> Result<Option<Vec<HarnessEventDraftV1>>, ClaudeDecodeError> {
+        self.observe_root_locator(object)?;
+        if !self.root_init_seen || self.root_declared {
+            return Ok(None);
+        }
+        if self.root_locator.is_none() {
+            if let Some(record) = self.admit_pending(value, provider_sequence) {
+                self.pending_root_records.push(record);
+                return Ok(Some(Vec::new()));
+            }
+            let Some(session_id) = self.context.session_id.as_ref() else {
+                return Err(ClaudeDecodeError::Malformed(
+                    "Claude init did not establish a session_id".into(),
+                ));
+            };
+            self.root_locator = Some(opaque_claude_root_locator(session_id));
+            drafts.extend(self.pending_overflow());
+        }
+        drafts.extend(self.flush_root_records()?);
+        Ok(None)
     }
 
     fn begin_pending_background_turn(
@@ -414,11 +437,13 @@ impl ClaudeStreamDecoder {
             return Vec::new();
         };
         self.context.turn_id = Some(turn_id);
-        let root_thread = self.context.root_thread_id.clone();
+        let target = DraftTarget {
+            stream_id: &self.context.root_stream_id,
+            thread_id: &self.context.root_thread_id,
+            parent: parent_tool_call.as_ref(),
+        };
         vec![self.draft(
-            self.context.root_stream_id.clone(),
-            &root_thread,
-            parent_tool_call,
+            target,
             vertebrae_core::session::UpdateSemantics::Snapshot,
             vertebrae_core::session::HarnessEventPayloadV1::TurnStarted(TurnStarted {
                 input_summary: None,

@@ -559,11 +559,6 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn start_services(
         &self,
         paths: &ManagedStackPaths,
@@ -581,36 +576,13 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
             secrets,
         )
         .await?;
+
         if self.target.provider_kind == ComposeProviderKind::PodmanCompose
             && !state.postgres_volume_is_external()
         {
-            match self.inspect_database_volume(state).await? {
-                DatabaseVolumeStatus::Absent => {
-                    self.checked(self.native(
-                        "create initial Podman database volume",
-                        [
-                            "volume",
-                            "create",
-                            "--label",
-                            &format!("com.docker.compose.project={}", state.project_name()),
-                            "--label",
-                            &format!("io.podman.compose.project={}", state.project_name()),
-                            "--label",
-                            "com.docker.compose.volume=pgdata",
-                            &state.postgres_volume(),
-                        ],
-                    ))
-                    .await?;
-                    if self.inspect_database_volume(state).await? != DatabaseVolumeStatus::Present {
-                        return Err(problem(
-                            "new Podman database volume has unexpected ownership metadata",
-                        ));
-                    }
-                }
-                DatabaseVolumeStatus::Present => {}
-                DatabaseVolumeStatus::Unsafe(reason) => return Err(problem(reason)),
-            }
+            self.ensure_initial_volume(state).await?;
         }
+
         self.stack(
             self.compose(
                 paths,
@@ -621,32 +593,9 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
             secrets,
         )
         .await
-        .map_err(|error| match error {
-            LocalBackendError::CommandFailed { ref output, .. }
-                if output.to_lowercase().contains("address already in use")
-                    || output.to_lowercase().contains("port is already allocated") =>
-            {
-                LocalBackendError::PortUnavailable {
-                    port: state.host_port,
-                    output: output.clone(),
-                }
-            }
-            error => error,
-        })?;
-        if let Err(error) = self.verify_loopback(paths, state, secrets).await {
-            self.stack(
-                self.compose(
-                    paths,
-                    state,
-                    "stop unsafe Podman backend publication",
-                    ["stop", "sacrum"],
-                ),
-                secrets,
-            )
-            .await?;
-            return Err(error);
-        }
-        Ok(())
+        .map_err(|error| classify_podman_port_error(error, state.host_port))?;
+
+        self.verify_or_stop_loopback(paths, state, secrets).await
     }
 
     async fn database_volume_exists(&self, name: &str) -> Result<bool, LocalBackendError> {
@@ -726,10 +675,6 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
             .map(|_| ())
             .map_err(|e| redact_seed_error(e, account, token))
     }
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn replace_sacrum_image(
         &self,
         paths: &ManagedStackPaths,
@@ -739,9 +684,11 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
         self.revalidate_target().await?;
         self.check_provider().await?;
         let secrets = self.validate_stack_files(paths, current)?;
-        self.inspect_database_volume(current).await.and_then(|status| match status {
-            DatabaseVolumeStatus::Present => Ok(()), _ => Err(problem("database volume is missing or has unexpected metadata; restore it before updating"))
-        })?;
+        if self.inspect_database_volume(current).await? != DatabaseVolumeStatus::Present {
+            return Err(problem(
+                "database volume is missing or has unexpected metadata; restore it before updating",
+            ));
+        }
         self.stack(
             self.compose(
                 paths,
@@ -762,20 +709,7 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
             &secrets,
         )
         .await?;
-        if let Err(error) = self.verify_loopback(paths, updated, &secrets).await {
-            self.stack(
-                self.compose(
-                    paths,
-                    updated,
-                    "stop unsafe Podman backend publication",
-                    ["stop", "sacrum"],
-                ),
-                &secrets,
-            )
-            .await?;
-            return Err(error);
-        }
-        Ok(())
+        self.verify_or_stop_loopback(paths, updated, &secrets).await
     }
     async fn logs(
         &self,
@@ -797,6 +731,76 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
             .await?;
         Ok(secrets.redact(&output.summary()))
     }
+}
+
+impl<R: ProcessRunner> PodmanRuntime<R> {
+    async fn ensure_initial_volume(
+        &self,
+        state: &ManagedStackState,
+    ) -> Result<(), LocalBackendError> {
+        match self.inspect_database_volume(state).await? {
+            DatabaseVolumeStatus::Absent => {
+                self.checked(self.native(
+                    "create initial Podman database volume",
+                    [
+                        "volume",
+                        "create",
+                        "--label",
+                        &format!("com.docker.compose.project={}", state.project_name()),
+                        "--label",
+                        &format!("io.podman.compose.project={}", state.project_name()),
+                        "--label",
+                        "com.docker.compose.volume=pgdata",
+                        &state.postgres_volume(),
+                    ],
+                ))
+                .await?;
+                if self.inspect_database_volume(state).await? != DatabaseVolumeStatus::Present {
+                    return Err(problem(
+                        "new Podman database volume has unexpected ownership metadata",
+                    ));
+                }
+                Ok(())
+            }
+            DatabaseVolumeStatus::Present => Ok(()),
+            DatabaseVolumeStatus::Unsafe(reason) => Err(problem(reason)),
+        }
+    }
+
+    async fn verify_or_stop_loopback(
+        &self,
+        paths: &ManagedStackPaths,
+        state: &ManagedStackState,
+        secrets: &RuntimeSecrets,
+    ) -> Result<(), LocalBackendError> {
+        if let Err(error) = self.verify_loopback(paths, state, secrets).await {
+            self.stack(
+                self.compose(
+                    paths,
+                    state,
+                    "stop unsafe Podman backend publication",
+                    ["stop", "sacrum"],
+                ),
+                secrets,
+            )
+            .await?;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+fn classify_podman_port_error(error: LocalBackendError, port: u16) -> LocalBackendError {
+    if let LocalBackendError::CommandFailed { output, .. } = &error {
+        let lower = output.to_lowercase();
+        if lower.contains("address already in use") || lower.contains("port is already allocated") {
+            return LocalBackendError::PortUnavailable {
+                port,
+                output: output.clone(),
+            };
+        }
+    }
+    error
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]

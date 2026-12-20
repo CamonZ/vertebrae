@@ -206,10 +206,6 @@ impl ExecuteConfig {
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn validate_execute_json_bounds(
     value: &serde_json::Value,
     label: &str,
@@ -239,7 +235,10 @@ fn validate_execute_json_bounds(
                 }
                 pending.extend(fields.values().map(|value| (value, depth + 1)));
             }
-            _ => {}
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::String(_) => {}
         }
     }
     let bytes = serde_json::to_vec(value)

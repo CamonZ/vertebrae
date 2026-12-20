@@ -207,43 +207,104 @@ fn decision_factory(config: &VertebraeConfigFile) -> vertebrae_harness::HarnessR
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn endpoint_hidden(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && safe_endpoint(v).is_empty())
+}
+
+fn validate_endpoint_update(
+    new_url: &str,
+    stored: Option<&str>,
+) -> Result<Option<String>, CommandError> {
+    let trimmed = new_url.trim();
+    if trimmed.is_empty() && endpoint_hidden(stored) {
+        return Err(invalid("The stored endpoint contains sensitive URL components. Enter a safe replacement endpoint before saving."));
+    }
+    if !trimmed.is_empty() {
+        endpoint(trimmed)?;
+    }
+    Ok(nonblank(new_url.to_owned()))
+}
+
+fn provider_settings(id: &ProviderId, p: &ProviderProfile) -> ProviderSettings {
+    let raw_endpoint = p.url.as_deref().or(p.base_url.as_deref());
+    ProviderSettings {
+        id: id.to_string(),
+        harness: p.harness.to_string(),
+        endpoint: raw_endpoint.map(safe_endpoint).unwrap_or_default(),
+        endpoint_hidden: endpoint_hidden(raw_endpoint),
+        models: p.models.clone(),
+        default_model: p.default_model.clone().unwrap_or_default(),
+        api_key_env: p.api_key_env.clone().unwrap_or_default(),
+        has_api_key: p.api_key.is_some() || p.api_key_secret.is_some(),
+        key_storage: key_storage(p.api_key.as_deref(), p.api_key_secret.as_deref()).into(),
+        credential_override: p
+            .api_key_env
+            .as_deref()
+            .is_some_and(|name| env_present(name.trim())),
+        environment_names: p.env.keys().cloned().collect(),
+        wire_api: p
+            .wire_api
+            .map(|v| match v {
+                vertebrae_core::ProviderWireApi::Chat => "chat",
+                vertebrae_core::ProviderWireApi::Responses => "responses",
+            })
+            .unwrap_or_default()
+            .to_owned(),
+    }
+}
+
+fn decision_model_settings(config: &VertebraeConfigFile) -> DecisionModelSettings {
+    let decision = decision_factory(config).resolve_decision_model(&config.decision_model);
+    DecisionModelSettings {
+        enabled: config.decision_model.enabled,
+        provider: config
+            .decision_model
+            .provider
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        model: config.decision_model.model.clone().unwrap_or_default(),
+        harness: decision
+            .as_ref()
+            .ok()
+            .and_then(|r| r.as_ref())
+            .map(|r| r.harness.to_string()),
+        validation_error: decision.err().map(|error| error.to_string()),
+    }
+}
+
+fn acp_agent_settings(id: &ProviderId, agent: &ProviderProfile) -> AcpAgentSettings {
+    AcpAgentSettings {
+        id: id.to_string(),
+        name: agent.name.clone().unwrap_or_else(|| id.to_string()),
+        executable: agent
+            .executable
+            .as_deref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        models: agent.models.clone(),
+        default_model: agent.default_model.clone().unwrap_or_default(),
+        args: agent.args.clone(),
+    }
+}
+
 fn snapshot(config: &VertebraeConfigFile) -> Result<SharedSettings, CommandError> {
     let obs = serde_json::to_value(&config.observability)
         .map_err(|_| invalid("Could not read observability settings."))?;
-    let decision = decision_factory(config).resolve_decision_model(&config.decision_model);
+    let effective_url = std::env::var("VTB_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| config.sacrum.url.clone());
+
     Ok(SharedSettings {
-        decision_model: DecisionModelSettings {
-            enabled: config.decision_model.enabled,
-            provider: config
-                .decision_model
-                .provider
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
-            model: config.decision_model.model.clone().unwrap_or_default(),
-            harness: decision
-                .as_ref()
-                .ok()
-                .and_then(|r| r.as_ref())
-                .map(|r| r.harness.to_string()),
-            validation_error: decision.err().map(|error| error.to_string()),
-        },
+        decision_model: decision_model_settings(config),
         revision: config.source_revision.clone().unwrap_or_default(),
         path: vertebrae_sacrum_client::config_path()
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
         connection_url: safe_endpoint(&config.sacrum.url),
         has_connection_token: config.sacrum.token.as_ref().is_some_and(|v| !v.is_empty()),
-        effective_connection_url: safe_endpoint(
-            &std::env::var("VTB_URL")
-                .ok()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| config.sacrum.url.clone()),
-        ),
+        effective_connection_url: safe_endpoint(&effective_url),
         connection_url_override: env_present("VTB_URL"),
         connection_token_override: env_present("VTB_TOKEN"),
         typesafe_url: config
@@ -252,11 +313,7 @@ fn snapshot(config: &VertebraeConfigFile) -> Result<SharedSettings, CommandError
             .as_deref()
             .map(safe_endpoint)
             .unwrap_or_default(),
-        typesafe_endpoint_hidden: config
-            .typesafe
-            .url
-            .as_deref()
-            .is_some_and(|v| !v.is_empty() && safe_endpoint(v).is_empty()),
+        typesafe_endpoint_hidden: endpoint_hidden(config.typesafe.url.as_deref()),
         has_typesafe_key: config.typesafe.api_key.is_some()
             || config.typesafe.api_key_secret.is_some(),
         typesafe_key_storage: key_storage(
@@ -271,105 +328,231 @@ fn snapshot(config: &VertebraeConfigFile) -> Result<SharedSettings, CommandError
             .providers
             .iter()
             .filter(|(_, p)| p.harness != StepHarness::Acp)
-            .map(|(id, p)| ProviderSettings {
-                id: id.to_string(),
-                harness: p.harness.to_string(),
-                endpoint: p
-                    .url
-                    .as_deref()
-                    .or(p.base_url.as_deref())
-                    .map(safe_endpoint)
-                    .unwrap_or_default(),
-                endpoint_hidden: p
-                    .url
-                    .as_deref()
-                    .or(p.base_url.as_deref())
-                    .is_some_and(|v| !v.is_empty() && safe_endpoint(v).is_empty()),
-                models: p.models.clone(),
-                default_model: p.default_model.clone().unwrap_or_default(),
-                api_key_env: p.api_key_env.clone().unwrap_or_default(),
-                has_api_key: p.api_key.is_some() || p.api_key_secret.is_some(),
-                key_storage: key_storage(p.api_key.as_deref(), p.api_key_secret.as_deref()).into(),
-                credential_override: p
-                    .api_key_env
-                    .as_deref()
-                    .is_some_and(|name| env_present(name.trim())),
-                environment_names: p.env.keys().cloned().collect(),
-                wire_api: p
-                    .wire_api
-                    .map(|v| {
-                        match v {
-                            vertebrae_core::ProviderWireApi::Chat => "chat",
-                            vertebrae_core::ProviderWireApi::Responses => "responses",
-                        }
-                        .to_owned()
-                    })
-                    .unwrap_or_default(),
-            })
+            .map(|(id, p)| provider_settings(id, p))
             .collect(),
         acp_providers: config
             .acp_agents()
-            .map(|(id, agent)| AcpAgentSettings {
-                id: id.to_string(),
-                name: agent.name.clone().unwrap_or_else(|| id.to_string()),
-                executable: agent
-                    .executable
-                    .as_deref()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                models: agent.models.clone(),
-                default_model: agent.default_model.clone().unwrap_or_default(),
-                args: agent.args.clone(),
-            })
+            .map(|(id, agent)| acp_agent_settings(id, agent))
             .collect(),
         observability: serde_json::from_value(obs)
             .map_err(|_| invalid("Could not read observability settings."))?,
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn apply_acp_agent(
+    config: &mut VertebraeConfigFile,
+    create: bool,
+    settings: AcpAgentSettings,
+) -> Result<(), CommandError> {
+    let id = ProviderId::new(&settings.id).map_err(|error| invalid(&error))?;
+    if create == config.providers.contains_key(&id) {
+        return Err(invalid(if create {
+            "This provider ID is already in use."
+        } else {
+            "This provider no longer exists. Reload settings."
+        }));
+    }
+    let mut profile = config
+        .providers
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| ProviderProfile::new(StepHarness::Acp));
+    if profile.harness != StepHarness::Acp {
+        return Err(invalid("This provider ID is already in use."));
+    }
+
+    profile.name = nonblank(settings.name);
+    profile.executable = Some(std::path::PathBuf::from(settings.executable.trim()));
+    profile.args = settings.args;
+    profile.models = settings.models;
+    profile.default_model = nonblank(settings.default_model);
+
+    let shell = crate::shell_environment::user_shell_environment();
+    HarnessRuntimeFactory::new(HarnessFactoryConfig {
+        search_path: Some(shell.path.into()),
+        ..Default::default()
+    })
+    .create_acp_provider(&id, &profile)
+    .map_err(|error| invalid(&error.to_string()))?;
+    config.providers.insert(id, profile);
+    Ok(())
+}
+
+fn apply_provider_env(
+    env: &mut std::collections::BTreeMap<String, String>,
+    environment: Vec<EnvironmentEdit>,
+) -> Result<(), CommandError> {
+    for entry in environment {
+        if entry.name.trim().is_empty() || entry.name.contains('=') || entry.name.contains('\0') {
+            return Err(invalid("Enter a valid environment variable name."));
+        }
+        let mut value = env.get(&entry.name).cloned();
+        edit_secret(&mut value, entry.secret)?;
+        if let Some(value) = value {
+            env.insert(entry.name, value);
+        } else {
+            env.remove(&entry.name);
+        }
+    }
+    Ok(())
+}
+
+fn resolve_custom_provider(
+    config: &VertebraeConfigFile,
+    id: &str,
+    create: bool,
+    harness: String,
+) -> Result<(ProviderId, ProviderProfile), CommandError> {
+    let id = ProviderId::new(id).map_err(|_| {
+        invalid("Provider ID must use lowercase letters, digits, hyphens or underscores.")
+    })?;
+    if id.is_builtin() {
+        return Err(invalid(
+            "Choose a custom provider ID; built-in names are reserved.",
+        ));
+    }
+    if create == config.providers.contains_key(&id) {
+        return Err(invalid(if create {
+            "A provider with this ID already exists."
+        } else {
+            "This provider no longer exists. Reload settings."
+        }));
+    }
+    let harness: StepHarness = serde_json::from_value(serde_json::Value::String(harness))
+        .map_err(|_| invalid("Select a supported harness."))?;
+    if harness == StepHarness::Acp {
+        return Err(invalid(
+            "Custom ACP profiles are not supported by this form.",
+        ));
+    }
+    let mut provider = config
+        .providers
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| ProviderProfile::new(harness));
+    provider.harness = harness;
+    Ok((id, provider))
+}
+
+fn apply_decision_model(
+    config: &mut VertebraeConfigFile,
+    enabled: bool,
+    provider: String,
+    model: String,
+) -> Result<(), CommandError> {
+    let selection = vertebrae_core::DecisionModelConfig {
+        enabled,
+        provider: nonblank(provider)
+            .map(ProviderId::new)
+            .transpose()
+            .map_err(|_| invalid("Select a valid decision model provider."))?,
+        model: nonblank(model),
+    };
+    decision_factory(config)
+        .resolve_decision_model(&selection)
+        .map_err(|error| invalid(&error.to_string()))?;
+    config.decision_model = selection;
+    Ok(())
+}
+
+fn apply_provider_models_and_wire(
+    provider: &mut ProviderProfile,
+    models: Vec<String>,
+    default_model: String,
+    api_key_env: String,
+    wire_api: String,
+) -> Result<(), CommandError> {
+    provider.models = models.into_iter().map(|v| v.trim().to_owned()).collect();
+    if provider
+        .models
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != provider.models.len()
+    {
+        return Err(invalid("Model IDs must be unique."));
+    }
+    provider.default_model = nonblank(default_model);
+    provider.api_key_env = nonblank(api_key_env);
+    provider.wire_api = match wire_api.as_str() {
+        "" => None,
+        "chat" => Some(vertebrae_core::ProviderWireApi::Chat),
+        "responses" => Some(vertebrae_core::ProviderWireApi::Responses),
+        _ => return Err(invalid("Select Chat or Responses wire API.")),
+    };
+    Ok(())
+}
+
+fn apply_connection(
+    config: &mut VertebraeConfigFile,
+    url: &str,
+    token: SecretEdit,
+) -> Result<(), CommandError> {
+    endpoint(url.trim())?;
+    edit_secret(&mut config.sacrum.token, token)?;
+    if config.sacrum.token.is_none() && !env_present("VTB_TOKEN") {
+        return Err(invalid(
+            "A backend token is required. Keep or replace the existing token.",
+        ));
+    }
+    config.sacrum.url = url.trim().into();
+    Ok(())
+}
+
+fn apply_provider_edit(
+    config: &mut VertebraeConfigFile,
+    edit: SettingsEdit,
+) -> Result<(), CommandError> {
+    let SettingsEdit::Provider {
+        id,
+        create,
+        harness,
+        endpoint: provider_endpoint,
+        models,
+        default_model,
+        api_key_env,
+        key,
+        environment,
+        wire_api,
+    } = edit
+    else {
+        return Ok(());
+    };
+
+    let (id, mut provider) = resolve_custom_provider(config, &id, create, harness)?;
+    let ep = validate_endpoint_update(
+        &provider_endpoint,
+        provider.url.as_deref().or(provider.base_url.as_deref()),
+    )?;
+    provider.url = (provider.harness == StepHarness::Typesafe)
+        .then(|| ep.clone())
+        .flatten();
+    provider.base_url = (provider.harness != StepHarness::Typesafe)
+        .then_some(ep)
+        .flatten();
+
+    apply_provider_models_and_wire(&mut provider, models, default_model, api_key_env, wire_api)?;
+    if !matches!(key, SecretEdit::Migrate) {
+        edit_secret(&mut provider.api_key, key)?;
+    }
+    apply_provider_env(&mut provider.env, environment)?;
+    provider.validate(&id).map_err(|_| {
+        invalid("Check the model list, default model and harness-specific options.")
+    })?;
+
+    config.providers.insert(id, provider);
+    Ok(())
+}
+
 fn apply(config: &mut VertebraeConfigFile, edit: SettingsEdit) -> Result<(), CommandError> {
     match edit {
-        SettingsEdit::AcpAgent { create, settings } => {
-            let id = ProviderId::new(&settings.id).map_err(|error| invalid(&error))?;
-            if create == config.providers.contains_key(&id) {
-                return Err(invalid(if create {
-                    "This provider ID is already in use."
-                } else {
-                    "This provider no longer exists. Reload settings."
-                }));
-            }
-            let mut profile = config
-                .providers
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| ProviderProfile::new(StepHarness::Acp));
-            if profile.harness != StepHarness::Acp {
-                return Err(invalid("This provider ID is already in use."));
-            }
-            profile.name = nonblank(settings.name);
-            profile.executable = Some(std::path::PathBuf::from(settings.executable.trim()));
-            profile.args = settings.args;
-            profile.models = settings.models;
-            profile.default_model = nonblank(settings.default_model);
-            let shell = crate::shell_environment::user_shell_environment();
-            HarnessRuntimeFactory::new(HarnessFactoryConfig {
-                search_path: Some(shell.path.into()),
-                ..Default::default()
-            })
-            .create_acp_provider(&id, &profile)
-            .map_err(|error| invalid(&error.to_string()))?;
-            config.providers.insert(id, profile);
-        }
+        SettingsEdit::AcpAgent { create, settings } => apply_acp_agent(config, create, settings)?,
         SettingsEdit::RemoveAcpAgent { id } => {
             let id = ProviderId::new(&id).map_err(|error| invalid(&error))?;
             if !config
                 .providers
                 .get(&id)
-                .is_some_and(|profile| profile.harness == StepHarness::Acp)
+                .is_some_and(|p| p.harness == StepHarness::Acp)
             {
                 return Err(invalid("ACP provider does not exist."));
             }
@@ -379,157 +562,23 @@ fn apply(config: &mut VertebraeConfigFile, edit: SettingsEdit) -> Result<(), Com
             enabled,
             provider,
             model,
-        } => {
-            let selection = vertebrae_core::DecisionModelConfig {
-                enabled,
-                provider: nonblank(provider)
-                    .map(ProviderId::new)
-                    .transpose()
-                    .map_err(|_| invalid("Select a valid decision model provider."))?,
-                model: nonblank(model),
-            };
-            decision_factory(config)
-                .resolve_decision_model(&selection)
-                .map_err(|error| invalid(&error.to_string()))?;
-            config.decision_model = selection;
-        }
-        SettingsEdit::Connection { url, token } => {
-            endpoint(url.trim())?;
-            edit_secret(&mut config.sacrum.token, token)?;
-            if config.sacrum.token.is_none() && !env_present("VTB_TOKEN") {
-                return Err(invalid(
-                    "A backend token is required. Keep or replace the existing token.",
-                ));
-            }
-            config.sacrum.url = url.trim().into();
-        }
+        } => apply_decision_model(config, enabled, provider, model)?,
+        SettingsEdit::Connection { url, token } => apply_connection(config, &url, token)?,
         SettingsEdit::Typesafe { url, key } => {
-            if url.trim().is_empty()
-                && config
-                    .typesafe
-                    .url
-                    .as_deref()
-                    .is_some_and(|v| !v.is_empty() && safe_endpoint(v).is_empty())
-            {
-                return Err(invalid("The stored endpoint contains sensitive URL components. Enter a safe replacement endpoint before saving."));
-            }
-            if !url.trim().is_empty() {
-                endpoint(url.trim())?;
-            }
-            config.typesafe.url = nonblank(url);
+            config.typesafe.url = validate_endpoint_update(&url, config.typesafe.url.as_deref())?;
             if !matches!(key, SecretEdit::Migrate) {
                 edit_secret(&mut config.typesafe.api_key, key)?;
             }
         }
-        SettingsEdit::Provider {
-            id,
-            create,
-            harness,
-            endpoint: provider_endpoint,
-            models,
-            default_model,
-            api_key_env,
-            key,
-            environment,
-            wire_api,
-        } => {
-            let id = ProviderId::new(&id).map_err(|_| {
-                invalid("Provider ID must use lowercase letters, digits, hyphens or underscores.")
-            })?;
-            if id.is_builtin() {
-                return Err(invalid(
-                    "Choose a custom provider ID; built-in names are reserved.",
-                ));
-            }
-            if create == config.providers.contains_key(&id) {
-                return Err(invalid(if create {
-                    "A provider with this ID already exists."
-                } else {
-                    "This provider no longer exists. Reload settings."
-                }));
-            }
-            let harness: StepHarness = serde_json::from_value(serde_json::Value::String(harness))
-                .map_err(|_| invalid("Select a supported harness."))?;
-            if harness == StepHarness::Acp {
-                return Err(invalid(
-                    "Custom ACP profiles are not supported by this form.",
-                ));
-            }
-            let mut provider = config
-                .providers
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| ProviderProfile::new(harness));
-            if provider_endpoint.trim().is_empty()
-                && provider
-                    .url
-                    .as_deref()
-                    .or(provider.base_url.as_deref())
-                    .is_some_and(|v| !v.is_empty() && safe_endpoint(v).is_empty())
-            {
-                return Err(invalid("The stored endpoint contains sensitive URL components. Enter a safe replacement endpoint before saving."));
-            }
-            provider.harness = harness;
-            if !provider_endpoint.trim().is_empty() {
-                endpoint(provider_endpoint.trim())?;
-            }
-            provider.url = None;
-            provider.base_url = None;
-            if harness == StepHarness::Typesafe {
-                provider.url = nonblank(provider_endpoint);
-            } else {
-                provider.base_url = nonblank(provider_endpoint);
-            }
-            provider.models = models.into_iter().map(|v| v.trim().to_owned()).collect();
-            if provider
-                .models
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != provider.models.len()
-            {
-                return Err(invalid("Model IDs must be unique."));
-            }
-            provider.default_model = nonblank(default_model);
-            provider.api_key_env = nonblank(api_key_env);
-            if !matches!(key, SecretEdit::Migrate) {
-                edit_secret(&mut provider.api_key, key)?;
-            }
-            provider.wire_api = match wire_api.as_str() {
-                "" => None,
-                "chat" => Some(vertebrae_core::ProviderWireApi::Chat),
-                "responses" => Some(vertebrae_core::ProviderWireApi::Responses),
-                _ => return Err(invalid("Select Chat or Responses wire API.")),
-            };
-            for entry in environment {
-                if entry.name.trim().is_empty()
-                    || entry.name.contains('=')
-                    || entry.name.contains('\0')
-                {
-                    return Err(invalid("Enter a valid environment variable name."));
-                }
-                let mut value = provider.env.get(&entry.name).cloned();
-                edit_secret(&mut value, entry.secret)?;
-                if let Some(value) = value {
-                    provider.env.insert(entry.name, value);
-                } else {
-                    provider.env.remove(&entry.name);
-                }
-            }
-            provider.validate(&id).map_err(|_| {
-                invalid("Check the model list, default model and harness-specific options.")
-            })?;
-            config.providers.insert(id, provider);
-        }
+        edit @ SettingsEdit::Provider { .. } => apply_provider_edit(config, edit)?,
         SettingsEdit::Observability { settings } => {
             endpoint(settings.endpoint.trim())?;
-            config.observability = serde_json::from_value::<ObservabilityConfig>(
-                serde_json::to_value(settings)
-                    .map_err(|_| invalid("Invalid observability settings."))?,
-            )
-            .map_err(|_| {
-                invalid("Select supported telemetry protocol, signals, subsystems and level.")
-            })?;
+            let val = serde_json::to_value(settings)
+                .map_err(|_| invalid("Invalid observability settings."))?;
+            config.observability =
+                serde_json::from_value::<ObservabilityConfig>(val).map_err(|_| {
+                    invalid("Select supported telemetry protocol, signals, subsystems and level.")
+                })?;
         }
     }
     Ok(())

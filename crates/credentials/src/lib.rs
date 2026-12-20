@@ -68,17 +68,14 @@ fn entry(reference: &str) -> Result<keyring::Entry, SecretError> {
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 impl SecretStore for OsSecretStore {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn read(&self, reference: &str) -> Result<String, SecretError> {
-        entry(reference)?
-            .get_password()
-            .map_err(|error| match error {
-                keyring::Error::NoEntry => SecretError::Missing,
-                _ => SecretError::Unavailable,
-            })
+        entry(reference)?.get_password().map_err(|error| {
+            if matches!(error, keyring::Error::NoEntry) {
+                SecretError::Missing
+            } else {
+                SecretError::Unavailable
+            }
+        })
     }
     fn write(&self, reference: &str, value: &str) -> Result<(), SecretError> {
         entry(reference)?
@@ -112,9 +109,12 @@ mod tests {
     struct Store(Result<String, SecretError>);
     impl SecretStore for Store {
         fn read(&self, _: &str) -> Result<String, SecretError> {
-            self.0.as_ref().map(Clone::clone).map_err(|e| match e {
-                SecretError::Missing => SecretError::Missing,
-                _ => SecretError::Unavailable,
+            self.0.as_ref().map(Clone::clone).map_err(|e| {
+                if matches!(e, SecretError::Missing) {
+                    SecretError::Missing
+                } else {
+                    SecretError::Unavailable
+                }
             })
         }
         fn write(&self, _: &str, _: &str) -> Result<(), SecretError> {

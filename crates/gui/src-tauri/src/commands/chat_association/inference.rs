@@ -205,40 +205,9 @@ pub(super) async fn decide(
     result
 }
 
-#[expect(
-    clippy::cognitive_complexity,
-    clippy::too_many_lines,
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-async fn decide_inner(
+async fn create_decision_instance(
     config: &VertebraeConfigFile,
-    message: &str,
-    scope: Scope<'_>,
-    state: State<'_>,
-    attempt: &str,
-) -> Result<Decision, HarnessError> {
-    log::info!(target: "chat_association", "attempt={} phase=decision enabled={}", attempt, config.decision_model.enabled);
-    let mut decision = Decision {
-        selection: AssociationSelection::Keep,
-        worktree: None,
-        create_worktree: false,
-        create_ticket: false,
-        diagnostic: None,
-    };
-
-    // IDs are matched here, not by the model; it sees what they resolve to.
-    let named = references::named_entity(message, scope.lookup).await;
-    let named_one = match &named {
-        Named::One(entity) => Some(entity),
-        _ => None,
-    };
-
-    let questions = questions(message, state, named_one);
-    if questions.is_empty() {
-        return Ok(decision);
-    }
-
+) -> Result<HarnessRuntimeInstance, HarnessError> {
     let mut factory_config =
         HarnessFactoryConfig::from_environment_with_typesafe_configured_settings(
             config.typesafe.api_key.clone(),
@@ -258,7 +227,58 @@ async fn decide_inner(
             "The decision harness must support structured inference.".into(),
         ));
     }
+    Ok(instance)
+}
 
+async fn resolve_entity_selection(
+    instance: &HarnessRuntimeInstance,
+    named: Named<AssociationEntity>,
+    message: &str,
+    scope: Scope<'_>,
+    decision_ctx: (State<'_>, &BTreeMap<&str, f64>, bool, &str),
+) -> Result<(AssociationSelection, Option<String>), HarnessError> {
+    let (state, probabilities, has_worktree, attempt) = decision_ctx;
+    let select_entity = probabilities.get("select_entity").is_some_and(|p| *p > YES);
+    match named {
+        Named::One(entity)
+            if binds_named(
+                &entity,
+                state,
+                probabilities.get("target_named_entity").copied(),
+            ) =>
+        {
+            Ok((
+                AssociationSelection::Entity {
+                    id: entity.id,
+                    title: entity.title,
+                    level: entity.level,
+                },
+                None,
+            ))
+        }
+        Named::One(_) => Ok((AssociationSelection::Keep, None)),
+        Named::Unresolved(_) | Named::Nothing if !select_entity => {
+            Ok((AssociationSelection::Keep, None))
+        }
+        Named::Unresolved(reason) => Ok((AssociationSelection::Keep, Some(reason))),
+        Named::Nothing if state.current_entity.is_some() || has_worktree => {
+            Ok((AssociationSelection::Keep, None))
+        }
+        Named::Nothing if scope.candidates.is_empty() => Ok((AssociationSelection::Unknown, None)),
+        Named::Nothing => Ok((
+            choose_entity(instance, message, scope.candidates, state, attempt).await?,
+            None,
+        )),
+    }
+}
+
+async fn ask_intent_probabilities(
+    instance: &HarnessRuntimeInstance,
+    questions: &BTreeMap<&'static str, Intent>,
+    context: (&str, State<'_>, Option<&AssociationEntity>),
+    attempt: &str,
+) -> Result<BTreeMap<&'static str, f64>, HarnessError> {
+    let (message, state, named_one) = context;
     let request = questions
         .iter()
         .map(|(name, intent)| {
@@ -274,9 +294,15 @@ async fn decide_inner(
         .collect();
 
     let named_entities: Vec<AssociationEntity> = named_one.cloned().into_iter().collect();
-    let answers = ask(&instance, request, message, state, &named_entities, attempt).await?;
+    let answers = ask(
+        instance,
+        request,
+        (message, state, &named_entities),
+        attempt,
+    )
+    .await?;
 
-    let probabilities = questions
+    questions
         .keys()
         .map(|name| {
             answers[*name]["noul"]
@@ -285,7 +311,40 @@ async fn decide_inner(
                 .map(|value| (*name, value))
                 .ok_or_else(|| HarnessError::Operation("Invalid intent answer.".into()))
         })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
+        .collect()
+}
+
+async fn decide_inner(
+    config: &VertebraeConfigFile,
+    message: &str,
+    scope: Scope<'_>,
+    state: State<'_>,
+    attempt: &str,
+) -> Result<Decision, HarnessError> {
+    log::info!(target: "chat_association", "attempt={} phase=decision enabled={}", attempt, config.decision_model.enabled);
+    let mut decision = Decision {
+        selection: AssociationSelection::Keep,
+        worktree: None,
+        create_worktree: false,
+        create_ticket: false,
+        diagnostic: None,
+    };
+
+    let named = references::named_entity(message, scope.lookup).await;
+    let named_one = match &named {
+        Named::One(entity) => Some(entity),
+        Named::Unresolved(_) | Named::Nothing => None,
+    };
+
+    let questions = questions(message, state, named_one);
+    if questions.is_empty() {
+        return Ok(decision);
+    }
+
+    let instance = create_decision_instance(config).await?;
+    let probabilities =
+        ask_intent_probabilities(&instance, &questions, (message, state, named_one), attempt)
+            .await?;
 
     let asked = |name: &str| probabilities.get(name).is_some_and(|p| *p > YES);
     decision.create_worktree = asked("create_worktree");
@@ -295,8 +354,6 @@ async fn decide_inner(
         attempt, asked("select_entity"), probabilities.get("target_named_entity"), decision.create_worktree, asked("select_worktree"), scope.candidates.len());
 
     let mut unresolved = vec![];
-
-    // Creating a worktree never binds an existing one.
     if asked("select_worktree") && !decision.create_worktree {
         match references::named_worktree(message, scope.worktrees) {
             Named::One(worktree) => decision.worktree = Some(worktree),
@@ -308,41 +365,24 @@ async fn decide_inner(
         }
     }
 
-    // A worktree request alone never binds an entity: the named entity binds
-    // only when it is judged to be the subject of the message.
     if !decision.create_ticket {
-        match named {
-            Named::One(entity) => {
-                if binds_named(
-                    &entity,
-                    state,
-                    probabilities.get("target_named_entity").copied(),
-                ) {
-                    decision.selection = AssociationSelection::Entity {
-                        id: entity.id,
-                        title: entity.title,
-                        level: entity.level,
-                    }
-                }
-            }
-            _ if !asked("select_entity") => (),
-            Named::Unresolved(reason) => unresolved.push(reason),
-            // A named worktree never implies an entity.
-            Named::Nothing if state.current_entity.is_some() || decision.worktree.is_some() => (),
-            Named::Nothing if scope.candidates.is_empty() => {
-                decision.selection = AssociationSelection::Unknown
-            }
-            Named::Nothing => {
-                decision.selection =
-                    choose_entity(&instance, message, scope.candidates, state, attempt).await?
-            }
+        let (selection, reason) = resolve_entity_selection(
+            &instance,
+            named,
+            message,
+            scope,
+            (state, &probabilities, decision.worktree.is_some(), attempt),
+        )
+        .await?;
+        decision.selection = selection;
+        if let Some(reason) = reason {
+            unresolved.push(reason);
         }
     }
 
     if !unresolved.is_empty() {
         decision.diagnostic = Some(unresolved.join(" "));
     }
-
     Ok(decision)
 }
 
@@ -371,9 +411,7 @@ async fn choose_entity(
     let answers = ask(
         instance,
         BTreeMap::from([("entity".into(), question)]),
-        message,
-        state,
-        &[],
+        (message, state, &[]),
         attempt,
     )
     .await?;
@@ -395,19 +433,40 @@ async fn choose_entity(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn log_diagnostic_payloads(
+    attempt: &str,
+    request_id: &RunId,
+    names: &[String],
+    response: &Result<Value, HarnessError>,
+) {
+    if std::env::var("VTB_ASSOCIATION_DIAGNOSTIC_PAYLOADS").as_deref() != Ok("1") {
+        return;
+    }
+    if let Ok(answers) = response {
+        let summary: BTreeMap<_, _> = names
+            .iter()
+            .map(|name| {
+                let answer = &answers[name];
+                (
+                    name.as_str(),
+                    json!({
+                        "probability": answer["noul"].as_f64().filter(|p| (0.0..=1.0).contains(p)),
+                        "has_choice": answer["choice"].is_string(),
+                    }),
+                )
+            })
+            .collect();
+        log::info!(target: "chat_association", "attempt={} phase=response_summary request_id={:?} content={}", attempt, request_id, json!(summary));
+    }
+}
+
 async fn ask(
     instance: &HarnessRuntimeInstance,
     questions: BTreeMap<String, Value>,
-    message: &str,
-    state: State<'_>,
-    named_entities: &[AssociationEntity],
+    context: (&str, State<'_>, &[AssociationEntity]),
     attempt: &str,
 ) -> Result<Value, HarnessError> {
+    let (message, state, named_entities) = context;
     let names: Vec<String> = questions.keys().cloned().collect();
     let request = StructuredInferenceRequest {
         run_id: RunId::new(uuid::Uuid::new_v4().to_string()),
@@ -428,6 +487,7 @@ async fn ask(
     let started = std::time::Instant::now();
     let request_id = request.run_id.clone();
     log::info!(target: "chat_association", "attempt={} phase=request request_id={:?} destination=decision_runtime harness={:?} questions={:?} message_bytes={}", attempt, request_id, instance.harness, names, message.len());
+
     let response = async {
         let run = instance
             .runtime
@@ -454,32 +514,16 @@ async fn ask(
                 "The requested answer is missing.".into(),
             ));
         }
-
         Ok(answers)
     }
     .await;
+
     log::info!(target: "chat_association", "attempt={} phase=response request_id={:?} elapsed_ms={} status={} reason={}", attempt, request_id, started.elapsed().as_millis(), if response.is_ok() { "ok" } else { "error" }, response.as_ref().err().map(diagnostic).unwrap_or_default());
-    if std::env::var("VTB_ASSOCIATION_DIAGNOSTIC_PAYLOADS").as_deref() == Ok("1") {
-        // Strict allowlist: never serialize arbitrary provider keys, strings or errors.
-        if let Ok(answers) = &response {
-            let summary: BTreeMap<_, _> = names.iter().map(|name| {
-                let answer = &answers[name];
-                (name.as_str(), json!({
-                    "probability": answer["noul"].as_f64().filter(|p| (0.0..=1.0).contains(p)),
-                    "has_choice": answer["choice"].is_string(),
-                }))
-            }).collect();
-            log::info!(target: "chat_association", "attempt={} phase=response_summary request_id={:?} content={}", attempt, request_id, json!(summary));
-        }
-    }
+    log_diagnostic_payloads(attempt, &request_id, &names, &response);
     response
 }
 
 /// Fixed text only: never forward provider payloads, URLs or credentials into chat.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) fn diagnostic(error: &HarnessError) -> String {
     match error {
         HarnessError::Unavailable(_) => {
@@ -488,10 +532,17 @@ pub(super) fn diagnostic(error: &HarnessError) -> String {
         HarnessError::Unsupported(_) => {
             "The configured harness does not support structured decisions."
         }
-        _ if error.to_string().to_lowercase().contains("timed out") => {
-            "Decision request timed out."
+        HarnessError::InvalidRequest(_)
+        | HarnessError::SessionNotFound(_)
+        | HarnessError::Operation(_)
+        | HarnessError::EventSink(_)
+        | HarnessError::Control(_) => {
+            if error.to_string().to_lowercase().contains("timed out") {
+                "Decision request timed out."
+            } else {
+                "The decision provider failed or returned an invalid response."
+            }
         }
-        _ => "The decision provider failed or returned an invalid response.",
     }
     .into()
 }

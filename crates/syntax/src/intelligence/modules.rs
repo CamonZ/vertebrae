@@ -41,7 +41,7 @@ impl Ctx<'_> {
             Modules::Dotted { files } => self.dotted(from, source, files),
             Modules::Crate { separator, .. } => {
                 let segments: Vec<String> = source.split(separator).map(str::to_owned).collect();
-                self.crate_path(rules, from, None, 0, &segments)
+                self.crate_path(rules, (from, None, 0), &segments)
             }
             // Only a module declared once is followed.
             Modules::Declared { .. } => match self.declared_modules(rules, from, source).as_slice()
@@ -109,20 +109,14 @@ impl Ctx<'_> {
 
     /// The module a qualifier's segments name at byte `at` of `from`
     /// (imports already substituted).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub(super) fn module_at(
         &self,
         rules: &Rules,
-        from: &str,
-        file: &FileSymbols,
-        at: usize,
+        (from, file, at): (&str, &FileSymbols, usize),
         segments: &[String],
     ) -> Option<ModuleLoc> {
         match &rules.modules {
-            Modules::Crate { .. } => self.crate_path(rules, from, Some(file), at, segments),
+            Modules::Crate { .. } => self.crate_path(rules, (from, Some(file), at), segments),
             Modules::Dotted { .. } => self.module_from_source(rules, from, &segments.join(".")),
             Modules::Declared { separator, .. } => {
                 self.module_from_source(rules, from, &segments.join(separator))
@@ -300,17 +294,10 @@ impl Ctx<'_> {
         Some(module)
     }
 
-    #[expect(
-        clippy::redundant_clone,
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn crate_path(
         &self,
         rules: &Rules,
-        from: &str,
-        file: Option<&FileSymbols>,
-        at: usize,
+        (from, file, at): (&str, Option<&FileSymbols>, usize),
         segments: &[String],
     ) -> Option<ModuleLoc> {
         let Modules::Crate {
@@ -336,7 +323,7 @@ impl Ctx<'_> {
             module.path.pop()?;
             module
         } else {
-            let mut child = here.clone();
+            let mut child = here;
             child.path.push(first.clone());
             if self.locate_crate_module(rules, &child).is_some() {
                 child

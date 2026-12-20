@@ -80,15 +80,10 @@ fn local_chat_harness(harness: StepHarness) -> Option<LocalChatHarnessKind> {
 
 /// Built-in Anthropic/OpenAI choices followed by custom Claude/Codex
 /// providers. TypeSafe providers are step-only and never listed.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) fn provider_catalog(
     harnesses: &[LocalChatHarnessInfo],
     profiles: &BTreeMap<ProviderId, ProviderProfile>,
 ) -> Vec<LocalChatProviderInfo> {
-    let harness_info = |kind| harnesses.iter().find(|info| info.harness == kind);
     let mut providers = Vec::new();
     for (builtin, label) in [
         (BuiltinProvider::Anthropic, "Anthropic"),
@@ -97,7 +92,7 @@ pub(super) fn provider_catalog(
         let Some(kind) = local_chat_harness(builtin.harness()) else {
             continue;
         };
-        let Some(info) = harness_info(kind) else {
+        let Some(info) = harnesses.iter().find(|info| info.harness == kind) else {
             continue;
         };
         providers.push(LocalChatProviderInfo {
@@ -113,49 +108,53 @@ pub(super) fn provider_catalog(
             supports_steering: None,
         });
     }
-    for (id, profile) in profiles {
-        let Some(kind) = local_chat_harness(profile.harness) else {
-            continue;
-        };
-        let harness = harness_info(kind);
-        let (available, unavailable_reason) = match (profile.validate(id), harness) {
-            (Err(error), _) => (false, Some(error)),
-            (Ok(()), Some(info)) if !info.available => (false, info.unavailable_reason.clone()),
-            (Ok(()), Some(_)) => (true, None),
-            (Ok(()), None) => (
-                false,
-                Some(format!("{} harness is unavailable", profile.harness)),
-            ),
-        };
-        let harness_speed_tiers = |model: &str| {
-            harness
-                .and_then(|info| info.models.iter().find(|option| option.id == model))
-                .and_then(|option| option.supported_speed_tier_ids.clone())
-        };
-        providers.push(LocalChatProviderInfo {
-            id: id.to_string(),
-            label: id.to_string(),
-            harness: kind,
-            custom: true,
-            available,
-            unavailable_reason,
-            models: Some(
-                profile
-                    .models
-                    .iter()
-                    .map(|model| LocalChatModelOption {
-                        id: model.clone(),
-                        label: model.clone(),
-                        supported_reasoning_effort_ids: None,
-                        supported_speed_tier_ids: harness_speed_tiers(model),
-                        supports_personality: None,
-                    })
-                    .collect(),
-            ),
-            default_model_id: profile.resolve_model(id, None).ok(),
-            discovered: None,
-            supports_steering: None,
-        });
-    }
+    providers.extend(
+        profiles
+            .iter()
+            .filter_map(|(id, profile)| custom_provider_info(id, profile, harnesses)),
+    );
     providers
+}
+
+fn custom_provider_info(
+    id: &ProviderId,
+    profile: &ProviderProfile,
+    harnesses: &[LocalChatHarnessInfo],
+) -> Option<LocalChatProviderInfo> {
+    let kind = local_chat_harness(profile.harness)?;
+    let harness = harnesses.iter().find(|info| info.harness == kind);
+    let (available, unavailable_reason) = match (profile.validate(id), harness) {
+        (Err(error), _) => (false, Some(error)),
+        (Ok(()), Some(info)) if !info.available => (false, info.unavailable_reason.clone()),
+        (Ok(()), Some(_)) => (true, None),
+        (Ok(()), None) => (
+            false,
+            Some(format!("{} harness is unavailable", profile.harness)),
+        ),
+    };
+    let models = profile
+        .models
+        .iter()
+        .map(|model| LocalChatModelOption {
+            id: model.clone(),
+            label: model.clone(),
+            supported_reasoning_effort_ids: None,
+            supported_speed_tier_ids: harness
+                .and_then(|info| info.models.iter().find(|option| option.id == *model))
+                .and_then(|option| option.supported_speed_tier_ids.clone()),
+            supports_personality: None,
+        })
+        .collect();
+    Some(LocalChatProviderInfo {
+        id: id.to_string(),
+        label: id.to_string(),
+        harness: kind,
+        custom: true,
+        available,
+        unavailable_reason,
+        models: Some(models),
+        default_model_id: profile.resolve_model(id, None).ok(),
+        discovered: None,
+        supports_steering: None,
+    })
 }
