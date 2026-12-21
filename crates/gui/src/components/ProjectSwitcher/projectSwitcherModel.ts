@@ -1,8 +1,13 @@
 import type { SavedProject } from "../../bindings";
 import { normalizeProjectPath } from "../../utils/localChatPersistence";
+import { ALL_PROJECTS_LABEL } from "../../stores/conversationScope";
 import { textMatchesQuery } from "../CommandPalette/paletteModel";
 
 export type SwitcherProject = Pick<SavedProject, "slug" | "path">;
+
+export type PickerEntry =
+  | { kind: "all" }
+  | { kind: "project"; project: SavedProject };
 
 export type ProjectUses = ReadonlyMap<string, number>;
 
@@ -57,12 +62,52 @@ export function isCurrentProject(
   return current !== null && normalizeProjectPath(project.path) === current;
 }
 
-export function defaultActiveIndex(
-  projects: readonly SwitcherProject[],
+export function pickerEntries(
+  projects: readonly SavedProject[],
+  query: string,
+  offersAllProjects: boolean
+): PickerEntry[] {
+  const entries = projects.map(
+    (project): PickerEntry => ({ kind: "project", project })
+  );
+  const showsAll =
+    offersAllProjects && textMatchesQuery(ALL_PROJECTS_LABEL, query);
+
+  return showsAll ? [{ kind: "all" }, ...entries] : entries;
+}
+
+export function isCurrentEntry(
+  entry: PickerEntry,
+  currentPath: string | null,
+  allProjects: boolean
+): boolean {
+  if (entry.kind === "all") return allProjects;
+  return !allProjects && isCurrentProject(entry.project, currentPath);
+}
+
+export function defaultSwitchIndex(
+  entries: readonly PickerEntry[],
+  query: string,
+  isCurrent: (entry: PickerEntry) => boolean
+): number {
+  const searching = query.trim() !== "";
+  const target = entries.findIndex(
+    (entry) => !isCurrent(entry) && (searching || entry.kind === "project")
+  );
+
+  return Math.max(target, 0);
+}
+
+export function defaultChatProjectIndex(
+  entries: readonly PickerEntry[],
+  uses: ProjectUses,
   currentPath: string | null
 ): number {
+  const first = entries.at(0);
+  if (first?.kind === "project" && uses.has(first.project.slug)) return 0;
+
   return Math.max(
-    projects.findIndex((project) => !isCurrentProject(project, currentPath)),
+    entries.findIndex((entry) => isCurrentEntry(entry, currentPath, false)),
     0
   );
 }

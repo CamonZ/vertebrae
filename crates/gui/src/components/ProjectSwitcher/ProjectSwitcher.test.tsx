@@ -1,4 +1,6 @@
 import { useUIStore } from "../../stores/uiStore";
+import { setConversationScope } from "../../stores/projectSelection";
+import { required } from "../../test/required";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -222,5 +224,44 @@ describe("ProjectSwitcher", () => {
     expect(
       screen.getByRole("combobox", { name: "Search projects" })
     ).toHaveFocus();
+  });
+
+  it("shows All projects from the top entry, and choosing the last project again leaves it without a backend switch", async () => {
+    const user = userEvent.setup();
+    renderSwitcher();
+    await openWithShortcut(user);
+
+    const [first] = screen.getAllByRole("option");
+    expect(first).toHaveTextContent("All projects");
+    await user.click(required(first));
+
+    expect(dialog()).not.toBeInTheDocument();
+    expect(trigger()).toHaveTextContent("All projects");
+
+    await openWithShortcut(user);
+    expect(screen.getByTestId("project-switcher-all-projects")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("option", { name: /alpha/ })).not.toHaveAttribute("aria-current");
+    await user.click(screen.getByRole("option", { name: /alpha/ }));
+
+    expect(trigger()).toHaveTextContent("alpha");
+    expect(mocks.setCurrentProject).not.toHaveBeenCalled();
+  });
+
+  it("picks a project for a new chat without changing the scope on screen", async () => {
+    const user = userEvent.setup();
+    const choose = vi.fn();
+    setConversationScope("all");
+    renderSwitcher();
+
+    act(() => { useUIStore.getState().openChatProjectPicker(choose); });
+    await screen.findByRole("dialog", { name: "Choose a project for the new conversation" });
+    await screen.findByRole("option", { name: /zeta/ });
+    expect(screen.queryByTestId("project-switcher-all-projects")).not.toBeInTheDocument();
+
+    await user.keyboard("zeta{Enter}");
+
+    expect(choose).toHaveBeenCalledWith(expect.objectContaining({ slug: "zeta" }));
+    expect(trigger()).toHaveTextContent("All projects");
+    expect(mocks.setCurrentProject).not.toHaveBeenCalled();
   });
 });

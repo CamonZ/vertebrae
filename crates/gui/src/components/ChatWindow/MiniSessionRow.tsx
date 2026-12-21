@@ -6,7 +6,8 @@ import { harnessDisplayName } from "./chatHelpers";
 import { scrollToSpawn, type SpawnOutlineItem } from "./sessionListUtils";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { useState, useEffect } from "react";
-import type { LocalChatMiniPanelProps, LocalChatSessionActivity } from "./LocalChatMiniPanel";
+import type { LocalChatMiniPanelProps } from "./LocalChatMiniPanel";
+import type { LocalChatSessionActivity } from "./SessionHistoryRow";
 
 function agentLabels(spawn: SpawnOutlineItem, title: string) {
   const canOpen = !!(spawn.threadId || spawn.sessionId);

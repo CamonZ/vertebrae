@@ -1,6 +1,7 @@
 import { useLocation } from "react-router-dom";
 import { useUIStore } from "../stores/uiStore";
 import { useCurrentProject } from "../hooks/useCurrentProject";
+import { useShowsAllProjects } from "../stores/projectSelection";
 import { NotificationsTrigger } from "./Notifications";
 import { ProjectSwitcher } from "./ProjectSwitcher/ProjectSwitcher";
 import { TitleBarChatTabs } from "./ChatWindow";
@@ -25,16 +26,17 @@ function BrandMark() {
   );
 }
 
-function PageName({ label }: { label: string }) {
+function Crumb({ label, testId }: { label: string; testId: string }) {
   return (
     <span
-      data-testid="topbar-page"
-      className="pointer-events-none flex shrink-0 items-center text-[var(--color-fg-faint)]"
+      data-testid={testId}
+      title={label}
+      className="pointer-events-none flex min-w-0 items-center text-[var(--color-fg-faint)]"
     >
       <span aria-hidden className="mx-1.5 text-[var(--color-fg-ghost)]">
         ›
       </span>
-      <span className="font-sans text-content font-medium text-[var(--color-fg)]">
+      <span className="truncate font-sans text-content font-medium text-[var(--color-fg)]">
         {label}
       </span>
     </span>
@@ -47,6 +49,8 @@ export function Header() {
   const chatShown = useChatPageShown();
   const { pathname } = useLocation();
   const page = chatShown ? undefined : pageDestinationAt(pathname);
+  const allProjects = useShowsAllProjects();
+  const pageProject = allProjects && page?.projectScoped ? project.name : null;
 
   return (
     <header
@@ -64,7 +68,12 @@ export function Header() {
         <span className="flex min-w-0 max-w-64 items-center">
           <ProjectSwitcher name={project.name} path={project.path} />
         </span>
-        {page && <PageName label={page.label} />}
+        {pageProject && (
+          <span className="flex min-w-0 max-w-48">
+            <Crumb label={pageProject} testId="topbar-page-project" />
+          </span>
+        )}
+        {page && <Crumb label={page.label} testId="topbar-page" />}
       </span>
       <TitleBarChatTabs />
       <span

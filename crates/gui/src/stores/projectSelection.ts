@@ -1,11 +1,17 @@
 import type { Event, UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import type { ProjectScope } from "../bindings";
+import {
+  loadConversationScope,
+  saveConversationScope,
+  type ConversationScope,
+} from "./conversationScope";
 
 interface ProjectScopeState {
   generation: number;
   connectionGeneration: number;
   scope: ProjectScope | null;
+  conversationScope: ConversationScope;
   bumpGeneration: (
     sameConnection: boolean,
     scope?: ProjectScope | null
@@ -16,6 +22,7 @@ export const useProjectScopeStore = create<ProjectScopeState>((set) => ({
   generation: 0,
   connectionGeneration: 0,
   scope: null,
+  conversationScope: loadConversationScope(),
   bumpGeneration: (sameConnection, scope) =>
     { set((state) => ({
       generation: state.generation + 1,
@@ -39,6 +46,22 @@ export function getSelectedProjectScope() {
 
 export function useSelectedProjectScope() {
   return useProjectScopeStore((state) => state.scope);
+}
+
+export function setConversationScope(conversationScope: ConversationScope) {
+  if (useProjectScopeStore.getState().conversationScope === conversationScope)
+    return;
+
+  useProjectScopeStore.setState({ conversationScope });
+  saveConversationScope(conversationScope);
+}
+
+export function showsAllProjects() {
+  return useProjectScopeStore.getState().conversationScope === "all";
+}
+
+export function useShowsAllProjects() {
+  return useProjectScopeStore((state) => state.conversationScope === "all");
 }
 
 export function belongsToCurrentConnection(
@@ -67,6 +90,13 @@ export function sameProjectScope(
 
 export function projectScopeKey(scope: ProjectScope | null | undefined): string {
   return scope ? `${scope.connection_id}:${scope.project_id}` : "none";
+}
+
+export function siblingProjectScope(
+  scope: ProjectScope | null,
+  projectId: string | null
+): ProjectScope | null {
+  return scope && projectId ? { ...scope, project_id: projectId } : null;
 }
 
 export function isSelectedProject(scope: ProjectScope) {

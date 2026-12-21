@@ -382,7 +382,8 @@ button:has(> .selection-chip-label) {
   white-space: nowrap;
 }
 
-.chat-association-panel .hc-ctrl[aria-pressed="true"] {
+.chat-association-panel .hc-ctrl[aria-pressed="true"],
+.hc-empty-workspace .hc-ctrl[aria-pressed="true"] {
   background: var(--color-bg-hover);
   color: var(--color-fg);
 }

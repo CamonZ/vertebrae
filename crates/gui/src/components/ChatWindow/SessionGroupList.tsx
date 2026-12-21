@@ -25,7 +25,7 @@ interface SessionGroupListProps<Group extends SessionListGroup> {
     state: SessionRowState
   ) => ReactNode;
   /** Render a TaskRun row; runs interleave with sessions by recency. */
-  renderRunRow?: (run: LocalChatRunRow) => ReactNode;
+  renderRunRow?: ((run: LocalChatRunRow) => ReactNode) | undefined;
   /** Wrap a group's rows with its title/section markup. */
   renderGroup: (group: Group, rows: ReactNode[]) => ReactNode;
 }

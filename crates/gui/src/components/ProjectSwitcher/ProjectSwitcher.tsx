@@ -7,12 +7,13 @@ import {
   isProjectSwitcherShortcut,
   PROJECT_SWITCHER_SHORTCUT,
 } from "./projectSwitcherModel";
+import { ALL_PROJECTS_LABEL } from "../../stores/conversationScope";
+import { useShowsAllProjects } from "../../stores/projectSelection";
+import { ChatProjectDialog } from "./ChatProjectDialog";
 import { ProjectSwitcherDialog } from "./ProjectSwitcherDialog";
 
 function useProjectSwitcherShortcut() {
-  const toggleSwitcher = useUIStore(
-    (state) => state.toggleSwitcher
-  );
+  const toggleSwitcher = useUIStore((state) => state.toggleSwitcher);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -43,18 +44,22 @@ export function ProjectSwitcher({
   name: string | null;
   path: string | null;
 }) {
-  const open = useUIStore((state) => state.overlay.kind === "project_switcher");
-  const toggleSwitcher = useUIStore(
-    (state) => state.toggleSwitcher
-  );
+  const overlay = useUIStore((state) => state.overlay);
+  const open = overlay.kind === "project_switcher";
+  const allProjects = useShowsAllProjects();
+  const shownName = name && (allProjects ? ALL_PROJECTS_LABEL : name);
+  const toggleSwitcher = useUIStore((state) => state.toggleSwitcher);
   const closeSwitcher = useUIStore((state) => state.closeSwitcher);
+  const closeChatProjectPicker = useUIStore(
+    (state) => state.closeChatProjectPicker
+  );
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useProjectSwitcherShortcut();
 
   return (
     <>
-      {name && (
+      {shownName && (
         <Tooltip
           placement="bottom"
           className="inline-flex min-w-0"
@@ -74,11 +79,11 @@ export function ProjectSwitcher({
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-keyshortcuts={PROJECT_SWITCHER_SHORTCUT.aria}
-            aria-label={`Switch project, current: ${name}`}
+            aria-label={`Switch project, current: ${shownName}`}
             data-testid="topbar-breadcrumb-project"
             onClick={toggleSwitcher}
           >
-            <span className="truncate">{name}</span>
+            <span className="truncate">{shownName}</span>
             <Icon size="xs" strokeWidth={2}>
               <path d="m7 10 5 5 5-5" />
             </Icon>
@@ -92,6 +97,17 @@ export function ProjectSwitcher({
             anchor={triggerRef.current}
             currentPath={path}
             onClose={closeSwitcher}
+          />,
+          document.body
+        )}
+
+      {overlay.kind === "chat_project" &&
+        createPortal(
+          <ChatProjectDialog
+            anchor={triggerRef.current}
+            currentPath={path}
+            onChoose={overlay.choose}
+            onClose={closeChatProjectPicker}
           />,
           document.body
         )}

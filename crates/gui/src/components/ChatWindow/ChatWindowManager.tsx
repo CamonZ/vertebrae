@@ -22,11 +22,14 @@ import { ChatPaneList, type SideColumnControls } from "./ChatPaneList";
 import { chatsNeedingYou, useChatTabs } from "./useChatTabs";
 import { ChatResizeHandle } from "./ChatResizeHandle";
 import { ChatHistoryResizeHandle } from "./ChatHistoryResizeHandle";
-import { LocalChatMiniPanel, type LocalChatSessionActivity } from "./LocalChatMiniPanel";
+import { EmptyChatWorkspace } from "./EmptyChatWorkspace";
+import { LocalChatMiniPanel } from "./LocalChatMiniPanel";
+import type { LocalChatSessionActivity } from "./SessionHistoryRow";
 import { ChatShortcutHints } from "./ChatShortcutHints";
 import { scrollToSpawn, type SpawnOutlineItem } from "./sessionListUtils";
 import { useHistorySidebarModel } from "./useHistorySidebarModel";
 import { loadFreshChatTarget, openFreshChat as openFreshChatTab, settledChatView } from "../../utils/chatVisibility";
+import { useShowsAllProjects } from "../../stores/projectSelection";
 import { useNotificationStore } from "../../stores/notificationStore";
 
 const EXIT_MS = 180;
@@ -163,10 +166,12 @@ export function ChatWindowManager({
   const panes = useChatPaneManagement({ needingYou });
   const { shownPane } = panes;
   const shownPaneId = shownPane?.id ?? null;
+  const allProjects = useShowsAllProjects();
+  const workspaceShown = !!shownPane || allProjects;
 
   const sidebar = useHistorySidebarModel({
-    visible: panelOpen && layout.isMaximized && historyVisible && !!shownPane,
-    project: history.currentProject,
+    visible: panelOpen && layout.isMaximized && historyVisible && workspaceShown,
+    projects: history.shownProjects,
     sessionList,
     spawnOutlineToken,
     discoveredChildOutlines,
@@ -185,26 +190,32 @@ export function ChatWindowManager({
   }, [layout, chatActions]);
 
   const { commitCurrentProjectPath } = history;
+  const commitChatProject = useCallback(
+    (projectPath: string | null) => {
+      if (!allProjects) commitCurrentProjectPath(projectPath);
+    },
+    [allProjects, commitCurrentProjectPath]
+  );
 
   const startFreshActiveSession = useCallback(
     async (paneId: string) => {
       const target = await loadFreshChatTarget();
       if (!target || !useChatStore.getState().paneLayout.order.some((p) => p.id === paneId)) return false;
 
-      commitCurrentProjectPath(target.projectPath);
+      commitChatProject(target.projectPath);
       const sessionId = chatActions.startFreshSession("New Chat", target.projectPath, target.mainWorktree);
       return chatActions.bindPaneToSession(paneId, sessionId);
     },
-    [chatActions, commitCurrentProjectPath]
+    [chatActions, commitChatProject]
   );
 
   const openFreshChat = useCallback(async () => {
     const target = await openFreshChatTab();
     if (!target) return false;
 
-    commitCurrentProjectPath(target.projectPath);
+    commitChatProject(target.projectPath);
     return true;
-  }, [commitCurrentProjectPath]);
+  }, [commitChatProject]);
 
   const toggleHistorySelector = useCallback(() => {
     setHistoryVisible(true);
@@ -403,18 +414,19 @@ export function ChatWindowManager({
       {...focusProps}
     >
       <ChatResizeHandle renderedPanelWidth={layout.renderedPanelWidth} isResizing={layout.isResizing} startResizeDrag={layout.startResizeDrag} resizePanel={layout.resizePanel} />
-      {shownPane && (
+      {workspaceShown && (
         <div className="hc-panel-main">
           {layout.isMaximized && historyTransition.mounted && (
             <LocalChatMiniPanel
               width={effectiveHistoryWidth}
               motion={historyTransition.motionProps}
-              activeSessionId={isRunPane(shownPane) ? "" : (activeSessionId ?? shownPane.sessionId)}
+              activeSessionId={activeRunPane ? "" : (activeSessionId ?? shownPane?.sessionId ?? "")}
               activeRunId={activeRunPane?.runId ?? null}
               activeProviderThreadId={activeProviderThreadId}
               searchQuery={history.sessionQuery}
               onSearchQueryChange={history.setSessionQuery}
-              project={sidebar.visibleHistoryProject}
+              projects={sidebar.visibleHistoryProjects}
+              allProjects={allProjects}
               revealSession={revealSession}
               excludedProviderThreadIds={sidebar.childProviderThreadIds}
               nestedSessionIds={sidebar.nestedHistoryIds}
@@ -441,16 +453,20 @@ export function ChatWindowManager({
           <div className="hc-workspace">
             <WorkspaceCommandsContext.Provider value={getWorkspaceCommands}>
               <WorkspaceChromeContext.Provider value={workspaceChrome}>
-                <ChatPaneList
-                  registerSideColumn={registerSideColumn}
-                  registerPaneFind={registerPaneFind}
-                  shownPane={shownPane}
-                  focusPane={chatActions.focusPane}
-                  closeChatPanel={closeChatPanel}
-                  startFreshActiveSession={startFreshActiveSession}
-                  projectLabelBySessionId={projectLabelBySessionId}
-                  {...(renderObserver ? { renderObserver } : {})}
-                />
+                {shownPane ? (
+                  <ChatPaneList
+                    registerSideColumn={registerSideColumn}
+                    registerPaneFind={registerPaneFind}
+                    shownPane={shownPane}
+                    focusPane={chatActions.focusPane}
+                    closeChatPanel={closeChatPanel}
+                    startFreshActiveSession={startFreshActiveSession}
+                    projectLabelBySessionId={projectLabelBySessionId}
+                    {...(renderObserver ? { renderObserver } : {})}
+                  />
+                ) : (
+                  <EmptyChatWorkspace onClosePanel={closeChatPanel} onNewConversation={() => { void openFreshChat(); }} />
+                )}
               </WorkspaceChromeContext.Provider>
             </WorkspaceCommandsContext.Provider>
           </div>

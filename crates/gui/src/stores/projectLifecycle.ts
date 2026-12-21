@@ -5,15 +5,15 @@ import { switchNotificationPartition, useNotificationStore } from "./notificatio
 import { sessionLogs } from "../query/sessionLogs";
 import { queryClient } from "../query/queryClient";
 import { queryKeys } from "../query/queryKeys";
-import { useProjectScopeStore } from "./projectSelection";
+import { setConversationScope, useProjectScopeStore } from "./projectSelection";
 
 export function selectProjectScope(selection: ProjectSelection) {
   const previous = useProjectScopeStore.getState().scope;
   if (selection.same_connection) {
-
     switchNotificationPartition(previous, selection.scope);
   }
   resetProjectScopedStores(selection.same_connection, selection.scope);
+  setConversationScope("project");
 }
 
 /** Same-account selection retains server data. Replacing the connection also

@@ -16,7 +16,7 @@ const project: LocalChatSessionGroup = {
 };
 
 it("renders associated and unlinked catalog summaries without reading tasks or workflows", () => {
-  render(<StatefulMiniPanel width={320} activeSessionId="associated" searchQuery="" onSearchQueryChange={vi.fn()} project={project} deleteError={null} projectWarning={null} spawnOutlineBySessionId={new Map()} activityBySessionId={new Map([["associated", "thinking" as const]])} onSelect={vi.fn()} onDelete={vi.fn()} />);
+  render(<StatefulMiniPanel width={320} activeSessionId="associated" searchQuery="" onSearchQueryChange={vi.fn()} projects={[project]} deleteError={null} projectWarning={null} spawnOutlineBySessionId={new Map()} activityBySessionId={new Map([["associated", "thinking" as const]])} onSelect={vi.fn()} onDelete={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Work" }));
   expect(screen.getByRole("button", { name: /Open local chat associated/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Open local chat general/ })).toBeInTheDocument();

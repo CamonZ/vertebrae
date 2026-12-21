@@ -3,6 +3,7 @@ import { vi, type Mock } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { setConversationScope } from "../../stores/projectSelection";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 
 export const PROJECTS = [
@@ -31,6 +32,7 @@ export function resetSwitcher(mocks: SwitcherMocks) {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   useUIStore.getState().closeSwitcher();
+  setConversationScope("project");
 
   mocks.getProjects.mockResolvedValue({ status: "ok", data: PROJECTS });
   mocks.setCurrentProject.mockResolvedValue(SELECTED);
@@ -74,7 +76,7 @@ export async function openWithShortcut(
 
 export function optionNames() {
   return screen
-    .getAllByRole("option")
+    .getAllByTestId(/^project-switcher-entry-/)
     .map((option) =>
       option.getAttribute("data-testid")?.replace("project-switcher-entry-", "")
     );

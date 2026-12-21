@@ -41,7 +41,7 @@ test("generated lifecycle sequences keep the latest active run of every open ent
     publishTasks();
 
     const onSelectRun = vi.fn();
-    const view = render(<StatefulMiniPanel width={272} activeSessionId="" searchQuery="entity" onSearchQueryChange={vi.fn()} project={{ id: "project", label: "Project", projectId: "project", projectPath: "/repo", isCurrentProject: true, isFallback: false, sessions: [] }} deleteError={null} projectWarning={null} spawnOutlineBySessionId={new Map()} onSelect={vi.fn()} onDelete={vi.fn()} onSelectRun={onSelectRun} />);
+    const view = render(<StatefulMiniPanel width={272} activeSessionId="" searchQuery="entity" onSearchQueryChange={vi.fn()} projects={[{ id: "project", label: "Project", projectId: "project", projectPath: "/repo", isCurrentProject: true, isFallback: false, sessions: [] }]} deleteError={null} projectWarning={null} spawnOutlineBySessionId={new Map()} onSelect={vi.fn()} onDelete={vi.fn()} onSelectRun={onSelectRun} />);
     const check = async () => {
       const ready = await waitFor(() => {
         const visible = [...view.container.querySelectorAll<HTMLElement>("[data-run-id]")], ids = visible.map((r) => r.dataset.runId);

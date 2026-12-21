@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { commands, events, type ProjectScope } from "../bindings";
 import { queryClient } from "../query";
@@ -7,8 +7,11 @@ import { queryKeys } from "../query/queryKeys";
 import { applyCatalogEntries, readSessions } from "../query/localChatSessionQueries";
 import { hydrateLocalChatSessionIndex, summarizeLocalChatSession } from "../query/localChatPersistence";
 import {
-  getSelectedProjectScope, isCurrentProjectScopeGeneration,
-  useProjectScopeGeneration, useSelectedProjectScope,
+  getSelectedProjectScope,
+  isCurrentProjectScopeGeneration,
+  siblingProjectScope,
+  useProjectScopeGeneration,
+  useSelectedProjectScope,
 } from "../stores/projectSelection";
 import { localChatSessionTaskId } from "../utils/localChatSessionGroups";
 
@@ -43,64 +46,131 @@ function createCoalescedRefresh(reads: readonly unknown[], isDisposed: () => boo
   };
 }
 
+export interface HistoryProject {
+  projectId: string;
+  projectPath: string | null;
+}
+
+interface ProjectExclusions {
+  cached: ReadonlySet<string> | undefined;
+  active: ReadonlySet<string> | undefined;
+  full: ReadonlySet<string> | undefined;
+}
+
+export function projectChatVisibility(
+  { cached, active, full }: ProjectExclusions,
+  includeCompleted: boolean
+): { excluded: ReadonlySet<string>; completed: ReadonlySet<string> } {
+  const hidden = active ?? cached ?? EMPTY_IDS;
+  if (!includeCompleted || !full)
+    return { excluded: hidden, completed: EMPTY_IDS };
+
+  return {
+    excluded: full,
+    completed: new Set([...hidden].filter((id) => !full.has(id))),
+  };
+}
+
+function union(sets: readonly ReadonlySet<string>[]): ReadonlySet<string> {
+  return new Set(sets.flatMap((set) => [...set]));
+}
+
+function readsOf(results: UseQueryResult<ReadonlySet<string>>[]) {
+  return {
+    data: results.map((result) => result.data),
+    isError: results.some((result) => result.isError),
+    isFetching: results.some((result) => result.isFetching),
+  };
+}
+
 function isTaskChangeStale(
-  projectPath: string | null, taskId: string, completed: boolean,
-  activeKey: readonly unknown[], cachedKey: readonly unknown[]
+  owner: ProjectScope | null,
+  { projectId, projectPath }: HistoryProject,
+  taskId: string,
+  completed: boolean
 ): boolean {
-  const hidden = queryClient.getQueryData<ReadonlySet<string>>(activeKey) ?? queryClient.getQueryData<ReadonlySet<string>>(cachedKey);
+  const keys = queryKeys.localChatProjectHistory;
+  const hidden =
+    queryClient.getQueryData<ReadonlySet<string>>(keys.read(owner, projectId, false)) ??
+    queryClient.getQueryData<ReadonlySet<string>>(keys.cachedExclusions(owner, projectId));
+
   return Object.values(readSessions(projectPath)).some(
     (s) => localChatSessionTaskId(summarizeLocalChatSession(s)) === taskId && (hidden?.has(s.id) ?? false) !== completed
   );
 }
 
 export function useLocalChatProjectHistory({
-  projectId, projectPath, visible, includeCompleted,
-}: { projectId: string | null; projectPath: string | null; visible: boolean; includeCompleted: boolean }): LocalChatProjectHistoryView {
+  projects, visible, includeCompleted,
+}: { projects: readonly HistoryProject[]; visible: boolean; includeCompleted: boolean }): LocalChatProjectHistoryView {
   const scope = useSelectedProjectScope();
   const viewGeneration = useProjectScopeGeneration();
-  const owner = useMemo<ProjectScope | null>(() => (scope && projectId ? { ...scope, project_id: projectId } : null), [scope, projectId]);
-  const enabled = visible && !!projectId;
+  const keys = queryKeys.localChatProjectHistory;
 
-  const cached = useQuery({
-    queryKey: queryKeys.localChatProjectHistory.cachedExclusions(owner, projectId ?? ""),
-    enabled, staleTime: Infinity, gcTime: GC_TIME_MS,
-    queryFn: async () => {
-      const result = await commands.loadCachedLocalChatProjectExclusions(projectId ?? "");
-      return result.status === "ok" ? new Set(result.data) : EMPTY_IDS;
-    },
+  const cached = useQueries({
+    queries: projects.map(({ projectId }) => ({
+      queryKey: keys.cachedExclusions(siblingProjectScope(scope, projectId), projectId),
+      enabled: visible, staleTime: Infinity, gcTime: GC_TIME_MS,
+      queryFn: async (): Promise<ReadonlySet<string>> => {
+        const result = await commands.loadCachedLocalChatProjectExclusions(projectId);
+        return result.status === "ok" ? new Set(result.data) : EMPTY_IDS;
+      },
+    })),
+    combine: readsOf,
   }, queryClient);
 
-  const historyQuery = (completed: boolean) => ({
-    queryKey: queryKeys.localChatProjectHistory.read(owner, projectId ?? "", completed),
-    staleTime: 0, gcTime: GC_TIME_MS,
-    queryFn: () => readProjectHistory(viewGeneration, projectId ?? "", completed),
-  });
-  const active = useQuery({ ...historyQuery(false), enabled }, queryClient);
-  const full = useQuery({ ...historyQuery(true), enabled: enabled && includeCompleted }, queryClient);
+  const historyQueries = (completed: boolean) =>
+    projects.map(({ projectId }) => ({
+      queryKey: keys.read(siblingProjectScope(scope, projectId), projectId, completed),
+      enabled: visible && (!completed || includeCompleted), staleTime: 0, gcTime: GC_TIME_MS,
+      queryFn: () => readProjectHistory(viewGeneration, projectId, completed),
+    }));
+  const active = useQueries({ queries: historyQueries(false), combine: readsOf }, queryClient);
+  const full = useQueries({ queries: historyQueries(true), combine: readsOf }, queryClient);
 
-  const activeExcluded = active.data ?? cached.data ?? EMPTY_IDS;
-  const excludedIds = includeCompleted ? (full.data ?? activeExcluded) : activeExcluded;
-  const completedIds = useMemo(
-    () => (includeCompleted && full.data ? new Set([...activeExcluded].filter((id) => !full.data.has(id))) : EMPTY_IDS),
-    [includeCompleted, full.data, activeExcluded]
-  );
-  const shown = includeCompleted ? full : active;
-  const refetchShown = shown.refetch;
-  const retry = useCallback(() => { void refetchShown(); }, [refetchShown]);
+  const { excludedIds, completedIds } = useMemo(() => {
+    const visibility = active.data.map((activeIds, index) =>
+      projectChatVisibility(
+        { cached: cached.data[index], active: activeIds, full: full.data[index] },
+        includeCompleted
+      )
+    );
+
+    return {
+      excludedIds: union(visibility.map(({ excluded }) => excluded)),
+      completedIds: union(visibility.map(({ completed }) => completed)),
+    };
+  }, [active.data, cached.data, full.data, includeCompleted]);
+
+  const retry = useCallback(() => {
+    for (const { projectId } of projects) {
+      const queryKey = keys.read(siblingProjectScope(scope, projectId), projectId, includeCompleted);
+      if (queryClient.getQueryState(queryKey)?.status === "error") void queryClient.refetchQueries({ queryKey, exact: true });
+    }
+  }, [includeCompleted, keys, projects, scope]);
 
   useEffect(() => {
-    if (!projectId || !visible) return;
-    const reads = queryKeys.localChatProjectHistory.reads(owner, projectId);
-    const activeKey = queryKeys.localChatProjectHistory.read(owner, projectId, false);
-    const cachedKey = queryKeys.localChatProjectHistory.cachedExclusions(owner, projectId);
+    if (!projects.length || !visible) return;
+
     let disposed = false;
-    const refresh = createCoalescedRefresh(reads, () => disposed);
+    const refreshes = new Map(
+      projects.map((project) => {
+        const owner = siblingProjectScope(scope, project.projectId);
+        const refresh = createCoalescedRefresh(keys.reads(owner, project.projectId), () => disposed);
+        return [project.projectId, { project, owner, refresh }] as const;
+      })
+    );
 
     const subscriptions = [
-      listen<string>("websocket-state-changed", ({ payload }) => { if (payload === "connected") void refresh(); }),
+      listen<string>("websocket-state-changed", ({ payload }) => {
+        if (payload !== "connected") return;
+        for (const { refresh } of refreshes.values()) void refresh();
+      }),
       events.taskChangedEvent.listen(({ payload }) => {
-        if (disposed || !payload.task || payload.scope.project_id !== projectId || payload.scope.connection_id !== getSelectedProjectScope()?.connection_id) return;
-        if (isTaskChangeStale(projectPath, payload.task_id, payload.task.completed_at != null, activeKey, cachedKey)) void refresh();
+        const changed = refreshes.get(payload.scope.project_id);
+        if (disposed || !payload.task || !changed || payload.scope.connection_id !== getSelectedProjectScope()?.connection_id) return;
+
+        const completed = payload.task.completed_at != null;
+        if (isTaskChangeStale(changed.owner, changed.project, payload.task_id, completed)) void changed.refresh();
       }),
     ].map((sub) => sub.catch(() => {
       console.warn("[LocalChatProjectHistory] listener_failed");
@@ -111,8 +181,9 @@ export function useLocalChatProjectHistory({
       disposed = true;
       for (const sub of subscriptions) void sub.then((u) => { u(); });
     };
-  }, [owner, projectId, projectPath, visible]);
+  }, [keys, projects, scope, visible]);
 
+  const shown = includeCompleted ? full : active;
   return { excludedIds, completedIds, isError: shown.isError, isFetching: shown.isFetching, retry };
 }
 

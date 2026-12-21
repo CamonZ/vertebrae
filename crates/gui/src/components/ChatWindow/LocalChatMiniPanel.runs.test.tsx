@@ -27,7 +27,7 @@ vi.mock("../../hooks", () => ({
 const project: LocalChatSessionGroup = { id: "current", label: "Current", projectId: "project-current", projectPath: "/repo", isCurrentProject: true, isFallback: false, sessions: [] };
 const row = (id: string, taskId: string): LocalChatRunRow => ({ id, taskId, run: createMockTaskRun({ id, task_id: taskId, status: "waiting" }), label: "Delivery run", updatedAt: "2026-01-02T00:00:00Z", completed: false });
 const renderPanel = (overrides: Partial<Parameters<typeof LocalChatMiniPanel>[0]> = {}) => {
-  const props = { width: 272, activeSessionId: "", searchQuery: "", onSearchQueryChange: vi.fn(), project, deleteError: null, projectWarning: null, spawnOutlineBySessionId: new Map(), onSelect: vi.fn(), onDelete: vi.fn(), onSelectRun: vi.fn(), onSelectRunStep: vi.fn(), ...overrides };
+  const props = { width: 272, activeSessionId: "", searchQuery: "", onSearchQueryChange: vi.fn(), projects: [project], deleteError: null, projectWarning: null, spawnOutlineBySessionId: new Map(), onSelect: vi.fn(), onDelete: vi.fn(), onSelectRun: vi.fn(), onSelectRunStep: vi.fn(), ...overrides };
   return { props, view: render(<StatefulMiniPanel {...props} />) };
 };
 
@@ -71,7 +71,7 @@ describe("LocalChatMiniPanel run rows", () => {
     expect(screen.getByTestId("local-chat-history-load-more")).toHaveTextContent("Loading…"); v3.view.unmount();
 
     renderPanel({ onSelectRun: undefined }).view.unmount(); expect(mocks.enabled.at(-1)).toBe(false);
-    renderPanel({ project: undefined }).view.unmount(); expect(mocks.enabled.at(-1)).toBe(false);
+    mocks.enabled.length = 0; renderPanel({ projects: [] }).view.unmount(); expect(mocks.enabled).not.toContain(true);
 
     mocks.rows = []; mocks.hidden = 2;
     const v4 = renderPanel(); expect(screen.getByText(/No active chats/)).toBeInTheDocument(); v4.view.unmount();

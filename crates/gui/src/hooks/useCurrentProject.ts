@@ -5,7 +5,7 @@ import { useSelectedProjectScope } from "../stores/projectSelection";
 import { commands, type ProjectScope } from "../bindings";
 
 interface CurrentProject {
-  /** Last segment of the project path, shown in the title bar. */
+  /** Saved project slug, shown in the title bar. */
   name: string | null;
   /** Full filesystem path. */
   path: string | null;
@@ -25,18 +25,18 @@ export function cacheCurrentProject(
 
 async function loadCurrentProject(): Promise<CurrentProject> {
   try {
-    const result = await commands.getCurrentProject();
-    if (result.status === "ok" && result.data) {
-      const parts = result.data.split("/").filter(Boolean);
-      return {
-        name: parts[parts.length - 1] ?? null,
-        path: result.data,
-      };
-    }
+    const [name, path] = await Promise.all([
+      commands.getCurrentProject(),
+      commands.getCurrentProjectPath(),
+    ]);
+
+    return {
+      name: name.status === "ok" ? name.data : null,
+      path: path.status === "ok" ? path.data : null,
+    };
   } catch {
-    // Treat command failures the same as no loaded project.
+    return EMPTY;
   }
-  return EMPTY;
 }
 
 /**

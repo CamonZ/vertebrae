@@ -12,7 +12,7 @@ import {
   type SpawnOutlineItem,
 } from "./sessionListUtils";
 
-/** Load state of the selected project's history read, for the sidebar. */
+/** Load state of the shown projects' history read, for the sidebar. */
 export interface HistoryLoadState {
   isError: boolean;
   isFetching: boolean;
@@ -20,19 +20,19 @@ export interface HistoryLoadState {
 }
 
 /**
- * The maximized sidebar's view of the current project: catalog-filtered rows,
+ * The maximized sidebar's view of the shown projects: catalog-filtered rows,
  * their child outlines and the completed-chat preference.
  */
 export function useHistorySidebarModel({
   visible,
-  project,
+  projects,
   sessionList,
   spawnOutlineToken,
   discoveredChildOutlines,
   sessionQuery,
 }: {
   visible: boolean;
-  project: LocalChatSessionGroup | undefined;
+  projects: readonly LocalChatSessionGroup[];
   sessionList: string[];
   /** Changes when an open session's agent tool calls change. */
   spawnOutlineToken: string;
@@ -42,41 +42,53 @@ export function useHistorySidebarModel({
   // Sidebar-only, mount-scoped preference. Filtering never closes a pane or
   // stops runtime work.
   const [showCompletedHistory, setShowCompletedHistory] = useState(false);
+  const historyProjects = useMemo(
+    () =>
+      projects.flatMap(({ projectId, projectPath }) =>
+        projectId ? [{ projectId, projectPath }] : []
+      ),
+    [projects]
+  );
   const history = useLocalChatProjectHistory({
-    projectId: project?.projectId ?? null,
-    projectPath: project?.projectPath ?? null,
+    projects: historyProjects,
     visible,
     includeCompleted: showCompletedHistory,
   });
   const { excludedIds } = history;
 
-  const visibleHistoryProject = useMemo(() => {
-    if (!project) return undefined;
+  const visibleHistoryProjects = useMemo(() => {
     const shown = (session: { id: string }) => !excludedIds.has(session.id);
-    return {
+
+    return projects.map((project) => ({
       ...project,
       sessions: project.sessions.filter(shown),
       ...(project.allSessions && {
         allSessions: project.allSessions.filter(shown),
       }),
-    };
-  }, [project, excludedIds]);
+    }));
+  }, [projects, excludedIds]);
 
-  const hiddenSessions = useMemo(
+  const hiddenProjects = useMemo(
     () =>
-      project?.sessions.filter((session) => excludedIds.has(session.id)) ??
-      [],
-    [project, excludedIds]
+      projects.map((project) => ({
+        ...project,
+        sessions: project.sessions.filter((session) =>
+          excludedIds.has(session.id)
+        ),
+        allSessions: undefined,
+      })),
+    [projects, excludedIds]
+  );
+  const hiddenSessions = useMemo(
+    () => hiddenProjects.flatMap((project) => project.sessions),
+    [hiddenProjects]
   );
   const hiddenCompletedCount = useMemo(
     () =>
-      project && hiddenSessions.length
-        ? filterLocalChatSessionGroups(
-            [{ ...project, sessions: hiddenSessions, allSessions: undefined }],
-            sessionQuery
-          ).flatMap((group) => group.sessions).length
-        : 0,
-    [project, hiddenSessions, sessionQuery]
+      filterLocalChatSessionGroups(hiddenProjects, sessionQuery).flatMap(
+        (group) => group.sessions
+      ).length,
+    [hiddenProjects, sessionQuery]
   );
   const hiddenThreads = useMemo(
     () =>
@@ -91,8 +103,10 @@ export function useHistorySidebarModel({
   );
 
   const historyChildOutlines = useMemo(
-    () => buildHistoryChildOutlines(visibleHistoryProject?.sessions ?? []),
-    [visibleHistoryProject]
+    () => buildHistoryChildOutlines(
+        visibleHistoryProjects.flatMap((project) => project.sessions)
+      ),
+    [visibleHistoryProjects]
   );
 
   const spawnOutlineBySessionId = useMemo(() => {
@@ -144,15 +158,22 @@ export function useHistorySidebarModel({
 
   const matchingHistorySessions = useMemo(
     () =>
-      groupLocalChatSessionsByTicket(
-        filterLocalChatSessionGroups(
-          visibleHistoryProject ? [visibleHistoryProject] : [],
-          sessionQuery,
-          childProviderThreadIds,
-          nestedHistoryIds
-        ).flatMap((group) => group.sessions)
-      ).flatMap((group) => group.sessions),
-    [visibleHistoryProject, sessionQuery, childProviderThreadIds, nestedHistoryIds]
+      filterLocalChatSessionGroups(
+        visibleHistoryProjects,
+        sessionQuery,
+        childProviderThreadIds,
+        nestedHistoryIds
+      ).flatMap((project) =>
+        groupLocalChatSessionsByTicket(project.sessions).flatMap(
+          (group) => group.sessions
+        )
+      ),
+    [
+      visibleHistoryProjects,
+      sessionQuery,
+      childProviderThreadIds,
+      nestedHistoryIds,
+    ]
   );
 
   const historyLoad: HistoryLoadState = useMemo(
@@ -165,7 +186,7 @@ export function useHistorySidebarModel({
   );
 
   return {
-    visibleHistoryProject,
+    visibleHistoryProjects,
     spawnOutlineBySessionId,
     childProviderThreadIds,
     nestedHistoryIds,

@@ -66,6 +66,10 @@
   white-space: nowrap;
 }
 
+.project-switcher-row[data-kind="all"] .project-switcher-location {
+  font-family: var(--sans);
+}
+
 .project-switcher-error {
   display: flex;
   align-items: baseline;

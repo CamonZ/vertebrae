@@ -1,7 +1,8 @@
 import { useUIStore, type ChatPanelPresentation } from "../stores/uiStore";
 import { commands, type AssociationWorktree } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
-import { getProjectScopeGeneration } from "../stores/projectSelection";
+import { getProjectScopeGeneration, showsAllProjects } from "../stores/projectSelection";
+import { chooseChatProject } from "./chooseChatProject";
 import { loadMainChatWorktree } from "./chatAssociation/defaultWorktree";
 import { hasDurableLocalChatContent, projectPathMatches } from "./localChatPersistence";
 
@@ -60,7 +61,15 @@ export function applyChatIntent(intent: ChatIntent) {
     chat.setPanelOpen(after.panelOpen);
   }
 
-  if (opensWithoutSession(before, after, intent)) void resumeOrStartProjectChat(openRequest);
+  const startsChat = opensWithoutSession(before, after, intent) && !showsAllProjects();
+  if (startsChat) void resumeOrStartProjectChat(openRequest);
+}
+
+export function fillEmptyChatPanel() {
+  const { panelOpen, paneLayout } = useChatStore.getState();
+  const isEmpty = panelOpen && paneLayout.order.length === 0;
+
+  if (isEmpty && !showsAllProjects()) void resumeOrStartProjectChat(openRequest);
 }
 
 const isCurrentOpen = (request: number) => request === openRequest && useChatStore.getState().panelOpen;
@@ -81,7 +90,10 @@ export interface FreshChatTarget {
 
 export async function loadFreshChatTarget(): Promise<FreshChatTarget | null> {
   const generation = getProjectScopeGeneration();
-  const projectPath = await loadCurrentProjectPath();
+  const chosen = showsAllProjects() ? await chooseChatProject() : undefined;
+  if (chosen === null) return null;
+
+  const projectPath = chosen?.path ?? (await loadCurrentProjectPath());
   const mainWorktree = await loadMainChatWorktree(projectPath);
 
   return generation === getProjectScopeGeneration() ? { projectPath, mainWorktree } : null;

@@ -9,15 +9,17 @@ interface DestinationBase {
   key: string;
 }
 
+export type PageDestination = Extract<AppDestination, { kind: "page" }>;
+
 export type AppDestination =
-  | (DestinationBase & { kind: "page"; route: string })
+  | (DestinationBase & { kind: "page"; route: string; projectScoped: boolean })
   | (DestinationBase & { kind: "chat" });
 
 export const RAIL_DESTINATIONS: readonly AppDestination[] = [
-  { kind: "page", id: "tasks", label: "Tasks", key: "1", route: "/tasks" },
-  { kind: "page", id: "artifacts", label: "Artifacts", key: "2", route: "/artifacts" },
-  { kind: "page", id: "daemons", label: "Daemons", key: "3", route: "/daemons" },
-  { kind: "page", id: "design", label: "Atlas", key: "4", route: "/design" },
+  { kind: "page", id: "tasks", label: "Tasks", key: "1", route: "/tasks", projectScoped: true },
+  { kind: "page", id: "artifacts", label: "Artifacts", key: "2", route: "/artifacts", projectScoped: true },
+  { kind: "page", id: "daemons", label: "Daemons", key: "3", route: "/daemons", projectScoped: true },
+  { kind: "page", id: "design", label: "Atlas", key: "4", route: "/design", projectScoped: true },
   { kind: "chat", id: "chat", label: "Chat", key: "5" },
 ];
 
@@ -27,14 +29,15 @@ export const SETTINGS_DESTINATION: AppDestination = {
   label: "Settings",
   key: ",",
   route: "/settings",
+  projectScoped: false,
 };
 
 const APP_DESTINATIONS = [...RAIL_DESTINATIONS, SETTINGS_DESTINATION];
 const KEY_CODES: Record<string, readonly string[]> = { ",": ["Comma"] };
 
-export function pageDestinationAt(pathname: string): AppDestination | undefined {
+export function pageDestinationAt(pathname: string): PageDestination | undefined {
   return APP_DESTINATIONS.find(
-    (destination) =>
+    (destination): destination is PageDestination =>
       destination.kind === "page" &&
       (pathname === destination.route || pathname.startsWith(`${destination.route}/`))
   );
