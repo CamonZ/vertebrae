@@ -58,8 +58,12 @@ export function stepTransitions(
   return [...implicit, ...explicit, ...routes];
 }
 
+const SCHEMA_TYPES: ReadonlySet<string> = new Set(["llm_inference", "wait_children", "execute", "human_input"]);
+
+export const declaresOutputSchema = (type: string | undefined): boolean => type !== undefined && SCHEMA_TYPES.has(type);
+
 export function extractOutputSchema(cfg: Step | null | undefined): Record<string, unknown> | null {
   if (!cfg || !cfg.config || !("output_schema" in cfg.config)) return null;
-  if (cfg.step_type !== "llm_inference" && cfg.step_type !== "wait_children" && cfg.step_type !== "execute") return null;
+  if (!declaresOutputSchema(cfg.step_type)) return null;
   return (cfg.config.output_schema as Record<string, unknown> | null) ?? null;
 }

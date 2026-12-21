@@ -1,12 +1,17 @@
 import type { ReactNode } from "react";
-import type { PipelineStep, StepHarness, StepType } from "../../bindings";
+import type { SessionDirective, StepHarness, StepType } from "../../bindings";
 import { Toggle } from "../Toggle";
 import { STEP_HARNESS_LABELS } from "../WorkflowAtlas/inspector/stepHarnessOptions";
 import { StepTransitionsPicker } from "../WorkflowAtlas/inspector/StepTransitionsPicker";
 import { AgentConfigFields } from "./AgentConfigFields";
+import { ErrorText } from "./ErrorText";
 import { ChoiceField, CodeField, TextField, TokenListField } from "./fields";
 import { QuestionBuilder } from "./QuestionBuilder";
-import { harnessesFor, isPersistable, STEP_TYPES, stepTypeLabel, usesHarness, draftProviderId, withProvider, withType, type FieldErrors, type StepDraft } from "./stepDraft";
+import { RouteBuilder } from "./RouteBuilder";
+import { connectTargets } from "./routeDraft";
+import { SessionField } from "./SessionField";
+import { harnessesFor, holdsTransitionSessions, isPersistable, STEP_TYPES, stepTypeLabel, usesHarness, draftProviderId, withProvider, withType, type FieldErrors, type StepDraft } from "./stepDraft";
+import { holdsConversation, sourceOptions, stepById, type StepGraph } from "./stepGraph";
 import { isInference, modelOptions, providerHelp, providerOptions, selectedProvider, type StepProvider } from "./stepProviders";
 import { useStepProviders } from "./useStepProviders";
 
@@ -21,6 +26,11 @@ const TYPE_HELP: Record<StepType, string> = {
   human_input: "Pauses until a person answers.",
   stop: "Ends the run here; the task resumes at its next step.",
   finish: "Completes the task.",
+};
+
+const NEXT_STEPS_HELP: Partial<Record<StepType, string>> = {
+  route: "Where the rules may go; picking a destination above adds it here",
+  stop: "A stop step needs exactly one next step",
 };
 
 const TYPE_OPTIONS = STEP_TYPES.map((type) => ({ value: type, label: stepTypeLabel(type) }));
@@ -39,9 +49,14 @@ interface SectionProps {
   errors: FieldErrors;
   patch: (patch: Partial<StepDraft>) => void;
   provider: StepProvider;
+  graph: StepGraph;
 }
 
-function OutputSchemaField({ draft, errors, patch, required }: Omit<SectionProps, "provider"> & { required: boolean }) {
+interface OutputSchemaFieldProps extends Pick<SectionProps, "draft" | "errors" | "patch"> {
+  help?: string;
+}
+
+function OutputSchemaField({ draft, errors, patch, help = "Optional JSON Schema the output must match" }: OutputSchemaFieldProps) {
   return (
     <CodeField
       label="Output schema"
@@ -49,7 +64,7 @@ function OutputSchemaField({ draft, errors, patch, required }: Omit<SectionProps
       language="json"
       value={draft.outputSchema}
       onChange={(outputSchema) => { patch({ outputSchema }); }}
-      help={required ? "JSON Schema the script's result must match" : "Optional JSON Schema the output must match"}
+      help={help}
       error={errors.output_schema}
     />
   );
@@ -69,7 +84,7 @@ function LlmFields({ draft, errors, patch, provider }: SectionProps) {
       </Group>
 
       <Group title="Output">
-        <OutputSchemaField draft={draft} errors={errors} patch={patch} required={false} />
+        <OutputSchemaField draft={draft} errors={errors} patch={patch} />
       </Group>
     </>
   );
@@ -96,25 +111,62 @@ function ExecuteFields({ draft, errors, patch }: SectionProps) {
   return (
     <Group title="Script">
       <CodeField label="Rhai script" lines={12} language="rhai" value={draft.script} onChange={(script) => { patch({ script }); }} error={errors.script} />
-      <OutputSchemaField draft={draft} errors={errors} patch={patch} required />
+      <OutputSchemaField draft={draft} errors={errors} patch={patch} help="JSON Schema the script's result must match" />
       <CodeField label="Context" language="json" value={draft.context} onChange={(context) => { patch({ context }); }} help="Optional JSON object the script reads as inputs; inputs passed at dispatch win" error={errors.context} />
     </Group>
   );
 }
 
-function RouteFields({ draft, errors, patch }: SectionProps) {
+function RouteFields({ draft, errors, patch, graph }: SectionProps) {
   return (
     <Group title="Routing">
-      <CodeField label="Route config" lines={8} language="json" value={draft.routeConfig} onChange={(routeConfig) => { patch({ routeConfig }); }} help="Leave empty to save an unconfigured route" error={errors.route_config} />
+      <RouteBuilder
+        value={draft.route}
+        graph={graph}
+        errors={errors}
+        onChange={(route) => { patch({ route, transitions: connectTargets(draft.transitions, draft.route, route) }); }}
+      />
     </Group>
   );
 }
 
-function WaitFields(props: SectionProps) {
+function WaitFields({ draft, errors, patch, graph }: SectionProps) {
+  const forks = sourceOptions(graph, null, draft.childrenFork).map(({ value, label }) => ({ value, label: `Fork of ${label}` }));
+
   return (
-    <Group title="Output">
-      <OutputSchemaField {...props} required={false} />
-    </Group>
+    <>
+      <Group title="Children">
+        <ChoiceField
+          label="Children's conversation"
+          value={draft.childrenFork}
+          options={[{ value: "", label: "New conversation" }, ...forks]}
+          onChange={(childrenFork) => { patch({ childrenFork }); }}
+          help={draft.childrenFork ? "Each child run starts from a copy of that step's conversation" : "Each child run starts without earlier messages"}
+          error={errors.session}
+          testId="step-children-session"
+        />
+      </Group>
+
+      <Group title="Output">
+        <OutputSchemaField draft={draft} errors={errors} patch={patch} />
+      </Group>
+    </>
+  );
+}
+
+function GateFields({ draft, errors, patch }: SectionProps) {
+  return (
+    <>
+      <Group title="What to ask">
+        <CodeField label="Question" language="liquid" value={draft.question} onChange={(question) => { patch({ question }); }} help="What the person must answer and why; {{ task.title }} and friends are filled in at run time" error={errors.question} />
+        <TextField label="Role" multiline value={draft.role} onChange={(role) => { patch({ role }); }} help="Optional; how the agent that helps answer should behave" error={errors.role} />
+      </Group>
+
+      <Group title="Answer">
+        <TextField label="Answer artifact" mono value={draft.artifact} onChange={(artifact) => { patch({ artifact }); }} placeholder="e.g. release_decision" help="Optional; attaching an artifact with this name to the waiting run answers the step" error={errors.artifact} />
+        <OutputSchemaField draft={draft} errors={errors} patch={patch} help="Optional JSON Schema the answer must match; each property's description is the question for that field" />
+      </Group>
+    </>
   );
 }
 
@@ -124,6 +176,7 @@ const TYPE_FIELDS: Partial<Record<StepType, (props: SectionProps) => ReactNode>>
   execute: ExecuteFields,
   route: RouteFields,
   wait_children: WaitFields,
+  human_input: GateFields,
 };
 
 function TypeFields(props: SectionProps) {
@@ -131,7 +184,7 @@ function TypeFields(props: SectionProps) {
   return Fields ? <Fields {...props} /> : null;
 }
 
-function PersistenceFields({ draft, errors, patch }: SectionProps) {
+function PersistenceFields({ draft, errors, patch }: Pick<SectionProps, "draft" | "errors" | "patch">) {
   if (!isPersistable(draft.type)) return null;
 
   return (
@@ -143,7 +196,7 @@ function PersistenceFields({ draft, errors, patch }: SectionProps) {
       {draft.persist && (
         <TextField label="Artifact name" mono value={draft.artifactName} onChange={(artifactName) => { patch({ artifactName }); }} placeholder="e.g. review_findings" help="Later runs replace the artifact with this name" error={errors.persistence} />
       )}
-      {!draft.persist && errors.persistence && <p className="text-meta text-[var(--color-err)]">{errors.persistence}</p>}
+      {!draft.persist && errors.persistence && <ErrorText>{errors.persistence}</ErrorText>}
     </Group>
   );
 }
@@ -151,8 +204,7 @@ function PersistenceFields({ draft, errors, patch }: SectionProps) {
 interface StepFormProps {
   draft: StepDraft;
   errors: FieldErrors;
-  steps: readonly Pick<PipelineStep, "id" | "name">[];
-  selfId: string | null;
+  graph: StepGraph;
   typeEditable: boolean;
   onChange: (draft: StepDraft) => void;
 }
@@ -191,17 +243,55 @@ function HarnessOrProvider({ draft, errors, providers, selected, onChange }: Har
   return <ChoiceField label="Step harness" value={draft.harness} options={options} onChange={(harness) => { onChange({ ...draft, harness: harness as StepHarness }); }} testId="step-harness-select" />;
 }
 
-export function StepForm({ draft, errors, steps, selfId, typeEditable, onChange }: StepFormProps) {
+function NextSteps({ draft, errors, patch, graph }: Omit<SectionProps, "provider">) {
+  const isStop = draft.type === "stop";
+  const destinations = holdsTransitionSessions(draft.type) ? draft.transitions.filter((id) => holdsConversation(graph, id)) : [];
+
+  const setSession = (target: string, session: SessionDirective | null) => {
+    const others = Object.fromEntries(Object.entries(draft.sessions).filter(([id]) => id !== target));
+    patch({ sessions: session ? { ...others, [target]: session } : others });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <StepTransitionsPicker
+          label="Next steps"
+          help={NEXT_STEPS_HELP[draft.type] ?? "Optional; defaults to the step after it"}
+          {...(isStop && { limit: 1 })}
+          steps={graph.steps}
+          selfId={graph.selfId}
+          value={draft.transitions}
+          onChange={(transitions) => { patch({ transitions }); }}
+        />
+        {errors.transitions && <ErrorText>{errors.transitions}</ErrorText>}
+      </div>
+
+      {destinations.map((id) => (
+        <SessionField
+          key={id}
+          label={`Conversation in ${stepById(graph, id)?.name ?? id}`}
+          destinationId={id}
+          session={draft.sessions[id] ?? null}
+          graph={graph}
+          error={errors[`transition_sessions.${id}`]}
+          onChange={(session) => { setSession(id, session); }}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function StepForm({ draft, errors, graph, typeEditable, onChange }: StepFormProps) {
   const patch = (next: Partial<StepDraft>) => { onChange({ ...draft, ...next }); };
   const providers = useStepProviders(draft.type);
   const provider = selectedProvider(providers, draftProviderId(draft), draft.harness);
-  const isStop = draft.type === "stop";
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <input
-          autoFocus={selfId === null}
+          autoFocus={graph.selfId === null}
           aria-label="Step name"
           placeholder="Step name"
           aria-invalid={Boolean(errors.name)}
@@ -210,7 +300,7 @@ export function StepForm({ draft, errors, steps, selfId, typeEditable, onChange 
           onChange={(event) => { patch({ name: event.target.value }); }}
           className={`${BARE_FIELD} font-sans text-lg font-semibold leading-snug`}
         />
-        {errors.name && <p role="alert" className="text-meta text-[var(--color-err)]">{errors.name}</p>}
+        {errors.name && <ErrorText role="alert">{errors.name}</ErrorText>}
         <textarea
           aria-label="Goal"
           data-focus-halo="none"
@@ -235,22 +325,11 @@ export function StepForm({ draft, errors, steps, selfId, typeEditable, onChange 
         <HarnessOrProvider draft={draft} errors={errors} providers={providers} selected={provider} onChange={onChange} />
       </div>
 
-      <TypeFields draft={draft} errors={errors} patch={patch} provider={provider} />
+      <TypeFields draft={draft} errors={errors} patch={patch} provider={provider} graph={graph} />
 
-      <div className="flex flex-col gap-1">
-        <StepTransitionsPicker
-          label="Next steps"
-          help={isStop ? "A stop step needs exactly one next step" : "Optional; defaults to the step after it"}
-          {...(isStop && { limit: 1 })}
-          steps={steps}
-          selfId={selfId}
-          value={draft.transitions}
-          onChange={(transitions) => { patch({ transitions }); }}
-        />
-        {errors.transitions && <p className="text-meta text-[var(--color-err)]">{errors.transitions}</p>}
-      </div>
+      <NextSteps draft={draft} errors={errors} patch={patch} graph={graph} />
 
-      <PersistenceFields draft={draft} errors={errors} patch={patch} provider={provider} />
+      <PersistenceFields draft={draft} errors={errors} patch={patch} />
     </div>
   );
 }

@@ -1,28 +1,26 @@
 import type {
   CreateStepOptions,
-  ExecuteConfig,
   JsonValue,
-  LlmInferenceConfig,
-  RouteConfig,
+  SessionDirective,
   Step,
   StepHarness,
   StepType,
-  StructuredInferenceConfig,
   UpdateStepOptions,
 } from "../../bindings";
-import { formatStateInput, parseStateInput } from "../../utils/stepConfig";
 import { kindFor } from "../WorkflowAtlas/adapter/buildAtlasModel";
 import { KIND_LABELS } from "../WorkflowAtlas/stepKinds";
 import {
-  agentConfigDraft,
-  buildAgentConfig,
   EMPTY_AGENT_CONFIG,
   HARNESS_AGENT_KEYS,
   type AgentConfigDraft,
   type AgentConfigKey,
 } from "./agentConfig";
+import { sameJson } from "./jsonObjects";
+import { EMPTY_ROUTE, type RouteDraft, type RouteField } from "./routeDraft";
+import { buildConfig, configDraft, NAME_TOO_LONG, nameTooLong } from "./stepConfig";
+import { EMPTY_GRAPH, sessionError, type StepGraph } from "./stepGraph";
 import { DEFAULT_SYSTEM1_MODEL, type StepProvider } from "./stepProviders";
-import { EMPTY_QUESTIONS, questionsDraft, questionsValue, type QuestionsDraft } from "./structuredQuestions";
+import { EMPTY_QUESTIONS, type QuestionsDraft } from "./structuredQuestions";
 
 export const STEP_TYPES = [
   "llm_inference",
@@ -35,7 +33,7 @@ export const STEP_TYPES = [
   "finish",
 ] as const satisfies readonly StepType[];
 
-const PERSISTABLE: ReadonlySet<StepType> = new Set(["llm_inference", "structured_inference", "execute", "wait_children"]);
+const PERSISTABLE: ReadonlySet<StepType> = new Set(["llm_inference", "structured_inference", "execute", "wait_children", "human_input"]);
 
 export type StepField =
   | "name"
@@ -48,11 +46,18 @@ export type StepField =
   | "model"
   | "state"
   | "questions"
-  | "route_config"
+  | "session"
+  | "role"
+  | "question"
+  | "artifact"
   | "persistence"
+  | RouteField
+  | `transition_sessions.${string}`
   | `agent_config.${AgentConfigKey}`;
 
 export type FieldErrors = Partial<Record<StepField, string>>;
+
+export type TransitionSessions = Partial<Record<string, SessionDirective>>;
 
 export interface StepDraft {
   name: string;
@@ -60,6 +65,7 @@ export interface StepDraft {
   type: StepType;
   harness: StepHarness | null;
   transitions: string[];
+  sessions: TransitionSessions;
   prompt: string;
   agents: string[];
   skills: string[];
@@ -71,7 +77,11 @@ export interface StepDraft {
   model: string;
   state: string;
   questions: QuestionsDraft;
-  routeConfig: string;
+  route: RouteDraft;
+  childrenFork: string;
+  role: string;
+  question: string;
+  artifact: string;
   persist: boolean;
   artifactName: string;
 }
@@ -107,6 +117,7 @@ export function newStepDraft(type: StepType = "llm_inference"): StepDraft {
     type,
     harness: harnessFor(type, null),
     transitions: [],
+    sessions: {},
     prompt: "",
     agents: [],
     skills: [],
@@ -118,7 +129,11 @@ export function newStepDraft(type: StepType = "llm_inference"): StepDraft {
     model: structured ? DEFAULT_SYSTEM1_MODEL : "",
     state: "",
     questions: EMPTY_QUESTIONS,
-    routeConfig: "",
+    route: EMPTY_ROUTE,
+    childrenFork: "",
+    role: "",
+    question: "",
+    artifact: "",
     persist: false,
     artifactName: "",
   };
@@ -151,38 +166,9 @@ export function withProvider(draft: StepDraft, provider: StepProvider): StepDraf
   return { ...draft, harness: provider.harness, agent };
 }
 
-const pretty = (value: JsonValue | null | undefined): string =>
-  value === null || value === undefined ? "" : JSON.stringify(value, null, 2);
-
 function artifactNameOf(persistence: JsonValue | null | undefined): string {
   const artifact = (persistence as { artifact?: { logical_name?: unknown } } | null)?.artifact;
   return typeof artifact?.logical_name === "string" ? artifact.logical_name : "";
-}
-
-type ConfigReader = (config: NonNullable<Step["config"]>) => Partial<StepDraft>;
-
-const schemaOf = (config: object): string => pretty((config as { output_schema?: JsonValue | null }).output_schema);
-
-const CONFIG_READERS: Partial<Record<StepType, ConfigReader>> = {
-  llm_inference: (config) => {
-    const llm = config as LlmInferenceConfig;
-    return { prompt: llm.prompt ?? "", agents: llm.agents ?? [], skills: llm.skills ?? [], agent: agentConfigDraft(llm.agent_config), outputSchema: schemaOf(llm) };
-  },
-  structured_inference: (config) => {
-    const structured = config as StructuredInferenceConfig;
-    return { provider: structured.provider ?? "", model: structured.model ?? "", state: formatStateInput(structured.state), questions: questionsDraft(structured.questions) };
-  },
-  execute: (config) => {
-    const execute = config as ExecuteConfig;
-    return { script: execute.script, context: pretty(execute.context), outputSchema: schemaOf(execute) };
-  },
-  route: (config) => ({ routeConfig: pretty((config as RouteConfig).route_config) }),
-  wait_children: (config) => ({ outputSchema: schemaOf(config) }),
-};
-
-function configDraft(step: Step): Partial<StepDraft> {
-  const read = CONFIG_READERS[step.step_type];
-  return step.config && read ? read(step.config) : {};
 }
 
 export function draftFromStep(step: Step): StepDraft {
@@ -195,99 +181,15 @@ export function draftFromStep(step: Step): StepDraft {
     goal: step.goal ?? "",
     harness: step.harness ?? null,
     transitions: step.transitions_to,
+    sessions: step.transition_sessions ?? {},
     persist: artifactName !== "",
     artifactName,
   };
 }
 
-type Parsed = { value: JsonValue | null } | { error: string };
-
-interface JsonRules {
-  object?: boolean;
-  required?: string;
-}
-
-const isJsonObject = (value: JsonValue): boolean => value !== null && typeof value === "object" && !Array.isArray(value);
-
-function parseJson(raw: string, label: string, rules: JsonRules): Parsed {
-  if (raw.trim() === "") return rules.required ? { error: rules.required } : { value: null };
-
-  try {
-    const value = JSON.parse(raw) as JsonValue;
-    return rules.object && !isJsonObject(value) ? { error: `${label} must be a JSON object` } : { value };
-  } catch {
-    return { error: `${label} must be valid JSON` };
-  }
-}
-
-class ConfigBuilder {
-  readonly config: Record<string, JsonValue> = {};
-  readonly errors: FieldErrors = {};
-
-  json(field: StepField, raw: string, label: string, rules: JsonRules = { object: true }): void {
-    const parsed = parseJson(raw, label, rules);
-    if ("error" in parsed) this.errors[field] = parsed.error;
-    else this.config[field] = parsed.value;
-  }
-
-  required(field: StepField, value: string, message: string): void {
-    if (value.trim() === "") this.errors[field] = message;
-    else this.config[field] = value.trim();
-  }
-}
-
-function llmConfig(draft: StepDraft, builder: ConfigBuilder): void {
-  const agent = buildAgentConfig(draft.agent, draft.harness ?? "claude");
-
-  for (const [key, message] of Object.entries(agent.errors)) builder.errors[`agent_config.${key as AgentConfigKey}`] = message;
-  if (draft.harness === "acp" && !agent.config.provider) builder.errors["agent_config.provider"] = "Pick an ACP provider";
-
-  builder.config.prompt = draft.prompt === "" ? null : draft.prompt;
-  builder.config.agents = draft.agents;
-  builder.config.skills = draft.skills;
-  builder.config.agent_config = agent.config as Record<string, JsonValue>;
-  builder.json("output_schema", draft.outputSchema, "Output schema");
-}
-
-function structuredConfig(draft: StepDraft, builder: ConfigBuilder): void {
-  builder.required("provider", draft.provider, "Pick a provider");
-  builder.required("model", draft.model, "Pick a model");
-
-  if (draft.state.trim() === "") builder.errors.state = "Add the state the questions are asked about";
-  else builder.config.state = parseStateInput(draft.state);
-
-  const questions = questionsValue(draft.questions);
-  if ("error" in questions) builder.errors.questions = questions.error;
-  else builder.config.questions = questions.value;
-}
-
-function executeConfig(draft: StepDraft, builder: ConfigBuilder): void {
-  builder.config.version = 1;
-
-  if (draft.script.trim() === "") builder.errors.script = "Add a Rhai script";
-  else builder.config.script = draft.script;
-
-  builder.json("output_schema", draft.outputSchema, "Output schema", { object: true, required: "Add an output schema" });
-  builder.json("context", draft.context, "Context");
-}
-
-type ConfigWriter = (draft: StepDraft, builder: ConfigBuilder) => void;
-
-const CONFIG_WRITERS: Partial<Record<StepType, ConfigWriter>> = {
-  llm_inference: llmConfig,
-  structured_inference: structuredConfig,
-  execute: executeConfig,
-  route: (draft, builder) => { builder.json("route_config", draft.routeConfig, "Route config"); },
-  wait_children: (draft, builder) => { builder.json("output_schema", draft.outputSchema, "Output schema"); },
-};
-
-export function buildConfig(draft: StepDraft): { config: Record<string, JsonValue> | null; errors: FieldErrors } {
-  const write = CONFIG_WRITERS[draft.type];
-  if (!write) return { config: null, errors: {} };
-
-  const builder = new ConfigBuilder();
-  write(draft, builder);
-  return { config: builder.config, errors: builder.errors };
+function shapeError(type: StepType, config: Record<string, JsonValue> | null): string | null {
+  if (type === "structured_inference") return config?.questions ? null : "Saving needs questions";
+  return config?.output_schema ? null : "Saving needs an output schema";
 }
 
 function persistenceOf(draft: StepDraft, config: Record<string, JsonValue> | null): { value: JsonValue | null; error?: string } {
@@ -295,11 +197,10 @@ function persistenceOf(draft: StepDraft, config: Record<string, JsonValue> | nul
 
   const name = draft.artifactName.trim();
   if (name === "") return { value: null, error: "Name the artifact" };
+  if (nameTooLong(name)) return { value: null, error: NAME_TOO_LONG };
 
-  const shaped = draft.type === "structured_inference" ? config?.questions : config?.output_schema;
-  if (shaped === null || shaped === undefined) {
-    return { value: null, error: draft.type === "structured_inference" ? "Saving needs questions" : "Saving needs an output schema" };
-  }
+  const error = shapeError(draft.type, config);
+  if (error) return { value: null, error };
 
   return { value: { artifact: { logical_name: name } } };
 }
@@ -310,21 +211,36 @@ interface BuiltStep {
   errors: FieldErrors;
 }
 
-export function buildStep(draft: StepDraft): BuiltStep {
-  const { config, errors } = buildConfig(draft);
+export const holdsTransitionSessions = (type: StepType): boolean => type !== "route";
+
+function sessionsOf(draft: StepDraft): TransitionSessions {
+  if (!holdsTransitionSessions(draft.type)) return {};
+
+  return Object.fromEntries(Object.entries(draft.sessions).filter(([target]) => draft.transitions.includes(target)));
+}
+
+function sessionErrors(draft: StepDraft, graph: StepGraph): FieldErrors {
+  const checked = Object.entries(sessionsOf(draft)).map(([target, session]) => [`transition_sessions.${target}`, sessionError(graph, session, target)]);
+
+  return Object.fromEntries(checked.filter(([, error]) => error !== null)) as FieldErrors;
+}
+
+export function buildStep(draft: StepDraft, graph: StepGraph): BuiltStep {
+  const { config, errors } = buildConfig(draft, graph);
   const persistence = persistenceOf(draft, config);
 
   if (draft.name.trim() === "") errors.name = "Add a name";
   if (draft.type === "stop" && draft.transitions.length !== 1) errors.transitions = "A stop step needs exactly one next step";
   if (persistence.error) errors.persistence = persistence.error;
+  Object.assign(errors, sessionErrors(draft, graph));
 
   return { config, persistence: persistence.value, errors };
 }
 
 export const hasErrors = (errors: FieldErrors): boolean => Object.keys(errors).length > 0;
 
-export function createStepOptions(draft: StepDraft, workflowId: string, order: number): { options: CreateStepOptions } | { errors: FieldErrors } {
-  const built = buildStep(draft);
+export function createStepOptions(draft: StepDraft, workflowId: string, order: number, graph: StepGraph = EMPTY_GRAPH): { options: CreateStepOptions } | { errors: FieldErrors } {
+  const built = buildStep(draft, graph);
   if (hasErrors(built.errors)) return { errors: built.errors };
 
   return {
@@ -334,6 +250,7 @@ export function createStepOptions(draft: StepDraft, workflowId: string, order: n
       goal: draft.goal.trim() || null,
       order,
       transitions_to: draft.transitions,
+      transition_sessions: sessionsOf(draft),
       step_type: draft.type,
       harness: usesHarness(draft.type) ? draft.harness : null,
       config: built.config,
@@ -342,8 +259,16 @@ export function createStepOptions(draft: StepDraft, workflowId: string, order: n
   };
 }
 
-export function updateStepOptions(draft: StepDraft, step: Step & { id: string }): { options: UpdateStepOptions } | { errors: FieldErrors } {
-  const built = buildStep(draft);
+function changedSessions(draft: StepDraft, step: Step): Record<string, SessionDirective | null> {
+  const before = step.transition_sessions ?? {};
+  const after = sessionsOf(draft);
+
+  const changed = draft.transitions.filter((target) => !sameJson((after[target] ?? null) as JsonValue, (before[target] ?? null) as JsonValue));
+  return Object.fromEntries(changed.map((target) => [target, after[target] ?? null]));
+}
+
+export function updateStepOptions(draft: StepDraft, step: Step & { id: string }, graph: StepGraph = EMPTY_GRAPH): { options: UpdateStepOptions } | { errors: FieldErrors } {
+  const built = buildStep(draft, graph);
   if (hasErrors(built.errors)) return { errors: built.errors };
 
   const transitionsChanged = draft.transitions.join("\n") !== step.transitions_to.join("\n");
@@ -359,6 +284,7 @@ export function updateStepOptions(draft: StepDraft, step: Step & { id: string })
       clear_persistence_options: built.persistence === null,
       order: null,
       transitions_to: transitionsChanged ? draft.transitions : null,
+      transition_sessions: changedSessions(draft, step),
     },
   };
 }

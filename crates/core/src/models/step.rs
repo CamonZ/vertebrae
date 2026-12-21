@@ -784,6 +784,13 @@ impl StepUpdate {
         self
     }
 
+    pub fn sets_route_config(&self) -> bool {
+        self.config
+            .as_ref()
+            .and_then(|config| config.get("route_config"))
+            .is_some_and(|route_config| !route_config.is_null())
+    }
+
     /// Whether this update rewrites the step's outgoing transitions.
     pub fn changes_transitions(&self) -> bool {
         self.transitions_to.is_some() || !self.transition_sessions.is_empty()

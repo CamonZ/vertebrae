@@ -8474,6 +8474,7 @@ dependencies = [
  "chrono",
  "dirs",
  "fs2",
+ "hegeltest",
  "log",
  "reqwest",
  "serde",

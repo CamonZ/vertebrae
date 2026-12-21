@@ -29,7 +29,7 @@ const variantClasses: Record<ChipVariant, string> = {
 };
 
 const activeClasses =
-  "bg-[var(--color-accent-wash)] border-[var(--color-accent)] text-[var(--color-accent)]";
+  "cursor-pointer bg-[var(--color-accent-wash)] border-[var(--color-accent)] text-[var(--color-accent)]";
 
 /**
  * Compact label. Filter chips toggle on click; input chips can be dismissed.
@@ -49,8 +49,7 @@ export function Chip({
 
   const classes = [
     base,
-    variantClasses[variant],
-    active && activeClasses,
+    active ? activeClasses : variantClasses[variant],
     disabled && "opacity-50 cursor-not-allowed",
     className,
   ]

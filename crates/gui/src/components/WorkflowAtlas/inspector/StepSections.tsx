@@ -1,5 +1,6 @@
 import type {
   ExecuteConfig,
+  HumanInputConfig,
   LlmInferenceConfig,
   RouteConfig,
   Step,
@@ -11,6 +12,7 @@ import { SchemaTree } from "../../StepDetail/SchemaTree";
 import type { Kind } from "../layout/types";
 import { RhaiScript } from "./RhaiScript";
 import { routeDecisions, type RouteDecision, type SessionEntry } from "./routeSessions";
+import { declaresOutputSchema } from "./stepTransitions";
 
 export function SessionTag({
   entry, testId, stepName,
@@ -86,12 +88,31 @@ function PromptSection({ cfg, kind, isLoading }: { cfg: Step | null | undefined;
   );
 }
 
+function GateSections({ gate, isLoading }: { gate: HumanInputConfig | null; isLoading: boolean }) {
+  return (
+    <>
+      <section className="wfd-sec" data-testid="gate-question-section">
+        <div className="wfd-lbl">Question</div>
+        {gate?.question ? <LiquidHighlight source={gate.question} /> : <div className="wfd-placeholder">{isLoading ? "Loading…" : "No question set"}</div>}
+      </section>
+      <section className="wfd-sec" data-testid="gate-role-section">
+        <div className="wfd-lbl">Answering</div>
+        {gate?.role && <div className="wfd-text">{gate.role}</div>}
+        <div className="wfd-row"><span className="rk">Answer artifact</span><PillOrNone value={gate?.artifact} /></div>
+      </section>
+    </>
+  );
+}
+
 export function StepBodyPrompt({ cfg, kind, isLoading }: { cfg: Step | null | undefined; kind: Kind; isLoading: boolean }) {
   if (cfg?.step_type === "structured_inference") {
     return <StructuredStateSection state={(cfg.config as StructuredInferenceConfig | null)?.state ?? null} isLoading={isLoading} />;
   }
   if (cfg?.step_type === "execute") {
     return <ExecuteScriptSection script={(cfg.config as ExecuteConfig | null)?.script} isLoading={isLoading} />;
+  }
+  if (cfg?.step_type === "human_input") {
+    return <GateSections gate={cfg.config as HumanInputConfig | null} isLoading={isLoading} />;
   }
   return <PromptSection cfg={cfg} kind={kind} isLoading={isLoading} />;
 }
@@ -188,11 +209,10 @@ export function SchemaAndQuestionsSections({
   outputSchema: Record<string, unknown> | null;
 }) {
   const t = cfg?.step_type;
-  const showSchema = t === "llm_inference" || t === "wait_children" || t === "execute";
   return (
     <>
       {cfg && t === "structured_inference" && <QuestionsSection cfg={cfg} isLoading={isLoading} />}
-      {showSchema && <OutputSchemaSection outputSchema={outputSchema} isLoading={isLoading} />}
+      {declaresOutputSchema(t) && <OutputSchemaSection outputSchema={outputSchema} isLoading={isLoading} />}
     </>
   );
 }

@@ -19,6 +19,7 @@ import {
 import { requireProjectScope, useProjectScopeGeneration } from "../../../stores/projectSelection";
 import { StepEditForm } from "../../StepPanel/StepEditForm";
 import { stepTypeLabel } from "../../StepPanel/stepDraft";
+import { useStepGraph } from "../../StepPanel/useStepGraph";
 import { refreshWorkflowTopology } from "../../WorkflowPanel/useWorkflowEdits";
 import { orderedSteps } from "../../WorkflowPanel/workflowSteps";
 import { useWorkflowNavigation, type WorkflowNavigation } from "../../WorkflowPanel/workflowNavigation";
@@ -261,6 +262,7 @@ const editableStep = (cfg: Step | null | undefined): (Step & { id: string }) | n
 function StepInspectorContent({ workflows, workflow, stepId, target, onClose, onDeleted }: StepInspectorProps) {
   const { scope, navigation, workflowSteps, idx, step, cfg, isLoading, refetch, sessionEntries } = useStepInspectorData(workflows, workflow, stepId, target);
   const [editing, setEditing] = useState(false);
+  const graph = useStepGraph(editing ? workflow : undefined, workflows, stepId, target ?? SELECTED_PROJECT_TARGET);
   const { removing, error, remove } = useStepRemoval(scope, step, onDeleted);
 
   useEffect(() => { setEditing(false); }, [stepId]);
@@ -292,7 +294,7 @@ function StepInspectorContent({ workflows, workflow, stepId, target, onClose, on
       {error && <div role="alert" className="wfd-error">{error}</div>}
 
       {editing && editable && scope ? (
-        <StepEditForm step={editable} steps={workflowSteps} scope={scope} onSaved={saved} onCancel={() => { setEditing(false); }} />
+        <StepEditForm step={editable} graph={graph} scope={scope} onSaved={saved} onCancel={() => { setEditing(false); }} />
       ) : (
         <StepDetailsBody
           cfg={cfg} step={step} workflowId={workflow.id} isLoading={isLoading} kindCls={kindCls} typeLabel={typeLabel}

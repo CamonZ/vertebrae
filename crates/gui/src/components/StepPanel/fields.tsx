@@ -3,8 +3,9 @@ import { OWNS_ESCAPE_ATTRIBUTE } from "../../hooks/useGlassPanel";
 import { Button } from "../atoms/Button";
 import { Chip } from "../atoms/Chip";
 import { Input, Textarea } from "../atoms/Input";
-import { Select } from "../atoms/Select";
+import { Select, type SelectOption } from "../atoms/Select";
 import { PanelCode, type PanelCodeProps } from "../shared/PanelCode";
+import { ErrorText } from "./ErrorText";
 import { addTokens } from "./tokens";
 
 interface ControlProps {
@@ -34,7 +35,7 @@ export function Field({ label, help, error, action, children }: FieldProps) {
         {action}
       </div>
       {children({ id, invalid: Boolean(error), describedBy })}
-      {error && <p id={errorId} className="text-meta text-[var(--color-err)]">{error}</p>}
+      {error && <ErrorText id={errorId}>{error}</ErrorText>}
       {help && <p id={helpId} className="text-meta text-[var(--color-fg-faint)]">{help}</p>}
     </div>
   );
@@ -71,7 +72,7 @@ export function TextField({ label, value, onChange, help, error, placeholder, mu
 interface ChoiceFieldProps {
   label: string;
   value: string;
-  options: readonly { value: string; label: string }[];
+  options: readonly SelectOption[];
   onChange: (value: string) => void;
   help?: ReactNode;
   error?: string | undefined;
@@ -171,21 +172,19 @@ function ExpandedCode({ label, error, onClose, children }: ExpandedCodeProps) {
         </span>
       </div>
       <div className="min-h-0 flex-1">{children}</div>
-      {error && <p className="text-meta text-[var(--color-err)]">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
     </div>
   );
 }
 
-interface TokenListFieldProps {
+interface TokenListProps extends Partial<ControlProps> {
   label: string;
   value: readonly string[];
   onChange: (value: string[]) => void;
   placeholder: string;
-  help?: ReactNode;
-  error?: string | undefined;
 }
 
-export function TokenListField({ label, value, onChange, placeholder, help, error }: TokenListFieldProps) {
+export function TokenList({ id, invalid = false, describedBy, label, value, onChange, placeholder }: TokenListProps) {
   const [text, setText] = useState("");
 
   const commit = () => {
@@ -203,32 +202,41 @@ export function TokenListField({ label, value, onChange, placeholder, help, erro
   };
 
   return (
-    <Field label={label} help={help} error={error}>
-      {({ id, invalid, describedBy }) => (
-        <div className="flex flex-col gap-1.5">
-          {value.length > 0 && (
-            <ul className="flex flex-wrap gap-1" aria-label={label}>
-              {value.map((token) => (
-                <li key={token}>
-                  <Chip variant="input" dismissLabel={`Remove ${token}`} onDismiss={() => { onChange(value.filter((other) => other !== token)); }}>
-                    {token}
-                  </Chip>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Input
-            id={id}
-            invalid={invalid}
-            aria-describedby={describedBy}
-            value={text}
-            placeholder={placeholder}
-            onChange={(event) => { setText(event.target.value); }}
-            onKeyDown={onKeyDown}
-            onBlur={commit}
-          />
-        </div>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {value.length > 0 && (
+        <ul className="flex flex-wrap gap-1" aria-label={label}>
+          {value.map((token) => (
+            <li key={token}>
+              <Chip variant="input" dismissLabel={`Remove ${token}`} onDismiss={() => { onChange(value.filter((other) => other !== token)); }}>
+                {token}
+              </Chip>
+            </li>
+          ))}
+        </ul>
       )}
+      <Input
+        {...(id === undefined ? { "aria-label": label } : { id })}
+        invalid={invalid}
+        aria-describedby={describedBy}
+        value={text}
+        placeholder={placeholder}
+        onChange={(event) => { setText(event.target.value); }}
+        onKeyDown={onKeyDown}
+        onBlur={commit}
+      />
+    </div>
+  );
+}
+
+interface TokenListFieldProps extends Omit<TokenListProps, keyof ControlProps> {
+  help?: ReactNode;
+  error?: string | undefined;
+}
+
+export function TokenListField({ help, error, ...list }: TokenListFieldProps) {
+  return (
+    <Field label={list.label} help={help} error={error}>
+      {(control) => <TokenList {...control} {...list} />}
     </Field>
   );
 }

@@ -6,9 +6,10 @@ import { useProjectQueryTarget, type ProjectTarget } from "../../query/projectTa
 import { useUIStore } from "../../stores/uiStore";
 import { DraftPanel, type DraftPanelExit } from "../panels/DraftPanel";
 import { refreshWorkflowTopology } from "../WorkflowPanel/useWorkflowEdits";
-import { nextStepOrder, orderedSteps } from "../WorkflowPanel/workflowSteps";
+import { nextStepOrder } from "../WorkflowPanel/workflowSteps";
 import { createStepOptions, newStepDraft, type StepDraft } from "./stepDraft";
 import { StepForm } from "./StepForm";
+import { useStepGraph } from "./useStepGraph";
 import { useStepSubmit } from "./useStepSubmit";
 
 interface StepDraftPanelProps extends DraftPanelExit {
@@ -21,23 +22,23 @@ const INITIAL = newStepDraft();
 export function StepDraftPanel({ workflowId, target, closing, onExitAnimationEnd, onClose }: StepDraftPanelProps) {
   const { scope } = useProjectQueryTarget(target);
   const { summary } = usePipelineSummary(target);
-  const workflow = summary?.workflows.find((candidate) => candidate.id === workflowId);
-  const steps = workflow ? orderedSteps(workflow) : [];
+  const workflows = summary?.workflows ?? [];
+  const workflow = workflows.find((candidate) => candidate.id === workflowId);
+  const workflowName = workflow?.name ?? "Workflow";
+  const graph = useStepGraph(workflow, workflows, null, target);
 
   const [draft, setDraft] = useState<StepDraft>(INITIAL);
-  const { errors, formError, busy, submit } = useStepSubmit(draft.type);
 
   const backToWorkflow = () => { useUIStore.getState().openWorkflow(workflowId, target); };
 
-  const create = () => {
-    if (!scope || busy) return;
+  const built = createStepOptions(draft, workflowId, nextStepOrder(workflow?.workflow_steps ?? []), graph);
+  const { fieldsRef, errors, formError, busy, submit } = useStepSubmit(draft, built, async (options) => {
+    if (!scope) return;
 
-    void submit(createStepOptions(draft, workflowId, nextStepOrder(steps)), async (options) => {
-      await unwrapCommand(commands.createStep(options, scope));
-      await refreshWorkflowTopology(scope);
-      backToWorkflow();
-    });
-  };
+    await unwrapCommand(commands.createStep(options, scope));
+    await refreshWorkflowTopology(scope);
+    backToWorkflow();
+  });
 
   return (
     <DraftPanel
@@ -45,8 +46,8 @@ export function StepDraftPanel({ workflowId, target, closing, onExitAnimationEnd
       draft={draft}
       touched={JSON.stringify(draft) !== JSON.stringify(INITIAL)}
       heading={(requestLeave) => (
-        <button type="button" className="min-w-0 flex-1 truncate text-left text-secondary font-medium text-[var(--color-fg-mute)] hover:text-[var(--color-fg)]" title={`Back to ${workflow?.name ?? "workflow"}`} onClick={requestLeave}>
-          {workflow?.name ?? "Workflow"} <span aria-hidden="true">›</span> New step
+        <button type="button" className="min-w-0 flex-1 truncate text-left text-secondary font-medium text-[var(--color-fg-mute)] hover:text-[var(--color-fg)]" title={`Back to ${workflowName}`} onClick={requestLeave}>
+          {workflowName} <span aria-hidden="true">›</span> New step
         </button>
       )}
       formLabel="New step"
@@ -55,11 +56,13 @@ export function StepDraftPanel({ workflowId, target, closing, onExitAnimationEnd
       className="workflow-atlas"
       testId="step-draft-panel"
       formTestId="step-create-editor"
-      onSubmit={create}
+      onSubmit={() => { void submit(); }}
       onLeave={backToWorkflow}
       onClose={onClose}
     >
-      <StepForm draft={draft} errors={errors} steps={steps} selfId={null} typeEditable onChange={setDraft} />
+      <div ref={fieldsRef}>
+        <StepForm draft={draft} errors={errors} graph={graph} typeEditable onChange={setDraft} />
+      </div>
     </DraftPanel>
   );
 }
