@@ -353,7 +353,7 @@
       "tsc": 13
     },
     "src/components/MachineDiagram/flow/composite.ts": {
-      "tsc": 28
+      "tsc": 20
     },
     "src/components/MachineDiagram/flow/crossings.test.ts": {
       "tsc": 5

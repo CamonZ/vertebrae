@@ -11,6 +11,11 @@ export interface PanZoomContent {
   h: number;
 }
 
+export interface PanZoomBox extends PanZoomContent {
+  x: number;
+  y: number;
+}
+
 export interface UsePanZoomOptions {
   initialTransform?: PanZoomTransform;
   enabled?: boolean;
@@ -18,7 +23,7 @@ export interface UsePanZoomOptions {
   max?: number;
   pad?: number;
   scale?: number;
-  fitBounds?: { x: number; y: number; w: number; h: number } | null;
+  fitBounds?: PanZoomBox | null;
   fitMax?: number;
 }
 
@@ -32,9 +37,11 @@ export interface UsePanZoomResult {
   zoomIn: () => void;
   zoomOut: () => void;
   reveal: (x: number, y: number) => void;
+  frame: (box: PanZoomBox) => void;
   reset: () => void;
 }
 
+const FRAME_MAX_SCALE = 1;
 const ZOOM_STEP = 1.18;
 const WHEEL_SENSITIVITY = 0.0016;
 
@@ -46,6 +53,14 @@ export function fitTransform(
   if (cw < 2 || ch < 2 || content.w <= 0 || content.h <= 0) return null;
   const s = clamp(Math.min((cw - pad) / content.w, (ch - pad) / content.h), min, max);
   return { s, x: (cw - content.w * s) / 2, y: (ch - content.h * s) / 2 };
+}
+
+export function frameTransform(
+  cw: number, ch: number, box: PanZoomBox, min: number, max: number, pad: number,
+): PanZoomTransform | null {
+  const fitted = fitTransform(cw, ch, box, min, max, pad);
+
+  return fitted && { ...fitted, x: fitted.x - box.x * fitted.s, y: fitted.y - box.y * fitted.s };
 }
 
 export function zoomAt(
@@ -121,13 +136,14 @@ export function usePanZoom(
       moved.current = true;
       setT((p) => zoomAt(p, factor, el.clientWidth / 2, el.clientHeight / 2, min, max));
     };
-    const autofit = () => {
+    const show = (box: PanZoomBox, limit: number) => {
       const el = ref.current;
       if (!el) return;
-      const c = fitBoundsRef.current ?? { x: 0, y: 0, ...contentRef.current };
-      const next = fitTransform(el.clientWidth, el.clientHeight, c, min, fitMax, pad);
-      if (next) setT({ ...next, x: next.x - c.x * next.s, y: next.y - c.y * next.s });
+
+      const next = frameTransform(el.clientWidth, el.clientHeight, box, min, limit, pad);
+      if (next) setT(next);
     };
+    const autofit = () => { show(fitBoundsRef.current ?? { x: 0, y: 0, ...contentRef.current }, fitMax); };
     const reveal = (worldX: number, worldY: number) => {
       const vp = ref.current;
       if (!vp) return;
@@ -143,6 +159,7 @@ export function usePanZoom(
       _autofit: autofit,
       fit: () => { moved.current = false; autofit(); },
       reveal,
+      frame: (box: PanZoomBox) => { moved.current = true; show(box, Math.min(FRAME_MAX_SCALE, max)); },
       zoomIn: () => { zoomCenter(ZOOM_STEP); },
       zoomOut: () => { zoomCenter(1 / ZOOM_STEP); },
       reset: () => { moved.current = true; setT({ s: 1, x: 0, y: 0 }); },
@@ -160,6 +177,6 @@ export function usePanZoom(
   return {
     transform: `translate(${String(t.x)}px,${String(t.y)}px) scale(${String(t.s)})`,
     scale: t.s, x: t.x, y: t.y, userControlled: moved.current,
-    fit: api.fit, reveal: api.reveal, zoomIn: api.zoomIn, zoomOut: api.zoomOut, reset: api.reset,
+    fit: api.fit, reveal: api.reveal, frame: api.frame, zoomIn: api.zoomIn, zoomOut: api.zoomOut, reset: api.reset,
   };
 }

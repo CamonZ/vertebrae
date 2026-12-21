@@ -5,7 +5,7 @@ import { routeDecisions, transitionSessionLabels, type RouteDecision } from "../
 import type { AtlasSelection } from "../inspector/selection";
 import type { AtlasStep, AtlasWorkflow, Kind } from "../layout/types";
 import { buildAtlasModel } from "./buildAtlasModel";
-import { buildHandoffsAndStations, type HandoffContext } from "./machineFlowHandoffs";
+import { buildHandoffs, type HandoffContext } from "./machineFlowHandoffs";
 import {
   flowViewOrder,
   handoffOrder,
@@ -13,7 +13,6 @@ import {
   workflowName,
   type Anchor,
   type AtlasMachineFlow,
-  type FlowViewOptions,
   type MachineTransition,
 } from "./machineFlowOrder";
 
@@ -23,7 +22,6 @@ export {
   handoffOrder,
   machineId,
   type AtlasMachineFlow,
-  type FlowViewOptions,
   type MachineTransition,
 } from "./machineFlowOrder";
 
@@ -53,7 +51,6 @@ interface BuildState extends HandoffContext {
   readonly counts: Map<string, { total: number; running: number }>;
   readonly testIds: Map<string, string>;
   readonly destinations: Map<string, string>;
-  readonly stations: Set<string>;
   readonly searchNames: Map<string, string>;
   readonly kinds: Map<string, Kind>;
   readonly stepPart: (wf: string, step: string) => string;
@@ -209,7 +206,7 @@ function createBuildState(
   summary: PipelineSummary,
   routeConfigs: ReadonlyMap<string, JsonValue | null>,
   context: PipelineSummary | undefined,
-  flowView: FlowViewOptions | undefined,
+  entries: ReadonlySet<string> | undefined,
   stepOrder: Map<string, number>,
 ): BuildState {
   const parts: PartSpec[] = [];
@@ -222,18 +219,16 @@ function createBuildState(
   const testIds = new Map<string, string>();
   const diagnostics: string[] = [];
   const destinations = new Map<string, string>();
-  const stations = new Set<string>();
   const searchNames = new Map<string, string>();
   const kinds = new Map<string, Kind>();
   const workflows = new Map(summary.workflows.map((wf) => [wf.id, wf]));
   const known = new Map((context ?? summary).workflows.map((wf) => [wf.id, wf]));
   const anchors = new Map<string, Anchor>();
   const stubs = new Set<string>();
-  const collapsed = (id: string) => Boolean(flowView && !flowView.expanded.has(id));
   const endpoint = (wf: string) => machineId("workflow", wf);
   const stepPart = (wf: string, step: string) => machineId("step", wf, step);
 
-  const stub = (direction: "out" | "in", inside: string, outside: PipelineWorkflow, where = "outside this view") => {
+  const stub = (direction: "out" | "in", inside: string, outside: PipelineWorkflow) => {
     const id = machineId("stub", direction, inside, outside.id);
     if (!stubs.has(id)) {
       stubs.add(id);
@@ -243,7 +238,7 @@ function createBuildState(
       parts.push({
         id, kind: "topology endpoint", scale: 0.5,
         label: direction === "out" ? `→ ${outside.name}` : `${outside.name} →`,
-        job: direction === "out" ? `Handoff to ${outside.name}, ${where}` : `Handoff from ${outside.name}, ${where}`,
+        job: direction === "out" ? `Handoff to ${outside.name}, outside this view` : `Handoff from ${outside.name}, outside this view`,
       });
     }
     return id;
@@ -258,7 +253,6 @@ function createBuildState(
   };
 
   const target = (wf: PipelineWorkflow, requested: string | null) => {
-    if (collapsed(wf.id)) return { part: endpoint(wf.id), step: "" };
     const step = destination(wf, requested);
     return { part: step ? stepPart(wf.id, step) : endpoint(wf.id), step };
   };
@@ -279,26 +273,19 @@ function createBuildState(
   };
 
   return {
-    summary, context, flowView, routeConfigs, stepOrder, workflows, known, parts, rails, regions,
-    selections, transitions, returns, counts, testIds, diagnostics, destinations, stations,
-    searchNames, kinds, anchors, stubs, collapsed, endpoint, stepPart, stub, target, rail,
+    summary, context, entries, routeConfigs, stepOrder, workflows, known, parts, rails, regions,
+    selections, transitions, returns, counts, testIds, diagnostics, destinations,
+    searchNames, kinds, anchors, endpoint, stepPart, stub, target, rail,
   };
 }
 
 function buildWorkflowEntry(st: BuildState, wf: AtlasWorkflow, steps: readonly AtlasStep[]): void {
   const id = st.endpoint(wf.id);
   st.anchors.set(id, { workflow: wf.id, slot: "own" });
-  if (st.collapsed(wf.id)) {
-    st.destinations.set(id, wf.id);
-    st.stations.add(id);
-    st.searchNames.set(id, workflowName(wf));
-    st.counts.set(id, { total: wf.total, running: wf.running });
-    st.testIds.set(id, `workflow-station-${workflowName(wf)}`);
-    return;
-  }
   st.selections.set(id, { type: "workflow", workflowId: wf.id });
   st.selections.set(machineId("region", wf.id), { type: "workflow", workflowId: wf.id });
   st.counts.set(id, { total: wf.total, running: wf.running });
+  st.testIds.set(machineId("region", wf.id), `workflow-region-${workflowName(wf)}`);
   const handsOff = st.workflows.get(wf.id)?.transitions.some((t) => st.workflows.has(t.to_workflow_id) || (Boolean(st.context) && st.known.has(t.to_workflow_id))) ?? false;
   st.parts.push({ id, kind: "topology endpoint", label: handsOff ? "handoffs" : "no handoffs", job: "Logical workflow handoff endpoint; runtime source step unknown", scale: 0.5 });
   const members = [id];
@@ -312,23 +299,24 @@ export function buildMachineFlow(
   routeConfigs: ReadonlyMap<string, JsonValue | null> = new Map(),
   scope = "",
   context?: PipelineSummary,
-  flowView?: FlowViewOptions,
+  entries?: ReadonlySet<string>,
 ): AtlasMachineFlow {
   const model = buildAtlasModel(summary, routeConfigs);
-  const st = createBuildState(summary, routeConfigs, context, flowView, new Map(model.steps.map((s, i) => [s.stepId, i])));
+  const st = createBuildState(summary, routeConfigs, context, entries, new Map(model.steps.map((s, i) => [s.stepId, i])));
   for (const wf of model.workflows) buildWorkflowEntry(st, wf, model.steps.filter((s) => s.workflowId === wf.id));
 
-  const order = flowView ? handoffOrder(summary.workflows, flowView.entries) : [];
-  const markers = buildHandoffsAndStations(st, order);
+  const markers = buildHandoffs(st);
   const isInbound = (p: PartSpec) => st.destinations.has(p.id) && p.id.startsWith(machineId("stub", "in"));
-  const ordered = flowView ? flowViewOrder(st.parts, st.anchors, order) : [...st.parts.filter(isInbound), ...st.parts.filter((p) => !isInbound(p))];
+  const ordered = entries
+    ? flowViewOrder(st.parts, st.anchors, handoffOrder(summary.workflows, entries))
+    : [...st.parts.filter(isInbound), ...st.parts.filter((p) => !isInbound(p))];
 
   const spec: FlowSpec = {
     version: 1,
     parts: ordered.map((p) =>
       st.kinds.has(p.id)
         ? { ...p, labels: { title: "shown", subtitle: "hover" } }
-        : p.kind === "workflow" || markers.has(p.id)
+        : markers.has(p.id)
           ? { ...p, labels: { title: "shown", subtitle: "hidden" } }
           : p,
     ),
@@ -338,6 +326,6 @@ export function buildMachineFlow(
   return {
     spec, structuralKey: JSON.stringify({ scope, spec }), selections: st.selections, transitions: st.transitions,
     counts: st.counts, testIds: st.testIds, diagnostics: st.diagnostics, destinations: st.destinations,
-    stations: st.stations, names: st.searchNames, kinds: st.kinds, returns: st.returns,
+    names: st.searchNames, kinds: st.kinds, returns: st.returns,
   };
 }

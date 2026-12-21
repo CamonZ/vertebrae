@@ -8,27 +8,30 @@ selected factory's workflows, or a single workflow opened from the factories
 page. The factories page (`FactoriesPage`, the Atlas root) lays nothing out
 and reads no route configs; layout starts only once one of those is chosen.
 
-Inside a factory the canvas is the **flow view** (`FlowViewOptions`): each
-workflow is one `workflow` station (its name, step-type strip and counts)
-unless it is expanded, in which case it is a region of steps as below.
+Both draw every step of every workflow at once. Inside a factory each workflow
+is a region of steps, and nothing expands or collapses. The canvas mounts once
+every route config it needs has settled, so it is laid out once; until then,
+and while the layout runs, it says so.
+
 `factoryEntries` marks the workflows fed from outside the factory, or not fed
 from inside it (else the first by display order), and each gets a
 "Starts here" endpoint. `handoffOrder` puts those entries first and orders
 the rest to keep handoffs pointing back to a minimum (a greedy feedback-arc
 heuristic), so workflows that only receive work sit last; the layout reads the
-handoffs that still point back as return rails. Handoffs aggregate to one rail per ordered pair of drawn parts;
+handoffs that still point back as return rails. Handoffs aggregate to one rail
+per ordered pair of drawn parts;
 their conditions travel on the transition (`conditions`) and appear only on
 hover or selection. So do the conditions of a rail looping back to the same or
-an earlier step of its workflow, so they never ride the long return lane. Only expanded workflows read route configs. A single
-workflow opened from the root has no flow view and always draws its steps.
+an earlier step of its workflow, so they never ride the long return lane. A single workflow opened
+from the root passes no `entries`, so it has no "Starts here" endpoint.
 
 A handoff to or from a workflow off the canvas ends at a short labelled stub
-(`topology endpoint`) naming that workflow. `destinations` maps each stub and
-each station to its workflow; opening one (click, double-click or Enter)
-brings that workflow onto the canvas at step level. The list beside the
-canvas (`WorkflowIndex`) shows and hides each workflow's steps. `WorkflowAtlas`
-keeps the added and expanded workflows, search and camera per
-project/factory/starting-workflow scope, so they survive Board. Only a handoff
+(`topology endpoint`) naming that workflow. `destinations` maps each stub to its
+workflow. Opening one (click, Enter or Space) leaves the canvas for that
+workflow's factory, or its own step graph when it has no factory, and selects
+it there. In the list beside the canvas (`WorkflowIndex`), a workflow frames its
+region and a step opens its inspector. `WorkflowAtlas` keeps the search and
+camera per project/factory/starting-workflow scope, so they survive Board. Only a handoff
 to a workflow missing from the project is diagnosed and omitted. In the step
 canvas, inbound stubs lead the spec, because the layout reads spec order as
 model order.
@@ -38,12 +41,13 @@ sends one card along the rail that carries it (`railForMove`: the exact step
 connection, else a handoff between the two workflows). Frames run only while a
 card travels, travel is capped and skipped off-screen, and reduced motion
 shows the card at its destination. Follow run (`FollowRun`) replaces it with
-one marker that steps through a chosen TaskRun's recorded attempts; when an
-attempt's step is inside a collapsed station, it opens that workflow's steps.
+one marker that steps through a chosen TaskRun's recorded attempts. An
+attempt on a step outside the canvas leaves the canvas alone and is reported as
+"Step not on the canvas".
 
 ## Building the canvas
 
-`buildMachineFlow(scopedSummary, routeConfigs, scopeKey, context?, flowView?)` is a pure,
+`buildMachineFlow(scopedSummary, routeConfigs, scopeKey, context?, entries?)` is a pure,
 additive adapter. The caller scopes the summary; it supplies only already
 loaded configs. `useAtlasMachineFlow` stabilizes its spec and uses the shipped
 `useLaidOutFlow` compiler/worker/cache lifecycle. It is the only Graph renderer
@@ -183,7 +187,9 @@ hue and its label.
 ## Layout
 
 The canvas lays out through the composite entry
-(`MachineDiagram/flow/composite.ts`), composing per-region layouts. Layouts
+(`MachineDiagram/flow/composite.ts`), composing per-region layouts. Entry endpoints
+and stubs sit outside every region and compose as blocks of their own, which
+keeps a whole factory off the much slower single-level layout. Layouts
 are memoized and persisted in IndexedDB (`layoutStore.ts`); there is no
 background warm-up, so a layout starts only when a canvas is chosen.
 Persisted layouts are keyed by build, so a new build recomputes them once.

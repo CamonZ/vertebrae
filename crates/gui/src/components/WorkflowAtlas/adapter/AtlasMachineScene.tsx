@@ -20,7 +20,7 @@ export function AtlasMachineScene({
   work,
   ...scene
 }: Omit<FlowSceneProps, "interaction" | "presentation"> & {
-  /** Expands the outside workflow a handoff stub names. */
+  /** Opens the outside workflow a handoff stub names. */
   onOpen?: (workflowId: string) => void;
   model: AtlasMachineFlow;
   query?: string;

@@ -78,16 +78,12 @@ describe("WorkflowAtlas", () => {
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Release");
   });
 
-  it("opens a factory in Flow view, toggles step expansion, switches to Board, and returns to root", async () => {
+  it("opens a factory in Flow view, switches to Board, and returns to root", async () => {
     render(<WorkflowAtlas />);
     fireEvent.click(within(screen.getByTestId("factory-card-Factory A")).getByRole("button", { name: /Factory A/ }));
 
     await waitFor(() => { expect(screen.getByTestId("atlas-graph")).toBeInTheDocument(); });
     expect(screen.getByTestId("atlas-workflow-index")).toBeInTheDocument();
-    const buildRow = screen.getByTestId("atlas-workflow-row-Build");
-    expect(buildRow).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(buildRow);
-    expect(buildRow).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.click(screen.getByRole("radio", { name: "Board" }));
     expect(screen.getByTestId("kanban-board-stub")).toHaveTextContent("Factory A");

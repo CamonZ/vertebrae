@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { JsonValue, PipelineSummary, PipelineWorkflow, RouteConfig } from "../../bindings";
 import { usePipelineSummary } from "../../hooks/usePipelineSummary";
 import { useShellHeader } from "../../hooks/useShellHeader";
-import { useSteps } from "../../hooks/useStep";
+import { useStepDetails } from "../../hooks/useStep";
 import { isWorkflowEntity } from "../../stores/panels";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
 import { useSelectedProjectEntitySelection } from "../../stores/uiSelectors";
@@ -21,7 +21,7 @@ import { KanbanBoard } from "../KanbanBoard";
 import { Dropdown } from "../molecules/Dropdown";
 import { SearchInput } from "../molecules/SearchInput";
 import { SegmentedControl, type SegmentedOption } from "../molecules/SegmentedControl";
-import { factoryEntries, type FlowViewOptions } from "./adapter/buildMachineFlow";
+import { factoryEntries } from "./adapter/buildMachineFlow";
 import { FactoriesPage } from "./FactoriesPage";
 import type { PanZoomTransform } from "./hooks/usePanZoom";
 import { KindLegend } from "./KindLegend";
@@ -36,29 +36,22 @@ const VIEW_OPTIONS: ReadonlyArray<SegmentedOption<AtlasView>> = [
   { value: "board", label: "Board" },
 ];
 
-type ScopedIds = Record<string, string[]>;
-
-const withId = (ids: ScopedIds, scope: string, id: string): ScopedIds => {
-  const current = ids[scope] ?? [];
-  return current.includes(id) ? ids : { ...ids, [scope]: [...current, id] };
-};
-
-function useRouteConfigs(graphWorkflows: readonly PipelineWorkflow[], flowView: FlowViewOptions | undefined) {
+function useRouteConfigs(graphWorkflows: readonly PipelineWorkflow[]) {
   const routeStepIds = useMemo(
     () =>
-      graphWorkflows
-        .filter((wf) => !flowView || flowView.expanded.has(wf.id))
-        .flatMap((wf) => wf.workflow_steps.filter((s) => s.step_type === "route").map((s) => s.id)),
-    [graphWorkflows, flowView],
+      graphWorkflows.flatMap((wf) => wf.workflow_steps.filter((s) => s.step_type === "route").map((s) => s.id)),
+    [graphWorkflows],
   );
-  const routeSteps = useSteps(routeStepIds);
+  const { steps: routeSteps, isLoading } = useStepDetails(routeStepIds);
   const key = JSON.stringify(
     routeSteps.map((s) => (s?.step_type === "route" ? ((s.config as RouteConfig | null)?.route_config ?? null) : null)),
   );
-  return useMemo(() => {
+  const routeConfigs = useMemo(() => {
     const configs = JSON.parse(key) as (JsonValue | null)[];
     return new Map(routeStepIds.map((id, i) => [id, configs[i] ?? null]));
   }, [key, routeStepIds]);
+
+  return { routeConfigs, isLoading };
 }
 
 function AtlasHeader({
@@ -137,8 +130,6 @@ function useAtlasScopeState(summary: PipelineSummary | null, projectGeneration: 
       ? summary?.workflows.find((wf) => wf.id === pickedWorkflow.id)
       : undefined;
   const scopeKey = JSON.stringify([projectGeneration, factoryFilter, rootWorkflow?.id]);
-  const [extras, setExtras] = useState<ScopedIds>({});
-  const [expanded, setExpanded] = useState<ScopedIds>({});
   const [queries, setQueries] = useState<Record<string, string>>({});
   const cameras = useMemo(() => new Map<string, { current: PanZoomTransform | null }>(), [projectGeneration]);
   const graphCamera = useMemo(() => {
@@ -147,23 +138,12 @@ function useAtlasScopeState(summary: PipelineSummary | null, projectGeneration: 
     return saved;
   }, [cameras, scopeKey]);
 
-  const showSteps = useCallback((wfId: string) => {
-    setExtras((c) => withId(c, scopeKey, wfId));
-    setExpanded((c) => withId(c, scopeKey, wfId));
-  }, [scopeKey]);
-  const toggleSteps = useCallback((wfId: string) => {
-    setExpanded((c) => {
-      const ids = c[scopeKey] ?? [];
-      return ids.includes(wfId) ? { ...c, [scopeKey]: ids.filter((id) => id !== wfId) } : withId(c, scopeKey, wfId);
-    });
-  }, [scopeKey]);
-
   return {
     view, setView, factoryFilter, setFactoryFilter, lastFactory,
     pickedWorkflow, setPickedWorkflow, rootWorkflow, scopeKey,
-    extras, expanded, query: queries[scopeKey] ?? "",
+    query: queries[scopeKey] ?? "",
     setQuery: (text: string) => { setQueries((c) => ({ ...c, [scopeKey]: text })); },
-    graphCamera, showSteps, toggleSteps,
+    graphCamera,
   };
 }
 
@@ -186,6 +166,16 @@ export function WorkflowAtlas() {
   const showBoard = st.view === "board" && st.factoryFilter !== null;
   const showFlow = !showBoard && (st.factoryFilter !== null || Boolean(st.rootWorkflow));
   const openFactory = (scope: FactoryFilterValue) => { st.setPickedWorkflow(null); st.setFactoryFilter(scope); };
+  const pickWorkflow = (id: string) => { st.setPickedWorkflow({ project: projectGeneration, id }); };
+
+  const followHandoff = (workflowId: string) => {
+    const factory = summary?.workflows.find((wf) => wf.id === workflowId)?.factory_name ?? null;
+
+    openFactory(factory);
+    if (factory === null) pickWorkflow(workflowId);
+
+    useUIStore.getState().openWorkflow(workflowId);
+  };
 
   const factoryWorkflows = useMemo(
     () => (summary && st.factoryFilter !== null ? filterByFactory(summary.workflows, st.factoryFilter) : null),
@@ -195,23 +185,16 @@ export function WorkflowAtlas() {
     () => (summary && factoryWorkflows ? { ...summary, workflows: factoryWorkflows } : summary),
     [summary, factoryWorkflows],
   );
-  const extraIds = st.extras[st.scopeKey];
   const graphWorkflows = useMemo(() => {
     if (!showFlow || !summary) return [];
-    const starting = st.rootWorkflow ? [st.rootWorkflow] : (factoryWorkflows ?? []);
-    const ids = new Set([...starting.map((wf) => wf.id), ...(extraIds ?? [])]);
-    return summary.workflows.filter((wf) => ids.has(wf.id));
-  }, [showFlow, summary, st.rootWorkflow, factoryWorkflows, extraIds]);
+    return st.rootWorkflow ? [st.rootWorkflow] : (factoryWorkflows ?? []);
+  }, [showFlow, summary, st.rootWorkflow, factoryWorkflows]);
 
-  const expandedIds = st.expanded[st.scopeKey];
-  const flowView = useMemo<FlowViewOptions | undefined>(
-    () =>
-      summary && factoryWorkflows
-        ? { expanded: new Set(expandedIds ?? []), entries: factoryEntries(factoryWorkflows, summary.workflows) }
-        : undefined,
-    [summary, factoryWorkflows, expandedIds],
+  const entries = useMemo(
+    () => (summary && factoryWorkflows ? factoryEntries(factoryWorkflows, summary.workflows) : undefined),
+    [summary, factoryWorkflows],
   );
-  const routeConfigs = useRouteConfigs(graphWorkflows, flowView);
+  const { routeConfigs, isLoading: routesLoading } = useRouteConfigs(graphWorkflows);
 
   useEffect(() => {
     if (st.factoryFilter !== null && summary && !factoryScopeExists(summary.workflows, st.factoryFilter)) {
@@ -242,7 +225,7 @@ export function WorkflowAtlas() {
         summary={summary} factoryFilter={st.factoryFilter} view={st.view} setView={st.setView}
         closeScope={() => { if (st.factoryFilter !== null) st.setFactoryFilter(null); else st.setPickedWorkflow(null); }}
         openFactory={openFactory}
-        onPickWorkflow={(id) => { st.setPickedWorkflow(id ? { project: projectGeneration, id } : null); }}
+        onPickWorkflow={(id) => { if (id) pickWorkflow(id); else st.setPickedWorkflow(null); }}
       />
       <div className="uv-canvas">
         {isLoading && <div className="uv-loading"><div className="sp" />Loading workflows…</div>}
@@ -251,16 +234,19 @@ export function WorkflowAtlas() {
           <FactoriesPage
             summary={readySummary} query={st.query} recentFactory={st.lastFactory}
             onOpenFactory={openFactory}
-            onOpenWorkflow={(id) => { st.setPickedWorkflow({ project: projectGeneration, id }); }}
+            onOpenWorkflow={pickWorkflow}
           />
         )}
         {showFlow && readySummary && graphWorkflows.length === 0 && <div className="uv-empty">No workflows to draw</div>}
-        {showFlow && readySummary && graphWorkflows.length > 0 && (
+        {showFlow && readySummary && routesLoading && (
+          <div className="uv-loading" role="status">Laying out {entries ? "factory flow" : "step graph"}…</div>
+        )}
+        {showFlow && readySummary && graphWorkflows.length > 0 && !routesLoading && (
           <ScopedMachineGraph
             key={st.scopeKey} cameraSnapshot={st.graphCamera} summary={readySummary}
             routeConfigs={routeConfigs} workflows={graphWorkflows} scope={st.scopeKey}
-            query={st.query} onOpen={st.showSteps}
-            {...(flowView !== undefined ? { flowView, onToggle: st.toggleSteps } : {})}
+            query={st.query} onOpen={followHandoff}
+            {...(entries !== undefined ? { entries } : {})}
           />
         )}
         {showBoard && st.factoryFilter !== null && (

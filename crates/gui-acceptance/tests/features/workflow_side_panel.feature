@@ -26,7 +26,7 @@ Feature: Workflow side panel
     And I create a step "Draft" in the workflow "Side Panel Canvas" via the CLI
     And the GUI is on the pipeline view
     And I select factory "Side Panel Canvas Factory"
-    When I click on the element with test id "workflow-station-Side Panel Canvas"
+    When I click on the element with test id "workflow-region-Side Panel Canvas"
     Then the GUI element with test id "workflow-panel" should contain text "Side Panel Canvas" within 10 seconds
     And the open workflow panel should list the steps "Draft" within 10 seconds
     When I set the "Factory" field to "" in the element with test id "workflow-properties"
@@ -39,7 +39,7 @@ Feature: Workflow side panel
     And I create the steps "Plan, Build, Review" in order in the workflow "Side Panel Reorder" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    When I click on the element with test id "workflow-station-Side Panel Reorder"
+    When I click on the element with test id "workflow-region-Side Panel Reorder"
     Then the open workflow panel should list the steps "Plan, Build, Review" within 10 seconds
     When I move the step "Review" up in the open workflow panel
     Then the workflow "Side Panel Reorder" should have the steps "Plan, Review, Build" via the CLI
@@ -58,7 +58,7 @@ Feature: Workflow side panel
     And I create a step "Foreign Step" in the workflow "Side Panel Foreign" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    When I click on the element with test id "workflow-station-Side Panel Transitions"
+    When I click on the element with test id "workflow-region-Side Panel Transitions"
     And I open the step "Plan" from the open workflow panel
     And I edit the open step
     Then the step editor should offer transitions to exactly "Build, Review"
@@ -76,7 +76,7 @@ Feature: Workflow side panel
     And I create a workflow "Side Panel Route Source" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    When I click on the element with test id "workflow-station-Side Panel Route Source"
+    When I click on the element with test id "workflow-region-Side Panel Route Source"
     And I add a route to "Side Panel Route Target" in the open workflow panel
     Then the GUI element with test id "workflow-route-out" should contain text "Side Panel Route Target" within 10 seconds
     And the workflow "Side Panel Route Source" should route to "Side Panel Route Target" via the CLI
@@ -93,7 +93,7 @@ Feature: Workflow side panel
       | workflow | Side Panel Delete      |
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    When I click on the element with test id "workflow-station-Side Panel Delete"
+    When I click on the element with test id "workflow-region-Side Panel Delete"
     And I click on the element with test id "workflow-more-actions"
     And I click on the element with test id "workflow-delete"
     Then the GUI element with test id "workflow-delete-task-count" should contain text "1 task is assigned to this workflow" within 10 seconds

@@ -52,11 +52,11 @@ export function useStep(
   };
 }
 
-export function useSteps(
+export function useStepDetails(
   stepIds: string[],
   enabled = true,
   target: ProjectTarget = SELECTED_PROJECT_TARGET
-): (Step | null)[] {
+): { steps: (Step | null)[]; isLoading: boolean } {
   const { scope, canQuery } = useProjectQueryTarget(target);
   const active = enabled && canQuery;
   const queries = useQueries({
@@ -67,5 +67,16 @@ export function useSteps(
     })),
   });
 
-  return queries.map((query) => (active ? (query.data ?? null) : null));
+  return {
+    steps: queries.map((query) => (active ? (query.data ?? null) : null)),
+    isLoading: queries.some((query) => query.isLoading),
+  };
+}
+
+export function useSteps(
+  stepIds: string[],
+  enabled = true,
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
+): (Step | null)[] {
+  return useStepDetails(stepIds, enabled, target).steps;
 }

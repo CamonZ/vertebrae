@@ -52,4 +52,20 @@ describe("FollowRun", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close follow run" }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("names an attempt whose workflow is not drawn without leaving the canvas", () => {
+    const dev = { ...workflow("wf-1", [step("Plan", "llm_inference", 0), step("Build", "execute", 1)]), name: "Dev" };
+    const drawn = { ...workflow("wf-2", [step("Ship", "execute", 0)]), name: "Release" };
+
+    render(
+      <FollowRun
+        reveal={vi.fn()} summary={{ workflows: [dev, drawn] }} model={buildMachineFlow({ workflows: [drawn] })}
+        diagram={null} scene={null} onClose={vi.fn()}
+      />,
+    );
+    chooseDropdownValue(screen.getByRole("button", { name: "Follow run" }), RUN.id);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Dev · Build");
+    expect(screen.getByRole("status")).toHaveTextContent("Step not on the canvas");
+  });
 });

@@ -8,7 +8,6 @@ Feature: Real-time step detail panel updates
     And I create a step "Original Step Name" in the workflow "Step Panel Workflow" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    And I open workflow "Step Panel Workflow" in the Graph
     Then the GUI should show an element with test id "step-node-Original Step Name" within 5 seconds
     When I click on the element with test id "step-node-Original Step Name"
     Then the GUI should show an element with test id "step-detail-id" within 5 seconds
@@ -21,7 +20,6 @@ Feature: Real-time step detail panel updates
     And I create a step "Approval Gate" with type "human_input" in the workflow "Human Input Step Panel Workflow" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    And I open workflow "Human Input Step Panel Workflow" in the Graph
     Then the GUI should show an element with test id "step-node-Approval Gate" within 10 seconds
     When I click on the element with test id "step-node-Approval Gate"
     Then the GUI should show an element with test id "step-detail-id" within 5 seconds
@@ -33,7 +31,6 @@ Feature: Real-time step detail panel updates
     And I create a step "Rhai Transform" with type "execute" in the workflow "Execute Step Panel Workflow" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    And I open workflow "Execute Step Panel Workflow" in the Graph
     Then the GUI should show an element with test id "step-node-Rhai Transform" within 10 seconds
     When I click on the element with test id "step-node-Rhai Transform"
     Then the GUI should show an element with test id "step-detail-id" within 5 seconds
@@ -47,8 +44,8 @@ Feature: Real-time step detail panel updates
       | name | Step Harness Panel Workflow |
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    Then the GUI should show an element with test id "workflow-station-Step Harness Panel Workflow" within 5 seconds
-    When I click on the element with test id "workflow-station-Step Harness Panel Workflow"
+    Then the GUI should show an element with test id "workflow-region-Step Harness Panel Workflow" within 5 seconds
+    When I click on the element with test id "workflow-region-Step Harness Panel Workflow"
     Then the GUI should show an element with test id "workflow-panel" within 5 seconds
     When I create a step "Harness Panel Step" with provider "openai" in the open workflow panel
     And I open the step "Harness Panel Step" from the open workflow panel

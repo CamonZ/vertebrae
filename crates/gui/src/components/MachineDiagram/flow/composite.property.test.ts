@@ -22,7 +22,7 @@ import { afterEach, beforeEach, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { PipelineSummary, PipelineWorkflow } from "../../../bindings";
-import { buildMachineFlow } from "../../WorkflowAtlas/adapter/buildMachineFlow";
+import { buildMachineFlow, factoryEntries } from "../../WorkflowAtlas/adapter/buildMachineFlow";
 import {
   step,
   workflow,
@@ -129,6 +129,23 @@ const factory = gs.composite<PipelineSummary>((tc) => {
 
 const specOf = (summary: PipelineSummary): FlowSpec =>
   buildMachineFlow(summary).spec;
+
+/** The same workflows with some of them outside the factory on the canvas. */
+const factoryWithStubs = gs.composite<FlowSpec>((tc) => {
+  const project = tc.draw(factory);
+  const drawn = tc.draw(
+    gs.integers({ minValue: 2, maxValue: project.workflows.length })
+  );
+  const inside = project.workflows.slice(0, drawn);
+
+  return buildMachineFlow(
+    { workflows: inside },
+    new Map(),
+    "",
+    project,
+    factoryEntries(inside, project.workflows)
+  ).spec;
+});
 
 async function laidOut(spec: FlowSpec, cache = true) {
   const layout = await layoutFlowComposite(compileFlowOrThrow(spec), {
@@ -473,6 +490,20 @@ test(
       async (tc) => {
         resetLayoutCache();
         const { d } = await laidOut(specOf(tc.draw(factory)));
+        geometry(d);
+      },
+      { testCases: 40 }
+    ),
+  240_000
+);
+
+test(
+  "factories with entry markers and outside stubs keep every layout promise",
+  () =>
+    hegel.testAsync(
+      async (tc) => {
+        resetLayoutCache();
+        const { d } = await laidOut(tc.draw(factoryWithStubs));
         geometry(d);
       },
       { testCases: 40 }
