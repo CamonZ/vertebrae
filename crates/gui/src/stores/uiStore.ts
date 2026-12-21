@@ -2,7 +2,7 @@ import type { PaletteScope } from "../components/CommandPalette/paletteModel";
 import type { PaletteContextScope } from "../components/CommandPalette/paletteScopes";
 import type { SwitcherProject } from "../components/ProjectSwitcher/projectSwitcherModel";
 import type { Overlay } from "./overlay";
-import type { FactoryFilterValue } from "../utils/workflowFactory";
+import type { FactoryFilterValue, FactoryWorkflow } from "../utils/workflowFactory";
 import type { SavedProject } from "../bindings";
 import type { ReactNode } from "react";
 import { create } from "zustand";
@@ -15,6 +15,7 @@ import {
   artifactReplaced,
   artifactShown,
   keepsArtifact,
+  CLOSED_SELECTION,
   EMPTY_CHAT_LAYOUT,
   EMPTY_DETAIL_LAYOUT,
   type EntityPanelState,
@@ -22,6 +23,7 @@ import {
   type PanelFocusState,
   type EntityPanelSelection,
 } from "./panels";
+import { EMPTY_FACTORY_SCOPE, factoryOpened, factoryShown, type FactoryScopeState } from "./factoryScope";
 import type { ChatAttentionRecord, TurnDecision } from "../utils/chatAttention";
 import type { PendingComment } from "../components/ChatWindow/assistantTextComments";
 
@@ -89,10 +91,7 @@ export interface StandbyReservation {
 }
 
 export type ChatPanelPresentation = "compact" | "expanded" | "suspended";
-type Project = EntityPanelState & {
-  factoryName: FactoryFilterValue;
-  lastFactoryName: FactoryFilterValue;
-};
+type Project = EntityPanelState & FactoryScopeState;
 type Connection = ChatAttentionStore & {
   reserved: Partial<Record<string, StandbyReservation>>;
 };
@@ -108,7 +107,6 @@ type Chrome = PanelLayoutState &
     sideColumnExpandedFor: string | null;
   };
 const emptyPanel = { selection: null, artifact: null, artifactDirty: false, artifactLeave: null, hoveredEdgeId: null };
-const emptyFactory = { factoryName: null, lastFactoryName: null };
 const emptyLayout = {
   chat: EMPTY_CHAT_LAYOUT,
   taskDetail: EMPTY_DETAIL_LAYOUT,
@@ -123,7 +121,7 @@ const initial: {
 } = {
   project: {
     ...emptyPanel,
-    ...emptyFactory,
+    ...EMPTY_FACTORY_SCOPE,
     selectionRevision: 0,
     artifactRevision: 0,
   },
@@ -192,12 +190,10 @@ export const useUIStore = create(
       closeChatProjectPicker: () => { dismiss("chat_project"); },
       closeSwitcher: () => { dismiss("project_switcher"); },
       toggleSwitcher: () => { set({ overlay: get().overlay.kind === "project_switcher" ? initial.overlay : { kind: "project_switcher" } }); },
-      setFactoryName: (factoryName: FactoryFilterValue) =>
-        { project({
-          factoryName,
-          lastFactoryName: factoryName ?? get().project.lastFactoryName,
-        }); },
-      resetFactoryFilter: () => { project(emptyFactory); },
+      setFactoryName: (factoryName: FactoryFilterValue) => { project(factoryShown(get().project, factoryName)); },
+      openFactory: (factoryName: FactoryFilterValue, workflows: readonly FactoryWorkflow[]) =>
+        { project(factoryOpened(get().project, factoryName, workflows)); },
+      resetFactoryFilter: () => { project(EMPTY_FACTORY_SCOPE); },
       changed: () => { chrome({ revision: get().chrome.revision + 1 }); },
       setHeaderActions: (headerActions: ReactNode) => { chrome({ headerActions }); },
       setChatPanelPresentation: (chatPanelPresentation: ChatPanelPresentation) =>
@@ -235,7 +231,7 @@ export const useUIStore = create(
       openStep: (stepId: string, workflowId: string | null = null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "step", stepId, workflowId, target }); },
       setHoveredEdge: (hoveredEdgeId: string | null) => { project({ hoveredEdgeId }); },
-      close: () => { project({ selection: null, hoveredEdgeId: null }); },
+      close: () => { project(CLOSED_SELECTION); },
       resetEntityPanel: () => { project(emptyPanel); },
       openPanel: focus,
       focus,

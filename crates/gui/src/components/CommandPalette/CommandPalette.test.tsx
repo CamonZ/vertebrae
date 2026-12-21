@@ -24,6 +24,11 @@ vi.mock("../../hooks/useWorkflows", () => ({
         name: "Implement",
         factory_name: "Delivery",
       },
+      {
+        id: "bbbbbbbb-0000-0000-0000-000000000000",
+        name: "Inspect",
+        factory_name: "Review",
+      },
     ],
   }),
 }));
@@ -296,6 +301,24 @@ describe("CommandPalette", () => {
     });
     expect(screen.getByTestId("location")).toHaveTextContent("/design");
   });
+
+  it.each([
+    { factory: "Delivery", panelStaysOpen: true },
+    { factory: "Review", panelStaysOpen: false },
+  ])(
+    "opens the $factory factory and keeps the open workflow only if it belongs there",
+    ({ factory, panelStaysOpen }) => {
+      useUIStore.getState().openWorkflow("aaaaaaaa-0000-0000-0000-000000000000");
+      renderPalette("/design");
+
+      fireEvent.keyDown(window, { key: "/" });
+      fireEvent.click(screen.getByRole("option", { name: new RegExp(`^${factory}`) }));
+
+      const { factoryName, selection } = useUIStore.getState().project;
+      expect(factoryName).toBe(factory);
+      expect(selection !== null).toBe(panelStaysOpen);
+    }
+  );
 
   it("matches tasks by tag and description, ranking title matches first", () => {
     renderPalette();

@@ -209,6 +209,7 @@ function PaletteDialog({
   const { tasks } = useTasks();
   const { workflows } = useWorkflows();
   const setFactoryName = useUIStore((state) => state.setFactoryName);
+  const openFactory = useUIStore((state) => state.openFactory);
   const openWorkflow = useUIStore((state) => state.openWorkflow);
   const sessions = useChatStore((state) => state.sessions);
   const hasActiveTab = useChatStore((state) => state.paneLayout.activeId !== null);
@@ -424,7 +425,7 @@ function PaletteDialog({
         hint: "Factory",
         keywords: "factory",
         run: () => {
-          setFactoryName(name);
+          openFactory(name, workflowList);
           navigate("/design");
         },
       })
@@ -462,6 +463,7 @@ function PaletteDialog({
     hasActiveTab,
     localSessionSummaries,
     navigate,
+    openFactory,
     openTask,
     openWorkflow,
     sessions,

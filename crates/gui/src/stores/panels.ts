@@ -46,6 +46,8 @@ export interface EntityPanelState {
   hoveredEdgeId: string | null;
 }
 
+export const CLOSED_SELECTION = { selection: null, hoveredEdgeId: null };
+
 export function sameArtifactSelection(
   left: EntityArtifactSelection | null,
   right: EntityArtifactSelection | null
