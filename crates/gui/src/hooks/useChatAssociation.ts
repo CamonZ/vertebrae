@@ -171,6 +171,7 @@ function buildCorrectedRecord(
     ticketId: entity?.id ?? null,
     ticketTitle: entity?.title ?? null,
     ...(entity ? { entityLevel: entity.level } : {}),
+    entitySource: "user",
     worktreePath: null,
     branch: null,
     awaitingWorktree: null,

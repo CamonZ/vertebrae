@@ -53,7 +53,9 @@ import {
   activeBackgroundWorkCount,
   backgroundWorkRows,
 } from "../../chat/backgroundWork";
+import { GateChatContext } from "./GateChatContext";
 import { GateChatStatusBar } from "./GateChatStatusBar";
+import { modelLabel, providerLabel } from "./chatHelpers";
 import { GateDraftProgress } from "./GateDraftProgress";
 import { GateSteering } from "./GateSteering";
 import { useHumanInputDraft } from "../../hooks/useHumanInputDraft";
@@ -435,8 +437,15 @@ export function ChatWindow({
           data-testid="main-conversation"
         >
           {find.bar}
-          {gate && gateStatus && (
-            <GateChatStatusBar stepName={gate.step_name} status={gateStatus} />
+          {gate && (
+            <GateChatStatusBar stepName={gate.step_name} status={gateStatus}>
+              <GateChatContext
+                association={association}
+                projectPath={projectPath}
+                providerLabel={providerLabel(chat)}
+                modelLabel={modelLabel(chat.session, chat.visibleHarness)}
+              />
+            </GateChatStatusBar>
           )}
           {gate && gateStatus && gateDraft && gateFields.length > 0 && (
             <GateDraftProgress

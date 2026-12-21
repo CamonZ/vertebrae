@@ -1,11 +1,18 @@
 import { useCallback } from "react";
 import { optionalPhase, phaseOf } from "../chat/chatSession";
-import { commands, type LocalChatGateBinding } from "../bindings";
+import type { ChatSettings } from "../chat/chatSettings";
+import { findGateSession } from "../chat/openChat";
+import { commands, type AssociationEntity, type LocalChatGateBinding, type TaskRun } from "../bindings";
+import { loadHarnessCatalog } from "../query/localChatHarnesses";
+import { DEFAULT_LOCAL_CHAT_HARNESS, hydrateSessionIndexCache, loadLastUsedLocalChatModelId } from "../query/localChatPersistence";
 import { getLocalChatLifecycle, isLocalChatLifecycleBusy, lookupChat, useChatStore, type ChatSession } from "../stores/chatStore";
 import { GATE_CHAT_KICKOFF, GATE_CHAT_RECOVERY_KICKOFF, gateChatBinding, hiddenTurn } from "../utils/gateChat";
 import { getConnectionGeneration } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores/notificationStore";
 import { normalizeProjectPath } from "../utils/localChatCatalog";
+import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
+import { gateChatSettings } from "../utils/localChatPreferences";
+import { linkGateChat, loadRunEntity } from "./gateChatEntity";
 import { readGateDraft } from "./useHumanInputDraft";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
 import { doSendMessage, doStartSession } from "./useLocalChat";
@@ -108,21 +115,59 @@ async function kickoffGateSession(
   return sessionId;
 }
 
-async function openOrKickoffGateSession(
-  gate: LocalChatGateBinding, projectPath: string, hasDraft: boolean, generation: number
-): Promise<string | null> {
+async function newGateChatSettings(): Promise<ChatSettings> {
+  const catalog = await loadHarnessCatalog().catch(() => null);
+  const { defaults, defaultProvider } = useLocalChatDefaultsStore.getState();
+  const preferred = {
+    harness: defaultProvider?.harness ?? DEFAULT_LOCAL_CHAT_HARNESS,
+    providerId: defaultProvider?.id ?? null,
+  };
+
+  return gateChatSettings(preferred, catalog, defaults, loadLastUsedLocalChatModelId());
+}
+
+interface PreparedGate {
+  gate: LocalChatGateBinding;
+  projectPath: string;
+  run: TaskRun;
+  entity: AssociationEntity | null;
+  settings: ChatSettings | undefined;
+}
+
+async function prepareGate(
+  binding: LocalChatGateBinding,
+  run: TaskRun,
+  projectPath: string
+): Promise<PreparedGate> {
+  await hydrateSessionIndexCache().catch(() => false);
+
+  const { runtime, saved } = findGateSession(useChatStore.getState().sessions, binding, projectPath);
+  const previous = runtime ?? saved;
+
+  const [draft, entity, settings] = await Promise.all([
+    readGateDraft(binding.execution_id),
+    loadRunEntity(run, previous?.association),
+    previous ? undefined : newGateChatSettings(),
+  ]);
+
+  return { gate: { ...binding, draftable: draft !== null, draft }, projectPath, run, entity, settings };
+}
+
+async function openOrKickoffGateSession(prepared: PreparedGate, generation: number): Promise<string | null> {
+  const { gate, projectPath, run, entity, settings } = prepared;
   const store = useChatStore.getState;
-  let { sessionId, gateChanged } = store().openGateSession(gate, projectPath);
-  let session = lookupChat(sessionId);
+
+  const { sessionId: openedId, gateChanged } = store().openGateSession(gate, projectPath, settings);
+  const opened = lookupChat(openedId);
+  if (!opened) return openedId;
+
+  const recovering = shouldRecoverGateChat(opened, !!gate.draftable);
+  const sessionId = recovering ? store().replaceGateSession(openedId, gate, projectPath) : openedId;
+
+  linkGateChat(sessionId, run, entity);
+  const session = lookupChat(sessionId);
   if (!session) return sessionId;
 
-  const recovering = shouldRecoverGateChat(session, hasDraft);
-  if (recovering) {
-    store().detachGateChat(sessionId);
-    ({ sessionId, gateChanged } = store().openGateSession(gate, projectPath));
-    session = lookupChat(sessionId);
-    if (!session) return sessionId;
-  }
   if (phaseOf(session).backend) {
     if (gateChanged) void refreshGateChat(sessionId, gate);
     return sessionId;
@@ -144,9 +189,10 @@ export async function resolveGateInChat(context: HumanInputGateContext): Promise
     });
     return null;
   }
-  const draft = await readGateDraft(binding.execution_id);
+
+  const prepared = await prepareGate(binding, context.run, projectPath);
   if (generation !== getConnectionGeneration()) return null;
-  return openOrKickoffGateSession({ ...binding, draftable: draft !== null, draft }, projectPath, draft !== null, generation);
+  return openOrKickoffGateSession(prepared, generation);
 }
 
 export function useResolveGateInChat() {

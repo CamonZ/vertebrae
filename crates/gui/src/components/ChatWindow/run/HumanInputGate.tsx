@@ -20,7 +20,7 @@ interface HumanInputGateProps {
   isStopping?: boolean;
   onStop?: () => void;
   /** Override where Resolve opens the gate chat (run panes split beside). */
-  onResolve?: (context: HumanInputGateContext) => void;
+  onResolve?: (context: HumanInputGateContext) => Promise<void>;
   className?: string;
 }
 
@@ -82,6 +82,17 @@ export function HumanInputGate({
   const answerable =
     draft !== null && !!execution?.id && fields.length > 0 && resolvable;
   const [answering, setAnswering] = useState(false);
+  const [opening, setOpening] = useState(false);
+
+  const openGateChat = async () => {
+    setOpening(true);
+
+    try {
+      await (onResolve ?? resolveGateInChat)(context);
+    } finally {
+      setOpening(false);
+    }
+  };
 
   const submitDirectly = async (answers: GateDraftValues) => {
     if (!execution?.id) return;
@@ -155,10 +166,8 @@ export function HumanInputGate({
           <button
             type="button"
             data-testid="human-input-gate-resolve"
-            onClick={() =>
-              { if (onResolve) onResolve(context); else void resolveGateInChat(context); }
-            }
-            disabled={!resolvable}
+            onClick={() => void openGateChat()}
+            disabled={!resolvable || opening}
             className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-info)] px-2.5 py-1.5 text-secondary font-medium text-white transition-colors hover:bg-[var(--color-info)]/90 disabled:cursor-not-allowed disabled:opacity-50"
             title={
               resolvable
@@ -180,7 +189,7 @@ export function HumanInputGate({
                 d="M8 10h8M8 14h5m-9 6l2.5-3H18a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v14z"
               />
             </svg>
-            <span>Resolve</span>
+            <span>{opening ? "Opening…" : "Resolve"}</span>
           </button>
           {answerable && (
             <button

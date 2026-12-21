@@ -32,4 +32,11 @@ describe("GateChatStatusBar", () => {
       expect(chip).toHaveAttribute("data-state", chipState);
     }
   );
+
+  it("names the step without claiming a phase before the run is known", () => {
+    render(<GateChatStatusBar stepName="approve" status={null} />);
+
+    expect(screen.getByTestId("gate-chat-status")).toHaveTextContent(/^approve$/);
+    expect(screen.getByTestId("gate-chat-status")).not.toHaveAttribute("data-phase");
+  });
 });

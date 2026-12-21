@@ -3,35 +3,41 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatAssociation } from "./ChatAssociation";
 
-const record = {
-  ticketId: "97a3edab-5e4a-40a8-b580-19708657a222", ticketTitle: "Implement associations",
-  worktreePath: "/project/tree-97a3edab", branch: "feature",
-  lastProcessedAt: null, processedAtCount: 0, awaitingWorktree: null, recentWorktrees: [],
-};
-
 describe("ChatAssociation", () => {
-  it("opens popover, handles Escape focus return, submits correction/errors, and formats typed URIs", async () => {
-    const u = userEvent.setup();
-    const onCorrect = vi.fn(() => { throw new Error("Unknown ticket"); });
-    const { rerender } = render(<ChatAssociation record={record} diagnostic="Model offline" onCorrect={onCorrect} />);
-    const trigger = screen.getByLabelText("Conversation context: 97a3edab");
-    await u.click(trigger);
-    expect(screen.getByText("/project/tree-97a3edab (feature)")).toBeVisible();
-    expect(screen.getByText(/Implement associations · 97a3edab-5e4a/)).toBeVisible();
+  it("keeps the entered ID after a failure, then closes and returns focus once linked", async () => {
+    const user = userEvent.setup();
+    const onCorrect = vi.fn().mockRejectedValueOnce(new Error("Unknown ticket")).mockResolvedValue(undefined);
+    render(<ChatAssociation linked={false} diagnostic="Model offline" onCorrect={onCorrect} />);
+
+    const trigger = screen.getByLabelText("Link an epic, ticket or task");
+    await user.click(trigger);
     expect(screen.getByRole("status")).toHaveTextContent("Model offline");
+    expect(screen.getByRole("button", { name: "Link" })).toBeDisabled();
 
-    await u.type(screen.getByLabelText("Epic, ticket or task ID"), "deadbeef");
-    await u.click(screen.getByRole("button", { name: "Set association" }));
-    expect(onCorrect).toHaveBeenCalledWith("deadbeef");
-    expect(screen.getByRole("alert")).toHaveTextContent("Unknown ticket");
+    const input = screen.getByLabelText("Epic, ticket or task ID");
+    await user.type(input, "deadbeef{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unknown ticket");
+    expect(input).toHaveValue("deadbeef");
 
-    await u.type(screen.getByLabelText("Epic, ticket or task ID"), "{Escape}");
+    await user.click(screen.getByRole("button", { name: "Link" }));
+    expect(onCorrect).toHaveBeenLastCalledWith("deadbeef");
     expect(trigger.closest("details")).not.toHaveAttribute("open");
     expect(trigger).toHaveFocus();
+  });
 
-    for (const level of ["epic", "ticket", "task"] as const) {
-      rerender(<ChatAssociation record={{ ...record, entityLevel: level }} diagnostic={null} onCorrect={vi.fn()} />);
-      expect(screen.getByText(new RegExp(`${level}: Implement associations`))).toHaveAttribute("href", `vtb://${level}/${record.ticketId}`);
-    }
+  it("unlinks explicitly and closes on Escape without changing anything", async () => {
+    const user = userEvent.setup();
+    const onCorrect = vi.fn().mockResolvedValue(undefined);
+    render(<ChatAssociation linked diagnostic={null} onCorrect={onCorrect} />);
+
+    const trigger = screen.getByLabelText("Change the linked epic, ticket or task");
+    await user.click(trigger);
+    await user.type(screen.getByLabelText("Epic, ticket or task ID"), "{Escape}");
+    expect(trigger.closest("details")).not.toHaveAttribute("open");
+    expect(onCorrect).not.toHaveBeenCalled();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Unlink" }));
+    expect(onCorrect).toHaveBeenCalledWith("");
   });
 });

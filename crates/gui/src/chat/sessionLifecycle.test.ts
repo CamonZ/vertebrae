@@ -6,7 +6,7 @@ import { reduceSession } from "./sessionReducer";
 import { chatFocusArea, saveChatFocusArea } from "../stores/uiSelectors";
 
 import { commands } from "../bindings";
-import { loadPersistedLocalChatSession as saved } from "../query/localChatPersistence";
+import { clearPersistedLocalChatSessions, loadPersistedLocalChatSession as saved } from "../query/localChatPersistence";
 
 import { actions, at, current, failure, gate, open, question, resetRuntime, session, user } from "./chatFixture";
 describe("title selection", () => {
@@ -114,6 +114,25 @@ it.each([true, false])("forgets the view on close or reset with panel open %s", 
 });
 
 describe("openGateSession", () => {
+  it("keeps permissions and the linked entity through a provider change and cleared messages", () => {
+    const association = { ticketId: "owner" };
+
+    hegel.test((tc) => {
+      const permissionMode = tc.draw(gs.sampledFrom(["default", "auto", "bypassPermissions"] as const));
+      const harness = tc.draw(gs.sampledFrom(["codex", "acp"] as const));
+      const { sessionId } = actions.openGateSession(gate, "/repo", { harness: "claude", permissionMode, association });
+
+      actions.setSessionHarness(sessionId, harness, "other");
+      actions.clearMessages(sessionId);
+
+      expect(session(sessionId)).toMatchObject({ harness, association });
+      expect(session(sessionId).permissionMode).toBe(harness === "acp" ? "default" : permissionMode);
+
+      resetRuntime();
+      clearPersistedLocalChatSessions();
+    });
+  });
+
   it.each([0, 1, 20])("adds one focused tab to %i open tabs", (count) => {
     for (let i = 0; i < count; i++) actions.startFreshSessionInNewTab("Other", "/repo");
     const before = current().paneLayout.order;

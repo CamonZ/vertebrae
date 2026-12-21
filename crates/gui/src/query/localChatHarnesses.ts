@@ -1,24 +1,22 @@
 import { useUIStore } from "../stores/uiStore";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import type { LocalChatHarnessInfo, LocalChatProviderInfo } from "../bindings";
+import type { LocalChatHarnessCatalog, LocalChatHarnessInfo, LocalChatProviderInfo } from "../bindings";
 import { commands } from "../bindings";
 import { isSessionHarnessLocked, localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import { DEFAULT_LOCAL_CHAT_HARNESS, isLocalChatSessionCleared, loadLastUsedLocalChatModelId } from "../query/localChatPersistence";
 import { useChatStore } from "../stores/chatStore";
-import { useProjectScopeGeneration } from "../stores/projectSelection";
-import type { LocalChatHarnessDefaults as Defaults } from "../utils/localChatDefaults";
+import { getProjectScopeGeneration, useProjectScopeGeneration } from "../stores/projectSelection";
+import type { ChatSettings } from "../chat/chatSettings";
+import { withSavedPreferences, withSupportedPreferences } from "../utils/localChatPreferences";
 import {
-  hasStaleReasoningEffort,
-  hasStaleSpeedTier,
   providerHarnessInfo,
   reasoningEffortsForModel,
   resolveDefaultProvider,
-  resolvePermissionDefault,
-  resolvePersonalityDefault,
   sessionProviderId,
   speedTiersForModel,
-  useLocalChatDefaultsStore
+  useLocalChatDefaultsStore,
+  type LocalChatHarnessDefaults
 } from "../utils/localChatDefaults";
 import { queryClient } from "./queryClient";
 import type { ChatSession } from "../stores/chatStore";
@@ -158,70 +156,46 @@ export function useChatCatalog(sessionId: string, session: ChatSession | null, i
 }
 type Catalog = ReturnType<typeof useChatCatalog>;
 
-function applyDefaults(s: ChatSession, h: LocalChatHarnessInfo, defaults: Defaults, options: Catalog) {
-  const { modelId, permissionMode, reasoningEffort, speedTier, personality } = defaults;
-  const store = useChatStore.getState(),
-    model = s.selectedModelId;
-  if (model === undefined && modelId) store.setSessionSelectedModel(s.id, modelId);
-  if (
-    s.permissionMode === "default" &&
-    permissionMode &&
-    permissionMode !== "default" &&
-    resolvePermissionDefault(h, permissionMode) === permissionMode
-  )
-    store.setSessionPermissionMode(s.id, permissionMode);
-  const saved = resolvePersonalityDefault(h, personality, model ?? h.default_model_id);
-  if (s.selectedPersonality === undefined && saved) store.setSessionPersonality(s.id, saved);
-  applyEffort(s, h, reasoningEffort, speedTier, options);
-}
-function applyEffort(
-  s: ChatSession,
-  h: LocalChatHarnessInfo,
-  effort: Defaults["reasoningEffort"],
-  tier: Defaults["speedTier"],
-  options: Catalog
-) {
-  const store = useChatStore.getState(),
-    model = s.selectedModelId;
-  if (
-    s.selectedReasoningEffort === undefined &&
-    effort &&
-    !hasStaleReasoningEffort(h, effort, model) &&
-    options.supportedReasoningEffortIds.has(effort)
-  )
-    store.setSessionReasoningEffort(s.id, effort);
-  if (s.selectedSpeedTier === undefined && tier && !hasStaleSpeedTier(h, tier, model) && options.supportedSpeedTierIds.has(tier))
-    store.setSessionSpeedTier(s.id, tier);
-}
-function restoreLegacy(s: ChatSession, options: Catalog) {
-  if (s.selectedModelId !== undefined || isLocalChatSessionCleared(s.id)) return;
-  const { selectedProviderId, supportedModelIds } = options;
-  const lastUsed = loadLastUsedLocalChatModelId();
-  if (!lastUsed) return;
-  const legacyBuiltinChoice =
-    (selectedProviderId === "anthropic" && /^(claude-|sonnet$|opus$|haiku$|fable$)/i.test(lastUsed)) ||
-    (selectedProviderId === "openai" && /^gpt-/i.test(lastUsed));
-  if (supportedModelIds.has(lastUsed) || legacyBuiltinChoice) {
-    useChatStore.getState().setSessionSelectedModel(s.id, lastUsed);
+const PREFERENCE_KEYS = [
+  "selectedModelId",
+  "selectedReasoningEffort",
+  "selectedSpeedTier",
+  "selectedPersonality"
+] as const;
+
+function applyPreferences(session: ChatSession, next: ChatSettings) {
+  const store = useChatStore.getState();
+  const setters = {
+    selectedModelId: store.setSessionSelectedModel,
+    selectedReasoningEffort: store.setSessionReasoningEffort,
+    selectedSpeedTier: store.setSessionSpeedTier,
+    selectedPersonality: store.setSessionPersonality
+  };
+
+  for (const key of PREFERENCE_KEYS) {
+    if (next[key] !== session[key]) setters[key](session.id, next[key] ?? null);
+  }
+
+  if (next.permissionMode && next.permissionMode !== session.permissionMode) {
+    store.setSessionPermissionMode(session.id, next.permissionMode);
   }
 }
-function reconcile(s: ChatSession, h: LocalChatHarnessInfo, options: Catalog, defaults: Defaults | undefined) {
-  const store = useChatStore.getState();
-  if (s.selectedSpeedTier && !options.supportedSpeedTierIds.has(s.selectedSpeedTier)) store.setSessionSpeedTier(s.id, null);
-  if (s.selectedReasoningEffort && !options.supportedReasoningEffortIds.has(s.selectedReasoningEffort))
-    store.setSessionReasoningEffort(s.id, null);
-  if (s.selectedModelId && !defaults?.modelId && !h.models.length) store.setSessionSelectedModel(s.id, null);
+
+function withDeviceDefaults(session: ChatSession, info: LocalChatHarnessInfo, defaults: LocalChatHarnessDefaults) {
+  const lastUsedModelId = isLocalChatSessionCleared(session.id) ? null : loadLastUsedLocalChatModelId();
+
+  return withSavedPreferences(session, info, defaults, lastUsedModelId);
 }
+
 export function useChatPreferences(session: ChatSession | null, options: Catalog) {
   const defaults = useLocalChatDefaultsStore((s) => s.defaults[options.selectedProviderId]);
+
   useEffect(() => {
-    const h = options.visibleHarness;
-    if (!session || !h || session.providerResumeId) return;
-    if (!session.messages.length) {
-      if (!options.lockedHarness && defaults) applyDefaults(session, h, defaults, options);
-      if (!defaults?.modelId) restoreLegacy(session, options);
-    }
-    if (!options.lockedHarness) reconcile(session, h, options, defaults);
+    const info = options.selectedHarnessInfo;
+    if (!session || !info?.available || options.lockedHarness) return;
+
+    const preferred = session.messages.length ? session : withDeviceDefaults(session, info, defaults ?? {});
+    applyPreferences(session, withSupportedPreferences(preferred, info, defaults?.modelId));
   }, [session, options, defaults]);
 }
 
@@ -233,6 +207,18 @@ async function fetchHarnesses() {
   if (result.status === "error") throw new Error("Unable to load the local chat provider catalog");
   return result.data;
 }
+const harnessCatalogOptions = (generation: number, revision: number) => ({
+  queryKey: ["localChat", "harnesses", generation, revision],
+  queryFn: fetchHarnesses,
+  gcTime: 0
+});
+
+export function loadHarnessCatalog(): Promise<LocalChatHarnessCatalog> {
+  const { revision } = useUIStore.getState().chrome;
+
+  return queryClient.fetchQuery(harnessCatalogOptions(getProjectScopeGeneration(), revision));
+}
+
 // Keep a live pane on the revision it started with. All panes share the server result.
 function useHarnessCatalog(active: boolean) {
   const generation = useProjectScopeGeneration();
@@ -242,9 +228,6 @@ function useHarnessCatalog(active: boolean) {
     if (!active) pin(revision);
   }, [active, revision]);
   return (
-    useQuery(
-      { queryKey: ["localChat", "harnesses", generation, active ? pinned : revision], queryFn: fetchHarnesses, gcTime: 0 },
-      queryClient
-    ).data ?? null
+    useQuery(harnessCatalogOptions(generation, active ? pinned : revision), queryClient).data ?? null
   );
 }

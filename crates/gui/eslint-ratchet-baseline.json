@@ -107,9 +107,6 @@
     "src/components/ChatWindow/CatalogSaveWarning.tsx": {
       "@typescript-eslint/no-misused-promises": 1
     },
-    "src/components/ChatWindow/ChatAssociation.tsx": {
-      "@typescript-eslint/no-misused-promises": 1
-    },
     "src/components/ChatWindow/ChatComposer.tsx": {
       "complexity": 3,
       "@typescript-eslint/no-unnecessary-condition": 5,

@@ -375,7 +375,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
               stoppable={stoppable}
               isStopping={isStopping}
               onStop={() => void stopRun()}
-              onResolve={(context) => void resolveInChat(context)}
+              onResolve={resolveInChat}
             />
           </div>
         )}

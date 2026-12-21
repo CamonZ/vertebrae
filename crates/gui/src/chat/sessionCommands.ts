@@ -39,9 +39,6 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     setGateChatBinding: (id: string, gate: LocalChatGateBinding) => {
       dispatch(id, { domain: "gate", kind: "attach", gate });
     },
-    detachGateChat: (id: string) => {
-      dispatch(id, { domain: "gate", kind: "detach" });
-    },
     setGateSteering: (id: string, patch: Partial<GateSteeringState>) => {
       dispatch(id, { domain: "gate", kind: "steer", patch });
     },
