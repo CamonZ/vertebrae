@@ -13,6 +13,10 @@ export interface PanelCodeProps {
   onChange?: (source: string) => void;
   error?: string | null;
   document?: boolean;
+  /** Editable height floor, in lines, so an empty editor still reads as one. */
+  minLines?: number;
+  /** Place the caret at the end of the source once the editor is ready. */
+  autoFocus?: boolean;
 }
 
 class CodeBoundary extends Component<
@@ -44,10 +48,12 @@ export function PanelCode(props: PanelCodeProps) {
     <pre className="p-3 whitespace-pre-wrap">{props.source}</pre>
   );
   const size = props.document ? "h-full min-h-0" : "max-h-96";
+  const minHeight = props.minLines && !props.document ? `calc(${String(props.minLines)} * 1.6 * var(--text-code) + 1rem)` : undefined;
 
   return (
     <div
-      className={`min-w-0 max-w-full ${size} overflow-auto rounded-md border border-border bg-bg text-secondary`}
+      className={`flex min-w-0 max-w-full flex-col ${size} overflow-auto rounded-md border border-border bg-bg text-secondary`}
+      style={minHeight ? { minHeight } : undefined}
     >
       <CodeBoundary fallback={fallback}>
         <Suspense fallback={fallback}>

@@ -973,11 +973,11 @@ async fn open_workflow_in_graph(world: &mut GuiWorld, workflow: String) {
         .await;
 }
 
-#[when(expr = "I create a step {string} with harness {string} in the open workflow panel")]
-async fn create_step_with_harness_in_open_workflow_panel(
+#[when(expr = "I create a step {string} with provider {string} in the open workflow panel")]
+async fn create_step_with_provider_in_open_workflow_panel(
     world: &mut GuiWorld,
     step_name: String,
-    harness: String,
+    provider: String,
 ) {
     let wd = world.wd();
     let client = wd.lock().await;
@@ -1004,8 +1004,8 @@ async fn create_step_with_harness_in_open_workflow_panel(
 
     gui_acceptance::select_when_ready(
         &client,
-        Locator::Css("[data-testid='step-create-editor'] select[aria-label='Step harness']"),
-        &harness,
+        Locator::Css("[data-testid='step-create-editor'] [data-testid='step-provider-select']"),
+        &provider,
     )
     .await;
     gui_acceptance::click_when_ready(
@@ -1015,12 +1015,12 @@ async fn create_step_with_harness_in_open_workflow_panel(
     )
     .await;
     world
-        .screenshot(&client, &format!("after-create-step-harness-{harness}"))
+        .screenshot(&client, &format!("after-create-step-provider-{provider}"))
         .await;
 }
 
-#[when(expr = "I set the selected step harness to {string}")]
-async fn set_selected_step_harness(world: &mut GuiWorld, harness: String) {
+#[when(expr = "I set the selected step provider to {string}")]
+async fn set_selected_step_provider(world: &mut GuiWorld, provider: String) {
     let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(
@@ -1031,8 +1031,8 @@ async fn set_selected_step_harness(world: &mut GuiWorld, harness: String) {
     .await;
     gui_acceptance::select_when_ready(
         &client,
-        Locator::Css("[data-testid='step-editor'] select[aria-label='Step harness']"),
-        &harness,
+        Locator::Css("[data-testid='step-editor'] [data-testid='step-provider-select']"),
+        &provider,
     )
     .await;
     gui_acceptance::click_when_ready(
@@ -1042,7 +1042,7 @@ async fn set_selected_step_harness(world: &mut GuiWorld, harness: String) {
     )
     .await;
     world
-        .screenshot(&client, &format!("after-update-step-harness-{harness}"))
+        .screenshot(&client, &format!("after-update-step-provider-{provider}"))
         .await;
 }
 

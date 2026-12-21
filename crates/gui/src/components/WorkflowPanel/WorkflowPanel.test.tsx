@@ -114,6 +114,14 @@ describe("WorkflowPanel", () => {
     );
   });
 
+  it("opens the step draft panel for this workflow from Add step", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByTestId("workflow-add-step"));
+
+    expect(useUIStore.getState().project.selection).toEqual({ type: "step_draft", workflowId: "wf-build", target: SELECTED_PROJECT_TARGET });
+  });
+
   it("removes a step only after confirming", async () => {
     renderPanel();
 

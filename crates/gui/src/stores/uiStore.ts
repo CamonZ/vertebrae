@@ -231,6 +231,7 @@ export const useUIStore = create(
         { select({ type: "workflow", workflowId, target }); },
       openWorkflowDraft: (factoryName: string | null = null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "workflow_draft", factoryName, target }); },
+      openStepDraft: (workflowId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) => { select({ type: "step_draft", workflowId, target }); },
       openStep: (stepId: string, workflowId: string | null = null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "step", stepId, workflowId, target }); },
       setHoveredEdge: (hoveredEdgeId: string | null) => { project({ hoveredEdgeId }); },

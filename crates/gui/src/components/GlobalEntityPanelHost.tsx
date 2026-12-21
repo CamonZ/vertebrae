@@ -13,6 +13,7 @@ import {
 import { useResolvedProjectTarget } from "./shared/vtbEntityScope";
 import { TaskDetailPanel } from "./TaskDetail";
 import { TaskDraftPanel } from "./TaskDetail/TaskDraftPanel";
+import { StepDraftPanel } from "./StepPanel/StepDraftPanel";
 import { WorkflowDraftPanel } from "./WorkflowPanel/WorkflowDraftPanel";
 import "./WorkflowAtlas/WorkflowAtlas.css";
 
@@ -81,6 +82,53 @@ function TaskSlotPanel({
   );
 }
 
+interface PanelExit {
+  closing: boolean;
+  onExitAnimationEnd: (event: { target: EventTarget; currentTarget: EventTarget }) => void;
+  onClose: () => void;
+}
+
+function SelectedEntityPanel({
+  selection,
+  selectionRevision,
+  target,
+  exit,
+  onTaskSelect,
+  onHoverEdge,
+}: {
+  selection: EntityPanelSelection;
+  selectionRevision: number;
+  target: ProjectTarget;
+  exit: PanelExit;
+  onTaskSelect: (taskId: string) => void;
+  onHoverEdge: (edgeId: string | null) => void;
+}) {
+  const draftKey = `${projectTargetKey(target)}:${String(selectionRevision)}`;
+
+  if (selection.type === "workflow_draft") {
+    return <WorkflowDraftPanel key={`workflow-draft:${draftKey}`} factoryName={selection.factoryName} target={target} {...exit} />;
+  }
+
+  if (selection.type === "step_draft") {
+    return <StepDraftPanel key={`step-draft:${draftKey}`} workflowId={selection.workflowId} target={target} {...exit} />;
+  }
+
+  if (selection.type === "task" || selection.type === "draft") {
+    return <TaskSlotPanel selection={selection} selectionRevision={selectionRevision} target={target} onTaskSelect={onTaskSelect} {...exit} />;
+  }
+
+  return (
+    <AtlasEntityPanel
+      selection={selection}
+      target={target}
+      close={exit.onClose}
+      onHoverEdge={onHoverEdge}
+      closing={exit.closing}
+      onExitAnimationEnd={exit.onExitAnimationEnd}
+    />
+  );
+}
+
 function PrimaryEntityPanel() {
   const selection = useUIStore((state) => state.project.selection);
   const selectionRevision = useUIStore(
@@ -121,41 +169,14 @@ function PrimaryEntityPanel() {
 
   if (!panelMounted || !activeSelection) return null;
 
-  if (activeSelection.type === "workflow_draft") {
-    return (
-      <WorkflowDraftPanel
-        key={`workflow-draft:${projectTargetKey(resolvedTarget)}:${String(selectionRevision)}`}
-        factoryName={activeSelection.factoryName}
-        target={resolvedTarget}
-        closing={panelClosing}
-        onExitAnimationEnd={panelOnAnimationEnd}
-        onClose={close}
-      />
-    );
-  }
-
-  if (activeSelection.type === "task" || activeSelection.type === "draft") {
-    return (
-      <TaskSlotPanel
-        selection={activeSelection}
-        selectionRevision={selectionRevision}
-        target={resolvedTarget}
-        closing={panelClosing}
-        onExitAnimationEnd={panelOnAnimationEnd}
-        onClose={close}
-        onTaskSelect={(nextTaskId) => { openTask(nextTaskId, resolvedTarget); }}
-      />
-    );
-  }
-
   return (
-    <AtlasEntityPanel
+    <SelectedEntityPanel
       selection={activeSelection}
+      selectionRevision={selectionRevision}
       target={resolvedTarget}
-      close={close}
+      exit={{ closing: panelClosing, onExitAnimationEnd: panelOnAnimationEnd, onClose: close }}
+      onTaskSelect={(nextTaskId) => { openTask(nextTaskId, resolvedTarget); }}
       onHoverEdge={setHoveredEdge}
-      closing={panelClosing}
-      onExitAnimationEnd={panelOnAnimationEnd}
     />
   );
 }

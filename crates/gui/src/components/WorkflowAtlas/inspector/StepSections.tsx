@@ -8,7 +8,7 @@ import type {
 import { PanelCode } from "../../shared/PanelCode";
 import { LiquidHighlight } from "../../StepDetail/LiquidHighlight";
 import { SchemaTree } from "../../StepDetail/SchemaTree";
-import type { AtlasStep } from "../layout/types";
+import type { Kind } from "../layout/types";
 import { RhaiScript } from "./RhaiScript";
 import { routeDecisions, type RouteDecision, type SessionEntry } from "./routeSessions";
 
@@ -45,7 +45,7 @@ export function ChipListSection({ title, items, empty }: { title: string; items:
   );
 }
 
-function emptyPromptText(kind: AtlasStep["kind"], isLoading: boolean): string {
+function emptyPromptText(kind: Kind, isLoading: boolean): string {
   if (isLoading) return "Loading…";
   if (kind === "finish") return "No prompt — completes task immediately";
   if (kind === "stop") return "No prompt — run boundary is not dispatched";
@@ -76,24 +76,24 @@ function ExecuteScriptSection({ script, isLoading }: { script: string | null | u
   );
 }
 
-function PromptSection({ cfg, step, isLoading }: { cfg: Step | null | undefined; step: AtlasStep; isLoading: boolean }) {
+function PromptSection({ cfg, kind, isLoading }: { cfg: Step | null | undefined; kind: Kind; isLoading: boolean }) {
   const prompt = cfg?.step_type === "llm_inference" ? (cfg.config as LlmInferenceConfig | null)?.prompt : null;
   return (
     <section className="wfd-sec">
       <div className="wfd-lbl">Prompt</div>
-      {prompt ? <LiquidHighlight source={prompt} /> : <div className="wfd-placeholder">{emptyPromptText(step.kind, isLoading)}</div>}
+      {prompt ? <LiquidHighlight source={prompt} /> : <div className="wfd-placeholder">{emptyPromptText(kind, isLoading)}</div>}
     </section>
   );
 }
 
-export function StepBodyPrompt({ cfg, step, isLoading }: { cfg: Step | null | undefined; step: AtlasStep; isLoading: boolean }) {
+export function StepBodyPrompt({ cfg, kind, isLoading }: { cfg: Step | null | undefined; kind: Kind; isLoading: boolean }) {
   if (cfg?.step_type === "structured_inference") {
     return <StructuredStateSection state={(cfg.config as StructuredInferenceConfig | null)?.state ?? null} isLoading={isLoading} />;
   }
   if (cfg?.step_type === "execute") {
     return <ExecuteScriptSection script={(cfg.config as ExecuteConfig | null)?.script} isLoading={isLoading} />;
   }
-  return <PromptSection cfg={cfg} step={step} isLoading={isLoading} />;
+  return <PromptSection cfg={cfg} kind={kind} isLoading={isLoading} />;
 }
 
 export function ChildrenSessionSection({

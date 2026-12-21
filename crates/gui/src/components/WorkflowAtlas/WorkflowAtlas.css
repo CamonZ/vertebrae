@@ -655,68 +655,6 @@
 .wfd-action.danger:hover {
   color: var(--err);
 }
-.wfd-editor {
-  display: grid;
-  gap: var(--s-2);
-  padding: var(--s-2);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--r-sm);
-  background: color-mix(in oklch, var(--bg) 35%, transparent);
-  max-height: 48vh;
-  overflow-y: auto;
-}
-.wfd-editor label,
-.wfd-editor .wfd-field {
-  display: grid;
-  gap: var(--s-1);
-  color: var(--fg-mute);
-  font-family: var(--sans);
-  font-size: var(--text-secondary);
-}
-.wfd-editor input,
-.wfd-editor select,
-.wfd-editor textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: var(--s-1h) var(--s-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-xs);
-  background-color: var(--bg-2);
-  color: var(--fg);
-  font: var(--text-meta) var(--sans);
-  letter-spacing: normal;
-  text-transform: none;
-}
-.wfd-editor textarea {
-  min-height: 54px;
-  resize: vertical;
-}
-.wfd-editor .wfd-help {
-  color: var(--fg-faint);
-  font-size: var(--text-meta);
-  letter-spacing: normal;
-  text-transform: none;
-}
-.wfd-editor-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--s-1h);
-}
-.wfd-save {
-  padding: var(--s-1h) var(--s-2);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--r-xs);
-  background: var(--accent-wash);
-  color: var(--accent);
-  font-family: var(--sans);
-  font-size: var(--text-meta);
-  cursor: pointer;
-}
-.wfd-save:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
 .wfd-error {
   color: var(--err);
   font-family: var(--sans);

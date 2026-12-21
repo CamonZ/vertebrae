@@ -2052,9 +2052,11 @@ async installationStatus() : Promise<Result<InstallationStatus, CommandError>> {
  * 
  * Each selected component's sidecar (`<exe_dir>/<name>`) is handed to
  * `vertebrae_installer::install_binary`, which copies it into the per-OS
- * data dir, sets `0o755`, and symlinks it into `~/.local/bin`. The daemon
- * is also registered with launchd / systemd `--user` so it starts at
- * login; the scorer needs no service, since its clients start it.
+ * data dir, sets `0o755`, and symlinks it into `~/.local/bin`. Once every
+ * binary is in place the daemon is also registered with launchd / systemd
+ * `--user` so it starts at login. A failure there is logged rather than
+ * returned: the machine setup daemon row owns the service and retries it.
+ * The scorer needs no service, since its clients start it.
  * 
  * Returns the post-install [`InstallationStatus`] so the caller can refresh
  * its UI without a follow-up `installation_status()` round-trip.
@@ -2732,8 +2734,9 @@ export type EnvironmentEdit = { name: string; secret: SecretEdit }
  */
 export type ExecuteConfig = { version: number; script: string; 
 /**
- * Complete PromptContext data on a rendered execution; definitions and
- * unrendered snapshots carry no context. Separate from StepExecution.context.
+ * Authored static inputs on a definition, which Sacrum merges under
+ * `inputs`; the complete PromptContext on a rendered execution. Separate
+ * from StepExecution.context.
  */
 context?: JsonValue | null; output_schema: JsonValue }
 /**

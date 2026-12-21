@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent,
 } from "react";
 import {
   File,
@@ -18,11 +19,26 @@ import { usePierreThemeOptions } from "../../hooks/useCodeAppearance";
 import { diffWorkerPool } from "../thread/toolChange/diffWorkerPool";
 import type { PanelCodeProps } from "./PanelCode";
 
-const createEditor: EditorFactory<undefined, undefined> = (
-  type,
-  options,
-  key
-) => new Editor(type, options, key);
+type PanelEditor = ReturnType<EditorFactory<undefined, undefined>>;
+
+function endOf(source: string) {
+  const lines = source.split("\n");
+
+  return { lineNumber: lines.length, character: lines.at(-1)?.length ?? 0 };
+}
+
+function trackingFactory(target: { current: PanelEditor | null }): EditorFactory<undefined, undefined> {
+  return (type, editorOptions, key) => {
+    const created = new Editor(type, editorOptions, key);
+    target.current = created as PanelEditor;
+
+    return created;
+  };
+}
+
+function hasFocus(host: HTMLDivElement | null) {
+  return host?.querySelector("diffs-container")?.shadowRoot?.activeElement?.getAttribute("role") === "textbox";
+}
 const style = {
   "--diffs-font-family": "var(--font-mono)",
   "--diffs-font-size": "var(--text-code)",
@@ -41,7 +57,7 @@ export default function PierrePanelCode({
   label,
   onChange,
   error,
-  document = false,
+  autoFocus = false,
 }: PanelCodeProps) {
   const inferred = filename ? getFiletypeFromFileName(filename) : null;
   const requested = inferred && inferred !== "markdown" ? inferred : panelLanguage(language);
@@ -49,6 +65,13 @@ export default function PierrePanelCode({
   const editable = !!onChange;
   const theme = usePierreThemeOptions();
   const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<PanelEditor | null>(null);
+  const latest = useRef(source);
+  latest.current = source;
+
+  const [createEditor] = useState(() => trackingFactory(editor));
+
+  const focusEnd = () => { editor.current?.focus(endOf(latest.current)); };
   // Never feed per-keystroke source back into Pierre: that resets edit history.
   const [initialFile] = useState(() => ({
     name: label,
@@ -63,10 +86,9 @@ export default function PierrePanelCode({
     () => ({
       ...theme,
       disableFileHeader: true,
-      disableLineNumbers: editable && !document,
       overflow: editable ? ("scroll" as const) : ("wrap" as const),
     }),
-    [theme, editable, document]
+    [theme, editable]
   );
 
   // Pierre names its shadow-DOM textbox from file.name. Error descriptions
@@ -108,8 +130,31 @@ export default function PierrePanelCode({
     };
   }, [editable, error]);
 
+  useEffect(() => {
+    if (!autoFocus) return;
+
+    let frame = 0;
+
+    const attempt = (tries: number) => {
+      focusEnd();
+      if (hasFocus(host.current) || tries === 0) return;
+      frame = requestAnimationFrame(() => { attempt(tries - 1); });
+    };
+
+    attempt(120);
+
+    return () => { cancelAnimationFrame(frame); };
+  }, [autoFocus]);
+
+  const focusFromBlankArea = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest("diffs-container")) return;
+
+    event.preventDefault();
+    focusEnd();
+  };
+
   return (
-    <div ref={host}>
+    <div ref={host} className={editable ? "flex-1 cursor-text" : undefined} onMouseDown={editable ? focusFromBlankArea : undefined}>
       <WorkerPoolContext.Provider value={diffWorkerPool}>
         <EditProvider createEditor={createEditor}>
           <File

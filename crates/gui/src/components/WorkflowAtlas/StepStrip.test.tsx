@@ -22,7 +22,7 @@ describe("StepStrip", () => {
       />
     );
     const strip = screen.getByRole("img", {
-      name: "2 steps: 1 · step 0 · AI step, 2 · step 1 · Route",
+      name: "2 steps: 1 · step 0 · LLM inference, 2 · step 1 · Route",
     });
     expect(
       Array.from(strip.children).map((square) => [
@@ -30,7 +30,7 @@ describe("StepStrip", () => {
         square.getAttribute("title"),
       ])
     ).toEqual([
-      ["k-llm", "1 · step 0 · AI step"],
+      ["k-llm", "1 · step 0 · LLM inference"],
       ["k-route", "2 · step 1 · Route"],
     ]);
   });

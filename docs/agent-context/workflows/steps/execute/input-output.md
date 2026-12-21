@@ -12,7 +12,7 @@ Each attempt binds six object namespaces in a fresh Engine/Scope:
 |---|---|
 | `task` | ID, title, description, level, tags, worktree, code refs, and present section lists |
 | `execution` | Present previous output/handoff/duration, terminal attempt counts, nearest-first history |
-| `inputs` | Caller-supplied input map; empty in normal dispatch today |
+| `inputs` | The step's authored `context` object merged with caller-supplied inputs (caller wins) |
 | `steps` | Latest completed named-step outputs in this TaskRun |
 | `workflow` | Name, current step/goal, step count, and present output schema |
 | `artifacts` | Project/task/TaskRun identities and preceding-execution `history` identity maps; no bodies |
@@ -27,7 +27,7 @@ value is persisted. Previous/named outputs use this TaskRun's completed attempts
 and snapshot schemas; history outputs remain stored text.
 
 Given prior structured output `{"name":"example","quantity":3,"unit_price":12}`,
-author this config without `input` or `context`:
+author this config (no `input`; `context` is optional):
 
 ```json
 {

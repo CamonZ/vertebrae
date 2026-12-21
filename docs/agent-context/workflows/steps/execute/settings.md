@@ -10,8 +10,10 @@ Use this when: creating or updating execute, script/schema flags, or definition 
   `output_schema` JSON Schema object. Inference-only schema restrictions do not
   apply. Script templates are rendered by the backend before dispatch; see
   [context bindings and output](input-output.md).
-- `context` is a server-written execution snapshot, null on definitions. It is
-  separate from the mutable execution metadata field `StepExecution.context`.
+- `context` is an optional authored JSON object. Sacrum merges it into the
+  `inputs` namespace at render; inputs supplied by the dispatch win on key
+  conflicts. It is separate from the execution metadata field
+  `StepExecution.context`.
 - Execute has exactly one outgoing transition; use a subsequent route for
   branching and finish for task completion ([transitions](../../transitions.md)).
 
@@ -34,8 +36,10 @@ preserves the definition's config; runtime context is stored on the execution.
 - Updates preserve omitted config fields; the required output schema cannot be
   cleared. Script syntax and result validity are checked when the step runs.
 - Do not pass `--harness`, prompt, provider, model, agent, or skill flags for execute.
-- Do not author `context` or obsolete `input`; the backend rejects both.
-- The GUI reads execute configs but has no script editor; use the CLI to author them.
+- Do not author obsolete `input`; the backend rejects it. A non-object `context`
+  is rejected as `config.context: is invalid`.
+- The GUI step panel creates and edits script, output schema and context. The CLI
+  has no `--context` flag; set context from the GUI.
 
 ## Related
 

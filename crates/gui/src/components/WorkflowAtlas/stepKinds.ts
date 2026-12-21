@@ -18,8 +18,8 @@ export const KINDS: ReadonlyArray<Kind> = [
 
 /** The user-facing name of each step type, wherever a step type is named. */
 export const KIND_LABELS: Readonly<Record<Kind, string>> = {
-  llm: "AI step",
-  structured: "Structured output",
+  llm: "LLM inference",
+  structured: "System1 inference",
   execute: "Run command",
   route: "Route",
   wait: "Wait for children",
