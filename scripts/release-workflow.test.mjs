@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
@@ -159,15 +161,21 @@ test("release routing uses local runners only for protected pushes", async () =>
   assert.match(build, /Build GUI bundle \(macOS\)\n +if: inputs.target == 'aarch64-apple-darwin'/);
 
   const route = async (overrides = {}) => {
+    const dir = await mkdtemp(join(tmpdir(), "release-routing-"));
     const env = {
-      GITHUB_OUTPUT: "/dev/stdout",
+      GITHUB_OUTPUT: join(dir, "output"),
       GITHUB_EVENT_NAME: "push",
       GITHUB_REF: "refs/heads/master",
       PROTECTED_REF: "true",
       ...overrides,
     };
     env.GITHUB_REF_NAME = env.GITHUB_REF.replace(/^refs\/(heads|tags)\//, "");
-    return (await execFileAsync("bash", ["-c", script], { env })).stdout;
+    try {
+      await execFileAsync("bash", ["-c", script], { env });
+      return await readFile(env.GITHUB_OUTPUT, "utf8");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   };
   const hosted = "linux=ubuntu-latest\nmacos=macos-26\n";
   const local = "linux=homelab\nmacos=vertebrae-release\n";
