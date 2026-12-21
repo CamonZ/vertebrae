@@ -1,8 +1,7 @@
 /**
- * Property tests of the composite layout (composite.ts), which lays out each
- * workflow region on its own and then places the regions and routes only the
- * handoffs between them. Hegel generates factories — workflows of every step
- * type, transitions inside a workflow (forward, back and onto themselves),
+ * Property tests of the composite layout (composite.ts), which places every
+ * workflow region as a snake and routes the rails between its rows. Hegel
+ * generates factories — workflows of every step type, transitions inside a workflow (forward, back and onto themselves),
  * handoffs between workflows in both directions with long and short labels —
  * through the same Atlas adapter the Graph uses, and every composed picture
  * must keep the single-level layout's promises plus its own:
@@ -12,23 +11,43 @@
  *   ports, runs orthogonally, never turns back on itself and never cuts
  *   through a part other than its own stub;
  * - regions never overlap and each frames exactly its own parts;
- * - a workflow's own picture does not depend on the others: editing one
- *   workflow leaves every other workflow's parts and inner rails where they
- *   were relative to its region, and recomputes only that workflow and the
- *   composition;
+ * - a workflow's arrangement does not depend on the others: editing one
+ *   leaves every other workflow's steps in the same rows and columns, though
+ *   a wider neighbour can push a whole column to the right;
+ * - steps read in order: neighbours share a row or sit on either side of a
+ *   turn, rows alternate, columns continue at the top to the right,
+ *   workflows are further apart than rows, and no column is wider than the
+ *   maximum row and its edge rails or much taller than a page;
  * - the cache is transparent: a cached layout equals a fresh one.
  */
-import { afterEach, beforeEach, test } from "vitest";
+import { isDeepStrictEqual } from "node:util";
+import { beforeEach, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import type { PipelineSummary, PipelineWorkflow } from "../../../bindings";
-import { buildMachineFlow, factoryEntries } from "../../WorkflowAtlas/adapter/buildMachineFlow";
+import type {
+  JsonValue,
+  PipelineSummary,
+  PipelineWorkflow,
+} from "../../../bindings";
+import {
+  buildMachineFlow,
+  factoryEntries,
+} from "../../WorkflowAtlas/adapter/buildMachineFlow";
 import {
   step,
   workflow,
 } from "../../WorkflowAtlas/adapter/machineFlow.fixture";
-import { compileFlowOrThrow, type DiagramTimeline } from "./compile";
-import { layoutFlowComposite, unspiked } from "./composite";
+import { partCenter } from "../../WorkflowAtlas/adapter/taskRunMotionModel";
+import {
+  compileFlowOrThrow,
+  type DiagramPart,
+  type DiagramTimeline,
+} from "./compile";
+import {
+  MAX_PAGE_HEIGHT,
+  MAX_ROW_WIDTH,
+  layoutFlowComposite,
+} from "./composite";
 import {
   CROSS_LABEL_SIZE,
   labelCollisions,
@@ -39,13 +58,14 @@ import {
   regionLabels,
   type Box,
 } from "./extent";
+import { nth } from "./fields";
 import {
   labelBox,
   layoutFrom,
   resetLayoutCache,
+  unspiked,
   type FlowLayout,
 } from "./layout";
-import { setLayoutStore, type LayoutStore } from "./layoutStore";
 import type { FlowSpec } from "./spec";
 
 function check(condition: boolean, message: string): void {
@@ -53,12 +73,12 @@ function check(condition: boolean, message: string): void {
 }
 
 beforeEach(resetLayoutCache);
-afterEach(() => setLayoutStore(undefined));
 
 const STEP_TYPES = [
   "llm_inference",
   "structured_inference",
   "execute",
+  "route",
   "human_input",
   "wait_children",
   "stop",
@@ -77,7 +97,13 @@ const label = gs.oneOf(
 /** One workflow's steps and the transitions between them. */
 const steps = (name: string) =>
   gs.composite((tc) => {
-    const count = tc.draw(gs.integers({ minValue: 1, maxValue: 7 }));
+    const count = tc.draw(
+      gs.oneOf(
+        gs.integers({ minValue: 1, maxValue: 7 }),
+        gs.integers({ minValue: 1, maxValue: 7 }),
+        gs.integers({ minValue: 8, maxValue: 40 })
+      )
+    );
     const list = Array.from({ length: count }, (_, i) =>
       step(
         `${name}${i}`,
@@ -130,6 +156,40 @@ const factory = gs.composite<PipelineSummary>((tc) => {
 const specOf = (summary: PipelineSummary): FlowSpec =>
   buildMachineFlow(summary).spec;
 
+function routeConfigs(
+  tc: hegel.TestCase,
+  workflows: readonly PipelineWorkflow[]
+): Map<string, JsonValue | null> {
+  const transition = (own: PipelineWorkflow) =>
+    tc.draw(gs.integers({ minValue: 0, maxValue: 2 })) === 0
+      ? {
+          type: "inter_workflow",
+          workflow_id: tc.draw(gs.sampledFrom([...workflows])).id,
+        }
+      : {
+          type: "intra_workflow",
+          step_id: tc.draw(gs.sampledFrom([...own.workflow_steps])).id,
+        };
+
+  return new Map(
+    workflows.flatMap((wf) =>
+      wf.workflow_steps
+        .filter((s) => s.step_type === "route")
+        .map((route) => {
+          const count = tc.draw(gs.integers({ minValue: 1, maxValue: 5 }));
+          const rules = Array.from({ length: count }, (_, i) => ({
+            id: `rule_${String(i)}`,
+            transition: transition(wf),
+          }));
+          return [
+            route.id,
+            { rules, default: { transition: transition(wf) } },
+          ] as const;
+        })
+    )
+  );
+}
+
 /** The same workflows with some of them outside the factory on the canvas. */
 const factoryWithStubs = gs.composite<FlowSpec>((tc) => {
   const project = tc.draw(factory);
@@ -140,7 +200,7 @@ const factoryWithStubs = gs.composite<FlowSpec>((tc) => {
 
   return buildMachineFlow(
     { workflows: inside },
-    new Map(),
+    routeConfigs(tc, inside),
     "",
     project,
     factoryEntries(inside, project.workflows)
@@ -166,7 +226,7 @@ function onCanvas(box: Box, d: DiagramTimeline): boolean {
 /**
  * Handoff labels are drawn larger than other rail labels (CROSS_LABEL_SIZE),
  * which `labelCollisions` does not know: check them at their drawn size
- * against every part, region header and other label.
+ * against every part, region header, other label and workflow they do not leave.
  */
 function handoffLabels(d: DiagramTimeline): void {
   const regionOf = new Map(
@@ -180,6 +240,7 @@ function handoffLabels(d: DiagramTimeline): void {
       {
         id: r.id,
         handoff,
+        source: regionOf.get(r.from.part),
         box: labelBox(r.labelAt, text, handoff ? CROSS_LABEL_SIZE : undefined),
       },
     ];
@@ -188,21 +249,25 @@ function handoffLabels(d: DiagramTimeline): void {
     a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
   for (const [i, l] of labelled.entries()) {
     if (!l.handoff) continue;
-    check(
-      onCanvas(l.box, d),
-      `handoff label ${l.id} is outside the canvas`
-    );
+    check(onCanvas(l.box, d), `handoff label ${l.id} is outside the canvas`);
     for (const p of d.parts)
       check(
         !crosses(l.box, partExtent(p)),
         `handoff label ${l.id} covers ${p.id}`
       );
-    for (const g of d.regions)
+    for (const g of d.regions) {
       for (const h of regionLabels(g))
         check(
           !crosses(l.box, h),
           `handoff label ${l.id} covers ${g.id}'s header`
         );
+
+      const frame = { x0: g.x, y0: g.y, x1: g.x + g.width, y1: g.y + g.height };
+      check(
+        g.id === l.source || !crosses(l.box, frame),
+        `handoff label ${l.id} reaches into ${g.id}`
+      );
+    }
     for (const [k, o] of labelled.entries())
       if (k !== i)
         check(
@@ -218,10 +283,7 @@ function geometry(d: DiagramTimeline): void {
   handoffLabels(d);
   const boxes = d.parts.map((p) => [p.id, partExtent(p)] as const);
   boxes.forEach(([a, ba], i) => {
-    check(
-      onCanvas(ba, d),
-      `${a} is outside the ${d.width}×${d.height} canvas`
-    );
+    check(onCanvas(ba, d), `${a} is outside the ${d.width}×${d.height} canvas`);
     for (const [b, bb] of boxes.slice(i + 1))
       check(!overlaps(ba, bb), `parts ${a} and ${b} overlap`);
   });
@@ -296,15 +358,155 @@ function geometry(d: DiagramTimeline): void {
   }
 }
 
-/**
- * Stored layouts are written after the answer, once the key is hashed: wait
- * for `expected` writes however busy the machine is, then a few more turns
- * of the event loop so an unexpected extra write would show.
- */
-async function writesLanded(count: () => number, expected: number) {
-  for (let turns = 0; count() < expected && turns < 10_000; turns++)
-    await new Promise((r) => setTimeout(r, 0));
-  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+const EDGE_RAILS = 640;
+const GUTTER_ROOM = 1.5;
+
+const spanned = (boxes: readonly Box[]) => ({
+  top: Math.min(...boxes.map((b) => b.y0)),
+  bottom: Math.max(...boxes.map((b) => b.y1)),
+  left: Math.min(...boxes.map((b) => b.x0)),
+  right: Math.max(...boxes.map((b) => b.x1)),
+});
+
+function rowsRead(d: DiagramTimeline, members: readonly string[]) {
+  const rows: DiagramPart[][] = [];
+
+  for (const id of members) {
+    const part = d.parts.find((p) => p.id === id);
+    if (!part) throw new Error(`${id} is not drawn`);
+
+    const row = rows.at(-1);
+    const first = row?.at(0);
+    const besideFirst =
+      first !== undefined &&
+      first.direction === part.direction &&
+      partExtent(part).y1 > partExtent(first).y0;
+
+    if (row && besideFirst) row.push(part);
+    else rows.push([part]);
+  }
+
+  return rows.map((parts) => ({
+    parts,
+    leftward: nth(parts, 0).direction === "left",
+    ...spanned(parts.map(partExtent)),
+  }));
+}
+
+type ReadRow = ReturnType<typeof rowsRead>[number];
+
+function columnsRead(rows: readonly ReadRow[]): ReadRow[][] {
+  const columns: ReadRow[][] = [];
+
+  for (const row of rows) {
+    const column = columns.at(-1);
+    const above = column?.at(-1);
+    if (column && above && row.top > above.bottom) column.push(row);
+    else columns.push([row]);
+  }
+
+  return columns;
+}
+
+function columnReadsAsSnake(rows: readonly ReadRow[]): void {
+  const block = spanned(rows.flatMap((r) => r.parts.map(partExtent)));
+
+  rows.forEach((row, r) => {
+    check(row.leftward === (r % 2 === 1), "rows do not alternate");
+
+    row.parts.slice(1).forEach((part, i) => {
+      const [before, after] = [partExtent(nth(row.parts, i)), partExtent(part)];
+      const ahead = row.leftward ? after.x1 < before.x0 : after.x0 > before.x1;
+      check(ahead, `${part.id} does not follow ${nth(row.parts, i).id}`);
+    });
+
+    if (r === 0) return;
+    const start = partExtent(nth(row.parts, 0));
+    const atEdge = row.leftward
+      ? block.right - start.x1
+      : start.x0 - block.left;
+    check(atEdge < 200, `${nth(row.parts, 0).id} starts away from the turn`);
+  });
+}
+
+function readsAsSnake(d: DiagramTimeline): void {
+  const widestPart = Math.max(
+    ...d.parts.map((p) => partExtent(p).x1 - partExtent(p).x0)
+  );
+  const widestColumn = Math.max(MAX_ROW_WIDTH, widestPart) + EDGE_RAILS;
+  const rowGaps: number[] = [];
+
+  for (const g of d.regions) {
+    const columns = columnsRead(rowsRead(d, g.parts));
+    check(
+      g.width <= columns.length * widestColumn,
+      `${g.id} is wider than its columns`
+    );
+
+    columns.forEach((rows, c) => {
+      columnReadsAsSnake(rows);
+      rowGaps.push(...rows.slice(1).map((r, i) => r.top - nth(rows, i).bottom));
+      if (c === 0) return;
+
+      const before = nth(columns, c - 1);
+      const right = Math.max(...before.map((row) => row.right));
+      check(
+        Math.min(...rows.map((row) => row.left)) > right,
+        "a column is not to the right of the one before"
+      );
+      check(before.length % 2 === 1, "a column ends away from the next one");
+    });
+  }
+
+  for (const above of d.regions)
+    for (const below of d.regions) {
+      const stacked =
+        below.y > above.y &&
+        below.x < above.x + above.width &&
+        above.x < below.x + below.width;
+      if (!stacked) continue;
+
+      const partsOf = (ids: readonly string[]) =>
+        spanned(d.parts.filter((p) => ids.includes(p.id)).map(partExtent));
+      const gap = partsOf(below.parts).top - partsOf(above.parts).bottom;
+      check(
+        gap > Math.max(0, ...rowGaps),
+        `${below.id} is no further from ${above.id} than a row`
+      );
+    }
+
+  check(
+    d.height <= MAX_PAGE_HEIGHT * GUTTER_ROOM,
+    `${String(d.height)} is much taller than a page`
+  );
+}
+
+function centresOnFrame(d: DiagramTimeline): void {
+  for (const part of d.parts) {
+    const frame = partFrame(part);
+    const [x, y] = partCenter(part);
+    check(
+      Math.abs(x - (frame.x0 + frame.x1) / 2) < 1e-6 &&
+        Math.abs(y - (frame.y0 + frame.y1) / 2) < 1e-6,
+      `${part.id} is centred away from its frame`
+    );
+  }
+}
+
+function facesPrevious(d: DiagramTimeline): void {
+  for (const g of d.regions)
+    for (const id of g.parts) {
+      const part = d.parts.find((p) => p.id === id);
+      const entry = part?.ports["in"];
+      if (!part || !entry) continue;
+
+      const frame = partFrame(part);
+      const near = Math.abs(entry.x - frame.x0) < Math.abs(entry.x - frame.x1);
+      check(
+        near === (part.direction !== "left"),
+        `${id} turns its input away from the step before it`
+      );
+    }
 }
 
 /** A workflow's parts and inner rails relative to its region's corner. */
@@ -349,12 +551,36 @@ function samePicture(
   );
 }
 
+/** Each column's rows, with every step placed from the column's left edge. */
+function seatsRead(d: DiagramTimeline, region: string) {
+  const members = d.regions.find((r) => r.id === region)?.parts ?? [];
+
+  return columnsRead(rowsRead(d, members)).map((rows) => {
+    const edge = Math.min(...rows.map((row) => row.left));
+
+    return rows.map(({ leftward, parts }) => ({
+      leftward,
+      steps: parts.map((p) => ({
+        id: p.id,
+        x: Number((partExtent(p).x0 - edge).toFixed(3)),
+      })),
+    }));
+  });
+}
+
+const sameSeats = (
+  before: DiagramTimeline,
+  after: DiagramTimeline,
+  region: string
+): boolean =>
+  isDeepStrictEqual(seatsRead(before, region), seatsRead(after, region));
+
 /** Add a step before the edited workflow's finish. */
 function withAddedStep(
   summary: PipelineSummary,
   edited: number
 ): PipelineSummary {
-  const wf = summary.workflows[edited];
+  const wf = nth(summary.workflows, edited);
   const added = step(`${wf.id}x`, "execute", wf.workflow_steps.length);
   return {
     workflows: summary.workflows.map((w, i) =>
@@ -491,8 +717,11 @@ test(
         resetLayoutCache();
         const { d } = await laidOut(specOf(tc.draw(factory)));
         geometry(d);
+        readsAsSnake(d);
+        facesPrevious(d);
+        centresOnFrame(d);
       },
-      { testCases: 40 }
+      { testCases: 100 }
     ),
   240_000
 );
@@ -505,14 +734,17 @@ test(
         resetLayoutCache();
         const { d } = await laidOut(tc.draw(factoryWithStubs));
         geometry(d);
+        readsAsSnake(d);
+        facesPrevious(d);
+        centresOnFrame(d);
       },
-      { testCases: 40 }
+      { testCases: 100 }
     ),
   240_000
 );
 
 test(
-  "editing one workflow moves nothing inside the others and recomputes only it",
+  "editing one workflow rearranges none of the others",
   () =>
     hegel.testAsync(
       async (tc) => {
@@ -521,35 +753,16 @@ test(
         const edited = tc.draw(
           gs.integers({ minValue: 0, maxValue: summary.workflows.length - 1 })
         );
-        const stored = new Map<string, unknown>();
-        let writes = 0;
-        const store: LayoutStore = {
-          get: async (id) => stored.get(id) as never,
-          put: async (id, layout) => {
-            writes++;
-            stored.set(id, layout);
-          },
-        };
-        setLayoutStore(store);
         const before = await laidOut(specOf(summary));
-        // Every workflow and the composition.
-        await writesLanded(() => writes, summary.workflows.length + 1);
 
-        const wf = summary.workflows[edited];
+        const wf = nth(summary.workflows, edited);
         const next = withAddedStep(summary, edited);
-        resetLayoutCache();
-        writes = 0;
         const after = await laidOut(specOf(next));
-        await writesLanded(() => writes, 2);
-        check(
-          writes === 2,
-          `editing one workflow stored ${writes} layouts, not that workflow and the composition`
-        );
         for (const g of before.d.regions) {
           if (g.label === wf.name) continue;
           check(
-            samePicture(before.d, after.d, g.id),
-            `workflow ${g.label} changed inside when ${wf.name} was edited`
+            sameSeats(before.d, after.d, g.id),
+            `workflow ${g.label} was rearranged when ${wf.name} was edited`
           );
         }
         geometry(after.d);
@@ -558,6 +771,27 @@ test(
     ),
   240_000
 );
+
+test("a wider workflow above moves a column without rearranging it", async () => {
+  const chain = Array.from({ length: 30 }, (_, i) => ({
+    ...step(`w1${String(i)}`, i === 29 ? "finish" : "human_input", i),
+    transitions_to: i === 29 ? [] : [`w1${String(i + 1)}`],
+  }));
+  const summary = {
+    workflows: [
+      workflow("w0", [step("w00", "finish", 0)]),
+      workflow("w1", chain),
+    ],
+  };
+
+  const before = await laidOut(specOf(summary), false);
+  const after = await laidOut(specOf(withAddedStep(summary, 0)), false);
+  const long = nth(before.d.regions, 1).id;
+
+  check(seatsRead(before.d, long).length > 1, "w1 does not wrap");
+  check(sameSeats(before.d, after.d, long), "w1 was rearranged");
+  check(!samePicture(before.d, after.d, long), "w1's second column stayed");
+});
 
 test(
   "a cached composite layout equals a fresh one",

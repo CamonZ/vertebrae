@@ -5,9 +5,14 @@ import {
   workflow,
 } from "../../WorkflowAtlas/adapter/machineFlow.fixture";
 import { buildMachineFlow } from "../../WorkflowAtlas/adapter/buildMachineFlow";
-import { compileFlowOrThrow, type CompiledFlow } from "./compile";
+import {
+  compileFlowOrThrow,
+  type CompiledFlow,
+  type DiagramPart,
+} from "./compile";
 import { layoutFlowComposite } from "./composite";
 import { partExtent, type Box } from "./extent";
+import { mustGet, nth } from "./fields";
 import { layoutFrom, resetLayoutCache } from "./layout";
 import { setLayoutStore, type LayoutStore } from "./layoutStore";
 import type { FlowSpec } from "./spec";
@@ -108,20 +113,23 @@ describe("composite layout", () => {
     }
   });
 
-  it("docks each workflow's endpoint on the east edge of its steps", async () => {
+  it("reads each workflow's endpoint after its last step", async () => {
     const { flow } = await laidOut(specOf(pipeline(["a", "b", "c"])));
-    const d = flow.arrangements[0];
+    const d = nth(flow.arrangements, 0);
     const byId = new Map(d.parts.map((p) => [p.id, p]));
     for (const region of d.regions) {
-      const [endpoint, ...steps] = region.parts.map((id) => byId.get(id)!);
-      const handle = partExtent(endpoint);
-      const east = Math.max(...steps.map((p) => partExtent(p).x1));
-      expect(handle.x0).toBeGreaterThan(east);
+      const [last, endpoint] = [-2, -1].map((i) =>
+        mustGet(byId, region.parts.at(i) ?? "")
+      ) as [DiagramPart, DiagramPart];
+      const [step, handle] = [partExtent(last), partExtent(endpoint)];
+      expect(endpoint.direction).toBe(last.direction);
+      if (last.direction === "left") expect(handle.x1).toBeLessThan(step.x0);
+      else expect(handle.x0).toBeGreaterThan(step.x1);
       expect(endpoint.scale).toBeLessThan(1);
     }
   });
 
-  it("relays out only the edited workflow and reuses stored layouts", async () => {
+  it("stores one layout per factory and reuses it", async () => {
     const stored = new Map<string, unknown>();
     let writes = 0;
     const store: LayoutStore = {
@@ -133,8 +141,7 @@ describe("composite layout", () => {
     };
     setLayoutStore(store);
     await laidOut(specOf(pipeline(["a", "b", "c"])));
-    // three workflows and the composition
-    await expect.poll(() => writes).toBe(4);
+    await expect.poll(() => writes).toBe(1);
 
     // A cold process (fresh memory) finds everything in the store.
     resetLayoutCache();
@@ -143,10 +150,9 @@ describe("composite layout", () => {
     expect(writes).toBe(0);
     expect(again.layout.positions).toBeDefined();
 
-    // Adding a step to b lays out b and the composition only.
     resetLayoutCache();
     await laidOut(specOf(pipeline(["a", "b", "c"], 1)));
-    await expect.poll(() => writes).toBe(2);
+    await expect.poll(() => writes).toBe(1);
   });
 
   it("matches the single-level layout for a flow without regions", async () => {

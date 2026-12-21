@@ -55,6 +55,7 @@ export const inferenceStepPart: PartKindDef<InferenceProps, InferenceState> = {
   family: "vertebrae workflows",
   footprint: "M",
   bb: [200, 105, 240, 190],
+  overhang: 138,
   status: { x: 320, y: 328 },
   props: {
     harness: {

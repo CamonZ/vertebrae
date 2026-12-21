@@ -89,7 +89,7 @@ export interface FlowLayout extends LevelLayout {
 }
 
 /** Space between parts in one layer, and between layers. */
-export const NODE_GAP = 48;
+const NODE_GAP = 48;
 export const LAYER_GAP = 112;
 /** Margin around the whole diagram. */
 export const DIAGRAM_PAD = 40;
@@ -99,7 +99,7 @@ export const LANE_STEP = 56;
 /** How far a return rail leaves its port before turning. */
 export const LANE_STUB = 20;
 /** Space between parallel rails (ELK edge-edge spacing). */
-export const RAIL_GAP = 20;
+const RAIL_GAP = 20;
 /** Straightness priority of a part's main rail. */
 const MAIN_RAIL_PRIORITY = "10";
 
@@ -109,7 +109,7 @@ const ELK_SIDE: Record<PortSide, string> = {
   N: "NORTH",
   S: "SOUTH",
 };
-export const OUTWARD: Record<PortSide, Point> = {
+const OUTWARD: Record<PortSide, Point> = {
   W: [-1, 0],
   E: [1, 0],
   N: [0, -1],
@@ -210,7 +210,7 @@ export async function compileFlowLaidOut(
 }
 
 /** Text reserved by ELK and the router across the shared arrangement geometry. */
-function longestRailLabel(
+export function longestRailLabel(
   arrangements: readonly DiagramTimeline[],
   id: string
 ): string | undefined {
@@ -1490,7 +1490,7 @@ async function computeLevel(
  * canvas; move the laid-out parts and routes so everything keeps a stub's
  * margin from the edge.
  */
-export function keptOnCanvas(
+function keptOnCanvas(
   positions: Record<string, Position>,
   routes: Record<string, RailRoute>,
   extents: readonly Box[],
@@ -1725,7 +1725,7 @@ function collectEdges(
 }
 
 /** Reserve every run except a straight fork/join connected to a common port. */
-export function reservedRuns(
+function reservedRuns(
   r: DiagramRail,
   q: DiagramRail,
   points: readonly Point[]
@@ -1774,7 +1774,7 @@ const BEND_COST = 120;
  * horizontal stretch. A* over lines around part edges and reserved
  * runs, with a cost per bend; undefined when the stub is boxed in.
  */
-export function legToLane(
+function legToLane(
   stub: Point,
   side: PortSide,
   lane: number,
@@ -2065,7 +2065,7 @@ class MinHeap {
 }
 
 /** The vertical segments of a route, as x and a y span. */
-export function verticalRuns(points: readonly Point[]): VerticalRun[] {
+function verticalRuns(points: readonly Point[]): VerticalRun[] {
   return points.slice(1).flatMap((b, i) => {
     const a = points[i];
     return Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) > 0.5

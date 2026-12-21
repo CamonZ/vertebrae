@@ -219,6 +219,8 @@ function LandingPad({ t, done }: Props, tx: number) {
   );
 }
 
+const RAIL_END = { combined: 546, stop: 390, finish: 270 } as const;
+
 export const runEndMachine: MachinePartDef<RunEndExtra> = {
   part: {
     name: "run end",
@@ -242,7 +244,7 @@ export const runEndMachine: MachinePartDef<RunEndExtra> = {
         <Rail
           points={[
             [24, Y],
-            [form === "finish" ? 270 : 546, Y],
+            [RAIL_END[form], Y],
           ]}
         />
         {lane && (

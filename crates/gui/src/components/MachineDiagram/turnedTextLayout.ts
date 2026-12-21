@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import type { FlowDirection } from "./orientation";
+import { transposes, type FlowDirection } from "./orientation";
 import { LINE_EM, textWidth } from "./flow/measure";
 
 interface LabelBox {
@@ -74,8 +74,8 @@ function resetLabel(text: Element) {
  * Keeps the upright labels of a turned part from overprinting each other:
  * after every render, each label that collides with one placed before it moves
  * to the nearest free lane, with a leader line back to its anchor. Station
- * labels are placed before captions on moving cards. Unturned parts are drawn
- * as authored, so they skip the measurement entirely.
+ * labels are placed before captions on moving cards. Unturned and mirrored parts
+ * keep their authored spacing, so they skip the measurement entirely.
  */
 export function useTurnedTextLayout(direction: FlowDirection) {
   const part = useRef<SVGGElement>(null);
@@ -85,7 +85,7 @@ export function useTurnedTextLayout(direction: FlowDirection) {
   useLayoutEffect(() => {
     const root = part.current;
     if (!root) return;
-    if (direction === "right") {
+    if (!transposes(direction)) {
       // Turning a part back to its authored direction restores its labels.
       if (displaced.current)
         root.querySelectorAll("[data-turned-label]").forEach(resetLabel);

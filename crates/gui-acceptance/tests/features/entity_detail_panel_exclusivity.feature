@@ -75,7 +75,8 @@ Feature: Exclusive entity detail panels
     And I create a step "Existing step panel" in the workflow "Existing step panel workflow" via the CLI
     And the GUI is on the pipeline view
     And I select factory "No Factory"
-    When I click on the element with test id "step-node-Existing step panel"
+    When I click on the element with test id "atlas-workflow-row-Existing step panel workflow"
+    And I click on the element with test id "step-node-Existing step panel"
     Then the GUI should show an element with test id "step-node-Existing step panel" within 10 seconds
     When I press the "Escape" key
     When I click on the element with test id "local-chat-launcher"

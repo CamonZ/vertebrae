@@ -113,7 +113,9 @@ non-browser fallback; it does not claim native webview/worker smoke coverage.
 Pass the current adapter result and its compiled arrangement; the host continues
 to own the shared layout hook and viewport. `useAtlasPresentation` is also
 available for hosts that need to pass `interaction` and `presentation` directly
-to `FlowDiagram`. Neither bridge starts a layout or owns a camera. The scoped Graph host owns camera fitting and resets it only on geometry
+to `FlowDiagram`. Neither bridge starts a layout or owns a camera. The scoped Graph host owns the camera. It opens at the
+top of the graph, fitted to its width up to one column; choosing a workflow frames that workflow
+the same way, and Fit shows the whole graph. The camera resets only on geometry
 changes or explicit fit/retry. Counts, selection, inspector hover, focus and
 workflow search decorate the existing scene without compile/layout requests.
 Search dims nonmatching workflow members and rails; an active trace takes
@@ -187,9 +189,24 @@ hue and its label.
 ## Layout
 
 The canvas lays out through the composite entry
-(`MachineDiagram/flow/composite.ts`), composing per-region layouts. Entry endpoints
-and stubs sit outside every region and compose as blocks of their own, which
-keeps a whole factory off the much slower single-level layout. Layouts
+(`MachineDiagram/flow/composite.ts`), which draws every workflow as a snake.
+Steps follow step order from left to right up to `MAX_ROW_WIDTH`, continue on
+the row below from right to left, and so on (`snake.ts`). Workflows stack down
+a page up to `MAX_PAGE_HEIGHT`, then continue at the top of the next page to
+the right (`snakePages.ts`). A workflow taller than a page splits into columns
+side by side in its own frame, each read from the top. The maximum counts the
+workflows; the handoff lanes and gaps between them come on top. Both limits are fixed, so resizing the
+window never rearranges a graph. Right-to-left rows draw the
+mirrored part with upright text (`LevelLayout.directions`). Every workflow
+starts a new row at the left edge of its page, and workflows are always further apart than
+rows. Entry endpoints and inbound stubs sit above the workflow they lead to,
+other stubs below the one they leave.
+
+Rails that do not join neighbouring steps run in the channels between rows,
+between parts and along the edges (`snakeChannels.ts`); handoffs run between
+workflows, down the spine left of each column and across the top of the pages,
+which keeps the right side clear. `lanes.ts` orders the rails that share a channel to cross as little as
+possible. Layouts
 are memoized and persisted in IndexedDB (`layoutStore.ts`); there is no
 background warm-up, so a layout starts only when a canvas is chosen.
 Persisted layouts are keyed by build, so a new build recomputes them once.

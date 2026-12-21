@@ -233,3 +233,17 @@ export function fieldsJsonSchema(
     additionalProperties: false,
   };
 }
+
+export function mustGet<K, V>(entries: ReadonlyMap<K, V>, key: K): V {
+  const value = entries.get(key);
+  if (value === undefined) throw new Error(`no entry for "${String(key)}"`);
+
+  return value;
+}
+
+export function nth<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new RangeError(`no item ${String(index)}`);
+
+  return item;
+}

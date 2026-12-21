@@ -57,7 +57,7 @@ function MachineGraph({
     { w: diagram?.width ?? 0, h: diagram?.height ?? 0 },
     { min: 0.04, max: 2.4, ...(initialTransform !== undefined ? { initialTransform } : {}) },
   );
-  const { fit, frame } = camera;
+  const { settle, frame } = camera;
   const awaitingCentre = useRef<string | null>(null);
 
   useEffect(() => {
@@ -73,8 +73,8 @@ function MachineGraph({
     awaitingCentre.current = null;
 
     if (awaited) frame(awaited);
-    else if (!camera.userControlled) fit();
-  }, [diagram, fit, frame, camera.userControlled]);
+    else if (!camera.userControlled) settle();
+  }, [diagram, settle, frame, camera.userControlled]);
 
   const [following, setFollowing] = useState(false);
   const [scene, setScene] = useState<HTMLDivElement | null>(null);

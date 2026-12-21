@@ -20,6 +20,7 @@ vi.mock("../../hooks/usePipelineSummary", () => ({
 
 const workerSpy = vi.hoisted(() => {
   const requests: unknown[] = [];
+  const layout = { ready: Promise.resolve() };
   class MockWorker {
     onmessage: ((e: { data: unknown }) => void) | null = null;
     onerror: ((e: unknown) => void) | null = null;
@@ -27,17 +28,18 @@ const workerSpy = vi.hoisted(() => {
     postMessage(req: { id: number; flow: unknown; composite?: boolean }) {
       requests.push(req);
       void (async () => {
+        await layout.ready;
         const { layoutFlow } = await import("../MachineDiagram/flow/layout");
         const { layoutFlowComposite } = await import("../MachineDiagram/flow/composite");
-        const layout = await (req.composite ? layoutFlowComposite : layoutFlow)(
+        const placed = await (req.composite ? layoutFlowComposite : layoutFlow)(
           req.flow as Parameters<typeof layoutFlow>[0],
         );
-        this.onmessage?.({ data: { id: req.id, layout } });
+        this.onmessage?.({ data: { id: req.id, layout: placed } });
       })();
     }
   }
   vi.stubGlobal("Worker", MockWorker);
-  return { requests };
+  return { requests, layout };
 });
 
 function makeFactorySummary({
@@ -53,6 +55,7 @@ function makeFactorySummary({
 beforeEach(() => {
   vi.restoreAllMocks();
   workerSpy.requests.length = 0;
+  workerSpy.layout.ready = Promise.resolve();
   useUIStore.getState().resetPanelLayout();
   useUIStore.getState().resetEntityPanel();
   useUIStore.getState().setFactoryName(null);
@@ -124,11 +127,15 @@ describe("WorkflowAtlas machine integration", () => {
     const camera = () =>
       screen.getByTestId("atlas-graph").querySelector<HTMLElement>(".uv-machine-scene")?.style.transform;
 
+    let finishLayout: () => void = () => undefined;
+    workerSpy.layout.ready = new Promise((resolve) => { finishLayout = resolve; });
+
     useUIStore.getState().setFactoryName("Delivery");
     render(<WorkflowAtlas />);
     fireEvent.click(await screen.findByTestId("atlas-workflow-row-Beta"));
     expect(screen.getByRole("status")).toHaveTextContent("Laying out factory flow…");
 
+    finishLayout();
     await waitFor(() => { expect(screen.getByTestId("step-node-ship")).toBeInTheDocument(); });
     const pickedDuring = camera();
 
@@ -137,6 +144,29 @@ describe("WorkflowAtlas machine integration", () => {
 
     fireEvent.click(screen.getByTestId("atlas-workflow-row-Beta"));
     expect(camera()).toBe(pickedDuring);
+  });
+
+  it("shows the same whole graph from Fit wherever the camera was", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+    const camera = () =>
+      screen.getByTestId("atlas-graph").querySelector<HTMLElement>(".uv-machine-scene")?.style.transform;
+    const fit = () => { fireEvent.click(screen.getByRole("button", { name: /fit/i })); };
+
+    useUIStore.getState().setFactoryName("Delivery");
+    render(<WorkflowAtlas />);
+    await waitFor(() => { expect(screen.getByTestId("step-node-ship")).toBeInTheDocument(); });
+    const opened = camera();
+
+    fit();
+    const whole = camera();
+    expect(whole).not.toBe(opened);
+
+    fireEvent.click(screen.getByTestId("atlas-workflow-row-Beta"));
+    expect(camera()).not.toBe(whole);
+
+    fit();
+    expect(camera()).toBe(whole);
   });
 
   it("waits for every route config before the first layout", async () => {
