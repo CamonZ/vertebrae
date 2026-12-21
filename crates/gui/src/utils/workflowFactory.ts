@@ -1,5 +1,7 @@
 export type FactoryNamed = { factory_name?: string | null };
 
+export type FactoryWorkflow = FactoryNamed & { id?: string | null };
+
 export interface NoFactoryScope {
   readonly kind: "no-factory";
 }

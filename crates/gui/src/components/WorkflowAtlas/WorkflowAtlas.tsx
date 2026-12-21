@@ -165,7 +165,10 @@ export function WorkflowAtlas() {
   const onRootPage = summary !== null && st.factoryFilter === null && !st.rootWorkflow;
   const showBoard = st.view === "board" && st.factoryFilter !== null;
   const showFlow = !showBoard && (st.factoryFilter !== null || Boolean(st.rootWorkflow));
-  const openFactory = (scope: FactoryFilterValue) => { st.setPickedWorkflow(null); st.setFactoryFilter(scope); };
+  const openFactory = (scope: FactoryFilterValue) => {
+    st.setPickedWorkflow(null);
+    useUIStore.getState().openFactory(scope, summary?.workflows ?? []);
+  };
   const pickWorkflow = (id: string) => { st.setPickedWorkflow({ project: projectGeneration, id }); };
 
   const followHandoff = (workflowId: string) => {
