@@ -351,6 +351,24 @@ impl ClaudeLocalChatHarness {
 }
 
 #[test]
+fn fresh_chat_offers_latest_claude_families_and_defaults_to_sonnet() {
+    let caps = ClaudeStartupCapabilities::without_compatibility_probe();
+    let info = Info::from_capabilities(super::catalog::Capabilities::Claude(&caps));
+
+    let ids: Vec<_> = info.models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "claude-fable-5-2",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5"
+        ]
+    );
+    assert_eq!(info.default_model_id.as_deref(), Some("claude-sonnet-5-6"));
+}
+
+#[test]
 fn config_preserves_startup_resolution() {
     let mut caps = ClaudeStartupCapabilities::without_compatibility_probe();
     caps.binary = Some("/test/claude".into());

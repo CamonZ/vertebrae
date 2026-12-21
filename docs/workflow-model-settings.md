@@ -21,9 +21,19 @@ Provider validation happens before a runtime is started. Unsupported values
 produce an actionable request error; omitted values are preserved as omitted
 so existing workflow definitions retain their behavior.
 
-Claude Sonnet 5.5 is available as `claude-sonnet-5-5` for Claude daemon steps
-and as an explicit desktop Anthropic chat model option. It requires Claude Code
-2.1.284 or later, and the chat utilization badge uses its native 1M-token window.
+Use `claude-opus-5-6` or `claude-sonnet-5-6` for Claude workflow steps.
+Fresh built-in Anthropic chats default to Sonnet 5.6. The picker shows the
+latest version of each family. Explicit 5.5 pins and saved sessions keep
+their model IDs.
+
+[Both 5.6 models](https://platform.claude.com/docs/en/models/overview) have
+a 1M-token context window, 128K maximum output and always-on adaptive thinking.
+The API defaults to medium effort. Leave effort unset to inherit Claude Code's
+settings or select [low, medium, high, xhigh or max](https://code.claude.com/docs/en/model-config).
+The built-in picker offers standard speed for both models because
+[Claude Code fast mode](https://code.claude.com/docs/en/fast-mode) is unavailable
+for Sonnet 5.6 and generally unavailable for Opus 5.6 on Anthropic.
+Explicit `claude-opus-5-5` still supports fast mode.
 
 Claude Haiku 5.5 is available as `claude-haiku-5-5` for Claude daemon steps
 and in the desktop Anthropic chat model picker. Both paths require Claude Code
