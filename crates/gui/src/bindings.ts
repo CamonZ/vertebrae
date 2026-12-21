@@ -95,23 +95,41 @@ async adoptLocalBackend(confirmed: boolean) : Promise<Result<LocalBackendAdoptio
 /**
  * Initialize a local project from the GUI without shelling out to `vtb init`.
  */
-async initializeProject(path: string, name: string | null) : Promise<Result<InitializeProjectResult, CommandError>> {
+async initializeProject(path: string, name: string | null, numbering: TicketNumbering) : Promise<Result<InitializeProjectResult, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("initialize_project", { path, name }) };
+    return { status: "ok", data: await TAURI_INVOKE("initialize_project", { path, name, numbering }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Add a project to the saved list
- * 
- * Takes a directory path, derives a slug from the folder name,
- * creates the project in Sacrum API if needed, and registers in global config.
- */
-async addProject(path: string) : Promise<Result<SavedProject, CommandError>> {
+async checkProjectName(path: string, name: string) : Promise<Result<ProjectNameCheck, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("add_project", { path }) };
+    return { status: "ok", data: await TAURI_INVOKE("check_project_name", { path, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listBackendProjects() : Promise<Result<BackendProject[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_backend_projects") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getProjectNumbering(projectId: string) : Promise<Result<ProjectNumbering, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_project_numbering", { projectId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setProjectKeyPrefix(projectId: string, keyPrefix: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_project_key_prefix", { projectId, keyPrefix }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2406,6 +2424,7 @@ create_ticket: boolean;
 diagnostic: string | null }
 export type AssociationSelection = { kind: "keep" } | { kind: "unknown" } | { kind: "entity"; id: string; title: string; level: Level }
 export type AssociationWorktree = { path: string; branch: string | null }
+export type BackendProject = { slug: string; key_prefix: string | null }
 export type BoundaryEffect = { callee: string; site: SourceLocation; kind: EffectKind }
 /**
  * One call site.
@@ -3676,6 +3695,8 @@ export type ProbeHead = { name: string; scope: ProbeScope; probes: Probe[] }
  * The code unit a head scores, which is also the scope its signals describe.
  */
 export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test_pair"
+export type ProjectNameCheck = { status: "available"; slug: string } | { status: "already_added"; slug: string } | { status: "taken"; slug: string; path: string } | { status: "unusable" }
+export type ProjectNumbering = { key_prefix: string | null; ticket_count: number }
 /**
  * Authenticated connection and project that own this projection.
  */
@@ -4580,6 +4601,7 @@ export type TaskRunTrace = { root_task_run_id: string; task_runs?: TaskRun[]; st
  * `TaskRunStepChangedEvent` instead.
  */
 export type TaskStepChangedEvent = { scope: ProjectScope; task_id: string; from_step_id: string | null; to_step_id: string | null; workflow_id: string; level: Level }
+export type TicketNumbering = { key_prefix: string | null; number_existing: boolean }
 /**
  * Token usage statistics from Claude execution
  */

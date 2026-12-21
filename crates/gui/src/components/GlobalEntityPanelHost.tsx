@@ -13,6 +13,8 @@ import {
 import { useResolvedProjectTarget } from "./shared/vtbEntityScope";
 import { TaskDetailPanel } from "./TaskDetail";
 import { TaskDraftPanel } from "./TaskDetail/TaskDraftPanel";
+import { AddProjectPanel } from "./AddProject/AddProjectPanel";
+import { ProjectPanel } from "./ProjectPanel/ProjectPanel";
 import { StepDraftPanel } from "./StepPanel/StepDraftPanel";
 import { WorkflowDraftPanel } from "./WorkflowPanel/WorkflowDraftPanel";
 import "./WorkflowAtlas/WorkflowAtlas.css";
@@ -103,6 +105,14 @@ function SelectedEntityPanel({
   onTaskSelect: (taskId: string) => void;
   onHoverEdge: (edgeId: string | null) => void;
 }) {
+  if (selection.type === "project_draft") {
+    return <AddProjectPanel key={`project-draft:${String(selectionRevision)}`} {...exit} />;
+  }
+
+  if (selection.type === "project") {
+    return <ProjectPanel key={`project:${selection.project.project_id}`} project={selection.project} {...exit} />;
+  }
+
   const draftKey = `${projectTargetKey(target)}:${String(selectionRevision)}`;
 
   if (selection.type === "workflow_draft") {

@@ -1,39 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { homeDir } from "@tauri-apps/api/path";
+import type { SavedProject } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
-import { queryKeys } from "../../query/queryKeys";
 import { savedProjectsOptions } from "../../query/savedProjects";
 import { useSelectedProjectScope } from "../../stores/projectSelection";
-import { Icon } from "../atoms/Icon";
 import { PaletteSearch } from "../CommandPalette/PaletteSearch";
 import { wrapIndex } from "../CommandPalette/paletteModel";
-import { activateProject, loadProjectUses } from "./projectActivation";
+import { loadProjectUses } from "./projectActivation";
 import {
   defaultActiveIndex,
   filterProjects,
   isCurrentProject,
   orderProjects,
-  projectLocation,
-  type SwitcherProject,
 } from "./projectSwitcherModel";
-import { AddProjectFooter } from "./AddProjectFooter";
-import type { AddProjectState } from "./useAddProject";
-
-const LIST_ID = "project-switcher-list";
-
-async function loadHomeDirectory(): Promise<string | null> {
-  try {
-    const home: unknown = await homeDir();
-    return typeof home === "string" ? home : null;
-  } catch {
-    return null;
-  }
-}
-
-function optionId(project: SwitcherProject) {
-  return `project-switcher-option-${project.slug}`;
-}
+import { useUIStore } from "../../stores/uiStore";
+import { useStartAddProject } from "../AddProject/useStartAddProject";
+import { LIST_ID, optionId, ProjectList } from "./ProjectList";
+import { SwitcherFooter } from "./SwitcherFooter";
+import { useActivateProject } from "./useActivateProject";
+import { useHomeDirectory } from "./useHomeDirectory";
 
 function focusableIn(container: HTMLElement) {
   return Array.from(
@@ -56,10 +41,7 @@ function useSwitcherProjects(query: string) {
     { ...savedProjectsOptions(connectionId), staleTime: 0 },
     queryClient
   );
-  const home = useQuery(
-    { queryKey: queryKeys.homeDirectory(), queryFn: loadHomeDirectory },
-    queryClient
-  );
+  const home = useHomeDirectory();
   const [uses] = useState(loadProjectUses);
 
   const visible = useMemo(
@@ -67,12 +49,12 @@ function useSwitcherProjects(query: string) {
       filterProjects(
         orderProjects(projects.data ?? [], uses),
         query,
-        home.data ?? null
+        home
       ),
-    [home.data, projects.data, query, uses]
+    [home, projects.data, query, uses]
   );
 
-  return { visible, home: home.data ?? null, loading: projects.isPending };
+  return { visible, home, loading: projects.isPending };
 }
 
 function useFocusHandoff(
@@ -99,22 +81,17 @@ function anchoredPosition(anchor: HTMLElement | null) {
 interface ProjectSwitcherDialogProps {
   anchor: HTMLElement | null;
   currentPath: string | null;
-  addProject: {
-    state: AddProjectState;
-    pick: () => void;
-    retry: () => void;
-  };
   onClose: () => void;
-  onSwitched: () => void;
 }
 
 export function ProjectSwitcherDialog({
   anchor,
   currentPath,
-  addProject,
   onClose,
-  onSwitched,
 }: ProjectSwitcherDialogProps) {
+  const activate = useActivateProject();
+  const startAddProject = useStartAddProject();
+  const openProject = useUIStore((state) => state.openProject);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -132,7 +109,7 @@ export function ProjectSwitcherDialog({
     setActiveIndex(null);
   }
 
-  async function choose(project: SwitcherProject | undefined) {
+  async function choose(project: SavedProject | undefined) {
     if (!project) return;
     if (isCurrentProject(project, currentPath)) {
       onClose();
@@ -140,13 +117,13 @@ export function ProjectSwitcherDialog({
     }
 
     setSwitchError(null);
-    const result = await activateProject(project);
+    const result = await activate(project);
     if (result.status === "error") {
       setSwitchError(result.message);
       return;
     }
 
-    onSwitched();
+    onClose();
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
@@ -211,119 +188,19 @@ export function ProjectSwitcherDialog({
           onChoose={(project) => {
             void choose(project);
           }}
+          onShowDetails={(project) => {
+            onClose();
+            openProject(project);
+          }}
         />
 
-        <AddProjectFooter {...addProject} />
+        <SwitcherFooter
+          onAddProject={() => {
+            onClose();
+            void startAddProject();
+          }}
+        />
       </div>
-    </div>
-  );
-}
-
-function ProjectList({
-  projects,
-  home,
-  loading,
-  active,
-  currentPath,
-  onHover,
-  onChoose,
-}: {
-  projects: SwitcherProject[];
-  home: string | null;
-  loading: boolean;
-  active: number;
-  currentPath: string | null;
-  onHover: (index: number) => void;
-  onChoose: (project: SwitcherProject) => void;
-}) {
-  const listRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    listRef.current
-      ?.querySelector(`[data-index="${String(active)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [active]);
-
-  return (
-    <div
-      ref={listRef}
-      id={LIST_ID}
-      className="cmdk-list"
-      role="listbox"
-      aria-label="Projects"
-    >
-      {projects.length === 0 ? (
-        <div className="cmdk-empty" role="status">
-          {loading ? "Loading projects…" : "No matching projects"}
-        </div>
-      ) : (
-        projects.map((project, index) => (
-          <ProjectRow
-            key={project.slug}
-            project={project}
-            location={projectLocation(project.path, home)}
-            index={index}
-            selected={index === active}
-            current={isCurrentProject(project, currentPath)}
-            onHover={() => {
-              onHover(index);
-            }}
-            onChoose={() => {
-              onChoose(project);
-            }}
-          />
-        ))
-      )}
-    </div>
-  );
-}
-
-function ProjectRow({
-  project,
-  location,
-  index,
-  selected,
-  current,
-  onHover,
-  onChoose,
-}: {
-  project: SwitcherProject;
-  location: string;
-  index: number;
-  selected: boolean;
-  current: boolean;
-  onHover: () => void;
-  onChoose: () => void;
-}) {
-  return (
-    <div
-      id={optionId(project)}
-      role="option"
-      aria-selected={selected}
-      aria-current={current ? "true" : undefined}
-      data-index={index}
-      data-testid={`project-switcher-entry-${project.slug}`}
-      className="cmdk-item project-switcher-row"
-      onMouseMove={onHover}
-      onClick={onChoose}
-    >
-      <span className="project-switcher-mark" aria-hidden="true">
-        {current && (
-          <Icon size="xs" strokeWidth={2.4}>
-            <path d="m5 12 5 5 9-10" />
-          </Icon>
-        )}
-      </span>
-      <span className="cmdk-label">
-        {project.slug}
-        {current && <span className="sr-only"> (current project)</span>}
-      </span>
-      <span
-        className="cmdk-detail project-switcher-location"
-        title={project.path}
-      >
-        {location}
-      </span>
     </div>
   );
 }

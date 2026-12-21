@@ -90,7 +90,7 @@ async fn machine_setup_finished(world: &mut GuiWorld, seconds: u64) {
     gui_acceptance::wait_for_js(
         &client,
         "machine setup finished or the backend failed",
-        "return !!document.querySelector('[data-testid=\"add-first-project\"]') || \
+        "return !!document.querySelector('[data-testid=\"add-project-folder\"]') || \
             document.querySelector('[data-testid=\"machine-row-backend-state\"]')?.textContent === 'Failed';",
         vec![],
         Duration::from_secs(seconds),
@@ -108,21 +108,21 @@ async fn machine_setup_finished(world: &mut GuiWorld, seconds: u64) {
         .unwrap();
     assert!(
         client
-            .find(Locator::Css("[data-testid='add-first-project']"))
+            .find(Locator::Css("[data-testid='add-project-folder']"))
             .await
             .is_ok(),
         "machine setup did not finish: {backend}"
     );
 }
 
-#[then("the setup form should stay above its footer in small windows")]
+#[then("the first-project form should fit small windows")]
 async fn small_window_layout(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
     for (width, height) in [(640, 480), (800, 600)] {
         client.set_window_size(width, height).await.unwrap();
-        gui_acceptance::wait_for_js(&client, "form scroll region stays above footer",
-            "const form = document.querySelector('.fr-scroll').getBoundingClientRect(); const footer = document.querySelector('.fr-foot').getBoundingClientRect(); return form.height > 0 && form.bottom <= footer.top;",
+        gui_acceptance::wait_for_js(&client, "first-project form fits the window width",
+            "const form = document.querySelector('[data-testid=\"add-project-form\"]').getBoundingClientRect(); const page = document.querySelector('[data-testid=\"first-run-page\"]'); return form.height > 0 && form.right <= window.innerWidth && page.scrollWidth <= page.clientWidth;",
             vec![], Duration::from_secs(10)).await;
         world
             .screenshot(&client, &format!("setup-layout-{width}-{height}"))
@@ -138,7 +138,7 @@ async fn choose_folder(world: &mut GuiWorld) {
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(
         &client,
-        Locator::Css("[data-testid='project-folder-choose']"),
+        Locator::Css("[data-testid='add-project-folder']"),
         "Choose folder button",
     )
     .await;
@@ -162,7 +162,7 @@ async fn choose_folder(world: &mut GuiWorld) {
     gui_acceptance::wait_for_js(
         &client,
         "chosen project folder shown",
-        "return document.querySelector('.fpath')?.textContent.includes(arguments[0]);",
+        "return document.querySelector('[data-testid=\"add-project-path\"]')?.title === arguments[0];",
         vec![folder.to_string_lossy().into_owned().into()],
         Duration::from_secs(20),
     )
@@ -172,14 +172,14 @@ async fn choose_folder(world: &mut GuiWorld) {
         .await;
 }
 
-#[then("the Create project button should be unobstructed")]
+#[then("the Add project button should be unobstructed")]
 async fn create_unobstructed(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
     let hit = client
         .execute(
             r#"
-        const button = document.querySelector('[data-testid="project-phase-continue"]');
+        const button = document.querySelector('[data-testid="add-project-submit"]');
         const rect = button.getBoundingClientRect();
         const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
         return {ready: !!target && button.contains(target),
@@ -189,16 +189,16 @@ async fn create_unobstructed(world: &mut GuiWorld) {
         )
         .await
         .unwrap();
-    assert_eq!(hit["ready"], true, "Create project is obstructed: {hit}");
+    assert_eq!(hit["ready"], true, "Add project is obstructed: {hit}");
 }
 
-#[when("I enter the Colima project name through the setup form")]
+#[when("I enter the Colima project name in the first-project form")]
 async fn name_project(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
-    gui_acceptance::click_when_ready(&client, Locator::Css("#project-name"), "Project name input")
-        .await;
-    let input = client.find(Locator::Css("#project-name")).await.unwrap();
+    let name_field = Locator::Css("[data-testid='add-project-form'] input");
+    gui_acceptance::click_when_ready(&client, name_field, "Project name input").await;
+    let input = client.find(name_field).await.unwrap();
     input.clear().await.unwrap();
     input.send_keys("Colima Project").await.unwrap();
     world
@@ -206,32 +206,40 @@ async fn name_project(world: &mut GuiWorld) {
         .await;
 }
 
-#[then(expr = "the GUI should finish Colima project setup within {int} seconds")]
-async fn setup_finished(world: &mut GuiWorld, seconds: u64) {
+#[then(expr = "the GUI should finish adding the Colima project within {int} seconds")]
+async fn project_added(world: &mut GuiWorld, seconds: u64) {
     let wd = world.wd();
     let client = wd.lock().await;
-    gui_acceptance::wait_for_js(&client, "project setup completed or failed", "return !!document.querySelector('[data-testid=\"ignition-screen\"]') || !!document.querySelector('[data-testid=\"project-phase-error\"]');", vec![], Duration::from_secs(seconds)).await;
-    let error = client.execute("return document.querySelector('[data-testid=\"project-phase-error\"]')?.textContent ?? '';", vec![]).await.unwrap();
+
+    gui_acceptance::wait_for_js(
+        &client,
+        "project added or failed",
+        "const form = document.querySelector('[data-testid=\"add-project-form\"]'); \
+            return !form || !!form.querySelector('[role=\"alert\"]');",
+        vec![],
+        Duration::from_secs(seconds),
+    )
+    .await;
+
+    let error = client
+        .execute(
+            "return document.querySelector('[data-testid=\"add-project-form\"] [role=\"alert\"]')?.textContent ?? '';",
+            vec![],
+        )
+        .await
+        .unwrap();
     world
-        .screenshot(&client, "colima-project-setup-result")
+        .screenshot(&client, "colima-project-added-result")
         .await;
-    assert_eq!(error.as_str(), Some(""), "visible setup error: {error}");
-    assert!(
-        client
-            .find(Locator::Css("[data-testid='ignition-screen']"))
-            .await
-            .unwrap()
-            .is_displayed()
-            .await
-            .unwrap()
-    );
+
+    assert_eq!(error.as_str(), Some(""), "visible add error: {error}");
 }
 
-#[then("the Colima project should be selected in the sidebar")]
+#[then("the Colima project should be selected in the title bar")]
 async fn selected(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
-    gui_acceptance::wait_for_js(&client, "Colima project active in sidebar", "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: colima-project';", vec![], Duration::from_secs(30)).await;
+    gui_acceptance::wait_for_js(&client, "Colima project active in title bar", "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: colima-project';", vec![], Duration::from_secs(30)).await;
     gui_acceptance::wait_for_page(&client, "/tasks", Some("colima-project")).await;
     world.screenshot(&client, "colima-project-active").await;
 }

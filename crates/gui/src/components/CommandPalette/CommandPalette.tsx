@@ -15,6 +15,8 @@ import {
 } from "../../utils/readingAppearance";
 import { ChatsTreeList } from "./ChatsTree";
 import { PaletteSearch } from "./PaletteSearch";
+import { useStartAddProject } from "../AddProject/useStartAddProject";
+import { useCurrentSavedProject } from "../ProjectPanel/useCurrentSavedProject";
 import { PROJECT_SWITCHER_SHORTCUT } from "../ProjectSwitcher/projectSwitcherModel";
 import { draftFactoryName } from "../WorkflowPanel/workflowFields";
 import {
@@ -223,6 +225,8 @@ function PaletteDialog({
     if (previous instanceof HTMLElement) previous.focus();
   }, [onClose]);
 
+  const startAddProject = useStartAddProject();
+  const currentProject = useCurrentSavedProject();
   const chatsTree = useChatsTree(
     tasks,
     scope === "chats" ? query : "",
@@ -307,6 +311,21 @@ function PaletteDialog({
         keywords: "open change project folder",
         run: () => useUIStore.getState().openSwitcher(),
       },
+      {
+        id: "action-add-project",
+        scope: "actions",
+        label: "Add project",
+        keywords: "create new open folder repository",
+        run: startAddProject,
+      },
+      ...(currentProject ? [{
+        id: "action-project-details",
+        scope: "actions" as const,
+        label: "Project details",
+        detail: currentProject.slug,
+        keywords: "ticket prefix numbering keys settings folder",
+        run: () => { useUIStore.getState().openProject(currentProject); },
+      }] : []),
       {
         id: "action-toggle-chat",
         scope: "actions",
@@ -439,6 +458,7 @@ function PaletteDialog({
     ];
   }, [
     contexts,
+    currentProject,
     hasActiveTab,
     localSessionSummaries,
     navigate,
@@ -450,6 +470,7 @@ function PaletteDialog({
     setTypePairing,
     setTextSize,
     setAccent,
+    startAddProject,
     tasks,
     workflows,
   ]);

@@ -653,13 +653,13 @@ mod tests {
         let error = wait_until(
             "project alpha on /tasks",
             Duration::from_secs(2),
-            || async { Err("still on /setup".into()) },
+            || async { Err("still on /design".into()) },
         )
         .await
         .unwrap_err();
         assert_eq!(start.elapsed(), Duration::from_secs(2));
         assert!(error.contains("project alpha on /tasks"), "{error}");
-        assert!(error.contains("still on /setup"), "{error}");
+        assert!(error.contains("still on /design"), "{error}");
     }
 
     #[tokio::test(start_paused = true)]

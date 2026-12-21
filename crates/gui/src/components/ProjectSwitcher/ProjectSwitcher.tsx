@@ -1,7 +1,6 @@
 import { useUIStore } from "../../stores/uiStore";
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "../atoms/Icon";
 import { Tooltip } from "../atoms/Tooltip";
 import {
@@ -9,7 +8,6 @@ import {
   PROJECT_SWITCHER_SHORTCUT,
 } from "./projectSwitcherModel";
 import { ProjectSwitcherDialog } from "./ProjectSwitcherDialog";
-import { useAddProject } from "./useAddProject";
 
 function useProjectSwitcherShortcut() {
   const toggleSwitcher = useUIStore(
@@ -45,25 +43,12 @@ export function ProjectSwitcher({
   name: string | null;
   path: string | null;
 }) {
-  const navigate = useNavigate();
-  const { pathname, search } = useLocation();
   const open = useUIStore((state) => state.overlay.kind === "project_switcher");
   const toggleSwitcher = useUIStore(
     (state) => state.toggleSwitcher
   );
   const closeSwitcher = useUIStore((state) => state.closeSwitcher);
   const triggerRef = useRef<HTMLButtonElement>(null);
-
-  const onSwitched = useCallback(() => {
-    closeSwitcher();
-
-    if (search) {
-      void navigate(pathname, { replace: true });
-    }
-  }, [closeSwitcher, navigate, pathname, search]);
-
-  const addProject = useAddProject(onSwitched);
-  const close = addProject.state.status === "adding" ? () => {} : closeSwitcher;
 
   useProjectSwitcherShortcut();
 
@@ -106,9 +91,7 @@ export function ProjectSwitcher({
           <ProjectSwitcherDialog
             anchor={triggerRef.current}
             currentPath={path}
-            addProject={addProject}
-            onClose={close}
-            onSwitched={onSwitched}
+            onClose={closeSwitcher}
           />,
           document.body
         )}

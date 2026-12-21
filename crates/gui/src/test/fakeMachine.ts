@@ -189,8 +189,8 @@ export function createFakeMachine(state: FakeMachineState) {
     },
     machineAssetsStatus: () => ok(assets()),
     provisionMachineAssets: () => { state.assetsFail = false; return ok(assets()); },
-    hasProjectSelected: () => ok(false),
     getProjects: () => ok([]),
+    listBackendProjects: () => ok([]),
   };
 
   const events = {

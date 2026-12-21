@@ -39,6 +39,10 @@ export const queryKeys = {
   currentProject: (scope: ProjectScope | null) =>
     [...queryKeys.project(scope), "currentProject"] as const,
   sacrumConnection: () => ["sacrumConnection"] as const,
+  projectNameCheck: (path: string, name: string) =>
+    ["projectNameCheck", path, name] as const,
+  backendProjects: () => ["backendProjects"] as const,
+  projectNumbering: (projectId: string) => ["projectNumbering", projectId] as const,
   homeDirectory: () => ["homeDirectory"] as const,
   machine: {
     root: ["machine"] as const,

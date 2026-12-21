@@ -44,7 +44,7 @@ function routeFor(type: VtbEntityType, id: string): string {
     case "workflow":
       return `/design?workflowId=${encoded}`;
     case "project":
-      return `/setup?project=${encoded}`;
+      return "/tasks";
     case "artifact":
       return `/artifacts?artifactId=${encoded}`;
   }

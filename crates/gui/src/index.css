@@ -12,7 +12,6 @@
 @import "./styles/controls.css" layer(hearth.components);
 @import "./styles/split-layout.css" layer(hearth.components);
 @import "./components/app-shell.css" layer(hearth.surfaces);
-@import "./pages/project-setup.css" layer(hearth.surfaces);
 @import "./pages/tasks.css" layer(hearth.surfaces);
 @import "./components/entity-panels.css" layer(hearth.surfaces);
 @import "./components/ChatWindow/chat-panel.css" layer(hearth.surfaces);

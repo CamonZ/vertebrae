@@ -50,13 +50,15 @@ interface TextFieldProps {
   multiline?: boolean;
   mono?: boolean;
   inputMode?: "decimal";
+  autoFocus?: boolean;
+  readOnly?: boolean;
 }
 
-export function TextField({ label, value, onChange, help, error, placeholder, multiline, mono = false, inputMode }: TextFieldProps) {
+export function TextField({ label, value, onChange, help, error, placeholder, multiline, mono = false, inputMode, autoFocus, readOnly }: TextFieldProps) {
   return (
     <Field label={label} help={help} error={error}>
       {({ id, invalid, describedBy }) => {
-        const shared = { id, invalid, mono, placeholder, value, "aria-describedby": describedBy };
+        const shared = { id, invalid, mono, placeholder, value, autoFocus, readOnly, "aria-describedby": describedBy };
 
         return multiline
           ? <Textarea {...shared} rows={3} onChange={(event) => { onChange(event.target.value); }} />

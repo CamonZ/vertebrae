@@ -9,12 +9,10 @@ Feature: Machine and project setup using Docker on Colima without Podman
     Then I can select Docker in the visible container runtime control
     When I start the local backend from machine setup
     Then machine setup should finish within 600 seconds
-    When I click on the element with test id "add-first-project"
-    Then the setup form should stay above its footer in small windows
+    And the first-project form should fit small windows
     When I choose the Colima project folder using the native dialog
-    And I enter the Colima project name through the setup form
-    Then the Create project button should be unobstructed
-    When I click on the element with test id "project-phase-continue"
-    Then the GUI should finish Colima project setup within 600 seconds
-    When I click on the element with test id "ignition-enter"
-    Then the Colima project should be selected in the sidebar
+    And I enter the Colima project name in the first-project form
+    Then the Add project button should be unobstructed
+    When I click on the element with test id "add-project-submit"
+    Then the GUI should finish adding the Colima project within 600 seconds
+    And the Colima project should be selected in the title bar

@@ -1,4 +1,5 @@
 import { useUIStore } from "../../stores/uiStore";
+import { openProjectById } from "../ProjectSwitcher/projectActivation";
 import {
   Children,
   createContext,
@@ -133,10 +134,11 @@ export function VtbEntityLink({
   );
 }
 
-function openTargetPanel(
+function openTarget(
   target: VtbEntityTarget,
-  projectTarget: ProjectTarget
-): boolean {
+  projectTarget: ProjectTarget,
+  goTo: (route: string) => void
+) {
   const store = useUIStore.getState();
 
   switch (target.type) {
@@ -144,18 +146,20 @@ function openTargetPanel(
     case "ticket":
     case "task":
       store.openTask(target.id, projectTarget);
-      return true;
+      return;
     case "workflow":
       store.openWorkflow(target.id, projectTarget);
-      return true;
+      return;
     case "step":
       store.openStep(target.id, null, projectTarget);
-      return true;
+      return;
     case "artifact":
       store.openArtifact(target.id, projectTarget);
-      return true;
+      return;
     case "project":
-      return false;
+      void openProjectById(target.id).then((opened) => {
+        if (opened) goTo(target.route);
+      });
   }
 }
 
@@ -168,8 +172,9 @@ function BrowserVtbEntityLink({
     <VtbEntityLink
       target={target}
       onOpen={(opened) => {
-        if (openTargetPanel(opened, projectTarget)) return;
-        window.location.href = opened.route;
+        openTarget(opened, projectTarget, (route) => {
+          window.location.href = route;
+        });
       }}
     >
       {children}
@@ -188,8 +193,9 @@ function RoutedVtbEntityLink({
     <VtbEntityLink
       target={target}
       onOpen={(opened) => {
-        if (openTargetPanel(opened, projectTarget)) return;
-        navigate(opened.route);
+        openTarget(opened, projectTarget, (route) => {
+          void navigate(route);
+        });
       }}
     >
       {children}

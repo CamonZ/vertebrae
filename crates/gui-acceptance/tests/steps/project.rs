@@ -67,7 +67,11 @@ async fn initialize_prepared_project_directory(world: &mut GuiWorld) {
                     done({ error: "Tauri invoke API was not available" });
                     return;
                 }
-                internals.invoke("initialize_project", { path: arguments[0], name: null })
+                internals.invoke("initialize_project", {
+                    path: arguments[0],
+                    name: null,
+                    numbering: { key_prefix: null, number_existing: false },
+                })
                     .then(async project => {
                         await internals.invoke("set_current_project", { slug: project.slug });
                         done({ slug: project.slug });

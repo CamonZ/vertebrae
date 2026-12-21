@@ -13,5 +13,3 @@ export {
   NotificationsPanel,
   formatNotificationAge,
 } from "./Notifications";
-export { FirstRunShell } from "./FirstRunShell";
-export type { FirstRunPhase } from "./FirstRunShell";
