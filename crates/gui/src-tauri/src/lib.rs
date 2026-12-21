@@ -32,7 +32,7 @@ use tokio::sync::RwLock;
 
 use specta_typescript::Typescript;
 use tauri::{Manager, RunEvent};
-use tauri_specta::{collect_commands, collect_events, Builder};
+use tauri_specta::{collect_events, Builder};
 use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 use commands::AppState;
@@ -94,208 +94,296 @@ fn probe_catalog_module() -> serde_json::Result<String> {
     ))
 }
 
-macro_rules! registered_commands {
-    () => {
-        collect_commands![
-            greet,
-            commands::get_projects,
-            commands::sacrum_config_status,
-            commands::get_shared_settings,
-            commands::save_shared_settings,
-            commands::save_sacrum_settings,
-            commands::setup_local_backend,
-            commands::local_backend_runtimes,
-            commands::adopt_local_backend,
-            commands::initialize_project,
-            commands::check_project_name,
-            commands::list_backend_projects,
-            commands::get_project_numbering,
-            commands::set_project_key_prefix,
-            commands::remove_project,
-            commands::get_current_project,
-            commands::get_current_project_scope,
-            commands::get_current_project_path,
-            commands::set_current_project,
-            commands::has_project_selected,
-            commands::list_tasks,
-            commands::list_ready,
-            commands::get_task,
-            commands::list_project_artifacts,
-            commands::create_artifact,
-            commands::update_artifact,
-            commands::save_statechart_artifact,
-            commands::save_flow_artifact,
-            commands::list_artifact_presentations,
-            commands::find_artifact_presentation,
-            commands::list_task_artifacts,
-            commands::list_project_notifications,
-            commands::mark_notifications_read,
-            commands::set_parent,
-            commands::remove_parent,
-            commands::add_dependency,
-            commands::remove_dependency,
-            commands::sync_dependencies,
-            commands::create_task,
-            commands::update_task,
-            commands::assign_workflow,
-            commands::delete_task,
-            commands::add_section,
-            commands::edit_section,
-            commands::toggle_section_done,
-            commands::swap_sections,
-            commands::remove_section,
-            commands::add_criterion_ref,
-            commands::add_code_ref,
-            commands::remove_code_refs,
-            commands::replace_code_refs,
-            commands::list_workflows,
-            commands::get_workflow,
-            commands::get_workflow_with_tasks,
-            commands::get_workflow_with_task_details,
-            commands::get_pipeline_summary,
-            commands::list_workflow_transitions,
-            commands::create_workflow_transition,
-            commands::delete_workflow_transition,
-            commands::create_workflow,
-            commands::update_workflow,
-            commands::delete_workflow,
-            commands::get_task_executions,
-            commands::get_execution,
-            commands::get_execution_logs,
-            commands::get_active_run,
-            commands::get_task_runs,
-            commands::get_task_run_history,
-            commands::get_task_run_trace,
-            commands::get_human_input_draft,
-            commands::set_human_input_draft,
-            commands::submit_human_input_draft,
-            commands::list_steps_for_workflow,
-            commands::get_step,
-            commands::create_step,
-            commands::update_step,
-            commands::delete_step,
-            commands::run_workflow,
-            commands::stop_run,
-            commands::orchestrate_task,
-            commands::stop_orchestrator,
-            commands::get_supported_local_chat_harnesses,
-            commands::get_local_file_editors,
-            commands::get_local_font_families,
-            commands::get_local_file_roots,
-            commands::read_chat_history_file,
-            commands::worktree_file_exists,
-            commands::resolve_chat_association,
-            commands::resolve_chat_association_entity,
-            commands::get_main_chat_worktree,
-            commands::analyze_tool_activities,
-            commands::classify_tool_operations,
-            commands::classify_chat_turn_attention,
-            commands::open_local_file,
-            commands::create_local_chat_session,
-            commands::prewarm_local_chat_session,
-            commands::release_local_chat_standby,
-            commands::refresh_local_chat_session_gate,
-            commands::human_input_gate_fields,
-            commands::send_local_chat_message,
-            commands::compact_local_chat_session,
-            commands::interrupt_local_chat_turn,
-            commands::steer_local_chat_turn,
-            commands::close_local_chat_session,
-            commands::set_local_chat_recording_worktree,
-            commands::infer_local_chat_session_title,
-            commands::load_local_chat_session_index,
-            commands::recover_local_chat_session_index,
-            commands::chat_catalog::load_local_chat_project_history,
-            commands::chat_catalog::load_cached_local_chat_project_exclusions,
-            commands::chat_catalog::deliver_local_chat_catalog_outbox,
-            commands::chat_catalog::move_local_chat,
-            commands::chat_catalog::export_local_chat_catalog_diagnostic,
-            commands::save_local_chat_session_index,
-            commands::save_local_chat_queue,
-            commands::load_local_chat_queues,
-            commands::acp_transcript::load_acp_transcript,
-            commands::acp_transcript::recover_acp_transcript,
-            commands::acp_transcript::save_acp_transcript,
-            commands::chat_catalog::check_review_anchor_worktree,
-            commands::chat_catalog::capture_review_anchor,
-            commands::chat_catalog::map_review_threads,
-            commands::chat_catalog::follow_discussion_edit,
-            commands::chat_catalog::map_review_selection,
-            commands::chat_catalog::read_review_anchor,
-            commands::chat_catalog::list_review_threads,
-            commands::chat_catalog::put_review_thread,
-            commands::chat_catalog::tombstone_review_thread,
-            commands::load_local_chat_session_replay,
-            commands::discover_local_chat_child_sessions,
-            commands::load_local_chat_annotations,
-            worktree_watch::watch_worktree,
-            worktree_watch::unwatch_worktree,
-            commands::load_worktree_changes,
-            commands::load_change_sides,
-            commands::code_intelligence,
-            commands::resolve_worktree_github,
-            commands::poll_github_prs,
-            commands::list_github_open_prs,
-            commands::get_github_pr,
-            commands::rerun_github_pr_check,
-            commands::cancel_github_pr_check,
-            commands::get_worktree_published_head,
-            commands::get_github_pr_review_threads,
-            commands::write_github_pr_review_thread,
-            commands::map_worktree_pr_review_threads,
-            commands::load_pr_changes,
-            commands::generate_review_story,
-            commands::amend_review_story,
-            commands::load_review_story,
-            commands::save_review_story,
-            commands::load_local_review_story,
-            commands::save_local_review_story,
-            commands::forget_local_review_stories,
-            commands::stop_review_story,
-            commands::compare_changed_symbols,
-            comparison_scoring::start_comparison_scoring,
-            comparison_scoring::stop_comparison_scoring,
-            commands::walk_pieces,
-            commands::list_comparison_choices,
-            commands::list_worktree_directory,
-            commands::read_worktree_file,
-            commands::read_worktree_baseline_file,
-            commands::save_worktree_file,
-            commands::delete_local_chat_annotations,
-            commands::resolve_permission_request,
-            commands::get_websocket_status,
-            commands::get_sacrum_connection_identity,
-            commands::list_daemon_fleet,
-            commands::get_daemon,
-            commands::get_daemon_enrollment_metadata,
-            commands::create_daemon,
-            commands::rename_daemon,
-            commands::set_daemon_max_concurrency,
-            commands::clear_daemon_max_concurrency,
-            commands::revoke_daemon,
-            commands::unregister_daemon,
-            commands::rotate_daemon_credentials,
-            commands::quit_application,
-            commands::check_gui_update_channels,
-            commands::check_local_backend_update,
-            commands::apply_approved_local_backend_update,
-            commands::diagnose_gui_update_check,
-            install::installation_status,
-            install::install_components,
-            machine_assets::machine_assets_status,
-            machine_assets::provision_machine_assets,
-            local_daemon::local_daemon_status,
-            local_daemon::register_local_daemon,
-            local_daemon::start_local_daemon_service,
-            update::apply_approved_component_update,
-            update::relaunch_application,
-            vertebrae_model::get_vertebrae_model,
-            vertebrae_model::download_vertebrae_model,
-            vertebrae_model::cancel_vertebrae_model_download,
-            vertebrae_model::delete_vertebrae_model,
-            vertebrae_model::set_vertebrae_model_path,
-        ]
+/// Extracts the leaf identifier of a command path as a string literal, matching
+/// the command name generated by `tauri::generate_handler!`.
+macro_rules! command_name {
+    ($name:ident) => {
+        stringify!($name)
     };
+    ($head:ident :: $($tail:ident)::+) => {
+        command_name!($($tail)::+)
+    };
+}
+
+#[inline(always)]
+fn invoke_with_wry_handler<F>(handler: F, invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+{
+    handler(invoke)
+}
+
+/// Splits Tauri command dispatch across `#[inline(never)]` sub-handlers while
+/// keeping a single command list for both runtime dispatch and Specta export.
+///
+/// Putting all ~195 commands into one `tauri::generate_handler!` closure causes
+/// LLVM to lay out every arm's async future and locals non-overlapping on the
+/// stack (~8.12 MiB on macOS arm64), overflowing the 8 MiB main-thread stack on
+/// the first WebKit IPC `invoke()` at boot.
+macro_rules! define_command_groups {
+    (
+        $(
+            $group:ident => [
+                $( $b:ident $(:: $p:ident)* ),* $(,)?
+            ]
+        ),* $(,)?
+    ) => {
+        $(
+            #[inline(never)]
+            fn $group(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+                invoke_with_wry_handler(tauri::generate_handler![$( $b $(:: $p)* ),*], invoke)
+            }
+        )*
+
+        fn dispatch_registered_command(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+            match invoke.message.command() {
+                $(
+                    $( command_name!($b $(:: $p)*) )|* => $group(invoke),
+                )*
+                _ => false,
+            }
+        }
+
+        fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
+            tauri_specta::internal::command(
+                dispatch_registered_command,
+                specta::function::collect_functions![$( $( $b $(:: $p)* ),* ),*],
+            )
+        }
+
+        #[cfg(test)]
+        const REGISTERED_COMMAND_GROUPS: &[(&str, &[&str])] = &[
+            $(
+                (stringify!($group), &[ $( command_name!($b $(:: $p)*) ),* ]),
+            )*
+        ];
+    };
+}
+
+define_command_groups! {
+    handle_project_and_settings_commands => [
+        greet,
+        commands::get_projects,
+        commands::sacrum_config_status,
+        commands::get_shared_settings,
+        commands::save_shared_settings,
+        commands::save_sacrum_settings,
+        commands::setup_local_backend,
+        commands::local_backend_runtimes,
+        commands::adopt_local_backend,
+        commands::initialize_project,
+        commands::check_project_name,
+        commands::list_backend_projects,
+        commands::get_project_numbering,
+        commands::set_project_key_prefix,
+        commands::remove_project,
+        commands::get_current_project,
+        commands::get_current_project_scope,
+        commands::get_current_project_path,
+        commands::set_current_project,
+        commands::has_project_selected,
+    ],
+    handle_task_and_artifact_commands => [
+        commands::list_tasks,
+        commands::list_ready,
+        commands::get_task,
+        commands::list_project_artifacts,
+        commands::create_artifact,
+        commands::update_artifact,
+        commands::save_statechart_artifact,
+        commands::save_flow_artifact,
+        commands::list_artifact_presentations,
+        commands::find_artifact_presentation,
+        commands::list_task_artifacts,
+        commands::list_project_notifications,
+        commands::mark_notifications_read,
+        commands::set_parent,
+        commands::remove_parent,
+        commands::add_dependency,
+        commands::remove_dependency,
+        commands::sync_dependencies,
+    ],
+    handle_task_mutation_commands => [
+        commands::create_task,
+        commands::update_task,
+        commands::assign_workflow,
+        commands::delete_task,
+        commands::add_section,
+        commands::edit_section,
+        commands::toggle_section_done,
+        commands::swap_sections,
+        commands::remove_section,
+        commands::add_criterion_ref,
+        commands::add_code_ref,
+        commands::remove_code_refs,
+        commands::replace_code_refs,
+    ],
+    handle_workflow_commands => [
+        commands::list_workflows,
+        commands::get_workflow,
+        commands::get_workflow_with_tasks,
+        commands::get_workflow_with_task_details,
+        commands::get_pipeline_summary,
+        commands::list_workflow_transitions,
+        commands::create_workflow_transition,
+        commands::delete_workflow_transition,
+        commands::create_workflow,
+        commands::update_workflow,
+        commands::delete_workflow,
+    ],
+    handle_execution_and_step_commands => [
+        commands::get_task_executions,
+        commands::get_execution,
+        commands::get_execution_logs,
+        commands::get_active_run,
+        commands::get_task_runs,
+        commands::get_task_run_history,
+        commands::get_task_run_trace,
+        commands::get_human_input_draft,
+        commands::set_human_input_draft,
+        commands::submit_human_input_draft,
+        commands::list_steps_for_workflow,
+        commands::get_step,
+        commands::create_step,
+        commands::update_step,
+        commands::delete_step,
+        commands::run_workflow,
+        commands::stop_run,
+        commands::orchestrate_task,
+        commands::stop_orchestrator,
+    ],
+    handle_local_chat_utility_commands => [
+        commands::get_supported_local_chat_harnesses,
+        commands::get_local_file_editors,
+        commands::get_local_font_families,
+        commands::get_local_file_roots,
+        commands::read_chat_history_file,
+        commands::worktree_file_exists,
+        commands::resolve_chat_association,
+        commands::resolve_chat_association_entity,
+        commands::get_main_chat_worktree,
+        commands::analyze_tool_activities,
+        commands::classify_tool_operations,
+        commands::classify_chat_turn_attention,
+        commands::open_local_file,
+    ],
+    handle_local_chat_session_commands => [
+        commands::create_local_chat_session,
+        commands::prewarm_local_chat_session,
+        commands::release_local_chat_standby,
+        commands::refresh_local_chat_session_gate,
+        commands::human_input_gate_fields,
+        commands::send_local_chat_message,
+        commands::compact_local_chat_session,
+        commands::interrupt_local_chat_turn,
+        commands::steer_local_chat_turn,
+        commands::close_local_chat_session,
+        commands::set_local_chat_recording_worktree,
+        commands::infer_local_chat_session_title,
+        commands::load_local_chat_session_index,
+        commands::recover_local_chat_session_index,
+    ],
+    handle_chat_catalog_and_transcript_commands => [
+        commands::chat_catalog::load_local_chat_project_history,
+        commands::chat_catalog::load_cached_local_chat_project_exclusions,
+        commands::chat_catalog::deliver_local_chat_catalog_outbox,
+        commands::chat_catalog::move_local_chat,
+        commands::chat_catalog::export_local_chat_catalog_diagnostic,
+        commands::save_local_chat_session_index,
+        commands::save_local_chat_queue,
+        commands::load_local_chat_queues,
+        commands::acp_transcript::load_acp_transcript,
+        commands::acp_transcript::recover_acp_transcript,
+        commands::acp_transcript::save_acp_transcript,
+    ],
+    handle_review_anchor_and_thread_commands => [
+        commands::chat_catalog::check_review_anchor_worktree,
+        commands::chat_catalog::capture_review_anchor,
+        commands::chat_catalog::map_review_threads,
+        commands::chat_catalog::follow_discussion_edit,
+        commands::chat_catalog::map_review_selection,
+        commands::chat_catalog::read_review_anchor,
+        commands::chat_catalog::list_review_threads,
+        commands::chat_catalog::put_review_thread,
+        commands::chat_catalog::tombstone_review_thread,
+        commands::load_local_chat_session_replay,
+        commands::discover_local_chat_child_sessions,
+        commands::load_local_chat_annotations,
+        worktree_watch::watch_worktree,
+        worktree_watch::unwatch_worktree,
+        commands::load_worktree_changes,
+        commands::load_change_sides,
+        commands::code_intelligence,
+    ],
+    handle_github_pr_commands => [
+        commands::resolve_worktree_github,
+        commands::poll_github_prs,
+        commands::list_github_open_prs,
+        commands::get_github_pr,
+        commands::rerun_github_pr_check,
+        commands::cancel_github_pr_check,
+        commands::get_worktree_published_head,
+        commands::get_github_pr_review_threads,
+        commands::write_github_pr_review_thread,
+        commands::map_worktree_pr_review_threads,
+        commands::load_pr_changes,
+    ],
+    handle_review_story_and_worktree_commands => [
+        commands::generate_review_story,
+        commands::amend_review_story,
+        commands::load_review_story,
+        commands::save_review_story,
+        commands::load_local_review_story,
+        commands::save_local_review_story,
+        commands::forget_local_review_stories,
+        commands::stop_review_story,
+        commands::compare_changed_symbols,
+        comparison_scoring::start_comparison_scoring,
+        comparison_scoring::stop_comparison_scoring,
+        commands::walk_pieces,
+        commands::list_comparison_choices,
+        commands::list_worktree_directory,
+        commands::read_worktree_file,
+        commands::read_worktree_baseline_file,
+        commands::save_worktree_file,
+    ],
+    handle_daemon_and_connection_commands => [
+        commands::delete_local_chat_annotations,
+        commands::resolve_permission_request,
+        commands::get_websocket_status,
+        commands::get_sacrum_connection_identity,
+        commands::list_daemon_fleet,
+        commands::get_daemon,
+        commands::get_daemon_enrollment_metadata,
+        commands::create_daemon,
+        commands::rename_daemon,
+        commands::set_daemon_max_concurrency,
+        commands::clear_daemon_max_concurrency,
+        commands::revoke_daemon,
+        commands::unregister_daemon,
+        commands::rotate_daemon_credentials,
+        commands::quit_application,
+    ],
+    handle_install_update_and_model_commands => [
+        commands::check_gui_update_channels,
+        commands::check_local_backend_update,
+        commands::apply_approved_local_backend_update,
+        commands::diagnose_gui_update_check,
+        install::installation_status,
+        install::install_components,
+        machine_assets::machine_assets_status,
+        machine_assets::provision_machine_assets,
+        local_daemon::local_daemon_status,
+        local_daemon::register_local_daemon,
+        local_daemon::start_local_daemon_service,
+        update::apply_approved_component_update,
+        update::relaunch_application,
+        vertebrae_model::get_vertebrae_model,
+        vertebrae_model::download_vertebrae_model,
+        vertebrae_model::cancel_vertebrae_model_download,
+        vertebrae_model::delete_vertebrae_model,
+        vertebrae_model::set_vertebrae_model_path,
+    ],
 }
 
 macro_rules! registered_events {
@@ -348,7 +436,7 @@ macro_rules! registered_events {
 
 fn create_builder() -> Builder {
     Builder::<tauri::Wry>::new()
-        .commands(registered_commands!())
+        .commands(registered_commands())
         .events(registered_events!())
         .typ::<vertebrae_code_scoring::catalog::ProbeCatalog>()
 }
@@ -724,5 +812,43 @@ mod tests {
             dir.path().join("vtb-artifact/SKILL.md").is_file(),
             "GUI managed skill bundle should include vtb-artifact"
         );
+    }
+
+    #[test]
+    fn registered_command_groups_stay_bounded_and_unique() {
+        const MAX_COMMANDS_PER_GROUP: usize = 25;
+        let mut seen = std::collections::HashSet::new();
+
+        for (group, commands) in REGISTERED_COMMAND_GROUPS {
+            assert!(
+                !commands.is_empty(),
+                "command group {group} should not be empty"
+            );
+            assert!(
+                commands.len() <= MAX_COMMANDS_PER_GROUP,
+                "command group {group} has {} commands (limit {MAX_COMMANDS_PER_GROUP}); \
+                 split into a new #[inline(never)] group to keep the invoke_handler stack frame small",
+                commands.len()
+            );
+            for &command in *commands {
+                assert!(
+                    seen.insert(command),
+                    "command {command} is registered in more than one command group"
+                );
+            }
+        }
+
+        // Confirm every registered command appears in the generated TypeScript bindings
+        // (which invoke each command by its snake_case Rust name via `TAURI_INVOKE("...")`).
+        let bindings = create_builder()
+            .export_str(typescript_exporter())
+            .expect("export TypeScript bindings");
+        for &command in &seen {
+            let needle = format!("TAURI_INVOKE(\"{command}\"");
+            assert!(
+                bindings.contains(&needle),
+                "exported bindings should invoke {command}"
+            );
+        }
     }
 }
