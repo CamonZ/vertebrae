@@ -1,5 +1,7 @@
 import type { PaletteScope } from "../components/CommandPalette/paletteModel";
 import type { PaletteContextScope } from "../components/CommandPalette/paletteScopes";
+import type { SwitcherProject } from "../components/ProjectSwitcher/projectSwitcherModel";
+import type { Overlay } from "./overlay";
 import type { FactoryFilterValue } from "../utils/workflowFactory";
 import type { SavedProject } from "../bindings";
 import type { ReactNode } from "react";
@@ -87,14 +89,6 @@ export interface StandbyReservation {
 }
 
 export type ChatPanelPresentation = "compact" | "expanded" | "suspended";
-type Overlay =
-  | { kind: "none" }
-  | { kind: "project_switcher" }
-  | {
-      kind: "command_palette";
-      scope: PaletteScope;
-      contexts: readonly PaletteContextScope[];
-    };
 type Project = EntityPanelState & {
   factoryName: FactoryFilterValue;
   lastFactoryName: FactoryFilterValue;
@@ -190,6 +184,12 @@ export const useUIStore = create(
         else openPalette(scope, contexts);
       },
       openSwitcher: () => { set({ overlay: { kind: "project_switcher" } }); },
+      openChatProjectPicker: (choose: (project: SwitcherProject) => void) => {
+        const overlay: Overlay = { kind: "chat_project", choose };
+        set({ overlay });
+        return overlay;
+      },
+      closeChatProjectPicker: () => { dismiss("chat_project"); },
       closeSwitcher: () => { dismiss("project_switcher"); },
       toggleSwitcher: () => { set({ overlay: get().overlay.kind === "project_switcher" ? initial.overlay : { kind: "project_switcher" } }); },
       setFactoryName: (factoryName: FactoryFilterValue) =>

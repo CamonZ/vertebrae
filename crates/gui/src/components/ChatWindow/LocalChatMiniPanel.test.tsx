@@ -57,7 +57,7 @@ function ControlledPanel({
       activeProviderThreadId={null}
       searchQuery={query}
       onSearchQueryChange={setQuery}
-      project={project}
+      projects={[project].flatMap((shown) => shown ?? [])}
       deleteError={null}
       projectWarning={null}
       spawnOutlineBySessionId={spawnOutlineBySessionId}

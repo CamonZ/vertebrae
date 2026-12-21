@@ -201,9 +201,7 @@
       "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/LocalChatMiniPanel.tsx": {
-      "complexity": 3,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "max-lines": 1
+      "complexity": 2
     },
     "src/components/ChatWindow/PaneFindBar.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1

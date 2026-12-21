@@ -7,7 +7,10 @@ import { queryClient } from "../query/queryClient";
 import {
   getSelectedProjectScope,
   useProjectScopeGeneration,
+  useShowsAllProjects,
 } from "../stores/projectSelection";
+import { loadProjectUses } from "../components/ProjectSwitcher/projectActivation";
+import { orderProjects } from "../components/ProjectSwitcher/projectSwitcherModel";
 import {
   filterLocalChatSessionGroups,
   groupLocalChatSessionsByProject,
@@ -21,7 +24,26 @@ export type ProjectLoadStatus = "idle" | "loaded" | "error";
 export const PROJECT_LOAD_WARNING =
   "Could not load saved projects. Showing current project chats only.";
 
+export const ALL_PROJECTS_LOAD_WARNING =
+  "Could not load saved projects. Chats are listed without their project.";
+
 const EMPTY_SAVED_PROJECTS: SavedProject[] = [];
+
+function inSwitcherOrder(
+  groups: readonly LocalChatSessionGroup[],
+  savedProjects: readonly SavedProject[]
+): LocalChatSessionGroup[] {
+  const positions = new Map(
+    orderProjects(savedProjects, loadProjectUses()).map((project, index) => [
+      normalizeProjectPath(project.path),
+      index,
+    ])
+  );
+  const position = (group: LocalChatSessionGroup) =>
+    positions.get(group.projectPath) ?? savedProjects.length;
+
+  return [...groups].sort((a, b) => position(a) - position(b));
+}
 
 interface ProjectGroupingState {
   generation: number;
@@ -38,6 +60,7 @@ interface UseLocalChatHistoryResult {
   allLocalSessionGroups: LocalChatSessionGroup[];
   /** Chats of the project selected in the top project switcher. */
   currentProject: LocalChatSessionGroup | undefined;
+  shownProjects: LocalChatSessionGroup[];
   localSessionGroups: LocalChatSessionGroup[];
   sessionQuery: string;
   setSessionQuery: (query: string) => void;
@@ -49,6 +72,7 @@ interface UseLocalChatHistoryResult {
 
 export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
   const projectScopeGeneration = useProjectScopeGeneration();
+  const allProjects = useShowsAllProjects();
   const [sessionQuery, setSessionQuery] = useState("");
   const [projectGroupingState, setProjectGroupingState] =
     useState<ProjectGroupingState>({
@@ -136,7 +160,7 @@ export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
   }, [savedProjects]);
 
   const summaries = useSessionHistory(
-    projectsLoadFailed ? currentProjectPath : undefined,
+    projectsLoadFailed && !allProjects ? currentProjectPath : undefined,
     visible
   );
   const allLocalSessionGroups = useMemo(
@@ -159,6 +183,12 @@ export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
     [allLocalSessionGroups, projectsLoadFailed]
   );
 
+  const shownProjects = useMemo(() => {
+    if (!allProjects) return currentProject ? [currentProject] : [];
+
+    return inSwitcherOrder(allLocalSessionGroups, savedProjects);
+  }, [allLocalSessionGroups, allProjects, currentProject, savedProjects]);
+
   const localSessionGroups = useMemo(
     () =>
       filterLocalChatSessionGroups(allLocalSessionGroups, sessionQuery).filter(
@@ -167,15 +197,17 @@ export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
     [allLocalSessionGroups, sessionQuery]
   );
 
-  const projectGroupingWarning = projectsLoadFailed
-    ? PROJECT_LOAD_WARNING
-    : null;
+  const loadWarning = allProjects
+    ? ALL_PROJECTS_LOAD_WARNING
+    : PROJECT_LOAD_WARNING;
+  const projectGroupingWarning = projectsLoadFailed ? loadWarning : null;
 
   return {
     loadCurrentProjectPath,
     commitCurrentProjectPath,
     allLocalSessionGroups,
     currentProject,
+    shownProjects,
     localSessionGroups,
     sessionQuery,
     setSessionQuery,

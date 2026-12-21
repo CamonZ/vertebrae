@@ -1,17 +1,20 @@
 import { expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
+import type { SavedProject } from "../../bindings";
 import { wrapIndex } from "../CommandPalette/paletteModel";
 import {
-  defaultActiveIndex,
+  defaultChatProjectIndex,
+  defaultSwitchIndex,
   filterProjects,
   homeRelativePath,
+  isCurrentEntry,
   isProjectSwitcherShortcut,
   middleTruncate,
   orderProjects,
   parseProjectUses,
+  pickerEntries,
   serializeProjectUses,
-  type SwitcherProject,
 } from "./projectSwitcherModel";
 
 const HOME = "/Users/dev";
@@ -31,14 +34,15 @@ const folder = gs.sampledFrom([
   "/Users/devops",
 ]);
 
-function drawProjects(tc: hegel.TestCase): SwitcherProject[] {
+function drawProjects(tc: hegel.TestCase): SavedProject[] {
   return tc.draw(slugs).map((slug) => ({
     slug,
+    project_id: slug,
     path: `${tc.draw(folder)}/${slug}`,
   }));
 }
 
-function drawUses(tc: hegel.TestCase, projects: SwitcherProject[]) {
+function drawUses(tc: hegel.TestCase, projects: SavedProject[]) {
   const uses = new Map<string, number>();
   for (const project of projects) {
     if (tc.draw(gs.booleans())) {
@@ -59,18 +63,18 @@ function takeFirst<T>(pool: T[], precedes: (a: T, b: T) => boolean): T {
   return best;
 }
 
-function orderOracle(projects: SwitcherProject[], uses: Map<string, number>) {
-  const alphabetical = (a: SwitcherProject, b: SwitcherProject) =>
+function orderOracle(projects: SavedProject[], uses: Map<string, number>) {
+  const alphabetical = (a: SavedProject, b: SavedProject) =>
     a.slug.localeCompare(b.slug) < 0 ||
     (a.slug === b.slug && a.path.localeCompare(b.path) < 0);
-  const recent = (a: SwitcherProject, b: SwitcherProject) => {
+  const recent = (a: SavedProject, b: SavedProject) => {
     const difference = (uses.get(a.slug) ?? 0) - (uses.get(b.slug) ?? 0);
     return difference > 0 || (difference === 0 && alphabetical(a, b));
   };
 
   const used = projects.filter((project) => uses.has(project.slug));
   const unused = projects.filter((project) => !uses.has(project.slug));
-  const ordered: SwitcherProject[] = [];
+  const ordered: SavedProject[] = [];
 
   while (used.length) ordered.push(takeFirst(used, recent));
   while (unused.length) ordered.push(takeFirst(unused, alphabetical));
@@ -92,7 +96,7 @@ test("filtering keeps order and keeps exactly the projects whose name or folder 
     const projects = drawProjects(tc);
     const query = tc.draw(gs.text({ alphabet: "elix~/C ", maxSize: 6 }));
     const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = (project: SwitcherProject) =>
+    const matches = (project: SavedProject) =>
       tokens.every((token) =>
         [project.slug, project.path, homeRelativePath(project.path, HOME)].some(
           (field) => field.toLowerCase().includes(token)
@@ -159,19 +163,84 @@ test("stored project uses survive a round trip and anything else reads as none",
   });
 });
 
-test("the palette opens on the first project that is not the current one", () => {
+function drawCurrentPath(tc: hegel.TestCase, projects: SavedProject[]) {
+  const paths = [...projects.map((project) => project.path), "/elsewhere"];
+  return tc.draw(gs.optional(gs.sampledFrom(paths)));
+}
+
+test("All projects leads the switcher, matches like any name, and never joins the new-chat picker", () => {
   hegel.test((tc) => {
     const projects = drawProjects(tc);
-    const current = tc.draw(
-      gs.optional(
-        gs.sampledFrom([...projects.map((p) => p.path), "/elsewhere"])
-      )
+    const query = tc.draw(gs.sampledFrom(["", " ", "all", "PROJ", "all proj", "elixr"]));
+    const offered = tc.draw(gs.booleans());
+    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = tokens.every((token) => "all projects".includes(token));
+
+    const entries = pickerEntries(projects, query, offered);
+    const listed = entries.flatMap((entry) =>
+      entry.kind === "project" ? [entry.project] : []
     );
 
-    const index = defaultActiveIndex(projects, current);
-    const firstOther = projects.find((project) => project.path !== current);
+    expect(listed).toEqual(projects);
+    expect(entries.length - listed.length).toBe(offered && matches ? 1 : 0);
+    expect(entries.findIndex((entry) => entry.kind === "all")).toBeLessThan(1);
+  });
+});
 
-    expect(index).toBe(firstOther ? projects.indexOf(firstOther) : 0);
+test("exactly one scope is current: All projects, or the project on screen", () => {
+  hegel.test((tc) => {
+    const projects = drawProjects(tc);
+    const currentPath = drawCurrentPath(tc, projects);
+    const allProjects = tc.draw(gs.booleans());
+
+    const current = pickerEntries(projects, "", true).filter((entry) =>
+      isCurrentEntry(entry, currentPath, allProjects)
+    );
+    const expected = allProjects
+      ? [{ kind: "all" }]
+      : projects
+          .filter((project) => project.path === currentPath)
+          .map((project) => ({ kind: "project", project }));
+
+    expect(current).toEqual(expected);
+  });
+});
+
+test("the switcher opens on a project to switch to, and a search may land on All projects", () => {
+  hegel.test((tc) => {
+    const projects = drawProjects(tc);
+    const currentPath = drawCurrentPath(tc, projects);
+    const allProjects = tc.draw(gs.booleans());
+    const query = tc.draw(gs.sampledFrom(["", "all"]));
+
+    const entries = pickerEntries(projects, query, true);
+    const isCurrent = (entry: (typeof entries)[number]) =>
+      isCurrentEntry(entry, currentPath, allProjects);
+    const eligible = entries.filter(
+      (entry) => !isCurrent(entry) && (query !== "" || entry.kind !== "all")
+    );
+
+    const landed = entries[defaultSwitchIndex(entries, query, isCurrent)];
+
+    expect(landed).toEqual(eligible.at(0) ?? entries[0]);
+  });
+});
+
+test("the new-chat picker opens on the most recently used project, else the last concrete one", () => {
+  hegel.test((tc) => {
+    const projects = drawProjects(tc);
+    const uses = drawUses(tc, projects);
+    const currentPath = drawCurrentPath(tc, projects);
+
+    const ordered = orderOracle(projects, uses);
+    const entries = pickerEntries(ordered, "", false);
+    const mostRecent = ordered.find((project) => uses.has(project.slug));
+    const lastConcrete = ordered.find((project) => project.path === currentPath);
+    const expected = mostRecent ?? lastConcrete ?? ordered.at(0);
+
+    const landed = entries[defaultChatProjectIndex(entries, uses, currentPath)];
+
+    expect(landed).toEqual(expected && { kind: "project", project: expected });
   });
 });
 

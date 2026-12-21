@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ProjectScope, Task, TaskRun, TaskRunHistoryTask } from "../bindings";
 import { queryClient, queryKeys, taskRunHistoryQueryOptions, type TaskRunHistoryData } from "../query";
 import { historyRunMatchesQuery, isCompletedRun } from "../query/taskRunHistoryQueries";
+import { projectTargetForScope, SELECTED_PROJECT_TARGET } from "../query/projectTarget";
 import { useSelectedProjectScope } from "../stores/projectSelection";
 import { normalizeLocalChatSessionQuery, type LocalChatRunRow } from "../utils/localChatSessionGroups";
 import { isActiveRunStatus } from "../utils/runState";
@@ -103,10 +104,12 @@ function filterHistoryRows(
 }
 
 export function useHistoryRuns({
-  enabled, showCompleted, searchQuery,
-}: { enabled: boolean; showCompleted: boolean; searchQuery: string }): HistoryRuns {
-  const generation = useSelectedProjectScope();
-  const { tasks } = useTasks(undefined, { enabled });
+  enabled, showCompleted, searchQuery, scope,
+}: { enabled: boolean; showCompleted: boolean; searchQuery: string; scope?: ProjectScope | null | undefined }): HistoryRuns {
+  const selectedScope = useSelectedProjectScope();
+  const generation = scope ?? selectedScope;
+  const target = scope ? projectTargetForScope(scope) : SELECTED_PROJECT_TARGET;
+  const { tasks } = useTasks(undefined, { enabled, target });
   const search = useDebouncedValue(normalizeLocalChatSessionQuery(searchQuery), HISTORY_SEARCH_DEBOUNCE_MS);
   const { data, hasNextPage, isFetchingNextPage, fetchNextPage, isLoading, isFetching, isError, refetch } = useInfiniteQuery(
     {

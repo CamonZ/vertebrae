@@ -201,6 +201,13 @@
   min-height: 0;
   flex: 1;
 }
+.hc-panel .hc-empty-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .hc-panel[data-maximized] .hc-chat-pane {
   flex-basis: 360px;
   min-width: 360px;
@@ -940,6 +947,26 @@
   overscroll-behavior: contain;
   padding: var(--s-2) var(--s-1) var(--s-3);
   touch-action: pan-y;
+}
+.hc-panel .hc-mini-history-project + .hc-mini-history-project {
+  margin-top: var(--s-4);
+}
+.hc-panel .hc-mini-history-project-title {
+  position: sticky;
+  top: calc(-1 * var(--s-2));
+  z-index: 1;
+
+  margin: 0;
+  overflow: hidden;
+  padding: var(--s-2);
+
+  background: var(--surface-chrome);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hc-panel .hc-mini-history-group {
   margin-bottom: var(--s-2);

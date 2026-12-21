@@ -4,8 +4,12 @@ import { errorMessage } from "../../query/commandResult";
 import { queryClient } from "../../query/queryClient";
 import { savedProjectsOptions } from "../../query/savedProjects";
 import { selectProjectScope } from "../../stores";
-import { getSelectedProjectScope } from "../../stores/projectSelection";
+import {
+  getSelectedProjectScope,
+  setConversationScope,
+} from "../../stores/projectSelection";
 import { useUIStore } from "../../stores/uiStore";
+import { fillEmptyChatPanel } from "../../utils/chatVisibility";
 import {
   parseProjectUses,
   serializeProjectUses,
@@ -26,7 +30,7 @@ export function loadProjectUses(): Map<string, number> {
   }
 }
 
-function recordProjectUse(slug: string) {
+export function recordProjectUse(slug: string) {
   const uses = loadProjectUses().set(slug, Date.now());
 
   try {
@@ -34,6 +38,12 @@ function recordProjectUse(slug: string) {
   } catch {
     return;
   }
+}
+
+export function returnToProject(project: SwitcherProject) {
+  setConversationScope("project");
+  recordProjectUse(project.slug);
+  fillEmptyChatPanel();
 }
 
 export async function activateProject(
@@ -48,6 +58,7 @@ export async function activateProject(
     selectProjectScope(result.data);
     if (result.data.scope) cacheCurrentProject(result.data.scope, project);
     recordProjectUse(project.slug);
+    fillEmptyChatPanel();
 
     return { status: "ok" };
   } catch (error) {

@@ -8,6 +8,7 @@ import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import { clearPersistedLocalChatSessions, loadPersistedLocalChatSession } from "../../query/localChatPersistence";
 import { commands } from "../../bindings";
 import { queryClient } from "../../query";
+import { setConversationScope } from "../../stores/projectSelection";
 import { useNotificationStore } from "../../stores/notificationStore";
 
 vi.mock("../../hooks/useTasks", () => ({ useTasks: () => ({ tasks: [] }) }));
@@ -93,6 +94,7 @@ describe("ChatWindowManager", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    setConversationScope("project");
     clearPersistedLocalChatSessions();
     useNotificationStore.getState().clearNotifications();
     vi.clearAllMocks();
@@ -131,6 +133,28 @@ describe("ChatWindowManager", () => {
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     expect(panel).not.toHaveAttribute("data-maximized");
     expect(screen.getByTestId("chat-resize-handle")).toHaveAttribute("aria-valuenow", "384");
+  });
+
+  it("keeps the history usable under All projects with no conversation open, and starts one only once a project is chosen", async () => {
+    vi.stubGlobal("innerWidth", 1800);
+    useChatStore.setState({ panelOpen: true });
+    act(() => { setConversationScope("all"); });
+    render(<ChatWindowManager />);
+
+    expect(screen.getByTestId("chat-empty-workspace")).toHaveTextContent("No conversation open");
+    expect(screen.queryByTestId("local-chat-mini-panel")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show conversations" }));
+    expect(screen.getByTestId("local-chat-mini-panel")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /New conversation/ }));
+    const { overlay } = useUIStore.getState();
+    expect(Object.keys(useChatStore.getState().sessions)).toEqual([]);
+    if (overlay.kind !== "chat_project") throw new Error("expected the project picker");
+
+    act(() => { overlay.choose({ slug: "other-project", path: "/other/project" }); });
+
+    expect(await screen.findByTestId("local-chat-project-context")).toHaveTextContent("other-project");
+    expect(screen.queryByTestId("chat-empty-workspace")).not.toBeInTheDocument();
   });
 
   it("uses keyboard shortcuts to switch, move and close chats", () => {

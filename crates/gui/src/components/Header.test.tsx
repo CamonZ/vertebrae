@@ -5,6 +5,7 @@ import { act } from "@testing-library/react";
 import { render, screen } from "../test/test-utils";
 import { Header } from "./Header";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
+import { setConversationScope } from "../stores/projectSelection";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 
 type ShellState = ReturnType<typeof useUIStore.getState>["chrome"];
@@ -41,10 +42,16 @@ function showChatPage() {
 afterEach(() => {
   window.history.pushState({}, "", "/");
   setShell({ headerActions: null, chatPanelPresentation: "compact" });
+  act(() => { setConversationScope("project"); });
   act(() => {
     useChatStore.setState({ panelOpen: false, sessions: {}, paneLayout: EMPTY_WORKSPACE });
   });
 });
+
+const breadcrumb = () =>
+  ["topbar-breadcrumb-project", "topbar-page-project", "topbar-page"].flatMap(
+    (id) => screen.queryByTestId(id)?.textContent.replace("›", "") ?? []
+  );
 
 const following = (a: Element, b: Element) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
@@ -79,6 +86,24 @@ describe("Header (title bar)", () => {
     expect(screen.getByTestId("topbar-page")).toHaveTextContent("Artifacts");
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat a"]);
     expect(screen.getByRole("button", { name: "1 more open chat" })).toBeVisible();
+  });
+
+  it.each([
+    ["/tasks", "Tasks", true],
+    ["/artifacts", "Artifacts", true],
+    ["/daemons", "Daemons", true],
+    ["/design", "Atlas", true],
+    ["/settings", "Settings", false],
+  ])("names the project %s reads from under All projects", (route, label, projectScoped) => {
+    window.history.pushState({}, "", route);
+    render(<Header />);
+    expect(breadcrumb()).toEqual(["sacrum", label]);
+
+    act(() => { setConversationScope("all"); });
+
+    expect(breadcrumb()).toEqual(
+      projectScoped ? ["All projects", "sacrum", label] : ["All projects", label]
+    );
   });
 
   it("shows every tab and no page name on the chat page", () => {
