@@ -84,6 +84,7 @@ function successfulGateSubmissions(
 }
 
 interface TurnDraft {
+  historyKey?: string;
   userText: string | null;
   events: ConversationEvent[];
   endsWithPartialAssistant: boolean;
@@ -135,7 +136,12 @@ export function chatMessagesToThread(
         continue;
 
       case "user":
-        current = { userText: m.text, events: [], endsWithPartialAssistant: false };
+        current = {
+          historyKey: `user:${m.inputId ?? m.turnId ?? m.timestamp}`,
+          userText: m.text,
+          events: [],
+          endsWithPartialAssistant: false,
+        };
         drafts.push(current);
         continue;
 
@@ -291,6 +297,7 @@ export function chatMessagesToThread(
             evt: `${turnId}-user`,
             type: "user",
             role: "human",
+            ...(draft.historyKey && { historyKey: draft.historyKey }),
             label: "You",
             text: draft.userText,
             textFormat: parseSentComments(draft.userText) ? "comments" : "markdown",

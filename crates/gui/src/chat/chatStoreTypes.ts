@@ -112,6 +112,8 @@ interface ChatStoreActions {
   replaceGateSession: (sessionId: string, gate: LocalChatGateBinding, projectPath: string) => string;
   /** Hydrate and focus a persisted local chat session */
   selectPersistedSession: (sessionId: string, preferredPaneId?: string) => Promise<boolean>;
+  jumpToLatest: (sessionId: string) => boolean;
+  loadNewerReplayMessages: (sessionId: string) => Promise<boolean>;
   loadOlderReplayMessages: (sessionId: string) => Promise<boolean>;
   refreshProviderThreadSession: (sessionId: string) => void;
   ensureProviderThreadSession: (input: ProviderThread) => string;

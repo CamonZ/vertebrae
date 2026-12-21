@@ -161,6 +161,11 @@ describe("ChatMessages", () => {
     Object.defineProperty(container, "scrollHeight", { configurable: true, value: 450 });
     v.rerender(<ChatMessages {...defaultProps({ messages: [newest, live], isEmpty: false, hasOlderMessages: true, isLoadingOlderMessages: true, onLoadOlderMessages })} />);
     expect(container.scrollTop).toBe(150);
+
+    Object.defineProperty(screen.getByText("Loading older messages…"), "offsetHeight", { value: 32 });
+    Object.defineProperty(container, "scrollHeight", { configurable: true, value: 482 });
+    fireEvent.scroll(container);
+
     Object.defineProperty(container, "scrollHeight", { configurable: true, value: 650 });
     v.rerender(<ChatMessages {...defaultProps({ messages: [{ kind: "user", text: "Older", timestamp: "2024-01-01T00:00:01Z" }, newest, live], isEmpty: false, onLoadOlderMessages })} />);
     expect(container.scrollTop).toBe(350);

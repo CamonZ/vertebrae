@@ -1,6 +1,11 @@
 import type { BackgroundTask } from "./types";
 import type { ChatMessage } from "../stores/chatStore";
 
+/** Bounds the data structured-cloned into the worker for a single job. */
+export const MAX_JOB_BYTES = 32 * 1024 * 1024;
+
+export const FRAGMENT_CHARS = MAX_JOB_BYTES / 4;
+
 /** Conservative structured-data budget; avoids serializing payloads on the UI thread. */
 export function dataWeight(value: unknown, limit: number): number {
   const pending: unknown[] = [value];
@@ -61,6 +66,8 @@ function messagesWeight(
 export function taskWeight(task: BackgroundTask, limit: number): number {
   let bytes = 512;
 
+  if (task.kind !== "patch" && task.kind !== "replay") return dataWeight(task, limit);
+
   switch (task.kind) {
     case "patch":
       for (const patch of task.patches) {
@@ -82,8 +89,5 @@ export function taskWeight(task: BackgroundTask, limit: number): number {
       bytes += messagesWeight(task.input.previousInstalled, limit - bytes);
 
       return bytes + dataWeight(task.input.context, limit);
-
-    case "tool_chain":
-      return dataWeight(task, limit);
   }
 }

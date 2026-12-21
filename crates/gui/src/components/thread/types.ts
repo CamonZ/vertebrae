@@ -48,6 +48,7 @@ export interface BaseMessage {
 export type UserRole = "human" | "prompt";
 
 export interface UserMessage extends BaseMessage {
+  historyKey?: string;
   type: "user";
   role?: UserRole;
   label?: string;

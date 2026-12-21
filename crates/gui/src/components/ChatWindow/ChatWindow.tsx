@@ -259,7 +259,11 @@ export function ChatWindow({
 
   if (!chat.session) return null;
 
-  const isEmpty = chat.session.messages.length === 0;
+  const replay = chat.session.providerReplay;
+  const loaded = replay?.kind === "loaded" ? replay : undefined;
+  const history = loaded?.history;
+  const messages = history?.messages ?? chat.messages;
+  const isEmpty = messages.length === 0;
   const worktreeSlug = localChatWorktreeSlug(ownWorktreePath, chat.session.projectPath);
   const hasBackgroundWork = backgroundWorkRows(backgroundWork).length > 0;
   const sidePlacement =
@@ -471,23 +475,22 @@ export function ChatWindow({
                 sessionId={sessionId}
                 isVisible={true}
                 projectPath={chat.session.projectPath}
-                messages={chat.messages}
+                messages={messages}
                 assistantLabel={chat.assistantLabel}
                 gate={chat.session.gate}
                 isEmpty={isEmpty}
                 isActive={chat.isActive || childControlAvailable}
-                isWaiting={chat.isWaiting}
+                isWaiting={!history && chat.isWaiting}
                 activityLabel={chat.activityLabel}
-                compactionSummary={chat.compactionSummary}
-                streamingAssistant={chat.streamingAssistant}
+                compactionSummary={history ? null : chat.compactionSummary}
+                streamingAssistant={history ? null : chat.streamingAssistant}
                 isLoadingInitialHistory={
                   chat.session.providerReplay?.kind === "loading_initial"
                 }
                 hasOlderMessages={hasOlder(chat.session.providerReplay)}
-                isLoadingOlderMessages={
-                  hasOlder(chat.session.providerReplay) &&
-                  replayBusy(chat.session.providerReplay)
-                }
+                isLoadingOlderMessages={Boolean(loaded && replayBusy(loaded))}
+                newer={Boolean(history)}
+                direction={loaded?.moving ?? loaded?.retry ?? "older"}
                 replayError={chat.session.providerReplay?.error ?? null}
                 onLoadOlderMessages={() => loadOlderReplayMessages(sessionId)}
                 onAddComment={comments.handleAddComment}

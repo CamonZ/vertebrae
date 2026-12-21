@@ -8,13 +8,16 @@ rust_driver=${VTB_RUST_DRIVER:-forge}
 
 usage() {
   cat <<'EOF'
-Usage: scripts/validate.sh [rust|gui|full]
+Usage: scripts/validate.sh [rust|gui|lean|tla|formal|full]
 
   rust           all Rust checks and workspace coverage
   rust-checks    format, clippy, guideline fixtures, and GUI Rust tests
   rust-coverage  instrumented workspace tests and the line coverage gate
   gui            sidecar staging, GUI static checks, and GUI tests
-  full           rust and gui validation (default)
+  lean           extract and prove Rust replay pagination
+  tla            check the history window and negative control
+  formal         lean and tla validation
+  full           rust, gui and formal validation (default)
 EOF
 }
 
@@ -68,13 +71,21 @@ run_gui() {
   (cd crates/gui && bun run --bun test)
 }
 
+run_formal() {
+  bash scripts/check-history-window.sh
+  bash scripts/check-replay-proof.sh
+}
+
 mode=${1:-full}
 case "$mode" in
   rust) run_rust ;;
   rust-checks) run_rust_checks ;;
   rust-coverage) run_rust_coverage ;;
   gui) run_gui ;;
-  full) run_rust; run_gui ;;
+  lean) bash scripts/check-replay-proof.sh ;;
+  tla) bash scripts/check-history-window.sh ;;
+  formal) run_formal ;;
+  full) run_rust; run_gui; run_formal ;;
   -h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

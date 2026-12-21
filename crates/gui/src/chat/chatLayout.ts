@@ -1,3 +1,4 @@
+import { rememberHistory } from "./historyBookmark";
 import { isOpenLocalChatConversation } from "../utils/localChatDiscussion";
 import {
   EMPTY_WORKSPACE,
@@ -144,7 +145,8 @@ let runPaneScrollNonce = 0;
 export function chatNavigation({ set, get, lookup }: ChatServices) {
   return {
     closeSession: (sessionId) => {
-      forgetChatView(sessionId);
+      forgetChatView(sessionId, true);
+      rememberHistory(lookup(sessionId));
       set((state) => {
         if (!lookup(sessionId, state)) return state;
         return removeSessionsFromRuntime(state, new Set([sessionId]));

@@ -121,7 +121,20 @@ it(
           const actual = session.messages.map((m) => (m.kind === "user" ? Number(m.text.split(" ")[1]) : -1));
           expect(replayBusy(session.providerReplay)).toBe(active.has(epoch));
           expect(hasOlder(session.providerReplay)).toBe(Math.min(...visible) > 1);
-          expect(actual).toEqual([...visible].sort((a, b) => a - b));
+          const ordered = [...visible].sort((a, b) => a - b);
+          const replay = session.providerReplay;
+          const history = replay?.kind === "loaded" ? replay.history : undefined;
+
+          if (history) {
+            const rows = history.messages.map(row => row.kind === "user" ? Number(row.text.split(" ")[1]) : -1);
+            const firstPageSize = (Number(history.cacheKey) + 12) % 3 || 3;
+            const size = ordered[0] === 1 ? firstPageSize + 9 : 12;
+            expect(rows).toEqual(ordered.slice(0, size));
+            expect(actual).toEqual(ordered.slice(-actual.length));
+            expect(actual.length).toBeGreaterThanOrEqual(12);
+          } else {
+            expect(actual).toEqual(ordered);
+          }
           expect(new Set(actual).size).toBe(actual.length);
         };
         const deliver = async (index: number, fail = false) => {
