@@ -117,6 +117,19 @@ pub const TASK_RUNS: &str = r#"
     }
 "#;
 
+pub const TASK_SUBTREE_EXECUTION_SUMMARY: &str = r#"
+    query TaskSubtreeExecutionSummary($task_id: Uuid4!) {
+        task_subtree_execution_summary(task_id: $task_id) {
+            total_runs
+            total_executions
+            latest_run {
+                task_id
+                task_run_id
+            }
+        }
+    }
+"#;
+
 /// Page through a project's run history, most recently updated first.
 ///
 /// History uses TaskRunHistoryRun: it omits `user_id` and `max_concurrency`

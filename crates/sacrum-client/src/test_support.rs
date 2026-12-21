@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use vertebrae_core::StepAddress;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::execution_service::{
-    StopRunTarget, TaskRunHistoryEntry, TaskRunHistoryPage, TaskRunHistoryQuery, TaskRunHistoryTask,
+    StopRunTarget, TaskRunHistoryEntry, TaskRunHistoryPage, TaskRunHistoryQuery,
+    TaskRunHistoryTask, TaskSubtreeExecutionSummary, TaskSubtreeRunTarget,
 };
 use vertebrae_core::models::*;
 use vertebrae_core::notification_service::{
@@ -1053,6 +1054,53 @@ impl Memory {
             .collect();
         runs.sort_by_key(|run| run.inserted_at);
         Ok(runs)
+    }
+
+    pub(crate) async fn task_subtree_execution_summary(
+        &self,
+        task_id: TaskId,
+    ) -> ServiceResult<TaskSubtreeExecutionSummary> {
+        let s = self.state.lock().unwrap();
+        if !s.tasks.contains_key(&task_id) {
+            return Err(ServiceError::task_not_found(task_id.to_string()));
+        }
+
+        let mut subtree = HashSet::from([task_id]);
+        let mut frontier = vec![task_id];
+
+        while let Some(parent_id) = frontier.pop() {
+            for (&child_id, &child_parent_id) in &s.parents {
+                if child_parent_id == parent_id && subtree.insert(child_id) {
+                    frontier.push(child_id);
+                }
+            }
+        }
+
+        let mut matching_runs: Vec<&TaskRun> = s
+            .task_runs
+            .values()
+            .filter(|run| subtree.contains(&run.task_id))
+            .collect();
+
+        matching_runs.sort_by(|a, b| (b.updated_at, &b.id).cmp(&(a.updated_at, &a.id)));
+
+        let total_runs = matching_runs.len() as u64;
+        let total_executions = s
+            .executions
+            .values()
+            .filter(|execution| subtree.contains(&execution.task_id))
+            .count() as u64;
+
+        let latest_run = matching_runs.first().map(|run| TaskSubtreeRunTarget {
+            task_id: run.task_id,
+            task_run_id: run.id,
+        });
+
+        Ok(TaskSubtreeExecutionSummary {
+            total_runs,
+            total_executions,
+            latest_run,
+        })
     }
 
     pub(crate) async fn task_run_history(

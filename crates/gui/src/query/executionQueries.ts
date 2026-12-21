@@ -1,5 +1,9 @@
-import type { ProjectScope } from "../bindings";
-import { commands, type StepExecution } from "../bindings";
+import type {
+  ProjectScope,
+  StepExecution,
+  TaskSubtreeExecutionSummary,
+} from "../bindings";
+import { commands } from "../bindings";
 import { unwrapCommand } from "./commandResult";
 import { queryClient } from "./queryClient";
 import { queryKeys } from "./queryKeys";
@@ -21,11 +25,34 @@ export function taskExecutionsQueryOptions(
       );
       const currentExecutions =
         queryClient.getQueryData<StepExecution[]>(queryKey);
+
       return mergeFetchedStepExecutions(
         fetchedExecutions,
         currentExecutions,
         executionsAtFetchStart
       );
     },
+  };
+}
+
+export function stepExecutionQueryOptions(
+  scope: ProjectScope | null,
+  executionId: string
+) {
+  return {
+    queryKey: queryKeys.executions.byId(scope, executionId),
+    queryFn: async (): Promise<StepExecution | null> =>
+      unwrapCommand(commands.getExecution(executionId, scope)),
+  };
+}
+
+export function taskSubtreeExecutionSummaryQueryOptions(
+  scope: ProjectScope | null,
+  taskId: string
+) {
+  return {
+    queryKey: queryKeys.executions.subtreeSummary(scope, taskId),
+    queryFn: async (): Promise<TaskSubtreeExecutionSummary> =>
+      unwrapCommand(commands.getTaskSubtreeExecutionSummary(taskId, scope)),
   };
 }

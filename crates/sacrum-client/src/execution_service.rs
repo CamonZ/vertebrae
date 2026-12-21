@@ -2,6 +2,7 @@ use serde_json::json;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::execution_service::{
     StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage, TaskRunHistoryQuery,
+    TaskSubtreeExecutionSummary,
 };
 use vertebrae_core::models::{
     ExecutionStatus, HumanInputDraft, SessionLog, StepExecution, TaskRun, TaskRunTrace,
@@ -12,7 +13,8 @@ use crate::queries::executions::{
     ACTIVE_RUN, CREATE_LOG, EXECUTION_FIELDS, GET_EXECUTION, HUMAN_INPUT_DRAFT, LIST_EXECUTIONS,
     LIST_LOGS, ORCHESTRATE_TASK, RUN_WORKFLOW, SESSION_LOG_FIELDS, SET_HUMAN_INPUT_DRAFT,
     STOP_ORCHESTRATOR, STOP_RUN, SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN, TASK_RUN_FIELDS,
-    TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS, UPDATE_EXECUTION,
+    TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS,
+    TASK_SUBTREE_EXECUTION_SUMMARY, UPDATE_EXECUTION,
 };
 use vertebrae_core::{SessionLogId, StepExecutionId, TaskId, TaskRunId};
 
@@ -164,6 +166,23 @@ impl GraphqlClient {
         let variables = json!({ "task_id": task_id });
 
         Ok(self.execute(&query, variables, "task_runs").await?)
+    }
+
+    pub async fn task_subtree_execution_summary(
+        &self,
+        task_id: TaskId,
+    ) -> ServiceResult<TaskSubtreeExecutionSummary> {
+        in_memory!(self, task_subtree_execution_summary(task_id));
+
+        let variables = json!({ "task_id": task_id });
+
+        Ok(self
+            .execute(
+                TASK_SUBTREE_EXECUTION_SUMMARY,
+                variables,
+                "task_subtree_execution_summary",
+            )
+            .await?)
     }
 
     pub async fn task_run_history(
@@ -569,6 +588,153 @@ mod tests {
                 .unwrap()
                 .contains("... on ExecuteStepConfig { version script context output_schema }")
         );
+    }
+
+    #[tokio::test]
+    async fn task_subtree_execution_summary_sends_one_bounded_query() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "task_subtree_execution_summary": {
+                        "total_runs": 4,
+                        "total_executions": 19,
+                        "latest_run": {
+                            "task_id": fid("child-2"),
+                            "task_run_id": fid("run-9")
+                        }
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let client = GraphqlClient::new(crate::config::SacrumConfig::new(
+            server.uri(),
+            "test-token".to_string(),
+            "11111111-1111-4111-8111-111111111111".to_string(),
+        ));
+
+        let summary = client
+            .task_subtree_execution_summary(Id::fixture("epic-1"))
+            .await
+            .unwrap();
+
+        assert_eq!(summary.total_runs, 4);
+        assert_eq!(summary.total_executions, 19);
+        assert_eq!(
+            summary.latest_run,
+            Some(vertebrae_core::TaskSubtreeRunTarget {
+                task_id: Id::fixture("child-2"),
+                task_run_id: Id::fixture("run-9"),
+            })
+        );
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(body["variables"]["task_id"], json!(fid("epic-1")));
+        assert!(
+            body["query"]
+                .as_str()
+                .unwrap()
+                .contains("task_subtree_execution_summary(task_id: $task_id)")
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn task_subtree_execution_summary_matches_forest_oracle_across_generated_trees() {
+        use std::collections::{HashMap, HashSet};
+        use vertebrae_core::service::CreateTaskOptions;
+
+        let mut seed: u64 = 0x5eed_3836_fc07_u64;
+        let mut next_u64 = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            seed
+        };
+
+        for trial in 0..12 {
+            let (client, seeder) = crate::test_support::mock_services_with_seeder();
+            let typed_workflow_id: vertebrae_core::WorkflowId = Id::fixture(&format!("wf-{trial}"));
+            let workflow_id = typed_workflow_id.to_string();
+            seeder.insert_workflow(&workflow_id, &format!("wf-{trial}"));
+
+            let mut task_ids: Vec<TaskId> = Vec::new();
+            let mut parent_of: HashMap<TaskId, TaskId> = HashMap::new();
+            let mut runs_by_task: HashMap<TaskId, Vec<TaskRun>> = HashMap::new();
+            let mut exec_counts_by_task: HashMap<TaskId, u64> = HashMap::new();
+
+            let node_count = 4 + (next_u64() % 10) as usize;
+            for idx in 0..node_count {
+                let task_id = client
+                    .create_task(CreateTaskOptions {
+                        title: format!("t-{trial}-{idx}"),
+                        workflow_id: Some(typed_workflow_id),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+
+                if !task_ids.is_empty() && next_u64() % 3 != 0 {
+                    let parent = task_ids[(next_u64() as usize) % task_ids.len()];
+                    client.set_parent(task_id, parent).await.unwrap();
+                    parent_of.insert(task_id, parent);
+                }
+
+                let run_count = (next_u64() % 3) as usize;
+                for _ in 0..run_count {
+                    let run = client.run_workflow(task_id, None).await.unwrap();
+                    runs_by_task.entry(task_id).or_default().push(run);
+                    *exec_counts_by_task.entry(task_id).or_default() += 1;
+                }
+
+                task_ids.push(task_id);
+            }
+
+            for &root in &task_ids {
+                let mut subtree = HashSet::from([root]);
+                loop {
+                    let mut added = false;
+                    for (&child, &parent) in &parent_of {
+                        if subtree.contains(&parent) && subtree.insert(child) {
+                            added = true;
+                        }
+                    }
+                    if !added {
+                        break;
+                    }
+                }
+
+                let expected_runs: Vec<&TaskRun> = subtree
+                    .iter()
+                    .flat_map(|id| runs_by_task.get(id).into_iter().flatten())
+                    .collect();
+                let expected_executions: u64 = subtree
+                    .iter()
+                    .map(|id| exec_counts_by_task.get(id).copied().unwrap_or(0))
+                    .sum();
+                let expected_latest = expected_runs
+                    .iter()
+                    .max_by(|a, b| (a.updated_at, &a.id).cmp(&(b.updated_at, &b.id)))
+                    .map(|run| vertebrae_core::TaskSubtreeRunTarget {
+                        task_id: run.task_id,
+                        task_run_id: run.id,
+                    });
+
+                let actual = client.task_subtree_execution_summary(root).await.unwrap();
+
+                assert_eq!(actual.total_runs, expected_runs.len() as u64);
+                assert_eq!(actual.total_executions, expected_executions);
+                assert_eq!(actual.latest_run, expected_latest);
+            }
+
+            let missing = client
+                .task_subtree_execution_summary(Id::fixture("missing-task"))
+                .await;
+            assert!(matches!(missing, Err(ServiceError::TaskNotFound { .. })));
+        }
     }
 
     #[tokio::test]

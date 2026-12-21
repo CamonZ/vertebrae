@@ -10,10 +10,10 @@ import {
   createMockTaskRun,
 } from "../../test/test-utils";
 import { TaskDetailPanel } from "./TaskDetailPanel";
-import type { Artifact, StepExecution, Task, TaskRun, TaskRunTrace } from "../../bindings";
+import type { Artifact, StepExecution, Task, TaskRun, TaskSubtreeExecutionSummary } from "../../bindings";
 import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
-import { queryClient, queryKeys, upsertStepExecutionInQueryCache } from "../../query";
+import { queryClient, queryKeys, upsertStepExecutionInQueryCache, upsertTaskRunInQueryCache } from "../../query";
 
 const mocks = vi.hoisted(() => ({
   overrides: {} as Partial<Task>,
@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => ({
   runWorkflow: vi.fn(),
   stopRun: vi.fn(),
   deleteTask: vi.fn(),
+  getExecution: vi.fn(),
+  getTaskExecutions: vi.fn(),
+  getTaskSubtreeExecutionSummary: vi.fn(),
   getTaskRunTrace: vi.fn(),
   getExecutionLogs: vi.fn(),
   listen: vi.fn(),
@@ -71,6 +74,9 @@ vi.mock("../../bindings", () => ({
     deleteTask: (...a: unknown[]) => mocks.deleteTask(...a) as Promise<unknown>,
     listTaskArtifacts: (...a: unknown[]) => mocks.listTaskArtifacts(...a) as Promise<unknown>,
     listTasks: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
+    getExecution: (...a: unknown[]) => mocks.getExecution(...a) as Promise<unknown>,
+    getTaskExecutions: (...a: unknown[]) => mocks.getTaskExecutions(...a) as Promise<unknown>,
+    getTaskSubtreeExecutionSummary: (...a: unknown[]) => mocks.getTaskSubtreeExecutionSummary(...a) as Promise<unknown>,
     getTaskRunTrace: (...a: unknown[]) => mocks.getTaskRunTrace(...a) as Promise<unknown>,
     getExecutionLogs: (...a: unknown[]) => mocks.getExecutionLogs(...a) as Promise<unknown>,
     toggleSectionDone: vi.fn(),
@@ -122,6 +128,12 @@ describe("TaskDetailPanel", () => {
     resetProjectScopedStores();
     mocks.overrides = {};
     mocks.listTaskArtifacts.mockResolvedValue({ status: "ok", data: [] });
+    mocks.getExecution.mockResolvedValue({ status: "ok", data: null });
+    mocks.getTaskExecutions.mockResolvedValue({ status: "ok", data: [] });
+    mocks.getTaskSubtreeExecutionSummary.mockResolvedValue({
+      status: "ok",
+      data: { total_runs: 0, total_executions: 0, latest_run: null },
+    });
     mocks.getTaskRunTrace.mockResolvedValue({
       status: "ok",
       data: { root_task_run_id: "run-empty", task_runs: [], step_executions: [], session_logs: [] },
@@ -314,8 +326,13 @@ describe("TaskDetailPanel", () => {
     });
   });
 
-  it("renders waiting human_input gate and updates live from execution cache", async () => {
-    const waitingRun = createMockTaskRun({ id: "run-wait", task_id: BASE_TASK.id, status: "waiting" });
+  it("renders waiting human_input gate from single execution lookup without trace or log downloads", async () => {
+    const waitingRun = createMockTaskRun({
+      id: "run-wait",
+      task_id: BASE_TASK.id,
+      status: "waiting",
+      latest_step_execution_id: "exec-1",
+    });
     const exec = {
       id: "exec-1",
       task_id: BASE_TASK.id,
@@ -330,30 +347,141 @@ describe("TaskDetailPanel", () => {
       result_data: null,
     } as unknown as StepExecution;
 
-    queryClient.setQueryData<TaskRunTrace>(queryKeys.executions.byRun(getSelectedProjectScope(), "run-wait"), {
-      root_task_run_id: "run-wait",
-      task_runs: [],
-      step_executions: [exec],
-      session_logs: [],
-    });
+    mocks.getExecution.mockResolvedValueOnce({ status: "ok", data: exec });
 
     renderPanel(
       { run_controls: { runnable: false, stoppable: true, disabled_reason_code: "active_run", disabled_reason: null, active_run: waitingRun } },
       waitingRun,
     );
 
-    expect(screen.getByText(/waiting on your review/i)).toBeInTheDocument();
+    expect(await screen.findByText(/waiting on your review/i)).toBeInTheDocument();
     expect(screen.getByTestId("human-input-gate")).toBeInTheDocument();
+    expect(mocks.getExecution).toHaveBeenCalledWith("exec-1", testProjectScope);
     expect(mocks.getTaskRunTrace).not.toHaveBeenCalled();
+    expect(mocks.getTaskExecutions).not.toHaveBeenCalled();
+    expect(mocks.getExecutionLogs).not.toHaveBeenCalled();
+
+    const waitChildrenExec = {
+      ...exec,
+      id: "exec-2",
+      step_type: "wait_children",
+      started_at: "2024-01-01T00:01:00Z",
+    } as unknown as StepExecution;
+    mocks.getExecution.mockResolvedValueOnce({ status: "ok", data: waitChildrenExec });
 
     act(() => {
-      upsertStepExecutionInQueryCache(
-        { ...exec, id: "exec-2", step_type: "wait_children", started_at: "2024-01-01T00:01:00Z" },
-        { scope: getSelectedProjectScope(), taskId: BASE_TASK.id, taskRunId: "run-wait" },
+      upsertTaskRunInQueryCache(
+        { ...waitingRun, latest_step_execution_id: "exec-2" },
+        getSelectedProjectScope(),
       );
+      upsertStepExecutionInQueryCache(waitChildrenExec, {
+        scope: getSelectedProjectScope(),
+        taskId: BASE_TASK.id,
+        taskRunId: "run-wait",
+      });
     });
+
     await waitFor(() => {
       expect(screen.queryByTestId("human-input-gate")).not.toBeInTheDocument();
+    });
+    expect(mocks.getTaskRunTrace).not.toHaveBeenCalled();
+  });
+
+  it("opens wide subtrees with one bounded summary request, caches warm opens, and stays interactive when summary fails", async () => {
+    const scope = getSelectedProjectScope();
+    const wideDescendants = Array.from({ length: 24 }, (_, idx) =>
+      createMockTask({
+        id: `child-${String(idx)}`,
+        title: `Child ${String(idx)}`,
+        parent_id: idx < 8 ? BASE_TASK.id : `child-${String(idx % 8)}`,
+      })
+    );
+    queryClient.setQueryData(queryKeys.tasks.list(scope, null), [BASE_TASK, ...wideDescendants]);
+
+    mocks.getTaskSubtreeExecutionSummary.mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        total_runs: 12,
+        total_executions: 180,
+        latest_run: { task_id: "child-23", task_run_id: "run-180" },
+      },
+    });
+
+    const first = renderPanel();
+
+    expect(await screen.findByTestId("task-detail-runs-in-chat")).toHaveTextContent(
+      "Open in chat · 12 subtree runs · 180 executions"
+    );
+    expect(mocks.getTaskSubtreeExecutionSummary).toHaveBeenCalledTimes(1);
+    expect(mocks.getTaskExecutions).not.toHaveBeenCalled();
+    expect(mocks.getTaskRunTrace).not.toHaveBeenCalled();
+    expect(mocks.getExecutionLogs).not.toHaveBeenCalled();
+
+    first.unmount();
+
+    const warm = renderPanel();
+    expect(screen.getByTestId("task-detail-runs-in-chat")).toHaveTextContent(
+      "Open in chat · 12 subtree runs · 180 executions"
+    );
+    expect(mocks.getTaskSubtreeExecutionSummary).toHaveBeenCalledTimes(1);
+    warm.unmount();
+
+    queryClient.removeQueries({ queryKey: queryKeys.executions.subtreeSummaries(scope) });
+    mocks.getTaskSubtreeExecutionSummary.mockRejectedValueOnce(new Error("summary unavailable"));
+
+    renderPanel();
+
+    expect(screen.getByRole("button", { name: "Test Task" })).toBeInTheDocument();
+    expect(screen.getByTestId("property-level")).toHaveTextContent("Task");
+    expect(screen.queryByTestId("task-detail-runs-in-chat")).not.toBeInTheDocument();
+  });
+
+  it("prevents stale summary responses during rapid task switches", async () => {
+    let resolveFirst!: (value: { status: "ok"; data: TaskSubtreeExecutionSummary }) => void;
+    let resolveSecond!: (value: { status: "ok"; data: TaskSubtreeExecutionSummary }) => void;
+
+    mocks.getTaskSubtreeExecutionSummary
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    seedLocation(createMockTask({ ...BASE_TASK, id: "task-a" }));
+    seedLocation(createMockTask({ ...BASE_TASK, id: "task-b" }));
+
+    const { rerender } = render(<TaskDetailPanel taskId="task-a" onClose={vi.fn()} />);
+    rerender(<TaskDetailPanel taskId="task-b" onClose={vi.fn()} />);
+
+    act(() => {
+      resolveSecond({
+        status: "ok",
+        data: { total_runs: 2, total_executions: 5, latest_run: null },
+      });
+    });
+
+    expect(await screen.findByTestId("task-detail-runs-in-chat")).toHaveTextContent(
+      "Open in chat · 2 subtree runs · 5 executions"
+    );
+
+    act(() => {
+      resolveFirst({
+        status: "ok",
+        data: { total_runs: 99, total_executions: 500, latest_run: null },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("task-detail-runs-in-chat")).toHaveTextContent(
+        "Open in chat · 2 subtree runs · 5 executions"
+      );
     });
   });
 });

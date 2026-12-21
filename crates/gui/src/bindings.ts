@@ -754,9 +754,9 @@ async getTaskExecutions(taskId: string, scope: ProjectScope | null) : Promise<Re
  * transition_result, model, tokens, cost, duration_ms, handoff, session_id)
  * or `None` when no execution matches the given ID.
  */
-async getExecution(executionId: string) : Promise<Result<StepExecution | null, CommandError>> {
+async getExecution(executionId: string, scope: ProjectScope | null) : Promise<Result<StepExecution | null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_execution", { executionId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_execution", { executionId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -793,6 +793,14 @@ async getActiveRun(taskId: string) : Promise<Result<TaskRun | null, CommandError
 async getTaskRuns(taskId: string, scope: ProjectScope | null) : Promise<Result<TaskRun[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_task_runs", { taskId, scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getTaskSubtreeExecutionSummary(taskId: string, scope: ProjectScope | null) : Promise<Result<TaskSubtreeExecutionSummary, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_task_subtree_execution_summary", { taskId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -4601,6 +4609,8 @@ export type TaskRunTrace = { root_task_run_id: string; task_runs?: TaskRun[]; st
  * `TaskRunStepChangedEvent` instead.
  */
 export type TaskStepChangedEvent = { scope: ProjectScope; task_id: string; from_step_id: string | null; to_step_id: string | null; workflow_id: string; level: Level }
+export type TaskSubtreeExecutionSummary = { total_runs: number; total_executions: number; latest_run: TaskSubtreeRunTarget | null }
+export type TaskSubtreeRunTarget = { task_id: string; task_run_id: string }
 export type TicketNumbering = { key_prefix: string | null; number_existing: boolean }
 /**
  * Token usage statistics from Claude execution

@@ -4,8 +4,10 @@ export { useProjectArtifacts } from "./useProjectArtifacts";
 export { useTaskArtifacts } from "./useTaskArtifacts";
 export { useTask } from "./useTask";
 export { useDeleteTask } from "./useDeleteTask";
-export { useSubtreeExecutions } from "./useSubtreeExecutions";
-export type { UseSubtreeExecutionsResult } from "./useSubtreeExecutions";
+export { useStepExecution } from "./useStepExecution";
+export type { UseStepExecutionResult } from "./useStepExecution";
+export { useSubtreeExecutionSummary } from "./useSubtreeExecutionSummary";
+export type { UseSubtreeExecutionSummaryResult } from "./useSubtreeExecutionSummary";
 export { useScopedSessionLogs } from "./useScopedSessionLogs";
 export {
   useActiveTaskRun,
