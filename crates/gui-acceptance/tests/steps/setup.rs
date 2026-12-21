@@ -115,7 +115,7 @@ async fn create_and_register_project(base_url: &str, api_token: &str) -> (String
 }
 
 /// Before-hook: create a unique Sacrum project, register it in config.toml,
-/// wait for the GUI's initial /setup route, select the project, and wait for redirect.
+/// pick the project from the in-place prompt, and wait for its Tasks page.
 ///
 /// `first_run` is `true` for scenarios tagged `@first_run`. For those we
 /// REMOVE the managed symlinks (so machine setup opens) and do NOT
@@ -198,21 +198,18 @@ pub async fn before_scenario(
 
     let client = wd.lock().await;
 
-    // A fresh app has no selected scenario project and routes to /setup on
-    // its own. Do not interrupt WebKit's initial document load with a second
+    // A fresh app has no selected scenario project and prompts for one in
+    // place. Do not interrupt WebKit's initial document load with a second
     // navigation: cancelling that load can fail the native network process.
-    // Wait for the actual project row instead (up to 10 seconds).
-    let project_row = client
+    // Wait for the prompt instead (up to 10 seconds).
+    let prompt = client
         .wait()
         .at_most(std::time::Duration::from_secs(10))
-        .for_element(Locator::XPath(&format!(
-            "//*[contains(text(), '{}')]",
-            slug
-        )))
+        .for_element(Locator::Css("[data-testid='pick-project']"))
         .await;
 
-    if project_row.is_err() {
-        world.screenshot(&client, "fail-setup-project-row").await;
+    if prompt.is_err() {
+        world.screenshot(&client, "fail-setup-pick-project").await;
         let page = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             client.execute(
@@ -222,18 +219,18 @@ pub async fn before_scenario(
         )
         .await;
         panic!(
-            "project row not found on /setup page for slug '{}' — page: {page:?}; check test-output/ for screenshot",
-            slug,
+            "no-project prompt not found for slug '{slug}' — page: {page:?}; check test-output/ for screenshot"
         );
     }
 
-    let project_row = project_row.unwrap();
-
-    // Click the project row to select it
-    project_row
+    prompt
+        .unwrap()
         .click()
         .await
-        .expect("failed to click project row");
+        .expect("failed to open the project switcher");
+
+    let entry = format!("[data-testid='project-switcher-entry-{slug}']");
+    gui_acceptance::click_when_ready(&client, Locator::Css(&entry), "scenario project entry").await;
 
     gui_acceptance::wait_for_page(&client, "/tasks", Some(&slug)).await;
     wait_for_realtime(world, &client).await;

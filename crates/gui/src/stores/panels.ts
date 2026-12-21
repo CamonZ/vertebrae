@@ -1,5 +1,5 @@
 import type { SelectedLineRange } from "@pierre/diffs";
-import type { ComparisonEndpoint } from "../bindings";
+import type { ComparisonEndpoint, SavedProject } from "../bindings";
 import { sameProjectTarget, type ProjectTarget } from "../query/projectTarget";
 
 export const TASK_DETAIL_PANEL_ID = "task-detail";
@@ -13,6 +13,8 @@ export type EntityPanelSelection =
   | { type: "workflow"; workflowId: string; target: ProjectTarget }
   | { type: "workflow_draft"; factoryName: string | null; target: ProjectTarget }
   | { type: "step_draft"; workflowId: string; target: ProjectTarget }
+  | { type: "project_draft"; target: ProjectTarget }
+  | { type: "project"; project: SavedProject; target: ProjectTarget }
   | {
       type: "step";
       stepId: string;

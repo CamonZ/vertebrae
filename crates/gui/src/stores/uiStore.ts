@@ -1,6 +1,7 @@
 import type { PaletteScope } from "../components/CommandPalette/paletteModel";
 import type { PaletteContextScope } from "../components/CommandPalette/paletteScopes";
 import type { FactoryFilterValue } from "../utils/workflowFactory";
+import type { SavedProject } from "../bindings";
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { combine } from "zustand/middleware";
@@ -190,10 +191,7 @@ export const useUIStore = create(
       },
       openSwitcher: () => { set({ overlay: { kind: "project_switcher" } }); },
       closeSwitcher: () => { dismiss("project_switcher"); },
-      toggleSwitcher: () =>
-        { set({
-          overlay: get().overlay.kind === "project_switcher" ? initial.overlay : { kind: "project_switcher" },
-        }); },
+      toggleSwitcher: () => { set({ overlay: get().overlay.kind === "project_switcher" ? initial.overlay : { kind: "project_switcher" } }); },
       setFactoryName: (factoryName: FactoryFilterValue) =>
         { project({
           factoryName,
@@ -225,13 +223,15 @@ export const useUIStore = create(
       cancelArtifactLeave: () => { project({ artifactLeave: null }); },
       openTask: (taskId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "task", taskId, target }); },
-      openDraft: (parentId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
-        { select({ type: "draft", parentId, target }); },
-      openWorkflow: (workflowId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
-        { select({ type: "workflow", workflowId, target }); },
+      openDraft: (parentId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) => { select({ type: "draft", parentId, target }); },
+      openWorkflow: (workflowId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) => { select({ type: "workflow", workflowId, target }); },
       openWorkflowDraft: (factoryName: string | null = null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "workflow_draft", factoryName, target }); },
       openStepDraft: (workflowId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) => { select({ type: "step_draft", workflowId, target }); },
+      openProjectDraft: () => {
+        if (get().project.selection?.type !== "project_draft") select({ type: "project_draft", target: SELECTED_PROJECT_TARGET });
+      },
+      openProject: (saved: SavedProject) => { select({ type: "project", project: saved, target: SELECTED_PROJECT_TARGET }); },
       openStep: (stepId: string, workflowId: string | null = null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "step", stepId, workflowId, target }); },
       setHoveredEdge: (hoveredEdgeId: string | null) => { project({ hoveredEdgeId }); },

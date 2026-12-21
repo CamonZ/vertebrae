@@ -1,7 +1,11 @@
 import { commands } from "../../bindings";
 import { cacheCurrentProject } from "../../hooks/useCurrentProject";
 import { errorMessage } from "../../query/commandResult";
+import { queryClient } from "../../query/queryClient";
+import { savedProjectsOptions } from "../../query/savedProjects";
 import { selectProjectScope } from "../../stores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
+import { useUIStore } from "../../stores/uiStore";
 import {
   parseProjectUses,
   serializeProjectUses,
@@ -49,4 +53,25 @@ export async function activateProject(
   } catch (error) {
     return { status: "error", message: errorMessage(error) };
   }
+}
+
+async function findSavedProject(projectId: string) {
+  const selected = getSelectedProjectScope();
+  const projects = await queryClient.fetchQuery({
+    ...savedProjectsOptions(selected?.connection_id ?? null),
+    staleTime: 0,
+  });
+
+  return projects.find((project) => project.project_id === projectId);
+}
+
+export async function openProjectById(projectId: string): Promise<boolean> {
+  if (getSelectedProjectScope()?.project_id === projectId) return true;
+
+  const project = await findSavedProject(projectId).catch(() => undefined);
+  const result = project && (await activateProject(project));
+  if (result?.status === "ok") return true;
+
+  useUIStore.getState().openSwitcher();
+  return false;
 }

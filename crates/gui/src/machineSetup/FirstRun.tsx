@@ -1,7 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { commands } from "../bindings";
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { FirstProjectForm } from "../components/AddProject/FirstProjectForm";
 import { Button } from "../components/atoms/Button";
+import { PROJECT_SWITCHER_SHORTCUT } from "../components/ProjectSwitcher/projectSwitcherModel";
+import { queryClient } from "../query/queryClient";
+import { savedProjectsOptions } from "../query/savedProjects";
+import { useSelectedProjectScope } from "../stores/projectSelection";
+import { useUIStore } from "../stores/uiStore";
 import { MachineSetupChecklist } from "./MachineSetupChecklist";
 import { useMachineReadiness } from "./useMachineSetup";
 
@@ -47,16 +52,30 @@ function MachineSetupEmptyState({ onContinue }: { onContinue: (() => void) | nul
 }
 
 function AddFirstProjectEmptyState() {
-  const navigate = useNavigate();
-
   return (
     <FirstRunPage
       title="Add your first project"
       lede="This machine is ready. Point Vertebrae at a folder to track its tickets and let agents work in it."
     >
-      <Button variant="primary" onClick={() => { void navigate("/setup"); }} data-testid="add-first-project">
-        Add project
-      </Button>
+      <FirstProjectForm />
+    </FirstRunPage>
+  );
+}
+
+function PickProjectEmptyState() {
+  const openSwitcher = useUIStore((state) => state.openSwitcher);
+  const openProjectDraft = useUIStore((state) => state.openProjectDraft);
+  const addingProject = useUIStore((state) => state.project.selection?.type === "project_draft");
+
+  return (
+    <FirstRunPage title="Pick a project" lede="This page shows one project at a time. Pick one to see it here, or add a new one.">
+      <div className="flex items-center gap-2">
+        <Button variant={addingProject ? "secondary" : "primary"} onClick={openSwitcher} aria-keyshortcuts={PROJECT_SWITCHER_SHORTCUT.aria} data-testid="pick-project">
+          Pick a project
+          <kbd className="ml-2 font-mono text-secondary">{PROJECT_SWITCHER_SHORTCUT.label}</kbd>
+        </Button>
+        <Button variant="ghost" onClick={openProjectDraft}>Add project…</Button>
+      </div>
     </FirstRunPage>
   );
 }
@@ -79,40 +98,19 @@ export function MachineGuard({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-type ProjectCheck = "checking" | "selected" | "first_project" | "choose_project";
+function NoProjectPrompt() {
+  const projects = useQuery({ ...savedProjectsOptions(null), staleTime: 0 }, queryClient);
 
-async function checkProject(): Promise<ProjectCheck> {
-  const selected = await commands.hasProjectSelected();
-  if (selected.status === "ok" && selected.data) return "selected";
+  if (projects.isPending) return <PageChecking label="Loading…" />;
+  if (projects.data?.length === 0) return <AddFirstProjectEmptyState />;
 
-  const projects = await commands.getProjects();
-  return projects.status === "ok" && projects.data.length === 0 ? "first_project" : "choose_project";
+  return <PickProjectEmptyState />;
 }
 
 function ProjectGuard({ children }: { children: ReactNode }) {
-  const navigate = useNavigate();
-  const [check, setCheck] = useState<ProjectCheck>("checking");
+  const selected = useSelectedProjectScope();
 
-  useEffect(() => {
-    let cancelled = false;
-
-    void checkProject()
-      .catch((): ProjectCheck => "choose_project")
-      .then((result) => {
-        if (cancelled) return;
-        if (result === "choose_project") void navigate("/setup", { replace: true });
-        setCheck(result);
-      });
-
-    return () => { cancelled = true; };
-  }, [navigate]);
-
-  switch (check) {
-    case "checking": return <PageChecking label="Loading…" />;
-    case "first_project": return <AddFirstProjectEmptyState />;
-    case "choose_project": return null;
-    case "selected": return <>{children}</>;
-  }
+  return selected ? <>{children}</> : <NoProjectPrompt />;
 }
 
 export function GuardedRoute({ children }: { children: ReactNode }) {

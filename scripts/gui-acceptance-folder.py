@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 import gi
 
+DIALOG_TITLE = "Choose a project folder"
+
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk
 
@@ -22,7 +24,7 @@ def xdo(*args):
 
 
 def main():
-    window = xdo("search", "--sync", "--onlyvisible", "--name", "Select Project Directory").splitlines()[-1]
+    window = xdo("search", "--sync", "--onlyvisible", "--name", DIALOG_TITLE).splitlines()[-1]
     xdo("windowfocus", "--sync", window)
     screenshot("opened")
     xdo("key", "--clearmodifiers", "alt+Home")
@@ -37,7 +39,7 @@ def main():
     button_x, button_y = str(int(geometry["WIDTH"]) - 50), str(int(geometry["HEIGHT"]) - 24)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        visible = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Select Project Directory$"], capture_output=True, text=True)
+        visible = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", f"^{DIALOG_TITLE}$"], capture_output=True, text=True)
         if window not in visible.stdout.splitlines():
             screenshot("confirmed")
             return

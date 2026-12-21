@@ -85,6 +85,7 @@ pub async fn initialize_project(
     local_chat_manager: State<'_, LocalChatSessionManager>,
     path: String,
     name: Option<String>,
+    numbering: TicketNumbering,
 ) -> Result<InitializeProjectResult, CommandError> {
     let capabilities =
         installed_harness_capabilities(&local_chat_manager.catalog().await.map_err(|error| {
@@ -92,7 +93,7 @@ pub async fn initialize_project(
                 message: error.to_string(),
             }
         })?);
-    initialize_project_inner(path, name, capabilities).await
+    initialize_project_inner(path, name, &numbering, capabilities).await
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -122,6 +123,7 @@ fn installed_harness_capabilities(
 pub(crate) async fn initialize_project_inner(
     path: String,
     name: Option<String>,
+    numbering: &TicketNumbering,
     capabilities: InstalledHarnessCapabilities,
 ) -> Result<InitializeProjectResult, CommandError> {
     log::info!("initialize_project called with path: {}", path);
@@ -139,31 +141,22 @@ pub(crate) async fn initialize_project_inner(
         .filter(|candidate| !candidate.is_empty())
         .unwrap_or(folder_name)
         .to_string();
-    let project_slug = derive_project_slug(&project_name)?;
 
     let config_file = vertebrae_sacrum_client::load_config_file().map_err(|e| CommandError {
         message: format!("Failed to load config file: {}", e),
     })?;
-    ensure_project_slug_available_for_path(&config_file, &project_slug, &project_root)?;
-    let api_token = config_file
-        .sacrum
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .ok_or_else(|| CommandError {
-            message: "No API token found. Save backend settings before initializing a project."
-                .to_string(),
-        })?
-        .to_string();
-    validate_sacrum_token(&api_token)?;
-    let base_url = configured_sacrum_url(&config_file);
-    let temp_config =
-        vertebrae_sacrum_client::SacrumConfig::new(base_url, api_token, "temp".to_string());
-    let client = vertebrae_sacrum_client::GraphqlClient::new(temp_config);
+    let project_slug =
+        check_name(&config_file, &project_name, &project_root).into_slug(&project_name)?;
+    let client = setup_client(&config_file)?;
 
-    let (project, project_created) =
-        get_or_create_project(&client, &project_name, &project_slug, capabilities).await?;
+    let (project, project_created) = get_or_create_project(
+        &client,
+        &project_name,
+        &project_slug,
+        numbering,
+        capabilities,
+    )
+    .await?;
     let project_path = project_root.to_string_lossy().to_string();
     vertebrae_sacrum_client::register_project(&project_slug, &project.id, &project_path).map_err(
         |e| CommandError {
@@ -177,32 +170,6 @@ pub(crate) async fn initialize_project_inner(
         project_name: project.name,
         path: project_path,
         project_created,
-    })
-}
-
-/// Add a project to the saved list
-///
-/// Takes a directory path, derives a slug from the folder name,
-/// creates the project in Sacrum API if needed, and registers in global config.
-#[tauri::command]
-#[specta::specta]
-pub async fn add_project(
-    local_chat_manager: State<'_, LocalChatSessionManager>,
-    path: String,
-) -> Result<SavedProject, CommandError> {
-    log::info!("add_project called with path: {}", path);
-    let capabilities =
-        installed_harness_capabilities(&local_chat_manager.catalog().await.map_err(|error| {
-            CommandError {
-                message: error.to_string(),
-            }
-        })?);
-    let result = initialize_project_inner(path, None, capabilities).await?;
-
-    Ok(SavedProject {
-        slug: result.slug,
-        project_id: result.project_id,
-        path: result.path,
     })
 }
 
@@ -255,51 +222,11 @@ pub(crate) fn canonical_project_root(path: &str) -> Result<PathBuf, CommandError
     Ok(project_root.canonicalize().unwrap_or(project_root))
 }
 
-pub(crate) fn derive_project_slug(name: &str) -> Result<String, CommandError> {
-    let project_slug = slug::slugify(name);
-    if project_slug.is_empty() {
-        return Err(CommandError {
-            message: format!("Could not create valid slug from: {}", name),
-        });
-    }
-    Ok(project_slug)
-}
-
-pub(crate) fn ensure_project_slug_available_for_path(
-    config_file: &vertebrae_sacrum_client::VertebraeConfigFile,
-    project_slug: &str,
-    project_root: &Path,
-) -> Result<(), CommandError> {
-    let Some(existing) = config_file.projects.get(project_slug) else {
-        return Ok(());
-    };
-
-    if paths_refer_to_same_directory(&existing.path, project_root) {
-        return Ok(());
-    }
-
-    Err(CommandError {
-        message: format!(
-            "Project with slug '{}' already exists in config",
-            project_slug
-        ),
-    })
-}
-
-fn paths_refer_to_same_directory(configured_path: &str, project_root: &Path) -> bool {
-    let configured = PathBuf::from(configured_path);
-    let configured = configured.canonicalize().unwrap_or(configured);
-    let project_root = project_root
-        .canonicalize()
-        .unwrap_or_else(|_| project_root.to_path_buf());
-
-    configured == project_root
-}
-
 async fn get_or_create_project(
     client: &vertebrae_sacrum_client::GraphqlClient,
     name: &str,
     slug: &str,
+    numbering: &TicketNumbering,
     capabilities: InstalledHarnessCapabilities,
 ) -> Result<(vertebrae_sacrum_client::ProjectResponse, bool), CommandError> {
     let existing = client
@@ -309,12 +236,14 @@ async fn get_or_create_project(
             message: format!("Failed to list projects from backend: {error}"),
         })?;
     if let Some(project) = existing {
+        let project = number_existing_project(client, project, numbering).await?;
         return Ok((project, false));
     }
 
     let request = vertebrae_sacrum_client::CreateProjectRequest {
         name: name.to_owned(),
         slug: slug.to_owned(),
+        key_prefix: numbering.prefix().map(str::to_owned),
         codex_installed: capabilities.codex_installed,
         claude_installed: capabilities.claude_installed,
     };
@@ -618,6 +547,18 @@ mod tests {
     fn start_mock_sacrum_server_with_create_response(
         create_response: &'static str,
     ) -> MockSacrumServer {
+        start_mock_sacrum_server_with(
+            r#"{"data":{"projects":[]}}"#,
+            "CreateProject",
+            create_response,
+        )
+    }
+
+    fn start_mock_sacrum_server_with(
+        projects_response: &'static str,
+        mutation: &'static str,
+        mutation_response: &'static str,
+    ) -> MockSacrumServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
         listener
             .set_nonblocking(true)
@@ -653,13 +594,13 @@ mod tests {
                         request.contains("ListProjects"),
                         "first request should list projects, got {request}"
                     );
-                    r#"{"data":{"projects":[]}}"#.to_string()
+                    projects_response.to_string()
                 } else {
                     assert!(
-                        request.contains("CreateProject"),
-                        "second request should create project, got {request}"
+                        request.contains(mutation),
+                        "second request should be {mutation}, got {request}"
                     );
-                    create_response.to_string()
+                    mutation_response.to_string()
                 };
                 handled_requests += 1;
 
@@ -770,13 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn derive_project_slug_rejects_empty_slugs() {
-        assert_eq!(derive_project_slug("My Project").unwrap(), "my-project");
-        let err = derive_project_slug("!!!").unwrap_err();
-        assert!(err.message.contains("Could not create valid slug"));
-    }
-
-    #[test]
     fn canonical_project_root_requires_directory() {
         let dir = tempfile::tempdir().unwrap();
         let root = canonical_project_root(&dir.path().to_string_lossy()).unwrap();
@@ -795,36 +729,6 @@ mod tests {
             let err = validate_sacrum_token(token).unwrap_err();
             assert!(err.message.contains("Authorization header"));
         }
-    }
-
-    #[test]
-    fn project_slug_guard_allows_same_path_and_rejects_different_path() {
-        let temp = tempfile::tempdir().unwrap();
-        let registered = temp.path().join("registered");
-        let other = temp.path().join("other");
-        fs::create_dir_all(&registered).unwrap();
-        fs::create_dir_all(&other).unwrap();
-
-        let config = vertebrae_sacrum_client::VertebraeConfigFile {
-            sacrum: vertebrae_sacrum_client::GlobalSacrumSection::default(),
-            projects: BTreeMap::from([(
-                "duplicate".to_string(),
-                vertebrae_sacrum_client::ProjectSection {
-                    id: "existing-id".to_string(),
-                    path: registered.to_string_lossy().to_string(),
-                },
-            )]),
-
-            typesafe: Default::default(),
-            providers: Default::default(),
-            observability: Default::default(),
-            decision_model: Default::default(),
-            source_revision: None,
-        };
-
-        ensure_project_slug_available_for_path(&config, "duplicate", &registered).unwrap();
-        let err = ensure_project_slug_available_for_path(&config, "duplicate", &other).unwrap_err();
-        assert!(err.message.contains("already exists in config"));
     }
 
     #[tokio::test]
@@ -953,12 +857,19 @@ mod tests {
         let err = initialize_project_inner(
             other.to_string_lossy().to_string(),
             Some("Duplicate".to_string()),
+            &TicketNumbering::default(),
             InstalledHarnessCapabilities::default(),
         )
         .await
         .unwrap_err();
 
-        assert!(err.message.contains("already exists in config"));
+        assert_eq!(
+            err.message,
+            format!(
+                "Project 'duplicate' already exists at {}. Choose another name.",
+                registered.display()
+            )
+        );
     }
 
     #[tokio::test]
@@ -997,6 +908,10 @@ mod tests {
         let result = initialize_project_inner(
             project_path.to_string_lossy().to_string(),
             None,
+            &TicketNumbering {
+                key_prefix: Some("TP".to_string()),
+                number_existing: false,
+            },
             InstalledHarnessCapabilities {
                 codex_installed: true,
                 claude_installed: false,
@@ -1017,6 +932,7 @@ mod tests {
             serde_json::json!({
                 "name": "Temp Project",
                 "slug": "temp-project",
+                "keyPrefix": "TP",
                 "codexInstalled": true,
                 "claudeInstalled": false,
             })
@@ -1077,6 +993,7 @@ mod tests {
         let result = initialize_project_inner(
             project_path.to_string_lossy().to_string(),
             None,
+            &TicketNumbering::default(),
             InstalledHarnessCapabilities::default(),
         )
         .await
@@ -1129,6 +1046,7 @@ mod tests {
         let error = initialize_project_inner(
             project_path.to_string_lossy().to_string(),
             None,
+            &TicketNumbering::default(),
             InstalledHarnessCapabilities::default(),
         )
         .await
@@ -1142,6 +1060,66 @@ mod tests {
             .unwrap()
             .projects
             .is_empty());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn project_numbering_reports_the_prefix_and_how_many_tickets_exist() {
+        let temp_home = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::new(temp_home.path());
+        let server = start_mock_sacrum_server_with(
+            r#"{"data":{"projects":[{"id":"proj-123","name":"Alpha","slug":"alpha","description":null,"keyPrefix":"ALP"}]}}"#,
+            "ListProjectTaskIds",
+            r#"{"data":{"tasks":[{"id":"one"},{"id":"two"}]}}"#,
+        );
+        save_sacrum_settings(server.url.clone(), "sac_valid-token".to_string())
+            .await
+            .unwrap();
+
+        let numbering = get_project_numbering("proj-123".to_string()).await.unwrap();
+        server.stop();
+        server.join();
+
+        assert_eq!(numbering.key_prefix.as_deref(), Some("ALP"));
+        assert_eq!(numbering.ticket_count, 2);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn initialize_project_numbers_an_existing_backend_project_on_request() {
+        let temp_home = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::new(temp_home.path());
+        let project = tempfile::tempdir().unwrap();
+        let server = start_mock_sacrum_server_with(
+            r#"{"data":{"projects":[{"id":"proj-123","name":"Alpha","slug":"alpha","description":null,"keyPrefix":null}]}}"#,
+            "SetProjectKeyPrefix",
+            r#"{"data":{"updateProject":{"id":"proj-123","name":"Alpha","slug":"alpha","description":null,"keyPrefix":"ALP"}}}"#,
+        );
+        save_sacrum_settings(server.url.clone(), "sac_valid-token".to_string())
+            .await
+            .unwrap();
+
+        let result = initialize_project_inner(
+            project.path().to_string_lossy().to_string(),
+            Some("Alpha".to_string()),
+            &TicketNumbering {
+                key_prefix: Some("ALP".to_string()),
+                number_existing: true,
+            },
+            InstalledHarnessCapabilities::default(),
+        )
+        .await
+        .unwrap();
+        server.stop();
+        let requests = server.join();
+        let update: serde_json::Value =
+            serde_json::from_str(read_request_body(&requests[1])).unwrap();
+
+        assert!(!result.project_created);
+        assert_eq!(
+            update["variables"],
+            serde_json::json!({ "id": "proj-123", "keyPrefix": "ALP" })
+        );
     }
 
     #[tokio::test]

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent, waitFor, within } from "../test/test-utils";
+import { initializeProjectScope } from "../stores/projectSelection";
+import { render, screen, testProjectScope, userEvent, waitFor, within } from "../test/test-utils";
 import { cleanMachine, createFakeMachine, readyMachine, type FakeMachine } from "../test/fakeMachine";
 
-const world = vi.hoisted(() => ({ machine: null as FakeMachine | null, projectSelected: false }));
+const world = vi.hoisted(() => ({ machine: null as FakeMachine | null }));
 
 vi.mock("../bindings", () => {
   const live = () => {
@@ -13,7 +14,6 @@ vi.mock("../bindings", () => {
   return {
     commands: new Proxy({}, {
       get: (_target, name: string) => (...args: unknown[]) => {
-        if (name === "hasProjectSelected") return Promise.resolve({ status: "ok", data: world.projectSelected });
         return (live().commands as unknown as Partial<Record<string, (...a: unknown[]) => unknown>>)[name]?.(...args);
       },
     }),
@@ -33,7 +33,7 @@ function renderGuardedPage() {
 }
 
 describe("first run in the app shell", () => {
-  beforeEach(() => { world.projectSelected = false; });
+  beforeEach(() => { initializeProjectScope(null); });
 
   it("moves from machine setup to adding the first project once the required rows are ready", async () => {
     world.machine = createFakeMachine(cleanMachine());
@@ -72,7 +72,7 @@ describe("first run in the app shell", () => {
 
   it("goes straight to the page when stale managed binaries are the only difference", async () => {
     world.machine = createFakeMachine({ ...readyMachine(), staleTools: true, agents: { claude: false, codex: false } });
-    world.projectSelected = true;
+    initializeProjectScope(testProjectScope);
     renderGuardedPage();
 
     expect(await screen.findByRole("heading", { name: "Tasks" })).toBeInTheDocument();
@@ -81,7 +81,7 @@ describe("first run in the app shell", () => {
 
   it("keeps the checklist while the backend is not connected, whatever else is ready", async () => {
     world.machine = createFakeMachine({ ...readyMachine(), backend: { url: "http://localhost:4000", token: false } });
-    world.projectSelected = true;
+    initializeProjectScope(testProjectScope);
     renderGuardedPage();
 
     expect(await screen.findByRole("heading", { name: "Set up this machine" })).toBeInTheDocument();
@@ -91,7 +91,7 @@ describe("first run in the app shell", () => {
 
   it("keeps the checklist while this computer cannot be registered", async () => {
     world.machine = createFakeMachine({ ...readyMachine(), daemon: { endpoint: null, registrationError: "Backend unreachable" } });
-    world.projectSelected = true;
+    initializeProjectScope(testProjectScope);
     renderGuardedPage();
 
     expect(await screen.findByRole("heading", { name: "Set up this machine" })).toBeInTheDocument();

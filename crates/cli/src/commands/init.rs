@@ -302,6 +302,7 @@ impl InitCommand {
         let request = vertebrae_sacrum_client::CreateProjectRequest {
             name: name.to_owned(),
             slug: slug.to_owned(),
+            key_prefix: None,
             codex_installed: harness_binary_available("CODEX_PATH", "codex"),
             claude_installed: harness_binary_available("CLAUDE_CODE_PATH", "claude"),
         };

@@ -21,22 +21,9 @@ export const SELECTED = {
   },
 } as const;
 
-export const GAMMA = {
-  status: "ok",
-  data: {
-    slug: "gamma",
-    project_id: "g",
-    project_name: "gamma",
-    path: "/Users/dev/Code/gamma",
-    project_created: true,
-  },
-} as const;
-
 export interface SwitcherMocks {
   getProjects: Mock;
   setCurrentProject: Mock;
-  initializeProject: Mock;
-  openDialog: Mock;
   selectProjectScope: Mock;
 }
 
@@ -47,7 +34,6 @@ export function resetSwitcher(mocks: SwitcherMocks) {
 
   mocks.getProjects.mockResolvedValue({ status: "ok", data: PROJECTS });
   mocks.setCurrentProject.mockResolvedValue(SELECTED);
-  mocks.initializeProject.mockResolvedValue(GAMMA);
 }
 
 function LocationProbe() {

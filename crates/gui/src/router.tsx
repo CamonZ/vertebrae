@@ -6,7 +6,6 @@ import {
 } from "react-router-dom";
 import { AppShell } from "./components";
 import {
-  ProjectSetupPage,
   TasksPage,
   ArtifactsPage,
   SettingsPage,
@@ -31,10 +30,6 @@ function RootLayout() {
 }
 
 export const appRoutes: RouteObject[] = [
-  {
-    path: "/setup",
-    element: <ProjectSetupPage />,
-  },
   {
     path: "/",
     element: <RootLayout />,

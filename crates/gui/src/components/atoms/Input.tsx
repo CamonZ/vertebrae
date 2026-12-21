@@ -6,14 +6,15 @@ import {
 
 // Same edge, radius and focus halo as the `.ctl` controls (selects, chips).
 const baseClasses =
-  "w-full bg-transparent border border-[var(--ctl-line)] " +
+  "w-full bg-transparent border " +
   "font-sans text-[var(--color-fg)] placeholder:text-[var(--color-fg-faint)] " +
   "rounded-[var(--ctl-radius)] transition-[border-color,box-shadow,background-color] duration-[var(--t-fast)] ease-[var(--ease-default)] " +
-  "hover:border-[var(--ctl-line-hover)] " +
   "disabled:cursor-not-allowed disabled:opacity-50";
 
-const invalidClasses =
-  "border-[var(--color-err)]";
+const borderClasses = (invalid = false) =>
+  invalid ? "border-[var(--color-err)]" : "border-[var(--ctl-line)] hover:border-[var(--ctl-line-hover)]";
+
+const readOnlyClasses = "bg-[var(--bg-2)]! text-[var(--color-fg-soft)]!";
 
 const monoClasses = "font-mono text-content";
 
@@ -34,8 +35,9 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const classes = [
     baseClasses,
     "h-8 px-2.5 text-content",
-    invalid && invalidClasses,
+    borderClasses(invalid),
     mono && monoClasses,
+    rest.readOnly && readOnlyClasses,
     className,
   ]
     .filter(Boolean)
@@ -65,7 +67,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     const classes = [
       baseClasses,
       "px-3 py-2 text-content leading-relaxed resize-y",
-      invalid && invalidClasses,
+      borderClasses(invalid),
       mono && monoClasses,
       className,
     ]

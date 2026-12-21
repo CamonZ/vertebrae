@@ -896,8 +896,34 @@ manage or resolvable on `$PATH`, and the shared config has a backend URL and
 API token. Agents, skills, the optional scorer, and a managed binary's
 `needs_refresh` flag never bring the checklist back; stale managed binaries are
 refreshed silently. A failed tools probe does not block an already-working
-install. Once the machine is ready and no project exists, the content area
-shows **Add your first project**, which opens `/setup`.
+install.
+
+Once the machine is ready, `ProjectGuard` keeps the URL on the page and shows a
+prompt in place when no project is selected: **Add your first project** when
+none exist, otherwise **Pick a project** (⌘O).
+
+### Adding a project
+
+`useProjectForm` and `ProjectFields` are one form shown in two places. While
+there are no projects, the page itself is the form (`FirstProjectForm`), and
+⌘O and ⌘K lead there through `useStartAddProject`. Once a project exists, every
+**Add project** action opens `AddProjectPanel` in the entity side panel.
+
+The form suggests a **ticket prefix** from the name, which Sacrum uses to number
+tickets (`ON-1`, `ON-2`). If the backend already has the project, its prefix is
+shown read-only; if it has none, the field starts empty because setting one
+numbers every ticket the project already has.
+
+`ProjectPanel` shows a saved project and sets its prefix. It opens from the
+details button on a ⌘O row or **Project details** in ⌘K. The prefix can change
+until the project has tickets. Setting it on a project that already has tickets
+asks for confirmation, because Sacrum numbers them at once and then locks it.
+
+The `check_project_name` command reports whether the folder and name can be
+added; `initialize_project` applies the same rule, so the panel and the command
+cannot disagree. A folder that is already added reopens its existing project.
+Adding a project writes to the shared config and the backend, never to the
+project folder.
 
 Launch a dev build with `VITE_FORCE_WELCOME=1` to show the checklist even on a
 ready machine; **Continue** releases it once the required rows are ready.

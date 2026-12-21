@@ -15,14 +15,10 @@ import {
 const mocks = vi.hoisted(() => ({
   getProjects: vi.fn(),
   setCurrentProject: vi.fn(),
-  initializeProject: vi.fn(),
-  openDialog: vi.fn(),
   selectProjectScope: vi.fn(),
 }));
 
 vi.mock("../../bindings", () => ({ commands: mocks }));
-
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.openDialog }));
 
 vi.mock("@tauri-apps/api/path", () => ({
   homeDir: () => Promise.resolve("/Users/dev"),
@@ -211,11 +207,13 @@ describe("ProjectSwitcher", () => {
     expect(trigger()).toHaveFocus();
   });
 
-  it("keeps Tab inside the palette, between the filter and Add project", async () => {
+  it("keeps Tab inside the palette, through the filter, the active project's details and Add project", async () => {
     const user = userEvent.setup();
     renderSwitcher();
     const palette = await openWithShortcut(user);
 
+    await user.tab();
+    expect(within(palette).getByRole("button", { name: "Details of elixir" })).toHaveFocus();
     await user.tab();
     expect(
       within(palette).getByRole("button", { name: /add project/i })
