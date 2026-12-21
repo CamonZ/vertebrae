@@ -145,3 +145,39 @@ function closeServer(server) {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("release routing uses local runners only for protected pushes", async () => {
+  const caller = await readFile(workflowPath, "utf8");
+  const script = caller.match(/id: routing\n[\s\S]*?run: \|\n([\s\S]*?)\n      - uses: actions\/checkout@v4/)?.[1];
+  assert.ok(script);
+  assert.match(caller, /ref: \$\{\{ github\.sha \}\}/);
+  for (const platform of ["linux", "macos"]) {
+    assert.ok(caller.includes(platform + "_runner: ${{ steps.routing.outputs." + platform + " }}"));
+    assert.ok(caller.includes("os: ${{ needs.metadata.outputs." + platform + "_runner }}"));
+  }
+  const build = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  assert.match(build, /Build GUI bundle \(macOS\)\n +if: inputs.target == 'aarch64-apple-darwin'/);
+
+  const route = async (overrides = {}) => {
+    const env = {
+      GITHUB_OUTPUT: "/dev/stdout",
+      GITHUB_EVENT_NAME: "push",
+      GITHUB_REF: "refs/heads/master",
+      PROTECTED_REF: "true",
+      ...overrides,
+    };
+    env.GITHUB_REF_NAME = env.GITHUB_REF.replace(/^refs\/(heads|tags)\//, "");
+    return (await execFileAsync("bash", ["-c", script], { env })).stdout;
+  };
+  const hosted = "linux=ubuntu-latest\nmacos=macos-26\n";
+  const local = "linux=homelab\nmacos=vertebrae-release\n";
+  assert.equal(await route(), local);
+  assert.equal(await route({ GITHUB_REF: "refs/tags/v1.2.3" }), local);
+  assert.equal(await route({ PROTECTED_REF: "false" }), hosted);
+  const manual = { GITHUB_EVENT_NAME: "workflow_dispatch", REQUESTED_REF: "master" };
+  assert.equal(await route(manual), hosted);
+  assert.equal(await route({ ...manual, GITHUB_REF: "refs/tags/v1.2.3", REQUESTED_REF: "v1.2.3" }), hosted);
+  await assert.rejects(route({ ...manual, REQUESTED_REF: "feature" }), /must match/);
+  await assert.rejects(route({ GITHUB_REF: "refs/heads/v1.2.3" }), /Select master/);
+  await assert.rejects(route({ GITHUB_EVENT_NAME: "pull_request" }));
+});

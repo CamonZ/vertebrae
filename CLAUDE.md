@@ -45,7 +45,7 @@ policy.
 | Launch or verify the GUI from a worktree | [Native macOS GUI](docs/gui-development.md#run-the-native-macos-gui-from-a-worktree) |
 | Provider/live-replay/harness | `docs/architecture.md` |
 | Core/Sacrum contracts | `docs/system-overview.md` |
-| Packaging and signed updates | `docs/updates.md` |
+| Packaging and signed updates | [Signed updates and release runners](vtb://artifact/70fb1fe1-a189-4ba3-b8d5-41bbe0686282) |
 | Validation and hooks | `docs/testing.md`, `docs/git-hooks.md` |
 | Agent assignment and guidance | `docs/agent-session-contract.md`, `docs/agent-guidelines.md` |
 

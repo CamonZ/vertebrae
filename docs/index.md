@@ -33,4 +33,4 @@ This index is the source of truth for project documentation entrypoints.
   (keep docs short, add sub-indexes instead of growing a doc); `crates/agent-context`
   embeds it and its tests enforce links, reachability, size, and index hints.
 - Need packaging/update behavior: read [Project Overview](project-overview.md) and
-  [Updates](updates.md).
+  [Signed updates and release runners](vtb://artifact/70fb1fe1-a189-4ba3-b8d5-41bbe0686282).

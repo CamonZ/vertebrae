@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Git ref to build (master or a vX.Y.Z tag)
+        description: Must match the selected workflow ref (master or a vX.Y.Z tag). Manual builds use hosted runners.
         required: true
         default: master
         type: string
@@ -31,6 +31,8 @@ jobs:
     name: Resolve release metadata
     runs-on: ubuntu-latest
     outputs:
+      linux_runner: ${{ steps.routing.outputs.linux }}
+      macos_runner: ${{ steps.routing.outputs.macos }}
       channel: ${{ steps.resolve.outputs.channel }}
       channel_tag: ${{ steps.resolve.outputs.channel_tag }}
       version: ${{ steps.resolve.outputs.version }}
@@ -38,9 +40,40 @@ jobs:
       source_sha: ${{ steps.resolve.outputs.source_sha }}
       artifact_tag: ${{ steps.resolve.outputs.artifact_tag }}
     steps:
+      - name: Validate release ref and select runners
+        id: routing
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+          PROTECTED_REF: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/master && ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Select master or a release tag"
+            exit 1
+          fi
+          linux=ubuntu-latest
+          macos="macos-26"
+          case "$GITHUB_EVENT_NAME" in
+            push)
+              if [[ "$PROTECTED_REF" == true ]]; then
+                linux=homelab
+                macos=vertebrae-release
+              fi
+              ;;
+            workflow_dispatch)
+              if [[ "$REQUESTED_REF" != "$GITHUB_REF" && "$REQUESTED_REF" != "$GITHUB_REF_NAME" ]]; then
+                echo "::error::Release input must match the selected workflow ref"
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+          echo "linux=$linux" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || inputs.ref || github.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Read current master channel version
         id: current_master
@@ -58,7 +91,7 @@ jobs:
       - name: Resolve channel, version, and artifact release tag
         id: resolve
         env:
-          REQUESTED_REF: ${{ inputs.ref || github.ref }}
+          REQUESTED_REF: ${{ github.ref }}
           PREVIOUS_MASTER_VERSION: ${{ steps.current_master.outputs.version }}
         run: bun scripts/resolve-release-metadata.mjs >> "$GITHUB_OUTPUT"
 
@@ -113,7 +146,7 @@ jobs:
       packages: read
     uses: ./.github/workflows/release-build.yml
     with:
-      os: macos-26
+      os: ${{ needs.metadata.outputs.macos_runner }}
       target: aarch64-apple-darwin
       channel: ${{ needs.metadata.outputs.channel }}
       channel_tag: ${{ needs.metadata.outputs.channel_tag }}
@@ -145,7 +178,7 @@ jobs:
       packages: read
     uses: ./.github/workflows/release-build.yml
     with:
-      os: ubuntu-latest
+      os: ${{ needs.metadata.outputs.linux_runner }}
       target: x86_64-unknown-linux-gnu
       channel: ${{ needs.metadata.outputs.channel }}
       channel_tag: ${{ needs.metadata.outputs.channel_tag }}
