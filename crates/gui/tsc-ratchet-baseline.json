@@ -344,16 +344,13 @@
       "tsc": 3
     },
     "src/components/MachineDiagram/flow/compile.ts": {
-      "tsc": 28
+      "tsc": 26
     },
     "src/components/MachineDiagram/flow/composite.property.test.ts": {
-      "tsc": 71
+      "tsc": 67
     },
     "src/components/MachineDiagram/flow/composite.test.ts": {
-      "tsc": 13
-    },
-    "src/components/MachineDiagram/flow/composite.ts": {
-      "tsc": 20
+      "tsc": 9
     },
     "src/components/MachineDiagram/flow/crossings.test.ts": {
       "tsc": 5

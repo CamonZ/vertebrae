@@ -146,7 +146,7 @@ function emitStepTransitions(
     outgoing = machineId("ordering", wf.id, step.stepId);
     members.push(outgoing);
     st.selections.set(outgoing, selection);
-    st.parts.push({ id: outgoing, kind: "topology endpoint", label: `${step.name} · logical ordering`, job: "Ordering/declared links only; finish has no runtime output" });
+    st.parts.push({ id: outgoing, kind: "topology endpoint", label: `${step.name} · logical ordering`, job: "Ordering/declared links only; finish has no runtime output", scale: 0.5 });
     st.diagnostics.push(`Finish ${step.stepId}: outgoing links use a logical ordering endpoint`);
   }
   const sessionLabels = transitionSessionLabels(step.transitionSessions, (id) => steps.find((s) => s.stepId === id)?.name ?? id);
@@ -288,8 +288,9 @@ function buildWorkflowEntry(st: BuildState, wf: AtlasWorkflow, steps: readonly A
   st.testIds.set(machineId("region", wf.id), `workflow-region-${workflowName(wf)}`);
   const handsOff = st.workflows.get(wf.id)?.transitions.some((t) => st.workflows.has(t.to_workflow_id) || (Boolean(st.context) && st.known.has(t.to_workflow_id))) ?? false;
   st.parts.push({ id, kind: "topology endpoint", label: handsOff ? "handoffs" : "no handoffs", job: "Logical workflow handoff endpoint; runtime source step unknown", scale: 0.5 });
-  const members = [id];
+  const members: string[] = [];
   for (const [index, step] of steps.entries()) buildExpandedStep(st, wf, step, steps, steps[index + 1], members);
+  members.push(id);
   for (const member of members) st.anchors.set(member, { workflow: wf.id, slot: "own" });
   st.regions.push({ id: machineId("region", wf.id), label: wf.name, liveHeader: true, parts: members });
 }

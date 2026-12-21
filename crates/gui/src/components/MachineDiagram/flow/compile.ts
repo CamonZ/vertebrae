@@ -50,6 +50,7 @@ import {
   regionContents,
   regionLabels,
   union,
+  type Box,
 } from "./extent";
 import { own, withDefaults } from "./fields";
 import { labelBox } from "./labelPlacement";
@@ -145,6 +146,7 @@ export interface DiagramPart {
   readonly cell?: Position;
   readonly positioned: "given" | "layout";
   readonly bb: BBox;
+  readonly overhang?: number;
   readonly status: AnyPartKind["status"];
   /** Hide execution status in static topology, including accessible announcements. */
   readonly neutral?: boolean;
@@ -308,6 +310,8 @@ export interface LevelLayout {
   readonly positions: Readonly<Record<string, Position>>;
   /** Rails without a route are drawn with `railBetween` their ports. */
   readonly routes?: Readonly<Record<string, RailRoute>>;
+  readonly directions?: Readonly<Record<string, FlowDirection>>;
+  readonly regions?: Readonly<Record<string, Box>>;
 }
 
 /**
@@ -368,6 +372,15 @@ export function compileFlowOrThrow(
 /** The arrangements a (validated) spec compiles to, in order. */
 export function arrangementsOf(spec: FlowSpec): ArrangementName[] {
   return [...planOf(spec).names];
+}
+
+function leftToRightOnly(
+  { directions = {}, regions = {} }: LevelLayout,
+  direction: FlowDirection
+): Required<Pick<LevelLayout, "directions" | "regions">> {
+  return direction === "right"
+    ? { directions, regions }
+    : { directions: {}, regions: {} };
 }
 
 function build(
@@ -457,6 +470,7 @@ function build(
     ])
   );
   const direction = spec.direction ?? "right";
+  const sized = leftToRightOnly(placed, direction);
   const arrangeAt = (
     at: ReadonlyMap<string, Position>,
     rs: Readonly<Record<string, RailRoute>>,
@@ -475,6 +489,7 @@ function build(
         errs,
         root,
         direction,
+        sized.directions,
         positions
       )
     );
@@ -494,7 +509,7 @@ function build(
     version: spec.version,
     ...(spec.title ? { title: spec.title } : {}),
     ...(direction !== "right" ? { direction } : {}),
-    arrangements: withRegions(arranged, spec, plan.plan.phased),
+    arrangements: withRegions(arranged, spec, plan.plan.phased, sized.regions),
     baseline: plan.plan.baseline,
     labels: plan.plan.labels,
     phased: plan.plan.phased,
@@ -538,10 +553,12 @@ function arrange(
   errors: FlowSpecError[],
   root: string,
   direction: FlowDirection,
+  directions: Readonly<Record<string, FlowDirection>>,
   /** Canonical cells (the same as `positions` left to right). */
   cells: ReadonlyMap<string, Position>
 ): DiagramTimeline {
   const turned = direction !== "right";
+  const directionOf = (pid: string) => own(directions, pid) ?? direction;
   const { phased } = plan.plan;
   /**
    * Where the beat being compiled runs: its phase in a phased spec, whose
@@ -584,9 +601,7 @@ function arrange(
     const pd = run.def.ports[port];
     const pos = positions.get(pid)!;
     const s = scaleOf(run.spec);
-    const [lx, ly] = turned
-      ? apply(partTurn(direction), [pd.x, pd.y])
-      : [pd.x, pd.y];
+    const [lx, ly] = apply(partTurn(directionOf(pid)), [pd.x, pd.y]);
     return {
       name: port,
       side: pd.side,
@@ -605,7 +620,7 @@ function arrange(
   /** A rail end as drawn: diagram position and the side it faces. */
   const facing = (end: { part: string; port: string }) => {
     const p = portAt(end.part, end.port);
-    return turned ? { ...p, side: turnSide(direction, p.side) } : p;
+    return { ...p, side: turnSide(directionOf(end.part), p.side) };
   };
   const rails = new Map<string, DiagramRail>();
   const railTokens = new Map<string, readonly TokenKind[]>();
@@ -937,6 +952,7 @@ function arrange(
     const { change, changeNote, portChanges, stageChanges } = run.reading;
     const tl = finishDraft(run.draft);
     const drill = drills.get(p.id);
+    const partDirection = directionOf(p.id);
     return {
       id: p.id,
       kind: p.kind,
@@ -947,9 +963,11 @@ function arrange(
       footprint: run.def.footprint,
       scale: s,
       position: positions.get(p.id)!,
-      ...(turned ? { direction, cell: cells.get(p.id)! } : {}),
+      ...(partDirection !== "right" ? { direction: partDirection } : {}),
+      ...(turned ? { cell: cells.get(p.id)! } : {}),
       positioned: p.position ? "given" : "layout",
       bb: run.def.bb,
+      ...(run.def.overhang ? { overhang: run.def.overhang } : {}),
       status: run.def.status,
       ...(run.def.neutral ? { neutral: true } : {}),
       change,
@@ -990,9 +1008,7 @@ function arrange(
   const counts: Record<string, number> = {};
   for (const m of markers) counts[m.kind] = (counts[m.kind] ?? 0) + 1;
   const cellSize = (p: DiagramPart) =>
-    turned
-      ? turnedSize(direction, p.scale)
-      : [PART_WIDTH * p.scale, PART_HEIGHT * p.scale];
+    turnedSize(p.direction ?? "right", p.scale);
   const width = Math.max(
     ...parts.map((p) =>
       Math.max(p.position.x + cellSize(p)[0], partExtent(p).x1)
@@ -1027,17 +1043,20 @@ function arrange(
 
 /**
  * Frame each region around its parts and inner rails in every arrangement at once,
- * so a region does not move when the toggle changes a status line, grow the
- * canvas to hold regions, rail routes and their labels, and lay the band
- * out below all of it.
+ * unless the layout sized it, so a region does not move when the toggle changes
+ * a status line, grow the canvas to hold regions, rail routes and their labels,
+ * and lay the band out below all of it.
  */
 function withRegions(
   arranged: readonly DiagramTimeline[],
   spec: FlowSpec,
-  phased: boolean
+  phased: boolean,
+  sized: Readonly<Record<string, Box>>
 ): DiagramTimeline[] {
   const regionOf = new Map(
-    (spec.regions ?? []).flatMap((g) => g.parts.map((id) => [id, g.id] as const))
+    (spec.regions ?? []).flatMap((g) =>
+      g.parts.map((id) => [id, g.id] as const)
+    )
   );
   const grouped = new Set(regionOf.keys());
   const canvasLabels = (rail: DiagramRail) => {
@@ -1050,9 +1069,9 @@ function withRegions(
   };
 
   const regions: DiagramRegion[] = (spec.regions ?? []).map((g) => {
-    const box = regionBox(
-      arranged.flatMap((d) => regionContents(d, g.parts, grouped))
-    );
+    const box =
+      own(sized, g.id) ??
+      regionBox(arranged.flatMap((d) => regionContents(d, g.parts, grouped)));
     return {
       id: g.id,
       ...(g.liveHeader ? { liveHeader: true } : {}),

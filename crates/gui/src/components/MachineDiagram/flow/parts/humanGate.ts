@@ -53,6 +53,7 @@ export const humanGatePart: PartKindDef<Record<string, unknown>, GateState> = {
   family: "vertebrae workflows",
   footprint: "M",
   bb: [200, 150, 220, 120],
+  overhang: 196,
   status: { x: 310, y: 302 },
   ports,
   gates: () => [gateV(200, Y), gateV(420, Y), gateH(400, 150)],

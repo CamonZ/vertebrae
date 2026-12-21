@@ -4,6 +4,7 @@ import {
   type TaskRunStepChangedEvent,
 } from "../../../bindings";
 import type { DiagramPart } from "../../MachineDiagram/flow/compile";
+import { apply, partTurn } from "../../MachineDiagram/orientation";
 import type { Point } from "../../MachineDiagram/route";
 import type { AtlasMachineFlow } from "./buildMachineFlow";
 
@@ -68,10 +69,10 @@ export function railForMove(
 
 export function partCenter(part: DiagramPart): Point {
   const [left, top, width, height] = part.bb;
-  return [
-    part.position.x + (left + width / 2) * part.scale,
-    part.position.y + (top + height / 2) * part.scale,
-  ];
+  const centre: Point = [(left + width / 2) * part.scale, (top + height / 2) * part.scale];
+  const [x, y] = apply(partTurn(part.direction ?? "right", part.scale), centre);
+
+  return [part.position.x + x, part.position.y + y];
 }
 
 export function along(points: readonly Point[], f: number): Point {

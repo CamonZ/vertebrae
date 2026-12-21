@@ -154,6 +154,7 @@ export interface PartKindDef<P = Record<string, unknown>, S = unknown> {
   readonly footprint: Footprint;
   /** Frame bounding box in part space (where change marks sit). */
   readonly bb: BBox;
+  readonly overhang?: number;
   /** Status line anchor in part space. */
   readonly status: {
     readonly x: number;
