@@ -16,11 +16,17 @@ export type BackgroundTask =
       review: boolean;
     }
   | { kind: "tool_chain"; annotations: ToolAnnotations | undefined }
+  | { kind: "append"; lines: string[]; continued: boolean }
+  | { kind: "project"; context: ReplayPreparation["context"] }
+  | { kind: "read" }
   | { kind: "replay"; input: ReplayPreparation };
 
 export interface BackgroundOutputs {
   patch: { files: FileDiffMetadata[] | null; reviewFiles: FilePatch[] }[];
   tool_chain: ToolPatch[];
+  append: number;
+  project: { count: number; recoveredSpeedTier: string | undefined };
+  read: PreparedReplay["projected"] | { fragment: string; continued: boolean };
   replay: PreparedReplay;
 }
 

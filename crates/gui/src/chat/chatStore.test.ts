@@ -10,6 +10,7 @@ import {
   actions,
   at,
   current,
+  delayReplay,
   failure,
   gate,
   input,
@@ -172,6 +173,20 @@ describe("openSession", () => {
 
     expect(open()).toBe(id);
     expect(session(id)).toMatchObject({ phase: { backend: null }, selectedSpeedTier: tier, selectedModelId: "opus", selectedReasoningEffort: "high", model: "sonnet", tokenUsage: usage, messages: [], providerResumeId: "conv" });
+  });
+
+  it("shows the latest page while an older speed preference is pending", async () => {
+    const id = open();
+    actions.setProviderResumeId(id, "conv");
+    load().mockResolvedValueOnce(page([text(1, "Newest")], "older"));
+    const finish = delayReplay();
+
+    reopen(id);
+    await loaded(id);
+    expect(session(id).messages).toMatchObject([{ text: "Newest" }]);
+
+    await finish();
+    expect(session(id).messages).toMatchObject([{ text: "Newest" }]);
   });
 
   it.each(["fast", "default"])("recovers %s on resume unless the user chooses another tier", async (tier) => {

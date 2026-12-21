@@ -1,4 +1,4 @@
-import { taskWeight } from "./budget";
+import { MAX_JOB_BYTES, taskWeight } from "./budget";
 import type {
   BackgroundResult,
   BackgroundTask,
@@ -6,8 +6,6 @@ import type {
   WorkerResponse,
 } from "./types";
 
-/** Bounds the data structured-cloned into the worker for a single job. */
-const MAX_JOB_BYTES = 32 * 1024 * 1024;
 const JOB_TIMEOUT_MS = 30_000;
 const IDLE_TIMEOUT_MS = 5_000;
 
@@ -149,6 +147,10 @@ export function createBackgroundClient(
   };
 
   return {
+    get hasWorker() {
+      return worker !== undefined;
+    },
+
     run<T extends BackgroundTask>(
       task: T,
       signal?: AbortSignal
@@ -223,7 +225,7 @@ export function createBackgroundClient(
   };
 }
 
-const spawnWorker = () =>
+export const spawnWorker = () =>
   new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 
 /** Viewport-driven work (diffs, tool chains) with a per-job deadline. */

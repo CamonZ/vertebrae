@@ -1,0 +1,6 @@
+/target/
+/proofs/lean/*
+!/proofs/lean/lake-manifest.json
+!/proofs/lean/Replay/
+/proofs/lean/Replay/*
+!/proofs/lean/Replay/Verification/

@@ -1,3 +1,4 @@
+import { prependPage, type HistoryPage, type HistoryWindow, type Direction } from "./historyWindow";
 import { replaySpeedTier } from "../utils/localChatSpeedTier";
 import { replayLinesToChatMessages, type ReplayContext } from "./replayProjection";
 export { replayLinesToChatMessages, replayEventId, type ReplayContext } from "./replayProjection";
@@ -10,7 +11,16 @@ interface Snapshot {
   lines: string[];
   installedMessages: ChatMessage[];
 }
-type Loaded = Snapshot & { kind: "loaded"; cacheKey: string; paging: Paging; error: string | null };
+export type Loaded = Snapshot & {
+  kind: "loaded";
+  cacheKey: string;
+  paging: Paging;
+  error: string | null;
+  pages?: HistoryPage[];
+  history?: HistoryWindow | undefined;
+  moving?: Direction | undefined;
+  retry?: Direction | undefined;
+};
 export type ProviderReplayState =
   | Loaded
   | (Snapshot & ({ kind: "loading_initial" | "missing"; error: null } | { kind: "failed"; error: string }));
@@ -19,12 +29,13 @@ export function initialProviderReplayState(id = ++generation): ProviderReplaySta
   return { kind: "loading_initial", generation: id, lines: [], installedMessages: [], error: null };
 }
 export function hasOlder(replay?: ProviderReplayState) {
-  return replay?.kind === "loaded" && replay.paging.kind !== "complete";
+  if (replay?.kind !== "loaded") return false;
+  return replay.history ? Boolean(replay.history.pages[0]?.older) : replay.paging.kind !== "complete";
 }
 export function replayBusy(replay?: ProviderReplayState) {
   return (
     replay?.kind === "loading_initial" ||
-    (replay?.kind === "loaded" && replay.paging.kind === "loading_older")
+    (replay?.kind === "loaded" && (Boolean(replay.moving) || replay.paging.kind === "loading_older"))
   );
 }
 export function failReplay(replay: ProviderReplayState, error: string): ProviderReplayState {
@@ -58,6 +69,7 @@ export function applyPage(base: ProviderReplayState, page: Page, older?: Loaded)
     ...snapshot,
     kind: "loaded",
     cacheKey,
+    pages: prependPage(page, older),
     paging: cursor ? { kind: "more", cursor, seen: [...seen, cursor] } : { kind: "complete" },
   };
 }

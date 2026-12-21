@@ -77,9 +77,10 @@ function EventWhen({ at, rel, id }: { at?: string | undefined; rel?: string | un
 }
 
 function RowFrame({
-  className, at, rel, id, onClick, children,
+  className, at, rel, id, onClick, children, historyKey,
 }: {
   className: string;
+  historyKey?: string | undefined;
   at?: string | undefined;
   rel?: string | undefined;
   id?: string | undefined;
@@ -87,7 +88,7 @@ function RowFrame({
   children: ReactNode;
 }): ReactNode {
   return (
-    <div className={className} onClick={onClick} {...(onClick ? { "data-clickable": "" } : {})}>
+    <div className={className} data-history-key={historyKey} onClick={onClick} {...(onClick ? { "data-clickable": "" } : {})}>
       <EventWhen at={at} rel={rel} id={id} />
       {children}
     </div>
@@ -384,13 +385,13 @@ export function EventRow(props: EventRowProps): ReactNode {
       );
     case "user":
       return (
-        <RowFrame className={`evrow evrow--user${props.role === "prompt" ? " is-prompt" : ""}${sel}`} at={props.at} rel={props.rel} id={props.id} onClick={props.onClick}>
+        <RowFrame historyKey={props.historyKey} className={`evrow evrow--user${props.role === "prompt" ? " is-prompt" : ""}${sel}`} at={props.at} rel={props.rel} id={props.id} onClick={props.onClick}>
           <UserBody role={props.role} label={props.label} text={props.text} textFormat={props.textFormat} body={props.body} />
         </RowFrame>
       );
     case "agent":
       return (
-        <RowFrame className={`evrow evrow--agent${sel}`} at={props.at} rel={props.rel} id={props.id} onClick={props.onClick}>
+        <RowFrame historyKey={props.itemId && `agent:${props.itemId}`} className={`evrow evrow--agent${sel}`} at={props.at} rel={props.rel} id={props.id} onClick={props.onClick}>
           <AgentBody
             speaker={props.speaker} model={props.model} prose={props.prose} proseFormat={props.proseFormat}
             reasoning={props.reasoning} lifecycle={props.lifecycle} tools={props.tools} streaming={props.streaming}

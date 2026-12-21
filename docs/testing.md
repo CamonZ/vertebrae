@@ -7,6 +7,9 @@ Use the repository entrypoint for the authoritative completion checks:
 ```bash
 scripts/validate.sh rust  # focused Rust iteration
 scripts/validate.sh gui   # focused GUI iteration
+scripts/validate.sh lean  # Rust replay page proof
+scripts/validate.sh tla   # history window model and negative control
+scripts/validate.sh formal # both formal checks
 scripts/validate.sh       # full completion profile
 ```
 
@@ -745,3 +748,32 @@ Colima retains its existing independent required check.
 
 The existing dev/test optimization profiles are retained until a controlled
 benchmark demonstrates that aligning them improves total build-plus-test time.
+
+## Replay verification
+
+The full profile and CI's Check & Test aggregate require both formal checks.
+Run them on Apple Silicon macOS or x86-64 or ARM64 Linux with rustup, curl,
+shasum, tar with zstd support, Git, Python 3 and npm. Allow several gigabytes
+for the initial downloads and builds. The Lean check installs cargo-hax 0.5.1
+and elan 4.5.0 under the repository's target directory. Charon installs its
+nightly toolchain through rustup. Hax and Mathlib also use user caches.
+
+The [extraction crate](../verification/replay/Cargo.toml) compiles the same
+[page calculation](../crates/harness/src/runtime/replay/bounds.rs) used by
+TranscriptReplay. Hax regenerates Lean via Charon and Aeneas on every run.
+Keep the Lake manifest in sync with the pins in
+[hax.toml](../verification/replay/hax.toml) when upgrading dependencies.
+
+The [Lean proof](../verification/replay/proofs/lean/Replay/Verification/ProofObligations.lean)
+covers any finite event list, in-range cursor and positive page size. Each
+page contains exactly the smaller of the limit and the remaining count.
+The cursor decreases whenever events remain. The older prefix followed by
+the page reconstructs the original prefix, and the continuation flag agrees
+with the presence of older events. The axiom check permits only propext,
+Classical.choice and Quot.sound. This trusts extraction and the Rust models.
+Cursor decoding, storage reads, cache memory and rendering remain outside
+the theorem.
+
+The [TLA+ model](../crates/gui/src/chat/model/HistoryWindow.tla) checks
+window contiguity and stale responses for the configured finite state space
+using everystate 0.4.13. Disabling the guard must specifically violate Fresh.

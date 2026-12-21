@@ -1,3 +1,5 @@
+import { restoreRow, visibleRow } from "./historyAnchor";
+import type { Direction } from "../../chat/historyWindow";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { withFileReferenceReplyIds } from "../../utils/fileReferenceReplyIds";
 import { LiveAssistantText } from "./LiveAssistantText";
@@ -40,6 +42,10 @@ const LOCAL_CHAT_SCROLL_TO_SPAWN_EVENT = "local-chat-scroll-to-spawn";
 const HISTORY_LOAD_THRESHOLD_PX = 240;
 const NO_TEXT_COMMENTS: readonly PendingTextComment[] = [];
 const NO_COMMENT_NUMBERS: ReadonlyMap<string, number> = new Map();
+
+function nearBottom(viewport: HTMLElement) {
+  return viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= HISTORY_LOAD_THRESHOLD_PX;
+}
 
 export function ChatEmptyState({
   notice,
@@ -273,6 +279,8 @@ interface ChatMessagesProps {
   streamingAssistant: StreamingAssistantMessage | null;
   isLoadingInitialHistory?: boolean;
   hasOlderMessages?: boolean;
+  newer?: boolean;
+  direction?: Direction;
   isLoadingOlderMessages?: boolean;
   replayError?: string | null;
   onLoadOlderMessages?: () => Promise<boolean>;
@@ -300,6 +308,8 @@ export function ChatMessages({
   streamingAssistant,
   isLoadingInitialHistory = false,
   hasOlderMessages = false,
+  newer = false,
+  direction = "older",
   isLoadingOlderMessages = false,
   replayError = null,
   onLoadOlderMessages,
@@ -310,6 +320,8 @@ export function ChatMessages({
   onOpenComment,
   footer = null,
 }: ChatMessagesProps) {
+  const loadNewer = useChatStore((s) => s.loadNewerReplayMessages);
+  const jumpToLatest = useChatStore((s) => s.jumpToLatest);
   const retryHistory = useChatStore((s) => s.refreshProviderThreadSession);
   const thinkingIndicatorStyle = usePreferencesStore((s) => s.thinkingIndicatorStyle);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -327,11 +339,23 @@ export function ChatMessages({
     onAddComment,
   });
 
+  const loadingStatusRef = useRef<HTMLDivElement>(null);
+  const historyHeight = useCallback(
+    (viewport: HTMLElement) => viewport.scrollHeight - (loadingStatusRef.current?.offsetHeight ?? 0),
+    []
+  );
   const loadingOlderRef = useRef(isLoadingOlderMessages);
   loadingOlderRef.current = isLoadingOlderMessages;
   const latestMessagesRef = useRef(messages);
   latestMessagesRef.current = messages;
-  const prependAnchorRef = useRef<{ messages: readonly ChatMessage[]; scrollHeight: number; scrollTop: number } | null>(null);
+  const prependAnchorRef = useRef<{
+    messages: readonly ChatMessage[];
+    scrollHeight: number;
+    scrollTop: number;
+    row: ReturnType<typeof visibleRow>;
+    direction: Direction;
+  } | null>(null);
+  const restoring = useRef(false);
   const messageRefs = useRef(new Map<string, HTMLElement>());
 
   const blockBottomFollow = useCallback(
@@ -358,16 +382,29 @@ export function ChatMessages({
     else messageRefs.current.delete(id);
   }, []);
 
-  const handleLoadOlderMessages = useCallback(
-    (retry = false) => {
+  const loading = isLoadingOlderMessages || isLoadingInitialHistory;
+  const olderRequest = hasOlderMessages ? onLoadOlderMessages : undefined;
+  const newerRequest = useMemo(() => newer ? () => loadNewer(sessionId) : undefined, [newer, loadNewer, sessionId]);
+
+  const loadPage = useCallback(
+    (move: Direction = "older", retry = false) => {
       const container = messagesContainerRef.current;
-      if (!container || !onLoadOlderMessages || !hasOlderMessages || isLoadingOlderMessages || isLoadingInitialHistory || (replayError && !retry) || prependAnchorRef.current || !isVisible)
-        return;
-      const anchor = { messages, scrollHeight: container.scrollHeight, scrollTop: container.scrollTop };
+      if (!container || !isVisible || prependAnchorRef.current || loading || (replayError && !retry)) return;
+      const load = move === "older" ? olderRequest : newerRequest;
+      if (!load) return;
+
+      const anchor = {
+        messages,
+        scrollHeight: historyHeight(container),
+        scrollTop: container.scrollTop,
+        row: visibleRow(container),
+        direction: move,
+      };
+      restoring.current = false;
       prependAnchorRef.current = anchor;
       keepAtBottomRef.current = false;
 
-      void onLoadOlderMessages().then(
+      void load().then(
         (applied) => {
           if (prependAnchorRef.current !== anchor) return;
           if (!applied) { prependAnchorRef.current = null; return; }
@@ -379,7 +416,7 @@ export function ChatMessages({
         () => { if (prependAnchorRef.current === anchor) prependAnchorRef.current = null; }
       );
     },
-    [hasOlderMessages, isLoadingOlderMessages, isLoadingInitialHistory, replayError, isVisible, messages, onLoadOlderMessages, keepAtBottomRef]
+    [historyHeight, olderRequest, newerRequest, loading, replayError, isVisible, messages, keepAtBottomRef]
   );
 
   useEffect(() => {
@@ -399,7 +436,9 @@ export function ChatMessages({
     prependAnchorRef.current = null;
     const container = messagesContainerRef.current;
     const anchors = messageRefs.current;
+    restoring.current = true;
     if (container && restoreChatScroll(sessionId, container, anchors)) {
+      restoring.current = false;
       keepAtBottomRef.current = false;
       lastScrollTopRef.current = container.scrollTop;
     }
@@ -412,21 +451,32 @@ export function ChatMessages({
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
     if (!container) return;
+    if (restoring.current && restoreChatScroll(sessionId, container, messageRefs.current)) {
+      restoring.current = false;
+      keepAtBottomRef.current = false;
+      lastScrollTopRef.current = container.scrollTop;
+      return;
+    }
+
     const anchor = prependAnchorRef.current;
     if (anchor && anchor.messages !== messages) {
       if (isLoadingOlderMessages) {
         anchor.messages = messages;
-        anchor.scrollHeight = container.scrollHeight;
+        anchor.scrollHeight = historyHeight(container);
         anchor.scrollTop = container.scrollTop;
         return;
       }
-      container.scrollTop = anchor.scrollTop + (container.scrollHeight - anchor.scrollHeight);
+      if (!restoreRow(container, anchor.row)) {
+        const delta = anchor.direction === "older" ? historyHeight(container) - anchor.scrollHeight : 0;
+        container.scrollTop = anchor.scrollTop + delta;
+      }
+      keepAtBottomRef.current = false;
       lastScrollTopRef.current = container.scrollTop;
       prependAnchorRef.current = null;
       return;
     }
     scheduleBottomFollow();
-  }, [isLoadingOlderMessages, isWaiting, messages, streamingAssistant, scheduleBottomFollow, lastScrollTopRef]);
+  }, [sessionId, historyHeight, keepAtBottomRef, isLoadingOlderMessages, isWaiting, messages, streamingAssistant, scheduleBottomFollow, lastScrollTopRef]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -438,7 +488,7 @@ export function ChatMessages({
       const anchor = prependAnchorRef.current;
       const box = messagesContainerRef.current;
       if (anchor && box && loadingOlderRef.current) {
-        anchor.scrollHeight = box.scrollHeight;
+        anchor.scrollHeight = historyHeight(box);
         anchor.scrollTop = box.scrollTop;
       }
       scheduleBottomFollow();
@@ -448,7 +498,7 @@ export function ChatMessages({
     if (container) observer?.observe(container);
     scheduleBottomFollow();
     return () => { disposed = true; observer?.disconnect(); };
-  }, [sessionId, isVisible, scheduleBottomFollow]);
+  }, [historyHeight, sessionId, isVisible, scheduleBottomFollow]);
 
   useEffect(() => {
     const handleScrollToSpawn = (event: Event) => {
@@ -467,7 +517,7 @@ export function ChatMessages({
   const loadingStatus = isLoadingInitialHistory
     ? "Loading conversation history…"
     : isLoadingOlderMessages
-      ? "Loading older messages…"
+      ? direction === "older" ? "Loading older messages…" : "Loading newer messages…"
       : null;
 
   return (
@@ -489,9 +539,10 @@ export function ChatMessages({
             onFocus={cursor.onFocus}
             onBlur={cursor.onBlur}
             onWheel={(e) => {
+              if (e.deltaY > 0 && newer && nearBottom(e.currentTarget)) loadPage("newer");
               if (e.deltaY < 0) {
                 beginUserScroll();
-                if (e.currentTarget.scrollTop <= HISTORY_LOAD_THRESHOLD_PX) handleLoadOlderMessages();
+                if (e.currentTarget.scrollTop <= HISTORY_LOAD_THRESHOLD_PX) loadPage();
               }
             }}
             onTouchStart={beginGesture}
@@ -516,12 +567,15 @@ export function ChatMessages({
                 lastScrollTopRef.current = container.scrollTop;
                 return;
               }
+              const previous = lastScrollTopRef.current;
               const { top, movedUp } = trackScroll(container);
-              if (top <= HISTORY_LOAD_THRESHOLD_PX && movedUp) handleLoadOlderMessages();
+              if (newer && previous !== null && top > previous && nearBottom(container)) loadPage("newer");
+              if (top <= HISTORY_LOAD_THRESHOLD_PX && movedUp) loadPage();
               const anchor = prependAnchorRef.current;
-              if (anchor) {
-                anchor.scrollHeight = container.scrollHeight;
+              if (anchor && anchor.scrollTop !== container.scrollTop) {
+                anchor.scrollHeight = historyHeight(container);
                 anchor.scrollTop = container.scrollTop;
+                anchor.row = visibleRow(container);
               }
             }}
           >
@@ -529,13 +583,29 @@ export function ChatMessages({
               <span className="transcript-cursor-caret" />
             </div>
             <TranscriptCommentMarks viewportRef={messagesContainerRef} comments={textComments} activeId={activeCommentId} numbers={commentNumbers} revision={highlightRevision} onOpen={onOpenComment} />
-            {isEmpty && !isActive && !isLoadingInitialHistory && <ChatEmptyState notice={notice} />}
+            {isEmpty && !isActive && !loading && !replayError && !olderRequest && !newer && <ChatEmptyState notice={notice} />}
+            {olderRequest && !replayError && (
+              <button type="button" className="block mx-auto mb-2 min-h-6 text-secondary underline" disabled={loading} onClick={() => { loadPage(); }}>
+                Load older messages
+              </button>
+            )}
+            {loadingStatus && (
+              <div ref={loadingStatusRef} className="pb-4 text-center text-secondary text-[var(--color-fg-mute)]" role="status">
+                {loadingStatus}
+              </div>
+            )}
             <div ref={contentRef} className="chat-measure min-w-0 flex flex-col gap-4">
-              {loadingStatus && <div className="text-center text-secondary text-[var(--color-fg-mute)]" role="status">{loadingStatus}</div>}
               {replayError && (
                 <div className="text-center text-secondary text-[var(--color-warn)]" role="status">
-                  {replayError}
-                  <button type="button" onClick={() => { if (hasOlderMessages && onLoadOlderMessages) handleLoadOlderMessages(true); else retryHistory(sessionId); }}>
+                  <span>{replayError}</span>
+                  <button
+                    type="button"
+                    className="block mx-auto mt-1 min-h-6 underline"
+                    onClick={() => {
+                      if (olderRequest || newerRequest) loadPage(direction, true);
+                      else retryHistory(sessionId);
+                    }}
+                  >
                     Retry history
                   </button>
                 </div>
@@ -554,6 +624,21 @@ export function ChatMessages({
             </div>
             {commentOverlays}
           </div>
+          {newer && (
+            <div className="flex flex-wrap items-center justify-center gap-x-4 py-1 text-secondary">
+              <button type="button" className="min-h-6 underline" disabled={loading} onClick={() => { loadPage("newer", true); }}>
+                Load newer messages
+              </button>
+              <button type="button" className="min-h-6 underline" onClick={() => {
+                prependAnchorRef.current = null;
+                resetBottomFollow();
+                jumpToLatest(sessionId);
+                scheduleBottomFollow();
+              }}>
+                Jump to latest
+              </button>
+            </div>
+          )}
         </MarkdownProjectRootProvider>
       </ConversationVtbEntityScopeProvider>
     </VtbEntityCopyProvider>

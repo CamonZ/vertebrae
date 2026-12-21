@@ -1,3 +1,4 @@
+import { WINDOW_PAGES } from "../chat/historyWindow";
 import { commands, type LoadLocalChatSessionReplayOutput as Page } from "../bindings";
 import type { ChatSession } from "../chat/chatSession";
 import {
@@ -9,12 +10,12 @@ import { replaySpeedTier } from "../utils/localChatSpeedTier";
 
 type Lookup = () => ChatSession | undefined;
 type Result =
-  | { status: "ok"; page: Page; recoveredSpeedTier?: string; rebased?: boolean }
+  | { status: "ok"; page: Page; rebased?: boolean }
   | { status: "error"; error: string };
 const changed = "Provider transcript changed while refreshing; retry the replay.";
 const repeated = "Provider transcript returned a repeated page cursor.";
 
-async function read(session: ChatSession, cursor: string | null): Promise<Result> {
+export async function read(session: ChatSession, cursor: string | null): Promise<Result> {
   if (!session.providerResumeId) {
     return { status: "error", error: "Provider transcript ID is missing." };
   }
@@ -54,50 +55,67 @@ async function read(session: ChatSession, cursor: string | null): Promise<Result
   }
 }
 
-function boundaryReached(page: Page, boundary?: string) {
+function boundaryReached(page: Page, count: number, boundary?: string) {
+  if (count >= WINDOW_PAGES) return true;
   if (!page.has_more || !page.next_cursor) return true;
   return (
     page.events.length > 0 && (!boundary || page.events.some((line) => replayEventId(line) === boundary))
   );
 }
 
-function needsTier(current: ChatSession | undefined, session: ChatSession, generation: number | undefined) {
-  return (
-    current?.providerResumeId === session.providerResumeId &&
-    current.providerReplay?.generation === generation &&
-    current.selectedSpeedTier == null
-  );
+function cycleDetector(checkpoint: string | null) {
+  let interval = 1;
+  let steps = 0;
+
+  return (cursor: string | null) => {
+    if (cursor === checkpoint) return true;
+    if (++steps === interval) {
+      checkpoint = cursor;
+      steps = 0;
+      interval *= 2;
+    }
+    return false;
+  };
 }
 
-async function speedTier(session: ChatSession, page: Page, lookup: Lookup, generation: number | undefined) {
-  let tier = replaySpeedTier(page.events, session.providerResumeId);
-  const seen = new Set<string>();
-  let cursor = page.has_more ? page.next_cursor : null;
-  while (tier === undefined && cursor && !seen.has(cursor) && needsTier(lookup(), session, generation)) {
-    seen.add(cursor);
+export async function recoverOlderTier(session: ChatSession, page: Page, lookup: Lookup, apply: (tier: string) => void) {
+  const generation = lookup()?.providerReplay?.generation;
+  const needsTier = () => {
+    const current = lookup();
+    const replay = current?.providerReplay;
+
+    return current?.providerResumeId === session.providerResumeId &&
+      replay?.kind === "loaded" && replay.generation === generation &&
+      replay.cacheKey === page.cache_key && current.selectedSpeedTier == null;
+  };
+
+  let cursor = page.next_cursor;
+  const repeatedCursor = cycleDetector(cursor);
+
+  while (cursor && needsTier()) {
     const older = await read(session, cursor);
-    if (older.status === "error" || older.page.cache_key !== page.cache_key) break;
-    tier = replaySpeedTier(older.page.events, session.providerResumeId);
-    cursor = older.page.has_more ? older.page.next_cursor : null;
+    if (older.status === "error" || older.page.cache_key !== page.cache_key || !needsTier()) break;
+
+    const tier = replaySpeedTier(older.page.events, session.providerResumeId);
+    if (tier !== undefined) {
+      apply(tier);
+      return;
+    }
+
+    cursor = older.page.next_cursor;
+    if (repeatedCursor(cursor)) return;
   }
-  return tier;
 }
 
 function revisionChanged(key: string | null | undefined, page: Page) {
   return key !== undefined && key !== page.cache_key;
 }
 
-function generationOf(lookup: Lookup) {
-  return lookup()?.providerReplay?.generation;
-}
-
 export async function initialPage(
   session: ChatSession,
-  lookup: Lookup,
   boundary?: string,
   existing?: string | null
 ): Promise<Result> {
-  const generation = generationOf(lookup);
   const seen = new Set<string>();
   const chunks: string[][] = [];
   let key: string | null | undefined;
@@ -110,10 +128,9 @@ export async function initialPage(
     key = result.page.cache_key;
     chunks.push(result.page.events);
     cursor = result.page.next_cursor;
-    if (!cursor || boundaryReached(result.page, boundary)) {
+    if (!cursor || boundaryReached(result.page, chunks.length, boundary)) {
       const page = { ...result.page, events: chunks.reverse().flat() };
-      const tier = await speedTier(session, page, lookup, generation);
-      return { status: "ok", page, ...(tier !== undefined && { recoveredSpeedTier: tier }) };
+      return { status: "ok", page };
     }
     if (seen.has(cursor)) return { status: "error", error: repeated };
     seen.add(cursor);
@@ -134,7 +151,7 @@ async function rebase(session: ChatSession, page: Page): Promise<Result> {
   };
 }
 
-export async function olderPage(session: ChatSession, cursor: string, lookup: Lookup, owns: () => boolean) {
+export async function olderPage(session: ChatSession, cursor: string, owns: () => boolean) {
   const result = await read(session, cursor);
   if (
     result.status === "ok" ||
@@ -142,7 +159,7 @@ export async function olderPage(session: ChatSession, cursor: string, lookup: Lo
     !/transcript replay cursor (no longer matches|is outside)/.test(result.error)
   )
     return result;
-  const fresh = await initialPage(session, lookup, replayEventId(session.providerReplay?.lines[0]));
+  const fresh = await initialPage(session, replayEventId(session.providerReplay?.lines[0]));
   if (fresh.status === "error" || !owns()) return fresh;
   return rebase(session, fresh.page);
 }

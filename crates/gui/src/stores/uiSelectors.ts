@@ -1,3 +1,5 @@
+import { forgetHistory } from "../chat/historyBookmark";
+import { restoreRow, visibleRow } from "../components/ChatWindow/historyAnchor";
 import { targetsSelectedProject } from "../query/projectTarget";
 import { useSelectedProjectScope } from "./projectSelection";
 import type { PendingComment } from "../components/ChatWindow/assistantTextComments";
@@ -26,6 +28,7 @@ const NONE: PendingComment[] = [];
  */
 export type ChatScrollPosition =
   | { kind: "tail" }
+  | { kind: "row"; key: string; offset: number }
   /** The first visible event and its offset from the viewport top. */
   | { kind: "anchor"; id: string; offset: number };
 
@@ -39,6 +42,12 @@ export function saveChatScroll(
     positions.set(sessionId, { kind: "tail" });
     return;
   }
+  const row = visibleRow(viewport);
+  if (row?.key) {
+    positions.set(sessionId, { kind: "row", key: row.key, offset: row.offset });
+    return;
+  }
+
   const top = viewport.getBoundingClientRect().top;
   let best: { id: string; offset: number } | null = null;
   for (const [id, element] of anchors) {
@@ -63,6 +72,7 @@ export function restoreChatScroll(
 ): boolean {
   const saved = positions.get(sessionId);
   if (!saved || saved.kind === "tail") return false;
+  if (saved.kind === "row") return restoreRow(viewport, saved);
   const element = anchors.get(saved.id);
   if (!element) return false;
   viewport.scrollTop +=
@@ -91,13 +101,14 @@ export function chatFocusArea(sessionId: string): ChatFocusArea {
   return focusAreas.get(sessionId) ?? "composer";
 }
 
-export function forgetChatView(sessionId?: string) {
+export function forgetChatView(sessionId?: string, keepPosition = false) {
+  forgetHistory(sessionId);
   useUIStore.getState().forget(sessionId);
   if (sessionId === undefined) {
     positions.clear();
     focusAreas.clear();
   } else {
-    positions.delete(sessionId);
+    if (!keepPosition) positions.delete(sessionId);
     focusAreas.delete(sessionId);
   }
 }

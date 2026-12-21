@@ -6,6 +6,7 @@
 //! consistency, caching, and bounded cold reads are shared here.
 
 mod adapter;
+mod bounds;
 mod cache;
 mod directory;
 mod index;
@@ -84,8 +85,7 @@ impl TranscriptReplay {
             .limit
             .unwrap_or(DEFAULT_TRANSCRIPT_REPLAY_PAGE_SIZE)
             .clamp(1, MAX_TRANSCRIPT_REPLAY_PAGE_SIZE);
-        let start = end.saturating_sub(limit);
-        let has_more = start > 0;
+        let (start, has_more) = bounds::page_bounds(end, limit);
         Ok(TranscriptReplayPage {
             cache_key: cache_key.clone(),
             events: self.events[start..end].to_vec(),

@@ -225,10 +225,28 @@ jobs:
         run: bun run --bun test --shard=${{ matrix.shard }}/4 --maxWorkers=2
         working-directory: crates/gui
 
+  formal-lean:
+    name: Replay pagination proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room for Lean, Mathlib and the Rust extraction toolchain
+        run: sudo rm -rf /usr/local/lib/android/sdk
+      - run: scripts/validate.sh lean
+
+  formal-tla:
+    name: History window model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/validate.sh tla
+
   ci:
     name: Check & Test
     if: always()
-    needs: [rust, rust-coverage, gui-static, gui-tests]
+    needs: [rust, rust-coverage, gui-static, gui-tests, formal-lean, formal-tla]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every validation job

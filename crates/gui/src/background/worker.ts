@@ -1,14 +1,16 @@
-import { executeBackgroundTask } from "./execute";
+import { createReplayBuffer, executeBackgroundTask } from "./execute";
 import { dataWeight } from "./budget";
 import type { WorkerRequest, WorkerResponse } from "./types";
 
 const MAX_RESULT_BYTES = 96 * 1024 * 1024;
 
+const buffer = createReplayBuffer();
+
 self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
   let response: WorkerResponse;
 
   try {
-    const result = await executeBackgroundTask(data.task);
+    const result = await executeBackgroundTask(data.task, buffer);
 
     if (dataWeight(result, MAX_RESULT_BYTES) > MAX_RESULT_BYTES) {
       throw new Error(

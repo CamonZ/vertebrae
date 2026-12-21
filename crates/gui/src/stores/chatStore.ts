@@ -91,7 +91,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
     set((state) => removeSessionsFromRuntime(state, ids));
   }
 
-  const { hydrateProviderMessagesInPlace, loadOlderReplayMessages } = createSessionHistory(lookup, dispatch, subscribe);
+  const { hydrateProviderMessagesInPlace, loadOlderReplayMessages, loadNewerReplayMessages, jumpToLatest } = createSessionHistory(lookup, dispatch, subscribe);
 
   const updateSession = (sessionId: string, event: SessionEvent): Promise<boolean> => {
     const session = lookup(sessionId);
@@ -202,6 +202,8 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
     ...openChat(services),
     dispatch,
     loadOlderReplayMessages,
+    loadNewerReplayMessages,
+    jumpToLatest,
 
     ensureProviderThreadSession: (input) => {
       const id = providerThreadSessionId(input.harness, input.providerResumeId);
@@ -236,7 +238,10 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
 
     refreshProviderThreadSession: (sessionId) => {
       const session = lookup(sessionId);
-      if (session?.providerReplay?.error && hasOlder(session.providerReplay)) {
+      const replay = session?.providerReplay;
+      if (replay?.kind === "loaded" && replay.retry === "newer") {
+        void get().loadNewerReplayMessages(sessionId);
+      } else if (replay?.error && hasOlder(replay)) {
         void get().loadOlderReplayMessages(sessionId);
       } else if (session) {
         hydrateProviderMessagesInPlace(sessionId, session, true);
