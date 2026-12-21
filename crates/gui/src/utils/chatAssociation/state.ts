@@ -10,6 +10,7 @@ export type Worktree = { path: string; branch: string | null };
 export type AssociationRecord = {
   ticketId: string | null;
   entityLevel?: AssociationEntity["level"];
+  entitySource?: "run" | "user";
   ticketTitle: string | null;
   worktreePath: string | null;
   branch: string | null;
@@ -39,6 +40,7 @@ const EMPTY: AssociationRecord = emptyChatAssociation;
 const RECENT_WORKTREES = 8;
 const TEXT_FIELDS = ["ticketId", "ticketTitle", "worktreePath", "branch", "lastProcessedAt"] as const;
 const LEVELS = new Set(["epic", "ticket", "task"]);
+const ENTITY_SOURCES = new Set<unknown>([undefined, "run", "user"]);
 
 const isText = (v: unknown): boolean => v === null || typeof v === "string";
 const isWorktree = (v: unknown): v is Worktree =>
@@ -60,6 +62,7 @@ function validRecordFields(v: Record<string, unknown>): boolean {
   const awaiting = v.awaitingWorktree;
   return (
     TEXT_FIELDS.every((k) => isText(v[k])) &&
+    ENTITY_SOURCES.has(v.entitySource) &&
     typeof v.processedAtCount === "number" &&
     (v.defaultWorktree === undefined || typeof v.defaultWorktree === "boolean") &&
     (awaiting === null || (Array.isArray(awaiting) && awaiting.every((p) => typeof p === "string"))) &&
@@ -216,6 +219,26 @@ function applyEntitySelection(next: AssociationRecord, selection: AssociationEnt
   if (!next.worktreePath || next.defaultWorktree) attachWorktree(next, worktreeFor(selection.id, next.recentWorktrees));
 }
 
+export function needsRunEntity(record: AssociationRecord, taskId: string): boolean {
+  if (record.entitySource === "user") return false;
+  if (!record.ticketId) return true;
+
+  return record.ticketId === taskId && record.entitySource !== "run";
+}
+
+export function linkRunEntity(
+  record: AssociationRecord,
+  taskId: string,
+  entity: AssociationEntity | null
+): AssociationRecord {
+  const unchanged = !entity && record.entitySource === "run";
+  if (unchanged || !needsRunEntity(record, taskId)) return record;
+
+  const next: AssociationRecord = { ...record, entitySource: "run" };
+  if (entity) applyEntitySelection(next, entity);
+  return next;
+}
+
 function applyUserOrEndResult(
   next: AssociationRecord,
   event: AssociationEvent,
@@ -225,7 +248,7 @@ function applyUserOrEndResult(
   if (event.kind === "user" && result.create_ticket) {
     next.awaitingTicket = { timestamp: event.timestamp, n: event.n, generation };
   }
-  if (result.selection.kind === "entity" && !result.create_ticket) applyEntitySelection(next, result.selection);
+  if (result.selection.kind === "entity" && !result.create_ticket && !next.entitySource) applyEntitySelection(next, result.selection);
   attachWorktree(next, result.worktree ?? undefined);
   if (result.create_worktree && (!next.worktreePath || next.defaultWorktree)) {
     next.awaitingWorktree = result.worktrees.map((w) => w.path);

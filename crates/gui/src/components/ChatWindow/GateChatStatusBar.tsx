@@ -36,35 +36,43 @@ const PHASES: Record<
 
 interface GateChatStatusBarProps {
   stepName: string;
-  status: GateChatStatus;
+  status: GateChatStatus | null;
+  children?: ReactNode;
 }
 
 /** Where the gate a chat resolves stands, shown above the thread. */
 export function GateChatStatusBar({
   stepName,
   status,
+  children,
 }: GateChatStatusBarProps): ReactNode {
-  const phase = PHASES[status.phase];
+  const phase = status && PHASES[status.phase];
+
   return (
-    <div
-      data-testid="gate-chat-status"
-      data-phase={status.phase}
-      data-attempt={status.attempt}
-      role="status"
-      aria-live="polite"
-      className="flex items-center gap-2 border-b border-[var(--color-line)] px-3 py-1.5 text-secondary text-[var(--color-fg-soft)]"
-    >
-      <RunChip
-        force
-        small
-        state={phase.state}
-        label={phase.label(status.attempt)}
-      />
-      <span className="min-w-0 truncate">
-        <span className="font-mono text-[var(--color-fg)]">{stepName}</span>
-        {" · "}
-        {phase.detail}
-      </span>
+    <div className="relative flex flex-col gap-1 border-b border-[var(--color-line)] px-3 py-1.5 text-secondary text-[var(--color-fg-soft)]">
+      <div
+        data-testid="gate-chat-status"
+        data-phase={status?.phase}
+        data-attempt={status?.attempt}
+        role="status"
+        aria-live="polite"
+        className="flex items-center gap-2"
+      >
+        {status && phase && (
+          <RunChip
+            force
+            small
+            state={phase.state}
+            label={phase.label(status.attempt)}
+          />
+        )}
+        <span className="min-w-0 truncate">
+          <span className="font-medium text-[var(--color-fg)]">{stepName}</span>
+          {phase && ` · ${phase.detail}`}
+        </span>
+      </div>
+
+      {children}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import type {
 } from "../bindings";
 import type { StoreApi } from "zustand";
 import type { ChatSession } from "./chatSession";
+import type { ChatSettings } from "./chatSettings";
 
 export interface OpenRunPaneOptions {
   anchorPaneId?: string;
@@ -49,6 +50,8 @@ export type ProviderThread = {
   ownerSessionId?: string;
   providerParentResumeId?: string;
 };
+
+export type GateChatStart = ChatSettings & Pick<ChatSession, "association">;
 
 interface ChatStoreActions {
   dispatch: (id: string, event: SessionEvent) => boolean;
@@ -103,8 +106,10 @@ interface ChatStoreActions {
    */
   openGateSession: (
     gate: LocalChatGateBinding,
-    projectPath?: string | null
+    projectPath?: string | null,
+    start?: GateChatStart
   ) => { sessionId: string; created: boolean; gateChanged: boolean };
+  replaceGateSession: (sessionId: string, gate: LocalChatGateBinding, projectPath: string) => string;
   /** Hydrate and focus a persisted local chat session */
   selectPersistedSession: (sessionId: string, preferredPaneId?: string) => Promise<boolean>;
   loadOlderReplayMessages: (sessionId: string) => Promise<boolean>;

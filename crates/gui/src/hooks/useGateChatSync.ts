@@ -4,6 +4,7 @@ import { getConnectionGeneration, getSelectedProjectScope } from "../stores/proj
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import { deriveGateChatStatus, gateChatBinding, isSameGate } from "../utils/gateChat";
 import { resolveHumanInputGate } from "../utils/humanInputGate";
+import { fillGateChatEntity } from "./gateChatEntity";
 import { refreshGateChat } from "./useGateChat";
 
 const GATE_SYNC_DELAY_MS = 150;
@@ -55,7 +56,8 @@ export async function syncGateChatsForRun(runId: string, scope = getSelectedProj
   const refreshes = gateChatSessionIds(runId)
     .map((id) => syncBoundSession(id, run, executions, waitingGate))
     .filter((p): p is Promise<void> => p !== null);
-  await Promise.all(refreshes);
+  const links = gateChatSessionIds(runId).map((id) => fillGateChatEntity(id, run));
+  await Promise.all([...refreshes, ...links]);
 }
 
 export function useGateChatSync() {

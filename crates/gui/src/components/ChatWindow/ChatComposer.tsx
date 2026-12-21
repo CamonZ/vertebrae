@@ -16,6 +16,7 @@ import {
   LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE,
   LOCAL_CHAT_UNAVAILABLE_MESSAGE,
   localChatCapabilities,
+  providerLabel,
 } from "./chatHelpers";
 import { Dropdown } from "../molecules/Dropdown";
 import { Select } from "../atoms/Select";
@@ -219,9 +220,7 @@ export function ChatComposer(props: ChatComposerProps) {
     if (selectedEffort) parts.push(selectedEffort.label);
     if (selectedTier && selectedTier.id !== defaultSpeedTierId) parts.push(selectedTier.label);
     return {
-      providerLabel:
-        providerOptions.find(({ provider }) => provider.id === selectedProviderId)?.provider.label ??
-        visibleHarness.label,
+      providerLabel: providerLabel({ providerOptions, selectedProviderId, visibleHarness }),
       text: parts.join(" · "),
       needsAttention:
         picker.selectedModelUnsupported ||

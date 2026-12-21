@@ -1,5 +1,6 @@
 import { phaseOf } from "./chatSession";
 import { markBackgroundWorkStale } from "./backgroundWork";
+import { harnessPermissionMode } from "../utils/permissionMode";
 import type { ChatSession, ChatTitleCandidate, TitleCandidateOptions } from "../stores/chatStore";
 
 type Preference = "selectedReasoningEffort" | "selectedPersonality" | "selectedSpeedTier" | "selectedModelId";
@@ -59,7 +60,7 @@ function reset(session: ChatSession, updatedAt: string): ChatSession {
     ...next,
     updatedAt,
     messages: [],
-    association: null,
+    association: (session.gate && session.association) || null,
     hasUserMessage: false,
     title: null,
     titleStatus: "pending",
@@ -157,11 +158,13 @@ function changeHarness(
   if (phaseOf(session).backend || session.providerResumeId) return session;
   if (session.harness === harness && (session.providerId ?? null) === providerId) return session;
 
+  const keepsPermissions = session.gate && harness !== "acp";
+
   return {
     ...session,
     harness,
     providerId,
-    permissionMode: "default",
+    permissionMode: keepsPermissions ? harnessPermissionMode(harness, session.permissionMode) : "default",
     selectedModelId: undefined,
     selectedReasoningEffort: undefined,
     selectedSpeedTier: undefined,

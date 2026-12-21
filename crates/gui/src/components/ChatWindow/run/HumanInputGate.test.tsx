@@ -156,4 +156,20 @@ describe("HumanInputGate", () => {
       expect(screen.getByTestId("human-input-gate-direct-answer")).toBeInTheDocument();
     });
   });
+
+  it("shows that the gate chat is opening until it has opened", async () => {
+    const user = userEvent.setup();
+    let opened!: () => void;
+    const onResolve = vi.fn(() => new Promise<void>((resolve) => { opened = resolve; }));
+    render(<HumanInputGate context={makeContext({ artifact: "approval" })} onResolve={onResolve} />);
+
+    const button = screen.getByTestId("human-input-gate-resolve");
+    await user.click(button);
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Opening…");
+
+    opened();
+    await waitFor(() => { expect(button).toBeEnabled(); });
+    expect(onResolve).toHaveBeenCalledTimes(1);
+  });
 });

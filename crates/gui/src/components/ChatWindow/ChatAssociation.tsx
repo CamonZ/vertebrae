@@ -1,88 +1,94 @@
-import { useRef, useState } from "react";
-import type { AssociationRecord } from "../../hooks/useChatAssociation";
-import { Icon } from "../atoms/Icon";
+import { useRef, useState, type FormEvent } from "react";
 import "./chatAssociation.css";
 
-export function ChatAssociation({
-  record,
-  diagnostic,
-  onCorrect,
-}: {
-  record: AssociationRecord;
+interface ChatAssociationProps {
+  linked: boolean;
   diagnostic: string | null;
-  onCorrect: (ticketId: string) => void | Promise<void>;
-}) {
+  onCorrect: (ticketId: string) => Promise<void>;
+}
+
+export function ChatAssociation({ linked, diagnostic, onCorrect }: ChatAssociationProps) {
   const details = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [ticket, setTicket] = useState("");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const label = record.ticketId ? record.ticketId.slice(0, 8) : "No entity";
+
+  const close = () => {
+    if (details.current) details.current.open = false;
+    summary.current?.focus();
+  };
+
+  const correct = async (ticketId: string) => {
+    setSaving(true);
+    setError(null);
+
+    try {
+      await onCorrect(ticketId);
+      setTicket("");
+      close();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (ticket.trim()) void correct(ticket);
+  };
+
   return (
     <details
       className="chat-association"
       ref={details}
       onKeyDown={(event) => {
         if (event.key === "Escape" && details.current?.open) {
-          details.current.open = false;
-          summary.current?.focus();
+          event.stopPropagation();
+          close();
         }
       }}
     >
       <summary
         ref={summary}
-        aria-label={`Conversation context: ${label}`}
-        title="Conversation details and association correction"
+        className="ctl ctl-quiet"
+        aria-label={linked ? "Change the linked epic, ticket or task" : "Link an epic, ticket or task"}
       >
-        <Icon size="sm">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 11v6m0-10v1" />
-        </Icon>
+        {linked ? "Change" : "Link"}
       </summary>
+
       <div className="association-popover">
-        {record.ticketId ? (
-          <a
-            href={`vtb://${record.entityLevel ?? "ticket"}/${record.ticketId}`}
-          >
-            {record.entityLevel ?? "ticket"}: {record.ticketTitle} ·{" "}
-            {record.ticketId}
-          </a>
-        ) : (
-          <p>No active epic, ticket or task established yet.</p>
-        )}
-        <p className="association-path">
-          {record.worktreePath
-            ? `${record.worktreePath}${record.branch ? ` (${record.branch})` : ""}`
-            : record.awaitingWorktree
-              ? "Waiting for the requested worktree to be created."
-              : "Worktree not yet identified from tool activity."}
-        </p>
         {diagnostic && <p role="status">{diagnostic}</p>}
-        <form
-          onSubmit={async (event) => {
-            event.preventDefault();
-            try {
-              await onCorrect(ticket);
-              setError(null);
-            } catch (reason) {
-              setError(
-                reason instanceof Error ? reason.message : String(reason)
-              );
-            }
-          }}
-        >
+
+        <form onSubmit={submit}>
           <label>
             Epic, ticket or task ID
             <input
               className="input"
               value={ticket}
-              onChange={(e) => { setTicket(e.target.value); }}
-              placeholder="Full or short ID; blank clears"
+              onChange={(event) => { setTicket(event.target.value); }}
+              placeholder="Full or short ID"
             />
           </label>
-          {error && <p role="alert">{error}</p>}
-          <button type="submit" className="btn btn--ghost">
-            Set association
-          </button>
+
+          {error && <p role="alert" className="association-error">{error}</p>}
+
+          <div className="association-actions">
+            <button type="submit" className="btn btn--primary" disabled={saving || !ticket.trim()}>
+              {saving ? "Linking…" : "Link"}
+            </button>
+            {linked && (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={saving}
+                onClick={() => void correct("")}
+              >
+                Unlink
+              </button>
+            )}
+          </div>
         </form>
       </div>
     </details>
