@@ -22,7 +22,7 @@ use tauri::State;
 use tokio::sync::RwLock;
 use vertebrae_core::{
     Section, SessionLog, Step, StepExecution, StopRunTarget, Task, TaskRun, TaskRunHistoryCursor,
-    TaskRunHistoryPage, TaskRunTrace, Workflow,
+    TaskRunHistoryPage, TaskRunTrace, TaskSubtreeExecutionSummary, Workflow,
 };
 use vertebrae_sacrum_client::GraphqlClient;
 

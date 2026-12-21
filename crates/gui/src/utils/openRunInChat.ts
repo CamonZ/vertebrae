@@ -1,5 +1,5 @@
 import { useUIStore } from "../stores/uiStore";
-import type { StepExecution, TaskRun } from "../bindings";
+import type { ProjectScope, TaskRun, TaskSubtreeRunTarget } from "../bindings";
 import { queryClient, taskRunsQueryOptions } from "../query";
 import { sortRunsNewestFirst, selectActiveTaskRun } from "../hooks/useTaskRuns";
 import { getSelectedProjectScope } from "../stores/projectSelection";
@@ -18,18 +18,20 @@ export function openRunInChat({ taskId, runId, threadId }: RunInChatTarget) {
 
 export async function resolveTaskRunTarget(
   taskId: string,
-  subtreeExecutions: readonly StepExecution[] = []
+  fallbackTarget?: TaskSubtreeRunTarget | null,
+  scope?: ProjectScope | null
 ): Promise<RunInChatTarget | null> {
+  const resolvedScope = scope === undefined ? getSelectedProjectScope() : scope;
+
   const runs = await queryClient.fetchQuery<TaskRun[]>({
-    ...taskRunsQueryOptions(getSelectedProjectScope(), taskId),
+    ...taskRunsQueryOptions(resolvedScope, taskId),
     staleTime: 0,
   });
+
   const own = selectActiveTaskRun(runs) ?? sortRunsNewestFirst(runs).at(0);
   if (own) return { taskId, runId: own.id };
 
-  const newest = [...subtreeExecutions]
-    .filter((e) => e.task_run_id)
-    .sort((a, b) => b.started_at.localeCompare(a.started_at))
-    .at(0);
-  return newest?.task_run_id ? { taskId: newest.task_id, runId: newest.task_run_id } : null;
+  return fallbackTarget
+    ? { taskId: fallbackTarget.task_id, runId: fallbackTarget.task_run_id }
+    : null;
 }

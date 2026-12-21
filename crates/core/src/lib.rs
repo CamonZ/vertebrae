@@ -26,7 +26,8 @@ pub use error::{HumanInputRejection, ServiceError, ServiceResult};
 pub use execution_service::{
     ExecutionMutationCallback, ExecutionMutationEvent, StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX,
     TaskRunHistoryCursor, TaskRunHistoryEntry, TaskRunHistoryPage, TaskRunHistoryQuery,
-    TaskRunHistoryTask, UpdateExecutionStatusParams,
+    TaskRunHistoryTask, TaskSubtreeExecutionSummary, TaskSubtreeRunTarget,
+    UpdateExecutionStatusParams,
 };
 pub use execution_settings::{OutputVerbosity, SpeedTier};
 #[cfg(any(test, feature = "test-support"))]

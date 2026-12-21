@@ -65,6 +65,23 @@ pub struct TaskRunHistoryPage {
     pub hidden_completed_count: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TaskSubtreeRunTarget {
+    pub task_id: TaskId,
+    pub task_run_id: TaskRunId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TaskSubtreeExecutionSummary {
+    #[cfg_attr(feature = "specta", specta(type = f64))]
+    pub total_runs: u64,
+    #[cfg_attr(feature = "specta", specta(type = f64))]
+    pub total_executions: u64,
+    pub latest_run: Option<TaskSubtreeRunTarget>,
+}
+
 /// Event representing an execution mutation for cache invalidation
 #[derive(Debug, Clone)]
 pub enum ExecutionMutationEvent {

@@ -1,10 +1,11 @@
 import { useUIStore } from "../stores/uiStore";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createMockStepExecution, createMockTaskRun } from "../test/test-utils";
-import type { TaskRun } from "../bindings";
+import { createMockTaskRun } from "../test/test-utils";
+import type { TaskRun, TaskRunStatus, TaskSubtreeRunTarget } from "../bindings";
 import { queryClient } from "../query";
 import { useChatStore, isRunPane } from "../stores/chatStore";
+import { isActiveRunStatus } from "../utils/runState";
 import { openRunInChat, resolveTaskRunTarget } from "./openRunInChat";
 
 let runs: TaskRun[] = [];
@@ -12,9 +13,34 @@ vi.mock("../bindings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../bindings")>();
   return {
     ...actual,
-    commands: { ...actual.commands, getTaskRuns: vi.fn(() => Promise.resolve({ status: "ok", data: runs })) },
+    commands: {
+      ...actual.commands,
+      getTaskRuns: vi.fn(() => Promise.resolve({ status: "ok", data: runs })),
+    },
   };
 });
+
+function oracleResolveTarget(
+  taskId: string,
+  ownRuns: readonly TaskRun[],
+  fallbackTarget: TaskSubtreeRunTarget | null
+) {
+  const sorted = [...ownRuns].sort((a, b) => {
+    const aTs = a.started_at ?? a.inserted_at ?? "";
+    const bTs = b.started_at ?? b.inserted_at ?? "";
+    return aTs !== bTs ? bTs.localeCompare(aTs) : b.id.localeCompare(a.id);
+  });
+
+  const active = sorted.find((run) => isActiveRunStatus(run.status));
+  if (active) return { taskId, runId: active.id };
+
+  const newest = sorted.at(0);
+  if (newest) return { taskId, runId: newest.id };
+
+  return fallbackTarget
+    ? { taskId: fallbackTarget.task_id, runId: fallbackTarget.task_run_id }
+    : null;
+}
 
 describe("openRunInChat", () => {
   beforeEach(() => {
@@ -31,29 +57,64 @@ describe("openRunInChat", () => {
 
   it("maximizes the chat and opens the run pane scrolled to a thread", () => {
     openRunInChat({ taskId: "t1", runId: "r1", threadId: "exec-1" });
+
     expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("expanded");
     const pane = useChatStore.getState().paneLayout.order[0];
     expect(isRunPane(pane) && pane.scrollRequest?.threadId).toBe("exec-1");
     expect(useChatStore.getState().panelOpen).toBe(true);
   });
 
-  it("prefers the task's active run, then its newest run", async () => {
-    runs = [
-      createMockTaskRun({ id: "old", status: "completed", started_at: "2026-01-01T00:00:00Z" }),
-      createMockTaskRun({ id: "new", status: "failed", started_at: "2026-01-03T00:00:00Z" }),
+  it("matches the active, latest, and descendant fallback priority oracle across generated scenarios", async () => {
+    const statuses: TaskRunStatus[] = [
+      "queued",
+      "executing",
+      "waiting",
+      "stopping",
+      "completed",
+      "failed",
+      "stopped",
     ];
-    expect(await resolveTaskRunTarget("t1")).toEqual({ taskId: "t1", runId: "new" });
-    queryClient.clear();
-    runs = [...runs, createMockTaskRun({ id: "active", status: "waiting", started_at: "2026-01-02T00:00:00Z" })];
-    expect(await resolveTaskRunTarget("t1")).toEqual({ taskId: "t1", runId: "active" });
-  });
+    const timestamps = [
+      "2026-01-01T00:00:00Z",
+      "2026-01-02T00:00:00Z",
+      "2026-01-03T00:00:00Z",
+    ];
 
-  it("falls back to the newest subtree run when the task has none", async () => {
-    const target = await resolveTaskRunTarget("parent", [
-      createMockStepExecution({ task_id: "child-a", task_run_id: "run-a", started_at: "2026-01-01T00:00:00Z" }),
-      createMockStepExecution({ task_id: "child-b", task_run_id: "run-b", started_at: "2026-01-02T00:00:00Z" }),
-    ]);
-    expect(target).toEqual({ taskId: "child-b", runId: "run-b" });
-    expect(await resolveTaskRunTarget("parent")).toBeNull();
+    let state = 0x3836fc07;
+    const nextInt = (max: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state % max;
+    };
+
+    for (let trial = 0; trial < 40; trial += 1) {
+      queryClient.clear();
+
+      const runCount = nextInt(5);
+      runs = Array.from({ length: runCount }, (_, index) => {
+        const status = statuses.at(nextInt(statuses.length)) ?? "completed";
+        const started_at =
+          timestamps.at(nextInt(timestamps.length)) ?? "2026-01-01T00:00:00Z";
+
+        return createMockTaskRun({
+          id: `run-${String(trial)}-${String(index)}`,
+          task_id: "parent",
+          status,
+          started_at,
+        });
+      });
+
+      const fallback: TaskSubtreeRunTarget | null =
+        nextInt(2) === 0
+          ? null
+          : {
+              task_id: `child-${String(trial)}`,
+              task_run_id: `child-run-${String(trial)}`,
+            };
+
+      const actual = await resolveTaskRunTarget("parent", fallback);
+      const expected = oracleResolveTarget("parent", runs, fallback);
+
+      expect(actual).toEqual(expected);
+    }
   });
 });

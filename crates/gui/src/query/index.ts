@@ -1,6 +1,10 @@
 export { queryClient, SERVER_STATE_STALE_TIME_MS } from "./queryClient";
 export { normalizeTaskFilter, queryKeys } from "./queryKeys";
-export { taskExecutionsQueryOptions } from "./executionQueries";
+export {
+  stepExecutionQueryOptions,
+  taskExecutionsQueryOptions,
+  taskSubtreeExecutionSummaryQueryOptions,
+} from "./executionQueries";
 export {
   hydrateActiveTaskRunsFromTasks,
   taskRunsQueryOptions,
@@ -21,6 +25,7 @@ export {
   hasTaskInQueryCache,
   invalidateArtifactQuery,
   invalidateDaemonQueries,
+  invalidateSubtreeExecutionSummaries,
   mergeDaemonMetricsInQueryCache,
   mergeFetchedStepExecutions,
   mergeFetchedTaskRuns,

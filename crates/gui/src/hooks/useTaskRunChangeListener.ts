@@ -1,5 +1,6 @@
 import { useRetainedEventListener } from "./useRetainedEventListener";
 import {
+  invalidateSubtreeExecutionSummaries,
   queryClient,
   queryKeys,
   replaceTaskRunControlsInQueryCache,
@@ -29,6 +30,7 @@ export function useTaskRunChangeListener(
       if (task_run) {
         upsertTaskRunInQueryCache(task_run, scope);
         upsertTaskRunInHistoryCache(task_run, scope);
+        invalidateSubtreeExecutionSummaries(scope);
       }
 
       if (run_controls.kind === "present") {

@@ -1,41 +1,47 @@
 import { useUIStore } from "../../stores/uiStore";
 import { useCallback, useState } from "react";
-import { useSubtreeExecutions } from "../../hooks/useSubtreeExecutions";
+import type { ProjectScope } from "../../bindings";
+import { useSubtreeExecutionSummary } from "../../hooks/useSubtreeExecutionSummary";
 import { openRunInChat, resolveTaskRunTarget } from "../../utils/openRunInChat";
 
 interface RunsInChatButtonProps {
   taskId: string;
+  scope?: ProjectScope | null;
 }
 
-/**
- * Run entry point at the bottom of the task detail body (`.t-traces`): a quiet
- * link with the live subtree run/execution counts that opens the task's run
- * read-only in the maximized chat panel. Hidden until the subtree has a run.
- */
-export function RunsInChatButton({ taskId }: RunsInChatButtonProps) {
+function pluralize(count: number, singular: string, plural: string): string {
+  return count === 1 ? singular : plural;
+}
+
+function formatOpenError(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+export function RunsInChatButton({ taskId, scope }: RunsInChatButtonProps) {
   const closeEntityPanel = useUIStore((state) => state.close);
-  const { rollups, executions } = useSubtreeExecutions(taskId);
+  const { summary } = useSubtreeExecutionSummary(taskId, scope);
   const [error, setError] = useState<string | null>(null);
 
-  const runs = rollups.totalRuns;
-  const attempts = rollups.totalAttempts;
+  const runs = summary?.total_runs ?? 0;
+  const attempts = summary?.total_executions ?? 0;
+  const latestRun = summary?.latest_run ?? null;
 
   const handleOpen = useCallback(async () => {
     setError(null);
+
     try {
-      const target = await resolveTaskRunTarget(taskId, executions);
+      const target = await resolveTaskRunTarget(taskId, latestRun, scope);
       if (!target) {
         setError("No runs to open yet.");
         return;
       }
-      // The maximized chat covers the viewport; drop the shell-level detail
-      // overlay so it does not sit above the run.
+
       closeEntityPanel();
       openRunInChat(target);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(formatOpenError(cause));
     }
-  }, [closeEntityPanel, executions, taskId]);
+  }, [closeEntityPanel, latestRun, scope, taskId]);
 
   if (runs === 0) return null;
 
@@ -48,8 +54,8 @@ export function RunsInChatButton({ taskId }: RunsInChatButtonProps) {
         data-testid="task-detail-runs-in-chat"
       >
         <span>
-          Open in chat · <em>{runs}</em> subtree {runs === 1 ? "run" : "runs"} ·{" "}
-          {attempts} {attempts === 1 ? "execution" : "executions"}
+          Open in chat · <em>{runs}</em> subtree {pluralize(runs, "run", "runs")} ·{" "}
+          {attempts} {pluralize(attempts, "execution", "executions")}
         </span>
         <span className="arr" aria-hidden>
           →

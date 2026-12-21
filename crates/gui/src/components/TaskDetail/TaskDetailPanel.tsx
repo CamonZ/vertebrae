@@ -10,7 +10,7 @@ import { useTask } from "../../hooks/useTask";
 import { useTaskArtifacts } from "../../hooks/useTaskArtifacts";
 import { useTaskLocation } from "../../hooks/useTaskLocation";
 import { useTasks } from "../../hooks/useTasks";
-import { useRunTrace } from "../../hooks/useRunTrace";
+import { useStepExecution } from "../../hooks/useStepExecution";
 import { useActiveTaskRun, useActiveTaskRunsForTasks } from "../../hooks/useTaskRuns";
 import { useDeleteTask } from "../../hooks/useDeleteTask";
 import { DeleteConfirmation } from "../DeleteConfirmation";
@@ -287,7 +287,13 @@ export function TaskDetailPanel({
     setMaxConcurrencyInput("");
   }, [taskId]);
 
-  const { stepExecutions } = useRunTrace(taskId, activeRun?.status === "waiting" ? activeRun.id : null, { includeExecutionLogs: false, scope: owner });
+  const waitingExecutionId =
+    activeRun?.status === "waiting" ? activeRun.latest_step_execution_id : null;
+  const { execution: waitingExecution } = useStepExecution(waitingExecutionId, owner);
+  const waitingExecutions = useMemo(
+    () => (waitingExecution ? [waitingExecution] : []),
+    [waitingExecution]
+  );
   const deleteState = useDeleteTask(taskData?.id, onClose ? { onDeleted: onClose, target } : { target });
   const children = useMemo(() => (taskId ? allTasks.filter((t) => t.parent_id === taskId) : []), [taskId, allTasks]);
   const { activeRunsByTaskId: childActiveRuns } = useActiveTaskRunsForTasks(children.map((c) => c.id), target);
@@ -366,7 +372,7 @@ export function TaskDetailPanel({
     (openArtifactSelection.kind === "draft"
       ? openArtifactSelection.taskId === taskId
       : artifacts.some((a) => a.id === openArtifactSelection.id));
-  const humanInputGate = activeRun ? resolveHumanInputGate(activeRun, stepExecutions) : null;
+  const humanInputGate = activeRun ? resolveHumanInputGate(activeRun, waitingExecutions) : null;
   const runControls = deriveRunControlsState(taskData?.run_controls ?? null, { hasWorkflow: Boolean(taskLocation.workflowId), activeRun });
   const runWorkflowDisabled = isRunningWorkflow || isWorkflowRunRequested || runControls.runDisabled;
 
@@ -504,7 +510,7 @@ export function TaskDetailPanel({
             runWorkflowDisabled={runWorkflowDisabled}
           />
 
-          <RunsInChatButton taskId={taskData.id} />
+          <RunsInChatButton taskId={taskData.id} scope={owner} />
         </div>
       )}
     </div>

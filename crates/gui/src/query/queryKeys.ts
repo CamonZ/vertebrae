@@ -150,8 +150,14 @@ export const queryKeys = {
       [...queryKeys.project(scope), "executions"] as const,
     byTask: (scope: ProjectScope | null, taskId: string) =>
       [...queryKeys.executions.all(scope), "byTask", taskId] as const,
+    byId: (scope: ProjectScope | null, executionId: string) =>
+      [...queryKeys.executions.all(scope), "byId", executionId] as const,
     byRun: (scope: ProjectScope | null, runId: string) =>
       [...queryKeys.executions.all(scope), "byRun", runId] as const,
+    subtreeSummaries: (scope: ProjectScope | null) =>
+      [...queryKeys.executions.all(scope), "subtreeSummary"] as const,
+    subtreeSummary: (scope: ProjectScope | null, taskId: string) =>
+      [...queryKeys.executions.subtreeSummaries(scope), taskId] as const,
   },
   /** Gate fields derived by Rust from an `output_schema`, keyed by its JSON. */
   gateFields: (schemaJson: string) => ["gateFields", schemaJson] as const,

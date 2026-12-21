@@ -444,6 +444,13 @@ export function upsertStepExecutionInQueryCache(
   const taskId = options.taskId ?? execution.task_id;
   const taskRunId = options.taskRunId ?? execution.task_run_id ?? null;
 
+  if (execution.id) {
+    setExistingQueryData<StepExecution | null>(
+      queryKeys.executions.byId(scope, execution.id),
+      () => execution
+    );
+  }
+
   if (taskId) {
     setExistingQueryData<StepExecution[]>(
       queryKeys.executions.byTask(scope, taskId),
@@ -465,6 +472,16 @@ export function upsertStepExecutionInQueryCache(
       })
     );
   }
+}
+
+export function invalidateSubtreeExecutionSummaries(
+  scope = getSelectedProjectScope()
+) {
+  if (!belongsToCurrentConnection(scope)) return;
+
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.executions.subtreeSummaries(scope),
+  });
 }
 
 export function upsertTaskInQueryCache(

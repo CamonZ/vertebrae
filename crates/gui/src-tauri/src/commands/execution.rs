@@ -43,12 +43,10 @@ pub async fn get_task_executions(
 pub async fn get_execution(
     state: State<'_, AppState>,
     execution_id: vertebrae_core::StepExecutionId,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Option<StepExecution>, CommandError> {
     log::info!("get_execution called for execution: {}", execution_id);
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     match service.get_execution(execution_id).await {
         Ok(execution) => {
@@ -119,6 +117,18 @@ pub async fn get_task_runs(
     let service = state.read_services(scope.as_ref()).await?;
 
     Ok(service.task_runs(task_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_task_subtree_execution_summary(
+    state: State<'_, AppState>,
+    task_id: vertebrae_core::TaskId,
+    scope: Option<crate::events::ProjectScope>,
+) -> Result<TaskSubtreeExecutionSummary, CommandError> {
+    let service = state.read_services(scope.as_ref()).await?;
+
+    Ok(service.task_subtree_execution_summary(task_id).await?)
 }
 
 /// Page through the current project's run history in one request.
@@ -259,12 +269,14 @@ mod tests {
         .await
         .unwrap()
         .is_empty());
-        assert!(
-            get_execution(state, vertebrae_core::StepExecutionId::fixture("missing"))
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(get_execution(
+            state,
+            vertebrae_core::StepExecutionId::fixture("missing"),
+            None,
+        )
+        .await
+        .unwrap()
+        .is_none());
 
         let no_proj = build_app_without_services();
         let state: tauri::State<'_, AppState> = no_proj.state();
@@ -278,9 +290,11 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(get_execution(state, vertebrae_core::StepExecutionId::nil())
-            .await
-            .is_err());
+        assert!(
+            get_execution(state, vertebrae_core::StepExecutionId::nil(), None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -296,7 +310,7 @@ mod tests {
             .latest_step_execution_id
             .expect("workflow creates a step execution");
 
-        let fetched = get_execution(state, exec_id)
+        let fetched = get_execution(state, exec_id, None)
             .await
             .unwrap()
             .expect("execution found");
@@ -378,6 +392,38 @@ mod tests {
         assert_eq!(
             value["step_executions"][0]["task_run_id"],
             run.id.to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn subtree_execution_summary_command_returns_counts_and_latest_run() {
+        let app = build_app_with_services();
+        let task_id = create_task_with_workflow(&app).await;
+        let typed_task_id: vertebrae_core::TaskId = task_id.parse().unwrap();
+        let state: tauri::State<'_, AppState> = app.state();
+
+        let empty = get_task_subtree_execution_summary(state.clone(), typed_task_id, None)
+            .await
+            .expect("empty summary succeeds");
+        assert_eq!(empty.total_runs, 0);
+        assert_eq!(empty.total_executions, 0);
+        assert!(empty.latest_run.is_none());
+
+        let run = run_workflow(state.clone(), task_id, None)
+            .await
+            .expect("run workflow succeeds");
+        let populated = get_task_subtree_execution_summary(state, typed_task_id, None)
+            .await
+            .expect("populated summary succeeds");
+
+        assert_eq!(populated.total_runs, 1);
+        assert_eq!(populated.total_executions, 1);
+        assert_eq!(
+            populated.latest_run,
+            Some(vertebrae_core::TaskSubtreeRunTarget {
+                task_id: typed_task_id,
+                task_run_id: run.id,
+            })
         );
     }
 }
