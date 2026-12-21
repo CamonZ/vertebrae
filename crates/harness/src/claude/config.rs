@@ -14,8 +14,10 @@ pub(crate) const DEFAULT_CLAUDE_MODELS: &[(&str, &str)] = &[
     ("fable", "Fable"),
     ("claude-fable-5-2", "Claude Fable 5.2"),
     ("claude-opus-5", "Claude Opus 5"),
+    ("claude-opus-5-6", "Claude Opus 5.6"),
     ("claude-opus-5-5", "Claude Opus 5.5"),
     ("claude-opus-4-8", "Claude Opus 4.8"),
+    ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
     ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
     ("claude-haiku-5-5", "Claude Haiku 5.5"),
 ];
@@ -28,6 +30,10 @@ pub(crate) const CLAUDE_REASONING_EFFORTS: &[&str] =
 pub(crate) const CLAUDE_READ_ONLY_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
 
 pub(crate) fn claude_model_supports_fast_mode(model: &str) -> bool {
+    if model == "claude-opus-5-6" || model.starts_with("claude-opus-5-6-") {
+        return false;
+    }
+
     matches!(
         model,
         "opus" | "claude-opus-5" | "claude-opus-4-8" | "claude-fable-5-2"
@@ -741,6 +747,7 @@ mod tests {
             "opus",
             "claude-opus-5",
             "claude-opus-5-5",
+            "claude-opus-5-5-20260101",
             "claude-opus-5-20260101",
             "claude-opus-4-8",
             "claude-opus-4-8-20260101",
@@ -749,6 +756,9 @@ mod tests {
         }
         for model in [
             "sonnet",
+            "claude-opus-5-6",
+            "claude-opus-5-6-20261221",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
             "haiku",
             "claude-haiku-5-5",
@@ -868,7 +878,12 @@ mod tests {
     }
 
     #[test]
-    fn command_spec_forwards_opus_5_5_for_one_shot_execution() {
+    fn explicit_models_survive_workflow_validation_and_chat_launches() {
+        use vertebrae_core::{
+            BuiltinProvider, StepHarness, validate_harness_reasoning_effort,
+            validate_provider_model,
+        };
+
         let directory = tempdir().expect("temporary directory");
         let executable = directory.path().join("claude");
         File::create(&executable).expect("placeholder executable");
@@ -876,84 +891,47 @@ mod tests {
             executable: Some(executable),
             ..Default::default()
         };
-        let request = RequestConfig {
-            model: Some("claude-opus-5-5".into()),
-            ..Default::default()
-        };
 
-        let spec = config
-            .command_spec(ClaudeLaunchMode::OneShot { prompt: "do work" }, &request)
-            .expect("command spec");
-
-        let model_flag = spec
-            .args
-            .iter()
-            .position(|arg| arg == "--model")
-            .expect("model flag");
-        assert_eq!(spec.args[model_flag + 1], "claude-opus-5-5");
-    }
-
-    #[test]
-    fn command_spec_forwards_sonnet_5_5_for_one_shot_execution() {
-        let directory = tempdir().expect("temporary directory");
-        let executable = directory.path().join("claude");
-        File::create(&executable).expect("placeholder executable");
-        let config = ClaudeProviderConfig {
-            executable: Some(executable),
-            ..Default::default()
-        };
-        let request = RequestConfig {
-            model: Some("claude-sonnet-5-5".into()),
-            ..Default::default()
-        };
-
-        let spec = config
-            .command_spec(ClaudeLaunchMode::OneShot { prompt: "do work" }, &request)
-            .expect("command spec");
-
-        let model_flag = spec
-            .args
-            .iter()
-            .position(|arg| arg == "--model")
-            .expect("model flag");
-        assert_eq!(spec.args[model_flag + 1], "claude-sonnet-5-5");
-    }
-
-    #[test]
-    fn command_spec_preserves_haiku_5_5_in_daemon_and_chat_launches() {
-        let directory = tempdir().expect("temporary directory");
-        let executable = directory.path().join("claude");
-        File::create(&executable).expect("placeholder executable");
-        let config = ClaudeProviderConfig {
-            executable: Some(executable),
-            ..Default::default()
-        };
-        let request = RequestConfig {
-            model: Some("claude-haiku-5-5".into()),
-            ..Default::default()
-        };
-
-        for mode in [
-            ClaudeLaunchMode::OneShot { prompt: "do work" },
-            ClaudeLaunchMode::Persistent { resume_id: None },
-            ClaudeLaunchMode::Persistent {
-                resume_id: Some("existing-session"),
-            },
+        for model in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
         ] {
-            let spec = config.command_spec(mode, &request).expect("command spec");
-            let model_flag = spec
-                .args
-                .iter()
-                .position(|arg| arg == "--model")
-                .expect("model flag");
-            assert_eq!(spec.args[model_flag + 1], "claude-haiku-5-5");
-            if let ClaudeLaunchMode::Persistent {
-                resume_id: Some(resume_id),
-            } = mode
-            {
-                assert!(spec.args.contains(&format!("--resume={resume_id}")));
-            } else {
-                assert!(!spec.args.iter().any(|arg| arg.starts_with("--resume=")));
+            validate_provider_model(BuiltinProvider::Anthropic, Some(model)).unwrap();
+
+            for effort in ["low", "medium", "high", "xhigh", "max"] {
+                validate_harness_reasoning_effort(StepHarness::Claude, Some(effort)).unwrap();
+
+                let mut request = RequestConfig {
+                    model: Some(model.into()),
+                    reasoning_effort: Some(effort.into()),
+                    ..Default::default()
+                };
+                ClaudeProviderConfig::normalize_request_options(&mut request).unwrap();
+
+                for mode in [
+                    ClaudeLaunchMode::OneShot { prompt: "do work" },
+                    ClaudeLaunchMode::Persistent { resume_id: None },
+                    ClaudeLaunchMode::Persistent {
+                        resume_id: Some("existing-session"),
+                    },
+                ] {
+                    let spec = config.command_spec(mode, &request).expect("command spec");
+
+                    assert_eq!(flag_values(&spec.args, "--model"), [model]);
+                    assert_eq!(flag_values(&spec.args, "--effort"), [effort]);
+
+                    if let ClaudeLaunchMode::Persistent {
+                        resume_id: Some(resume_id),
+                    } = mode
+                    {
+                        assert!(spec.args.contains(&format!("--resume={resume_id}")));
+                    } else {
+                        assert!(!spec.args.iter().any(|arg| arg.starts_with("--resume=")));
+                    }
+                }
             }
         }
     }

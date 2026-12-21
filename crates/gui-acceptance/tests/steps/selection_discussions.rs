@@ -1632,7 +1632,7 @@ async fn dedicated_model(world: &mut GuiWorld) {
     let selections = [
         ("Inline discussion mode", "dedicated"),
         ("Inline discussion provider", "anthropic"),
-        ("Inline discussion model", "claude-opus-5-5"),
+        ("Inline discussion model", "claude-fable-5-2"),
         ("Inline discussion reasoning effort", "high"),
         ("Inline discussion speed tier", "fast"),
     ];
@@ -1679,7 +1679,7 @@ async fn dedicated_model(world: &mut GuiWorld) {
         const effort = document.querySelector('[aria-label="Inline discussion reasoning effort"]');
         const speed = document.querySelector('[aria-label="Inline discussion speed tier"]');
         const value = (el) => el?.getAttribute('data-value') ?? el?.value;
-        return value(picker) === 'claude-opus-5-5' && value(effort) === 'high' && value(speed) === 'fast';
+        return value(picker) === 'claude-fable-5-2' && value(effort) === 'high' && value(speed) === 'fast';
     "#;
 
     gui_acceptance::wait_for_js(
@@ -1715,7 +1715,7 @@ async fn dedicated_requests(world: &mut GuiWorld) {
         let args = launch.as_array().unwrap();
         let uses_dedicated_model = args
             .windows(2)
-            .any(|pair| pair[0] == "--model" && pair[1] == "claude-opus-5-5");
+            .any(|pair| pair[0] == "--model" && pair[1] == "claude-fable-5-2");
 
         assert!(uses_dedicated_model, "dedicated launch: {args:?}");
         let uses_effort = args

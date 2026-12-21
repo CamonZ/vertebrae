@@ -1,6 +1,8 @@
 const MODEL_CONTEXT_WINDOW: readonly [string, number][] = [
   ["fable-5-2", 1_000_000],
   ["fable-5.2", 1_000_000],
+  ["opus-5-6", 1_000_000],
+  ["opus-5.6", 1_000_000],
   ["opus-5-5", 1_000_000],
   ["opus-5.5", 1_000_000],
   ["opus-4-8", 1_000_000],
@@ -9,6 +11,8 @@ const MODEL_CONTEXT_WINDOW: readonly [string, number][] = [
   ["opus-4.7", 1_000_000],
   ["sonnet-4-6", 600_000],
   ["sonnet-4.6", 600_000],
+  ["sonnet-5-6", 1_000_000],
+  ["sonnet-5.6", 1_000_000],
   ["sonnet-5-5", 1_000_000],
   ["sonnet-5.5", 1_000_000],
   ["haiku-4-5", 200_000],
