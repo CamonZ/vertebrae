@@ -18,6 +18,13 @@ describe("Chip", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it("sets one colour per property, so the active look cannot lose to the idle one", () => {
+    render(<Chip variant="filter" active>Ticket</Chip>);
+
+    const colours = [...screen.getByRole("button", { name: "Ticket" }).classList].filter((name) => /^(bg|border|text)-(\[|transparent)/.test(name));
+    expect(colours).toEqual(["bg-[var(--color-accent-wash)]", "border-[var(--color-accent)]", "text-[var(--color-accent)]"]);
+  });
+
   it("invokes onDismiss on input variant", async () => {
     const user = userEvent.setup();
     const onDismiss = vi.fn();

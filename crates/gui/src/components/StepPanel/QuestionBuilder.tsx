@@ -1,9 +1,10 @@
-import { useState } from "react";
 import { Button } from "../atoms/Button";
 import { Input } from "../atoms/Input";
-import { SegmentedControl } from "../molecules/SegmentedControl";
 import { moveItem } from "../WorkflowPanel/workflowSteps";
+import { BuilderSection, RowActions } from "./BuilderSection";
+import { ErrorText } from "./ErrorText";
 import { ChoiceField, CodeField, TextField } from "./fields";
+import { removeAt, replaceAt } from "./listItems";
 import {
   newQuestion,
   nextQuestionId,
@@ -18,25 +19,6 @@ import {
 } from "./structuredQuestions";
 
 const TYPE_OPTIONS = QUESTION_TYPES.map((type) => ({ value: type, label: QUESTION_TYPE_LABELS[type] }));
-
-const MODES = [
-  { value: "builder", label: "Builder" },
-  { value: "raw", label: "JSON" },
-] as const;
-
-const replaceAt = <T,>(items: readonly T[], index: number, item: T): T[] => items.map((other, at) => (at === index ? item : other));
-
-const removeAt = <T,>(items: readonly T[], index: number): T[] => items.filter((_, at) => at !== index);
-
-function RowActions({ label, index, count, onMove, onRemove, minimum = 0 }: { label: string; index: number; count: number; onMove: (to: number) => void; onRemove: () => void; minimum?: number }) {
-  return (
-    <div className="flex flex-shrink-0 items-center gap-0.5">
-      <Button size="sm" variant="ghost" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => { onMove(index - 1); }}>↑</Button>
-      <Button size="sm" variant="ghost" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => { onMove(index + 1); }}>↓</Button>
-      <Button size="sm" variant="ghost" aria-label={`Remove ${label}`} disabled={count <= minimum} onClick={onRemove}>×</Button>
-    </div>
-  );
-}
 
 function ChoiceOptions({ question, onChange }: { question: Question; onChange: (options: ChoiceOption[]) => void }) {
   const { options } = question;
@@ -117,31 +99,11 @@ interface QuestionBuilderProps {
 }
 
 export function QuestionBuilder({ value, error, onChange }: QuestionBuilderProps) {
-  const [switchError, setSwitchError] = useState<string | null>(null);
   const { list } = value;
-
-  const switchMode = () => {
-    const next = switchQuestionsMode(value);
-    if ("error" in next) {
-      setSwitchError(next.error);
-      return;
-    }
-
-    setSwitchError(null);
-    onChange(next);
-  };
-
   const setList = (next: Question[]) => { onChange({ ...value, list: next }); };
 
   return (
-    <section className="flex flex-col gap-2" aria-label="Questions" data-testid="question-builder">
-      <div className="flex items-center justify-between">
-        <span className="text-secondary text-[var(--color-fg-mute)]">Questions</span>
-        <SegmentedControl ariaLabel="Questions editor" options={MODES} value={value.mode} onChange={(mode) => { if (mode !== value.mode) switchMode(); }} />
-      </div>
-
-      {switchError && <p role="alert" className="text-meta text-[var(--color-err)]">{switchError}</p>}
-
+    <BuilderSection label="Questions" value={value} switchMode={switchQuestionsMode} onChange={onChange} testId="question-builder">
       {value.mode === "raw" ? (
         <CodeField key="raw" label="Questions JSON" lines={10} language="json" value={value.raw} onChange={(raw) => { onChange({ ...value, raw }); }} error={error} help="An object keyed by question id" />
       ) : (
@@ -159,10 +121,10 @@ export function QuestionBuilder({ value, error, onChange }: QuestionBuilderProps
               />
             ))}
           </ol>
-          {error && <p className="text-meta text-[var(--color-err)]">{error}</p>}
+          {error && <ErrorText>{error}</ErrorText>}
           <Button className="self-start" size="sm" variant="secondary" onClick={() => { setList([...list, newQuestion(nextQuestionId(list))]); }}>Add question</Button>
         </>
       )}
-    </section>
+    </BuilderSection>
   );
 }

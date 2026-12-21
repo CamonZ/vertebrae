@@ -4,7 +4,9 @@ use serde::Deserialize;
 use serde_json::json;
 use vertebrae_core::StepHarness;
 use vertebrae_core::error::{ServiceError, ServiceResult};
-use vertebrae_core::models::{SessionDirective, Step, StepType, StepUpdate};
+use vertebrae_core::models::{
+    RouteConfig, SessionDirective, Step, StepConfig, StepKind, StepType, StepUpdate,
+};
 
 use vertebrae_core::validate_step_config;
 
@@ -39,6 +41,13 @@ struct StepTransitionRow {
 #[derive(Debug, Deserialize)]
 struct StepWorkflowId {
     workflow_id: WorkflowId,
+}
+
+#[derive(Default)]
+struct TransitionWrites {
+    before_config: Option<Vec<serde_json::Value>>,
+    after_config: Option<Vec<serde_json::Value>>,
+    rollback: Option<Vec<serde_json::Value>>,
 }
 
 impl GraphqlClient {
@@ -133,6 +142,19 @@ impl GraphqlClient {
         Self::validate_transition_sessions(&step.transitions_to, step.transition_sessions.keys())?;
         validate_step_config(step)?;
 
+        let route_config = step
+            .route_config()
+            .filter(|_| !step.transitions_to.is_empty())
+            .cloned();
+        let draft = match &route_config {
+            Some(_) => step
+                .clone()
+                .with_kind(StepKind::Configured(StepConfig::Route(
+                    RouteConfig::default(),
+                ))),
+            None => step.clone(),
+        };
+
         let execute = matches!(step.step_type(), StepType::Execute);
         let mutation = if execute {
             CREATE_EXECUTE_STEP
@@ -140,33 +162,70 @@ impl GraphqlClient {
             CREATE_STEP
         };
         let query = with_fragments(mutation, &[STEP_FIELDS]);
-        let variables = Self::create_step_variables(step, execute)?;
+        let variables = Self::create_step_variables(&draft, execute)?;
 
-        let mut created: Step = self
+        let created: Step = self
             .execute(&query, variables, "create_workflow_step")
             .await?;
+        let Some(step_id) = created.id.filter(|_| !step.transitions_to.is_empty()) else {
+            return Ok(created);
+        };
 
-        // If the step has transitions, sync them after creation
-        if !step.transitions_to.is_empty()
-            && let Some(step_id) = &created.id
-        {
-            let sync_query = with_fragments(SYNC_STEP_TRANSITIONS, &[STEP_FIELDS]);
-            let sessions = step
-                .transition_sessions
-                .iter()
-                .map(|(to_id, session)| (*to_id, Some(session.clone())))
-                .collect();
-            let transitions = Self::transition_inputs(&step.transitions_to, &[], &sessions)?;
-            let sync_vars = json!({
-                "id": step_id,
-                "transitions": transitions,
-            });
-            created = self
-                .execute(&sync_query, sync_vars, "sync_step_transitions")
-                .await?;
+        match self.connect_created_step(step_id, step, route_config).await {
+            Ok(connected) => Ok(connected),
+            Err(error) => {
+                let _ = self.delete_step(step_id).await;
+                Err(error)
+            }
         }
+    }
 
-        Ok(created)
+    async fn connect_created_step(
+        &self,
+        id: StepId,
+        step: &Step,
+        route_config: Option<serde_json::Value>,
+    ) -> ServiceResult<Step> {
+        let sessions = step
+            .transition_sessions
+            .iter()
+            .map(|(to_id, session)| (*to_id, Some(session.clone())))
+            .collect();
+        let transitions = Self::transition_inputs(&step.transitions_to, &[], &sessions)?;
+        let connected = self.sync_transitions(id, &transitions).await?;
+
+        let Some(route_config) = route_config else {
+            return Ok(connected);
+        };
+
+        let updates = StepUpdate::new().with_route_config(Some(route_config));
+        self.write_step(id, &updates).await
+    }
+
+    async fn sync_transitions(
+        &self,
+        id: StepId,
+        transitions: &[serde_json::Value],
+    ) -> ServiceResult<Step> {
+        let query = with_fragments(SYNC_STEP_TRANSITIONS, &[STEP_FIELDS]);
+        let variables = json!({ "id": id, "transitions": transitions });
+
+        Ok(self
+            .execute(&query, variables, "sync_step_transitions")
+            .await?)
+    }
+
+    async fn write_step<T: serde::de::DeserializeOwned>(
+        &self,
+        id: StepId,
+        updates: &StepUpdate,
+    ) -> ServiceResult<T> {
+        let query = with_fragments(&update_step_query(updates), &[STEP_FIELDS]);
+        let variables = Self::update_step_variables(id, updates)?;
+
+        Ok(self
+            .execute(&query, variables, "update_workflow_step")
+            .await?)
     }
 
     pub async fn create_step_with_id(&self, _id: StepId, step: &Step) -> ServiceResult<Step> {
@@ -292,51 +351,72 @@ impl GraphqlClient {
 
     pub async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
         in_memory!(self, update_step(id, updates));
-        // Resolve the outgoing set before writing anything so a directive for
-        // a missing transition fails without a partial update.
         let transitions = if updates.changes_transitions() {
-            let current: StepTransitionRows = self
-                .execute(
-                    &with_fragments(GET_STEP, &[STEP_FIELDS]),
-                    json!({ "id": id }),
-                    "workflow_step",
-                )
-                .await?;
-            let existing = current.transitions.unwrap_or_default();
-            let destinations = updates
-                .transitions_to
-                .clone()
-                .unwrap_or_else(|| existing.iter().map(|t| t.to_step_id).collect());
-            Self::validate_transition_sessions(&destinations, updates.transition_sessions.keys())?;
-            Some(Self::transition_inputs(
-                &destinations,
-                &existing,
-                &updates.transition_sessions,
-            )?)
+            Self::plan_transition_writes(&self.outgoing_transitions(id).await?, updates)?
         } else {
-            None
+            TransitionWrites::default()
         };
 
-        let query = with_fragments(&update_step_query(updates), &[STEP_FIELDS]);
-        let variables = Self::update_step_variables(id, updates)?;
+        if let Some(widened) = &transitions.before_config {
+            self.sync_transitions(id, widened).await?;
+        }
 
-        let response: StepWorkflowId = self
-            .execute(&query, variables, "update_workflow_step")
-            .await?;
+        let written = self.write_step::<StepWorkflowId>(id, updates).await;
+        if let (Err(_), Some(previous)) = (&written, &transitions.rollback) {
+            let _ = self.sync_transitions(id, previous).await;
+        }
+        let response = written?;
 
-        // If transitions are being updated, sync them separately
-        if let Some(transitions) = transitions {
-            let sync_query = with_fragments(SYNC_STEP_TRANSITIONS, &[STEP_FIELDS]);
-            let sync_vars = json!({
-                "id": id,
-                "transitions": transitions,
-            });
-            let _synced: IdOnly = self
-                .execute(&sync_query, sync_vars, "sync_step_transitions")
-                .await?;
+        if let Some(final_set) = &transitions.after_config {
+            self.sync_transitions(id, final_set).await?;
         }
 
         Ok(response.workflow_id)
+    }
+
+    async fn outgoing_transitions(&self, id: StepId) -> ServiceResult<Vec<StepTransitionRow>> {
+        let query = with_fragments(GET_STEP, &[STEP_FIELDS]);
+        let row: StepTransitionRows = self
+            .execute(&query, json!({ "id": id }), "workflow_step")
+            .await?;
+
+        Ok(row.transitions.unwrap_or_default())
+    }
+
+    fn plan_transition_writes(
+        existing: &[StepTransitionRow],
+        updates: &StepUpdate,
+    ) -> ServiceResult<TransitionWrites> {
+        let current: Vec<StepId> = existing.iter().map(|t| t.to_step_id).collect();
+        let destinations = updates.transitions_to.as_ref().unwrap_or(&current);
+        Self::validate_transition_sessions(destinations, updates.transition_sessions.keys())?;
+
+        let inputs = |targets: &[StepId]| {
+            Self::transition_inputs(targets, existing, &updates.transition_sessions)
+        };
+        let after_config = Some(inputs(destinations)?);
+        let adds_edge = destinations.iter().any(|to_id| !current.contains(to_id));
+
+        if !updates.sets_route_config() || !adds_edge {
+            return Ok(TransitionWrites {
+                after_config,
+                ..TransitionWrites::default()
+            });
+        }
+
+        let dropped = current.iter().filter(|to_id| !destinations.contains(to_id));
+        let widened: Vec<StepId> = destinations.iter().chain(dropped).copied().collect();
+        let before_config = Some(inputs(&widened)?);
+
+        Ok(TransitionWrites {
+            after_config: after_config.filter(|_| widened.len() > destinations.len()),
+            before_config,
+            rollback: Some(Self::transition_inputs(
+                &current,
+                existing,
+                &BTreeMap::new(),
+            )?),
+        })
     }
 
     pub async fn delete_step(&self, id: StepId) -> ServiceResult<()> {
@@ -637,7 +717,8 @@ mod tests {
     // Wiremock integration tests for GraphQL step operations
     // =========================================================================
 
-    use wiremock::matchers::{method, path};
+    use hegel::{TestCase, generators as gs};
+    use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn create_wiremock_service(server_url: &str) -> GraphqlClient {
@@ -1657,6 +1738,152 @@ mod tests {
                 {"to_step_id": fid("step-b")},
                 {"to_step_id": fid("step-c"), "session": r#"{"mode":"resume","step_id":"bb43d354-33ac-52df-ba85-5c041db5603b"}"#}
             ])
+        );
+    }
+
+    fn route_config_to(targets: &[StepId]) -> serde_json::Value {
+        let rules: Vec<_> = targets
+            .iter()
+            .map(|to_id| json!({"transition": {"type": "intra_workflow", "step_id": to_id}}))
+            .collect();
+        json!({ "version": 1, "rules": rules })
+    }
+
+    fn draw_steps(tc: &TestCase) -> Vec<StepId> {
+        (0..5)
+            .filter(|_| tc.draw(gs::booleans()))
+            .map(|index| Id::fixture(&format!("step-{index}")))
+            .collect()
+    }
+
+    fn targets_of(inputs: &[serde_json::Value]) -> Vec<StepId> {
+        inputs
+            .iter()
+            .map(|input| serde_json::from_value(input["to_step_id"].clone()).unwrap())
+            .collect()
+    }
+
+    #[hegel::test(test_cases = 300)]
+    fn route_edits_never_leave_a_configuration_without_its_edges(tc: TestCase) {
+        let current = draw_steps(&tc);
+        let destinations = draw_steps(&tc);
+        let existing: Vec<StepTransitionRow> = current
+            .iter()
+            .map(|to_id| serde_json::from_value(json!({ "to_step_id": to_id })).unwrap())
+            .collect();
+        let updates = StepUpdate::new()
+            .with_route_config(Some(route_config_to(&destinations)))
+            .with_transitions_to(destinations.clone());
+
+        let writes = GraphqlClient::plan_transition_writes(&existing, &updates).unwrap();
+        let mut edges = current.clone();
+        let covers =
+            |edges: &[StepId], config: &[StepId]| config.iter().all(|to| edges.contains(to));
+
+        if let Some(before) = &writes.before_config {
+            edges = targets_of(before);
+            assert!(
+                covers(&edges, &current),
+                "the stored configuration still holds"
+            );
+            assert_eq!(targets_of(writes.rollback.as_ref().unwrap()), current);
+        }
+        assert!(
+            covers(&edges, &destinations),
+            "the new configuration can be written"
+        );
+
+        if let Some(after) = &writes.after_config {
+            edges = targets_of(after);
+        }
+        assert_eq!(edges.len(), destinations.len());
+        assert!(
+            covers(&edges, &destinations),
+            "the step ends on the requested edges"
+        );
+    }
+
+    async fn mount_operation(server: &MockServer, operation: &str, response: serde_json::Value) {
+        Mock::given(method("POST"))
+            .and(body_string_contains(operation))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(server)
+            .await;
+    }
+
+    async fn sent_operations(server: &MockServer) -> Vec<&'static str> {
+        let operations = [
+            "create_workflow_step",
+            "sync_step_transitions",
+            "update_workflow_step",
+            "delete_workflow_step",
+        ];
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|request| {
+                let body = String::from_utf8_lossy(&request.body).into_owned();
+                operations.into_iter().find(|name| body.contains(name))
+            })
+            .collect()
+    }
+
+    fn connected_route() -> Step {
+        let target = Id::fixture("step-next");
+        Step::new("Route", Id::fixture("wf-1"))
+            .with_kind(StepKind::default_for(&StepType::Route).unwrap())
+            .with_route_config(route_config_to(&[target]))
+            .with_transitions_to(vec![target])
+    }
+
+    #[tokio::test]
+    async fn creating_a_connected_route_configures_it_after_its_edges_exist() {
+        let server = MockServer::start().await;
+        let route = || make_step_response("step-1", "Route", "wf-1", 0);
+        for operation in [
+            "create_workflow_step",
+            "sync_step_transitions",
+            "update_workflow_step",
+        ] {
+            mount_operation(&server, operation, graphql_response(operation, route())).await;
+        }
+
+        let service = create_wiremock_service(&server.uri());
+        service.create_step(&connected_route()).await.unwrap();
+
+        assert_eq!(
+            sent_operations(&server).await,
+            [
+                "create_workflow_step",
+                "sync_step_transitions",
+                "update_workflow_step"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_that_cannot_be_configured_is_not_left_behind() {
+        let server = MockServer::start().await;
+        let route = || make_step_response("step-1", "Route", "wf-1", 0);
+        for operation in ["create_workflow_step", "sync_step_transitions"] {
+            mount_operation(&server, operation, graphql_response(operation, route())).await;
+        }
+        mount_operation(
+            &server,
+            "update_workflow_step",
+            json!({"errors": [{"message": "config.route_config: $.rules: is invalid"}]}),
+        )
+        .await;
+
+        let service = create_wiremock_service(&server.uri());
+        let error = service.create_step(&connected_route()).await.unwrap_err();
+
+        assert!(error.to_string().contains("$.rules"), "{error}");
+        assert_eq!(
+            sent_operations(&server).await.last(),
+            Some(&"delete_workflow_step")
         );
     }
 

@@ -1,4 +1,6 @@
 import type { JsonValue } from "../../bindings";
+import { isObject, isString, type JsonObject } from "./jsonObjects";
+import { nextName } from "./listItems";
 
 export const QUESTION_TYPES = ["noul", "choice", "score"] as const;
 
@@ -44,13 +46,6 @@ export const newQuestion = (id: string): Question => ({
 });
 
 export const EMPTY_QUESTIONS: QuestionsDraft = { mode: "builder", list: [], raw: "" };
-
-type JsonObject = Record<string, JsonValue>;
-
-const isObject = (value: JsonValue | undefined): value is JsonObject =>
-  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
-
-const isString = (value: JsonValue | undefined): value is string => typeof value === "string";
 
 function criteriaOf(question: Question): JsonValue | undefined {
   if (question.type === "choice") {
@@ -190,9 +185,4 @@ export function switchQuestionsMode(draft: QuestionsDraft): QuestionsDraft | { e
   return "list" in parsed ? { ...draft, mode: "builder", list: parsed.list } : parsed;
 }
 
-export function nextQuestionId(list: readonly Question[]): string {
-  const ids = new Set(list.map((question) => question.id));
-  let index = list.length + 1;
-  while (ids.has(`question_${String(index)}`)) index += 1;
-  return `question_${String(index)}`;
-}
+export const nextQuestionId = (list: readonly Question[]): string => nextName("question_", list.map((question) => question.id));

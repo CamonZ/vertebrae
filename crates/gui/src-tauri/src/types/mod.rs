@@ -5,6 +5,7 @@
 //! aggregate shapes that exist only at the GUI boundary.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use vertebrae_core::{
     Level, SessionDirective, StepHarness, StepId, StepType, Task, TaskId, Workflow, WorkflowId,
 };
@@ -341,7 +342,7 @@ pub struct PipelineStep {
     /// IDs of the steps that this step transitions into within the same workflow.
     pub transitions_to: Vec<String>,
     /// Session directives on those transitions, keyed by destination step id.
-    pub transition_sessions: std::collections::BTreeMap<String, SessionDirective>,
+    pub transition_sessions: BTreeMap<String, SessionDirective>,
     /// Per-level task counts for tasks currently parked at this step.
     pub task_counts: PipelineTaskCounts,
     /// Canonical per-step counts from Sacrum, including active TaskRun count.
@@ -479,6 +480,8 @@ pub struct CreateStepOptions {
     pub order: i32,
     pub transitions_to: Vec<StepId>,
     #[serde(default)]
+    pub transition_sessions: BTreeMap<StepId, SessionDirective>,
+    #[serde(default)]
     pub step_type: StepType,
     /// Runtime harness to select; omission preserves Sacrum's default.
     #[serde(default)]
@@ -507,6 +510,9 @@ impl CreateStepOptions {
             .with_kind(kind)
             .with_order(self.order)
             .with_transitions_to(self.transitions_to);
+        for (step_id, session) in self.transition_sessions {
+            step = step.with_transition_session(step_id, session);
+        }
         if let Some(harness) = self.harness {
             step = step.with_harness(harness);
         }
@@ -540,6 +546,8 @@ pub struct UpdateStepOptions {
     pub clear_persistence_options: bool,
     pub order: Option<i32>,
     pub transitions_to: Option<Vec<StepId>>,
+    #[serde(default)]
+    pub transition_sessions: BTreeMap<StepId, Option<SessionDirective>>,
 }
 
 impl From<UpdateStepOptions> for vertebrae_core::StepUpdate {
@@ -565,6 +573,9 @@ impl From<UpdateStepOptions> for vertebrae_core::StepUpdate {
         }
         if let Some(transitions) = opts.transitions_to {
             update = update.with_transitions_to(transitions);
+        }
+        for (step_id, session) in opts.transition_sessions {
+            update = update.with_transition_session(step_id, session);
         }
         update
     }
@@ -651,6 +662,7 @@ mod tests {
             goal: None,
             order: 0,
             transitions_to: vec![],
+            transition_sessions: BTreeMap::new(),
             step_type,
             harness: None,
             config: config.as_object().cloned(),
@@ -699,6 +711,7 @@ mod tests {
                 goal: None,
                 order: 0,
                 transitions_to: vec![],
+                transition_sessions: BTreeMap::new(),
                 step_type: StepType::LlmInference,
                 harness: Some(harness),
                 config: Some(serde_json::Map::new()),
@@ -716,6 +729,7 @@ mod tests {
                 clear_persistence_options: false,
                 order: None,
                 transitions_to: None,
+                transition_sessions: BTreeMap::new(),
             }
             .into();
             assert_eq!(update.harness, Some(harness));
@@ -723,6 +737,49 @@ mod tests {
             create.harness = None;
             assert_eq!(create.into_step().unwrap().harness, None);
         }
+    }
+
+    fn draw_session(tc: &TestCase) -> SessionDirective {
+        let mode = tc.draw(gs::sampled_from(vec![
+            vertebrae_core::SessionMode::New,
+            vertebrae_core::SessionMode::Resume,
+            vertebrae_core::SessionMode::Fork,
+        ]));
+        let names_source = mode != vertebrae_core::SessionMode::New && tc.draw(gs::booleans());
+
+        SessionDirective {
+            mode,
+            step_id: names_source.then(|| StepId::fixture("source")),
+        }
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn step_options_carry_transition_sessions_from_the_wire_to_core(tc: TestCase) {
+        let mut set = BTreeMap::new();
+        let mut patch = BTreeMap::new();
+        for index in 0..tc.draw(gs::integers::<usize>().max_value(4)) {
+            let target = StepId::fixture(&format!("step-{index}"));
+            let session = draw_session(&tc);
+            patch.insert(target, tc.draw(gs::booleans()).then(|| session.clone()));
+            set.insert(target, session);
+        }
+
+        let create: CreateStepOptions = serde_json::from_value(serde_json::json!({
+            "workflow_id": WorkflowId::fixture("wf"), "name": "Step", "goal": null, "order": 0,
+            "transitions_to": set.keys().collect::<Vec<_>>(), "transition_sessions": set,
+        }))
+        .unwrap();
+        let update: UpdateStepOptions = serde_json::from_value(serde_json::json!({
+            "step_id": StepId::fixture("step"), "name": null, "goal": null, "harness": null,
+            "order": null, "transitions_to": null, "transition_sessions": patch,
+        }))
+        .unwrap();
+
+        assert_eq!(create.into_step().unwrap().transition_sessions, set);
+        assert_eq!(
+            vertebrae_core::StepUpdate::from(update).transition_sessions,
+            patch
+        );
     }
 
     #[test]
@@ -739,6 +796,7 @@ mod tests {
             clear_persistence_options: false,
             order: None,
             transitions_to: None,
+            transition_sessions: BTreeMap::new(),
         }
         .into();
         assert_eq!(
@@ -759,6 +817,7 @@ mod tests {
             clear_persistence_options,
             order: None,
             transitions_to: None,
+            transition_sessions: BTreeMap::new(),
         };
 
         let configured: vertebrae_core::StepUpdate = options(

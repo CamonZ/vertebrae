@@ -313,16 +313,17 @@ native read-only policy and the mounted session/worktree's lifetime.
 
 ### Workflow step harness selection
 
-The workflow panel's add-step form (`AddStepForm.tsx`) sets a step's
-optional `harness` when creating it. `StepInspector.tsx` edits the same field
-and displays the stored choice, or `Sacrum default` when it is unset. The
+The step editor (`components/StepPanel/StepForm.tsx`) sets a step's optional
+`harness` when creating or editing it. `StepInspector.tsx` displays the stored
+choice, or `Sacrum default` when it is unset. The
 selector values are the generated `StepHarness` contract: `claude`, `codex`,
 and `typesafe`. Model and request settings remain separate step configuration.
 
 ### Session directives
 
-`StepInspector.tsx` displays session directives without editing them
-(`inspector/routeSessions.ts`). Route decisions carry theirs in the opaque
+`StepInspector.tsx` displays session directives
+(`inspector/routeSessions.ts`); the step editor changes them, as described in
+[Control-flow step editors](#control-flow-step-editors). Route decisions carry theirs in the opaque
 `route_config`; other steps' transitions carry theirs in the pipeline
 summary's `transition_sessions`, keyed by destination step id. A route step
 lists each rule and the default with its target and session mode
@@ -336,6 +337,25 @@ those that resume or fork its conversation into another step, including an
 `wait_children` step shows a Children Session section with its fork source. The
 workflow's route and `wait_children` steps are loaded with `useSteps`, which
 shares `useStep`'s per-step query cache so realtime step updates reach both.
+
+### Control-flow step editors
+
+`components/StepPanel/` edits `route`, `wait_children` and `human_input` steps
+and the session directive on each transition. Sacrum still owns validation; the
+client repeats only the checks it can point at a field, and `serverErrors.ts`
+maps the rest of Sacrum's messages back to the rule or transition they name.
+
+- **Routes.** `routeConfig.ts` reads a `route_config` into the builder only when
+  writing the result back gives the same JSON. Nested or negated conditions fail
+  that test and stay in the JSON editor, unchanged. Picking a destination adds
+  it to **Next steps**; removing a rule leaves its transition in place.
+- **Conversations.** `stepGraph.ts` decides which steps may be resumed or
+  forked: `llm_inference` steps on a compatible harness and provider. Route and
+  transition pickers and the `wait_children` fork share it.
+- **Write order.** Sacrum checks a route against its stored transitions, so
+  `step_service.rs` writes new transitions first and the configuration second.
+  A failed edit restores the earlier transitions, and a failed create removes
+  the unfinished step.
 
 The Atlas Graph has one renderer: the shared machine-flow path
 (`adapter/buildMachineFlow.ts` → `useLaidOutFlow` worker/cache →
