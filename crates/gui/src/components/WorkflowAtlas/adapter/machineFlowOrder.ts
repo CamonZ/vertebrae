@@ -26,11 +26,6 @@ export interface MachineTransition {
   readonly conditions?: readonly string[];
 }
 
-export interface FlowViewOptions {
-  readonly expanded: ReadonlySet<string>;
-  readonly entries: ReadonlySet<string>;
-}
-
 export interface AtlasMachineFlow {
   readonly spec: FlowSpec;
   readonly structuralKey: string;
@@ -40,7 +35,6 @@ export interface AtlasMachineFlow {
   readonly testIds: ReadonlyMap<string, string>;
   readonly diagnostics: readonly string[];
   readonly destinations: ReadonlyMap<string, string>;
-  readonly stations: ReadonlySet<string>;
   readonly names: ReadonlyMap<string, string>;
   readonly kinds: ReadonlyMap<string, Kind>;
   readonly returns: ReadonlySet<string>;

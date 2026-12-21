@@ -932,47 +932,6 @@ async fn click_element_with_test_id(world: &mut GuiWorld, test_id: String) {
         .await;
 }
 
-#[given(expr = "I open workflow {string} in the Graph")]
-#[when(expr = "I open workflow {string} in the Graph")]
-async fn open_workflow_in_graph(world: &mut GuiWorld, workflow: String) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    let css = format!("[data-testid=\"workflow-station-{workflow}\"]");
-    let station = client
-        .wait()
-        .at_most(Duration::from_secs(10))
-        .for_element(Locator::Css(&format!("{css} [role='button']")))
-        .await
-        .unwrap_or_else(|_| panic!("workflow station '{workflow}' is not a button"));
-    client
-        .execute(
-            "arguments[0].focus();",
-            vec![serde_json::to_value(&station).expect("serialize station")],
-        )
-        .await
-        .unwrap_or_else(|_| panic!("failed to focus workflow station '{workflow}'"));
-    station
-        .send_keys("\u{E007}")
-        .await
-        .unwrap_or_else(|_| panic!("failed to press Enter on '{workflow}'"));
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while client
-        .find_all(Locator::Css(&css))
-        .await
-        .is_ok_and(|f| !f.is_empty())
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "workflow '{workflow}' did not open its steps"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    world
-        .screenshot(&client, &format!("after-open-workflow-{workflow}"))
-        .await;
-}
-
 #[when(expr = "I create a step {string} with provider {string} in the open workflow panel")]
 async fn create_step_with_provider_in_open_workflow_panel(
     world: &mut GuiWorld,

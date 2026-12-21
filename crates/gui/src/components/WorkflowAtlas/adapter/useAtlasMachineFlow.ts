@@ -3,14 +3,14 @@ import type { JsonValue, PipelineSummary } from "../../../bindings";
 import type { FlowRegistry } from "../../MachineDiagram/flow/registry";
 import type { FlowSpec } from "../../MachineDiagram/flow/spec";
 import { useLaidOutFlow } from "../../MachineDiagram/flow/useLaidOutFlow";
-import { buildMachineFlow, type FlowViewOptions } from "./buildMachineFlow";
+import { buildMachineFlow } from "./buildMachineFlow";
 
 /**
  * The Atlas step canvas for `summary`'s workflows, laid out through the
  * compiler, worker and geometric cache shared with embedded flows. With a
  * `context` (the whole project's summary), handoffs to or from workflows
- * outside the canvas end at stubs naming them. With `flowView` (a factory),
- * only its expanded workflows are drawn at step level.
+ * outside the canvas end at stubs naming them. With `entries` (a factory),
+ * its workflows are ordered from the ones work enters through.
  */
 export function useAtlasMachineFlow(
   summary: PipelineSummary,
@@ -19,16 +19,16 @@ export function useAtlasMachineFlow(
   {
     context,
     registry,
-    flowView,
+    entries,
   }: {
     context?: PipelineSummary;
     registry?: FlowRegistry;
-    flowView?: FlowViewOptions;
+    entries?: ReadonlySet<string>;
   } = {}
 ) {
   const adapted = useMemo(
-    () => buildMachineFlow(summary, routeConfigs, scope, context, flowView),
-    [summary, routeConfigs, scope, context, flowView]
+    () => buildMachineFlow(summary, routeConfigs, scope, context, entries),
+    [summary, routeConfigs, scope, context, entries]
   );
   const { structuralKey } = adapted;
   // Internal serialized data only. Structural equality keeps the shared hook's

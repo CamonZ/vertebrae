@@ -6,11 +6,10 @@ import { KIND_LABELS } from "./stepKinds";
 
 interface WorkflowIndexProps {
   workflows: readonly PipelineWorkflow[];
-  isExpanded: (workflowId: string) => boolean;
   entries: ReadonlyMap<string, string>;
   hotId: string | null;
   onPoint: (partId: string | null) => void;
-  onToggle?: (workflowId: string) => void;
+  onActivateWorkflow: (workflowId: string) => void;
   onActivateStep: (workflowId: string, stepId: string) => void;
 }
 
@@ -24,18 +23,13 @@ const workflowName = (wf: PipelineWorkflow) => wf.name || "Unnamed workflow";
 const itemCount = (s: PipelineStep) => s.pipeline_counts.epic + s.pipeline_counts.ticket + s.pipeline_counts.task;
 
 export function WorkflowIndex({
-  workflows, isExpanded, entries, hotId, onPoint, onToggle, onActivateStep,
+  workflows, entries, hotId, onPoint, onActivateWorkflow, onActivateStep,
 }: WorkflowIndexProps) {
-  const station = (wf: PipelineWorkflow) => machineId("workflow", wf.id);
   const rows: Row[] = workflows.flatMap((workflow) => [
-    { part: isExpanded(workflow.id) ? machineId("region", workflow.id) : station(workflow), workflow },
+    { part: machineId("region", workflow.id), workflow },
     ...[...workflow.workflow_steps]
       .sort((a, b) => a.step_order - b.step_order)
-      .map((step) => ({
-        part: isExpanded(workflow.id) ? machineId("step", workflow.id, step.id) : station(workflow),
-        workflow,
-        step,
-      })),
+      .map((step) => ({ part: machineId("step", workflow.id, step.id), workflow, step })),
   ]);
   const [focusIndex, setFocusIndex] = useState(0);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -68,7 +62,7 @@ export function WorkflowIndex({
     onFocus: () => { setFocusIndex(index); onPoint(row.part); },
     onBlur: () => { onPoint(null); },
   });
-  const hot = (row: Row) => row.part === hotId && (!row.step || isExpanded(row.workflow.id));
+  const hot = (row: Row) => row.part === hotId;
 
   return (
     <nav className="factory-index level-index" aria-label="Workflows" data-no-pan data-testid="atlas-workflow-index">
@@ -77,14 +71,14 @@ export function WorkflowIndex({
         <span className="factory-index-count">{workflows.length}</span>
       </header>
       <p className="factory-index-hint">
-        {onToggle ? "Open a workflow to show its steps; select a step to inspect it." : "Select a step to inspect it."}
+        Select a workflow to centre it, or a step to inspect it.
       </p>
       <ul className="factory-index-list" onKeyDown={handleKeyDown}>
         {rows.map((row, index) => {
           const { workflow, step } = row;
           if (!step) {
-            const open = isExpanded(workflow.id);
             const name = workflowName(workflow);
+            const entry = entries.get(workflow.id);
             return (
               <li key={workflow.id} className="workflow-index-group">
                 <button
@@ -92,13 +86,14 @@ export function WorkflowIndex({
                   className={"factory-index-row workflow-index-row" + (hot(row) ? " is-hot" : "")}
                   data-testid={`atlas-workflow-row-${name}`}
                   title={name}
-                  {...(onToggle ? { "aria-expanded": open, onClick: () => { onToggle(workflow.id); } } : {})}
+                  onClick={() => { onActivateWorkflow(workflow.id); }}
                 >
                   <span className="factory-index-name">{name}</span>
-                  <span className="factory-index-meta">
-                    {entries.has(workflow.id) && <span className="workflow-index-start">{entries.get(workflow.id)}</span>}
-                    {onToggle && <span>{open ? "Hide steps" : "Show steps"}</span>}
-                  </span>
+                  {entry && (
+                    <span className="factory-index-meta">
+                      <span className="workflow-index-start">{entry}</span>
+                    </span>
+                  )}
                 </button>
               </li>
             );

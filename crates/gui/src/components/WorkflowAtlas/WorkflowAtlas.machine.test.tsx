@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PipelineSummary } from "../../bindings";
+import type { PipelineStep, PipelineSummary } from "../../bindings";
 import { useUIStore } from "../../stores/uiStore";
 import { fireEvent, render, screen, waitFor } from "../../test/test-utils";
 import { step, workflow } from "./adapter/machineFlow.fixture";
@@ -40,14 +40,18 @@ const workerSpy = vi.hoisted(() => {
   return { requests };
 });
 
-function makeFactorySummary(): PipelineSummary {
-  const a = { ...workflow("a", [step("plan", "llm_inference", 0), step("done", "finish", 1)]), name: "Alpha", factory_name: "Delivery" };
-  const b = { ...workflow("b", [step("ship", "finish", 0)]), name: "Beta", factory_name: "Delivery" };
+function makeFactorySummary({
+  alphaSteps = [step("plan", "llm_inference", 0), step("done", "finish", 1)],
+  betaFactory = "Delivery",
+}: { alphaSteps?: PipelineStep[]; betaFactory?: string | null } = {}): PipelineSummary {
+  const a = { ...workflow("a", alphaSteps), name: "Alpha", factory_name: "Delivery" };
+  const b = { ...workflow("b", [step("ship", "finish", 0)]), name: "Beta", factory_name: betaFactory };
   a.transitions = [{ id: "ab", from_workflow_id: "a", to_workflow_id: "b", target_step_id: "ship", label: "next" }];
   return { workflows: [a, b] };
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   workerSpy.requests.length = 0;
   useUIStore.getState().resetPanelLayout();
   useUIStore.getState().resetEntityPanel();
@@ -64,19 +68,19 @@ describe("WorkflowAtlas machine integration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Delivery/ }));
     await waitFor(() => {
-      expect(screen.getByTestId("workflow-station-Alpha")).toBeInTheDocument();
-      expect(screen.getByTestId("workflow-station-Beta")).toBeInTheDocument();
+      expect(screen.getByTestId("workflow-region-Alpha")).toBeInTheDocument();
+      expect(screen.getByTestId("workflow-region-Beta")).toBeInTheDocument();
     });
     expect(workerSpy.requests.length).toBeGreaterThan(0);
   });
 
-  it("lists workflows and steps, expands steps on click, and retains per-scope search", async () => {
+  it("opens a step from the index and retains per-scope search", async () => {
     render(<WorkflowAtlas />);
     const rootSearch = screen.getByPlaceholderText("Find a factory or workflow…");
     fireEvent.change(rootSearch, { target: { value: "Del" } });
 
     fireEvent.click(screen.getByRole("button", { name: /Delivery/ }));
-    await waitFor(() => { expect(screen.getByTestId("workflow-station-Alpha")).toBeInTheDocument(); });
+    await waitFor(() => { expect(screen.getByTestId("workflow-region-Alpha")).toBeInTheDocument(); });
 
     const flowSearch = screen.getByPlaceholderText("Find a step or workflow…");
     expect(flowSearch).toHaveValue("");
@@ -87,6 +91,96 @@ describe("WorkflowAtlas machine integration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Factories" }));
     expect(screen.getByPlaceholderText("Find a factory or workflow…")).toHaveValue("Del");
+  });
+
+  it("draws every step on opening and centres a workflow from the index", async () => {
+    render(<WorkflowAtlas />);
+    fireEvent.click(screen.getByRole("button", { name: /Delivery/ }));
+
+    await waitFor(() => { expect(screen.getByTestId("step-node-plan")).toBeInTheDocument(); });
+    expect(screen.getByTestId("step-node-done")).toBeInTheDocument();
+    expect(screen.getByTestId("step-node-ship")).toBeInTheDocument();
+
+    const scene = screen.getByTestId("atlas-graph").querySelector<HTMLElement>(".uv-machine-scene");
+    const canvas = screen.getByTestId("atlas-graph");
+    Object.defineProperty(canvas, "clientWidth", { value: 1200 });
+    Object.defineProperty(canvas, "clientHeight", { value: 800 });
+
+    fireEvent.click(screen.getByTestId("atlas-workflow-row-Alpha"));
+    const onAlpha = scene?.style.transform;
+    fireEvent.click(screen.getByTestId("atlas-workflow-row-Beta"));
+
+    expect(scene?.style.transform).not.toBe(onAlpha);
+    expect(useUIStore.getState().project.selection).toBeNull();
+  });
+
+  it("centres a workflow picked during the layout as if it had been picked after", async () => {
+    const uncachedSteps = [step("draft", "llm_inference", 0), step("check", "execute", 1), step("done", "finish", 2)];
+    mockSummary.mockReturnValue({
+      summary: makeFactorySummary({ alphaSteps: uncachedSteps }), isLoading: false, error: null,
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    const camera = () =>
+      screen.getByTestId("atlas-graph").querySelector<HTMLElement>(".uv-machine-scene")?.style.transform;
+
+    useUIStore.getState().setFactoryName("Delivery");
+    render(<WorkflowAtlas />);
+    fireEvent.click(await screen.findByTestId("atlas-workflow-row-Beta"));
+    expect(screen.getByRole("status")).toHaveTextContent("Laying out factory flow…");
+
+    await waitFor(() => { expect(screen.getByTestId("step-node-ship")).toBeInTheDocument(); });
+    const pickedDuring = camera();
+
+    fireEvent.click(screen.getByRole("button", { name: /fit/i }));
+    expect(camera()).not.toBe(pickedDuring);
+
+    fireEvent.click(screen.getByTestId("atlas-workflow-row-Beta"));
+    expect(camera()).toBe(pickedDuring);
+  });
+
+  it("waits for every route config before the first layout", async () => {
+    const summary = makeFactorySummary({ alphaSteps: [step("choose", "route", 0), step("pick", "route", 1)] });
+    mockSummary.mockReturnValue({ summary, isLoading: false, error: null });
+
+    const settle = new Map<string, (value: unknown) => void>();
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === "get_step"
+        ? new Promise((resolve) => { settle.set((args as { stepId: string }).stepId, resolve); })
+        : Promise.resolve(null),
+    );
+
+    render(<WorkflowAtlas />);
+    fireEvent.click(screen.getByRole("button", { name: /Delivery/ }));
+    await waitFor(() => { expect(settle.size).toBe(2); });
+
+    settle.get("choose")?.({ id: "choose", step_type: "route", config: null });
+    expect(screen.getByRole("status")).toHaveTextContent("Laying out factory flow…");
+    expect(workerSpy.requests).toHaveLength(0);
+
+    settle.get("pick")?.({ id: "pick", step_type: "route", config: null });
+    await waitFor(() => { expect(screen.getByTestId("step-node-pick")).toBeInTheDocument(); });
+    expect(workerSpy.requests).toHaveLength(1);
+  });
+
+  it.each([
+    { factory: "Shipping", heading: "Shipping", drawn: ["Beta", "Gamma"] },
+    { factory: null, heading: "Beta", drawn: ["Beta"] },
+  ])("follows a stub to the workflow's own scope ($heading)", async ({ factory, heading, drawn }) => {
+    const { workflows } = makeFactorySummary({ betaFactory: factory });
+    const gamma = { ...workflow("c", [step("bill", "finish", 0)]), name: "Gamma", factory_name: factory };
+    mockSummary.mockReturnValue({
+      summary: { workflows: [...workflows, gamma] }, isLoading: false, error: null,
+    });
+
+    useUIStore.getState().setFactoryName("Delivery");
+    render(<WorkflowAtlas />);
+    fireEvent.click(await screen.findByRole("button", { name: /Handoff to Beta/ }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+    await waitFor(() => { expect(screen.getAllByTestId(/^workflow-region-/)).toHaveLength(drawn.length); });
+    for (const name of drawn) expect(screen.getByTestId(`workflow-region-${name}`)).toBeInTheDocument();
+    expect(useUIStore.getState().project.selection).toMatchObject({ type: "workflow", workflowId: "b" });
   });
 
   it("retires a removed factory back to the factories page", async () => {

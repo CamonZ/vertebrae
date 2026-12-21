@@ -73,6 +73,7 @@ export function RegionHeader({
     <g
       className="md-region-header"
       data-region-header={g.id}
+      data-testid={p.testIds?.get(g.id)}
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
       aria-label={[g.label ?? g.id, countDescription(count)]

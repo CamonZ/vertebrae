@@ -23,7 +23,7 @@ export function runRole(status: TaskRunStatus): PartRun["status"] | null {
   }
 }
 
-/** Step part ids by step id (steps in a collapsed station have none). */
+/** Step part ids by step id. */
 export function stepParts(
   model: Pick<AtlasMachineFlow, "selections">
 ): Map<string, string> {

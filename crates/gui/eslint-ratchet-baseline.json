@@ -1972,10 +1972,6 @@
       "@typescript-eslint/restrict-template-expressions": 2
     },
     "src/components/WorkflowAtlas/WorkflowAtlas.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2
-    },
-    "src/components/WorkflowAtlas/WorkflowIndex.tsx": {
       "complexity": 1
     },
     "src/components/WorkflowAtlas/adapter/atlasWork.ts": {
@@ -1987,9 +1983,6 @@
     "src/components/WorkflowAtlas/adapter/buildMachineFlow.ts": {
       "complexity": 1,
       "max-lines": 1
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasPresentation.ts": {
-      "complexity": 1
     },
     "src/components/WorkflowAtlas/followState.ts": {
       "complexity": 1

@@ -19,7 +19,6 @@ interface Props {
   model: AtlasMachineFlow;
   diagram: DiagramTimeline | null;
   scene: HTMLElement | null;
-  onOpen?: (workflowId: string) => void;
 }
 
 const REPLAY_DELAY_MS = 1200;
@@ -63,12 +62,12 @@ function useAttemptPlayback(executions: StepExecution[]) {
 }
 
 function AttemptStatus({
-  workflow, execution, run, currentStep, index, count, replay, followingLatest, seek, toggleReplay,
+  workflow, execution, run, onCanvas, index, count, replay, followingLatest, seek, toggleReplay,
 }: {
   workflow: PipelineWorkflow | undefined;
   execution: StepExecution;
   run: TaskRun;
-  currentStep: string | undefined;
+  onCanvas: boolean;
   index: number;
   count: number;
   replay: boolean;
@@ -90,13 +89,13 @@ function AttemptStatus({
       <span role="status" className="uv-follow-status">
         {workflow?.name} · {execution.step_name} · {FOLLOW_STATE_LABEL[state]}
         {execution.duration_ms != null && ` · ${formatDurationMs(execution.duration_ms)}`}
-        {!currentStep && " · Step not on the canvas"}
+        {!onCanvas && " · Step not on the canvas"}
       </span>
     </>
   );
 }
 
-function RecordedAttempts({ run, model, summary, diagram, scene, onOpen, reveal }: Props & { run: TaskRun }) {
+function RecordedAttempts({ run, model, summary, diagram, scene, reveal }: Props & { run: TaskRun }) {
   const trace = useRunTrace(run.task_id, run.id, { includeExecutionLogs: false });
   const executions = useMemo(
     () =>
@@ -109,10 +108,7 @@ function RecordedAttempts({ run, model, summary, diagram, scene, onOpen, reveal 
   const execution = executions.at(playback.index);
   const workflow = execution ? summary.workflows.find((w) => w.id === execution.workflow_id) : undefined;
   const currentStep = stepPartId(workflow, execution);
-
-  useEffect(() => {
-    if (workflow && currentStep && !model.kinds.has(currentStep)) onOpen?.(workflow.id);
-  }, [workflow, currentStep, model.kinds, onOpen]);
+  const onCanvas = currentStep !== undefined && model.kinds.has(currentStep);
 
   const part = diagram?.parts.find((c) => c.id === currentStep);
   const prev = playback.index > 0 ? executions.at(playback.index - 1) : undefined;
@@ -130,7 +126,7 @@ function RecordedAttempts({ run, model, summary, diagram, scene, onOpen, reveal 
   return (
     <>
       <AttemptStatus
-        workflow={workflow} execution={execution} run={run} currentStep={currentStep}
+        workflow={workflow} execution={execution} run={run} onCanvas={onCanvas}
         index={playback.index} count={executions.length} replay={playback.replay}
         followingLatest={playback.followingLatest} seek={playback.seek} toggleReplay={playback.toggleReplay}
       />

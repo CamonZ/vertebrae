@@ -216,25 +216,16 @@ function buildTraceInfo(
   };
 }
 
-function makePartHandlers(model: AtlasMachineFlow, onOpen: ((workflowId: string) => void) | undefined) {
-  const open = (id: string) => { const wfId = model.destinations.get(id); if (wfId) onOpen?.(wfId); };
-  const stationOf = (id: string) => (model.stations.has(id) ? model.destinations.get(id) : undefined);
-  const activate = (id: string) => {
+function makeActivate(model: AtlasMachineFlow, onOpen: ((workflowId: string) => void) | undefined) {
+  return (id: string) => {
     const entity = model.selections.get(id);
+    const destination = model.destinations.get(id);
     const store = useUIStore.getState();
-    const station = stationOf(id);
-    if (station) { onOpen?.(station); store.openWorkflow(station); }
-    else if (entity?.type === "workflow") store.openWorkflow(entity.workflowId);
+
+    if (entity?.type === "workflow") store.openWorkflow(entity.workflowId);
     else if (entity?.type === "step") store.openStep(entity.stepId, entity.workflowId);
-    else open(id);
+    else if (destination) onOpen?.(destination);
   };
-  const openPart = (id: string) => {
-    const station = stationOf(id);
-    if (model.destinations.has(id) && !station) open(id);
-    else if (station && onOpen) onOpen(station);
-    else activate(id);
-  };
-  return { activate, openPart };
 }
 
 function usePointerTrace(model: AtlasMachineFlow, pointed: string | null) {
@@ -267,14 +258,13 @@ export function useAtlasPresentation(
   const inspectorRails = findInspectorRails(model, diagram, pointedRail, edge);
   const handoffs = new Set([...model.transitions].filter(([, t]) => t.targetWorkflowId !== t.workflowId).map(([id]) => id));
   const { traced, counts, rails, flow } = computeTraceGraph(model, diagram, trace ? new Set([trace]) : selected, trace, pointedRail, inspectorRails);
-  const { activate, openPart } = makePartHandlers(model, onOpen);
+  const activate = makeActivate(model, onOpen);
   const hoverPart = (id: string | null) => { inspect("hover", id); };
   const focusPart = (id: string | null) => { inspect("focus", id); };
 
   const tracing = Boolean(trace ?? pointedRail);
   const interaction: DiagramInteraction = {
     onActivatePart: activate,
-    ...(onOpen ? { onOpenPart: openPart } : {}),
     onHoverPart: hoverPart,
     onFocusPart: focusPart,
     activePart: [...selected][0] ?? null,

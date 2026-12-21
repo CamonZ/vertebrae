@@ -1,18 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JsonValue, PipelineSummary, PipelineWorkflow } from "../../bindings";
 import { useUIStore } from "../../stores/uiStore";
+import type { DiagramTimeline } from "../MachineDiagram/flow/compile";
 import { weightBand } from "../MachineDiagram/weightBand";
 import { AtlasMachineScene } from "./adapter/AtlasMachineScene";
-import { entryLabels, handoffOrder, type FlowViewOptions } from "./adapter/buildMachineFlow";
+import { entryLabels, handoffOrder, machineId } from "./adapter/buildMachineFlow";
 import { TaskRunMotion } from "./adapter/TaskRunMotion";
+import { partCenter } from "./adapter/taskRunMotionModel";
 import { useAtlasMachineFlow } from "./adapter/useAtlasMachineFlow";
 import { useAtlasWork } from "./adapter/useAtlasWork";
 import { FollowRun } from "./FollowRun";
-import { usePanZoom, type PanZoomTransform } from "./hooks/usePanZoom";
+import { usePanZoom, type PanZoomBox, type PanZoomTransform } from "./hooks/usePanZoom";
 import { WorkflowIndex } from "./WorkflowIndex";
 import { ZoomWidget } from "./ZoomWidget";
 
 const NO_ENTRIES: ReadonlySet<string> = new Set();
+
+function regionBox(diagram: DiagramTimeline, workflowId: string): PanZoomBox | null {
+  const region = diagram.regions.find((r) => r.id === machineId("region", workflowId));
+
+  return region ? { x: region.x, y: region.y, w: region.width, h: region.height } : null;
+}
 
 interface Props {
   summary: PipelineSummary;
@@ -21,9 +29,8 @@ interface Props {
   scope: string;
   query: string;
   cameraSnapshot?: { current: PanZoomTransform | null };
-  onOpen?: (workflowId: string) => void;
-  flowView?: FlowViewOptions;
-  onToggle?: (workflowId: string) => void;
+  onOpen: (workflowId: string) => void;
+  entries?: ReadonlySet<string>;
 }
 
 export function ScopedMachineGraph(props: Props) {
@@ -32,12 +39,12 @@ export function ScopedMachineGraph(props: Props) {
 }
 
 function MachineGraph({
-  summary, workflows, routeConfigs, scope, query, retry, cameraSnapshot, onOpen, flowView, onToggle,
+  summary, workflows, routeConfigs, scope, query, retry, cameraSnapshot, onOpen, entries,
 }: Props & { retry: () => void }) {
   const canvasSummary = useMemo(() => ({ ...summary, workflows: [...workflows] }), [summary, workflows]);
   const model = useAtlasMachineFlow(canvasSummary, routeConfigs, scope, {
     context: summary,
-    ...(flowView !== undefined ? { flowView } : {}),
+    ...(entries !== undefined ? { entries } : {}),
   });
   const work = useAtlasWork(model);
   const state = model.layout;
@@ -48,9 +55,10 @@ function MachineGraph({
   const camera = usePanZoom(
     canvas,
     { w: diagram?.width ?? 0, h: diagram?.height ?? 0 },
-    { min: 0.04, max: 2.4, pad: 220, ...(initialTransform !== undefined ? { initialTransform } : {}) },
+    { min: 0.04, max: 2.4, ...(initialTransform !== undefined ? { initialTransform } : {}) },
   );
-  const { fit } = camera;
+  const { fit, frame } = camera;
+  const awaitingCentre = useRef<string | null>(null);
 
   useEffect(() => {
     if (cameraSnapshot) {
@@ -59,29 +67,46 @@ function MachineGraph({
   }, [cameraSnapshot, camera.scale, camera.x, camera.y, camera.userControlled]);
 
   useEffect(() => {
-    if (diagram && !camera.userControlled) fit();
-  }, [diagram, fit, camera.userControlled]);
+    if (!diagram) return;
+
+    const awaited = awaitingCentre.current && regionBox(diagram, awaitingCentre.current);
+    awaitingCentre.current = null;
+
+    if (awaited) frame(awaited);
+    else if (!camera.userControlled) fit();
+  }, [diagram, fit, frame, camera.userControlled]);
 
   const [following, setFollowing] = useState(false);
   const [scene, setScene] = useState<HTMLDivElement | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const [traced, setTraced] = useState<string | null>(null);
-  const entries = flowView?.entries ?? NO_ENTRIES;
-  const listed = useMemo(() => (flowView ? handoffOrder(workflows, entries) : workflows), [flowView, workflows, entries]);
-  const entryNames = useMemo(() => entryLabels(workflows, entries), [workflows, entries]);
-  const isExpanded = (id: string) => !flowView || flowView.expanded.has(id);
-  const what = flowView ? "factory flow" : "step graph";
+  const listed = useMemo(() => (entries ? handoffOrder(workflows, entries) : workflows), [workflows, entries]);
+  const entryNames = useMemo(() => entryLabels(workflows, entries ?? NO_ENTRIES), [workflows, entries]);
+  const what = entries ? "factory flow" : "step graph";
+
+  const centreWorkflow = (workflowId: string) => {
+    if (!diagram) {
+      awaitingCentre.current = workflowId;
+      return;
+    }
+
+    const box = regionBox(diagram, workflowId);
+    if (box) frame(box);
+  };
+
   const activateStep = (workflowId: string, stepId: string) => {
-    if (!isExpanded(workflowId)) onOpen?.(workflowId);
+    const part = diagram?.parts.find((p) => p.id === machineId("step", workflowId, stepId));
+    if (part) camera.reveal(...partCenter(part));
+
     useUIStore.getState().openStep(stepId, workflowId);
   };
 
   return (
     <div className="uv-machine-graph">
       <WorkflowIndex
-        workflows={listed} isExpanded={isExpanded} entries={entryNames}
-        hotId={pointed ?? traced} onPoint={setPointed} onActivateStep={activateStep}
-        {...(onToggle !== undefined ? { onToggle } : {})}
+        workflows={listed} entries={entryNames}
+        hotId={pointed ?? traced} onPoint={setPointed}
+        onActivateWorkflow={centreWorkflow} onActivateStep={activateStep}
       />
       <div className="uv-machine-canvas" ref={canvas} data-testid="atlas-graph">
         {state.status === "pending" && <div className="uv-loading" role="status">Laying out {what}…</div>}
@@ -92,9 +117,9 @@ function MachineGraph({
           <>
             <div ref={setScene} className="uv-scaler uv-machine-scene" style={{ transform: camera.transform }} data-weight={weightBand(camera.scale)}>
               <AtlasMachineScene
-                model={model} diagram={diagram} t={0} label={flowView ? "Factory flow" : "Workflow step graph"}
+                model={model} diagram={diagram} t={0} label={entries ? "Factory flow" : "Workflow step graph"}
                 query={query} panelHost={panelHost} pointed={pointed} onTrace={setTraced} work={work}
-                {...(onOpen !== undefined ? { onOpen } : {})}
+                onOpen={onOpen}
               />
               {!following && <TaskRunMotion summary={summary} model={model} diagram={diagram} viewport={canvas} />}
             </div>
@@ -106,7 +131,6 @@ function MachineGraph({
             {following ? (
               <FollowRun
                 reveal={camera.reveal} model={model} summary={summary} scene={scene} diagram={diagram}
-                {...(onOpen !== undefined ? { onOpen } : {})}
                 onClose={() => { setFollowing(false); }}
               />
             ) : (

@@ -73,7 +73,7 @@ export async function layoutFlowComposite(
   if (!composable(arrangements[0]))
     return layoutFlow(flow, { ...options, pack: true });
   const useCache = options.cache !== false;
-  const compose = () => layoutComposite(arrangements, useCache);
+  const compose = () => layoutComposite(arrangements[0], arrangements, useCache);
   const level = useCache
     ? await cachedLevel(
         `composite:${COMPOSITE_VERSION}:${levelKey(arrangements)}`,
@@ -87,7 +87,7 @@ export async function layoutFlowComposite(
   return Object.keys(drills).length ? { ...level, drills } : level;
 }
 
-/** Several disjoint regions covering every part, none placed by hand. */
+/** Several disjoint regions, no part placed by hand. */
 function composable(d: DiagramTimeline): boolean {
   if (d.regions.length < 2) return false;
   if (d.parts.some((p) => p.positioned === "given")) return false;
@@ -97,9 +97,10 @@ function composable(d: DiagramTimeline): boolean {
       if (seen.has(p)) return false;
       seen.add(p);
     }
-  return d.parts.every((p) => seen.has(p.id));
+  return true;
 }
 
+/** A region, or one part outside every region (an entry marker, a stub). */
 interface Group {
   readonly id: string;
   readonly parts: ReadonlySet<string>;
@@ -111,11 +112,11 @@ interface Group {
 }
 
 async function layoutComposite(
+  first: DiagramTimeline,
   arrangements: readonly DiagramTimeline[],
   useCache: boolean
 ): Promise<LevelLayout> {
-  const first = arrangements[0];
-  const groupOf = new Map<string, string>();
+  const groupOf = new Map(first.parts.map((p) => [p.id, p.id]));
   for (const g of first.regions) for (const p of g.parts) groupOf.set(p, g.id);
   const sameGroup = (r: DiagramRail) =>
     groupOf.get(r.from.part) === groupOf.get(r.to.part);
@@ -219,7 +220,26 @@ async function layoutComposite(
     });
   }
 
-  /* level 2: regions as boxes */
+  const inRegion = new Set(first.regions.flatMap((g) => g.parts));
+  for (const [id, frame] of localExtent) {
+    if (inRegion.has(id)) continue;
+
+    groups.push({
+      id,
+      parts: new Set([id]),
+      inner: [],
+      layout: { positions: { [id]: { x: 0, y: 0 } } },
+      frame,
+      offset: [0, 0],
+    });
+  }
+
+  const rank = new Map(first.parts.map((p, i) => [p.id, i]));
+  const firstRank = (g: Group) =>
+    Math.min(...[...g.parts].map((id) => rank.get(id)!));
+  groups.sort((a, b) => firstRank(a) - firstRank(b));
+
+  /* level 2: groups as boxes */
   // Gutters only need room for the handoffs that run through them.
   const gap = NODE_GAP + RAIL_GAP * Math.min(cross.length, 6);
   const links = new Map<string, { from: string; to: string }>();
@@ -292,7 +312,9 @@ async function layoutComposite(
     return { x0: o.x0 + dx, y0: o.y0 + dy, x1: o.x1 + dx, y1: o.y1 + dy };
   };
   const headerOf = (g: Group): Box[] => {
-    const region = first.regions.find((r) => r.id === g.id)!;
+    const region = first.regions.find((r) => r.id === g.id);
+    if (!region) return [];
+
     const b = boxOfGroup(g);
     return regionLabels({
       ...region,

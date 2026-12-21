@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PipelineWorkflow } from "../../../bindings";
-import { buildMachineFlow, entryLabels, factoryEntries, handoffOrder, machineId } from "./buildMachineFlow";
+import { entryLabels, factoryEntries, handoffOrder } from "./buildMachineFlow";
 import { step, workflow } from "./machineFlow.fixture";
 
 function wfWithHandoffs(id: string, to: string[], order = 0, steps = [step(`${id}-1`, "llm_inference", 0)]): PipelineWorkflow {
@@ -12,7 +12,7 @@ function wfWithHandoffs(id: string, to: string[], order = 0, steps = [step(`${id
   return wf;
 }
 
-describe("flowView ordering and stations", () => {
+describe("factory ordering", () => {
   it("computes factoryEntries, entryLabels, and handoffOrder", () => {
     const ext = wfWithHandoffs("ext", ["b"], 0);
     const a = wfWithHandoffs("a", ["b"], 1, [step("a1", "wait_children", 0)]);
@@ -30,24 +30,5 @@ describe("flowView ordering and stations", () => {
 
     const ordered = handoffOrder([c, b, a], new Set(["a"]));
     expect(ordered.map((w) => w.id)).toEqual(["a", "b", "c"]);
-  });
-
-  it("draws collapsed workflows as stations, joins parallel handoffs, and expands selected workflows", () => {
-    const a = wfWithHandoffs("a", ["b", "b"], 0);
-    const b = wfWithHandoffs("b", [], 1);
-    const empty = wfWithHandoffs("e", [], 2, []);
-    const summary = { workflows: [a, b, empty] };
-
-    const collapsed = buildMachineFlow(summary, new Map(), "", undefined, { expanded: new Set(), entries: new Set(["a"]) });
-    expect(collapsed.stations.has(machineId("workflow", "a"))).toBe(true);
-    expect(collapsed.stations.has(machineId("workflow", "e"))).toBe(true);
-    expect(collapsed.spec.parts.some((p) => p.label === "Starts here")).toBe(true);
-    const joined = [...collapsed.transitions.values()].filter((t) => t.kind === "handoff");
-    expect(joined).toHaveLength(1);
-    expect(joined[0]?.transitionIds).toHaveLength(2);
-
-    const expanded = buildMachineFlow(summary, new Map(), "", undefined, { expanded: new Set(["a"]), entries: new Set(["a"]) });
-    expect(expanded.stations.has(machineId("workflow", "a"))).toBe(false);
-    expect(expanded.spec.regions?.some((r) => r.id === machineId("region", "a"))).toBe(true);
   });
 });
