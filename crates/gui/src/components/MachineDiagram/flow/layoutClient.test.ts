@@ -39,6 +39,29 @@ class FakeWorker implements LayoutWorker {
 }
 
 describe("layout client", () => {
+  it("keeps the active request until a final reply and ignores late drafts", async () => {
+    const worker = new FakeWorker();
+    const client = createLayoutClient(() => worker);
+    const drafts: unknown[] = [];
+    const onDraft = (draft: unknown) => { drafts.push(draft); };
+    const first = client(flow(), { composite: true, onDraft });
+    const second = client(flow(), { composite: true, onDraft });
+    const draft = { positions: {} };
+
+    worker.reply({ id: 0, draft });
+    expect(worker.received).toHaveLength(1);
+    expect(drafts).toEqual([draft]);
+
+    worker.reply({ id: 0, error: "refinement failed" });
+    await expect(first).rejects.toThrow("refinement failed");
+    expect(worker.received).toHaveLength(2);
+
+    worker.reply({ id: 0, draft });
+    worker.reply({ id: 1, layout: draft });
+    await expect(second).resolves.toEqual(draft);
+    expect(drafts).toEqual([draft]);
+  });
+
   it("lays out on the calling thread without workers", async () => {
     const f = flow();
     const layout = await createLayoutClient(undefined)(f);

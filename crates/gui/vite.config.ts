@@ -1,4 +1,6 @@
 /// <reference types="vitest" />
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -6,11 +8,18 @@ import tailwindcss from "@tailwindcss/vite";
 
 const guiRoot = fileURLToPath(new URL(".", import.meta.url));
 
+const flow = new URL("./src/components/MachineDiagram/flow/", import.meta.url);
+const layoutHash = createHash("sha256");
+for (const name of readdirSync(flow).sort()) {
+  if (name.endsWith(".ts") && !name.includes(".test.")) {
+    layoutHash.update(name).update(readFileSync(new URL(name, flow)));
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Persisted flow layouts are only reused by the build that computed them.
-  define: { __FLOW_LAYOUT_BUILD__: JSON.stringify(String(Date.now())) },
+  define: { __FLOW_LAYOUT_BUILD__: JSON.stringify(layoutHash.digest("hex")) },
   // Vite options tailored for Tauri development
   clearScreen: false,
   server: {

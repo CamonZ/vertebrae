@@ -2,7 +2,7 @@
  * Persistent flow layouts. Level layouts are pure functions of their geometry
  * key, so a layout computed once can be reused by later requests, worker
  * restarts and app launches. Entries are keyed by a digest of the engine
- * stamp and the level key: changing the layout engine (a new build, or a
+ * stamp and the level key: changing the layout engine (a source change or a
  * bump of `LAYOUT_ENGINE_VERSION`) makes every earlier entry unreachable,
  * and those entries are deleted the next time the store opens.
  *
@@ -11,7 +11,6 @@
  */
 import type { LevelLayout } from "./compile";
 
-/** Bump when layout output changes without a new build (rare: dev servers). */
 export const LAYOUT_ENGINE_VERSION = 5;
 
 declare const __FLOW_LAYOUT_BUILD__: string | undefined;

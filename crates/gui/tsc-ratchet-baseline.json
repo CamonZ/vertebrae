@@ -545,7 +545,7 @@
       "tsc": 4
     },
     "src/components/MachineDiagram/flow/useLaidOutFlow.ts": {
-      "tsc": 4
+      "tsc": 3
     },
     "src/components/MachineDiagram/flow/validate.ts": {
       "tsc": 3

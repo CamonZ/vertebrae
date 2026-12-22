@@ -1149,6 +1149,7 @@ async function computeLevel(
   ) {
     const isMain = (r: DiagramRail) => firstMain.get(r.from.part) === r.id;
     const planar = routeByTopology({
+      ...(pack ? { rotationBudget: 2048 } : {}),
       diagram: first,
       rails: faceRails,
       parts: extents,
@@ -1918,6 +1919,22 @@ function legToLane(
       (v) => v.y0 < box.y1 - SNAP && box.y0 + SNAP < v.y1
     );
   };
+  if (target) {
+    const tx = xs.findIndex((x) => Math.abs(x - target.point[0]) < 0.01);
+    const ty = ys.findIndex((y) => Math.abs(y - target.point[1]) < 0.01);
+    if (tx < 0 || ty < 0) return undefined;
+
+    const [ox, oy] = OUTWARD[target.side];
+    const reachable = MOVES.some(([dx, dy], m) => {
+      if (dx * ox + dy * oy >= (aligned ? 0 : 1)) return false;
+
+      const x = tx - dx;
+      const y = ty - dy;
+      return x >= 0 && x < W && y >= 0 && y < ys.length && free(x, y, m, tx, ty);
+    });
+    if (!reachable) return undefined;
+  }
+
   // state: (ix, iy, heading), heading 0 at the start, else 1 + index in MOVES
   const key = (ix: number, iy: number, h: number) =>
     (iy * xs.length + ix) * 5 + h;

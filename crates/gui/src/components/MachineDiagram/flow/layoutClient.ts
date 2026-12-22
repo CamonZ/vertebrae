@@ -16,6 +16,7 @@ export interface LayoutRequest {
 }
 
 export type LayoutResponse =
+  | { readonly id: number; readonly draft: FlowLayout }
   | { readonly id: number; readonly layout: FlowLayout }
   | { readonly id: number; readonly error: string };
 
@@ -31,6 +32,7 @@ export interface LayoutWorker {
 export interface LayoutRequestOptions {
   readonly signal?: AbortSignal;
   /** Called when the request leaves the queue and layout starts. */
+  readonly onDraft?: (draft: FlowLayout) => void;
   readonly onStart?: () => void;
   /** Compose the top level from per-region layouts. */
   readonly composite?: boolean;
@@ -46,6 +48,7 @@ type Pending = {
   readonly flow: CompiledFlow;
   readonly composite: boolean;
   readonly background: boolean;
+  readonly onDraft?: (draft: FlowLayout) => void;
   readonly onStart?: () => void;
   readonly resolve: (layout: FlowLayout) => void;
   readonly reject: (error: Error) => void;
@@ -87,6 +90,11 @@ export function createLayoutClient(
     worker.onmessage = ({ data }) => {
       const p = inFlight;
       if (!p || p.id !== data.id) return;
+      if ("draft" in data) {
+        p.onDraft?.(data.draft);
+        return;
+      }
+
       inFlight = undefined;
       if ("error" in data) p.reject(new Error(data.error));
       else p.resolve(data.layout);
@@ -122,7 +130,7 @@ export function createLayoutClient(
       ...(next.composite ? { composite: true } : {}),
     });
   };
-  return (flow, { signal, onStart, composite = false, priority } = {}) => {
+  return (flow, { signal, onStart, onDraft, composite = false, priority } = {}) => {
     if (signal?.aborted) return Promise.reject(new LayoutAbortedError());
     if (!spawn && !worker) {
       onStart?.();
@@ -134,6 +142,7 @@ export function createLayoutClient(
         flow,
         composite,
         background: priority === "background",
+        ...(onDraft ? { onDraft } : {}),
         onStart,
         resolve,
         reject,

@@ -44,7 +44,7 @@ function useRouteConfigs(graphWorkflows: readonly PipelineWorkflow[]) {
   );
   const { steps: routeSteps, isLoading } = useStepDetails(routeStepIds);
   const key = JSON.stringify(
-    routeSteps.map((s) => (s?.step_type === "route" ? ((s.config as RouteConfig | null)?.route_config ?? null) : null)),
+    isLoading ? [] : routeSteps.map((s) => (s?.step_type === "route" ? ((s.config as RouteConfig | null)?.route_config ?? null) : null)),
   );
   const routeConfigs = useMemo(() => {
     const configs = JSON.parse(key) as (JsonValue | null)[];
@@ -241,10 +241,10 @@ export function WorkflowAtlas() {
           />
         )}
         {showFlow && readySummary && graphWorkflows.length === 0 && <div className="uv-empty">No workflows to draw</div>}
-        {showFlow && readySummary && routesLoading && (
-          <div className="uv-loading" role="status">Laying out {entries ? "factory flow" : "step graph"}…</div>
+        {showFlow && readySummary && !entries && routesLoading && (
+          <div className="uv-loading" role="status">Laying out step graph…</div>
         )}
-        {showFlow && readySummary && graphWorkflows.length > 0 && !routesLoading && (
+        {showFlow && readySummary && graphWorkflows.length > 0 && (entries || !routesLoading) && (
           <ScopedMachineGraph
             key={st.scopeKey} cameraSnapshot={st.graphCamera} summary={readySummary}
             routeConfigs={routeConfigs} workflows={graphWorkflows} scope={st.scopeKey}

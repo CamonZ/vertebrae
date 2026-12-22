@@ -9,7 +9,6 @@ import "./elkWorkerShim";
 // Creates the shared ELK instance, which loads elkjs's in-thread worker.
 import "../../../hooks/useElkLayout";
 import "./elkWorkerUnshim";
-import type { CompiledFlow } from "./compile";
 import { layoutFlow } from "./layout";
 import { layoutFlowComposite } from "./composite";
 import type { LayoutRequest, LayoutResponse } from "./layoutClient";
@@ -21,7 +20,15 @@ const scope = self as unknown as {
 
 scope.onmessage = (event) => {
   const { id, flow, composite } = event.data;
-  (composite ? layoutFlowComposite : layoutFlow)(flow as CompiledFlow).then(
+  const result = composite
+    ? layoutFlowComposite(flow, {
+        onDraft: (draft) => {
+          scope.postMessage({ id, draft });
+        },
+      })
+    : layoutFlow(flow);
+
+  result.then(
     (layout) => scope.postMessage({ id, layout }),
     (error: unknown) =>
       scope.postMessage({
