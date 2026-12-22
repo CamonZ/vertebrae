@@ -51,14 +51,14 @@ const LABEL_CLEAR = 10;
 
 export async function layoutFlowComposite(
   flow: CompiledFlow,
-  options: FlowLayoutOptions = {}
+  options: FlowLayoutOptions & { onDraft?: (draft: FlowLayout) => void } = {}
 ): Promise<FlowLayout> {
   const { arrangements } = flow;
   const first = nth(arrangements, 0);
   // A flat Atlas level (stations, no regions) packs its unconnected pieces.
   if (!composable(first)) return layoutFlow(flow, { ...options, pack: true });
 
-  const compose = () => Promise.resolve(layoutSnakes(arrangements));
+  const compose = () => Promise.resolve(layoutSnakes(arrangements, options.onDraft));
   const level =
     options.cache === false
       ? await compose()
@@ -271,7 +271,10 @@ function drawSnakes(
   return { directions, labels, routed };
 }
 
-function layoutSnakes(arrangements: readonly DiagramTimeline[]): LevelLayout {
+function layoutSnakes(
+  arrangements: readonly DiagramTimeline[],
+  onDraft?: (draft: FlowLayout) => void
+): LevelLayout {
   const first = nth(arrangements, 0);
   const measures = new Measures(arrangements);
   const blocks = pagedBlocks(sectionsOf(first, measures), MAX_PAGE_HEIGHT);
@@ -280,6 +283,17 @@ function layoutSnakes(arrangements: readonly DiagramTimeline[]): LevelLayout {
     first.rails,
     measures
   );
+
+  const placement = {
+    positions: Object.fromEntries(routed.positions),
+    directions: Object.fromEntries(directions),
+    regions: Object.fromEntries(routed.regions),
+  };
+
+  onDraft?.({
+    ...placement,
+    routes: Object.fromEntries([...routed.points].map(([id, points]) => [id, { points }])),
+  });
 
   const extents = [...directions].map(([id, direction]): Box => {
     const { x, y } = mustGet(routed.positions, id);
@@ -304,10 +318,5 @@ function layoutSnakes(arrangements: readonly DiagramTimeline[]): LevelLayout {
     ];
   });
 
-  return {
-    positions: Object.fromEntries(routed.positions),
-    routes: Object.fromEntries(routes),
-    directions: Object.fromEntries(directions),
-    regions: Object.fromEntries(routed.regions),
-  };
+  return { ...placement, routes: Object.fromEntries(routes) };
 }

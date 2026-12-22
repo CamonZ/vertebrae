@@ -1,5 +1,6 @@
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { FlowLayout } from "./layout";
 import type { FlowSpec } from "./index";
 
 const signals: AbortSignal[] = [];
@@ -15,7 +16,7 @@ vi.mock("./layoutClient", async (importOriginal) => {
     ...actual,
     layoutFlowOffThread: (
       _flow: unknown,
-      o: { signal?: AbortSignal; onStart?: () => void } = {}
+      o: { composite?: boolean; onDraft?: (draft: FlowLayout) => void; signal?: AbortSignal; onStart?: () => void } = {}
     ) =>
       new Promise((_, reject) => {
         if (o.signal) signals.push(o.signal);
@@ -24,6 +25,9 @@ vi.mock("./layoutClient", async (importOriginal) => {
         );
         if (holdStart) held.push(() => o.onStart?.());
         else o.onStart?.();
+        if (o.composite) {
+          o.onDraft?.({ positions: { a: { x: 700, y: 120 }, b: { x: 200, y: 120 } } });
+        }
       }),
   };
 });
@@ -80,4 +84,15 @@ test("time spent queued behind other layouts does not count against the budget",
   held.forEach((start) => start());
   await waitFor(() => expect(result.current.status).toBe("done"));
   expect(signals[0].aborted).toBe(true);
+});
+
+test("a refinement timeout preserves the interactive draft", async () => {
+  const { result } = renderHook(() =>
+    useLaidOutFlow(unplaced, { composite: true, budgetMs: 30 })
+  );
+  const draft = result.current;
+  expect(draft.status).toBe("done");
+
+  await waitFor(() => { expect(signals.at(0)?.aborted).toBe(true); });
+  expect(result.current).toEqual(draft);
 });

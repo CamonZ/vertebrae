@@ -209,4 +209,9 @@ which keeps the right side clear. `lanes.ts` orders the rails that share a chann
 possible. Layouts
 are memoized and persisted in IndexedDB (`layoutStore.ts`); there is no
 background warm-up, so a layout starts only when a canvas is chosen.
-Persisted layouts are keyed by build, so a new build recomputes them once.
+Factory graphs open with summary transitions while route details load. On a
+cache miss the worker sends the placed snake with every rail, then adds label
+positions and crossing jumps to those same paths. A failed or timed-out second
+pass leaves the first drawing interactive. Only completed layouts are stored.
+The cache key includes a digest of the flow sources, so unrelated builds reuse
+the finished drawing.

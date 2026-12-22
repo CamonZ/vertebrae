@@ -1240,7 +1240,6 @@
       "@typescript-eslint/no-unsafe-assignment": 6
     },
     "src/components/MachineDiagram/flow/layout.worker.ts": {
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
       "@typescript-eslint/no-confusing-void-expression": 2
     },
     "src/components/MachineDiagram/flow/layoutCache.model.test.ts": {

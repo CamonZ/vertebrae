@@ -52,6 +52,7 @@ export interface FaceRail {
 }
 
 export interface FaceRouting {
+  readonly rotationBudget?: number;
   readonly diagram: Pick<DiagramTimeline, "parts" | "rails">;
   /** Same order and ids as `diagram.rails`. */
   readonly rails: readonly FaceRail[];
@@ -387,7 +388,7 @@ export function routeByTopology(
       const id = [...keep].join(" ");
       if (id === lastKeep) continue;
       lastKeep = id;
-      const embedding = portEmbedding(o.diagram, drawnOrder(keep), order);
+      const embedding = portEmbedding(o.diagram, drawnOrder(keep), order, o.rotationBudget);
       if (!embedding) continue;
       const routes = drawAll(keep, embedding);
       if (routes && compatibleAll(routes)) return Object.fromEntries(routes);

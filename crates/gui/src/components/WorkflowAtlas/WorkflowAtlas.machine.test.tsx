@@ -1,3 +1,4 @@
+import { act } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PipelineStep, PipelineSummary } from "../../bindings";
@@ -20,7 +21,7 @@ vi.mock("../../hooks/usePipelineSummary", () => ({
 
 const workerSpy = vi.hoisted(() => {
   const requests: unknown[] = [];
-  const layout = { ready: Promise.resolve() };
+  const layout = { ready: Promise.resolve(), refine: Promise.resolve(), fail: false };
   class MockWorker {
     onmessage: ((e: { data: unknown }) => void) | null = null;
     onerror: ((e: unknown) => void) | null = null;
@@ -31,10 +32,19 @@ const workerSpy = vi.hoisted(() => {
         await layout.ready;
         const { layoutFlow } = await import("../MachineDiagram/flow/layout");
         const { layoutFlowComposite } = await import("../MachineDiagram/flow/composite");
-        const placed = await (req.composite ? layoutFlowComposite : layoutFlow)(
-          req.flow as Parameters<typeof layoutFlow>[0],
-        );
-        this.onmessage?.({ data: { id: req.id, layout: placed } });
+        const flow = req.flow as Parameters<typeof layoutFlow>[0];
+        const placed = req.composite
+          ? await layoutFlowComposite(flow, {
+              cache: false,
+              onDraft: (draft) => {
+                this.onmessage?.({ data: { id: req.id, draft } });
+              },
+            })
+          : await layoutFlow(flow);
+
+        await layout.refine;
+        const reply = layout.fail ? { error: "routing failed" } : { layout: placed };
+        this.onmessage?.({ data: { id: req.id, ...reply } });
       })();
     }
   }
@@ -56,6 +66,8 @@ beforeEach(() => {
   vi.restoreAllMocks();
   workerSpy.requests.length = 0;
   workerSpy.layout.ready = Promise.resolve();
+  workerSpy.layout.refine = Promise.resolve();
+  workerSpy.layout.fail = false;
   useUIStore.getState().resetPanelLayout();
   useUIStore.getState().resetEntityPanel();
   useUIStore.getState().setFactoryName(null);
@@ -75,6 +87,33 @@ describe("WorkflowAtlas machine integration", () => {
       expect(screen.getByTestId("workflow-region-Beta")).toBeInTheDocument();
     });
     expect(workerSpy.requests.length).toBeGreaterThan(0);
+  });
+
+  it.each([true, false])("preserves the draft interaction when refinement fails=%s", async (fail) => {
+    let finish: () => void = () => undefined;
+    workerSpy.layout.fail = fail;
+    workerSpy.layout.refine = new Promise((resolve) => { finish = resolve; });
+
+    render(<WorkflowAtlas />);
+    fireEvent.click(screen.getByRole("button", { name: /Delivery/ }));
+    const node = await screen.findByTestId("step-node-plan");
+    fireEvent.click(screen.getByTestId("atlas-step-row-plan"));
+    fireEvent.click(screen.getByTestId("atlas-workflow-row-Beta"));
+
+    const camera = () =>
+      screen.getByTestId("atlas-graph").querySelector<HTMLElement>(".uv-machine-scene")?.style.transform;
+    const before = camera();
+    expect(before).toBeTruthy();
+
+    await act(async () => {
+      finish();
+      await workerSpy.layout.refine;
+    });
+
+    expect(screen.getByTestId("step-node-plan")).toBe(node);
+    expect(camera()).toBe(before);
+    expect(useUIStore.getState().project.selection).toMatchObject({ type: "step", stepId: "plan" });
+    expect(screen.queryByText(/simplified layout/)).toBeNull();
   });
 
   it("opens a step from the index and retains per-scope search", async () => {
@@ -169,7 +208,7 @@ describe("WorkflowAtlas machine integration", () => {
     expect(camera()).toBe(whole);
   });
 
-  it("waits for every route config before the first layout", async () => {
+  it("draws the factory before route configs arrive", async () => {
     const summary = makeFactorySummary({ alphaSteps: [step("choose", "route", 0), step("pick", "route", 1)] });
     mockSummary.mockReturnValue({ summary, isLoading: false, error: null });
 
@@ -185,8 +224,8 @@ describe("WorkflowAtlas machine integration", () => {
     await waitFor(() => { expect(settle.size).toBe(2); });
 
     settle.get("choose")?.({ id: "choose", step_type: "route", config: null });
-    expect(screen.getByRole("status")).toHaveTextContent("Laying out factory flow…");
-    expect(workerSpy.requests).toHaveLength(0);
+    await waitFor(() => { expect(screen.getByTestId("step-node-choose")).toBeInTheDocument(); });
+    expect(workerSpy.requests).toHaveLength(1);
 
     settle.get("pick")?.({ id: "pick", step_type: "route", config: null });
     await waitFor(() => { expect(screen.getByTestId("step-node-pick")).toBeInTheDocument(); });

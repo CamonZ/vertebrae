@@ -801,8 +801,22 @@ test(
         resetLayoutCache();
         const spec = specOf(tc.draw(factory));
         const fresh: FlowLayout = (await laidOut(spec, false)).layout;
-        const first = (await laidOut(spec)).layout;
-        const again = (await laidOut(spec)).layout;
+        const flow = compileFlowOrThrow(spec);
+        const drafts: FlowLayout[] = [];
+        const onDraft = (draft: FlowLayout) => { drafts.push(draft); };
+        const first = await layoutFlowComposite(flow, { onDraft });
+        const again = await layoutFlowComposite(flow, { onDraft });
+
+        check(drafts.length === 1, "only the cold request should emit a draft");
+        const draft = nth(drafts, 0);
+        check(isDeepStrictEqual(draft.positions, first.positions), "steps moved");
+        check(isDeepStrictEqual(draft.regions, first.regions), "regions moved");
+        for (const { id } of nth(flow.arrangements, 0).rails) {
+          const points = draft.routes?.[id]?.points;
+          check(Boolean(points?.length), "draft omitted a rail");
+          check(isDeepStrictEqual(points, first.routes?.[id]?.points), "rail geometry changed");
+        }
+
         check(
           JSON.stringify(first) === JSON.stringify(fresh),
           "the cached layout differs from a fresh one"

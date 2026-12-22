@@ -4,7 +4,7 @@ import {
   type CompileOptions,
   type CompileResult,
 } from "./compile";
-import { layoutFrom, needsAutoLayout } from "./layout";
+import { layoutFrom, needsAutoLayout, type FlowLayout } from "./layout";
 import { LayoutAbortedError, layoutFlowOffThread } from "./layoutClient";
 
 /**
@@ -64,6 +64,7 @@ export function useLaidOutFlow(
   useEffect(() => {
     if (!first.ok || !needs) return;
     let live = true;
+    let draft: CompileResult | undefined;
     let fallbackError: string | undefined;
     const abort = new AbortController();
     // The budget covers layout work only: a request waiting behind another
@@ -78,9 +79,24 @@ export function useLaidOutFlow(
         ? `queued ${seconds(now - requested)}`
         : `queued ${seconds(started - requested)}, layout ${seconds(now - started)}`;
     };
+    const compileLayout = (layout: FlowLayout) =>
+      compileSafely(input, {
+        ...(registry ? { registry } : {}),
+        layout: layoutFrom(layout),
+      });
+
     layoutFlowOffThread(first.flow, {
       signal: abort.signal,
       composite,
+      onDraft: (layout) => {
+        if (!live || abort.signal.aborted) return;
+
+        const result = compileLayout(layout);
+        if (!result.ok) return;
+
+        draft = result;
+        setLaid({ from: first, result });
+      },
       onStart: () => {
         started = performance.now();
         budget = setTimeout(() => {
@@ -90,13 +106,14 @@ export function useLaidOutFlow(
       },
     })
       .then((layout) => {
-        const r = compileSafely(input, {
-          registry,
-          layout: layoutFrom(layout),
-        });
-        return r.ok ? r : first;
+        const r = compileLayout(layout);
+        return r.ok ? r : draft ?? first;
       })
       .catch((e: unknown) => {
+        if (draft) {
+          fallbackError = undefined;
+          return draft;
+        }
         if (e instanceof LayoutAbortedError) {
           if (live)
             console.warn("flow auto-layout timed out; using the row layout");

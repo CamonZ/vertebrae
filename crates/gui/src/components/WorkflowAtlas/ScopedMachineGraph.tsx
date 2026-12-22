@@ -58,6 +58,7 @@ function MachineGraph({
     { min: 0.04, max: 2.4, ...(initialTransform !== undefined ? { initialTransform } : {}) },
   );
   const { settle, frame } = camera;
+  const framedSpec = useRef<typeof model.spec | null>(null);
   const awaitingCentre = useRef<string | null>(null);
 
   useEffect(() => {
@@ -67,14 +68,15 @@ function MachineGraph({
   }, [cameraSnapshot, camera.scale, camera.x, camera.y, camera.userControlled]);
 
   useEffect(() => {
-    if (!diagram) return;
+    if (!diagram || framedSpec.current === model.spec) return;
+    framedSpec.current = model.spec;
 
     const awaited = awaitingCentre.current && regionBox(diagram, awaitingCentre.current);
     awaitingCentre.current = null;
 
     if (awaited) frame(awaited);
     else if (!camera.userControlled) settle();
-  }, [diagram, settle, frame, camera.userControlled]);
+  }, [diagram, model.spec, settle, frame, camera.userControlled]);
 
   const [following, setFollowing] = useState(false);
   const [scene, setScene] = useState<HTMLDivElement | null>(null);
