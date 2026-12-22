@@ -183,7 +183,11 @@ impl ListCommand {
         let filter = self.build_filter()?;
 
         // Use the service layer to execute the query
-        let results = services.list_tasks(&filter).await?;
+        let results = services
+            .list_tasks_for_display(&filter, |id, error| {
+                eprintln!("warning: skipping task {id}: {error}");
+            })
+            .await?;
 
         // Convert service TaskSummary to CLI TaskSummary
         Ok(results.into_iter().map(TaskSummary::from).collect())

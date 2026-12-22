@@ -144,7 +144,10 @@ impl GraphqlClient {
         variables
     }
 
-    async fn fetch_task_list(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
+    async fn fetch_task_list<T: serde::de::DeserializeOwned>(
+        &self,
+        filter: &TaskFilter,
+    ) -> ServiceResult<Vec<T>> {
         let variables = self.filter_to_variables(filter);
         let query = with_fragments(tasks::LIST_TASKS, &[tasks::TASK_LIST_FIELDS]);
         Ok(self.execute(&query, variables, "tasks").await?)
@@ -419,6 +422,28 @@ impl GraphqlClient {
     pub async fn list_tasks(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
         in_memory!(self, list_tasks(filter));
         let tasks = self.fetch_task_list(filter).await?;
+        Ok(self.fetch_lookups().await.hydrate_all(tasks))
+    }
+
+    pub async fn list_tasks_for_display(
+        &self,
+        filter: &TaskFilter,
+        mut report_invalid: impl FnMut(&str, serde_json::Error),
+    ) -> ServiceResult<Vec<Task>> {
+        in_memory!(self, list_tasks(filter));
+        let rows = self.fetch_task_list::<Value>(filter).await?;
+        let mut tasks = Vec::with_capacity(rows.len());
+
+        for row in rows {
+            match Task::deserialize(&row) {
+                Ok(task) => tasks.push(task),
+                Err(error) => {
+                    let id = row.get("id").and_then(Value::as_str).unwrap_or("<unknown>");
+                    report_invalid(id, error);
+                }
+            }
+        }
+
         Ok(self.fetch_lookups().await.hydrate_all(tasks))
     }
 
@@ -1879,6 +1904,53 @@ mod tests {
                 !query.contains(detail_field),
                 "list query requested {detail_field}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn display_list_preserves_valid_rows_and_reports_each_invalid_id_in_order() {
+        let server = MockServer::start().await;
+        mount_empty_lookups(&server).await;
+        let service = create_wiremock_service(&server.uri());
+        let filter = TaskFilter::default();
+
+        for mask in 1..8 {
+            let mut rows = Vec::new();
+            let mut expected = Vec::new();
+            let mut rejected = Vec::new();
+
+            for (index, title) in ["First", "Second", "Third"].into_iter().enumerate() {
+                let mut row = gql_task_data(title, title);
+                if mask & (1 << index) == 0 {
+                    expected.push(title);
+                } else {
+                    rejected.push(fid(title));
+                    match index {
+                        0 => row["priority"] = json!("Some(High)"),
+                        1 => row["level"] = json!("Some(Epic)"),
+                        _ => row["title"] = Value::Null,
+                    }
+                }
+                rows.push(row);
+            }
+
+            let _response = Mock::given(body_string_contains("ListTasks"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": { "tasks": rows }
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            let mut reported = Vec::new();
+            let tasks = service
+                .list_tasks_for_display(&filter, |id, _| reported.push(id.to_owned()))
+                .await
+                .unwrap();
+
+            let titles: Vec<_> = tasks.iter().map(|task| task.title.as_str()).collect();
+            assert_eq!(titles, expected);
+            assert_eq!(reported, rejected);
+            assert!(service.list_tasks(&filter).await.is_err());
         }
     }
 
