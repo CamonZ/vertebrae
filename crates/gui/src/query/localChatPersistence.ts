@@ -130,25 +130,22 @@ function writeSessions(sessions: Record<string, ChatSession>): Promise<boolean> 
   return scheduleIndexSave();
 }
 
-function deduplicateDefaultEmptyLocalChatSessions(sessions: Record<string, ChatSession>): {
-  sessions: Record<string, ChatSession>;
-  changed: boolean;
-} {
+// A draft can still be open in a pane while another draft is created.
+// Evict only the cached placeholder. A catalog deletion is permanent and
+// would reject a later transcript save from that pane, even across restarts.
+function pruneDuplicateDrafts(sessions: Sessions): Sessions {
   const discussed = discussedChatIds(Object.values(sessions));
   const projects = new Set<string | null>();
-  let changed = false;
   for (const session of Object.values(sessions).sort(compareLocalChatSessionRecency)) {
-    if (session.status !== "open" || !isDefaultEmptyLocalChatSession(session, discussed)) continue;
+    if (session.status !== "open" || session.queuedMessages?.length || !isDefaultEmptyLocalChatSession(session, discussed)) continue;
     const project = normalizeProjectPath(session.projectPath);
     if (projects.has(project)) {
       Reflect.deleteProperty(sessions, session.id);
-      pendingDeletedIds.add(session.id);
       pendingChangedIds.delete(session.id);
-      changed = true;
     }
     projects.add(project);
   }
-  return { sessions, changed };
+  return sessions;
 }
 
 function scheduleIndexSave(): Promise<boolean> {
@@ -209,9 +206,7 @@ export async function loadCatalog(signal: AbortSignal) {
   const { sessions: loaded, hydrated } = await readIndex("loadLocalChatSessionIndex");
   signal.throwIfAborted();
   const data = visibleSessions({ ...loaded, ...readSessions() });
-  const { sessions, changed } = deduplicateDefaultEmptyLocalChatSessions(data);
-  if (changed && hydrated) void scheduleIndexSave();
-  return { sessions, hydrated };
+  return { sessions: pruneDuplicateDrafts(data), hydrated };
 }
 
 function visibleSessions(sessions: Record<string, ChatSession>) {
@@ -243,7 +238,8 @@ export async function refreshLocalChatSessionIndex(isCurrent: () => boolean) {
   }
 
   const sessions = visibleSessions(merged);
-  replaceSessions(sessions, true);
+  // Runtime recovery interprets missing IDs as deletions. Prune only the cache copy.
+  replaceSessions(pruneDuplicateDrafts({ ...sessions }), true);
   return sessions;
 }
 
@@ -282,7 +278,7 @@ function saveSession(sessions: Sessions, next: ChatSession, previous?: ChatSessi
   pendingDeletedIds.delete(next.id);
   pendingChangedIds.set(next.id, next);
   clearLocalChatSessionCleared(next.id);
-  return writeSessions(deduplicateDefaultEmptyLocalChatSessions(sessions).sessions);
+  return writeSessions(pruneDuplicateDrafts(sessions));
 }
 
 function removeSession(id: string, previous?: ChatSession) {

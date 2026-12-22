@@ -128,6 +128,15 @@ it("retains durable and named chats and only the newest automatic placeholder pe
   expect(Object.keys(readSessions()).sort()).toEqual(["closed", "durable", "named", "newer", "other"]);
   expect(listPersistedLocalChatSessions("/a").map((s) => s.id)).toEqual(["durable"]);
   expect(latestPersisted("/a")?.id).toBe("newer");
+  expect(vi.mocked(commands).saveLocalChatSessionIndex.mock.calls).toHaveLength(0);
+  vi.spyOn(commands, "recoverLocalChatSessionIndex").mockResolvedValue(ok([
+    row("older", placeholder),
+    row("newer", { ...placeholder, updatedAt: "2026-01-01T00:00:00.123Z" }),
+  ]));
+  const recovered = await refreshLocalChatSessionIndex(() => true);
+  expect(recovered).toHaveProperty("older");
+  expect(Object.keys(readSessions())).toEqual(["newer"]);
+  expect(vi.mocked(commands).saveLocalChatSessionIndex.mock.calls).toHaveLength(0);
 });
 
 it("keeps transcripts and runtime state out of shared metadata and honors explicit clears", async () => {
@@ -172,4 +181,50 @@ it.each(["recovery", "event"])("retries an offline edit in the corrected project
   expect(latestPersisted("/a")).toBeUndefined();
   expect(latestPersisted("/b")).toMatchObject({ label: edited.label, id: edited.id });
   expect(save.mock.calls.at(-1)?.[0].sessions).toEqual([{ ...save.mock.calls.at(0)?.[0].sessions.at(0), projectPath: "/b" }]);
+});
+
+it("keeps a synced draft writable when it gains a transcript during duplicate cleanup", async () => {
+  const draft = { label: "New Chat", harness: "codex" as const, providerResumeId: null };
+  const remote = new Map<string, LocalChatSessionIndexEntry>();
+  const deleted = new Set<string>();
+  const save = vi.spyOn(commands, "saveLocalChatSessionIndex");
+  let release = () => {};
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  save.mockImplementation(async ({ sessions, deletedIds, changedIds }) => {
+    if (changedIds?.includes("newer")) await delayed;
+    // The catalog ignores subsequent edits to a tombstoned chat.
+    for (const id of deletedIds ?? []) {
+      remote.delete(id);
+      deleted.add(id);
+    }
+    for (const session of sessions) {
+      if (!deleted.has(session.id) && changedIds?.includes(session.id)) remote.set(session.id, session);
+    }
+    return ok(null);
+  });
+  vi.mocked(commands).loadLocalChatSessionIndex.mockImplementation(() => Promise.resolve(ok([...remote.values()])));
+  await persistLocalChatSession(chat("original", draft));
+  const cleanup = persistLocalChatSession(chat("newer", { ...draft, updatedAt: "2026-01-02T00:00:00Z" }));
+  await waitFor(() => { expect(save).toHaveBeenCalledTimes(2); });
+  expect(readSessions()).not.toHaveProperty("original");
+  const populated = chat("original", {
+    association: { ticketId: "ticket" },
+    providerResumeId: "resume",
+    messages: Array.from({ length: 946 }, () => ({ kind: "user", text: "fixture", timestamp: "2026-01-03T00:00:00Z" })),
+  });
+  const edit = persistLocalChatSession(populated);
+  release();
+  expect(await Promise.all([cleanup, edit])).toEqual([true, true]);
+  queryClient.clear();
+  await hydrateLocalChatSessionIndex();
+  expect(listPersistedLocalChatSessions("/a")).toMatchObject([{
+    id: "original", harness: "claude", providerResumeId: "resume", messageCount: 946, association: { ticketId: "ticket" },
+  }]);
+  expect(deleted.size).toBe(0);
+  removePersistedLocalChatSession("original");
+  await retryCatalogSave();
+  queryClient.clear();
+  await hydrateLocalChatSessionIndex();
+  expect(deleted.has("original")).toBe(true);
+  expect(readSessions()).not.toHaveProperty("original");
 });
