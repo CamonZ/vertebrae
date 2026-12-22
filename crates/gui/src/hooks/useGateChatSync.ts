@@ -23,16 +23,33 @@ function boundRunIds(): string[] {
   return [...runIds].sort();
 }
 
-function resolveSessionGate(sessionId: string, executions: readonly StepExecution[]) {
+function withProjectId(gate: LocalChatGateBinding, run: TaskRun): LocalChatGateBinding {
+  const projectId = gate.project_id ?? run.project_id;
+  return projectId && !gate.project_id ? { ...gate, project_id: projectId } : gate;
+}
+
+function resolveSessionGate(
+  sessionId: string,
+  run: TaskRun,
+  executions: readonly StepExecution[]
+) {
   const saved = lookupChat(sessionId)?.gate;
-  if (!saved || saved.step_id) return saved;
+  if (!saved) return saved;
+  if (saved.step_id) {
+    const updated = withProjectId(saved, run);
+    if (updated !== saved) useChatStore.getState().setGateChatBinding(sessionId, updated);
+    return updated;
+  }
 
   const execution = executions.find(
     (e) => e.task_run_id === saved.task_run_id && e.id === saved.execution_id && e.step_type === "human_input"
   );
   if (!execution?.step_id) return null;
 
-  const gate = { ...saved, step_id: execution.step_id, step_name: execution.step_name };
+  const gate = withProjectId(
+    { ...saved, step_id: execution.step_id, step_name: execution.step_name },
+    run
+  );
   useChatStore.getState().setGateChatBinding(sessionId, gate);
   return gate;
 }
@@ -43,7 +60,7 @@ function syncBoundSession(
   executions: readonly StepExecution[],
   waitingGate: LocalChatGateBinding | null
 ): Promise<void> | null {
-  const gate = resolveSessionGate(sessionId, executions);
+  const gate = resolveSessionGate(sessionId, run, executions);
   if (!gate) return null;
 
   const status = deriveGateChatStatus(gate, run, executions);

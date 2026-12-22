@@ -79,13 +79,12 @@ pub async fn release_local_chat_standby(
 #[tauri::command]
 #[specta::specta]
 pub async fn create_local_chat_session(
-    state: State<'_, AppState>,
     local_chat_manager: State<'_, LocalChatSessionManager>,
     app_handle: tauri::AppHandle,
     mut input: CreateLocalChatSessionInput,
 ) -> Result<(), LocalChatSessionError> {
     if let Some(gate) = input.gate {
-        input.gate = Some(validate_gate_binding(&state, gate).await?);
+        input.gate = Some(validate_gate_binding(gate, input.project_id.as_deref()).await?);
     }
 
     local_chat_manager.create_session(input, app_handle).await
@@ -97,12 +96,11 @@ pub async fn create_local_chat_session(
 #[tauri::command]
 #[specta::specta]
 pub async fn refresh_local_chat_session_gate(
-    state: State<'_, AppState>,
     local_chat_manager: State<'_, LocalChatSessionManager>,
     backend_session_id: String,
     gate: LocalChatGateBinding,
 ) -> Result<bool, LocalChatSessionError> {
-    let gate = validate_gate_binding(&state, gate).await?;
+    let gate = validate_gate_binding(gate, None).await?;
     local_chat_manager
         .refresh_gate(&backend_session_id, gate)
         .await

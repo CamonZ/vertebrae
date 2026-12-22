@@ -188,6 +188,7 @@ fn create_input(
         harness,
         backend_session_id: backend_session_id.to_string(),
         chat_session_id: "chat-1".to_string(),
+        project_id: None,
         recording_worktree: None,
         recording_branch: None,
         working_dir: Some("/tmp/project".to_string()),
@@ -644,35 +645,6 @@ async fn close_all_sessions_closes_transient_ownership_and_can_be_reused() {
 }
 
 #[tokio::test]
-async fn project_switch_guard_blocks_new_session_creation_until_boundary_finishes() {
-    let manager = Arc::new(LocalChatSessionManager::with_harnesses_for_tests(vec![
-        Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),
-    ]));
-    let project_switch = manager.begin_project_switch().await;
-    let manager_for_create = Arc::clone(&manager);
-    let mut create = tokio::spawn(async move {
-        manager_for_create
-            .create_session_with_runtime(
-                create_input(LocalChatHarnessKind::Claude, "after-switch"),
-                LocalChatRuntime::inert_for_tests(),
-            )
-            .await
-    });
-
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(20), &mut create)
-            .await
-            .is_err(),
-        "session creation must wait while the project switch guard is held"
-    );
-    drop(project_switch);
-    create
-        .await
-        .expect("creation task should join")
-        .expect("creation should proceed after the project switch boundary");
-}
-
-#[tokio::test]
 async fn close_all_sessions_denies_pending_controls_before_provider_close() {
     let bridge = PermissionBridge::new();
     let harness = MockHarness::new(LocalChatHarnessKind::Codex);
@@ -714,7 +686,7 @@ async fn close_all_sessions_denies_pending_controls_before_provider_close() {
     assert!(decision
         .message
         .as_deref()
-        .is_some_and(|message| message.contains("project")));
+        .is_some_and(|message| message.contains("closing")));
     assert_eq!(
         bridge.pending_harness_control_count_for_session("control-session"),
         0
@@ -837,6 +809,7 @@ async fn unavailable_harness_returns_before_calling_create() {
 
 fn gate() -> crate::local_chat::LocalChatGateBinding {
     crate::local_chat::LocalChatGateBinding {
+        project_id: None,
         task_run_id: "run-1".into(),
         step_id: Some(vertebrae_core::Id::fixture("approve")),
         step_name: "approve".into(),

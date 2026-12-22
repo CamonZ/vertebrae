@@ -297,3 +297,15 @@ test.each(["accepted", "declined", "rejected"] as const)(
     expect(takeStandbyId("chat-here")).toBe(standing);
   }
 );
+
+test("sessionLaunchInput forwards explicit project_id from gate binding", () => {
+  const gateSession = {
+    id: "chat-gate", harness: "claude", projectPath: "/project-a", messages: [],
+    gate: { task_run_id: "run-1", execution_id: "exec-1", step_id: "step-1", step_name: "approve", artifact: "approval", project_id: "proj-a-id" },
+    gateStatus: { phase: "drafting", attempt: 1, waitingExecutionId: "exec-1" },
+  } as unknown as ChatSession;
+
+  const input = sessionLaunchInput(gateSession, "backend-1", "/project-a");
+  expect(input.project_id).toBe("proj-a-id");
+  expect(input.gate?.project_id).toBe("proj-a-id");
+});

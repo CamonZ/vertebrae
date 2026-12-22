@@ -115,7 +115,7 @@ impl Info {
                 })
                 .collect(),
             ),
-            personality_options: Some(caps.output_styles.clone()),
+            personality_options: Some(super::claude::args::builtin_claude_output_styles()),
             supports_resume: true,
         }
     }

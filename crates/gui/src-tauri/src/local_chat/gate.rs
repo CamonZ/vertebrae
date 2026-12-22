@@ -6,7 +6,6 @@
 //! draftable gate, else the one `vtb artifact add` that resolves it.
 
 use super::LocalChatSessionError;
-use crate::commands::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use specta::Type;
@@ -16,6 +15,11 @@ use specta::Type;
 /// and `output_schema` describe the execution currently waiting there.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub struct LocalChatGateBinding {
+    /// Sacrum project ID that owns `task_run_id`. Required for gate validation
+    /// so validation is independent of the GUI's currently selected project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub project_id: Option<String>,
     pub task_run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_id: Option<vertebrae_core::StepId>,
@@ -114,14 +118,46 @@ pub struct LocalChatGateRevision {
 }
 
 pub(crate) async fn validate_gate_binding(
-    state: &AppState,
+    mut supplied: LocalChatGateBinding,
+    session_project_id: Option<&str>,
+) -> Result<LocalChatGateBinding, LocalChatSessionError> {
+    let project_id = non_blank(supplied.project_id.as_deref())
+        .or_else(|| non_blank(session_project_id))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            LocalChatSessionError::StartFailed(
+                "Cannot validate gate chat without an explicit project_id".into(),
+            )
+        })?;
+    supplied.project_id = Some(project_id.clone());
+
+    let service = load_project_sacrum_client(&project_id)?;
+    validate_gate_binding_with_service(&service, supplied).await
+}
+
+fn load_project_sacrum_client(
+    project_id: &str,
+) -> Result<vertebrae_sacrum_client::GraphqlClient, LocalChatSessionError> {
+    let config_file = vertebrae_sacrum_client::load_config_file().map_err(gate_error)?;
+    let slug = config_file
+        .projects
+        .iter()
+        .find(|(_, section)| section.id == project_id)
+        .map(|(slug, _)| slug.clone())
+        .ok_or_else(|| {
+            LocalChatSessionError::StartFailed(format!(
+                "Failed to validate gate chat: project '{project_id}' is not registered"
+            ))
+        })?;
+    let config =
+        vertebrae_sacrum_client::SacrumConfig::load_for_project(&slug).map_err(gate_error)?;
+    Ok(vertebrae_sacrum_client::GraphqlClient::new(config))
+}
+
+async fn validate_gate_binding_with_service(
+    service: &vertebrae_sacrum_client::GraphqlClient,
     supplied: LocalChatGateBinding,
 ) -> Result<LocalChatGateBinding, LocalChatSessionError> {
-    let service = state.services.read().await.clone().ok_or_else(|| {
-        LocalChatSessionError::StartFailed(
-            "No project selected. Please select a project first.".into(),
-        )
-    })?;
     let run = supplied.task_run_id.parse().map_err(gate_error)?;
     let trace = service.task_run_trace(run).await.map_err(gate_error)?;
     canonical_gate_binding(trace, supplied)
@@ -172,6 +208,15 @@ fn waiting_gate<'a>(
             LocalChatSessionError::StartFailed("The human input gate is no longer waiting".into())
         })?;
 
+    if let Some(expected_project_id) = non_blank(supplied.project_id.as_deref()) {
+        if run.project_id.to_string() != expected_project_id {
+            return Err(LocalChatSessionError::StartFailed(format!(
+                "The gate chat project_id '{expected_project_id}' does not match task run project '{}'",
+                run.project_id
+            )));
+        }
+    }
+
     if run
         .latest_step_execution_id
         .is_some_and(|id| id != execution_id)
@@ -216,6 +261,7 @@ fn canonical_gate_binding(
     })?;
 
     Ok(LocalChatGateBinding {
+        project_id: supplied.project_id,
         task_run_id: supplied.task_run_id,
         step_id: execution.step_id,
         step_name: execution.step_name.clone(),
@@ -819,6 +865,7 @@ mod tests {
 
     fn gate() -> LocalChatGateBinding {
         LocalChatGateBinding {
+            project_id: None,
             task_run_id: "run-1".into(),
             step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),
@@ -1265,6 +1312,7 @@ mod binding_tests {
 
     fn supplied_gate() -> LocalChatGateBinding {
         LocalChatGateBinding {
+            project_id: None,
             task_run_id: vertebrae_core::fixture_id("run-1"),
             step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),
@@ -1387,5 +1435,94 @@ mod binding_tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn validate_gate_binding_requires_explicit_project_id() {
+        let err = validate_gate_binding(supplied_gate(), None)
+            .await
+            .expect_err("missing project_id must fail");
+        assert!(
+            err.to_string().contains("explicit project_id"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn validate_gate_binding_uses_explicit_project_id_independent_of_gui_selection() {
+        let server = wiremock::MockServer::start().await;
+        let response_body = serde_json::json!({
+            "data": {
+                "task_run_trace": gate_trace(vertebrae_core::TaskRunStatus::Waiting, false)
+            }
+        });
+
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::header(
+                "authorization",
+                "Bearer test-token",
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(response_body))
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let prev_home = std::env::var_os("HOME");
+        let prev_xdg = std::env::var_os("XDG_CONFIG_HOME");
+        let prev_vtb_url = std::env::var_os("VTB_URL");
+        std::env::set_var("HOME", tmp.path());
+        std::env::set_var("XDG_CONFIG_HOME", tmp.path().join(".config"));
+        std::env::remove_var("VTB_URL");
+
+        let config_file_path =
+            vertebrae_sacrum_client::config_path().expect("config_path should resolve");
+        if let Some(parent) = config_file_path.parent() {
+            std::fs::create_dir_all(parent).expect("create config dir");
+        }
+        let project_a_id = vertebrae_core::fixture_id("project").to_string();
+        let project_b_id = vertebrae_core::fixture_id("project-b").to_string();
+        std::fs::write(
+            &config_file_path,
+            format!(
+                "[sacrum]\nurl = \"{}\"\ntoken = \"test-token\"\n\n[projects.project-a]\nid = \"{}\"\npath = \"/tmp/project-a\"\n\n[projects.project-b]\nid = \"{}\"\npath = \"/tmp/project-b\"\n",
+                server.uri(),
+                project_a_id,
+                project_b_id,
+            ),
+        )
+        .expect("write config.toml");
+
+        let mut supplied = supplied_gate();
+        supplied.project_id = Some(project_a_id.clone());
+        let validated = validate_gate_binding(supplied, None).await;
+
+        let mut mismatched = supplied_gate();
+        mismatched.project_id = Some(project_b_id.clone());
+        let rejected = validate_gate_binding(mismatched, None).await;
+
+        match prev_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        match prev_xdg {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        match prev_vtb_url {
+            Some(v) => std::env::set_var("VTB_URL", v),
+            None => std::env::remove_var("VTB_URL"),
+        }
+
+        let validated = validated.expect("gate validation for project A should succeed");
+        assert_eq!(validated.project_id.as_deref(), Some(project_a_id.as_str()));
+        assert_eq!(validated.artifact, "approval");
+        assert!(validated.question.is_some());
+
+        let err = rejected.expect_err("cross-project gate validation must be rejected");
+        assert!(
+            matches!(err, LocalChatSessionError::StartFailed(ref msg) if msg.contains(&project_b_id) && msg.contains(&project_a_id)),
+            "expected project_id mismatch error, got {err:?}"
+        );
     }
 }

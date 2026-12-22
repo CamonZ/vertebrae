@@ -148,4 +148,33 @@ describe("useGateChatSync", () => {
     expect(getSession(id).gateStatus?.phase).toBe("closed");
     unmount();
   });
+
+  it("backfills project_id onto legacy persisted gate bindings during sync", async () => {
+    const id = await idleGateChat();
+    const gate = getSession(id).gate;
+    if (!gate) throw new Error("Missing gate");
+    const legacyGate = { ...gate };
+    delete legacyGate.project_id;
+    useChatStore.getState().setGateChatBinding(id, legacyGate);
+    expect(getSession(id).gate?.project_id).toBeUndefined();
+
+    mocks.getTaskRunTrace.mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        root_task_run_id: "run-1",
+        task_runs: [
+          {
+            id: "run-1",
+            project_id: "proj-legacy-id",
+            status: "waiting",
+            latest_step_execution_id: "gate-1",
+          } as TaskRun,
+        ],
+        step_executions: [attempt("gate-1", 0)],
+      },
+    });
+
+    await syncGateChatsForRun("run-1");
+    expect(getSession(id).gate?.project_id).toBe("proj-legacy-id");
+  });
 });

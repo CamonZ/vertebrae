@@ -127,6 +127,10 @@ pub struct CreateLocalChatSessionInput {
     /// Persistent chat session this runtime serves; Vertebrae-owned
     /// records such as tool-call annotations are keyed by it.
     pub chat_session_id: String,
+    /// Explicit Sacrum project ID that owns this chat session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub project_id: Option<String>,
     /// Git worktree whose per-tool-call changes are recorded: the project
     /// root or one of its worktrees. Absent leaves recording off.
     #[serde(default)]
