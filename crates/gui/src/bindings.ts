@@ -2594,6 +2594,10 @@ export type CreateLocalChatSessionInput = { discussion?: boolean; harness: Local
  */
 chat_session_id: string; 
 /**
+ * Explicit Sacrum project ID that owns this chat session.
+ */
+project_id?: string | null;
+/**
  * Git worktree whose per-tool-call changes are recorded: the project
  * root or one of its worktrees. Absent leaves recording off.
  */
@@ -3390,7 +3394,12 @@ export type LocalChatFileChangeEvent = { backend_session_id: string; harness: Lo
  * by `task_run_id` + `step_id`; `execution_id`, `artifact`, `role`, `question`
  * and `output_schema` describe the execution currently waiting there.
  */
-export type LocalChatGateBinding = { task_run_id: string; step_id?: string | null; step_name: string; 
+export type LocalChatGateBinding = {
+/**
+ * Sacrum project ID that owns `task_run_id`. Required for gate validation
+ * so validation is independent of the GUI's currently selected project.
+ */
+project_id?: string | null; task_run_id: string; step_id?: string | null; step_name: string;
 /**
  * The waiting execution the resolution is attached to.
  */

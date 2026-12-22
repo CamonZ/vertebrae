@@ -32,6 +32,7 @@ export function gateChatBinding(
   if (!executionId || !execution.step_id || !stepName || !artifact?.trim()) return null;
 
   return {
+    project_id: run.project_id,
     task_run_id: run.id,
     step_id: execution.step_id,
     step_name: stepName,

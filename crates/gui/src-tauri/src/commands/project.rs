@@ -265,7 +265,6 @@ async fn get_or_create_project(
 #[specta::specta]
 pub async fn remove_project(
     state: State<'_, AppState>,
-    local_chat_manager: State<'_, LocalChatSessionManager>,
     socket_state: State<'_, tokio::sync::Mutex<crate::websocket_client::SacrumSocket>>,
     slug: String,
 ) -> Result<(), CommandError> {
@@ -284,8 +283,6 @@ pub async fn remove_project(
 
     let removing_current = state.project_config.get_current_project().as_deref() == Some(&slug);
     if removing_current {
-        log::info!("[LOCAL_CHAT] Closing sessions before removing current project {slug}");
-        let _project_switch = local_chat_manager.begin_project_switch().await;
         state
             .project_config
             .set_current_project(None)
@@ -403,22 +400,13 @@ async fn sync_realtime_socket(
     }
 }
 
-/// Select a project and report whether it shares the previous authenticated connection.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_current_project(
-    app_handle: tauri::AppHandle,
-    state: State<'_, AppState>,
-    local_chat_manager: State<'_, LocalChatSessionManager>,
-    socket_state: State<'_, tokio::sync::Mutex<crate::websocket_client::SacrumSocket>>,
+pub(crate) async fn apply_project_switch(
+    state: &AppState,
     slug: Option<String>,
+    sacrum_config: Option<&vertebrae_sacrum_client::SacrumConfig>,
 ) -> Result<ProjectSelection, CommandError> {
-    log::info!("set_current_project called with slug: {:?}", slug);
-
-    let sacrum_config = load_project_sacrum_config(slug.as_deref())?;
-    let selection = local_chat_manager.lock_project_selection().await;
     let client = sacrum_config
-        .clone()
+        .cloned()
         .map(vertebrae_sacrum_client::GraphqlClient::new);
     let scope = client
         .as_ref()
@@ -442,12 +430,6 @@ pub async fn set_current_project(
         .set_current_project(slug.clone())
         .map_err(|e| CommandError { message: e })?;
 
-    if !same_connection {
-        local_chat_manager.retire_project_sessions(&selection).await;
-    }
-
-    sync_realtime_socket(&socket_state, &app_handle, sacrum_config.as_ref()).await;
-
     let mut service_lock = state.services.write().await;
     let mut client_lock = state.sacrum_client.write().await;
     let client_arc = client.map(std::sync::Arc::new);
@@ -458,6 +440,24 @@ pub async fn set_current_project(
         scope,
         same_connection,
     })
+}
+
+/// Select a project and report whether it shares the previous authenticated connection.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_current_project(
+    app_handle: tauri::AppHandle,
+    state: State<'_, AppState>,
+    socket_state: State<'_, tokio::sync::Mutex<crate::websocket_client::SacrumSocket>>,
+    slug: Option<String>,
+) -> Result<ProjectSelection, CommandError> {
+    log::info!("set_current_project called with slug: {:?}", slug);
+
+    let sacrum_config = load_project_sacrum_config(slug.as_deref())?;
+    let selection = apply_project_switch(&state, slug, sacrum_config.as_ref()).await?;
+    sync_realtime_socket(&socket_state, &app_handle, sacrum_config.as_ref()).await;
+
+    Ok(selection)
 }
 
 /// Check if a project is currently selected and database is connected

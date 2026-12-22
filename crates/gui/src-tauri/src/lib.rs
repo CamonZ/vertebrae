@@ -27,7 +27,6 @@ pub mod worktree_watch;
 #[cfg(test)]
 pub use vertebrae_sacrum_client::test_support as mock;
 
-use std::path::PathBuf;
 use tokio::sync::RwLock;
 
 use specta_typescript::Typescript;
@@ -512,9 +511,7 @@ fn setup_application(
     let project_config = ProjectConfig::new()
         .map_err(|error| format!("Failed to initialize project config: {error}"))?;
     let current_slug = project_config.get_current_project();
-    let compatibility_working_dir =
-        resolve_compatibility_working_dir(&project_config, current_slug.as_deref());
-    let claude_startup_capabilities = resolve_claude_capabilities(&compatibility_working_dir);
+    let claude_startup_capabilities = resolve_claude_capabilities();
 
     let sacrum_config = load_startup_sacrum_config(current_slug.as_deref());
     let (service, client_arc) = match sacrum_config.as_ref() {
@@ -596,44 +593,13 @@ fn init_startup_telemetry_and_providers(
     provider_profiles
 }
 
-fn resolve_compatibility_working_dir(
-    project_config: &ProjectConfig,
-    current_slug: Option<&str>,
-) -> PathBuf {
-    current_slug
-        .and_then(|slug| {
-            project_config
-                .get_projects()
-                .into_iter()
-                .find(|project| project.slug == slug)
-        })
-        .map(|project| PathBuf::from(project.path))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-fn resolve_claude_capabilities(working_dir: &std::path::Path) -> ClaudeStartupCapabilities {
-    let capabilities = ClaudeStartupCapabilities::resolve(working_dir);
+fn resolve_claude_capabilities() -> ClaudeStartupCapabilities {
+    let capabilities = ClaudeStartupCapabilities::resolve();
     if let Some(diagnostic) = &capabilities.shell_environment.diagnostic {
         log::warn!("[STARTUP] Using the GUI environment after shell startup failure: {diagnostic}");
     }
-    match (
-        &capabilities.plugin_resolution.plugin_root,
-        &capabilities.plugin_resolution.warning,
-    ) {
-        (Some(plugin_root), _) => log::info!(
-            "[STARTUP] Cached Claude installed-skill compatibility: {}",
-            plugin_root.display()
-        ),
-        (None, Some(warning)) => {
-            log::warn!("[STARTUP] Cached Claude installed-skill compatibility: {warning}")
-        }
-        (None, None) => {
-            log::info!("[STARTUP] Cached Claude installed-skill compatibility: unavailable")
-        }
-    }
     log::info!(
-        "[STARTUP] Claude provider, compatibility, and skill discovery are cached until restart"
+        "[STARTUP] Claude binary discovery cached; plugin and output-style discovery are scoped per project root"
     );
     capabilities
 }

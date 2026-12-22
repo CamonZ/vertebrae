@@ -17,6 +17,7 @@ function optionalSessionLaunchFields(
       : {}),
     ...(session.providerId ? { provider_id: session.providerId } : {}),
     ...(session.discussion ? { discussion: true } : {}),
+    ...(session.gate?.project_id ? { project_id: session.gate.project_id } : {}),
     // A gate that no longer waits would fail validation; the chat resumes
     // unbound and re-entry rebinds it live.
     ...(session.gate && gateChatAcceptsSubmission(session.gateStatus)

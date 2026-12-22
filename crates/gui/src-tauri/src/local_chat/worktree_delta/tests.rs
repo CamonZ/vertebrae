@@ -1035,6 +1035,7 @@ fn input(
         harness: LocalChatHarnessKind::Claude,
         backend_session_id: backend.into(),
         chat_session_id: chat.into(),
+        project_id: None,
         recording_worktree: worktree.map(|path| path.to_string_lossy().into_owned()),
         recording_branch: worktree.and_then(|path| git::branch(path).unwrap()),
         working_dir: Some(project.to_string_lossy().into_owned()),
@@ -1229,7 +1230,7 @@ async fn recording_target_contract_validates_switches_and_clears() {
 }
 
 #[tokio::test]
-async fn close_project_switch_and_shutdown_stop_recording() {
+async fn close_close_all_and_shutdown_stop_recording() {
     let (_repo, project) = repo();
     let (_annotations, store) = store();
     let manager = manager(&store);
@@ -1253,7 +1254,7 @@ async fn close_project_switch_and_shutdown_stop_recording() {
     .await;
     switched.root(tool_call("toolu_switch", "Bash")).await;
     tool_starts().await;
-    drop(manager.begin_project_switch().await);
+    manager.close_all_sessions().await;
     write(&project, "switch.txt", "x\n");
     switched.root(tool_output("toolu_switch")).await;
 
@@ -1271,6 +1272,99 @@ async fn close_project_switch_and_shutdown_stop_recording() {
     assert!(closed.annotations().is_empty());
     assert!(switched.annotations().is_empty());
     assert!(shut.annotations().is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn project_switch_and_removal_leave_live_session_running_and_recording() {
+    use tauri::Manager as _;
+
+    let (_repo_a, project_a) = repo();
+    let (_repo_b, project_b) = repo();
+    let (_annotations, store) = store();
+    let manager = manager(&store);
+
+    let tmp_home = tempfile::tempdir().expect("tempdir");
+    let prev_home = std::env::var_os("HOME");
+    let prev_xdg = std::env::var_os("XDG_CONFIG_HOME");
+    std::env::set_var("HOME", tmp_home.path());
+    std::env::set_var("XDG_CONFIG_HOME", tmp_home.path().join(".config"));
+
+    let config_file_path =
+        vertebrae_sacrum_client::config_path().expect("config_path should resolve");
+    if let Some(parent) = config_file_path.parent() {
+        std::fs::create_dir_all(parent).expect("create config dir");
+    }
+    std::fs::write(
+        &config_file_path,
+        format!(
+            "[sacrum]\nurl = \"http://127.0.0.1:4000\"\ntoken = \"test-token\"\n\n[projects.project-a]\nid = \"proj-a\"\npath = \"{}\"\n\n[projects.project-b]\nid = \"proj-b\"\npath = \"{}\"\n",
+            project_a.display(),
+            project_b.display(),
+        ),
+    )
+    .expect("write config.toml");
+
+    let app_state = crate::AppState {
+        services: tokio::sync::RwLock::new(None),
+        sacrum_client: tokio::sync::RwLock::new(None),
+        project_config: crate::project_config::ProjectConfig::new().expect("project config"),
+    };
+    let app = tauri::test::mock_builder()
+        .manage(app_state)
+        .manage(tokio::sync::Mutex::new(
+            crate::websocket_client::SacrumSocket::disconnected(),
+        ))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build mock app");
+
+    let state: tauri::State<'_, crate::AppState> = app.state();
+    let socket_state: tauri::State<'_, tokio::sync::Mutex<crate::websocket_client::SacrumSocket>> =
+        app.state();
+
+    // Start a live recording session in project A's worktree.
+    let session = start(
+        &manager,
+        &store,
+        input("b-live", "chat-live", &project_a, Some(&project_a)),
+    )
+    .await;
+
+    // Switch active GUI project to project B, then remove project B.
+    let cfg_b = vertebrae_sacrum_client::SacrumConfig::load_for_project("project-b")
+        .expect("load project-b config");
+    crate::commands::apply_project_switch(&state, Some("project-b".into()), Some(&cfg_b))
+        .await
+        .expect("switch to project-b");
+    assert_eq!(
+        state.project_config.get_current_project().as_deref(),
+        Some("project-b")
+    );
+
+    crate::commands::remove_project(state.clone(), socket_state, "project-b".into())
+        .await
+        .expect("remove project-b");
+    assert_eq!(state.project_config.get_current_project(), None);
+
+    // Restore env before assertions.
+    match prev_home {
+        Some(v) => std::env::set_var("HOME", v),
+        None => std::env::remove_var("HOME"),
+    }
+    match prev_xdg {
+        Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+        None => std::env::remove_var("XDG_CONFIG_HOME"),
+    }
+
+    // The live session in project A must still be running and recording in its original worktree.
+    session
+        .tool("toolu_after_switch", || {
+            write(&project_a, "after_switch.txt", "still recording\n")
+        })
+        .await;
+
+    let payload = session.annotation("toolu_after_switch").await;
+    assert_eq!(paths(&payload), ["after_switch.txt"]);
 }
 
 #[tokio::test]

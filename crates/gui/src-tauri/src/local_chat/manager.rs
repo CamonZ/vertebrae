@@ -101,10 +101,6 @@ impl Drop for RegisteredRun<'_> {
 
 const LOCAL_CHAT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(crate) struct ProjectSwitchGuard<'a> {
-    _lifecycle: tokio::sync::RwLockWriteGuard<'a, ()>,
-}
-
 impl LocalChatSessionManager {
     pub fn new() -> Self {
         Self::with_harnesses_and_permission_bridge(
@@ -782,28 +778,9 @@ impl LocalChatSessionManager {
 
     pub async fn close_all_sessions(&self) {
         self.close_all_sessions_with_reason(
-            "Local chat session ended because its project is being changed",
+            "Local chat session ended because the application is closing sessions",
         )
         .await;
-    }
-
-    pub(crate) async fn lock_project_selection(&self) -> ProjectSwitchGuard<'_> {
-        ProjectSwitchGuard {
-            _lifecycle: self.lifecycle_gate.write().await,
-        }
-    }
-
-    pub(crate) async fn retire_project_sessions(&self, _selection: &ProjectSwitchGuard<'_>) {
-        self.close_all_sessions_locked(
-            "Local chat session ended because its project is being changed",
-        )
-        .await;
-    }
-
-    pub(crate) async fn begin_project_switch(&self) -> ProjectSwitchGuard<'_> {
-        let selection = self.lock_project_selection().await;
-        self.retire_project_sessions(&selection).await;
-        selection
     }
 
     async fn close_all_sessions_with_reason(&self, permission_message: &str) {

@@ -202,6 +202,7 @@ fn input(
         harness: LocalChatHarnessKind::Claude,
         backend_session_id: id.into(),
         chat_session_id: chat.into(),
+        project_id: None,
         recording_worktree: None,
         recording_branch: None,
         working_dir: Some("/tmp/project".into()),
@@ -366,7 +367,7 @@ fn a_create_takes_only_the_standby_started_for_its_chat_and_launch(tc: TestCase)
                 }
             }
             7 => {
-                drop(runtime.block_on(manager.begin_project_switch()));
+                runtime.block_on(manager.close_all_sessions());
                 expected.extend(live.keys().map(|id| close(id)));
                 expected.extend(standing.iter().map(|standby| close(&standby.id)));
                 live.clear();
@@ -543,6 +544,7 @@ async fn only_ungated_chats_on_harnesses_that_start_ahead_stand_by() {
     ]);
     let gated = CreateLocalChatSessionInput {
         gate: Some(crate::local_chat::LocalChatGateBinding {
+            project_id: None,
             task_run_id: "run".into(),
             step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),

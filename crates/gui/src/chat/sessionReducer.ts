@@ -103,7 +103,11 @@ function settle(s: ChatSession, active: ActiveChatTurn, event: Exclude<TurnEvent
 
 function hasGateBinding(session: ChatSession, binding: NonNullable<ChatSession["gate"]>): boolean {
   const current = session.gate;
-  return current?.execution_id === binding.execution_id && current.step_id === binding.step_id;
+  return (
+    current?.execution_id === binding.execution_id &&
+    current.step_id === binding.step_id &&
+    current.project_id === binding.project_id
+  );
 }
 
 function gate(session: ChatSession, event: GateEvent): ChatSession {
