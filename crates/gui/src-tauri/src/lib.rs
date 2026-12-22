@@ -493,6 +493,7 @@ pub fn run() {
     app.run(handle_run_event);
 }
 
+#[allow(clippy::too_many_lines)]
 fn setup_application(
     app: &mut tauri::App,
     builder: Builder,
@@ -530,18 +531,23 @@ fn setup_application(
         project_config,
     });
 
-    let annotation_store = LocalChatAnnotationStore::in_app_data_dir(
-        local_chat::LocalChatEventSink::tauri(app.handle().clone()),
+    let annotation_store = LocalChatAnnotationStore::in_app_data_dir(local_chat::tauri_event_sink(
+        app.handle().clone(),
+    ));
+    let local_chat_manager = std::sync::Arc::new(
+        LocalChatSessionManager::with_claude_startup_capabilities(
+            claude_startup_capabilities,
+            provider_profiles,
+        )
+        .with_annotation_store(annotation_store.clone()),
     );
-    let local_chat_manager = LocalChatSessionManager::with_claude_startup_capabilities(
-        claude_startup_capabilities,
-        provider_profiles,
-    )
-    .with_annotation_store(annotation_store.clone());
-    local_chat_manager.prewarm();
-    app.manage(local_chat_manager);
+    local_chat_manager.prewarm_on(tauri::async_runtime::handle().inner());
+    let chat_runtime_client =
+        local_chat::InProcessChatRuntimeClient::new(std::sync::Arc::clone(&local_chat_manager));
+    local_chat::spawn_tauri_event_bridge(&chat_runtime_client, app.handle().clone());
+    app.manage(chat_runtime_client);
     app.manage(annotation_store);
-    log::info!("[STARTUP] Local chat session manager initialized");
+    log::info!("[STARTUP] Local chat runtime client initialized");
 
     match vertebrae_model::VertebraeModel::for_app(app.handle().clone()) {
         Ok(model) => {
@@ -642,8 +648,8 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         return;
     }
     log::info!("[SHUTDOWN] Closing active local chat harness sessions");
-    let local_chat_manager = app_handle.state::<LocalChatSessionManager>();
-    tauri::async_runtime::block_on(local_chat_manager.shutdown());
+    let chat_runtime = app_handle.state::<local_chat::InProcessChatRuntimeClient>();
+    tauri::async_runtime::block_on(chat_runtime.manager().shutdown());
 
     log::info!("[SHUTDOWN] Closing Sacrum websocket");
     let socket = app_handle.state::<tokio::sync::Mutex<websocket_client::SacrumSocket>>();

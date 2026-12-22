@@ -462,7 +462,7 @@ mod tests {
         let annotations = dir.join("local-chat-annotations");
         let store = LocalChatAnnotationStore::new(
             Ok(annotations.clone()),
-            crate::local_chat::LocalChatEventSink::inert_for_tests(),
+            crate::local_chat::LocalChatEventSink::inert(),
         );
         fs::create_dir_all(&annotations).unwrap();
         for session_id in session_ids {
@@ -475,7 +475,7 @@ mod tests {
     async fn invalid_indexes_preserve_the_source_and_annotations() {
         let dir = tempdir().unwrap();
         let (store, annotations) = annotation_fixture(dir.path(), &["chat"]);
-        let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![]);
+        let manager = LocalChatSessionManager::with_harnesses(vec![]);
         let path = dir.path().join("local-chat-session-index.json");
         let mut future = serde_json::to_value(index_entry("chat")).unwrap();
         future["futureField"] = json!(true);
@@ -515,7 +515,7 @@ mod tests {
                 let dir = tempdir().unwrap();
                 let (store, annotations) =
                     annotation_fixture(dir.path(), &["chat", "future", "orphan", "codex"]);
-                let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![]);
+                let manager = LocalChatSessionManager::with_harnesses(vec![]);
                 let path = dir.path().join("local-chat-session-index.json");
                 if migrated {
                     fs::write(dir.path().join("chat-catalog-ownership.json"), "{}").unwrap();

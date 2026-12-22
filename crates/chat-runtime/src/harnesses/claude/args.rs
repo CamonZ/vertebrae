@@ -1,0 +1,73 @@
+use crate::LocalChatPersonalityOption;
+
+const DEFAULT_CLAUDE_MODEL_ID: &str = "sonnet";
+
+const BUILTIN_CLAUDE_OUTPUT_STYLES: &[(&str, &str, bool)] = &[
+    ("Default", "Default", true),
+    ("Proactive", "Proactive", false),
+    ("Concise", "Concise", false),
+    ("Explanatory", "Explanatory", false),
+    ("Learning", "Learning", false),
+];
+
+pub(crate) fn builtin_claude_output_styles() -> Vec<LocalChatPersonalityOption> {
+    BUILTIN_CLAUDE_OUTPUT_STYLES
+        .iter()
+        .map(|(id, label, is_default)| LocalChatPersonalityOption {
+            id: (*id).into(),
+            label: (*label).into(),
+            is_default: *is_default,
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedClaudeModel {
+    pub(crate) model_id: Option<String>,
+    pub(crate) warning: Option<String>,
+}
+
+fn is_supported_claude_model_id(model_id: &str) -> bool {
+    vertebrae_harness::builtin_claude_model_capabilities()
+        .iter()
+        .any(|model| model.id == model_id)
+}
+
+pub(crate) fn resolve_requested_claude_model(
+    model_id: Option<String>,
+    is_resume: bool,
+) -> ResolvedClaudeModel {
+    let normalized = model_id.unwrap_or_default().trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return ResolvedClaudeModel {
+            model_id: None,
+            warning: None,
+        };
+    }
+
+    if is_supported_claude_model_id(&normalized) {
+        return ResolvedClaudeModel {
+            model_id: Some(normalized),
+            warning: None,
+        };
+    }
+
+    let safe_model_id = normalized.escape_default();
+    if is_resume {
+        return ResolvedClaudeModel {
+            model_id: None,
+            warning: Some(format!(
+                "Unsupported Claude model '{}'; resuming with the conversation's original model.",
+                safe_model_id
+            )),
+        };
+    }
+
+    ResolvedClaudeModel {
+        model_id: Some(DEFAULT_CLAUDE_MODEL_ID.to_string()),
+        warning: Some(format!(
+            "Unsupported Claude model '{}'; falling back to default model '{}'.",
+            safe_model_id, DEFAULT_CLAUDE_MODEL_ID
+        )),
+    }
+}

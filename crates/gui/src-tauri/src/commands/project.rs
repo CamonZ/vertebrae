@@ -82,17 +82,17 @@ pub async fn save_sacrum_settings(
 #[tauri::command]
 #[specta::specta]
 pub async fn initialize_project(
-    local_chat_manager: State<'_, LocalChatSessionManager>,
+    chat_runtime: State<'_, crate::local_chat::InProcessChatRuntimeClient>,
     path: String,
     name: Option<String>,
     numbering: TicketNumbering,
 ) -> Result<InitializeProjectResult, CommandError> {
     let capabilities =
-        installed_harness_capabilities(&local_chat_manager.catalog().await.map_err(|error| {
-            CommandError {
+        installed_harness_capabilities(&chat_runtime.manager().catalog().await.map_err(
+            |error| CommandError {
                 message: error.to_string(),
-            }
-        })?);
+            },
+        )?);
     initialize_project_inner(path, name, &numbering, capabilities).await
 }
 

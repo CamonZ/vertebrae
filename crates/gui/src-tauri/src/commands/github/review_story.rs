@@ -16,7 +16,8 @@ mod prompt;
 
 use crate::commands::{require_active_ticket, AppState, CommandError};
 use crate::local_chat::{
-    LocalChatHarnessKind, LocalChatSessionManager, RunProgress, RunStop, StructuredRunInput,
+    InProcessChatRuntimeClient, LocalChatHarnessKind, LocalChatSessionManager, RunProgress,
+    RunStop, StructuredRunInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -322,7 +323,7 @@ async fn context(
 pub async fn generate_review_story(
     app: AppHandle,
     state: State<'_, AppState>,
-    manager: State<'_, LocalChatSessionManager>,
+    chat_runtime: State<'_, InProcessChatRuntimeClient>,
     request: ReviewStoryRequest,
 ) -> Result<ReviewStoryDraft, CommandError> {
     request.pr.validate()?;
@@ -333,8 +334,10 @@ pub async fn generate_review_story(
         ticket: ticket.as_ref(),
     };
     let stop = RunStop::default();
-    let _known = manager.hold_structured_request(&request.request_id, &stop);
-    let answer = asking(&app, manager.inner(), &request, brief, &stop)?
+    let _known = chat_runtime
+        .manager()
+        .hold_structured_request(&request.request_id, &stop);
+    let answer = asking(&app, chat_runtime.manager(), &request, brief, &stop)?
         .write()
         .await;
     answer
@@ -346,7 +349,7 @@ pub async fn generate_review_story(
 pub async fn amend_review_story(
     app: AppHandle,
     state: State<'_, AppState>,
-    manager: State<'_, LocalChatSessionManager>,
+    chat_runtime: State<'_, InProcessChatRuntimeClient>,
     request: ReviewStoryRequest,
     story: StoryOutline,
 ) -> Result<ReviewStoryAmendment, CommandError> {
@@ -358,8 +361,10 @@ pub async fn amend_review_story(
         ticket: ticket.as_ref(),
     };
     let stop = RunStop::default();
-    let _known = manager.hold_structured_request(&request.request_id, &stop);
-    let answer = asking(&app, manager.inner(), &request, brief, &stop)?
+    let _known = chat_runtime
+        .manager()
+        .hold_structured_request(&request.request_id, &stop);
+    let answer = asking(&app, chat_runtime.manager(), &request, brief, &stop)?
         .amend(&story)
         .await;
     answer
@@ -369,8 +374,11 @@ pub async fn amend_review_story(
 /// none runs.
 #[tauri::command]
 #[specta::specta]
-pub fn stop_review_story(manager: State<'_, LocalChatSessionManager>, request_id: String) -> bool {
-    manager.stop_structured_run(&request_id)
+pub fn stop_review_story(
+    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    request_id: String,
+) -> bool {
+    chat_runtime.manager().stop_structured_run(&request_id)
 }
 
 fn address(ticket_id: String, pr: &ReviewStoryPr) -> GetArtifactByLogicalNameInput {

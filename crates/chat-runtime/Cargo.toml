@@ -1,0 +1,48 @@
+[package]
+name = "vertebrae-chat-runtime"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+description = "Tauri-free interactive chat runtime with per-conversation actors and pure state machine core"
+license = "Apache-2.0"
+
+[features]
+default = []
+specta = ["dep:specta", "vertebrae-core/specta"]
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+fs2 = "0.4"
+futures = "0.3"
+git2 = { version = "0.21", default-features = false }
+log = "0.4"
+notify = "8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sha2 = "0.10"
+specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json", "uuid"], optional = true }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tracing = "0.1"
+uuid = { version = "1.0", features = ["v4", "serde"] }
+vertebrae-agent-context = { path = "../agent-context" }
+vertebrae-core = { path = "../core" }
+vertebrae-harness = { path = "../harness" }
+vertebrae-installer = { path = "../installer" }
+vertebrae-sacrum-client = { path = "../sacrum-client" }
+vertebrae-worktree-changes = { path = "../worktree-changes" }
+
+[dev-dependencies]
+hegeltest = "0.50.3"
+serial_test = "3"
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+vertebrae-core = { path = "../core", features = ["test-support"] }
+wiremock = "0.6"
+
+[lints]
+workspace = true

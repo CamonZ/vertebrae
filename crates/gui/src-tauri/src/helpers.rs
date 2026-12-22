@@ -54,26 +54,6 @@ pub fn find_codex_binary() -> Result<PathBuf, String> {
     )
 }
 
-pub(crate) fn find_claude_binary_with_shell_environment(
-    shell_environment: &ShellEnvironment,
-) -> Result<PathBuf, String> {
-    find_binary(
-        &CLAUDE_SPEC,
-        &shell_environment.path,
-        Some(&shell_environment.variables),
-    )
-}
-
-pub(crate) fn find_codex_binary_with_shell_environment(
-    shell_environment: &ShellEnvironment,
-) -> Result<PathBuf, String> {
-    find_binary(
-        &CODEX_SPEC,
-        &shell_environment.path,
-        Some(&shell_environment.variables),
-    )
-}
-
 pub(crate) fn find_gh_binary_with_shell_environment(
     shell_environment: &ShellEnvironment,
 ) -> Result<PathBuf, String> {

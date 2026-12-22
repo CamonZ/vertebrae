@@ -499,10 +499,8 @@ fn tool_anchor_uses_the_post_image_and_rejects_the_left_side() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(worktree.path()).unwrap();
     std::fs::write(worktree.path().join("a"), "later edit\n").unwrap();
-    let annotations = LocalChatAnnotationStore::new(
-        Ok(directory.path().into()),
-        LocalChatEventSink::inert_for_tests(),
-    );
+    let annotations =
+        LocalChatAnnotationStore::new(Ok(directory.path().into()), LocalChatEventSink::inert());
     let entry = LocalChatAnnotation::new(
         "chat",
         "tool",

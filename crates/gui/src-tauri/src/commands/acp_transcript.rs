@@ -3,7 +3,7 @@ use tauri::State;
 
 use super::CommandError;
 use crate::local_chat::{
-    acp_transcript, harnesses::acp::RecoveredAcpMessage, LocalChatSessionManager,
+    acp_transcript, harnesses::acp::RecoveredAcpMessage, InProcessChatRuntimeClient,
 };
 
 /// ACP transcript bodies are machine-local and stay outside the shared catalog.
@@ -19,12 +19,13 @@ pub async fn load_acp_transcript(session_id: String) -> Result<Vec<Value>, Comma
 #[tauri::command]
 #[specta::specta]
 pub async fn recover_acp_transcript(
-    manager: State<'_, LocalChatSessionManager>,
+    chat_runtime: State<'_, InProcessChatRuntimeClient>,
     provider_id: String,
     provider_resume_id: String,
     working_dir: String,
 ) -> Result<Vec<RecoveredAcpMessage>, CommandError> {
-    manager
+    chat_runtime
+        .manager()
         .recover_acp_history(provider_id, provider_resume_id, working_dir.into())
         .await
         .map_err(|error| CommandError {
