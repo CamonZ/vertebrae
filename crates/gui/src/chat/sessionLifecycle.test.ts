@@ -5,7 +5,9 @@ import { reduceSession } from "./sessionReducer";
 
 import { chatFocusArea, saveChatFocusArea } from "../stores/uiSelectors";
 
-import { commands } from "../bindings";
+import { deriveGateChatStatus, gateChatBinding } from "../utils/gateChat";
+import { resolveHumanInputGate } from "../utils/humanInputGate";
+import { commands, type StepExecution, type TaskRun } from "../bindings";
 import { clearPersistedLocalChatSessions, loadPersistedLocalChatSession as saved } from "../query/localChatPersistence";
 
 import { actions, at, current, failure, gate, open, question, resetRuntime, session, user } from "./chatFixture";
@@ -114,6 +116,48 @@ it.each([true, false])("forgets the view on close or reset with panel open %s", 
 });
 
 describe("openGateSession", () => {
+  it("keeps one chat and an independent attempt count per step across interleaved retries", () => {
+    hegel.test((tc) => {
+      resetRuntime();
+      clearPersistedLocalChatSessions();
+
+      const steps = tc.draw(gs.integers({ minValue: 2, maxValue: 5 }));
+      const retries = tc.draw(gs.integers({ minValue: 1, maxValue: 8 }));
+      const history: StepExecution[] = [];
+      const chats = new Map<number, { id: string; count: number }>();
+
+      for (let i = 0; i < steps + retries; i++) {
+        const index = i < steps ? i : tc.draw(gs.integers({ minValue: 0, maxValue: steps - 1 }));
+        const previous = chats.get(index);
+        const count = (previous?.count ?? 0) + 1;
+        const id = `execution-${String(i)}`;
+        const run = { id: "run", status: "waiting", latest_step_execution_id: id } as TaskRun;
+        const execution: StepExecution = {
+          id, task_id: "task", task_run_id: run.id, workflow_id: "workflow",
+          step_id: `step-${String(index)}`, step_type: "human_input", step_name: previous ? "renamed" : "approve",
+          started_at: new Date(i * 1000).toISOString(), status: "in_progress",
+          config: { version: 2, artifact: "approval" },
+        };
+
+        const executions = [...history, execution];
+        const context = resolveHumanInputGate(run, executions);
+        const binding = context && gateChatBinding(context);
+        if (!binding) throw new Error("Missing waiting gate");
+
+        const opened = actions.openGateSession(binding, "/repo");
+        expect(opened.created).toBe(!previous);
+        if (previous) expect(opened.sessionId).toBe(previous.id);
+        expect(context.attempt).toBe(count);
+        expect(deriveGateChatStatus(binding, run, executions)).toMatchObject({
+          attempt: count, waitingExecutionId: id,
+        });
+
+        chats.set(index, { id: opened.sessionId, count });
+        history.push({ ...execution, completed_at: new Date(i * 1000 + 500).toISOString(), status: "completed" });
+      }
+    });
+  });
+
   it("keeps permissions and the linked entity through a provider change and cleared messages", () => {
     const association = { ticketId: "owner" };
 
@@ -152,7 +196,7 @@ describe("openGateSession", () => {
   it.each([false, true])("reuses a step across executions with closed tab %s", (closed) => {
     const { sessionId } = actions.openGateSession(gate, "/repo");
     if (closed) actions.closeSession(sessionId);
-    const other = actions.openGateSession({ ...gate, step_name: "review" }, "/repo");
+    const other = actions.openGateSession({ ...gate, step_id: "other", execution_id: "other-exec" }, "/repo");
     expect(other.created).toBe(true);
     expect(other.sessionId).not.toBe(sessionId);
 

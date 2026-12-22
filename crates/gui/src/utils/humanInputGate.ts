@@ -36,13 +36,18 @@ export function pickLatestExecution(run: TaskRun, executions: readonly StepExecu
 export const classifyWaitingRun = (execution: StepExecution | null): WaitingGateKind =>
   execution?.step_type === "wait_children" ? "wait_children" : "human_input";
 
-const gateAttemptCount = (run: TaskRun, execution: StepExecution | null, executions: readonly StepExecution[]) =>
-  executions.filter(
-    (c) =>
-      (c.task_run_id ?? run.id) === run.id &&
-      c.step_name === execution?.step_name &&
-      c.step_type === "human_input"
+export function isGateAttempt(execution: StepExecution, stepId: string): boolean {
+  return execution.step_type === "human_input" && execution.step_id === stepId;
+}
+
+function gateAttemptCount(run: TaskRun, execution: StepExecution | null, executions: readonly StepExecution[]) {
+  const stepId = execution?.step_id;
+  if (!stepId) return 1;
+
+  return executions.filter(
+    (candidate) => candidate.task_run_id === run.id && isGateAttempt(candidate, stepId)
   ).length || 1;
+}
 
 const configFields = (execution: StepExecution | null) => {
   const config = executionHumanInput(execution);

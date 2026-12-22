@@ -29,7 +29,7 @@ const RUN: TaskRun = {
 };
 const EXEC: StepExecution = {
   id: "exec-xyz-456", task_id: "task-1", task_run_id: "run-abc-123", workflow_id: "wf-1",
-  step_name: "approval", started_at: "2026-05-08T10:00:00Z", completed_at: null, status: "in_progress",
+  step_id: "approval-id", step_name: "approval", started_at: "2026-05-08T10:00:00Z", completed_at: null, status: "in_progress",
   config: null, output: null, context: null, transition_result: null, model_used: null,
   model_provider: null, token_usage: null, cost_usd: null, duration_ms: null, handoff: null, session_id: null,
 };

@@ -544,6 +544,7 @@ async fn only_ungated_chats_on_harnesses_that_start_ahead_stand_by() {
     let gated = CreateLocalChatSessionInput {
         gate: Some(crate::local_chat::LocalChatGateBinding {
             task_run_id: "run".into(),
+            step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),
             execution_id: "execution".into(),
             artifact: "approval".into(),

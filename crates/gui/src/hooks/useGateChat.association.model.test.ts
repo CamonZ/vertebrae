@@ -37,7 +37,7 @@ const chosen: AssociationEntity = { id: "chosen", title: "Chosen", level: "task"
 const draft = { execution_id: "exec-1", values: {}, missing: ["reason"], invalid: [], complete: false };
 
 const run = { id: "run-1", task_id: "owner", project_id: "", status: "waiting", latest_step_execution_id: "exec-1" } as TaskRun;
-const execution = { id: "exec-1", task_run_id: "run-1", step_name: "approve", step_type: "human_input", config: {} } as StepExecution;
+const execution = { id: "exec-1", task_run_id: "run-1", step_id: "approval-id", step_name: "approve", step_type: "human_input", config: {} } as StepExecution;
 const gate: HumanInputGateContext = {
   run,
   execution,

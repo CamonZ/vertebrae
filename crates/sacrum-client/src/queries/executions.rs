@@ -6,6 +6,7 @@ pub const EXECUTION_FIELDS: &str = r#"
         task_id
         task_run_id
         workflow_id
+        step_id
         step_name
         step_type
         status

@@ -4,7 +4,7 @@ use super::agent::TokenUsage;
 use super::step::StepType;
 use super::step_config::{ExecuteConfig, HumanInputDraft, StepConfig};
 use super::wire;
-use crate::id::{SessionLogId, StepExecutionId, TaskId, TaskRunId, WorkflowId};
+use crate::id::{SessionLogId, StepExecutionId, StepId, TaskId, TaskRunId, WorkflowId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +76,9 @@ pub struct StepExecution {
 
     /// Workflow ID
     pub workflow_id: WorkflowId,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<StepId>,
 
     /// Step name
     pub step_name: String,
@@ -164,6 +167,7 @@ struct StepExecutionFields {
     #[serde(default)]
     task_run_id: Option<TaskRunId>,
     workflow_id: WorkflowId,
+    step_id: Option<StepId>,
     step_name: String,
     #[serde(default)]
     step_type: Option<String>,
@@ -312,6 +316,7 @@ impl<'de> Deserialize<'de> for StepExecution {
             task_id: fields.task_id,
             task_run_id: fields.task_run_id,
             workflow_id: fields.workflow_id,
+            step_id: fields.step_id,
             step_name: fields.step_name,
             step_type: fields.step_type,
             started_at: fields.started_at,
@@ -341,6 +346,7 @@ impl StepExecution {
             task_id,
             task_run_id: None,
             workflow_id,
+            step_id: None,
             step_name: step_name.into(),
             step_type: None,
             started_at: Utc::now(),
@@ -488,6 +494,7 @@ impl PartialEq for StepExecution {
         self.task_id == other.task_id
             && self.task_run_id == other.task_run_id
             && self.workflow_id == other.workflow_id
+            && self.step_id == other.step_id
             && self.step_name == other.step_name
             && self.step_type == other.step_type
             && self.status == other.status
@@ -666,6 +673,7 @@ mod tests {
         let json = serde_json::json!({
             "task_id": crate::fixture_id("task-1"),
             "workflow_id": crate::fixture_id("workflow-1"),
+            "step_id": crate::fixture_id("step-1"),
             "step_name": "classify",
             "step_type": "structured_inference",
             "started_at": "2026-05-07T12:00:00Z",
@@ -681,6 +689,8 @@ mod tests {
         });
 
         let exec: StepExecution = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(exec.step_id, Some(crate::Id::fixture("step-1")));
+
         let config = exec
             .config
             .as_ref()

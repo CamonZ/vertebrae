@@ -81,6 +81,7 @@ fn insert_pending(
 fn gate_binding() -> LocalChatGateBinding {
     LocalChatGateBinding {
         task_run_id: "run-1".into(),
+        step_id: Some(vertebrae_core::Id::fixture("approve")),
         step_name: "approve".into(),
         execution_id: "exec-1".into(),
         artifact: "approval".into(),

@@ -17,7 +17,7 @@ import type { HumanInputGateContext } from "./humanInputGate";
 
 const ctx = (overrides: Partial<HumanInputGateContext> = {}): HumanInputGateContext => ({
   run: { id: "run-1" } as TaskRun,
-  execution: { id: "exec-1" } as StepExecution,
+  execution: { step_id: "approval-id", id: "exec-1" } as StepExecution,
   stepName: "approve",
   role: "Release manager",
   question: "Ship v2?",
@@ -42,22 +42,22 @@ describe("gateChat", () => {
   it("binds gates, revisions, identity helpers, and submission parsers", () => {
     const gate = gateChatBinding(ctx());
     expect(gate).toEqual({
-      task_run_id: "run-1", step_name: "approve", execution_id: "exec-1", artifact: "approval",
+      task_run_id: "run-1", step_id: "approval-id", step_name: "approve", execution_id: "exec-1", artifact: "approval",
       role: "Release manager", question: "Ship v2?", output_schema: { type: "object" }, revision: null,
     });
     expect(gateChatBinding(ctx({ question: null, outputSchema: null }))).toMatchObject({ question: null, output_schema: null });
-    expect(gateChatBinding(ctx({ attempt: 2, execution: { id: "exec-2", handoff: '{"reasons":"missing"}' } as StepExecution }))).toMatchObject({
+    expect(gateChatBinding(ctx({ attempt: 2, execution: { step_id: "approval-id", id: "exec-2", handoff: '{"reasons":"missing"}' } as StepExecution }))).toMatchObject({
       execution_id: "exec-2", revision: { attempt: 2, verdict: { reasons: "missing" } },
     });
-    expect(gateChatBinding(ctx({ attempt: 2, execution: { id: "exec-2", handoff: "raw" } as StepExecution }))).toMatchObject({ revision: { attempt: 2, verdict: "raw" } });
-    expect(gateChatBinding(ctx({ attempt: 2, execution: { id: "exec-2" } as StepExecution }))).toMatchObject({ revision: { attempt: 2, verdict: null } });
-    for (const bad of [{ artifact: null }, { artifact: "  " }, { execution: null }, { execution: { id: null } as StepExecution }, { stepName: null }]) {
+    expect(gateChatBinding(ctx({ attempt: 2, execution: { step_id: "approval-id", id: "exec-2", handoff: "raw" } as StepExecution }))).toMatchObject({ revision: { attempt: 2, verdict: "raw" } });
+    expect(gateChatBinding(ctx({ attempt: 2, execution: { step_id: "approval-id", id: "exec-2" } as StepExecution }))).toMatchObject({ revision: { attempt: 2, verdict: null } });
+    for (const bad of [{ execution: { id: "legacy" } as StepExecution }, { artifact: null }, { artifact: "  " }, { execution: null }, { execution: { id: null } as StepExecution }, { stepName: null }]) {
       expect(gateChatBinding(ctx(bad))).toBeNull();
     }
 
     if (!gate) throw new Error("expected binding");
     expect(isSameGate(gate, { ...gate, task_run_id: "run-1" })).toBe(true);
-    expect(isSameGate(gate, { ...gate, step_name: "review" })).toBe(false);
+    expect(isSameGate(gate, { ...gate, step_name: "review" })).toBe(true);
     expect(isSameGate(gate, { ...gate, task_run_id: "run-2" })).toBe(false);
     expect(isHiddenTurn(GATE_CHAT_KICKOFF)).toBe(true);
     expect(isHiddenTurn(`  ${hiddenTurn("v")}`)).toBe(true);
@@ -76,11 +76,11 @@ describe("gateChat", () => {
   });
 
   it("derives gate chat status across all phases and terminal runs", () => {
-    const gate = { task_run_id: "run-1", step_name: "approve" };
+    const gate = { task_run_id: "run-1", step_id: "approval-id", step_name: "approve" };
     const at = (s: number) => new Date(Date.UTC(2026, 9, 18, 12, 0, s)).toISOString();
     const run = (status: TaskRun["status"]) => ({ id: "run-1", status }) as TaskRun;
     const exec = (id: string, step_name: string, step_type: string, start: number, end: number | null = null): StepExecution => ({
-      id, task_id: "t", task_run_id: "run-1", workflow_id: "w", step_name, step_type,
+      id, task_id: "t", task_run_id: "run-1", workflow_id: "w", step_id: step_type === "human_input" ? "approval-id" : id, step_name, step_type,
       started_at: at(start), completed_at: end === null ? null : at(end), status: end === null ? "in_progress" : "completed",
     });
 
@@ -93,6 +93,11 @@ describe("gateChat", () => {
       phase: "drafting", attempt: 1, waitingExecutionId: "gate-1", waitingSince: at(0), draftUpdatedAt: at(3),
     });
     expect(deriveGateChatStatus(gate, run("executing"), [submitted, evaluated, routed, exec("route-2", "again", "route", 11)])).toMatchObject({ phase: "under_review" });
+    const other = { ...first, id: "same-label", step_id: "other", started_at: at(11) };
+    expect(deriveGateChatStatus(gate, run("waiting"), [submitted, routed, other])).toMatchObject({
+      phase: "accepted", attempt: 1,
+    });
+
     const rejected = deriveGateChatStatus(gate, run("waiting"), [exec("gate-2", "approve", "human_input", 11), submitted, evaluated, routed]);
     expect(rejected).toMatchObject({ phase: "rejected", attempt: 2, waitingExecutionId: "gate-2" });
     expect(gateChatAcceptsSubmission(rejected)).toBe(true);

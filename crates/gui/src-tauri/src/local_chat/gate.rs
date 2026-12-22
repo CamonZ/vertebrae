@@ -12,11 +12,13 @@ use serde_json::Value;
 use specta::Type;
 
 /// Binds a local chat to a waiting `human_input` gate. The chat is identified
-/// by `task_run_id` + `step_name`; `execution_id`, `artifact`, `role`, `question`
+/// by `task_run_id` + `step_id`; `execution_id`, `artifact`, `role`, `question`
 /// and `output_schema` describe the execution currently waiting there.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub struct LocalChatGateBinding {
     pub task_run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<vertebrae_core::StepId>,
     pub step_name: String,
     /// The waiting execution the resolution is attached to.
     pub execution_id: String,
@@ -160,19 +162,26 @@ fn waiting_gate<'a>(
         supplied.task_run_id.parse().map_err(|_| mismatch())?;
     let execution_id: vertebrae_core::StepExecutionId =
         supplied.execution_id.parse().map_err(|_| mismatch())?;
-    let run_is_waiting = trace
+    let step_id = supplied.step_id.ok_or_else(mismatch)?;
+
+    let run = trace
         .task_runs
         .iter()
-        .any(|run| run.id == task_run_id && run.status == vertebrae_core::TaskRunStatus::Waiting);
-    if !run_is_waiting {
-        return Err(LocalChatSessionError::StartFailed(
-            "The human input gate is no longer waiting".into(),
-        ));
+        .find(|run| run.id == task_run_id && run.status == vertebrae_core::TaskRunStatus::Waiting)
+        .ok_or_else(|| {
+            LocalChatSessionError::StartFailed("The human input gate is no longer waiting".into())
+        })?;
+
+    if run
+        .latest_step_execution_id
+        .is_some_and(|id| id != execution_id)
+    {
+        return Err(mismatch());
     }
 
     let attempts = trace.step_executions.iter().filter(|execution| {
         execution.task_run_id == Some(task_run_id)
-            && execution.step_name == supplied.step_name
+            && execution.step_id == Some(step_id)
             && execution.step_type.as_deref() == Some("human_input")
     });
     let current = attempts
@@ -208,7 +217,8 @@ fn canonical_gate_binding(
 
     Ok(LocalChatGateBinding {
         task_run_id: supplied.task_run_id,
-        step_name: supplied.step_name,
+        step_id: execution.step_id,
+        step_name: execution.step_name.clone(),
         execution_id: supplied.execution_id,
         artifact: artifact.to_string(),
         role: config.role.clone(),
@@ -810,6 +820,7 @@ mod tests {
     fn gate() -> LocalChatGateBinding {
         LocalChatGateBinding {
             task_run_id: "run-1".into(),
+            step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),
             execution_id: "exec-1".into(),
             artifact: "approval".into(),
@@ -1233,6 +1244,7 @@ mod binding_tests {
         let mut execution =
             StepExecution::new(Id::fixture("task"), Id::fixture("workflow"), "approve");
         execution.id = Some(Id::fixture("exec-1"));
+        execution.step_id = Some(Id::fixture("approve"));
         execution.task_run_id = Some(trace.root_task_run_id);
         execution.step_type = Some("human_input".into());
         execution.config = Some(StepConfig::HumanInput(HumanInputConfig {
@@ -1254,6 +1266,7 @@ mod binding_tests {
     fn supplied_gate() -> LocalChatGateBinding {
         LocalChatGateBinding {
             task_run_id: vertebrae_core::fixture_id("run-1"),
+            step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),
             execution_id: vertebrae_core::fixture_id("exec-1"),
             artifact: "forged".into(),
@@ -1310,6 +1323,34 @@ mod binding_tests {
             gate_revision(2, Some("not json")).unwrap().verdict,
             Some(json!("not json"))
         );
+    }
+
+    #[test]
+    fn only_the_waiting_step_can_bind_regardless_of_its_label() {
+        use vertebrae_core::{Id, TaskRunStatus};
+
+        let mut trace = gate_trace(TaskRunStatus::Waiting, true);
+        trace.step_executions[0].step_id = Some(Id::fixture("other"));
+        trace.task_runs[0].latest_step_execution_id = trace.step_executions[1].id;
+
+        let mut supplied = supplied_gate();
+        assert!(waiting_gate(&trace, &supplied).is_err());
+
+        supplied.execution_id = vertebrae_core::fixture_id("exec-2");
+        for step_id in [
+            None,
+            Some(Id::fixture("other")),
+            Some(Id::fixture("approve")),
+        ] {
+            supplied.step_id = step_id;
+            let result = waiting_gate(&trace, &supplied);
+            assert_eq!(result.is_ok(), step_id == trace.step_executions[1].step_id);
+        }
+
+        trace.step_executions[1].step_name = "renamed".into();
+        let binding = canonical_gate_binding(trace, supplied).unwrap();
+        assert_eq!(binding.step_name, "renamed");
+        assert_eq!(binding.revision, None);
     }
 
     #[test]

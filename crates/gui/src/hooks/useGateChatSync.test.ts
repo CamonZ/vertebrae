@@ -36,7 +36,7 @@ vi.mock("../bindings", () => {
 const at = (s: number) => new Date(Date.UTC(2026, 9, 18, 12, 0, s)).toISOString();
 const attempt = (id: string, started: number, completed: number | null = null): StepExecution =>
   ({
-    id, task_run_id: "run-1", step_name: "approve", step_type: "human_input",
+    id, task_run_id: "run-1", step_id: "approval-id", step_name: "approve", step_type: "human_input",
     started_at: at(started), completed_at: completed === null ? null : at(completed),
     config: { question: `Ship v2? (${id})`, artifact: "approval", output_schema: null },
   }) as StepExecution;
@@ -55,7 +55,7 @@ const getSession = (id: string): ChatSession => {
 
 async function idleGateChat(): Promise<string> {
   const id = await resolveGateInChat({
-    run: { id: "run-1" } as TaskRun, execution: { id: "gate-1" } as StepExecution,
+    run: { id: "run-1" } as TaskRun, execution: { step_id: "approval-id", id: "gate-1" } as StepExecution,
     stepName: "approve", question: "Ship v2? (gate-1)", outputSchema: null, artifact: "approval",
   });
   if (!id) throw new Error("Expected gate chat");
@@ -74,6 +74,20 @@ describe("useGateChatSync", () => {
 
   afterEach(() => { vi.useRealTimers(); });
 
+  it("upgrades a legacy binding only from its own execution", async () => {
+    const id = await idleGateChat();
+    const gate = getSession(id).gate;
+    if (!gate) throw new Error("Missing gate");
+    useChatStore.getState().setGateChatBinding(id, { ...gate, step_id: null });
+
+    mocks.getTaskRunTrace.mockResolvedValueOnce({ status: "ok", data: trace("waiting", [attempt("other", 0)]) });
+    await syncGateChatsForRun("run-1");
+    expect(getSession(id).gate?.step_id).toBeNull();
+
+    await syncGateChatsForRun("run-1");
+    expect(getSession(id).gate?.step_id).toBe("approval-id");
+  });
+
   it("syncs drafting, deduplicates re-entry verdict turns, closes stopped runs, and skips unbound runs", async () => {
     await syncGateChatsForRun("run-1");
     expect(mocks.getTaskRunTrace).not.toHaveBeenCalled();
@@ -89,13 +103,16 @@ describe("useGateChatSync", () => {
       data: trace("waiting", [
         attempt("gate-1", 0, 5),
         { id: "route-1", task_id: "t", task_run_id: "run-1", workflow_id: "w", step_name: "decide", step_type: "route", started_at: at(6), completed_at: at(7), status: "completed" },
-        attempt("gate-2", 8),
+        { ...attempt("gate-2", 8), step_name: "renamed", handoff: '{"reason":"missing"}' },
       ]),
     });
     await Promise.all([syncGateChatsForRun("run-1"), syncGateChatsForRun("run-1")]);
     await syncGateChatsForRun("run-1");
     expect(mocks.refreshLocalChatSessionGate).toHaveBeenCalledTimes(1);
     expect(mocks.refreshLocalChatSessionGate).toHaveBeenCalledWith(backend, expect.objectContaining({ execution_id: "gate-2", question: "Ship v2? (gate-2)" }));
+    expect(getSession(id).gate).toMatchObject({
+      execution_id: "gate-2", step_name: "renamed", revision: { attempt: 2, verdict: { reason: "missing" } },
+    });
     expect(getSession(id).gateStatus).toMatchObject({ phase: "rejected", attempt: 2 });
 
     mocks.getTaskRunTrace.mockResolvedValue({ status: "ok", data: trace("stopped", [attempt("gate-1", 0)]) });

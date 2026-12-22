@@ -3387,10 +3387,10 @@ export type LocalChatFileChange = { path: string; kind: string; diff: string | n
 export type LocalChatFileChangeEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; tool_id: string; status: string; changes: LocalChatFileChange[]; parent_tool_use_id: string | null }
 /**
  * Binds a local chat to a waiting `human_input` gate. The chat is identified
- * by `task_run_id` + `step_name`; `execution_id`, `artifact`, `role`, `question`
+ * by `task_run_id` + `step_id`; `execution_id`, `artifact`, `role`, `question`
  * and `output_schema` describe the execution currently waiting there.
  */
-export type LocalChatGateBinding = { task_run_id: string; step_name: string; 
+export type LocalChatGateBinding = { task_run_id: string; step_id?: string | null; step_name: string; 
 /**
  * The waiting execution the resolution is attached to.
  */
@@ -4134,7 +4134,7 @@ task_run_id?: string | null;
 /**
  * Workflow ID
  */
-workflow_id: string; 
+workflow_id: string; step_id?: string | null; 
 /**
  * Step name
  */
