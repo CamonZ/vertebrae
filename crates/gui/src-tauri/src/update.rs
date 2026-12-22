@@ -149,6 +149,11 @@ pub async fn apply_approved_component_update(
     build: Option<String>,
 ) -> Result<UpdateTransactionResult, CommandError> {
     require_explicit_approval(approved)?;
+    if crate::local_daemon::worktree_directory().is_some() {
+        return Err(update_error(
+            "Rebuild this worktree with scripts/gui-macos.sh to update it.",
+        ));
+    }
 
     let expected_build = build.filter(|value| !value.trim().is_empty());
     let mut result = empty_result(&channel, &version, expected_build.as_deref());
@@ -651,7 +656,12 @@ fn verify_artifact(
 fn signature_payload(component: &str, artifact: &ArtifactManifest) -> String {
     format!(
         "vertebrae-artifact-v1\ncomponent={component}\nversion={}\nbuild={}\ntarget={}\nurl={}\nsha256={}\nsize={}\n",
-        artifact.version, artifact.build, artifact.target, artifact.url, artifact.sha256, artifact.size
+        artifact.version,
+        artifact.build,
+        artifact.target,
+        artifact.url,
+        artifact.sha256,
+        artifact.size
     )
 }
 

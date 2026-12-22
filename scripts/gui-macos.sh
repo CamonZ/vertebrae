@@ -22,6 +22,11 @@ case "$context" in
 esac
 key=$(printf '%s' "$root" | shasum -a 256 | cut -c1-16)
 app_home="$root/test-output/macos-gui-home"
+unset VTB_PROJECT_ID
+export VTB_WORKTREE_DAEMON_DIR="$app_home/daemon"
+worktree_daemon() {
+    python3 "$root/scripts/worktree-daemon.py" "$VTB_WORKTREE_DAEMON_DIR" "$@"
+}
 export SEED_TOKEN="${SEED_TOKEN:-sac_dev-local-token}"
 # The Vite dev server port; set another to run beside a checkout holding 1420.
 port="${GUI_DEV_PORT:-1420}"
@@ -82,7 +87,10 @@ PYTHON
         # shared. Either way Codex's home stays short enough for the Unix
         # socket length limit.
         mkdir -p "$app_home/Library" "$app_home/.local"
-        for entry in Library/Keychains .claude .claude.json .local/bin; do
+        if [[ -L "$app_home/.local/bin" ]]; then
+            unlink "$app_home/.local/bin"
+        fi
+        for entry in Library/Keychains .claude .claude.json; do
             if [[ $host_logins == true ]]; then
                 if [[ -e "$HOME/$entry" && ! -e "$app_home/$entry" ]]; then
                     ln -s "$HOME/$entry" "$app_home/$entry"
@@ -109,9 +117,18 @@ PYTHON
         export HOME="$short_home" VTB_URL="http://$address" VTB_TOKEN="$SEED_TOKEN"
         export SIDECAR_PROFILE=debug CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
         export GUI_DEV_PORT="$port"
+        export PATH="$root/target/debug:$HOME/.local/bin:$PATH"
         exec bun run tauri:dev
         ;;
-    status) compose ps --all ;;
+    status)
+        pid=$(worktree_daemon status)
+        if [[ $pid == 0 ]]; then
+            echo "Worktree daemon stopped"
+        else
+            echo "Worktree daemon PID $pid"
+        fi
+        compose ps --all
+        ;;
     logs) compose logs --follow --tail 80 sacrum postgres ;;
     shell)
         binding=$(compose port sacrum 4000)
@@ -119,8 +136,12 @@ PYTHON
         export CODEX_HOME="/tmp/vtb-codex-$key"
         mkdir -p "$CODEX_HOME"
         export HOME="$app_home" VTB_URL="http://localhost:${binding##*:}" VTB_TOKEN="$SEED_TOKEN"
+        export PATH="$root/target/debug:$HOME/.local/bin:$PATH"
         cd "$root"
         exec "${SHELL:-/bin/bash}"
         ;;
-    stop) compose down ;;
+    stop)
+        worktree_daemon stop
+        compose down
+        ;;
 esac

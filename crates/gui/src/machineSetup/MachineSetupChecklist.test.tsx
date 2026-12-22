@@ -240,6 +240,23 @@ describe("MachineSetupChecklist", () => {
     await waitFor(() => { expect(rowState("daemon")).toHaveTextContent("Ready"); });
   });
 
+  it("retries a stopped worktree daemon without offering login registration", async () => {
+    const service = { loaded: false, worktree: true, error: "Startup failed" };
+    const machine = createFakeMachine({ ...readyMachine(), service });
+    world.machine = machine;
+    await renderChecklist();
+
+    await waitFor(() => { expect(rowState("daemon")).toHaveTextContent("Failed"); });
+    expect(row("daemon")).toHaveTextContent("worktree daemon stopped");
+    expect(row("daemon")).not.toHaveTextContent(/login/i);
+
+    delete machine.state.service.error;
+    await userEvent.click(within(row("daemon")).getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => { expect(row("daemon")).toHaveTextContent("Dev's MacBook Pro · running"); });
+    expect(machine.serviceCalls()).toBe(2);
+  });
+
   it("sets a registered daemon to start at login", async () => {
     const machine = createFakeMachine({ ...readyMachine(), service: { loaded: false } });
     world.machine = machine;

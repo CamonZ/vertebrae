@@ -1,0 +1,95 @@
+import fcntl
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+
+def claim_lease(lock):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def supervise(directory, lease):
+    with subprocess.Popen(
+        [directory / "vtb-daemon"], pass_fds=(lease,), cwd=directory
+    ) as daemon:
+        (directory / "pid").write_text(str(daemon.pid))
+
+        while daemon.poll() is None:
+            if (directory / "stop").exists():
+                daemon.terminate()
+                daemon.wait()
+                return
+            time.sleep(0.2)
+
+
+def start(directory, binary, lease):
+    (directory / "pid").unlink(missing_ok=True)
+    (directory / "stop").unlink(missing_ok=True)
+
+    staged = directory / "next"
+    shutil.copy2(binary, staged)
+    staged.replace(directory / "vtb-daemon")
+
+    with (directory / "daemon.log").open("ab") as log:
+        supervisor = subprocess.Popen(
+            [sys.executable, __file__, directory, "supervise", str(lease)],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            pass_fds=(lease,),
+            start_new_session=True,
+        )
+
+    for _ in range(50):
+        if supervisor.poll() is not None:
+            break
+        if (directory / "pid").exists():
+            time.sleep(0.2)
+            if supervisor.poll() is None:
+                return
+            break
+        time.sleep(0.1)
+    sys.exit(f"Daemon startup failed. Check {directory / 'daemon.log'}")
+
+
+def stop(directory, lease):
+    (directory / "stop").touch()
+    for _ in range(150):
+        if claim_lease(lease):
+            return
+        time.sleep(0.1)
+    sys.exit("Daemon is still stopping. Backend left running.")
+
+
+def control(directory, action, args):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (directory / "control").open("a") as guard, (directory / "lease").open("a") as lease:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        available = claim_lease(lease)
+
+        if action == "status":
+            print(0 if available else int((directory / "pid").read_text()))
+        elif action == "ensure":
+            if available:
+                start(directory, Path(args[0]), lease.fileno())
+            elif (directory / "stop").exists():
+                sys.exit("Worktree daemon is still stopping.")
+        elif action == "stop":
+            if not available:
+                stop(directory, lease)
+        else:
+            sys.exit("Expected ensure, status or stop")
+
+
+if __name__ == "__main__":
+    home, command, *arguments = sys.argv[1:]
+    if command == "supervise":
+        supervise(Path(home), int(arguments[0]))
+    else:
+        control(Path(home), command, arguments)
