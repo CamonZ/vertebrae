@@ -19,10 +19,3 @@
     var(--shadow-3),
     inset 0 1px 0 var(--edge-lit);
 }
-
-.hc-panel:not([data-focused]) .hc-title,
-.detail.detail-float:not([data-focused]) [data-panel-title],
-.detail.detail-float:not([data-focused]) .wfd-title {
-  color: var(--fg-soft);
-  transition: color var(--t-fast) var(--ease);
-}

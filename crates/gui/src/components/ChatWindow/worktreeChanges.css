@@ -33,7 +33,7 @@
 
 .changes-files-count {
   padding: 1px 5px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   font: 500 var(--text-meta)/1.4 var(--font-sans);
   font-variant-numeric: tabular-nums;
@@ -86,7 +86,7 @@
   min-width: 0;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: 0;
+  border-radius: var(--radius-md);
   font: 400 var(--text-content) / 1.4 var(--font-sans);
   color: var(--color-fg-soft);
   text-align: left;
@@ -106,8 +106,7 @@
 .changes-file-row[aria-current="location"]:hover,
 .files-tree-row[aria-current="location"],
 .files-tree-row[aria-current="location"]:hover {
-  background: var(--color-selection);
-  box-shadow: inset 3px 0 0 var(--color-accent);
+  background: var(--selection-bar), var(--color-selection);
   color: var(--color-fg);
 }
 
@@ -207,8 +206,7 @@
 }
 
 .hunk-walk-queue .changes-file-row[aria-current="step"] {
-  background: var(--color-accent-wash);
-  box-shadow: inset 2px 0 0 var(--color-accent);
+  background: var(--selection-bar), var(--color-accent-wash);
   color: var(--color-fg);
 }
 
@@ -252,9 +250,8 @@
   font: 500 var(--text-secondary)/1.4 var(--font-sans);
 }
 
-/* Viewed is status, not an action: a quiet 10%-tint pill when set. */
+/* Viewed is status, not an action: a quiet 10% tint when set. */
 .changes-viewed-button[aria-pressed="true"] {
-  border-radius: var(--radius-full);
   background: color-mix(in oklch, var(--color-ok) 10%, transparent);
   color: var(--color-ok);
 }
@@ -497,7 +494,7 @@
   width: 3px;
   height: 24px;
   transform: translate(-50%, -50%);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-mark);
   background: var(--focus-edge);
   pointer-events: none;
 }
@@ -872,7 +869,7 @@
 .semantic-chip {
   flex-shrink: 0;
   padding: 0 6px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--color-fg) 6%, transparent);
   white-space: nowrap;
 }
@@ -902,7 +899,7 @@ button.semantic-chip--moved:hover {
   flex-shrink: 0;
   padding: 0 6px;
   border: 1px dashed var(--color-line-soft);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   color: var(--color-fg-soft);
   cursor: pointer;
 }
@@ -916,7 +913,7 @@ button.semantic-chip--moved:hover {
 .semantic-test-tag {
   margin-inline-start: 6px;
   padding: 0 5px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--color-fg) 6%, transparent);
   color: var(--color-fg-faint);
   font-family: var(--font-sans);
@@ -979,7 +976,7 @@ button.semantic-chip--moved:hover {
 .changes-diff-mode {
   padding: 0 6px;
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   color: var(--color-fg-mute);
   font-size: var(--text-meta);
   white-space: nowrap;

@@ -19,7 +19,7 @@
   width: 100%;
   min-height: 34px;
   padding: 0 var(--s-3);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   font-family: var(--font-sans);
   font-size: var(--text-content);
   font-weight: 500;

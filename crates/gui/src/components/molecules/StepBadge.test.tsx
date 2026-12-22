@@ -21,7 +21,7 @@ describe("StepBadge", () => {
   it("uses a square radius and typed step color independent of the display label", () => {
     render(<StepBadge stepName="done" stepType="llm_inference" />);
     const badge = screen.getByText("Done");
-    expect(badge.className).toContain("rounded-[var(--radius-sm)]");
+    expect(badge.className).toContain("rounded-[var(--radius-md)]");
     expect(badge.getAttribute("style")).toContain("--color-step-llm-fg");
   });
 

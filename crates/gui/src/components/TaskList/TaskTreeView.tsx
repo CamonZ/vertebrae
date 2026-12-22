@@ -3,12 +3,9 @@ import type { TaskTreeNode as TaskTreeNodeType } from "../../types/ui";
 import { SummaryRow, TaskTreeNode } from "./TaskTreeNode";
 import type { useExpandedNodes } from "../../hooks/useExpandedNodes";
 import type { useSummaryExpanded } from "../../hooks/useSummaryExpanded";
-import {
-  computeVisibleChildren,
-  computeVisibleRoots,
-} from "../../utils/computeVisibleChildren";
+import { computeVisibleRoots } from "../../utils/computeVisibleChildren";
 import { EmptyState } from "../molecules/EmptyState";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
 interface TaskTreeViewProps {
   hierarchy: TaskTreeNodeType[];
@@ -34,10 +31,10 @@ function LoadingSkeleton() {
             paddingLeft: `${(index % 3) * 24 + 16}px`,
           }}
         >
-          <div className="h-5 w-5 animate-pulse rounded-[var(--radius-sm)] bg-[var(--color-bg-2)]" />
-          <div className="h-4 w-12 animate-pulse rounded-[var(--radius-sm)] bg-[var(--color-bg-2)]" />
-          <div className="h-4 flex-1 animate-pulse rounded-[var(--radius-sm)] bg-[var(--color-bg-2)]" />
-          <div className="h-5 w-12 animate-pulse rounded-[var(--radius-sm)] bg-[var(--color-bg-2)]" />
+          <div className="h-5 w-5 animate-pulse rounded-[var(--radius-md)] bg-[var(--color-bg-2)]" />
+          <div className="h-4 w-12 animate-pulse rounded-[var(--radius-md)] bg-[var(--color-bg-2)]" />
+          <div className="h-4 flex-1 animate-pulse rounded-[var(--radius-md)] bg-[var(--color-bg-2)]" />
+          <div className="h-5 w-12 animate-pulse rounded-[var(--radius-md)] bg-[var(--color-bg-2)]" />
           <div className="h-5 w-16 animate-pulse rounded-full bg-[var(--color-bg-2)]" />
         </div>
       ))}
@@ -76,62 +73,6 @@ function ErrorState({ error }: { error: string }) {
   );
 }
 
-interface FlattenOptions {
-  expandedNodes?: ReturnType<typeof useExpandedNodes>;
-  hideCompleted: boolean;
-  filtering: boolean;
-  summaryExpanded: ReadonlySet<string>;
-}
-
-/**
- * Flatten the visible, selectable rows in document order for keyboard
- * navigation. This shares {@link computeVisibleChildren} with the render path
- * so the keyboard cursor can never land on a row that isn't drawn — or skip a
- * row that is. Summary rows are not selectable and carry no task, so they are
- * intentionally absent from this list (the helper only yields them as
- * `kind: "summary"`, which we drop here).
- */
-function flattenVisibleNodes(
-  nodes: TaskTreeNodeType[],
-  { expandedNodes, hideCompleted, filtering, summaryExpanded }: FlattenOptions
-): TaskTreeNodeType[] {
-  const out: TaskTreeNodeType[] = [];
-  // Apply the same root-level collapse the render uses so the keyboard cursor
-  // never lands on a folded-away root node (or skips a visible one).
-  const visibleRoots = computeVisibleRoots(nodes, {
-    hideCompleted,
-    filtering,
-    summaryExpanded,
-  });
-  const stack = visibleRoots
-    .filter((child) => child.kind === "node")
-    .map((child) => child.node)
-    .reverse();
-
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    out.push(node);
-    const isExpanded = expandedNodes
-      ? expandedNodes.isNodeExpanded(node.task.id)
-      : true;
-    if (node.children.length > 0 && isExpanded) {
-      const visible = computeVisibleChildren(node, {
-        hideCompleted,
-        filtering,
-        summaryExpanded,
-      });
-      for (let index = visible.length - 1; index >= 0; index -= 1) {
-        const child = visible[index];
-        if (child.kind === "node") {
-          stack.push(child.node);
-        }
-      }
-    }
-  }
-
-  return out;
-}
-
 export function TaskTreeView({
   hierarchy,
   isLoading,
@@ -145,26 +86,6 @@ export function TaskTreeView({
   activeRunsByTaskId,
 }: TaskTreeViewProps) {
   const summaryExpandedIds = summaryExpanded?.summaryExpandedIds;
-  const visibleNodes = useMemo(
-    () =>
-      onTaskSelect
-        ? flattenVisibleNodes(hierarchy, {
-            expandedNodes,
-            hideCompleted,
-            filtering,
-            summaryExpanded: summaryExpandedIds ?? new Set<string>(),
-          })
-        : [],
-    [
-      hierarchy,
-      expandedNodes,
-      onTaskSelect,
-      hideCompleted,
-      filtering,
-      summaryExpandedIds,
-    ]
-  );
-
   const visibleRoots = useMemo(
     () =>
       computeVisibleRoots(hierarchy, {
@@ -173,30 +94,6 @@ export function TaskTreeView({
         summaryExpanded: summaryExpandedIds ?? new Set<string>(),
       }),
     [hierarchy, hideCompleted, filtering, summaryExpandedIds]
-  );
-
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent) => {
-      if (!onTaskSelect || !selectedTaskId) return;
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-
-      const selectedIndex = visibleNodes.findIndex(
-        (node) => node.task.id === selectedTaskId
-      );
-      if (selectedIndex === -1) return;
-
-      event.preventDefault();
-      const nextIndex =
-        event.key === "ArrowDown"
-          ? Math.min(visibleNodes.length - 1, selectedIndex + 1)
-          : Math.max(0, selectedIndex - 1);
-
-      const nextNode = visibleNodes[nextIndex];
-      if (nextNode && nextNode.task.id !== selectedTaskId) {
-        onTaskSelect(nextNode.task);
-      }
-    },
-    [onTaskSelect, selectedTaskId, visibleNodes]
   );
 
   if (error) {
@@ -218,7 +115,7 @@ export function TaskTreeView({
 
   return (
     <div className="tasks-v2-tree">
-      <div role="tree" aria-label="Task hierarchy" onKeyDown={handleKeyDown}>
+      <div role="tree" aria-label="Task hierarchy">
         {visibleRoots.map((child) =>
           child.kind === "node" ? (
             <TaskTreeNode

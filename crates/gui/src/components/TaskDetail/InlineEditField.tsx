@@ -24,7 +24,7 @@ export interface InlineEditFieldProps {
   inputClassName?: string;
 }
 
-const SHELL = "-mx-1.5 min-w-0 rounded-[var(--radius-sm)] border px-1.5 py-0.5";
+const SHELL = "-mx-1.5 min-w-0 rounded-[var(--radius-md)] border px-1.5 py-0.5";
 const TEXT = "text-content text-[var(--color-fg)]";
 
 type FieldElement = HTMLInputElement | HTMLTextAreaElement;

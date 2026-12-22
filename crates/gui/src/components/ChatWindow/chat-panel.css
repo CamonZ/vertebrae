@@ -20,7 +20,7 @@
   -webkit-backdrop-filter: blur(20px) brightness(1.5) saturate(1);
   backdrop-filter: blur(20px) brightness(1.5) saturate(1);
   border: 1px solid color-mix(in oklch, var(--fg) 12%, transparent);
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   box-shadow:
     var(--shadow-2),
     inset 0 1px 0 color-mix(in oklch, var(--fg) 16%, transparent);
@@ -48,12 +48,9 @@
     box-shadow: var(--shadow-glow-sm);
   }
 }
-/* Hover wears the shared focus halo (edge + soft ring), not a solid accent line. */
 .hc-launch:hover {
-  border-color: var(--focus-edge);
-  box-shadow:
-    0 0 0 3px var(--focus-halo),
-    var(--shadow-2);
+  border-color: var(--color-line-strong);
+  box-shadow: var(--shadow-2);
   transform: translateY(-1px);
 }
 
@@ -75,7 +72,7 @@
   color: var(--fg-mute);
   padding: 2px 5px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--bg-2) 70%, transparent);
 }
 /* Shown only while a chat needs the user; flat, since glow means running. */
@@ -127,7 +124,7 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--surface-content);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   /* Drill open through the fixed right edge. */
   animation: panel-drill-right var(--t-slow) var(--ease);
   transition:
@@ -219,7 +216,7 @@
   flex: 1;
 }
 
-/* Keep the composer surface neutral; the central focus halo (data-focus-halo
+/* Keep the composer surface neutral; the central focus tint (data-focus-halo
    "within") identifies the active input without tinting the conversation. */
 .chat-input-shell {
   /* Composer card: raised on the pane, borderless at rest (Hearth surfaces). */
@@ -381,7 +378,7 @@
   width: 100%;
   padding: 2px var(--s-1);
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   color: var(--fg);
   font: inherit;
@@ -402,7 +399,7 @@
   max-width: min(14rem, 32%);
   padding: 2px 5px;
   overflow: hidden;
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   color: var(--fg-faint);
   font-family: var(--mono);
   font-size: var(--text-meta);
@@ -445,7 +442,7 @@
   max-width: calc(100% - var(--s-6));
   padding: var(--s-1) var(--s-2);
   border: 1px solid color-mix(in oklch, var(--err) 35%, transparent);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   color: var(--err);
   font-family: var(--sans);
@@ -458,7 +455,7 @@
   flex-shrink: 0;
   width: 6px;
   height: 6px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
 }
 .chat-attention-dot[data-tone="accent"] {
   background: var(--accent);
@@ -505,7 +502,7 @@
   color: var(--fg-mute);
   border: none;
   background: transparent;
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   cursor: pointer;
   transition: all var(--t-fast) var(--ease);
 }
@@ -531,7 +528,7 @@
   min-width: 13px;
   height: 13px;
   padding: 0 3px;
-  border-radius: 7px;
+  border-radius: var(--radius-full);
   background: var(--accent);
   color: var(--bg-1);
   font-size: var(--text-meta);
@@ -610,7 +607,7 @@
   width: 17rem;
   padding: var(--s-2);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
 }
 .hc-panel .hc-model-pop .hc-model-row {
@@ -666,7 +663,7 @@
   max-width: 132px;
   height: 24px;
   border: 1px solid var(--line);
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background-color: var(--bg);
   color: var(--fg);
   font: inherit;
@@ -740,7 +737,7 @@
   width: 5px;
   height: 5px;
   flex: 0 0 auto;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   background: var(--fg-faint);
 }
 .hc-panel .hc-composer-notice[data-live] .hc-composer-notice-dot {
@@ -770,7 +767,7 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease);
@@ -813,7 +810,7 @@
   min-width: 15rem;
   padding: var(--s-2) var(--s-3);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
 }
 .hc-panel .hc-ctx-pop dl {
@@ -1034,7 +1031,7 @@
 }
 .hc-panel .hc-mini-history-toggle {
   border: none;
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1053,7 +1050,7 @@
   align-items: center;
   gap: var(--s-1);
   min-height: 36px;
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   padding: 0 var(--s-1) 0 var(--s-2);
 }
 .hc-panel .hc-mini-history-entry {
@@ -1073,8 +1070,7 @@
 }
 .hc-panel .hc-mini-history-row[data-active],
 .hc-panel .hc-mini-history-row[data-active]:hover {
-  background: var(--color-selection);
-  box-shadow: inset 3px 0 0 var(--color-accent);
+  background: var(--selection-bar), var(--color-selection);
 }
 .hc-panel .hc-mini-history-open {
   min-width: 0;
@@ -1130,7 +1126,7 @@
   gap: var(--s-2);
 
   padding-left: var(--s-2);
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
 
   opacity: 0;
@@ -1203,7 +1199,7 @@
   gap: var(--s-2);
   margin-left: var(--s-3);
   border: none;
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background: transparent;
   padding: 0 var(--s-2) 0 var(--s-1);
   color: var(--fg-mute);
@@ -1251,7 +1247,7 @@
   min-width: 0;
   padding: 2px var(--s-2);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-fg);
   font-size: var(--text-secondary);
@@ -1264,7 +1260,7 @@
   color: var(--fg-faint);
 }
 .hc-panel [data-find-match] {
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--color-warn) 10%, transparent);
 }
 .hc-panel [data-find-current] {
@@ -1364,7 +1360,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid color-mix(in oklch, var(--fg) 14%, transparent);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   background: linear-gradient(
     155deg,
     color-mix(in oklch, var(--bg-3) 56%, transparent),
@@ -1417,7 +1413,7 @@
   display: grid;
   gap: 1px;
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--line);
 }
@@ -1449,7 +1445,7 @@
   justify-content: center;
   padding: 2px 6px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--bg) 72%, transparent);
   box-shadow: inset 0 1px 0 color-mix(in oklch, var(--fg) 10%, transparent);
   font-family: var(--mono);
@@ -1466,7 +1462,7 @@
 .hc-panel[data-maximized] .hc-workspace {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   background: var(--surface-content);
 }
 .hc-panel[data-maximized] .hc-mini-history,

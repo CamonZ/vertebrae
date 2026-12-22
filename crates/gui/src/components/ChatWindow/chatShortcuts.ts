@@ -85,7 +85,12 @@ export const FRESH_ACTIVE_SESSION = def(
   ["alt", "shift"], ["n", "N"], "N", "Fresh chat in current project (active pane)", ["KeyN"]
 );
 
-export const CHAT_AREA_SHORTCUT = def(["meta", "alt"], ["ArrowLeft", "ArrowRight"], "← / →", "Move between composer and side column");
+export const PANE_SHORTCUT = def(
+  ["meta", "alt"],
+  ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],
+  "← ↑ ↓ →",
+  "Move to the pane in that direction"
+);
 export const CHAT_HISTORY_SHORTCUT = def(["meta"], ["b", "B"], "B", "Show or hide chat history", ["KeyB"]);
 export const CHAT_FIND_SHORTCUT = def(["meta"], ["f", "F"], "F", "Find in conversation", ["KeyF"]);
 export const CHAT_SEARCH_SHORTCUT = def(["meta", "shift"], ["f", "F"], "F", "Search chats", ["KeyF"]);
@@ -234,7 +239,7 @@ export const CHANGES_HINT_GROUPS: readonly { title: string; hints: readonly KeyH
   {
     title: "Changes",
     hints: [
-      hintOf(CHAT_AREA_SHORTCUT),
+      hintOf(PANE_SHORTCUT),
       ...FILE_JUMP_HINTS,
       ...PALETTE_HINTS,
       { keys: ["↓"], label: "Line cursor (from a file heading)" },
@@ -349,7 +354,6 @@ export const BACKGROUND_LIST_HINTS: readonly KeyHint[] = Object.values(BACKGROUN
 export const keyHintText = (hint: Pick<KeyHint, "keys">): string => hint.keys.join("");
 
 export const TRANSCRIPT_HINTS: readonly KeyHint[] = [
-  { keys: ["⌘", "⌥", "↑"], label: "Into the transcript (from input or comments)" },
   { keys: ["← / →"], label: "Move by character" },
   { keys: ["↑ / ↓"], label: "Move by line" },
   { keys: ["⌥", "← / →"], label: "Move by word" },
@@ -360,5 +364,12 @@ export const TRANSCRIPT_HINTS: readonly KeyHint[] = [
   hintOf(DIFF_COPY_SHORTCUT, "Copy selection"),
   hintOf(TRANSCRIPT_COMMENT_SHORTCUT),
   { keys: ["Esc"], label: "Clear selection / back to input" },
-  { keys: ["⌘", "⌥", "↓"], label: "Back to comments / input" },
+];
+
+export const PANE_HINTS: readonly KeyHint[] = [
+  hintOf(PANE_SHORTCUT),
+  { keys: ["↑ / ↓"], label: "Move through a list" },
+  { keys: ["Home / End"], label: "First / last row" },
+  { keys: ["↵"], label: "Open the row" },
+  { keys: ["← / →"], label: "Collapse / expand the row" },
 ];

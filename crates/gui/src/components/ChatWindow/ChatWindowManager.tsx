@@ -2,7 +2,7 @@ import { phaseOf } from "../../chat/sessionPhase";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useShallow } from "zustand/react/shallow";
-import { moveChatArea } from "./chatAreas";
+import { CHAT_SURFACE_ID } from "../../panes/paneAttributes";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRunPane, useChatStore, type ChatSession } from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
@@ -334,7 +334,6 @@ export function ChatWindowManager({
     focusPaneByOffset: panes.focusPaneByOffset,
     focusNeedingYou: panes.focusNeedingYou,
     moveActivePane: panes.moveActivePane,
-    focusAreaByOffset: (offset) => moveChatArea(document.activeElement, offset),
     openFreshChat,
     closeActivePane: panes.closeActivePane,
     historyNavigationEnabled: layout.isMaximized,
@@ -405,6 +404,7 @@ export function ChatWindowManager({
       ref={layout.panelRef}
       className={`hc-panel${exit.closing ? " is-closing" : ""}`}
       style={layout.panelInsets}
+      data-pane-surface={CHAT_SURFACE_ID}
       data-testid="chat-window-manager"
       data-focused={isFocused || undefined}
       data-closing={exit.closing || undefined}

@@ -106,7 +106,7 @@ export function Modal(props: ModalProps) {
                 onClick={onClose}
                 disabled={preventClose}
                 aria-label="Close"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
               >
                 ×
               </button>

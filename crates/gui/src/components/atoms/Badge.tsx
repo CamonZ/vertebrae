@@ -65,7 +65,7 @@ export function Badge({
         data-testid={testId}
         className={[
           "inline-flex min-w-[18px] h-[18px] items-center justify-center",
-          "rounded-[var(--radius-xs)] font-mono text-meta font-medium",
+          "rounded-[var(--radius-md)] font-mono text-meta font-medium",
           intentClasses[intent],
           bordered && "border",
           "max-w-full truncate",
@@ -81,7 +81,7 @@ export function Badge({
 
   const classes = [
     "inline-flex items-center gap-1.5 font-sans font-medium",
-    "rounded-[var(--radius-sm)] border whitespace-nowrap max-w-full truncate",
+    "rounded-[var(--radius-md)] border whitespace-nowrap max-w-full truncate",
     sizeClasses[size],
     intentClasses[intent],
     className,

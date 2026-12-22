@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PipelineStep, PipelineWorkflow } from "../../bindings";
 import { kindFor } from "./adapter/buildAtlasModel";
 import { machineId } from "./adapter/buildMachineFlow";
+import { moveRow, rowMoveOf } from "../../panes/rows";
 import { KIND_LABELS } from "./stepKinds";
 
 interface WorkflowIndexProps {
@@ -44,13 +45,11 @@ export function WorkflowIndex({
   }, [hotId]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
-    const moves: Partial<Record<string, number>> = { ArrowDown: activeIndex + 1, ArrowUp: activeIndex - 1, Home: 0, End: rows.length - 1 };
-    const target = moves[e.key];
-    if (target === undefined) return;
+    const move = rowMoveOf(e);
+    if (!move) return;
+
     e.preventDefault();
-    const next = Math.max(0, Math.min(rows.length - 1, target));
-    setFocusIndex(next);
-    rowRefs.current[next]?.focus();
+    moveRow(e.currentTarget, "button", rowRefs.current[activeIndex] ?? null, move);
   };
 
   const rowProps = (row: Row, index: number) => ({

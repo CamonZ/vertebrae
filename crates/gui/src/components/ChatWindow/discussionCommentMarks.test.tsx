@@ -72,7 +72,7 @@ it("edits a discussion-origin comment in its PendingCommentChips card", () => {
   render(
     <div className="chat-with-changes">
       <div data-discussion-transcript="d1"><div data-local-chat-assistant-response-id="r1"><p>Read this carefully</p></div></div>
-      <PendingCommentChips pendingComments={[comment]} destination="reply" testId="chips" onUpdateComment={onUpdateComment} onRemoveComment={vi.fn()} transcriptOf={mainChatTranscriptOf} onLeaveUp={() => false} onLeaveDown={vi.fn()} />
+      <PendingCommentChips pendingComments={[comment]} destination="reply" testId="chips" onUpdateComment={onUpdateComment} onRemoveComment={vi.fn()} transcriptOf={mainChatTranscriptOf} onEmptied={vi.fn()} />
     </div>
   );
   const chip = screen.getByRole("button", { name: "Comment 1 details" });

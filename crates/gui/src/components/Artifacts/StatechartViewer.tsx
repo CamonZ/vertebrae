@@ -127,7 +127,7 @@ export function StatechartViewer({ machine }: { machine: Statechart }) {
 
   return (
     <span
-      className="flex min-w-0 max-w-full flex-col overflow-hidden rounded-md border border-border bg-bg"
+      className="flex min-w-0 max-w-full flex-col overflow-hidden rounded-[var(--radius-md)] border border-border bg-bg"
       ref={viewport.containerRef}
       style={
         fill
@@ -152,7 +152,7 @@ export function StatechartViewer({ machine }: { machine: Statechart }) {
           aria-label="Transition colors"
           value={colorMode}
           onChange={(event) => setColorMode(event.target.value)}
-          className="rounded border border-border bg-bg px-2 py-1 text-secondary"
+          className="rounded-[var(--radius-md)] border border-border bg-bg px-2 py-1 text-secondary"
         >
           <option value="event">Colors by event</option>
           <option value="single">Single color</option>
@@ -161,7 +161,7 @@ export function StatechartViewer({ machine }: { machine: Statechart }) {
           type="button"
           aria-label="Zoom out statechart"
           onClick={() => setZoom((value) => Math.max(0.05, value / 1.25))}
-          className="rounded border border-border px-2"
+          className="rounded-[var(--radius-md)] border border-border px-2"
         >
           −
         </button>
@@ -170,7 +170,7 @@ export function StatechartViewer({ machine }: { machine: Statechart }) {
           type="button"
           aria-label="Zoom in statechart"
           onClick={() => setZoom((value) => Math.min(3, value * 1.25))}
-          className="rounded border border-border px-2"
+          className="rounded-[var(--radius-md)] border border-border px-2"
         >
           +
         </button>
@@ -178,14 +178,14 @@ export function StatechartViewer({ machine }: { machine: Statechart }) {
           type="button"
           onClick={fit}
           aria-label="Fit statechart"
-          className="rounded border border-border px-2 text-secondary"
+          className="rounded-[var(--radius-md)] border border-border px-2 text-secondary"
         >
           Fit
         </button>
         <button
           type="button"
           onClick={() => setZoom(1, true)}
-          className="rounded border border-border px-2 text-secondary"
+          className="rounded-[var(--radius-md)] border border-border px-2 text-secondary"
         >
           Reset zoom
         </button>

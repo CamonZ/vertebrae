@@ -1,3 +1,4 @@
+import { paneAttributes } from "../../panes/paneAttributes";
 import { phaseOf } from "../../chat/sessionPhase";
 import { hasOlder, replayBusy } from "../../chat/replay";
 import { useUIStore } from "../../stores/uiStore";
@@ -271,6 +272,7 @@ export function ChatWindow({
       ? "beside"
       : "view";
   const panelProps = {
+    ...paneAttributes("chat-side", sessionId),
     className: "changes-side-panel",
     "data-resize": panelResize.motion ?? undefined,
     style: sidePlacement === "beside" ? { flexBasis: panelResize.width } : undefined,

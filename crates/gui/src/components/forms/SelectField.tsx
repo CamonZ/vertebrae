@@ -167,7 +167,7 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
       bg-bg
       border border-border
       text-fg
-      rounded-md
+      rounded-[var(--radius-md)]
      
       disabled:opacity-50 disabled:cursor-not-allowed
       ${disabled ? "bg-bg-1" : ""}

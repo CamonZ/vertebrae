@@ -15,7 +15,7 @@ interface WorkflowRoutesProps {
   onHoverRoute?: ((transitionId: string | null) => void) | undefined;
 }
 
-const ROW = "group flex items-center gap-2 rounded-[var(--radius-sm)] px-2 hover:bg-[var(--color-bg-2)]";
+const ROW = "group flex items-center gap-2 rounded-[var(--radius-md)] px-2 hover:bg-[var(--color-bg-2)]";
 const ROW_LINK = "flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 text-left";
 
 function RouteLabel({ label }: { label: string }) {
@@ -74,7 +74,7 @@ export function WorkflowRoutes({ workflow, workflows, navigation, onAdd, onRemov
                 aria-label={`Remove route to ${name}`}
                 title={`Remove route to ${name}`}
                 onClick={() => { run(onRemove(transition.to_workflow_id)); }}
-                className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-fg-faint)] opacity-0 hover:bg-[var(--color-bg-3)] hover:text-[var(--color-err)] focus-visible:opacity-100 group-hover:opacity-100"
+                className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-[var(--color-fg-faint)] opacity-0 hover:bg-[var(--color-bg-3)] hover:text-[var(--color-err)] focus-visible:opacity-100 group-hover:opacity-100"
               >
                 ×
               </button>

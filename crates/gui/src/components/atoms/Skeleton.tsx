@@ -11,7 +11,7 @@ const base =
   "inline-block bg-[var(--color-bg-2)] animate-pulse";
 
 const variantClasses: Record<SkeletonVariant, string> = {
-  text: "h-3 rounded-[var(--radius-xs)]",
+  text: "h-3 rounded-[var(--radius-md)]",
   block: "rounded-[var(--radius-md)]",
   circle: "rounded-full",
 };

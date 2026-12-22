@@ -1,3 +1,4 @@
+import { movePane } from "../../panes/paneFocus";
 import { useUIStore } from "../../stores/uiStore";
 import { usePreferencesStore, ACCENTS, TYPE_PAIRINGS } from "../../stores/preferencesStore";
 import { useCommandOptions } from "./useCommandOptions";
@@ -147,6 +148,13 @@ function scopeTabs(contexts: readonly PaletteContextScope[]) {
  * Chats tree. "/" opens it too, scoped to tasks on task pages. Scope tabs
  * narrow the list; the footer shows the key hints.
  */
+const PANE_MOVES = [
+  { direction: "left", label: "Go to the pane on the left", arrow: "←" },
+  { direction: "right", label: "Go to the pane on the right", arrow: "→" },
+  { direction: "up", label: "Go to the pane above", arrow: "↑" },
+  { direction: "down", label: "Go to the pane below", arrow: "↓" },
+] as const;
+
 export function CommandPalette() {
   const overlay = useUIStore((state) => state.overlay);
   const togglePalette = useUIStore((state) => state.togglePalette);
@@ -337,6 +345,18 @@ function PaletteDialog({
           applyChatIntent("toggle-side-chat");
         },
       },
+      ...PANE_MOVES.map(
+        ({ direction, label, arrow }): PaletteItem => ({
+          id: `action-pane-${direction}`,
+          scope: "actions",
+          label,
+          detail: `⌘ ⌥ ${arrow}`,
+          keywords: "pane focus move switch keyboard panel",
+          run: () => {
+            requestAnimationFrame(() => { movePane(direction); });
+          },
+        })
+      ),
       {
         id: "action-theme-dark",
         scope: "actions",

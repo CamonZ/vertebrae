@@ -3,6 +3,7 @@ import { markDurableNotificationsRead } from "../../hooks/useNotificationChangeL
 import type { NotificationMessage, ToastType } from "../../types";
 import { getUnreadNotificationCount, useNotificationStore } from "../../stores";
 import { CloseIcon, FloatingDetailPanel, IconButton } from "../panels";
+import { listRow } from "../../panes/rows";
 import { IdChip } from "../shared/HearthPrimitives";
 import { MarkdownContent } from "../shared/MarkdownContent";
 
@@ -112,7 +113,7 @@ export function NotificationsPanel() {
               type="button"
               onClick={() => markNotificationsRead(notifications)}
               disabled={unreadCount === 0}
-              className="rounded-[var(--radius-sm)] px-2 py-1 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] disabled:cursor-default disabled:opacity-50"
+              className="rounded-[var(--radius-md)] px-2 py-1 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] disabled:cursor-default disabled:opacity-50"
             >
               Mark all read
             </button>
@@ -180,6 +181,8 @@ function NotificationItem({
   return (
     <article
       role="listitem"
+      tabIndex={0}
+      {...listRow(notification.id)}
       data-testid={`notification-${notification.id}`}
       data-unread={notification.read ? undefined : "true"}
       className="group border-b border-[var(--color-line)] px-4 py-4 last:border-b-0"
@@ -245,7 +248,7 @@ function NotificationItem({
                   type="button"
                   onClick={onMarkRead}
                   aria-label="Mark notification read"
-                  className="invisible rounded-[var(--radius-sm)] px-1.5 py-0.5 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] group-hover:visible"
+                  className="invisible rounded-[var(--radius-md)] px-1.5 py-0.5 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] group-focus-within:visible group-hover:visible"
                 >
                   Mark read
                 </button>
@@ -254,7 +257,7 @@ function NotificationItem({
                 type="button"
                 onClick={onDismiss}
                 aria-label={`Dismiss ${notification.message}`}
-                className="invisible rounded-[var(--radius-sm)] px-1.5 py-0.5 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] group-hover:visible"
+                className="invisible rounded-[var(--radius-md)] px-1.5 py-0.5 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] group-focus-within:visible group-hover:visible"
               >
                 Dismiss
               </button>

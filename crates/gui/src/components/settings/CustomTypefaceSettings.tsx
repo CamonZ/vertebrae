@@ -25,7 +25,7 @@ export function CustomTypefaceSettings({ onSaved }: { onSaved(): void }) {
   }, []);
 
   return (
-    <div className="mt-4 grid gap-3 rounded-lg bg-bg-2 p-4 sm:grid-cols-2">
+    <div className="mt-4 grid gap-3 rounded-[var(--radius-lg)] bg-bg-2 p-4 sm:grid-cols-2">
       <div className="grid gap-1 sm:col-span-2">
         <span className="text-secondary text-fg-soft">Base pairing</span>
         <Dropdown

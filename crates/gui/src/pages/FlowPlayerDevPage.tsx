@@ -55,7 +55,7 @@ export function FlowPlayerDevPage() {
         activated: {activated.join(", ") || "—"}
       </div>
       {SPECS.map(([name, source, autoLayout]) => (
-        <section key={name} className="max-w-[1100px] rounded-md border border-[var(--color-line)] bg-[var(--color-bg)] p-3">
+        <section key={name} className="max-w-[1100px] rounded-[var(--radius-md)] border border-[var(--color-line)] bg-[var(--color-bg)] p-3">
           <h2 className="mb-2 font-mono text-content">{name}</h2>
           <DevFlow name={name} source={source} autoLayout={autoLayout} onActivate={(id) => { setActivated((a) => [...a.slice(-5), `${name}:${id}`]); }} />
         </section>

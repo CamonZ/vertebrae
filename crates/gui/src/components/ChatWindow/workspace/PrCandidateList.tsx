@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { GithubPullRequest } from "../../../bindings";
 import { formatRelative } from "../../../utils/formatRelative";
-import { stepRow } from "../chatAreas";
+import { moveRow, rowMoveOf } from "../../../panes/rows";
 import { PrNumber, PrStateBadge } from "../GithubPr";
 import { PR_STATE_LABEL } from "../githubPrState";
 
@@ -113,16 +113,11 @@ export function PrCandidateList({
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
-      return;
-    const list = event.currentTarget;
-    const from = event.target instanceof HTMLElement ? event.target : null;
-    if (event.key === "ArrowDown") stepRow(list, ROW_SELECTOR, from, 1);
-    else if (event.key === "ArrowUp") stepRow(list, ROW_SELECTOR, from, -1);
-    else if (event.key === "Home") stepRow(list, ROW_SELECTOR, null, 1);
-    else if (event.key === "End") stepRow(list, ROW_SELECTOR, null, -1);
-    else return;
+    const move = rowMoveOf(event);
+    if (!move) return;
+
     event.preventDefault();
+    moveRow(event.currentTarget, ROW_SELECTOR, event.target as Element, move);
   };
 
   return (

@@ -18,7 +18,6 @@ export type ShortcutDispatchState = {
   focusPaneByOffset: (offset: number) => boolean;
   focusNeedingYou: (offset: 1 | -1) => boolean;
   moveActivePane: (offset: number) => boolean;
-  focusAreaByOffset: (offset: -1 | 1) => boolean;
   openFreshChat: () => Promise<boolean>;
   closeActivePane: () => boolean;
   historyNavigationEnabled: boolean;
@@ -92,11 +91,6 @@ function tryHistoryOffsetShortcut(event: KeyboardEvent, current: ShortcutDispatc
 
 function dispatchAltMetaShortcut(event: KeyboardEvent, current: ShortcutDispatchState) {
   if (tryHistoryOffsetShortcut(event, current)) return;
-  const key = event.key.toLowerCase();
-  if (key === "arrowright" || key === "arrowleft") {
-    if (current.focusAreaByOffset(key === "arrowright" ? 1 : -1)) event.preventDefault();
-    return;
-  }
   if (!event.shiftKey) return;
   if (isLetterShortcutKey(event, "KeyH", "h")) {
     event.preventDefault();

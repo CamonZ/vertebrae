@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type PipelineSummary } from "../../bindings";
+import { paneAttributes } from "../../panes/paneAttributes";
+import { onRowsKeyDown, openingRow } from "../../panes/rows";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { useTaskLocation } from "../../hooks/useTaskLocation";
 import { useActiveTaskRunsForTasks } from "../../hooks/useTaskRuns";
@@ -94,7 +96,7 @@ function Row({
       : null;
 
   return (
-    <div className={"rc-row" + (selected ? " sel" : "")} onClick={() => { onSelect(task.id); }} data-testid="rc-row">
+    <div {...openingRow(task.id)} tabIndex={0} aria-current={selected} className={"rc-row" + (selected ? " sel" : "")} onClick={() => { onSelect(task.id); }} data-testid="rc-row">
       <div className="rc-main">
         <div className="rc-top">
           <Glyph level={task.level} accent={isRunning} />
@@ -194,7 +196,7 @@ export function RunConsole({ summary, factoryName = null }: RunConsoleProps) {
   }
 
   return (
-    <div ref={panelRef} className="rc" style={{ width: `${String(panelWidth)}px` }} data-no-pan data-testid="run-console" {...focusProps}>
+    <div {...paneAttributes("run-console")} onKeyDown={onRowsKeyDown} ref={panelRef} className="rc" style={{ width: `${String(panelWidth)}px` }} data-no-pan data-testid="run-console" {...focusProps}>
       <div className="rc-hd">
         <div className="rc-hd-top">
           <span className="rc-eyebrow"><span className="ember" />Run console</span>

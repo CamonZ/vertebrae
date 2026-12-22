@@ -55,14 +55,14 @@ export function DeleteConfirmation({
         {children}
 
         {error && (
-          <p className="text-secondary text-err bg-err/10 p-2 rounded">{error}</p>
+          <p className="text-secondary text-err bg-err/10 p-2 rounded-[var(--radius-md)]">{error}</p>
         )}
 
         <div className="flex gap-2">
           <button
             onClick={onConfirm}
             disabled={isDeleting || !canConfirm}
-            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-secondary font-medium bg-[var(--color-err-wash)] text-[var(--color-err)] hover:bg-[color-mix(in_oklch,var(--color-err)_25%,transparent)] disabled:opacity-50 cursor-pointer disabled:cursor-default"
+            className="flex items-center gap-1.5 rounded-[var(--radius-md)] px-2.5 py-1.5 text-secondary font-medium bg-[var(--color-err-wash)] text-[var(--color-err)] hover:bg-[color-mix(in_oklch,var(--color-err)_25%,transparent)] disabled:opacity-50 cursor-pointer disabled:cursor-default"
           >
             {isDeleting ? (
               <>
@@ -94,7 +94,7 @@ export function DeleteConfirmation({
           <button
             onClick={onCancel}
             disabled={isDeleting}
-            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-secondary font-medium bg-[var(--color-bg-3)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-4)] hover:text-[var(--color-fg)] disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 rounded-[var(--radius-md)] px-2.5 py-1.5 text-secondary font-medium bg-[var(--color-bg-3)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-4)] hover:text-[var(--color-fg)] disabled:opacity-50 cursor-pointer"
           >
             Cancel
           </button>

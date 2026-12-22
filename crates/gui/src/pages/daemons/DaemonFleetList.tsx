@@ -1,4 +1,3 @@
-import type { RefObject } from "react";
 import type { Daemon } from "../../bindings";
 import { Badge } from "../../components/atoms/Badge";
 import { Button } from "../../components/atoms/Button";
@@ -12,6 +11,7 @@ import {
   formatDaemonHeartbeatAge,
   normalizedDaemonStatus,
 } from "../../daemons/filters";
+import { openingRow } from "../../panes/rows";
 
 function daemonLabel(daemon: Daemon): string {
   return daemon.display_name || daemon.name || daemon.id;
@@ -41,16 +41,12 @@ function DaemonRow({
   daemon,
   rowIndex,
   selected,
-  rowRefs,
   onSelect,
-  onKeyDown,
 }: {
   daemon: Daemon;
   rowIndex: number;
   selected: boolean;
-  rowRefs: RefObject<Record<string, HTMLButtonElement | null>>;
   onSelect: (id: string) => void;
-  onKeyDown: (event: React.KeyboardEvent, id: string) => void;
 }) {
   const label = daemonLabel(daemon);
   const host = daemonFieldValue(daemon, "host");
@@ -66,8 +62,8 @@ function DaemonRow({
   return (
     <div data-testid={`daemon-row-container-${daemon.id}`}>
       <button
-        ref={(el) => { rowRefs.current[daemon.id] = el; }}
         type="button"
+        {...openingRow(daemon.id)}
         className="daemon-row"
         data-status={normalizedDaemonStatus(daemon.status)}
         data-connection={daemon.connection_status ?? undefined}
@@ -75,7 +71,6 @@ function DaemonRow({
         aria-pressed={selected}
         data-testid={`daemon-row-${daemon.id}`}
         onClick={() => { onSelect(daemon.id); }}
-        onKeyDown={(e) => { onKeyDown(e, daemon.id); }}
       >
         <span className="daemon-row-body">
           <span className="daemon-row-name">{label}</span>
@@ -127,11 +122,9 @@ export function DaemonFleetList(p: {
   filteredDaemons: Daemon[];
   groups: DaemonGroup[];
   selectedDaemonId: string | null;
-  rowRefs: RefObject<Record<string, HTMLButtonElement | null>>;
   isGroupCollapsed: (status: string) => boolean;
   onToggleGroup: (status: string) => void;
   onSelectDaemon: (id: string) => void;
-  onRowKeyDown: (event: React.KeyboardEvent, id: string) => void;
   onRefetch: () => void;
 }) {
   if (p.isLoading && p.totalCount === 0) {
@@ -210,9 +203,7 @@ export function DaemonFleetList(p: {
                         daemon={daemon}
                         rowIndex={p.filteredDaemons.findIndex((item) => item.id === daemon.id)}
                         selected={p.selectedDaemonId === daemon.id}
-                        rowRefs={p.rowRefs}
                         onSelect={p.onSelectDaemon}
-                        onKeyDown={p.onRowKeyDown}
                       />
                     ))}
                   </div>

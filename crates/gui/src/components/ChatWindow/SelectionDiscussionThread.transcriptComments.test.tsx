@@ -1,6 +1,7 @@
 import { required } from "../../test/required";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { startPaneFocus } from "../../panes/paneFocus";
 import { useChatStore } from "../../stores/chatStore";
 import { formatTextCommentsForReply, type DiscussionCommentOrigin } from "./assistantTextComments";
 import { discussion, resetDiscussions, sessionOf, settle, type FakeBackend } from "./discussionDeleteFixture";
@@ -11,8 +12,9 @@ vi.mock("../../bindings", async () => (await import("../../test/discussionBindin
 Element.prototype.scrollIntoView = vi.fn();
 
 let backend: FakeBackend;
-beforeEach(() => { backend = resetDiscussions(); });
-afterEach(() => { window.getSelection()?.removeAllRanges(); useChatStore.getState().reset(); });
+let stopPaneFocus = () => {};
+beforeEach(() => { backend = resetDiscussions(); stopPaneFocus = startPaneFocus(); });
+afterEach(() => { stopPaneFocus(); window.getSelection()?.removeAllRanges(); useChatStore.getState().reset(); });
 
 it("queues Cmd+Enter comments, walks composer <-> chips <-> transcript, and asks with them", async () => {
   const { id } = await finishedDiscussion(backend);
@@ -57,6 +59,7 @@ it("sends Shift+Cmd+Enter to main chat, cancels on Esc, enters transcript direct
 
   await nextFrame(); await nextFrame();
   const composer = thread().getByRole("textbox", { name: "Ask about selected code" });
+  act(() => { composer.focus(); });
   fireEvent.keyDown(composer, { key: "ArrowUp", metaKey: true, altKey: true });
   expect(document.activeElement).toBe(transcript());
   expect(transcript()).toHaveAttribute("data-transcript-cursor", "active");

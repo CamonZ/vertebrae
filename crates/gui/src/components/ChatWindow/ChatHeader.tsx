@@ -1,5 +1,5 @@
 import {
-  CHAT_AREA_SHORTCUT,
+  PANE_SHORTCUT,
   CHAT_HISTORY_SHORTCUT,
   SIDE_COLUMN_SHORTCUTS,
   WORKSPACE_SHORTCUTS,
@@ -83,7 +83,7 @@ const strokeIcon = (d: string, size = "h-3.5 w-3.5", className?: string) => (
 
 const REFRESH_ICON_D = "M4 4v5h5M20 20v-5h-5M5.5 15a7 7 0 0011.8 1.2L20 15M4 9a7 7 0 0111.8-1.2L20 9";
 const TOGGLE_KEYS = shortcutText(SIDE_COLUMN_SHORTCUTS.toggle);
-const AREA_KEYS = shortcutText(CHAT_AREA_SHORTCUT);
+const PANE_KEYS = shortcutText(PANE_SHORTCUT);
 const SIDE_SECTION_KEYS = new Set(["changes", "discussions", "background"]);
 
 interface PaneControlProps {
@@ -306,7 +306,7 @@ export function ChatHeader({
     return {
       key: section,
       title: pressed
-        ? `Hide ${sLabel} (${keys}) · ${CHAT_AREA_SHORTCUT.label} (${AREA_KEYS})`
+        ? `Hide ${sLabel} (${keys}) · ${PANE_SHORTCUT.label} (${PANE_KEYS})`
         : `Show ${sLabel} (${keys}) · ${TOGGLE_KEYS} side column`,
       ariaLabel,
       onClick: () => onToggleSection?.(section),

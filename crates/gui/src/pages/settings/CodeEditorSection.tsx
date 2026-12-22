@@ -190,7 +190,7 @@ function DiffSettings({ onSaved }: { onSaved: () => void }) {
           />
         </SettingRow>
       ))}
-      <section aria-label="Diff preview" className="mb-4 overflow-hidden rounded-md border border-border/50" data-testid="settings-diff-preview">
+      <section aria-label="Diff preview" className="mb-4 overflow-hidden rounded-[var(--radius-md)] border border-border/50" data-testid="settings-diff-preview">
         <Suspense fallback={<div className="px-3 py-3 font-mono text-meta text-fg-mute">Loading diff preview…</div>}>
           <PatchFiles patch={DIFF_PREVIEW_PATCH} />
         </Suspense>

@@ -10,6 +10,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { paneAttributes } from "../../panes/paneAttributes";
+import { onRowsKeyDown } from "../../panes/rows";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { TASK_DETAIL_PANEL_ID, SIDE_PANEL_GAP_PX, SIDE_PANEL_INSET_PX } from "../../stores/panels";
 import { PANEL_WIDE_SHORTCUT, matchesExactChatShortcut } from "../ChatWindow/chatShortcuts";
@@ -55,6 +57,7 @@ interface FloatingDetailPanelProps {
   position?: "right" | "left-of-task" | "overlay";
   /** Keep a paired inspector visible above chat while its sibling has focus. */
   aboveChat?: boolean;
+  paneView?: string | undefined;
   children: ReactNode;
 }
 
@@ -109,6 +112,7 @@ export function FloatingDetailPanel({
   testId,
   position = "right",
   aboveChat = false,
+  paneView,
   children,
 }: FloatingDetailPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -235,6 +239,7 @@ export function FloatingDetailPanel({
 
   return (
     <div
+      {...paneAttributes(panelId, paneView)}
       ref={panelRef}
       className={`${className} detail detail-float${closing ? " is-closing" : ""}`.trim()}
       style={
@@ -250,6 +255,7 @@ export function FloatingDetailPanel({
       data-chat-adjacent={isChatAdjacent || undefined}
       data-wide={widthState.wide || undefined}
       onAnimationEnd={onExitAnimationEnd}
+      onKeyDown={onRowsKeyDown}
       {...focusProps}
     >
       <div

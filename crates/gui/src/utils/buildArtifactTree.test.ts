@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Artifact } from "../bindings";
-import { artifactPathSegments, buildArtifactTree, flattenVisibleArtifactLeaves } from "./buildArtifactTree";
+import { artifactPathSegments, buildArtifactTree } from "./buildArtifactTree";
 
 const artifact = (id: string, logical_name: string | null, filename = `${id}.txt`): Artifact => ({
   id,
@@ -100,27 +100,6 @@ describe("buildArtifactTree", () => {
       { kind: "artifact", id: "reports-file", label: "reports", displayName: "reports" },
       { kind: "artifact", id: "same-a", label: "same.txt", displayName: "same.txt" },
       { kind: "artifact", id: "same-z", label: "same.txt", displayName: "same.txt" },
-    ]);
-    expect(flattenVisibleArtifactLeaves(tree, new Set(["folder:reports"])).map((l) => l.id)).toEqual([
-      "summary",
-      "summary-other",
-      "reports-file",
-      "same-a",
-      "same-z",
-    ]);
-  });
-
-  it("skips leaves under collapsed folders without changing their identity", () => {
-    const tree = buildArtifactTree([
-      artifact("one", "docs/one.md"),
-      artifact("two", "docs/two.md"),
-      artifact("root", "root.md"),
-    ]);
-    expect(flattenVisibleArtifactLeaves(tree, new Set()).map((l) => l.id)).toEqual(["root"]);
-    expect(flattenVisibleArtifactLeaves(tree, new Set(["folder:docs"])).map((l) => l.id)).toEqual([
-      "one",
-      "two",
-      "root",
     ]);
   });
 });

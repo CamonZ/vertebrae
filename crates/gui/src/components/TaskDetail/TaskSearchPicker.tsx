@@ -52,7 +52,7 @@ export function TaskSearchPicker({ label, candidates, onPick, onCancel }: TaskSe
         }}
         onKeyDown={onKeyDown}
         onBlur={onCancel}
-        className="w-full rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-2 py-1.5 text-content text-[var(--color-fg)] placeholder-[var(--color-fg-faint)]"
+        className="w-full rounded-[var(--radius-md)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-2 py-1.5 text-content text-[var(--color-fg)] placeholder-[var(--color-fg-faint)]"
       />
 
       <ul id={listId} role="listbox" aria-label={label} className="max-h-60 overflow-y-auto">
@@ -72,7 +72,7 @@ export function TaskSearchPicker({ label, candidates, onPick, onCancel }: TaskSe
             onPointerDown={(event) => { event.preventDefault(); }}
             onPointerMove={() => { setActive(results.indexOf(task)); }}
             onClick={() => { onPick(task); }}
-            className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 data-[focused]:bg-[var(--color-bg-2)]"
+            className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2 py-1.5 data-[focused]:bg-[var(--color-bg-2)]"
           >
             <IdentityBadge id={task.id} kind="task" level={task.level} copyable={false} />
             <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">{task.title}</span>

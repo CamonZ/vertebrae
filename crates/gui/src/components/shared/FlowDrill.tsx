@@ -226,7 +226,7 @@ function Breadcrumb({
               ) : (
                 <button
                   type="button"
-                  className="truncate rounded text-fg-soft underline decoration-dotted underline-offset-2 hover:text-fg"
+                  className="truncate rounded-[var(--radius-md)] text-fg-soft underline decoration-dotted underline-offset-2 hover:text-fg"
                   onClick={() => onGoTo(i)}
                 >
                   {name}

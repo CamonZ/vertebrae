@@ -81,9 +81,7 @@ export type ChipKeyAction =
   | "last"
   | "edit"
   | "remove"
-  | "close"
-  | "down"
-  | "up";
+  | "close";
 
 const PLAIN_KEYS: Readonly<Partial<Record<string, ChipKeyAction>>> = {
   ArrowLeft: "previous",
@@ -101,35 +99,15 @@ const ANY_KEYS: Readonly<Partial<Record<string, ChipKeyAction>>> = {
   Escape: "close",
 };
 
-const AREA_KEYS: Readonly<Partial<Record<string, ChipKeyAction>>> = {
-  ArrowDown: "down",
-  ArrowUp: "up",
-};
-
 /** What a key does on a pending comment chip, if anything. */
 export function chipKeyAction(
   event: KeyboardEvent<HTMLElement>
 ): ChipKeyAction | null {
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
-  const area = event.metaKey && event.altKey;
 
   return (
     ANY_KEYS[event.key] ??
     (plain ? PLAIN_KEYS[event.key] : undefined) ??
-    (area ? AREA_KEYS[event.key] : undefined) ??
     null
   );
-}
-
-const ROVING_CHIP_SELECTOR = '.chat-comment-chip[tabindex="0"]';
-
-/** Focus the pending comment chip a keyboard user last left in `scope`. */
-export function focusPendingComments(scope: ParentNode | null): boolean {
-  const chip = scope?.querySelector<HTMLElement>(
-    `.chat-comment-chips ${ROVING_CHIP_SELECTOR}`
-  );
-  if (!chip) return false;
-
-  chip.focus({ preventScroll: true });
-  return document.activeElement === chip;
 }

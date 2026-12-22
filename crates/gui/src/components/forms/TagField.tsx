@@ -279,7 +279,7 @@ export const TagField = forwardRef<HTMLDivElement, TagFieldProps>(
                 <div
                   key={`${tag}-${index}`}
                   className={`
-                    inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-content
+                    inline-flex items-center gap-1 px-3 py-1.5 rounded-[var(--radius-md)] text-content
                     bg-accent/10 text-accent border border-accent/20
                     ${tagClassName || ""}
                   `}
@@ -288,7 +288,7 @@ export const TagField = forwardRef<HTMLDivElement, TagFieldProps>(
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(index)}
-                    className="hover:bg-accent/20 rounded-full p-0.5 transition-colors cursor-pointer"
+                    className="hover:bg-accent/20 rounded-[var(--radius-md)] p-0.5 transition-colors cursor-pointer"
                     aria-label={`Remove tag ${tag}`}
                   >
                     <svg

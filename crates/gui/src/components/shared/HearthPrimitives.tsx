@@ -362,7 +362,7 @@ export function KindChip({
       data-kind={hearthKindValue}
       aria-label={`Step kind: ${display}`}
       className={classNames(
-        "c-kind-chip inline-flex h-6 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] bg-[var(--color-bg-2)] px-2 text-meta font-medium",
+        "c-kind-chip inline-flex h-6 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--color-line-strong)] bg-[var(--color-bg-2)] px-2 text-meta font-medium",
         `kind-${hearthKindValue}`,
         className
       )}
@@ -391,7 +391,7 @@ export function Pipeline({
       {...rest}
       aria-label={`${segments.length} step pipeline`}
       className={classNames(
-        "c-pipeline inline-flex overflow-hidden rounded-[var(--radius-xs)] bg-[var(--color-bg-3)]",
+        "c-pipeline inline-flex overflow-hidden rounded-[var(--radius-full)] bg-[var(--color-bg-3)]",
         className
       )}
       style={{ width, height, ...style }}
@@ -540,7 +540,7 @@ export function DetailHeader({
                 type="button"
                 onClick={crumb.onClick}
                 className={classNames(
-                  "rounded-sm text-left hover:text-[var(--color-fg)]",
+                  "rounded-[var(--radius-md)] text-left hover:text-[var(--color-fg)]",
                   crumb.em && "font-serif italic"
                 )}
               >

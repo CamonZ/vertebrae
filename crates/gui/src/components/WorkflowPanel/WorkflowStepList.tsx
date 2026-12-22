@@ -36,7 +36,7 @@ function DragHandle({ label, ...handlers }: { label: string } & ReturnType<Retur
       type="button"
       aria-label={label}
       title={`${label} · drag, or ⌥↑ ⌥↓`}
-      className="inline-flex h-6 w-6 flex-shrink-0 cursor-grab touch-none items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-fg-faint)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg-mute)] active:cursor-grabbing"
+      className="inline-flex h-6 w-6 flex-shrink-0 cursor-grab touch-none items-center justify-center rounded-[var(--radius-md)] text-[var(--color-fg-faint)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg-mute)] active:cursor-grabbing"
       {...handlers}
     >
       <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -53,7 +53,7 @@ function DragHandle({ label, ...handlers }: { label: string } & ReturnType<Retur
 
 function RemoveConfirm({ name, busy, onCancel, onConfirm }: { name: string; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
-    <div role="alert" className="flex items-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-bg-2)] px-2 py-1.5 text-secondary text-[var(--color-fg-soft)]">
+    <div role="alert" className="flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--color-bg-2)] px-2 py-1.5 text-secondary text-[var(--color-fg-soft)]">
       <span className="min-w-0 flex-1">Remove step “{name}” and its transitions?</span>
       <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
       <Button size="sm" variant="danger" onClick={onConfirm} loading={busy}>Remove step</Button>
@@ -141,7 +141,7 @@ export function WorkflowStepList({ workflow, target, edits, onOpenStep }: Workfl
               data-reorder-row
               data-testid="workflow-step-row"
               data-dragging={step.id === dragged || undefined}
-              className={`group flex items-center gap-1.5 rounded-[var(--radius-sm)] px-1 hover:bg-[var(--color-bg-2)] data-[dragging]:bg-[var(--color-bg-2)] data-[dragging]:shadow-[var(--shadow-1)] ${kindClass(kind)}`}
+              className={`group flex items-center gap-1.5 rounded-[var(--radius-md)] px-1 hover:bg-[var(--color-bg-2)] data-[dragging]:bg-[var(--color-bg-2)] data-[dragging]:shadow-[var(--shadow-1)] ${kindClass(kind)}`}
             >
               <DragHandle label={`Move ${step.name}`} {...handleProps(index)} />
               <button
@@ -160,7 +160,7 @@ export function WorkflowStepList({ workflow, target, edits, onOpenStep }: Workfl
                 aria-label={`Remove ${step.name}`}
                 title={`Remove ${step.name}`}
                 onClick={() => { setRemoving(step.id); }}
-                className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-fg-faint)] opacity-0 hover:bg-[var(--color-bg-3)] hover:text-[var(--color-err)] focus-visible:opacity-100 group-hover:opacity-100"
+                className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-[var(--color-fg-faint)] opacity-0 hover:bg-[var(--color-bg-3)] hover:text-[var(--color-err)] focus-visible:opacity-100 group-hover:opacity-100"
               >
                 ×
               </button>

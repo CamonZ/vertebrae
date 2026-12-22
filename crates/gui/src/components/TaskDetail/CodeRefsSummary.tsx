@@ -66,7 +66,7 @@ function CodeRefItem({
         {codeRef.path.split("/").pop() ?? codeRef.path}
       </code>
       {lineRange && (
-        <span className="flex-shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-accent-wash)] px-1 py-0.5 font-mono text-meta text-[var(--color-accent)]">
+        <span className="flex-shrink-0 rounded-[var(--radius-md)] bg-[var(--color-accent-wash)] px-1 py-0.5 font-mono text-meta text-[var(--color-accent)]">
           {lineRange}
         </span>
       )}
@@ -74,7 +74,7 @@ function CodeRefItem({
   );
 
   return (
-    <div className="group flex items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--color-bg-2)] px-2.5 py-1.5">
+    <div className="group flex items-center justify-between gap-2 rounded-[var(--radius-md)] bg-[var(--color-bg-2)] px-2.5 py-1.5">
       <div className="min-w-0 flex-1 flex items-center gap-2">
         <svg className="h-3 w-3 flex-shrink-0 text-[var(--color-fg-mute)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
@@ -97,7 +97,7 @@ function CodeRefItem({
         onClick={(e) => {
           void handleCopy(e);
         }}
-        className="flex-shrink-0 rounded-[var(--radius-sm)] p-1 text-[var(--color-fg-mute)] opacity-0 transition-opacity hover:text-[var(--color-fg)] group-hover:opacity-100 cursor-pointer"
+        className="flex-shrink-0 rounded-[var(--radius-md)] p-1 text-[var(--color-fg-mute)] opacity-0 transition-opacity hover:text-[var(--color-fg)] group-hover:opacity-100 cursor-pointer"
         title="Copy path"
         aria-label={copied ? "Copied!" : "Copy path to clipboard"}
       >

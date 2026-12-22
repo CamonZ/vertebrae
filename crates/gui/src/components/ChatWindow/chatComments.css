@@ -120,7 +120,7 @@
 
 .vtb-comment-outdated {
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in oklch, var(--color-warn) 12%, transparent);
   color: var(--color-warn);
   font: 500 var(--text-meta)/1rem var(--font-sans);
@@ -181,7 +181,7 @@
   margin-left: 1px;
   padding: 0;
   border: 1px solid var(--comment-line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--comment-float);
   box-shadow: var(--shadow-1);
   color: var(--color-fg-soft);
@@ -222,7 +222,7 @@
   padding: 0 10px 0 8px;
   /* Border and ring come from the focus halo (data-focus-halo="surface"). */
   border: 1px solid;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(
     in oklch,
     var(--color-primary) 12%,
@@ -299,7 +299,7 @@
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-mute);
   cursor: pointer;
@@ -360,7 +360,7 @@
   margin: 8px 8px 0;
   resize: vertical;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--comment-well);
   padding: 8px;
   color: var(--color-fg);
@@ -403,7 +403,7 @@
   height: 26px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-soft);
   font: 500 var(--text-secondary)/1 var(--font-sans);
@@ -442,7 +442,7 @@
   height: 18px;
   padding: 0 4px;
   border: 1px solid color-mix(in oklch, var(--color-fg) 12%, transparent);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-mute);
   font-family: var(--font-mono);
@@ -497,7 +497,7 @@
   width: 16px;
   height: 16px;
   border: 1px solid var(--comment-line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--color-fg-soft);
   font: 500 var(--text-meta)/1 var(--font-mono);
 }
@@ -534,7 +534,7 @@
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-mute);
   cursor: pointer;

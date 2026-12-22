@@ -103,7 +103,7 @@ describe("DaemonsPage", () => {
     expect(screen.queryByTestId("daemon-row-pending-1")).not.toBeInTheDocument();
   });
 
-  it("opens inspector, uses current fleet status over stale detail, and clears focus on Escape", async () => {
+  it("opens inspector, uses current fleet status over stale detail, and keeps focus on the row it was opened from", async () => {
     const user = userEvent.setup();
     m.detail.mockImplementation((id: string | null) => mkDetail(id === active.id ? mkDaemon(active.id, "pending") : null));
     render(<DaemonsPage />);
@@ -113,7 +113,8 @@ describe("DaemonsPage", () => {
     expect(screen.getByTestId("daemon-inspector-status")).toHaveTextContent("Active");
     expect(row).toHaveFocus();
     await user.keyboard("{Escape}");
-    await waitFor(() => { expect(row).not.toHaveFocus(); });
+    await waitFor(() => { expect(row).toHaveAttribute("aria-pressed", "false"); });
+    expect(row).toHaveFocus();
   });
 
   it("supports rename, reissue, unregister confirmation, and clears removed selection", async () => {

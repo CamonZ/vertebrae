@@ -212,6 +212,7 @@ export function ArtifactInspectorPanel({
   return (
     <FloatingDetailPanel
       panelId={ARTIFACT_INSPECTOR_PANEL_ID}
+      paneView={subject?.kind === "file" ? subject.artifact.id : undefined}
       widthStorageKey="artifact-inspector-panel-width"
       closing={closing}
       onExitAnimationEnd={onExitAnimationEnd}

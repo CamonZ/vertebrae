@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { PANE_ENTRY_SELECTOR, PANE_STOP_SELECTOR } from "../../panes/paneAttributes";
 import type { PendingComment } from "./assistantTextComments";
 import { useCommentCardAnchor } from "./useCommentCardAnchor";
 import { useCommentPins, type OpenCommentRequest } from "./useCommentPins";
@@ -27,16 +28,14 @@ interface PendingCommentChipsProps {
     chips: HTMLElement,
     comment: PendingComment
   ) => HTMLElement | null;
-  /** ⌘⌥↑: up to the transcript; false when there is none. */
-  onLeaveUp: (from: HTMLElement) => boolean;
-  /** ⌘⌥↓, or the last chip removed: back to the input. */
-  onLeaveDown: () => void;
+  /** The last chip was removed by key: back to the input. */
+  onEmptied: () => void;
 }
 
 /**
  * The comments queued for a message, one chip each. The row is a single
  * Tab stop: ←/→ move between chips and show each one's card and what it
- * quotes, ↵ edits, ⌫ removes, and ⌘⌥↑/↓ leave for the transcript or input.
+ * quotes, ↵ edits and ⌫ removes.
  */
 export function PendingCommentChips({
   pendingComments,
@@ -48,8 +47,7 @@ export function PendingCommentChips({
   onActiveCommentChange,
   openCommentRequest = null,
   transcriptOf,
-  onLeaveUp,
-  onLeaveDown,
+  onEmptied,
 }: PendingCommentChipsProps) {
   const [editingCommentBody, setEditingCommentBody] = useState("");
   const [chipFocusIndex, setChipFocusIndex] = useState<number | null>(null);
@@ -143,7 +141,7 @@ export function PendingCommentChips({
     if (comment) onRemoveComment?.(comment.id);
     closeCommentPopover();
     if (pendingComments.length === 1) {
-      onLeaveDown();
+      onEmptied();
       return;
     }
 
@@ -156,17 +154,9 @@ export function PendingCommentChips({
   const runKey = (
     action: ChipKeyAction,
     comment: PendingComment,
-    index: number,
-    chip: HTMLElement
-  ): boolean => {
-    if (action === "up") {
-      if (!onLeaveUp(chip)) return false;
-
-      closeCommentPopover();
-      return true;
-    }
-
-    const actions: Record<Exclude<ChipKeyAction, "up">, () => void> = {
+    index: number
+  ) => {
+    const actions: Record<ChipKeyAction, () => void> = {
       previous: () => {
         focusChip(index - 1);
       },
@@ -186,14 +176,14 @@ export function PendingCommentChips({
         removeFromKeyboard(index);
       },
       close: closeCommentPopover,
-      down: () => {
-        closeCommentPopover();
-        onLeaveDown();
-      },
     };
     actions[action]();
+  };
+  const closeOnPaneMove = (event: FocusEvent<HTMLElement>) => {
+    const next = event.relatedTarget;
+    if (event.currentTarget.contains(next)) return;
 
-    return true;
+    if (next?.matches(`${PANE_STOP_SELECTOR}, ${PANE_ENTRY_SELECTOR}`)) closeCommentPopover();
   };
   const onChipKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -201,8 +191,9 @@ export function PendingCommentChips({
     index: number
   ) => {
     const action = chipKeyAction(event);
-    if (!action || !runKey(action, comment, index, event.currentTarget)) return;
+    if (!action) return;
 
+    runKey(action, comment, index);
     event.preventDefault();
     event.stopPropagation();
   };
@@ -263,6 +254,7 @@ export function PendingCommentChips({
       ref={rowRef}
       className="chat-comment-chips"
       data-owns-escape=""
+      onBlur={closeOnPaneMove}
       data-testid={testId}
       aria-label={`${String(pendingComments.length)} comments queued for your ${destination}`}
     >

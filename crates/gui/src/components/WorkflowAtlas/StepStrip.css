@@ -7,7 +7,7 @@
 .uv-step-strip > span {
   width: var(--s-2);
   height: var(--s-2);
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-mark);
   background: var(--kc);
 }
 .uv-step-strip > em {

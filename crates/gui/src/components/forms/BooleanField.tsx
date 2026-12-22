@@ -143,7 +143,7 @@ export const BooleanField = forwardRef<HTMLButtonElement, BooleanFieldProps>(
     if (variant === "checkbox") {
       const checkboxButtonClasses = `
         flex items-center gap-2 px-4 py-2 text-content font-medium
-        border border-border rounded-md
+        border border-border rounded-[var(--radius-md)]
         ${value
           ? "bg-accent text-on-primary border-accent"
           : "bg-bg text-fg"}
@@ -180,7 +180,7 @@ export const BooleanField = forwardRef<HTMLButtonElement, BooleanFieldProps>(
                 <div
                   className={`
                     inline-flex items-center justify-center w-4 h-4
-                    border border-border rounded
+                    border border-border rounded-[var(--radius-md)]
                     ${value
                       ? "bg-accent text-on-primary border-accent"
                       : "bg-bg text-fg"}

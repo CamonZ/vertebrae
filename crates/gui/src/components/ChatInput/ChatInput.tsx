@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { focusKeepProps } from "../../utils/focusKeep";
+import { paneEntry, paneStop } from "../../panes/paneAttributes";
 import { useKeepFocus } from "../../hooks/useKeepFocus";
 
 const CHAT_INPUT_MIN_HEIGHT = 40;
@@ -151,8 +152,8 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
         aria-keyshortcuts={onSteer ? "Control+Enter" : undefined}
         className={
           hasFooter
-            ? "action-primary flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
-            : "action-primary absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md"
+            ? "action-primary flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-md)]"
+            : "action-primary absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[var(--radius-md)]"
         }
       >
         <svg
@@ -178,7 +179,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 
     const textareaClassName = hasFooter
       ? "block w-full resize-none rounded-t-lg bg-transparent px-3 py-2 chat-composer-input text-[var(--color-fg)] placeholder:text-[var(--color-fg-mute)]"
-      : "block w-full resize-none rounded-lg bg-transparent py-2 pl-3 pr-10 chat-composer-input text-[var(--color-fg)] placeholder:text-[var(--color-fg-mute)]";
+      : "block w-full resize-none rounded-[var(--radius-lg)] bg-transparent py-2 pl-3 pr-10 chat-composer-input text-[var(--color-fg)] placeholder:text-[var(--color-fg-mute)]";
 
     return (
       <div
@@ -202,6 +203,8 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
           placeholder={placeholder}
           data-testid={textareaTestId}
           {...focusKeepProps}
+          {...paneEntry}
+          {...paneStop}
           rows={1}
           style={{
             minHeight: CHAT_INPUT_MIN_HEIGHT,

@@ -2735,10 +2735,10 @@ async fn verify_file_cursor_scroll(
         const bounds = row.getBoundingClientRect();
         const area = viewport.getBoundingClientRect();
         const cursor = viewport.closest('[data-diff-cursor-host="file"]');
-        const halo = cursor && getComputedStyle(cursor, '::after');
+        const tint = cursor && getComputedStyle(cursor, '::after');
         return document.activeElement === cursor &&
             getComputedStyle(cursor).boxShadow === 'none' &&
-            halo?.position === 'absolute' && halo.boxShadow !== 'none' &&
+            tint?.position === 'absolute' && tint.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
             bounds.top >= area.top - 1 &&
             bounds.bottom <= Math.min(area.bottom, window.innerHeight) + 1;"#
     );

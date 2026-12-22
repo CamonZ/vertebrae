@@ -90,7 +90,7 @@
   padding: 4px 10px;
   border-left: 2px solid var(--color-accent);
   background: var(--color-bg-1);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
 }
 
 .review-story-chapter[data-kind="unplaced"],
@@ -168,7 +168,7 @@
   margin-bottom: 4px;
   padding: 0 6px;
   background: var(--color-warn-wash);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font: 500 var(--text-meta) / 1.5 var(--font-sans);
   color: var(--color-warn-fg);
   white-space: nowrap;
@@ -278,8 +278,7 @@
 /* Selected keeps its look under the pointer. */
 .story-queue-chapter[aria-current="true"],
 .story-queue-hunk[aria-current="step"] {
-  background: var(--color-selection);
-  box-shadow: inset 3px 0 0 var(--color-accent);
+  background: var(--selection-bar), var(--color-selection);
   color: var(--color-fg);
 }
 

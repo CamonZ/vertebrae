@@ -45,7 +45,7 @@ function RowAction({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] disabled:cursor-default disabled:opacity-30"
+      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] disabled:cursor-default disabled:opacity-30"
     >
       <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         {children}
@@ -72,7 +72,7 @@ function DoneToggle({ kind, section, onToggle }: { kind: SectionKind; section: S
       aria-checked={done}
       aria-label={`${done ? "Mark not done" : "Mark done"}: ${kind.noun} “${section.content}”`}
       onClick={onToggle}
-      className={`mt-1 flex h-4 w-4 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] border ${tone}`}
+      className={`mt-1 flex h-4 w-4 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-mark)] border ${tone}`}
     >
       <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         <path {...STROKE} strokeWidth={2.5} d={status === "not_met" ? "M6 18L18 6M6 6l12 12" : "M5 13l4 4L19 7"} />
@@ -291,7 +291,7 @@ export function RecordSpec({ task, scope, onDescriptionChange, onSectionsChanged
         label="Add section, relation or artifact"
         testId="add-section-menu"
         align="start"
-        triggerClassName="-ml-2 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 text-secondary text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-fg)] aria-expanded:bg-[var(--color-bg-hover)]"
+        triggerClassName="-ml-2 cursor-pointer rounded-[var(--radius-md)] px-2 py-1 text-secondary text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-fg)] aria-expanded:bg-[var(--color-bg-hover)]"
         trigger="+ Add"
         items={addItems}
       />

@@ -278,7 +278,7 @@ export function useTranscriptCursor({
       }
 
       const step = motionOf(event);
-      // ⌘⌥ arrows move between the pane's areas.
+      // ⌘⌥ arrows move between panes.
       if (!step || (event.metaKey && event.altKey)) return false;
       const position = current();
       // An empty transcript has no caret to move; only Esc applies.

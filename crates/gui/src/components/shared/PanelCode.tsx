@@ -52,7 +52,7 @@ export function PanelCode(props: PanelCodeProps) {
 
   return (
     <div
-      className={`flex min-w-0 max-w-full flex-col ${size} overflow-auto rounded-md border border-border bg-bg text-secondary`}
+      className={`flex min-w-0 max-w-full flex-col ${size} overflow-auto rounded-[var(--radius-md)] border border-border bg-bg text-secondary`}
       style={minHeight ? { minHeight } : undefined}
     >
       <CodeBoundary fallback={fallback}>

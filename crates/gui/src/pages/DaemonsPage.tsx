@@ -126,7 +126,6 @@ export function DaemonsPage() {
   const [enrollmentOpen, setEnrollmentOpen] = useState(false);
   const [enrollmentBootstrap, setEnrollmentBootstrap] = useState<DaemonBootstrap | null>(null);
   const previousConnectionId = useRef<string | null | undefined>(undefined);
-  const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useReconnectRefetch(fleet.connectionId, fleet.refetch);
 
@@ -135,10 +134,6 @@ export function DaemonsPage() {
   const isGroupCollapsed = useCallback(
     (status: string) => !search.trim() && collapsedGroups.has(status),
     [collapsedGroups, search]
-  );
-  const visibleDaemons = useMemo(
-    () => groups.flatMap((g) => (isGroupCollapsed(g.status) ? [] : g.daemons)),
-    [groups, isGroupCollapsed]
   );
   const toggleGroup = (status: string) => {
     setCollapsedGroups((cur) => {
@@ -169,7 +164,6 @@ export function DaemonsPage() {
     setSelectedDaemonId(null);
     actions.setLastLifecycleAction(null);
     actions.reset();
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }, [actions]);
   clearInspectorRef.current = closeInspector;
 
@@ -191,22 +185,6 @@ export function DaemonsPage() {
   }, [resetActions, setLastLifecycleAction, selectedDaemonId]);
 
   const inspector = usePanelExitTransition(selectedDaemonId !== null, 180);
-
-  const handleRowKeyDown = useCallback((event: React.KeyboardEvent, daemonId: string) => {
-    const idx = visibleDaemons.findIndex((d) => d.id === daemonId);
-    const targetIdx =
-      event.key === "ArrowDown" ? Math.min(visibleDaemons.length - 1, idx + 1)
-      : event.key === "ArrowUp" ? Math.max(0, idx - 1)
-      : event.key === "Home" ? 0
-      : event.key === "End" ? visibleDaemons.length - 1
-      : -1;
-    if (targetIdx < 0) return;
-    event.preventDefault();
-    const target = visibleDaemons.at(targetIdx);
-    if (!target || target.id === daemonId) return;
-    setSelectedDaemonId(target.id);
-    window.requestAnimationFrame(() => rowRefs.current[target.id]?.focus());
-  }, [visibleDaemons]);
 
   return (
     <div className="daemons-page flex min-h-0 flex-1 bg-[var(--surface-content)]" data-testid="daemons-page">
@@ -256,11 +234,9 @@ export function DaemonsPage() {
             filteredDaemons={filteredDaemons}
             groups={groups}
             selectedDaemonId={selectedDaemonId}
-            rowRefs={rowRefs}
             isGroupCollapsed={isGroupCollapsed}
             onToggleGroup={toggleGroup}
             onSelectDaemon={setSelectedDaemonId}
-            onRowKeyDown={handleRowKeyDown}
             onRefetch={fleet.refetch}
           />
         </div>

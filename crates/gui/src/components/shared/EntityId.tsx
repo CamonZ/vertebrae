@@ -121,7 +121,7 @@ export function CopyIdButton({
       onClick={handleCopy}
       onKeyDown={handleKeyDown}
       className={[
-        "inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-fg-mute transition-colors hover:bg-bg-hover hover:text-fg",
+        "inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-fg-mute transition-colors hover:bg-bg-hover hover:text-fg",
         className,
       ]
         .filter(Boolean)
@@ -230,7 +230,7 @@ export function IdentityBadge({
       emptyValue={emptyValue}
       copyable={copyable}
       className={[
-        "rounded bg-bg-2 px-1.5 py-0.5 font-mono text-meta",
+        "rounded-[var(--radius-md)] bg-bg-2 px-1.5 py-0.5 font-mono text-meta",
         textColor,
         className,
       ]

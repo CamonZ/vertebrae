@@ -7,6 +7,7 @@ import { ChatComposer } from "./ChatComposer";
 import type { ChatSession } from "../../stores/chatStore";
 import type { LocalChatHarnessCatalog, LocalChatHarnessInfo } from "../../bindings";
 import type { PendingComment, PendingDiffComment, PendingTextComment } from "./assistantTextComments";
+import { startPaneFocus } from "../../panes/paneFocus";
 import { chooseDropdownValue } from "../../test/dropdown";
 
 function createSession(overrides: Partial<ChatSession> = {}): ChatSession {
@@ -210,6 +211,7 @@ describe("ChatComposer", () => {
         />
       );
     }
+    const stopPaneFocus = startPaneFocus();
     render(<Harness />);
     const chip = (n: number) => screen.getByTestId(`local-chat-comment-icon-${String(n)}`);
     const input = () => screen.getByTestId("local-chat-composer");
@@ -232,5 +234,6 @@ describe("ChatComposer", () => {
 
     fireEvent.keyDown(chip(3), { key: "ArrowDown", metaKey: true, altKey: true });
     expect(input()).toHaveFocus();
+    stopPaneFocus();
   });
 });

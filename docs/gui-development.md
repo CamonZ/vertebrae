@@ -189,6 +189,40 @@ losing focus without a user action logs a `[FOCUS_TRACE]` warning with the
 preceding `focus()` stack and chat-store change, and shows a badge;
 ⌃⌥⇧F (or clicking the badge) copies the trace as JSON.
 
+### Moving between panes
+
+⌘⌥ and an arrow moves the keyboard to the nearest visible pane in that
+direction, or does nothing when there is none. `src/panes/` owns this:
+
+- A pane is an element with `paneAttributes(id, view)`: the page, each
+  `FloatingDetailPanel`, the run console, and the chat's transcript, composer,
+  side column and chat list. The header and the rail are not panes; from there
+  an arrow moves relative to the focused control. `data-pane-surface` groups
+  panes that share one floating surface.
+- `paneGeometry.ts` picks the target from the visible parts of the panes.
+  Panes that lie equally near go to the most recently used one.
+- `paneFocus.ts`, started by `AppShell`, tracks the active pane, returns to the
+  control a pane last had, and falls back to the same row, its nearest
+  neighbour, `paneEntry`, the open row, the first row, then the first control.
+  Memory is kept per `view`: a page path, chat or record. Closing a pane
+  returns to the pane it was opened from. An open dialog or menu keeps focus.
+- `paneStop` elements inside one pane, such as queued comments and the input,
+  are visited by ⌘⌥↑/↓ before leaving the pane.
+- The active pane has no ring or halo. `styles/focus-halo.css` lights its panel
+  (`--pane-active-surface`) and makes the others look switched off: content at
+  `--pane-rest-opacity` (0.6) on the chrome colour. The chat counts as one
+  panel, and its transcript stays lit while the composer has the keyboard.
+- Focus is a neutral fill, `--focus-tint`, or `--focus-field-tint` in text
+  fields; never a border, and the accent only marks selection. Fills share
+  `--radius-md`, and a selected row draws `--selection-bar`. Check colour
+  changes in both dark ramps: the `(dynamic-range: high)` block in `tokens.css`
+  replaces the SDR one on HDR screens.
+
+List rows carry `listRow(id)`, or `openingRow(id)` when a press opens a panel.
+`onRowsKeyDown` on the pane then gives every list ↑/↓, Home/End, ↵ and ←/→ to
+fold. While a row is open, moving opens the next one. Lists with their own
+roving focus reuse `rowMoveOf` and `moveRow`.
+
 ### Review gallery
 
 The thinking lines gallery is registered in every build. Its sidebar icon

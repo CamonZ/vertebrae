@@ -208,7 +208,7 @@ function TaskBodySections({
                 key={child.id}
                 type="button"
                 onClick={() => onTaskSelect?.(child.id)}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-bg-2)]"
+                className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-bg-2)]"
                 data-testid={`child-task-${child.id}`}
               >
                 <IdentityBadge id={child.id} kind="task" level={child.level} copyable={false} testId={`child-task-id-${child.id}`} />
@@ -238,7 +238,7 @@ function TaskBodySections({
                   type="button"
                   data-testid={`task-artifact-${artifact.id}`}
                   onClick={() => { onOpenArtifact(artifact.id); }}
-                  className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left hover:bg-[var(--color-bg-2)]"
+                  className="flex w-full items-center gap-2 rounded-[var(--radius-md)] px-2 py-1.5 text-left hover:bg-[var(--color-bg-2)]"
                 >
                   <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">
                     {artifact.logical_name ?? artifact.filename}
@@ -521,6 +521,7 @@ export function TaskDetailPanel({
   return (
     <FloatingDetailPanel
       panelId={TASK_DETAIL_PANEL_ID}
+      paneView={taskId}
       widthStorageKey="task-detail-panel-width"
       closing={closing}
       {...(onExitAnimationEnd ? { onExitAnimationEnd } : {})}

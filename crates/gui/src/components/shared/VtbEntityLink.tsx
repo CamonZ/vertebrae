@@ -103,7 +103,7 @@ export function VtbEntityLink({
       data-vtb-route={target.route}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
-      className="inline-flex cursor-pointer items-center gap-1 rounded-sm align-baseline text-[var(--link-fg)] underline decoration-current/30 outline-none hover:decoration-current"
+      className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-md)] align-baseline text-[var(--link-fg)] underline decoration-current/30 outline-none hover:decoration-current"
     >
       {target.level && (
         <LevelMark
@@ -124,7 +124,7 @@ export function VtbEntityLink({
       <ClipboardIconButton
         text={target.id}
         label={`Copy full ${target.type} ID`}
-        className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded text-fg-mute hover:bg-bg-hover hover:text-fg"
+        className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-fg-mute hover:bg-bg-hover hover:text-fg"
         iconSize="h-3 w-3"
         tooltipPlacement="top"
       />

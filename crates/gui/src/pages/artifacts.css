@@ -62,7 +62,7 @@
   content: "";
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--fg-faint);
 }
 .artifact-col-type[data-kind="markdown"]::before {
@@ -104,7 +104,7 @@
   min-width: 0;
   padding: var(--s-1) var(--s-2);
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-1);
   color: var(--fg);
   font-family: var(--mono);
@@ -178,7 +178,7 @@
   height: 100%;
   min-height: 320px;
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   color-scheme: light;
   background: Canvas;
 }

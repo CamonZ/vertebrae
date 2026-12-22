@@ -152,7 +152,7 @@ export function FileEditBlock({ event, previousTimestamp }: { event: FileEditEve
                   )}
                 </button>
                 {isOpen && diff && (
-                  <pre className="mt-1 ml-4 p-2 bg-bg-2 rounded text-secondary font-mono whitespace-pre-wrap break-words">
+                  <pre className="mt-1 ml-4 p-2 bg-bg-2 rounded-[var(--radius-md)] text-secondary font-mono whitespace-pre-wrap break-words">
                     {renderDiffLines(diff)}
                   </pre>
                 )}

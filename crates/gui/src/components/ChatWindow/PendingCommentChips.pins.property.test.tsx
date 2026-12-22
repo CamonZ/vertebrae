@@ -23,7 +23,7 @@ function Harness({ destination, onActive }: { destination: "reply" | "question";
     <PendingCommentChips pendingComments={queue.map(text)} destination={destination} testId="chips"
       openCommentRequest={request} onActiveCommentChange={onActive}
       onRemoveComment={(id) => { setQueue((q) => q.filter((x) => x !== id)); }}
-      transcriptOf={() => null} onLeaveUp={() => false} onLeaveDown={() => {}} />
+      transcriptOf={() => null} onEmptied={() => {}} />
   );
 }
 

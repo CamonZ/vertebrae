@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
+import { startPaneFocus } from "../panes/paneFocus";
 import { closeActiveChatPane } from "../hooks/useChatPaneManagement";
 import { listenUntilDisposed } from "../stores/projectSelection";
 import { openFreshChat } from "../utils/chatVisibility";
@@ -28,6 +29,8 @@ export function AppShell({ children }: AppShellProps) {
       }
     );
   }, []);
+
+  useEffect(startPaneFocus, []);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-chrome)]">

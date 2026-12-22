@@ -60,7 +60,7 @@ function RelatedTask({
       <button
         type="button"
         onClick={() => onOpen?.(id)}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1 text-left hover:bg-[var(--color-bg-2)]"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2 py-1 text-left hover:bg-[var(--color-bg-2)]"
         data-testid={`relation-task-${id}`}
       >
         <IdentityBadge id={id} kind="task" level={related?.level ?? null} copyable={false} />
@@ -71,7 +71,7 @@ function RelatedTask({
         aria-label={`Remove ${noun}: ${related?.title ?? id}`}
         title={`Remove ${noun}`}
         onClick={onRemove}
-        className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] opacity-0 transition-opacity hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+        className="inline-flex h-6 w-6 flex-shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-[var(--color-fg-mute)] opacity-0 transition-opacity hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
       >
         ×
       </button>

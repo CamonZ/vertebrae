@@ -8,7 +8,7 @@ import {
 const baseClasses =
   "w-full bg-transparent border " +
   "font-sans text-[var(--color-fg)] placeholder:text-[var(--color-fg-faint)] " +
-  "rounded-[var(--ctl-radius)] transition-[border-color,box-shadow,background-color] duration-[var(--t-fast)] ease-[var(--ease-default)] " +
+  "rounded-[var(--radius-md)] transition-[border-color,box-shadow,background-color] duration-[var(--t-fast)] ease-[var(--ease-default)] " +
   "disabled:cursor-not-allowed disabled:opacity-50";
 
 const borderClasses = (invalid = false) =>

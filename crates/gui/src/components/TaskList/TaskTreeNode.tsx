@@ -12,6 +12,7 @@ import {
 } from "../../utils/runState";
 import { Glyph, IdChip } from "../shared/HearthPrimitives";
 import { TaskSummaryLine } from "../TaskSummary/TaskSummaryLine";
+import { listRow, openingRow, rowToggleMark } from "../../panes/rows";
 import { activeRunsFromTasks } from "../../hooks/useTaskRuns";
 
 interface TaskTreeNodeProps {
@@ -54,8 +55,8 @@ function ChildProgress({
 
 /**
  * Collapsed-done summary row. Stands in for `count` folded done-leaf children
- * under an expanded parent. It is not a `treeitem` and is not selectable —
- * clicking it toggles the fold open/closed. Rendered at the same indent depth
+ * under an expanded parent. It is not a `treeitem` and is not selectable:
+ * pressing it toggles the fold open/closed. Rendered at the same indent depth
  * as the leaves it replaces.
  */
 export function SummaryRow({
@@ -75,6 +76,11 @@ export function SummaryRow({
     <div
       className={["t-summary", open ? "open" : ""].filter(Boolean).join(" ")}
       onClick={() => onToggle(parentId)}
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      {...listRow(`summary-${parentId}`)}
+      {...rowToggleMark}
       data-testid="task-tree-summary-row"
       data-parent-id={parentId}
       style={{ ["--depth" as string]: depth }}
@@ -162,16 +168,6 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
     onTaskSelect?.(task);
   }, [onTaskSelect, task]);
 
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onTaskSelect?.(task);
-      }
-    },
-    [onTaskSelect, task]
-  );
-
   const handleToggleExpand = useCallback(() => {
     expandedNodes?.toggleNode(task.id);
   }, [expandedNodes, task.id]);
@@ -217,11 +213,11 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
     <div>
       <div
         role="treeitem"
+        {...openingRow(task.id)}
         aria-level={depth + 1}
         aria-expanded={hasChildren ? isExpanded : undefined}
         aria-selected={isSelected || undefined}
         onClick={handleSelect}
-        onKeyDown={handleKeyDown}
         tabIndex={0}
         data-testid="task-tree-node-row"
         data-selected={isSelected || undefined}
@@ -242,6 +238,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
         <div className="t-body">
           <button
             type="button"
+            {...rowToggleMark}
             onClick={(event) => {
               event.stopPropagation();
               handleToggleExpand();
