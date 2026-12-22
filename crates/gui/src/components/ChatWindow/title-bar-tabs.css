@@ -35,7 +35,7 @@
   min-width: 0;
   height: 26px;
   flex: 0 1 auto;
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   color: var(--fg-soft);
   -webkit-app-region: no-drag;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
@@ -56,7 +56,7 @@
   top: 4px;
   bottom: 4px;
   width: 2px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   background: var(--fg-mute);
 }
 .hc-tab[data-drop-before]::before {
@@ -121,7 +121,7 @@
   height: 18px;
   margin-right: var(--s-1);
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-mute);
   opacity: 0;
@@ -146,7 +146,7 @@
   gap: var(--s-1h);
   height: 24px;
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-mute);
   font-size: var(--text-secondary);

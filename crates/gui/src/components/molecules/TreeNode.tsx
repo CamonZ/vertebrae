@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { rowToggleMark, type listRow } from "../../panes/rows";
 
 interface TreeNodeProps {
   /** Indent depth (0 = root). 16px per level. */
@@ -17,10 +18,7 @@ interface TreeNodeProps {
   right?: ReactNode;
   children: ReactNode;
   className?: string;
-  /** Makes the row focusable; the tree controller / consumer owns keyboard. */
-  tabIndex?: number;
-  /** Keyboard handler for the row (e.g. Enter/Space to select). */
-  onKeyDown?: (event: React.KeyboardEvent) => void;
+  row?: ReturnType<typeof listRow> | undefined;
   /** Optional test id forwarded to the row element. */
   testId?: string;
   /**
@@ -47,8 +45,7 @@ export function TreeNode({
   right,
   children,
   className,
-  tabIndex,
-  onKeyDown,
+  row,
   testId,
   multiline,
 }: TreeNodeProps) {
@@ -59,19 +56,19 @@ export function TreeNode({
       aria-expanded={hasChildren ? expanded : undefined}
       aria-selected={selected || undefined}
       onClick={onSelect}
-      onKeyDown={onKeyDown}
-      tabIndex={tabIndex}
+      tabIndex={row && 0}
+      {...row}
       data-testid={testId}
       data-selected={selected || undefined}
       className={[
-        "group relative flex cursor-pointer gap-1.5 pr-2 text-content",
+        "group relative flex cursor-pointer gap-1.5 rounded-[var(--radius-md)] pr-2 text-content",
         multiline ? "min-h-[3.25rem] items-start py-2" : "h-8 items-center",
         "transition-[background-color] duration-[var(--t-fast)]",
         // Selected rows: a solid accent bar pinned to the left edge plus the
         // shared neutral selection surface. The bar is an inset pseudo-
         // replacement so it never shifts content the way a left border would.
         selected
-          ? "bg-[var(--color-selection)] before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[var(--color-accent)] before:content-['']"
+          ? "bg-[var(--color-selection)] before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-r-[2px] before:bg-[var(--color-accent)] before:content-['']"
           : "hover:bg-[var(--color-bg-hover)]",
         className,
       ]
@@ -96,13 +93,15 @@ export function TreeNode({
       )}
       <button
         type="button"
+        tabIndex={row && -1}
+        {...rowToggleMark}
         onClick={(e) => {
           e.stopPropagation();
           onToggle?.();
         }}
         aria-label={expanded ? "Collapse" : "Expand"}
         className={[
-          "flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-xs)]",
+          "flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-md)]",
           multiline ? "mt-px" : "",
           hasChildren
             ? "text-[var(--color-fg-soft)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"

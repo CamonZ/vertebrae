@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { paneEntry } from "../../panes/paneAttributes";
 import type { Daemon, DaemonErrorKind, DaemonNameUpdate } from "../../bindings";
 import { Badge } from "../atoms/Badge";
 import { Button } from "../atoms/Button";
@@ -140,6 +141,7 @@ export function DaemonInspector({
   return (
     <FloatingDetailPanel
       panelId="daemon-inspector"
+      paneView={daemon?.id}
       widthStorageKey="daemon-inspector-panel-width"
       closing={closing}
       onExitAnimationEnd={onExitAnimationEnd}
@@ -192,7 +194,7 @@ export function DaemonInspector({
             </>
           }
         />
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div {...paneEntry} tabIndex={-1} data-focus-halo="none" className="min-h-0 flex-1 overflow-y-auto p-4">
           {isLoading ? (
             <div
               className="flex justify-center py-10"

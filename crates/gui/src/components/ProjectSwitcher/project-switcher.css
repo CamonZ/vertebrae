@@ -9,7 +9,7 @@
   margin-left: calc(var(--s-2) * -1);
   padding: 0 var(--s-1) 0 var(--s-2);
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-soft);
   font: inherit;
@@ -89,7 +89,7 @@
   margin: calc(var(--s-1) * -1) auto calc(var(--s-1) * -1) calc(var(--s-2) * -1);
   padding: var(--s-1) var(--s-2);
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-soft);
   font: inherit;
@@ -117,7 +117,7 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-mute);
   cursor: pointer;

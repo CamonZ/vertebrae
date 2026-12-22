@@ -28,7 +28,7 @@
 
 .pr-assoc-branch {
   padding: 1px 5px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-bg-2);
   font: 400 var(--text-meta) / var(--leading-tight) var(--font-mono);
   color: var(--color-fg);
@@ -76,7 +76,7 @@
   min-height: 24px;
   padding: 2px 6px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg);
   cursor: pointer;
@@ -144,7 +144,7 @@
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-bg-2);
   text-align: left;
   cursor: pointer;

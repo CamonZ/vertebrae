@@ -701,7 +701,7 @@ function StepMarks({ changes }: { changes: readonly BeatChange[] }) {
         <span
           key={k}
           data-mark={c.change}
-          className={`rounded-[var(--radius-sm,4px)] border px-1 font-mono text-meta leading-4 ${
+          className={`rounded-[var(--radius-md)] border px-1 font-mono text-meta leading-4 ${
             c.change === "added"
               ? "border-fg bg-fg text-bg"
               : c.change === "changed"
@@ -1027,7 +1027,7 @@ function PartInspector({
             <button
               key={id}
               type="button"
-              className="rounded border border-[var(--color-line-strong)] px-1.5 font-mono text-fg hover:border-[var(--color-accent)]"
+              className="rounded-[var(--radius-md)] border border-[var(--color-line-strong)] px-1.5 font-mono text-fg hover:border-[var(--color-accent)]"
               onClick={() => onFollow(id)}
               aria-label={`Follow card ${cardLabel(flow, id)}`}
             >

@@ -20,7 +20,7 @@ interface CodeRefFormData {
 }
 
 const INPUT_CLASS =
-  "rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-2 py-1.5 text-content text-[var(--color-fg)] placeholder-[var(--color-fg-faint)] disabled:opacity-50";
+  "rounded-[var(--radius-md)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-2 py-1.5 text-content text-[var(--color-fg)] placeholder-[var(--color-fg-faint)] disabled:opacity-50";
 
 function formatLineRange(lineStart?: number | null, lineEnd?: number | null): string {
   if (lineStart == null) return "";
@@ -69,20 +69,20 @@ function FormActions({
 }) {
   return (
     <div className="flex items-center justify-end gap-1 ml-4">
-      <button type="button" onClick={onSubmit} disabled={disabled} className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-warn)] hover:bg-[var(--color-warn-wash)] transition-colors disabled:opacity-50 cursor-pointer" title="Save (Ctrl+Enter)" aria-label="Save">
+      <button type="button" onClick={onSubmit} disabled={disabled} className="p-1.5 rounded-[var(--radius-md)] text-[var(--color-warn)] hover:bg-[var(--color-warn-wash)] transition-colors disabled:opacity-50 cursor-pointer" title="Save (Ctrl+Enter)" aria-label="Save">
         {isSubmitting ? <SpinnerIcon /> : (
           <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
           </svg>
         )}
       </button>
-      <button type="button" onClick={onCancel} disabled={disabled} className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] transition-colors disabled:opacity-50 cursor-pointer" title="Cancel (Esc)" aria-label="Cancel">
+      <button type="button" onClick={onCancel} disabled={disabled} className="p-1.5 rounded-[var(--radius-md)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] transition-colors disabled:opacity-50 cursor-pointer" title="Cancel (Esc)" aria-label="Cancel">
         <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
         </svg>
       </button>
       {onDelete && (
-        <button type="button" onClick={onDelete} disabled={disabled} className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] hover:bg-[var(--color-err-wash)] hover:text-[var(--color-err)] transition-colors disabled:opacity-50 cursor-pointer" title="Delete" aria-label="Delete">
+        <button type="button" onClick={onDelete} disabled={disabled} className="p-1.5 rounded-[var(--radius-md)] text-[var(--color-fg-mute)] hover:bg-[var(--color-err-wash)] hover:text-[var(--color-err)] transition-colors disabled:opacity-50 cursor-pointer" title="Delete" aria-label="Delete">
           {isDeleting ? <SpinnerIcon /> : (
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -205,7 +205,7 @@ function CodeRefItem({ codeRef, onEdit }: { codeRef: CodeRef; onEdit: () => void
       <button
         type="button"
         onClick={(e) => { void handleCopy(e); }}
-        className="flex-shrink-0 rounded-[var(--radius-sm)] p-1 text-[var(--color-fg-mute)] opacity-0 transition-opacity hover:bg-[var(--color-bg-1)] hover:text-[var(--color-fg)] focus:opacity-100 group-hover:opacity-100 cursor-pointer"
+        className="flex-shrink-0 rounded-[var(--radius-md)] p-1 text-[var(--color-fg-mute)] opacity-0 transition-opacity hover:bg-[var(--color-bg-1)] hover:text-[var(--color-fg)] focus:opacity-100 group-hover:opacity-100 cursor-pointer"
         title="Copy path"
         aria-label={copied ? "Copied!" : "Copy path to clipboard"}
       >

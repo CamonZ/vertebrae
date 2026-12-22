@@ -7,7 +7,7 @@
   block-size: 1lh;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm, 3px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-mute, var(--diffs-fg));
   cursor: pointer;
@@ -18,7 +18,7 @@
   inline-size: 6px;
   block-size: 6px;
   border: 1px solid currentcolor;
-  border-radius: var(--radius-full, 9999px);
+  border-radius: var(--radius-full);
 }
 
 [data-score-dot]:hover,

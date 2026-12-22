@@ -17,7 +17,7 @@
   max-width: 100%;
   padding: 2px 8px;
   border: 1px dashed var(--color-line-strong);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-mute);
   font: 400 var(--text-meta) / 1.4 var(--font-sans);
@@ -108,7 +108,7 @@
   width: 100%;
   padding: 3px 6px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg);
   font: inherit;
@@ -163,7 +163,7 @@
   margin-top: 6px;
   padding: 2px 10px;
   border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-bg-2);
   color: var(--color-fg);
   font: 500 var(--text-secondary) / 1.5 var(--font-sans);

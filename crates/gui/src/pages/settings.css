@@ -13,7 +13,7 @@
   min-height: 48px;
   padding: 10px 14px;
   border: 1px solid var(--ctl-line);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   background-color: color-mix(in oklch, var(--fg) 2%, transparent);
   color: var(--fg-soft);
   text-align: left;
@@ -72,7 +72,7 @@
   display: block;
   width: 100%;
   padding: 4px var(--s-2);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   font-family: var(--font-sans);
   font-size: var(--text-content);
   text-align: left;
@@ -141,7 +141,7 @@
   width: 16px;
   height: 16px;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-accent);
   box-shadow: inset 0 0 0 1px var(--hearth-accent-swatch-shadow);
 }

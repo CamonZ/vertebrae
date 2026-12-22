@@ -36,7 +36,7 @@ export function AttachmentPanel({
       {attachments.map((a, i) => (
         <li
           key={a.id ?? `${a.kind}:${i}`}
-          className="min-w-0 rounded border border-[var(--color-line)] p-2"
+          className="min-w-0 rounded-[var(--radius-md)] border border-[var(--color-line)] p-2"
         >
           <div className="mb-1 flex flex-wrap gap-x-2 gap-y-1">
             <strong>{a.title ?? a.kind}</strong>

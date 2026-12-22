@@ -9,9 +9,9 @@ import type {
 } from "../../bindings";
 import type { ChatSession } from "../../stores/chatStore";
 import { formatTextCommentsForReply, type PendingComment } from "./assistantTextComments";
-import { focusPaneTranscript } from "./chatAreas";
+import { paneAttributes } from "../../panes/paneAttributes";
 import { PendingCommentChips } from "./PendingCommentChips";
-import { focusPendingComments, isAttachment, mainChatTranscriptOf } from "./pendingComments";
+import { isAttachment, mainChatTranscriptOf } from "./pendingComments";
 import {
   LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE,
   LOCAL_CHAT_UNAVAILABLE_MESSAGE,
@@ -246,21 +246,7 @@ export function ChatComposer(props: ChatComposerProps) {
   };
 
   return (
-    <div
-      className="hc-foot"
-      onKeyDown={(event) => {
-        if (
-          event.target !== inputRef.current ||
-          event.key !== "ArrowUp" ||
-          !event.metaKey ||
-          !event.altKey ||
-          event.shiftKey
-        )
-          return;
-        if (!focusPendingComments(event.currentTarget) && !focusPaneTranscript(inputRef.current)) return;
-        event.preventDefault();
-      }}
-    >
+    <div className="hc-foot" {...paneAttributes("chat-composer", session.id)}>
       <div className="hc-foot-body">
         {steeringStatus && (
           <div
@@ -309,8 +295,7 @@ export function ChatComposer(props: ChatComposerProps) {
                 onActiveCommentChange={onActiveCommentChange}
                 openCommentRequest={openCommentRequest}
                 transcriptOf={mainChatTranscriptOf}
-                onLeaveUp={focusPaneTranscript}
-                onLeaveDown={() => { inputRef.current?.focus(); }}
+                onEmptied={() => { inputRef.current?.focus(); }}
               />
             ) : null
           }

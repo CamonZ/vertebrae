@@ -113,7 +113,7 @@ function VariantRow({ index, variant, mode, height, speed, paused }: {
         <ThinkingLine variant={variant.id} mode={mode} speed={speed} paused={paused} text={phrase} style={{ height }} />
         <div className="mt-1 flex items-center justify-end gap-1.5 text-meta text-[var(--color-fg-mute)]">
           compact
-          <span className="inline-block w-10 overflow-hidden rounded-sm bg-[var(--color-bg-2)]">
+          <span className="inline-block w-10 overflow-hidden rounded-[var(--radius-md)] bg-[var(--color-bg-2)]">
             <ThinkingLine variant={variant.id} mode={mode} speed={speed} paused={paused} text={phrase} fit={false} style={{ width: 40, height: 10 }} />
           </span>
         </div>

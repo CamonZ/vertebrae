@@ -50,7 +50,7 @@ function CopyButton({
   return (
     <button
       type="button"
-      className="shrink-0 rounded-[var(--radius-xs)] px-1.5 py-1 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
+      className="shrink-0 rounded-[var(--radius-md)] px-1.5 py-1 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
       onClick={() => onCopy(target, value)}
     >
       {copied === target ? "Copied" : "Copy"}
@@ -258,7 +258,7 @@ export function DaemonEnrollmentModal({
                 <p className="t-label text-[var(--color-fg-mute)]">
                   Daemon ID
                 </p>
-                <div className="mt-2 flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] bg-[var(--color-bg)] px-3 py-2">
+                <div className="mt-2 flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-line-strong)] bg-[var(--color-bg)] px-3 py-2">
                   <code className="min-w-0 flex-1 truncate font-mono text-secondary text-[var(--color-fg)]">
                     {bootstrap.daemon.id}
                   </code>
@@ -275,7 +275,7 @@ export function DaemonEnrollmentModal({
                 <p className="t-label text-[var(--color-fg-mute)]">
                   One-time enrollment token
                 </p>
-                <div className="mt-2 flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] bg-[var(--color-bg)] px-3 py-2">
+                <div className="mt-2 flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-line-strong)] bg-[var(--color-bg)] px-3 py-2">
                   <code
                     className="min-w-0 flex-1 truncate font-mono text-secondary text-[var(--color-fg)]"
                     aria-label={
@@ -290,7 +290,7 @@ export function DaemonEnrollmentModal({
                   </code>
                   <button
                     type="button"
-                    className="shrink-0 rounded-[var(--radius-xs)] px-1.5 py-1 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
+                    className="shrink-0 rounded-[var(--radius-md)] px-1.5 py-1 t-label text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
                     onClick={() => setTokenVisible((visible) => !visible)}
                   >
                     {tokenVisible ? "Hide" : "Reveal"}
@@ -313,7 +313,7 @@ export function DaemonEnrollmentModal({
                 <p className="t-label text-[var(--color-fg-mute)]">
                   Or paste this
                 </p>
-                <div className="mt-2 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] bg-[var(--color-bg)] p-3">
+                <div className="mt-2 flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--color-line-strong)] bg-[var(--color-bg)] p-3">
                   <code className="min-w-0 flex-1 break-words font-mono text-secondary leading-relaxed text-[var(--color-fg)]">
                     {command}
                   </code>

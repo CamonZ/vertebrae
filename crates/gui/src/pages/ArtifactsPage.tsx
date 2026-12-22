@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Artifact } from "../bindings";
 import { EmptyState } from "../components/molecules/EmptyState";
@@ -9,12 +9,12 @@ import { Button } from "../components/atoms/Button";
 import { useExpandedNodes } from "../hooks/useExpandedNodes";
 import { useProjectArtifacts } from "../hooks/useProjectArtifacts";
 import { useShellHeader } from "../hooks/useShellHeader";
+import { listRow, openingRow } from "../panes/rows";
 import { useSelectedProjectArtifactId } from "../stores/uiSelectors";
 import { useUIStore } from "../stores/uiStore";
 import {
   buildArtifactTree,
   collectArtifactFolderIds,
-  flattenVisibleArtifactLeaves,
   type ArtifactTreeNode,
 } from "../utils/buildArtifactTree";
 import { formatRelative } from "../utils/formatRelative";
@@ -94,7 +94,7 @@ function ArtifactTreeRows(p: ArtifactTreeRowsProps) {
     if (node.kind === "artifact") {
       return (
         <TreeNode
-          key={node.id} depth={p.depth} selected={node.id === p.selectedArtifactId}
+          key={node.id} row={openingRow(node.id)} depth={p.depth} selected={node.id === p.selectedArtifactId}
           onSelect={() => { p.onSelect(node.artifact); }} icon={<FileIcon />} showGuides testId={`artifact-tree-leaf-${node.id}`}
           right={
             <ArtifactColumns
@@ -113,8 +113,8 @@ function ArtifactTreeRows(p: ArtifactTreeRowsProps) {
     return (
       <Fragment key={node.id}>
         <TreeNode
-          depth={p.depth} hasChildren={node.children.length > 0} expanded={expanded}
-          onToggle={() => { p.onToggle(node.id); }} icon={<FolderIcon />} showGuides testId={`artifact-tree-folder-${node.id}`}
+          row={listRow(node.id)} depth={p.depth} hasChildren={node.children.length > 0} expanded={expanded}
+          onToggle={() => { p.onToggle(node.id); }} onSelect={() => { p.onToggle(node.id); }} icon={<FolderIcon />} showGuides testId={`artifact-tree-folder-${node.id}`}
           right={
             <ArtifactColumns
               type={`${String(contents.length)} item${contents.length === 1 ? "" : "s"}`}
@@ -188,7 +188,6 @@ export function ArtifactsPage() {
   const openArtifactDraft = useUIStore((s) => s.openArtifactDraft);
   const tree = useMemo(() => buildArtifactTree(artifacts), [artifacts]);
   const folderIds = useMemo(() => collectArtifactFolderIds(tree), [tree]);
-  const visibleLeaves = useMemo(() => flattenVisibleArtifactLeaves(tree, expandedNodes.expandedNodeIds), [tree, expandedNodes.expandedNodeIds]);
 
   useAutoExpandFolders(artifacts[0]?.project_id ?? null, folderIds, expandedNodes);
 
@@ -202,17 +201,6 @@ export function ArtifactsPage() {
     </Button>
   ), [openArtifactDraft]);
   useShellHeader(headerActions);
-
-  const onListKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    if (visibleLeaves.length === 0) return;
-    const idx = visibleLeaves.findIndex((leaf) => leaf.id === selectedArtifactId);
-    const down = event.key === "ArrowDown";
-    const nextIdx = idx < 0 ? (down ? 0 : visibleLeaves.length - 1) : Math.max(0, Math.min(visibleLeaves.length - 1, idx + (down ? 1 : -1)));
-    const leaf = visibleLeaves.at(nextIdx);
-    if (leaf) openArtifact(leaf.id);
-  }, [openArtifact, selectedArtifactId, visibleLeaves]);
 
   return (
     <div className="tasks-v2 flex min-h-0 flex-1">
@@ -236,7 +224,7 @@ export function ArtifactsPage() {
             </span>
           </div>
         </div>
-        <div role="tree" aria-label="Project artifacts" tabIndex={0} onKeyDown={onListKeyDown} className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div role="tree" aria-label="Project artifacts" className="min-h-0 flex-1 overflow-y-auto p-2">
           <ArtifactsTreeBody
             isLoading={isLoading} error={error} count={artifacts.length} tree={tree}
             expandedNodeIds={expandedNodes.expandedNodeIds} selectedArtifactId={selectedArtifactId}

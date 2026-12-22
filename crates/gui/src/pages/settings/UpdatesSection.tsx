@@ -60,7 +60,7 @@ function UpdateApplyResult({ status, result }: {
       <p className="mt-2 text-content leading-6 text-[var(--color-fg-soft)]">
         {failed ? (result.recovery_action ?? "The previous active components were preserved. You can retry after correcting the release.") : "The approved release was applied without forcing a restart."}
       </p>
-      <ul className="mt-4 divide-y divide-[var(--color-line)] rounded-[var(--radius-sm)] border border-[var(--color-line)]" data-testid="settings-update-progress">
+      <ul className="mt-4 divide-y divide-[var(--color-line)] rounded-[var(--radius-md)] border border-[var(--color-line)]" data-testid="settings-update-progress">
         {result.progress.map((c) => (
           <li className="flex items-center justify-between gap-3 px-3 py-2 text-secondary" key={c.component}>
             <span className="font-mono text-[var(--color-fg)]">{c.component}</span>

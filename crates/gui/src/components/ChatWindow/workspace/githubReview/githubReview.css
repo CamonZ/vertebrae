@@ -21,7 +21,7 @@
   place-items: center;
   inline-size: 24px;
   block-size: 24px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--color-fg-mute);
 }
 
@@ -96,7 +96,7 @@
 .gh-anchor-note {
   margin: 8px 10px 0;
   padding: 6px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-info-wash);
   color: var(--color-fg-soft);
   font-size: var(--text-meta);
@@ -112,7 +112,7 @@
   margin: 6px 0 0;
   padding: 4px 0;
   overflow-x: auto;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   font: 400 var(--text-code) / 1.5 var(--font-mono);
 }
@@ -217,7 +217,7 @@
   min-block-size: 22px;
   padding: 0 8px;
   border: 1px dashed var(--color-line-strong);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   color: var(--color-fg-soft);
   font: 500 var(--text-meta) / 1 var(--font-sans);
   white-space: nowrap;
@@ -239,7 +239,7 @@
   min-block-size: 24px;
   padding: 0 8px;
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--color-fg-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -366,7 +366,7 @@
 .gh-text-button {
   min-block-size: 24px;
   padding: 0 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--color-fg-soft);
   font: 500 var(--text-meta) / 1 var(--font-sans);
 }

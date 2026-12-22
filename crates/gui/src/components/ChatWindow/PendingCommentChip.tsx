@@ -1,3 +1,4 @@
+import { paneStop } from "../../panes/paneAttributes";
 import type { KeyboardEvent, Ref } from "react";
 import {
   diffCommentLocation,
@@ -101,6 +102,7 @@ export function PendingCommentChip({
           controls.chipRef(index, element);
         }}
         tabIndex={roving ? 0 : -1}
+        {...(roving && paneStop)}
         onKeyDown={(event) => {
           controls.onKeyDown(event, comment, index);
         }}

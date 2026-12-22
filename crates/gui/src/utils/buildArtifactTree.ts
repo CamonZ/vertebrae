@@ -88,16 +88,3 @@ export function buildArtifactTree(artifacts: Artifact[]): ArtifactTreeNode[] {
 
 export const collectArtifactFolderIds = (nodes: ArtifactTreeNode[]): string[] =>
   nodes.flatMap((n) => (n.kind === "folder" ? [n.id, ...collectArtifactFolderIds(n.children)] : []));
-
-export function flattenVisibleArtifactLeaves(
-  nodes: ArtifactTreeNode[],
-  expandedNodeIds: ReadonlySet<string>
-): ArtifactTreeLeaf[] {
-  return nodes.flatMap((node) =>
-    node.kind === "artifact"
-      ? [node]
-      : expandedNodeIds.has(node.id)
-        ? flattenVisibleArtifactLeaves(node.children, expandedNodeIds)
-        : []
-  );
-}

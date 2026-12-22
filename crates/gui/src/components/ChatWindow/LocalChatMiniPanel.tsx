@@ -1,3 +1,4 @@
+import { paneAttributes } from "../../panes/paneAttributes";
 import { memo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelMotionProps } from "../../hooks/usePanelExitTransition";
 import type { ThinkingIndicatorStyle } from "../../stores/preferencesStore";
@@ -193,13 +194,13 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
 
   return (
     <aside
+      {...paneAttributes("chat-history")}
       data-testid="local-chat-mini-panel"
       data-sidebar-width={width}
       aria-label="Local chat threads for active pane"
       className="hc-mini-history"
       {...motion}
       style={{ width: `${String(width)}px`, "--panel-width": width } as CSSProperties}
-      tabIndex={-1}
       onKeyDown={handleHistoryKeyDown}
     >
       <section className="hc-mini-history-sessions" aria-label={chatsLabel}>

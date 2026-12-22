@@ -43,7 +43,7 @@
 .hunk-walk-kbd {
   padding: 0 5px;
   border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   font: 400 var(--text-meta) / 1rem var(--font-mono);
   opacity: 0.8;
 }

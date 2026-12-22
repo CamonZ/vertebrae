@@ -79,7 +79,7 @@ export function AppearanceSection({ onSaved }: { onSaved: () => void }) {
         />
         {typeof textSize === "number" && <CustomTextScale percent={textSize} onChange={(p) => { setTextSize(p); onSaved(); }} />}
       </SettingRow>
-      <div className="mb-2 grid gap-2 rounded-lg bg-bg-2 px-4 py-3" aria-label="Typography preview" role="group">
+      <div className="mb-2 grid gap-2 rounded-[var(--radius-lg)] bg-bg-2 px-4 py-3" aria-label="Typography preview" role="group">
         <p className="text-content text-fg">What changed in this run?</p>
         <p className="t-prose text-fg-soft">The run paused at review. Two findings need a decision.</p>
         <code className="font-mono text-secondary text-fg-mute">review.ts</code>

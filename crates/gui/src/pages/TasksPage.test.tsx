@@ -1,3 +1,4 @@
+import { PaneFrame } from "../test/PaneFrame";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskFilterOptions, TaskRunStatus } from "../bindings";
 import { GlobalEntityPanelHost } from "../components/GlobalEntityPanelHost";
@@ -67,7 +68,7 @@ describe("TasksPage", () => {
     const second = createMockTask({ id: "22222222-0000-0000-0000-000000000000", title: "Second task" });
     mockTasks = [first, second];
 
-    render(<TasksPageWithHeader />);
+    render(<PaneFrame><TasksPageWithHeader /></PaneFrame>);
     await waitFor(() => {
       expect(useUIStore.getState().project.selection).toEqual({ type: "task", taskId, target: { kind: "selected" } });
       expect(lastFilters?.workflow_id).toBe("workflow-123");
@@ -77,7 +78,7 @@ describe("TasksPage", () => {
     expect(screen.getByTestId("task-detail-panel")).toHaveTextContent(first.id);
     expect(screen.queryByTestId("tasks-page-selected-task-id")).not.toBeInTheDocument();
 
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("treeitem", { selected: true }), { key: "ArrowDown" });
     expect(screen.getAllByRole("treeitem").at(1)).toHaveAttribute("aria-selected", "true");
 
     act(() => { useUIStore.getState().openTask(second.id); });

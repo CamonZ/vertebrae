@@ -32,7 +32,7 @@
   min-height: 0;
   overflow: hidden;
   background: var(--surface-content);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   animation: panel-drill-right var(--t-slow) var(--ease);
   transition: border-color var(--t-fast) var(--ease);
 }
@@ -46,7 +46,7 @@
   z-index: 1000;
   max-width: max(0px, min(92vw, calc(100vw - var(--s-3) - var(--s-3))));
   background: var(--surface-raised);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
 }
 
 .detail.detail-float[data-above-chat] {

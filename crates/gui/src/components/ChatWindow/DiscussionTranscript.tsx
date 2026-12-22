@@ -5,7 +5,7 @@ import {
   TRANSCRIPT_COMMENTS_ATTRIBUTE,
   type PendingTextComment,
 } from "./assistantTextComments";
-import { isAreaKey } from "./chatAreas";
+import { paneStop } from "../../panes/paneAttributes";
 import { ChatTranscript } from "./ChatMessages";
 import { ConversationVtbEntityScopeProvider } from "../shared/vtbEntityScope";
 import { useMainChatCommentsOn } from "./mainChatComments";
@@ -27,7 +27,6 @@ export function DiscussionTranscript({
   commentNumbers,
   onOpenComment,
   onExit,
-  onBelow,
   onAddComment,
   onSendToMain,
 }: {
@@ -42,8 +41,6 @@ export function DiscussionTranscript({
   onOpenComment: (id: string) => void;
   /** Esc: back to the composer. */
   onExit: () => void;
-  /** ⌘⌥↓: down to the pending comments, else the composer. */
-  onBelow: () => void;
   onAddComment: AddTranscriptComment;
   onSendToMain?: AddTranscriptComment | undefined;
 }) {
@@ -64,6 +61,7 @@ export function DiscussionTranscript({
   return (
     <div
       ref={viewportRef}
+      {...(session && paneStop)}
       className="selection-mini-messages"
       tabIndex={-1}
       role="region"
@@ -76,18 +74,7 @@ export function DiscussionTranscript({
       onFocus={cursor.onFocus}
       onBlur={cursor.onBlur}
       onPointerDown={cursor.onPointerDown}
-      onKeyDown={(event) => {
-        if (
-          event.target === event.currentTarget &&
-          isAreaKey(event, "ArrowDown")
-        ) {
-          event.preventDefault();
-          onBelow();
-          return;
-        }
-
-        cursor.onKeyDown(event);
-      }}
+      onKeyDown={cursor.onKeyDown}
       onMouseUp={trackSelection}
       onKeyUp={trackSelection}
     >

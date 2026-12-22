@@ -122,6 +122,7 @@ export function registrationTarget(snapshot: ReadinessProbes): string | null {
 }
 
 export function serviceTarget({ tools, backend, daemon }: ReadinessProbes): string | null {
+  if (daemonBlocker({ tools, backend })) return null;
   if (tools.status !== "ok" || backend.status !== "ok" || daemon.status !== "ok") return null;
   const { kind } = tools.data.service;
   if (kind !== "not_loaded" && kind !== "worktree_stopped") return null;

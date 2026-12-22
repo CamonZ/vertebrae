@@ -1,3 +1,4 @@
+import { listRow, rowTargetMark } from "../../../panes/rows";
 import { useMemo, useState } from "react";
 import { useRunTrace } from "../../../hooks";
 import type { LocalChatRunRow } from "../../../utils/localChatSessionGroups";
@@ -31,6 +32,7 @@ export function RunHistoryRow({
   return (
     <>
       <div
+        {...listRow(run.id)}
         className="hc-mini-history-row"
         data-kind="run"
         data-run-id={run.id}
@@ -41,6 +43,7 @@ export function RunHistoryRow({
         <div className="hc-mini-history-entry">
           <button
             type="button"
+            {...rowTargetMark}
             className="hc-mini-history-open"
             onClick={() => { onSelect(row); }}
             title={`Open run ${run.id}`}

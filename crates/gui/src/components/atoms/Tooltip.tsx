@@ -167,7 +167,7 @@ export function Tooltip({
         portal ? "z-[100]" : "z-50",
         "px-2 py-1 font-sans text-secondary leading-tight",
         "bg-[var(--color-bg-3)] text-[var(--color-fg)] border border-[var(--color-line-strong)]",
-        "rounded-[var(--radius-sm)] shadow-[var(--shadow-2)]",
+        "rounded-[var(--radius-md)] shadow-[var(--shadow-2)]",
         "transition-opacity duration-[var(--t-fast)] ease-[var(--ease-default)]",
         open ? "opacity-100" : "opacity-0",
         portal ? "" : `absolute ${placementClasses[placement]}`,

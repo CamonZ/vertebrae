@@ -12,7 +12,7 @@ import {
 const makeDispatch = (overrides: Partial<ShortcutDispatchState> = {}): ShortcutDispatchState => ({
   shortcutsOpen: false, hasActiveSession: true, historyNavigationEnabled: true,
   toggleExpanded: vi.fn(), focusPaneByIndex: vi.fn(() => true), focusPaneByOffset: vi.fn(() => true),
-  focusNeedingYou: vi.fn(() => true), moveActivePane: vi.fn(() => true), focusAreaByOffset: vi.fn(() => true),
+  focusNeedingYou: vi.fn(() => true), moveActivePane: vi.fn(() => true),
   focusHistorySearch: vi.fn(() => true), openPaneFind: vi.fn(() => true), selectHistorySessionByOffset: vi.fn(() => true),
   closeActivePane: vi.fn(() => true), openFreshChat: vi.fn(() => Promise.resolve(true)),
   startFreshActiveSession: vi.fn(() => Promise.resolve(true)), toggleHistorySelector: vi.fn(() => true),
@@ -85,10 +85,8 @@ describe("useChatKeyboardShortcuts", () => {
     expect(d.moveActivePane).toHaveBeenNthCalledWith(1, -1);
     expect(d.moveActivePane).toHaveBeenNthCalledWith(2, 1);
 
-    fireKey({ key: "ArrowRight", code: "ArrowRight", metaKey: true, altKey: true });
-    fireKey({ key: "ArrowLeft", code: "ArrowLeft", metaKey: true, altKey: true });
-    expect(d.focusAreaByOffset).toHaveBeenNthCalledWith(1, 1);
-    expect(d.focusAreaByOffset).toHaveBeenNthCalledWith(2, -1);
+    expect(fireKey({ key: "ArrowRight", code: "ArrowRight", metaKey: true, altKey: true }).defaultPrevented).toBe(false);
+    expect(d.moveActivePane).toHaveBeenCalledTimes(2);
 
     fireKey({ key: "Tab", ctrlKey: true });
     fireKey({ key: "Tab", ctrlKey: true, shiftKey: true });

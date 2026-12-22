@@ -1,7 +1,9 @@
 import { lazy, Suspense, useContext, useRef, type KeyboardEvent } from "react";
 import type { PaletteItem } from "../CommandPalette/paletteModel";
 import { contextScope, usePaletteScope } from "../CommandPalette/paletteScopes";
-import { CHAT_AREA_ATTRIBUTE, enterFirstRow, stepRow } from "./chatAreas";
+import { paneEntry } from "../../panes/paneAttributes";
+import { isPlainKey, moveRow, rowMoveOf } from "../../panes/rows";
+import { CHAT_AREA_ATTRIBUTE, enterFirstRow } from "./chatAreas";
 import { keyHintItem, type KeyHintArgs } from "./chatPaletteCommands";
 import {
   DIFF_COPY_SHORTCUT,
@@ -99,13 +101,13 @@ function discussionItems(
           keyed(
             "next",
             move,
-            () => { stepRow(list, ROW_SELECTOR, row, 1); },
+            () => { moveRow(list, ROW_SELECTOR, row, "next"); },
             "Next discussion"
           ),
           keyed(
             "previous",
             move,
-            () => { stepRow(list, ROW_SELECTOR, row, -1); },
+            () => { moveRow(list, ROW_SELECTOR, row, "previous"); },
             "Previous discussion"
           ),
         ]
@@ -175,16 +177,14 @@ export function SideDiscussions() {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const list = event.currentTarget;
     const target = event.target as HTMLElement;
-    const plain =
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    const step =
-      event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    // From the section itself (⌘⌥→ lands here) the arrows enter the list.
+    const plain = isPlainKey(event);
+    const move = rowMoveOf(event);
+    // From the section itself the arrows enter the list.
     if (target === list) {
-      if (!plain || !step || list.querySelectorAll(ROW_SELECTOR).length === 0)
+      if (!move || list.querySelectorAll(ROW_SELECTOR).length === 0)
         return;
       event.preventDefault();
-      stepRow(list, ROW_SELECTOR, null, step);
+      moveRow(list, ROW_SELECTOR, null, move);
       return;
     }
     const id = target.getAttribute(ROW_ATTRIBUTE);
@@ -196,7 +196,7 @@ export function SideDiscussions() {
       event.preventDefault();
       action();
     };
-    if (plain && step) run(() => { stepRow(list, ROW_SELECTOR, target, step); });
+    if (move) run(() => { moveRow(list, ROW_SELECTOR, target, move); });
     else if (plain && event.key === "Enter") run(actions.reply);
     else if (plain && event.key.toLowerCase() === DISCUSSION_OPEN_KEY)
       run(actions.showCode);
@@ -212,6 +212,8 @@ export function SideDiscussions() {
       className="side-discussions"
       aria-label="Discussions"
       tabIndex={-1}
+      {...paneEntry}
+      data-focus-halo="none"
       {...{ [CHAT_AREA_ATTRIBUTE]: "discussions" }}
       onKeyDown={onKeyDown}
       onFocus={(event) => { enterFirstRow(event, `[${ROW_ATTRIBUTE}]`); }}

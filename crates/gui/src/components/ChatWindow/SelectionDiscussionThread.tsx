@@ -19,8 +19,7 @@ import { authorOf } from "./workspace/githubReview/model";
 import { Chip } from "../atoms/Chip";
 import { DiscussionTranscript } from "./DiscussionTranscript";
 import { PendingCommentChips } from "./PendingCommentChips";
-import { focusPendingComments } from "./pendingComments";
-import { isAreaKey } from "./chatAreas";
+import { paneStop, paneStops } from "../../panes/paneAttributes";
 import { formatTextCommentsForReply, type TextSelectionAnchor } from "./assistantTextComments";
 import { collapseTurns, earlierTurnsLabel } from "./discussionTurns";
 import {
@@ -182,19 +181,11 @@ export function MiniThread({
     setOpenCommentRequest((cur) => ({ id, nonce: (cur?.nonce ?? 0) + 1 }));
   }, []);
   const focusComposer = () => composerRef.current?.focus();
-  const focusComments = () => focusPendingComments(composerRef.current?.form ?? null);
   const sendCommentToMain =
     discussion.commentToMain && !unreadable
       ? (anchor: TextSelectionAnchor, body: string) => { discussion.commentToMain?.(thread.id, anchor, body); }
       : undefined;
 
-  const enterTranscript = () => {
-    const transcript = transcriptRef.current;
-    if (!transcript || !session) return false;
-    if (document.activeElement === transcript) transcript.blur();
-    transcript.focus({ preventScroll: true });
-    return true;
-  };
   const sendToMain = () => {
     if (unreadable) return;
     discussion.attachThread(thread.id, question);
@@ -211,6 +202,7 @@ export function MiniThread({
       aria-label="Selection discussion"
       data-testid="selection-mini-thread"
       {...{ [OWNS_ESCAPE_ATTRIBUTE]: "" }}
+      {...paneStops}
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return;
         if (matchesChatShortcut(event, DISCUSSION_COLLAPSE_SHORTCUT)) {
@@ -297,7 +289,6 @@ export function MiniThread({
         commentNumbers={commentNumbers}
         onOpenComment={openComment}
         onExit={focusComposer}
-        onBelow={() => { if (!focusComments()) focusComposer(); }}
         onAddComment={addComment}
         onSendToMain={sendCommentToMain}
       />
@@ -328,13 +319,13 @@ export function MiniThread({
               onActiveCommentChange={setActiveCommentId}
               openCommentRequest={openCommentRequest}
               transcriptOf={transcriptOf}
-              onLeaveUp={enterTranscript}
-              onLeaveDown={focusComposer}
+              onEmptied={focusComposer}
             />
           )}
           <textarea
             ref={composerRef}
             {...focusKeepProps}
+            {...paneStop}
             aria-label="Ask about selected code"
             value={question}
             onChange={(e) => { setDraft({ ...draft, question: e.target.value }); }}
@@ -346,10 +337,6 @@ export function MiniThread({
             }
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              if (isAreaKey(event, "ArrowUp")) {
-                if (focusComments() || enterTranscript()) event.preventDefault();
-                return;
-              }
               if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
               event.preventDefault();
               if (event.repeat) return;

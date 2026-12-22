@@ -1,4 +1,5 @@
 import type { LocalChatSessionSummary } from "../../utils/localChatPersistence";
+import { listRow, rowTargetMark } from "../../panes/rows";
 import { localChatSessionDisplayTitle } from "../../utils/localChatSessionGroups";
 import type { ThinkingIndicatorStyle } from "../../stores/preferencesStore";
 import { formatRelative } from "../../utils/formatRelative";
@@ -80,10 +81,11 @@ export function SessionHistoryRow({
 
   return (
     <>
-      <div className="hc-mini-history-row" data-active={isActive || undefined} data-completed={completed || undefined} data-activity={activity}>
+      <div {...listRow(session.id)} className="hc-mini-history-row" data-active={isActive || undefined} data-completed={completed || undefined} data-activity={activity}>
         <div className="hc-mini-history-entry">
           <button
             type="button"
+            {...rowTargetMark}
             className="hc-mini-history-open"
             data-history-session={session.id}
             onFocus={() => { onFocusSession(session.id); }}

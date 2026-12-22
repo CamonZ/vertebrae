@@ -1,5 +1,5 @@
 import {
-  CHAT_AREA_SHORTCUT,
+  PANE_HINTS,
   CHAT_FIND_SHORTCUT,
   FRESH_ACTIVE_SESSION,
   CONVERSATION_TAB_ACTIONS,
@@ -46,6 +46,10 @@ function changesSections() {
 }
 
 export const CHAT_SHORTCUT_SECTIONS = [
+  {
+    title: "Panes",
+    shortcuts: PANE_HINTS.map(({ keys, label }) => ({ keys, label })),
+  },
   {
     title: "Panel",
     shortcuts: [
@@ -100,7 +104,6 @@ export const CHAT_SHORTCUT_SECTIONS = [
       ),
       hint(WORKSPACE_SHORTCUTS.freshChat),
       hint(WORKSPACE_SHORTCUTS.closeChat),
-      hint(CHAT_AREA_SHORTCUT),
     ],
   },
   {
@@ -117,10 +120,6 @@ export const CHAT_SHORTCUT_SECTIONS = [
       {
         keys: ["⌃", "Enter"],
         label: "Steer the active turn from the composer",
-      },
-      {
-        keys: ["⌘", "⌥", "↑ / ↓"],
-        label: "Up to pending comments, then the transcript / back down",
       },
       { keys: ["⇧", "Enter"], label: "New line" },
     ],

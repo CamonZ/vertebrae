@@ -198,7 +198,7 @@
 .selection-mini-outdated {
   flex-shrink: 0;
   padding: 0 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in oklch, var(--color-fg) 8%, transparent);
   color: var(--color-fg-soft);
   font: 500 var(--text-meta)/1.125rem var(--font-sans);
@@ -270,7 +270,7 @@
   width: 5px;
   height: 5px;
   margin-top: 0.5em;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-warn);
 }
 .selection-model-notice[data-tone="warn"]

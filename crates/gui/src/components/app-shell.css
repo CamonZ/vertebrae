@@ -31,7 +31,7 @@
 .app-sheet {
   margin: 0 var(--frame-inset) var(--frame-inset) 0;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   background: var(--surface-content);
 }
 
@@ -81,7 +81,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-full);
   background-color: color-mix(in oklch, var(--accent) 18%, transparent);
   color: var(--accent);
   font-family: var(--font-sans);

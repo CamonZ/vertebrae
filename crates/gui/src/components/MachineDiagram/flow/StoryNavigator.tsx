@@ -245,7 +245,7 @@ export function StoryNavigator({
           </span>
           <button
             type="button"
-            className="rounded px-2 py-1 hover:bg-[var(--color-bg-2)]"
+            className="rounded-[var(--radius-md)] px-2 py-1 hover:bg-[var(--color-bg-2)]"
             onClick={() => {
               setManual(!manual);
               if (manual) jumpToCurrent();
@@ -257,7 +257,7 @@ export function StoryNavigator({
         {manual && (
           <button
             type="button"
-            className=" mx-2 rounded border border-[var(--color-line)] p-1 text-[var(--color-accent)]"
+            className=" mx-2 rounded-[var(--radius-md)] border border-[var(--color-line)] p-1 text-[var(--color-accent)]"
             onClick={() => {
               setManual(false);
               jumpToCurrent();

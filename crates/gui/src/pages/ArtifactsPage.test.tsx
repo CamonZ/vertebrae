@@ -1,3 +1,4 @@
+import { PaneFrame } from "../test/PaneFrame";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -32,7 +33,7 @@ describe("ArtifactsPage", () => {
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={[path]}>
-            {children}
+            <PaneFrame>{children}</PaneFrame>
             <ArtifactPanelHost />
           </MemoryRouter>
         </QueryClientProvider>
@@ -65,7 +66,7 @@ describe("ArtifactsPage", () => {
     fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
     expect(await screen.findByText("First", { selector: "[data-testid=artifact-inspector-title]" })).toBeInTheDocument();
 
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("treeitem", { selected: true }), { key: "ArrowDown" });
     await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("Second"); });
     expect(screen.getByRole("treeitem", { name: /Second/i })).toHaveAttribute("aria-selected", "true");
 
@@ -115,12 +116,14 @@ describe("ArtifactsPage", () => {
     const folder = screen.getByTestId("artifact-tree-folder-folder:docs");
     expect(folder).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByTestId("artifact-tree-leaf-a-1"));
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("treeitem", { selected: true }), { key: "ArrowDown" });
     await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("docs/two.md"); });
 
     fireEvent.click(within(folder).getByRole("button", { name: "Collapse" }));
     expect(screen.queryByTestId("artifact-tree-leaf-a-2")).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    fireEvent.keyDown(folder, { key: "ArrowDown" });
+    expect(screen.getByTestId("artifact-tree-leaf-a-3")).toHaveFocus();
+    fireEvent.keyDown(screen.getByTestId("artifact-tree-leaf-a-3"), { key: "Enter" });
     await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("root.md"); });
 
     useProjectArtifacts.mockReturnValue({ artifacts: [root, second, first], isLoading: false, error: null });

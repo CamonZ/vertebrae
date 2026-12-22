@@ -7,6 +7,7 @@
  * waiting human_input gate shows its gate card instead.
  */
 
+import { paneAttributes, paneEntry } from "../../../panes/paneAttributes";
 import {
   memo,
   useCallback,
@@ -351,6 +352,8 @@ export const RunPaneWindow = memo(function RunPaneWindow({
         </div>
         {find.bar}
         <div
+          {...paneAttributes("chat-transcript", runId)}
+          {...paneEntry}
           ref={scrollRef}
           className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4"
           data-testid="run-pane-scroll"
@@ -369,7 +372,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
           </RunScrollAnchor>
         </div>
         {humanInputGate && (
-          <div className="border-t border-[var(--color-line)] p-3">
+          <div {...paneAttributes("chat-composer", runId)} className="border-t border-[var(--color-line)] p-3">
             <HumanInputGate
               context={humanInputGate}
               stoppable={stoppable}

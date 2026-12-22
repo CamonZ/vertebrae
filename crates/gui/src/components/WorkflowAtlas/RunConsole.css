@@ -22,7 +22,7 @@
   /* Float role: one flat surface, --shadow-3 and a lit top edge, like the mini
      chat panel. No gradient, no glass. */
   background: var(--surface-raised);
-  border-radius: var(--r-lg);
+  border-radius: var(--radius-lg);
   box-shadow:
     var(--shadow-3),
     inset 0 1px 0 var(--edge-lit);
@@ -105,7 +105,7 @@
   display: flex;
   margin-top: var(--s-2h);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: color-mix(in oklch, var(--bg) 30%, transparent);
 }
@@ -148,7 +148,7 @@
   justify-content: center;
   background: color-mix(in oklch, var(--bg) 45%, transparent);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   color: var(--fg-faint);
 }
 .rc-tab.on .n {
@@ -174,7 +174,7 @@
   padding: 0 var(--s-2h) 0 var(--s-6);
   background: color-mix(in oklch, var(--bg) 35%, transparent);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   font-family: var(--sans);
   font-size: var(--text-secondary);
   color: var(--fg);
@@ -200,7 +200,7 @@
 }
 .rc-list::-webkit-scrollbar-thumb {
   background: var(--bg-4);
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-full);
 }
 
 .rc-empty {
@@ -218,7 +218,7 @@
   align-items: stretch;
   gap: var(--s-2h);
   padding: var(--s-2) var(--s-2) var(--s-2) var(--s-2h);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   cursor: default;
   border: 1px solid transparent;
   transition:
@@ -297,7 +297,7 @@
 .rc-seg {
   flex: 1;
   height: 3px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   background: color-mix(in oklch, var(--kc) 30%, transparent);
 }
 .rc-seg.done {
@@ -325,7 +325,7 @@
   height: 24px;
   /* Hit area and breathing room from the progress bars: spacing, not size. */
   margin-left: var(--s-2);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -393,7 +393,7 @@
   color: var(--accent);
   background: var(--accent-wash);
   border: 1px solid color-mix(in oklch, var(--accent) 36%, transparent);
-  border-radius: var(--r-md);
+  border-radius: var(--radius-md);
   transition: all var(--t-fast) var(--ease);
 }
 .rc-runall:hover {
@@ -416,7 +416,7 @@
   /* Raised chip, not glass: page-tone fill, hairline, --shadow-1. */
   background: var(--surface-raised);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   box-shadow: var(--shadow-1);
   cursor: pointer;
   color: var(--fg);
@@ -435,7 +435,7 @@
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -459,7 +459,7 @@
   font-weight: 500;
   color: var(--accent);
   padding: 1px var(--s-1h);
-  border-radius: var(--r-full);
+  border-radius: var(--radius-full);
   background: var(--accent-wash);
   border: 1px solid color-mix(in oklch, var(--accent) 30%, transparent);
 }

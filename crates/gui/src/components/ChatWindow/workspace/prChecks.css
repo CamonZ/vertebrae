@@ -78,7 +78,7 @@
   min-height: 24px;
   padding: 2px 6px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-soft);
   cursor: pointer;
@@ -154,7 +154,7 @@
   min-width: 0;
   min-height: 24px;
   padding: 2px 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg);
   text-align: left;
@@ -205,7 +205,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-fg-soft);
   cursor: pointer;

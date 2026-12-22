@@ -25,7 +25,7 @@ const transcripts: { name: string; region: () => HTMLElement; view: (id: string)
     region: () => screen.getByRole("region", { name: "Discussion transcript" }),
     view: (id) => {
       const messages = [reply(`${id}-reply`)];
-      return <DiscussionTranscript discussionId="d1" viewportRef={viewportRef} session={session(id, messages)} messages={messages} earlier={null} comments={[]} activeCommentId={null} commentNumbers={new Map()} onOpenComment={vi.fn()} onExit={vi.fn()} onBelow={vi.fn()} onAddComment={vi.fn()} />;
+      return <DiscussionTranscript discussionId="d1" viewportRef={viewportRef} session={session(id, messages)} messages={messages} earlier={null} comments={[]} activeCommentId={null} commentNumbers={new Map()} onOpenComment={vi.fn()} onExit={vi.fn()} onAddComment={vi.fn()} />;
     },
   },
 ];

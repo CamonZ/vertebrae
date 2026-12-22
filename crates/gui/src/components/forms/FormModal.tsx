@@ -191,7 +191,7 @@ export const FormModal = forwardRef<HTMLDivElement, FormModalProps>(
         {/* Modal content */}
         <div
           className={`
-            relative bg-bg-1 rounded-lg shadow-xl
+            relative bg-bg-1 rounded-[var(--radius-lg)] shadow-xl
             ${fullscreen ? 'inset-0 m-0 rounded-none' : 'm-4 max-w-2xl w-full max-h-[90vh] overflow-hidden'}
             ${contentClassName}
           `}
@@ -214,7 +214,7 @@ export const FormModal = forwardRef<HTMLDivElement, FormModalProps>(
                 onClick={onClose}
                 disabled={isSubmitting && preventCloseDuringSubmit}
                 className={`
-                  p-1 rounded-md hover:bg-bg-2 transition-colors
+                  p-1 rounded-[var(--radius-md)] hover:bg-bg-2 transition-colors
                   ${isSubmitting && preventCloseDuringSubmit ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
                 `}
                 aria-label="Close modal"
@@ -261,7 +261,7 @@ export const FormModal = forwardRef<HTMLDivElement, FormModalProps>(
               <button
                 type="button"
                 onClick={() => {}}
-                className="p-1 hover:bg-err/20 rounded transition-colors cursor-pointer"
+                className="p-1 hover:bg-err/20 rounded-[var(--radius-md)] transition-colors cursor-pointer"
                 aria-label="Dismiss error"
               >
                 <svg
@@ -296,7 +296,7 @@ export const FormModal = forwardRef<HTMLDivElement, FormModalProps>(
                 onClick={onClose}
                 disabled={isSubmitting && preventCloseDuringSubmit}
                 className={`
-                  px-4 py-2 text-content font-medium rounded-md border border-border
+                  px-4 py-2 text-content font-medium rounded-[var(--radius-md)] border border-border
                   hover:bg-bg-2 transition-colors
                   ${isSubmitting && preventCloseDuringSubmit ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
                 `}
@@ -312,7 +312,7 @@ export const FormModal = forwardRef<HTMLDivElement, FormModalProps>(
                 onClick={handleSubmitClick}
                 disabled={isSubmitting}
                 className={`
-                  px-4 py-2 text-content font-medium rounded-md border border-transparent
+                  px-4 py-2 text-content font-medium rounded-[var(--radius-md)] border border-transparent
                   action-primary
                   transition-colors flex items-center gap-2
                 `}

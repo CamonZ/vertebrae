@@ -30,7 +30,7 @@ describe("ChatShortcutHints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close keyboard shortcuts" }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    expect(required(CHAT_SHORTCUT_SECTIONS[0]).title).toBe("Panel");
+    expect(required(CHAT_SHORTCUT_SECTIONS[0]).title).toBe("Panes");
     for (const s of CHAT_SHORTCUT_SECTIONS) {
       expect(s.title).toBeTruthy();
       expect(s.shortcuts.length).toBeGreaterThan(0);

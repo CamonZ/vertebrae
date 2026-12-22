@@ -67,7 +67,7 @@
   padding: 0 5px 0 2px;
   overflow: hidden;
   border: 1px solid var(--color-line-strong, var(--diffs-fg));
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-full);
   background: var(--color-bg-2, var(--diffs-bg));
   color: var(--color-fg-soft, var(--diffs-fg));
   font: 600 var(--text-meta) / 1 var(--font-sans, sans-serif);

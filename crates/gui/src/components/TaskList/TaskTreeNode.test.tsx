@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "../../test/test-utils";
 import type { Task } from "../../bindings";
+import { PaneFrame } from "../../test/PaneFrame";
 import type { TaskTreeNode as TaskTreeNodeType } from "../../types/ui";
 import { TaskTreeView } from "./TaskTreeView";
 import { useExpandedNodes } from "../../hooks/useExpandedNodes";
@@ -189,16 +190,19 @@ describe("TaskTreeNode", () => {
     const onTaskSelect = vi.fn();
 
     render(
-      <TaskTreeView
-        hierarchy={[node(first), node(second)]}
-        isLoading={false}
-        error={null}
-        selectedTaskId={first.id}
-        onTaskSelect={onTaskSelect}
-      />
+      <PaneFrame>
+        <TaskTreeView
+          hierarchy={[node(first), node(second)]}
+          isLoading={false}
+          error={null}
+          selectedTaskId={first.id}
+          onTaskSelect={onTaskSelect}
+        />
+      </PaneFrame>
     );
 
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    screen.getByRole("treeitem", { selected: true }).focus();
+    fireEvent.keyDown(screen.getByRole("treeitem", { selected: true }), { key: "ArrowDown" });
 
     expect(onTaskSelect).toHaveBeenCalledTimes(1);
     expect(onTaskSelect).toHaveBeenCalledWith(second);
@@ -472,22 +476,24 @@ describe("hide-done + done summary controls", () => {
     const onTaskSelect = vi.fn();
 
     render(
-      <Harness
-        hierarchy={hierarchy}
-        hideCompleted
-        expandIds={[root.id]}
-        selectedTaskId={open1.id}
-        onTaskSelect={onTaskSelect}
-      />
+      <PaneFrame>
+        <Harness
+          hierarchy={hierarchy}
+          hideCompleted
+          expandIds={[root.id]}
+          selectedTaskId={open1.id}
+          onTaskSelect={onTaskSelect}
+        />
+      </PaneFrame>
     );
 
     // From the first open child, ArrowDown must land on the second open child,
     // skipping the hidden done leaf in between.
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("treeitem", { selected: true }), { key: "ArrowDown" });
     expect(onTaskSelect).toHaveBeenCalledWith(open2);
   });
 
-  it("ArrowDown skips collapsed done leaves, landing on the next real row", () => {
+  it("ArrowDown walks over the done summary without opening anything, then opens the next task", () => {
     const root = createTask({
       id: "b0000000-0000-0000-0000-0000000000b0",
       title: "Root",
@@ -512,17 +518,21 @@ describe("hide-done + done summary controls", () => {
     const onTaskSelect = vi.fn();
 
     render(
-      <Harness
-        hierarchy={hierarchy}
-        expandIds={[root.id]}
-        selectedTaskId={open1.id}
-        onTaskSelect={onTaskSelect}
-      />
+      <PaneFrame>
+        <Harness
+          hierarchy={hierarchy}
+          expandIds={[root.id]}
+          selectedTaskId={open1.id}
+          onTaskSelect={onTaskSelect}
+        />
+      </PaneFrame>
     );
 
-    // The 3 done leaves are folded behind a (non-selectable) summary row; from
-    // "Open A" the next selectable row is the sibling root.
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("treeitem", { selected: true }), { key: "ArrowDown" });
+    expect(screen.getByTestId("task-tree-summary-row")).toHaveFocus();
+    expect(onTaskSelect).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByTestId("task-tree-summary-row"), { key: "ArrowDown" });
     expect(onTaskSelect).toHaveBeenCalledWith(sibling);
   });
 

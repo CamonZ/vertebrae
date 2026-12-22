@@ -32,8 +32,8 @@ typography:
   size-secondary: "13px"
   size-meta: "12px"
 rounded:
-  xs: "2px"
-  sm: "3px"
+  mark: "2px"
+  inner: "3px"
   md: "5px"
   lg: "8px"
   xl: "12px"
@@ -291,13 +291,14 @@ The CSS variables `--shadow-glow`, `--shadow-glow-sm`, and the keyframes `pulse-
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `radius-sm` | `3px` | Chips, micro-elements, inline code |
-| `radius-md` | `5px` | Buttons, inputs, menu items, popovers |
-| `radius-lg` | `8px` | Cards, panels, composer |
+| `radius-mark` | `2px` | Swatches, step strips, checkboxes |
+| `radius-inner` | `3px` | Segments inside a control, derived from `radius-md` |
+| `radius-md` | `5px` | Buttons, icon buttons, inputs, rows, menu items, badges, ID chips, inline code |
+| `radius-lg` | `8px` | Cards, panels, popovers, composer |
 | `radius-xl` | `12px` | Command palette, large overlays |
 | `radius-full` | `9999px` | Status pills, indicator dots |
 
-Avoid sizes outside this scale.
+Avoid sizes outside this scale. `cornerRadius.test.ts` rejects literal radii in stylesheets and components.
 
 ## Components
 

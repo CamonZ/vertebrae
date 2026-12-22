@@ -72,7 +72,7 @@ function HighlightedCodeBlock({
 
   return (
     <div
-      className={`group relative mb-2 max-w-full min-w-0 overflow-hidden rounded-md border bg-bg ${
+      className={`group relative mb-2 max-w-full min-w-0 overflow-hidden rounded-[var(--radius-md)] border bg-bg ${
         diagramError ? "border-err/50" : "border-border/50"
       }`}
       data-testid={diagramError ? "diagram-fallback" : undefined}
@@ -389,7 +389,7 @@ function MarkdownCode({ className, children, node, ...props }: ComponentPropsWit
   }
 
   const fallback = (
-    <code className="rounded bg-[var(--inline-code-bg)] px-1.5 py-0.5 font-mono text-secondary text-[var(--inline-code-fg)]" {...props}>
+    <code className="rounded-[var(--radius-md)] bg-[var(--inline-code-bg)] px-1.5 py-0.5 font-mono text-secondary text-[var(--inline-code-fg)]" {...props}>
       {children}
     </code>
   );

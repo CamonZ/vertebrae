@@ -1,34 +1,50 @@
-/* ── Focus halo ────────────────────────────────────────────────────────────
+/* ── Focus ─────────────────────────────────────────────────────────────────
    The single focus indicator for everything that can take focus. Do not set
    outline, box-shadow, ring or border on :focus / :focus-visible anywhere else
    (CSS or Tailwind `focus:` utilities); focusHalo.test.ts enforces this.
+   A focused control fills with a neutral tint, stronger than hover. It gets no
+   border, ring or accent: the accent marks the selected thing. A text field
+   takes a fainter tint and an accent caret. High contrast adds an edge.
    Variants only adjust this block:
-   - [aria-invalid="true"]          error tint for the same halo
+   - [aria-invalid="true"]          error colour for the same tint
    - [data-focus-halo="within"]     a composite field (e.g. the chat composer)
-                                    draws the halo while any descendant has
-                                    focus; its text field draws none, its
+                                    takes the field tint while any descendant
+                                    has focus; its text field takes none, its
                                     buttons keep their own
    - [data-focus-halo="surface"]    a floating surface tied to the current
                                     selection (the Comment trigger, the comment
-                                    card) always wears the halo as its border;
-                                    its text field draws none. Keep the
-                                    surface's own elevation in --surface-shadow
+                                    card); its text field takes no tint. Keep
+                                    its own elevation in --surface-shadow
    - [data-focus-halo="overlay"]    a full-bleed viewer whose content covers
-                                    it and whose scroller clips an outer ring
-                                    (the Changes diff): the focus edge is
-                                    drawn as a 1px inner line above the
-                                    content (no glow: glow means running);
+                                    its background (the Changes diff): the
+                                    field tint is laid over the content;
                                     --focus-overlay-inset keeps it off a
                                     scrollbar track
    - [data-focus-halo="none"]       the element shows focus another way (resize
                                     grips, the transcript caret); the
                                     browser's own focus ring is removed too,
                                     or it shows through as a blue edge
+   The pane that receives the keyboard is marked here too, by [data-pane-active]
+   (src/panes sets it). It draws no edge: its panel is lit in
+   --pane-active-surface, and every other panel looks switched off, with its
+   content at --pane-rest-opacity on --pane-rest-surface. That surface is the
+   chrome colour, not transparency, so a panel over the page stays opaque. The
+   chat is one panel; inside it the transcript stays lit while the composer has
+   the keyboard, because they are read together. A panel drawn inside the page
+   (the daemon inspector, the run console) is still a panel of its own.
+   Fills share one corner, --radius-md: rows and fields set it at rest, and a
+   control with no radius of its own takes it while focused.
    SVG parts can't take box-shadow; they use --focus-edge / --focus-halo in
    their own stroke rules.
-   The halo is !important on purpose: state styles (an active chip, a selected
-   card, a hover glow) set box-shadow too and must not hide keyboard focus.
-   The inset edge stays visible when a scroll container clips the halo. */
+   The tint is an inset shadow so it covers any background without replacing
+   it, and it is !important on purpose: state styles (an active chip, a selected
+   card, a hover glow) set box-shadow too and must not hide keyboard focus. */
+
+@layer base {
+  :is(button, a, input, textarea, select, summary, [tabindex], [contenteditable]):focus-visible {
+    border-radius: var(--radius-md);
+  }
+}
 
 @layer hearth.overrides {
   :root [aria-invalid="true"] {
@@ -38,6 +54,9 @@
       var(--color-line-strong)
     );
     --focus-halo: color-mix(in oklch, var(--color-err) 14%, transparent);
+    --focus-tint: color-mix(in oklch, var(--color-err) 14%, transparent);
+    --focus-field-tint: var(--focus-tint);
+    --focus-shadow: inset 0 0 0 100vmax var(--focus-tint);
   }
   :root
     :where(
@@ -54,16 +73,22 @@
     outline-offset: -1px !important;
     box-shadow: var(--focus-shadow) !important;
   }
+  :root :where(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, [contenteditable]) {
+    caret-color: var(--color-accent);
+  }
+  :root
+    :where(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, [contenteditable]):not(
+      :where([data-focus-halo="none"])
+    ):focus-visible {
+    box-shadow: inset 0 0 0 100vmax var(--focus-field-tint) !important;
+  }
   @media not (forced-colors: active) {
     :root [data-focus-halo="none"]:focus-visible {
       outline: 1px solid transparent !important;
     }
   }
   :root [data-focus-halo="within"]:focus-within {
-    border-color: var(--focus-edge) !important;
-    box-shadow:
-      0 0 0 3px var(--focus-halo),
-      var(--focus-depth) !important;
+    box-shadow: inset 0 0 0 100vmax var(--focus-field-tint) !important;
   }
   :root
     :is([data-focus-halo="within"], [data-focus-halo="surface"])
@@ -86,10 +111,54 @@
     z-index: 20;
     pointer-events: none;
     border-radius: inherit;
-    box-shadow: inset 0 0 0 1px var(--focus-edge);
+    background: var(--focus-field-tint);
+  }
+
+  :root:has([data-pane-active]) :is([data-pane-surface], [data-pane]:not([data-pane-surface] *)) {
+    --surface-content: var(--pane-rest-surface);
+  }
+  :root:has([data-pane-active])
+    :is([data-pane-active]:not([data-pane-surface] *), [data-pane-surface]:has([data-pane-active])) {
+    --surface-content: var(--pane-active-surface);
+  }
+
+  :root [data-pane] > *,
+  :root [data-pane-surface] > * {
+    transition: opacity var(--t-base) var(--ease);
+  }
+  :root:has([data-pane-active])
+    :is([data-pane-surface], [data-pane]:not([data-pane-surface] *, [data-pane] *)):not(
+      [data-pane-active],
+      :has([data-pane-active])
+    )
+    > *,
+  :root [data-pane-active] [data-pane] > *,
+  :root [data-pane-surface]:has([data-pane-active]) [data-pane]:not([data-pane-active]) > *,
+  :root [data-pane="page"] :has(> [data-pane-active]) > :not([data-pane-active]) {
+    opacity: var(--pane-rest-opacity);
+  }
+  :root [data-pane-surface]:has([data-pane="chat-composer"][data-pane-active]) [data-pane="chat-transcript"] > * {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root :is([data-pane], [data-pane-surface]) > * {
+      transition: none;
+    }
+  }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    :root {
+      --pane-rest-opacity: 1;
+      --focus-shadow: inset 0 0 0 2px var(--color-fg);
+      --focus-field-tint: color-mix(in oklch, var(--color-fg) 20%, transparent);
+    }
   }
 
   @media (forced-colors: active) {
+    :root [data-pane-active] {
+      outline: 1px solid Highlight !important;
+      outline-offset: -1px !important;
+    }
     :root :focus-visible {
       outline: 1px solid Highlight !important;
       box-shadow: none !important;
@@ -100,8 +169,6 @@
 /* Comment cards and triggers set an unlayered border shorthand. Their halo
    keeps the same precedence so its border color can win by specificity. */
 :root [data-focus-halo="surface"] {
-  border-color: var(--focus-edge);
-  box-shadow:
-    0 0 0 3px var(--focus-halo),
-    var(--surface-shadow, var(--focus-depth));
+  border-color: var(--color-line-strong);
+  box-shadow: var(--surface-shadow, var(--focus-depth));
 }

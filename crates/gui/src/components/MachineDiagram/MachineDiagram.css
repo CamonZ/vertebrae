@@ -265,12 +265,12 @@
 
 /* Story is a quiet navigation surface; only the current beat carries accent. */
 .flow-story {
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   font-family: var(--font-sans);
 }
 .flow-story summary {
   list-style: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .flow-story summary::-webkit-details-marker {
   display: none;
@@ -431,7 +431,7 @@
 }
 .flow-story [data-flow-code-ref] {
   text-decoration: none;
-  border-radius: 4px;
+  border-radius: var(--radius-md);
 }
 .flow-story [data-flow-code-ref]:hover .flow-source-file {
   text-decoration: underline;

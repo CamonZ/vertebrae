@@ -45,7 +45,7 @@ function JsonArtifactBody({ artifact }: ArtifactPreviewBodyProps) {
     return (
       <div
         data-testid="artifact-json-preview"
-        className="max-h-96 overflow-auto rounded-md border border-border bg-bg font-mono text-secondary"
+        className="max-h-96 overflow-auto rounded-[var(--radius-md)] border border-border bg-bg font-mono text-secondary"
       >
         <PanelCode source={formatted} language="json" label="Artifact JSON" />
       </div>

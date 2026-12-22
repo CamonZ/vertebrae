@@ -11,7 +11,9 @@ import { RunChip } from "../shared/HearthPrimitives";
 import { formatElapsed } from "./backgroundActivity";
 import { TerminalGlyph } from "./commentIcons";
 import { SideEmptyState } from "./SideEmptyState";
-import { CHAT_AREA_ATTRIBUTE, enterFirstRow, stepRow } from "./chatAreas";
+import { paneEntry } from "../../panes/paneAttributes";
+import { isPlainKey, moveRow, rowMoveOf } from "../../panes/rows";
+import { CHAT_AREA_ATTRIBUTE, enterFirstRow } from "./chatAreas";
 import { keyHintItem, type KeyHintArgs } from "./chatPaletteCommands";
 import {
   BACKGROUND_LIST_HINTS,
@@ -112,18 +114,17 @@ function onListKeyDown(
   if (event.defaultPrevented || event.nativeEvent.isComposing) return;
   const section = event.currentTarget;
   const target = event.target as HTMLElement;
-  const plain =
-    !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-  const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-  if (plain && step && section.querySelector(ROW_SELECTOR)) {
+  const move = rowMoveOf(event);
+  if (move && section.querySelector(ROW_SELECTOR)) {
     event.preventDefault();
-    stepRow(section, ROW_SELECTOR, target, step);
+    moveRow(section, ROW_SELECTOR, target, move);
     return;
   }
+
   const record = focusedRecord(section, target, rows);
   if (!record) return;
   const actions = rowActions(record, toggle);
-  if (plain && event.key === "Enter") {
+  if (isPlainKey(event) && event.key === "Enter") {
     event.preventDefault();
     actions.output?.();
   } else if (
@@ -156,13 +157,13 @@ function backgroundItems(
           keyed(
             "next",
             move,
-            () => { stepRow(section, ROW_SELECTOR, row, 1); },
+            () => { moveRow(section, ROW_SELECTOR, row, "next"); },
             "Next task"
           ),
           keyed(
             "previous",
             move,
-            () => { stepRow(section, ROW_SELECTOR, row, -1); },
+            () => { moveRow(section, ROW_SELECTOR, row, "previous"); },
             "Previous task"
           ),
         ]
@@ -231,6 +232,8 @@ export function BackgroundActivityPanel({
       data-active-count={active}
       aria-label="Background tasks"
       tabIndex={-1}
+      {...paneEntry}
+      data-focus-halo="none"
       {...{ [CHAT_AREA_ATTRIBUTE]: "background" }}
       onKeyDown={(event) => { onListKeyDown(event, rows, toggleOutput); }}
       onFocus={(event) => { enterFirstRow(event, ROW_SELECTOR); }}

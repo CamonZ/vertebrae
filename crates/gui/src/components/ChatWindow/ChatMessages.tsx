@@ -34,7 +34,8 @@ import { useScrollFollow } from "./useScrollFollow";
 import { restoreChatScroll, saveChatScroll } from "../../stores/uiSelectors";
 import { hasInlineScrollFollow } from "./useInlineScrollFollow";
 import { useTranscriptComments } from "./useTranscriptComments";
-import { focusBelowTranscript, focusPaneComposer, isAreaKey } from "./chatAreas";
+import { focusPaneComposer } from "./chatAreas";
+import { paneAttributes, paneEntry } from "../../panes/paneAttributes";
 import "./chatComments.css";
 import "./transcriptCursor.css";
 
@@ -525,15 +526,15 @@ export function ChatMessages({
       <ConversationVtbEntityScopeProvider projectPath={projectPath}>
         <MarkdownProjectRootProvider projectPath={projectPath} projectRoots={projectRoots}>
           <div
+            {...paneAttributes("chat-transcript", sessionId)}
+            {...paneEntry}
             ref={messagesContainerRef}
             className="min-h-0 flex-1 overflow-y-auto p-4"
             data-testid="chat-messages-scroll"
             data-transcript-viewport
             {...{ [TRANSCRIPT_COMMENTS_ATTRIBUTE]: "" }}
-            tabIndex={-1}
             role="region"
             aria-label="Conversation transcript"
-            data-focus-halo="none"
             data-transcript-cursor={cursor.state}
             data-owns-escape={cursor.state === "active" ? "" : undefined}
             onFocus={cursor.onFocus}
@@ -551,10 +552,6 @@ export function ChatMessages({
               if (e.target === e.currentTarget) beginGesture();
             }}
             onKeyDown={(e) => {
-              if (e.target === e.currentTarget && isAreaKey(e, "ArrowDown")) {
-                if (focusBelowTranscript(e.currentTarget)) e.preventDefault();
-                return;
-              }
               onScrollKeyDown(e.nativeEvent);
               cursor.onKeyDown(e);
             }}

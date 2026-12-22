@@ -5,6 +5,7 @@ import {
   type TurnDocumentTarget,
   type TurnDocumentVersion,
 } from "./workspace/TurnDocument";
+import { paneEntry } from "../../panes/paneAttributes";
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 import { contextScope, usePaletteScope } from "../CommandPalette/paletteScopes";
 import { resumeLineCursor } from "./workspace/resumeLineCursor";
@@ -265,6 +266,8 @@ export function WorktreeChanges({
       }}
       tabIndex={-1}
       aria-label="Worktree changes"
+      {...paneEntry}
+      data-focus-halo="none"
       {...{ [CHAT_AREA_ATTRIBUTE]: "changes" }}
       className="changes-keyboard-region flex min-h-0 flex-1 flex-col gap-2 p-3 text-content"
       onKeyDownCapture={onKeyDownCapture}

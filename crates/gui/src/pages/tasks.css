@@ -2,6 +2,7 @@
    TASKS V2 — production port of docs/design/tasks-v2.html
    ============================================================================= */
 .tasks-v2 {
+  --row-inset: 6px;
   min-width: 0;
   background: var(--surface-content);
 }
@@ -45,7 +46,7 @@
    the shared ExpandCollapseAllButton (32px, a bg-2 fill, and a *currentColor*
    border because its `border-border` class maps to an undefined token). Left
    alone they read as three mismatched widgets. Normalize them into one cohesive
-   header-chip set — 26px tall, transparent, 1px --line-strong, --r-sm, mono
+   header-chip set — 26px tall, transparent, 1px --line-strong, --radius-md, mono
    --text-meta, --fg-mute. These rules are unlayered, so they win over the
    components' own Tailwind utilities. */
 .scope-level,
@@ -62,7 +63,7 @@
   gap: var(--s-1h);
   background: transparent;
   border: 1px solid var(--ctl-line);
-  border-radius: var(--ctl-radius);
+  border-radius: var(--radius-md);
   font-family: var(--sans);
   font-size: var(--text-secondary);
   letter-spacing: 0;
@@ -127,7 +128,9 @@
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  padding: var(--s-1) var(--s-5);
+  margin-inline: var(--row-inset);
+  padding: var(--s-1) calc(var(--s-5) - var(--row-inset));
+  border-radius: var(--radius-md);
   cursor: pointer;
   transition: background var(--t-fast) var(--ease);
 }
@@ -235,7 +238,9 @@
   grid-template-columns: auto minmax(0, 1fr) auto 36cqw 72px 56px;
   align-items: center;
   column-gap: var(--s-3);
-  padding: 0 var(--s-5);
+  margin-inline: var(--row-inset);
+  padding: 0 calc(var(--s-5) - var(--row-inset));
+  border-radius: var(--radius-md);
   cursor: pointer;
   background: transparent;
   transition: background var(--t-fast) var(--ease);
@@ -405,7 +410,7 @@
   width: 56px;
   height: 4px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--bg-3);
 }
 
@@ -434,7 +439,7 @@
 
 .tasks-v2 .t-tags .tag {
   padding: 1px 6px;
-  border-radius: var(--r-xs);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   color: var(--fg-mute);
   font-size: var(--text-meta);
@@ -580,7 +585,7 @@
   padding: var(--s-1h) 0;
   background: transparent;
   border: none;
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   font-family: var(--sans);
   font-size: var(--text-secondary);
   color: var(--fg-mute);

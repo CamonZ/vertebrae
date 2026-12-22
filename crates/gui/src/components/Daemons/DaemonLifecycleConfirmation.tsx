@@ -73,7 +73,7 @@ export function DaemonLifecycleConfirmation({
           block the request, so no runs will be orphaned. Drain the daemon
           first when the server reports work is present.
         </p>
-        <dl className="mt-4 rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-3 py-2">
+        <dl className="mt-4 rounded-[var(--radius-md)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-3 py-2">
           <div className="flex items-start justify-between gap-3 py-1">
             <dt className="text-secondary text-[var(--color-fg-mute)]">Daemon</dt>
             <dd className="text-right text-secondary text-[var(--color-fg)]">
