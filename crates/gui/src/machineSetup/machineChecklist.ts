@@ -123,7 +123,9 @@ export function registrationTarget(snapshot: ReadinessProbes): string | null {
 
 export function serviceTarget({ tools, backend, daemon }: ReadinessProbes): string | null {
   if (tools.status !== "ok" || backend.status !== "ok" || daemon.status !== "ok") return null;
-  if (tools.data.service.kind !== "not_loaded" || !isRegisteredWith(daemon.data, backend.data.url)) return null;
+  const { kind } = tools.data.service;
+  if (kind !== "not_loaded" && kind !== "worktree_stopped") return null;
+  if (!isRegisteredWith(daemon.data, backend.data.url)) return null;
 
   return daemon.data.enrollment.state === "enrolled" ? daemon.data.enrollment.daemon_id : null;
 }

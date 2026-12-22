@@ -74,7 +74,7 @@ const UNREGISTERED: Record<Exclude<DaemonEnrollment["state"], "not_enrolled">, s
   legacy: "Registration out of date",
 };
 
-const SERVICE_SUMMARIES = { running: "running", loaded: "stopped", not_loaded: "not started at login" } as const;
+const SERVICE_SUMMARIES = { running: "running", loaded: "stopped", not_loaded: "not started at login", worktree_stopped: "worktree daemon stopped" } as const;
 
 const BLOCKER_SUMMARIES = { tool: "Waits for vtb-daemon", backend: "Waits for the backend" } as const;
 

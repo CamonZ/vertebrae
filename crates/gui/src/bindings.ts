@@ -3998,7 +3998,7 @@ export type ServiceState =
 /**
  * Service is not registered with the OS service manager.
  */
-{ kind: "not_loaded" }
+{ kind: "not_loaded" } | { kind: "worktree_stopped" }
 /**
  * The session directive a step transition carries into its destination.
  * 

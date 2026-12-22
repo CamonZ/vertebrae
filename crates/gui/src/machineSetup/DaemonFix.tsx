@@ -14,6 +14,7 @@ const SERVICE_LABELS: Record<ServiceState["kind"], string> = {
   running: "Running",
   loaded: "Stopped",
   not_loaded: "Not started at login",
+  worktree_stopped: "Worktree daemon stopped",
 };
 
 function previousRegistration(enrollment: DaemonEnrollment) {

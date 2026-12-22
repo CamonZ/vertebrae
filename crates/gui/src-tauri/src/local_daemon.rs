@@ -135,7 +135,55 @@ async fn with_registered_name(status: LocalDaemonStatus) -> LocalDaemonStatus {
     }
 }
 
+pub(crate) fn worktree_directory() -> Option<PathBuf> {
+    std::env::var_os("VTB_WORKTREE_DAEMON_DIR").map(PathBuf::from)
+}
+
+fn worktree_command(
+    directory: &Path,
+    action: &str,
+    binary: Option<&Path>,
+) -> Result<String, CommandError> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/worktree-daemon.py");
+    let output = Command::new("python3")
+        .arg(script)
+        .arg(directory)
+        .arg(action)
+        .args(binary)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| failure(format!("Could not run worktree daemon control: {error}")))?;
+
+    if !output.status.success() {
+        return Err(failure(String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+pub(crate) fn service_state() -> Result<crate::install::ServiceState, CommandError> {
+    use crate::install::ServiceState;
+
+    let Some(directory) = worktree_directory() else {
+        return vertebrae_installer::service_status_for_installation()
+            .map(Into::into)
+            .map_err(|error| failure(error.to_string()));
+    };
+
+    let pid = worktree_command(&directory, "status", None)?
+        .parse::<u32>()
+        .map_err(|_| failure("Invalid worktree daemon PID"))?;
+    Ok(if pid == 0 {
+        ServiceState::WorktreeStopped
+    } else {
+        ServiceState::Running { pid }
+    })
+}
+
 fn daemon_binary() -> Result<PathBuf, CommandError> {
+    if worktree_directory().is_some() {
+        return crate::install::resolve_sidecar_path(DAEMON_BINARY);
+    }
+
     resolve_component(DAEMON_BINARY).ok_or_else(|| failure("vtb-daemon is not installed"))
 }
 
@@ -212,6 +260,11 @@ const OUTDATED_DAEMON: &str =
     "This vtb-daemon is too old to report its registration. Install it again from Tools.";
 
 fn start_service(binary: &Path) -> Result<(), CommandError> {
+    if let Some(directory) = worktree_directory() {
+        worktree_command(&directory, "ensure", Some(binary))?;
+        return Ok(());
+    }
+
     let relaunch = vertebrae_installer::relaunch_service_if_registered()
         .map_err(|error| failure(format!("Could not restart the daemon service: {error}")))?;
     if relaunch != ServiceRelaunch::NotRegistered {

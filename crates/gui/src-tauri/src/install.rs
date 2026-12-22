@@ -30,9 +30,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vertebrae_installer::{
-    bin_dir, data_bin_dir, data_dir, install_binary, install_service,
-    service_status_for_installation, symlink_path, BinaryTransaction, InstallerError,
-    ServiceStatus,
+    bin_dir, data_bin_dir, data_dir, install_binary, install_service, symlink_path,
+    BinaryTransaction, InstallerError, ServiceStatus,
 };
 
 use crate::commands::CommandError;
@@ -89,11 +88,16 @@ pub struct ComponentStatus {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ServiceState {
     /// Service is registered and currently running.
-    Running { pid: u32 },
+    Running {
+        pid: u32,
+    },
     /// Service is registered but not currently running.
-    Loaded { last_exit_status: i32 },
+    Loaded {
+        last_exit_status: i32,
+    },
     /// Service is not registered with the OS service manager.
     NotLoaded,
+    WorktreeStopped,
 }
 
 impl From<ServiceStatus> for ServiceState {
@@ -172,7 +176,10 @@ pub async fn install_components(
     let mut daemon_service = None;
     for (selected, name) in [
         (cli, CLI_BIN),
-        (daemon, DAEMON_BIN),
+        (
+            daemon && crate::local_daemon::worktree_directory().is_none(),
+            DAEMON_BIN,
+        ),
         (gate, GATE_BIN),
         (scorer, SCORER_BIN),
     ] {
@@ -299,9 +306,7 @@ fn compute_status() -> Result<InstallationStatus, CommandError> {
     let daemon = component_status(DAEMON_BIN)?;
     let gate = component_status(GATE_BIN)?;
     let scorer = component_status(SCORER_BIN)?;
-    let service = service_status_for_installation()
-        .map_err(installer_error)?
-        .into();
+    let service = crate::local_daemon::service_state()?;
     Ok(InstallationStatus {
         cli,
         daemon,
@@ -313,6 +318,11 @@ fn compute_status() -> Result<InstallationStatus, CommandError> {
 
 fn component_status(name: &str) -> Result<ComponentStatus, CommandError> {
     let link = symlink_path(name).map_err(installer_error)?;
+    if name == DAEMON_BIN && crate::local_daemon::worktree_directory().is_some() {
+        let binary = resolve_sidecar_path(name)?;
+        return Ok(component_status_from_paths(&link, &binary, None, true));
+    }
+
     let staged = data_bin_dir().map_err(installer_error)?.join(name);
     let bundled_source = resolve_sidecar_path(name).ok();
 

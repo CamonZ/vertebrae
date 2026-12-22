@@ -53,7 +53,7 @@ export interface FakeMachineState {
   savedRuntime: RuntimeKind | null;
   assetsFail: boolean;
   daemon: { endpoint: string | null; registrationError: string | null; statusError?: string; takenName?: boolean };
-  service: { loaded: boolean; error?: string };
+  service: { loaded: boolean; worktree?: boolean; error?: string };
 }
 
 const COMPUTER_NAME = "Dev's MacBook Pro";
@@ -98,7 +98,7 @@ export function createFakeMachine(state: FakeMachineState) {
     daemon: component("daemon", state.tools.daemon, state.staleTools),
     gate: component("gate", state.tools.gate, state.staleTools),
     scorer: component("scorer", state.tools.scorer),
-    service: state.service.loaded ? { kind: "running", pid: 4242 } : { kind: "not_loaded" },
+    service: state.service.loaded ? { kind: "running", pid: 4242 } : { kind: state.service.worktree ? "worktree_stopped" : "not_loaded" },
   });
 
   const backend = (): SacrumConfigStatus => ({

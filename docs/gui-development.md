@@ -53,10 +53,36 @@ containers and keep the database. The launcher stores the app home under
 from yours. Run provider sign-in commands through the launcher's shell to use
 that environment. To reuse your own Claude and Codex logins instead, start with
 `scripts/gui-macos.sh start --use-host-logins`. This links your login
-Keychain, `~/.claude`, `~/.claude.json` and `~/.local/bin` into the app home
+Keychain, `~/.claude` and `~/.claude.json` into the app home
 and uses `~/.codex`, so the app's Claude and Codex chats also land in your own
 history. The next start without the flag removes those links. The host
-development port 1420 must be available.
+development port defaults to 1420. Set `GUI_DEV_PORT` to use another port.
+
+### Verify daemon isolation on macOS
+
+The launcher uses machine setup to enroll and start a private daemon after
+the sidecars build. Its process, log and binary live under
+`test-output/macos-gui-home/daemon`. The launcher shell uses the checkout's
+debug tools and backend. Use `scripts/gui-macos.sh status` for the local PID
+and inspect `daemon.log` in that directory for startup failures. The PID is
+informational. A file lock tracks process lifetime, and only the supervising
+process signals its own child.
+
+1. With the installed app running, record its PID from
+   `launchctl list com.vertebrae.daemon`. Use `DOCKER_CONTEXT=colima` for
+   each launcher command.
+2. Run `scripts/gui-macos.sh start` in A and
+   `GUI_DEV_PORT=1421 scripts/gui-macos.sh start` in B. Confirm separate
+   PIDs with each checkout's status command. Compare each GUI's backend and
+   daemon ID with `vtb-daemon enrollment-status` in its launcher shell.
+3. During an authorized long-running execution in A, quit and reopen A.
+   Rebuild B. Check all three PIDs remain unchanged and A completes once.
+4. Quit B and run `scripts/gui-macos.sh stop` there. Verify B stops before
+   its backend and A and the installed daemon are unchanged. To adopt a new
+   daemon build, wait for that checkout to go idle, then stop and start it.
+   Quit and stop A when finished.
+
+Run `python3 scripts/test_worktree_daemon.py` for isolated process checks.
 
 For Linux GUI acceptance, see
 [GUI-managed Docker smoke tests](testing.md#gui-managed-docker-smoke-tests).
