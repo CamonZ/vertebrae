@@ -128,6 +128,7 @@ mod tests {
     fn session_developer_instructions_append_the_gate_protocol_only_for_gate_chats() {
         let gate = LocalChatGateBinding {
             task_run_id: "run-1".into(),
+            step_id: Some(vertebrae_core::Id::fixture("approve")),
             step_name: "approve".into(),
             execution_id: "exec-1".into(),
             artifact: "approval".into(),

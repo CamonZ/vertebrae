@@ -4,7 +4,7 @@ import { commands } from "../bindings";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { useChatStore, type ChatMessage } from "../stores/chatStore";
 
-const gate = { task_run_id: "run", step_name: "approve", execution_id: "exec", artifact: "approval" };
+const gate = { task_run_id: "run", step_id: "approval-id", step_name: "approve", execution_id: "exec", artifact: "approval" };
 const current = useChatStore.getState;
 const actions = current();
 

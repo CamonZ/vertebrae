@@ -23,14 +23,29 @@ function boundRunIds(): string[] {
   return [...runIds].sort();
 }
 
+function resolveSessionGate(sessionId: string, executions: readonly StepExecution[]) {
+  const saved = lookupChat(sessionId)?.gate;
+  if (!saved || saved.step_id) return saved;
+
+  const execution = executions.find(
+    (e) => e.task_run_id === saved.task_run_id && e.id === saved.execution_id && e.step_type === "human_input"
+  );
+  if (!execution?.step_id) return null;
+
+  const gate = { ...saved, step_id: execution.step_id, step_name: execution.step_name };
+  useChatStore.getState().setGateChatBinding(sessionId, gate);
+  return gate;
+}
+
 function syncBoundSession(
   sessionId: string,
   run: TaskRun,
   executions: readonly StepExecution[],
   waitingGate: LocalChatGateBinding | null
 ): Promise<void> | null {
-  const gate = lookupChat(sessionId)?.gate;
+  const gate = resolveSessionGate(sessionId, executions);
   if (!gate) return null;
+
   const status = deriveGateChatStatus(gate, run, executions);
   useChatStore.getState().setGateChatStatus(sessionId, status);
   const shouldRefresh =

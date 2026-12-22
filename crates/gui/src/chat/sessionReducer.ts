@@ -101,10 +101,16 @@ function settle(s: ChatSession, active: ActiveChatTurn, event: Exclude<TurnEvent
   }
 }
 
+function hasGateBinding(session: ChatSession, binding: NonNullable<ChatSession["gate"]>): boolean {
+  const current = session.gate;
+  return current?.execution_id === binding.execution_id && current.step_id === binding.step_id;
+}
+
 function gate(session: ChatSession, event: GateEvent): ChatSession {
   switch (event.kind) {
     case "attach":
-      return !event.refresh && session.gate?.execution_id === event.gate.execution_id ? session : { ...session, gate: event.gate };
+      if (!event.refresh && hasGateBinding(session, event.gate)) return session;
+      return { ...session, gate: event.gate };
     case "detach":
       return session.gate ? { ...session, gate: null, gateStatus: null, gateSteering: null } : session;
     case "gateStatus":

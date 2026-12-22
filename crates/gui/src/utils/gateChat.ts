@@ -5,7 +5,7 @@ import type {
   TaskRun,
 } from "../bindings";
 import { safeMs } from "./timeUtils";
-import type { HumanInputGateContext } from "./humanInputGate";
+import { isGateAttempt, type HumanInputGateContext } from "./humanInputGate";
 
 const HIDDEN_TURN_OPEN = "<vertebrae-hidden-turn>";
 const HIDDEN_TURN_CLOSE = "</vertebrae-hidden-turn>";
@@ -29,19 +29,23 @@ export function gateChatBinding(
 ): LocalChatGateBinding | null {
   const { run, execution, stepName, artifact } = context;
   const executionId = execution?.id;
-  if (!executionId || !stepName || !artifact?.trim()) return null;
-  const attempt = context.attempt ?? 1;
+  if (!executionId || !execution.step_id || !stepName || !artifact?.trim()) return null;
+
   return {
     task_run_id: run.id,
+    step_id: execution.step_id,
     step_name: stepName,
     execution_id: executionId,
     artifact,
     role: context.role ?? null,
     question: context.question,
     output_schema: isJsonValue(context.outputSchema) ? context.outputSchema : null,
-    revision:
-      attempt > 1 ? { attempt, verdict: handoffVerdict(execution.handoff) } : null,
+    revision: gateRevision(execution.handoff, context.attempt),
   };
+}
+
+function gateRevision(handoff: StepExecution["handoff"], attempt = 1) {
+  return attempt > 1 ? { attempt, verdict: handoffVerdict(handoff) } : null;
 }
 
 function handoffVerdict(handoff: string | null | undefined): JsonValue {
@@ -231,10 +235,12 @@ function shellWords(input: string): string[] {
   return state.words;
 }
 
-export const isSameGate = (
-  a: Pick<LocalChatGateBinding, "task_run_id" | "step_name">,
-  b: Pick<LocalChatGateBinding, "task_run_id" | "step_name">
-): boolean => a.task_run_id === b.task_run_id && a.step_name === b.step_name;
+export function isSameGate(a: LocalChatGateBinding, b: LocalChatGateBinding): boolean {
+  if (a.task_run_id !== b.task_run_id) return false;
+  if (a.step_id && b.step_id) return a.step_id === b.step_id;
+
+  return a.execution_id === b.execution_id;
+}
 
 export const gateChatLabel = (stepName: string): string => `Resolve ${stepName}`;
 
@@ -258,7 +264,7 @@ const inactiveGateStatus = (phase: GateChatPhase, attempt: number): GateChatStat
 
 function hasMovedPastGate(
   runExecutions: readonly StepExecution[],
-  stepName: string,
+  stepId: string,
   submittedMs: number | null
 ): boolean {
   if (submittedMs === null) return false;
@@ -269,7 +275,7 @@ function hasMovedPastGate(
   return (
     routedMs !== null &&
     runExecutions.some(
-      (e) => e.step_name !== stepName && e.step_type !== "route" && startedMs(e) >= routedMs
+      (e) => e.step_id != null && e.step_id !== stepId && e.step_type !== "route" && startedMs(e) >= routedMs
     )
   );
 }
@@ -286,24 +292,24 @@ function waitingGateStatus(latest: StepExecution, attempt: number): GateChatStat
 }
 
 export function deriveGateChatStatus(
-  gate: Pick<LocalChatGateBinding, "task_run_id" | "step_name">,
+  gate: Pick<LocalChatGateBinding, "task_run_id" | "step_id">,
   run: TaskRun,
   executions: readonly StepExecution[]
 ): GateChatStatus | null {
-  if (run.id !== gate.task_run_id) return null;
+  const stepId = gate.step_id;
+  if (!stepId || run.id !== gate.task_run_id) return null;
   const runExecutions = executions
-    .filter((e) => (e.task_run_id ?? run.id) === run.id)
+    .filter((e) => e.task_run_id === run.id)
     .sort((a, b) => startedMs(a) - startedMs(b));
-  const attempts = runExecutions.filter(
-    (e) => e.step_name === gate.step_name && e.step_type === "human_input"
-  );
+
+  const attempts = runExecutions.filter((e) => isGateAttempt(e, stepId));
   const latest = attempts.at(-1);
   if (!latest) return null;
   const attempt = attempts.length;
   if (CLOSED_RUN_STATUSES.has(run.status)) return inactiveGateStatus("closed", attempt);
   const waiting = run.status === "waiting" ? waitingGateStatus(latest, attempt) : null;
   if (waiting) return waiting;
-  const accepted = hasMovedPastGate(runExecutions, gate.step_name, safeMs(latest.completed_at));
+  const accepted = hasMovedPastGate(runExecutions, stepId, safeMs(latest.completed_at));
   return inactiveGateStatus(accepted ? "accepted" : "under_review", attempt);
 }
 

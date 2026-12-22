@@ -23,7 +23,7 @@ vi.mock("../bindings", () => ({ commands: mocks, events: {} }));
 
 const ctx = (overrides: Partial<HumanInputGateContext> = {}): HumanInputGateContext => ({
   run: { id: "run-1" } as TaskRun,
-  execution: { id: "exec-1" } as StepExecution,
+  execution: { step_id: "approval-id", id: "exec-1" } as StepExecution,
   stepName: "approve",
   question: "Ship v2?",
   outputSchema: null,
@@ -98,7 +98,7 @@ describe("useGateChat", () => {
     expect(mocks.createLocalChatSession.mock.calls[0]?.[0]).toMatchObject({
       working_dir: "/test/project",
       initial_prompt: GATE_CHAT_KICKOFF,
-      gate: { task_run_id: "run-1", step_name: "approve", execution_id: "exec-1", artifact: "approval", draftable: false, draft: null },
+      gate: { task_run_id: "run-1", step_id: "approval-id", step_name: "approve", execution_id: "exec-1", artifact: "approval", draftable: false, draft: null },
     });
     expect(getSession(id).messages.some((m) => m.kind === "user")).toBe(false);
     expect(phaseOf(getSession(id)).kind).toBe("streaming");
@@ -107,18 +107,18 @@ describe("useGateChat", () => {
 
     const backend = phaseOf(getSession(id)).backend;
     useChatStore.getState().setSessionLifecycle(id, "idle");
-    expect(await resolveGateInChat(ctx({ execution: { id: "exec-2" } as StepExecution, question: "Ship v3?" }))).toBe(id);
+    expect(await resolveGateInChat(ctx({ execution: { step_id: "approval-id", id: "exec-2" } as StepExecution, question: "Ship v3?" }))).toBe(id);
     await vi.waitFor(() => {
       expect(mocks.refreshLocalChatSessionGate).toHaveBeenCalledWith(backend, expect.objectContaining({ execution_id: "exec-2", question: "Ship v3?" }));
     });
 
     resetState();
-    const revised = await openGate({ attempt: 2, execution: { id: "exec-2", handoff: '{"reasons":"missing"}' } as StepExecution });
+    const revised = await openGate({ attempt: 2, execution: { step_id: "approval-id", id: "exec-2", handoff: '{"reasons":"missing"}' } as StepExecution });
     expect(getSession(revised).messages).toMatchObject([{ kind: "gate_evaluation", attempt: 2, verdict: { reasons: "missing" } }]);
 
     resetState();
     mocks.createLocalChatSession.mockResolvedValueOnce({ status: "error", error: { StartFailed: "down" } });
-    const failed = await openGate({ attempt: 3, execution: { id: "exec-3", handoff: '{"reasons":"retry"}' } as StepExecution });
+    const failed = await openGate({ attempt: 3, execution: { step_id: "approval-id", id: "exec-3", handoff: '{"reasons":"retry"}' } as StepExecution });
     expect(phaseOf(getSession(failed)).kind).toBe("error");
     expect(getSession(failed).messages.some((m) => m.kind === "gate_evaluation")).toBe(false);
   });
@@ -153,7 +153,7 @@ describe("useGateChat", () => {
   });
 
   it("refreshes gate chats (live, no-op, offline, queued/superseded) and binds doStartSession only while waiting", async () => {
-    const revised = { task_run_id: "run-1", step_name: "approve", execution_id: "exec-2", artifact: "approval", question: "Ship v2?", output_schema: null };
+    const revised = { task_run_id: "run-1", step_id: "approval-id", step_name: "approve", execution_id: "exec-2", artifact: "approval", question: "Ship v2?", output_schema: null };
     const id = await openGate();
     const p1 = refreshGateChat(id, revised);
     const p2 = refreshGateChat(id, { ...revised, execution_id: "exec-3", revision: { attempt: 2, verdict: { reasons: "missing" } } });

@@ -32,7 +32,7 @@ const MODES: PermissionMode[] = ["default", "auto", "bypassPermissions"];
 
 const gate = {
   run: { id: "run-1", task_id: "task-1", project_id: "" },
-  execution: { id: "exec-1" },
+  execution: { step_id: "approval-id", id: "exec-1" },
   stepName: "approve",
   question: "Ship it?",
   outputSchema: null,
