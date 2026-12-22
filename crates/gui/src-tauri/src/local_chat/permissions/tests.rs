@@ -799,4 +799,70 @@ mod unix_socket_tests {
 
         assert!(bridge.pending_permissions.lock().unwrap().is_empty());
     }
+
+    #[test]
+    fn socket_peer_disconnect_removes_pending_permission_and_exits_thread() {
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        use std::sync::mpsc;
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let (event_tx, event_rx) = mpsc::channel();
+        app.listen("permission-request-event", move |event| {
+            let _ = event_tx.send(event.payload().to_string());
+        });
+
+        let bridge = PermissionBridge::new();
+        let (mut client, server) = UnixStream::pair().expect("unix stream pair");
+        let request = serde_json::json!({
+            "request_id": "eof-req-1",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_eof",
+            "input": { "command": "echo hi" }
+        });
+        writeln!(client, "{request}").expect("write request");
+        client.flush().expect("flush request");
+
+        let handler_bridge = bridge.clone();
+        let handle = app.handle().clone();
+        let handler = std::thread::spawn(move || {
+            handler_bridge.handle_permission_socket_connection(
+                server,
+                "session-eof".to_string(),
+                handle,
+            );
+        });
+
+        let payload = event_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("permission event emitted");
+        let event: PermissionRequestEvent = serde_json::from_str(&payload).unwrap();
+        assert_eq!(event.request_id, "eof-req-1");
+        assert!(bridge
+            .pending_permissions
+            .lock()
+            .unwrap()
+            .contains_key("eof-req-1"));
+
+        // Disconnect peer without resolving the permission.
+        drop(client);
+
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = handler.join();
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("handler thread must exit promptly on peer EOF");
+        assert!(
+            !bridge
+                .pending_permissions
+                .lock()
+                .unwrap()
+                .contains_key("eof-req-1"),
+            "pending permission entry must be removed on peer disconnect"
+        );
+    }
 }

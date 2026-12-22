@@ -721,3 +721,252 @@ async fn a_create_starts_anew_only_when_its_standby_is_gone() {
         ]
     );
 }
+
+#[tokio::test]
+async fn adopt_does_not_retry_when_standby_crashes_after_stdin_write() {
+    struct PostWriteCrashHarness {
+        running: Mutex<BTreeSet<String>>,
+        starts: Mutex<Vec<(String, Option<String>)>>,
+        sends: Mutex<Vec<(String, String)>>,
+    }
+
+    #[async_trait]
+    impl LocalChatHarness for PostWriteCrashHarness {
+        fn kind(&self) -> LocalChatHarnessKind {
+            LocalChatHarnessKind::Claude
+        }
+
+        async fn info(&self) -> LocalChatHarnessInfo {
+            LocalChatHarnessInfo {
+                harness: LocalChatHarnessKind::Claude,
+                label: "Claude".into(),
+                available: true,
+                unavailable_reason: None,
+                default_model_id: Some("model-a".into()),
+                models: Vec::new(),
+                default_reasoning_effort: None,
+                reasoning_efforts: Vec::new(),
+                speed_tiers: Vec::new(),
+                permission_modes: None,
+                personality_options: None,
+                supports_resume: true,
+            }
+        }
+
+        fn starts_sessions_ahead(&self) -> bool {
+            true
+        }
+
+        async fn create_session(
+            &self,
+            input: HarnessCreateSessionInput,
+            _runtime: LocalChatRuntime,
+        ) -> Result<(), LocalChatSessionError> {
+            self.starts
+                .lock()
+                .unwrap()
+                .push((input.backend_session_id.clone(), input.initial_prompt));
+            self.running
+                .lock()
+                .unwrap()
+                .insert(input.backend_session_id);
+            Ok(())
+        }
+
+        async fn has_session(&self, backend_session_id: &str) -> bool {
+            self.running.lock().unwrap().contains(backend_session_id)
+        }
+
+        async fn send_message(
+            &self,
+            backend_session_id: &str,
+            content: &str,
+            _settings: LocalChatTurnSettings,
+        ) -> Result<(), LocalChatSessionError> {
+            self.sends
+                .lock()
+                .unwrap()
+                .push((backend_session_id.to_string(), content.to_string()));
+            // Simulate the standby process crashing AFTER prompt bytes were written to stdin.
+            self.running.lock().unwrap().remove(backend_session_id);
+            Err(LocalChatSessionError::SendFailed(
+                "standby exited after receiving turn".into(),
+            ))
+        }
+
+        async fn interrupt_turn(
+            &self,
+            _backend_session_id: &str,
+            _turn_id: Option<&str>,
+        ) -> Result<(), LocalChatSessionError> {
+            Ok(())
+        }
+
+        async fn close_session(
+            &self,
+            backend_session_id: &str,
+        ) -> Result<(), LocalChatSessionError> {
+            self.running.lock().unwrap().remove(backend_session_id);
+            Ok(())
+        }
+    }
+
+    let harness = Arc::new(PostWriteCrashHarness {
+        running: Mutex::new(BTreeSet::new()),
+        starts: Mutex::new(Vec::new()),
+        sends: Mutex::new(Vec::new()),
+    });
+    let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![harness.clone()]);
+    let early = input("chat-1", "chat-1-0", "model-a", None);
+    let create = input("chat-1", "chat-1-0", "model-a", Some("edit file once"));
+
+    assert!(manager
+        .prewarm_session_with_runtime(early, LocalChatRuntime::inert_for_tests())
+        .await
+        .unwrap());
+
+    let result = manager
+        .create_session_with_runtime(create, LocalChatRuntime::inert_for_tests())
+        .await;
+
+    assert!(matches!(result, Err(LocalChatSessionError::SendFailed(_))));
+    assert_eq!(
+        *harness.starts.lock().unwrap(),
+        vec![("chat-1-0".to_string(), None)],
+        "must not spawn a second session after a post-stdin failure"
+    );
+    assert_eq!(
+        *harness.sends.lock().unwrap(),
+        vec![("chat-1-0".to_string(), "edit file once".to_string())],
+        "must not resend initial_prompt"
+    );
+}
+
+#[tokio::test]
+async fn adopt_died_fallback_keeps_replacement_registered_when_standby_on_exit_fires() {
+    struct DyingStandbyHarness {
+        standby_runtime: Mutex<Option<LocalChatRuntime>>,
+        live: Mutex<BTreeSet<String>>,
+        starts: Mutex<Vec<(String, Option<String>)>>,
+        sends: Mutex<Vec<(String, String)>>,
+    }
+
+    #[async_trait]
+    impl LocalChatHarness for DyingStandbyHarness {
+        fn kind(&self) -> LocalChatHarnessKind {
+            LocalChatHarnessKind::Claude
+        }
+
+        async fn info(&self) -> LocalChatHarnessInfo {
+            LocalChatHarnessInfo {
+                harness: LocalChatHarnessKind::Claude,
+                label: "Claude".into(),
+                available: true,
+                unavailable_reason: None,
+                default_model_id: Some("model-a".into()),
+                models: Vec::new(),
+                default_reasoning_effort: None,
+                reasoning_efforts: Vec::new(),
+                speed_tiers: Vec::new(),
+                permission_modes: None,
+                personality_options: None,
+                supports_resume: true,
+            }
+        }
+
+        fn starts_sessions_ahead(&self) -> bool {
+            true
+        }
+
+        async fn create_session(
+            &self,
+            input: HarnessCreateSessionInput,
+            runtime: LocalChatRuntime,
+        ) -> Result<(), LocalChatSessionError> {
+            self.starts.lock().unwrap().push((
+                input.backend_session_id.clone(),
+                input.initial_prompt.clone(),
+            ));
+            if input.initial_prompt.is_none() {
+                *self.standby_runtime.lock().unwrap() = Some(runtime);
+            } else {
+                self.live.lock().unwrap().insert(input.backend_session_id);
+            }
+            Ok(())
+        }
+
+        async fn has_session(&self, backend_session_id: &str) -> bool {
+            self.live.lock().unwrap().contains(backend_session_id)
+        }
+
+        async fn send_message(
+            &self,
+            backend_session_id: &str,
+            content: &str,
+            _settings: LocalChatTurnSettings,
+        ) -> Result<(), LocalChatSessionError> {
+            if let Some(runtime) = self.standby_runtime.lock().unwrap().take() {
+                // Simulate standby exiting after bind_session attached on_exit,
+                // before returning SessionNotFound to trigger Adoption::Died.
+                runtime.notify_exit();
+                return Err(LocalChatSessionError::SessionNotFound(
+                    backend_session_id.to_string(),
+                ));
+            }
+            self.sends
+                .lock()
+                .unwrap()
+                .push((backend_session_id.to_string(), content.to_string()));
+            Ok(())
+        }
+
+        async fn interrupt_turn(
+            &self,
+            _backend_session_id: &str,
+            _turn_id: Option<&str>,
+        ) -> Result<(), LocalChatSessionError> {
+            Ok(())
+        }
+
+        async fn close_session(
+            &self,
+            backend_session_id: &str,
+        ) -> Result<(), LocalChatSessionError> {
+            self.live.lock().unwrap().remove(backend_session_id);
+            Ok(())
+        }
+    }
+
+    let harness = Arc::new(DyingStandbyHarness {
+        standby_runtime: Mutex::new(None),
+        live: Mutex::new(BTreeSet::new()),
+        starts: Mutex::new(Vec::new()),
+        sends: Mutex::new(Vec::new()),
+    });
+    let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![harness.clone()]);
+    let early = input("chat-1", "chat-1-0", "model-a", None);
+    let create = input("chat-1", "chat-1-0", "model-a", Some("hello"));
+
+    assert!(manager
+        .prewarm_session_with_runtime(early, LocalChatRuntime::inert_for_tests())
+        .await
+        .unwrap());
+
+    manager
+        .create_session_with_runtime(create, LocalChatRuntime::inert_for_tests())
+        .await
+        .unwrap();
+
+    assert!(
+        manager.has_session("chat-1-0").await,
+        "replacement session must remain registered after standby on_exit fires during adopt"
+    );
+    manager
+        .send_message("chat-1-0", "follow up", LocalChatTurnSettings::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        *harness.sends.lock().unwrap(),
+        vec![("chat-1-0".to_string(), "follow up".to_string())]
+    );
+}

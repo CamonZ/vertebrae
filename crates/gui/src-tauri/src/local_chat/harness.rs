@@ -447,12 +447,15 @@ impl PartialEq for RunStop {
     }
 }
 
+type ExitCallback = std::sync::Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 #[derive(Clone)]
 pub(crate) struct LocalChatRuntime {
     app_handle: Option<tauri::AppHandle>,
     event_sink: LocalChatEventSink,
     permission_bridge: PermissionBridge,
     recording: RecordingTap,
+    on_exit: ExitCallback,
 }
 
 impl LocalChatRuntime {
@@ -462,6 +465,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::tauri(app_handle),
             permission_bridge,
             recording: RecordingTap::default(),
+            on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -479,6 +483,7 @@ impl LocalChatRuntime {
             event_sink,
             permission_bridge: PermissionBridge::new(),
             recording,
+            on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -489,6 +494,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::inert_for_tests(),
             permission_bridge: PermissionBridge::new(),
             recording: RecordingTap::default(),
+            on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -501,6 +507,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::inert_for_tests(),
             permission_bridge,
             recording: RecordingTap::default(),
+            on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -524,6 +531,7 @@ impl LocalChatRuntime {
                 event_sink,
                 permission_bridge: PermissionBridge::new(),
                 recording: RecordingTap::default(),
+                on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
             },
             events,
         )
@@ -537,6 +545,31 @@ impl LocalChatRuntime {
     /// starts and stops the recorder behind it.
     pub(crate) fn recording(&self) -> RecordingTap {
         self.recording.clone()
+    }
+
+    pub(crate) fn set_on_exit(&self, callback: impl FnOnce() + Send + 'static) {
+        *self
+            .on_exit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(callback));
+    }
+
+    pub(crate) fn clear_on_exit(&self) {
+        *self
+            .on_exit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    pub(crate) fn notify_exit(&self) {
+        let callback = self
+            .on_exit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 }
 

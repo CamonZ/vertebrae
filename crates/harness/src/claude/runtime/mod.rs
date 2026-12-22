@@ -165,6 +165,9 @@ impl HarnessRuntime for ClaudeRuntime {
         let (resume_id, mode) = session_launch_mode(&request.mode, &new_session_id);
         let opens_existing = request.mode.source_id().is_some();
         let spec = self.config.command_spec(mode, &request.config)?;
+        let provider_resume_id = resume_id
+            .clone()
+            .unwrap_or_else(|| ProviderResumeId::new(new_session_id));
         let mut child = spawn_process(&spec, true).await?;
         let (stdin, stdout, stderr) = child.take_pipes("Claude")?;
         let (command_tx, command_rx) = mpsc::unbounded_channel();
@@ -176,7 +179,7 @@ impl HarnessRuntime for ClaudeRuntime {
             root_stream_id: request.stream_id,
             turn_id: None,
             run_id: None,
-            provider_resume_id: resume_id.clone(),
+            provider_resume_id: Some(provider_resume_id.clone()),
             requested_speed_tier: request.config.speed_tier,
         };
         let timeouts = deadlines::SessionTimeouts {
@@ -212,9 +215,7 @@ impl HarnessRuntime for ClaudeRuntime {
 
         Ok(Arc::new(ClaudeSessionHandle {
             session_id: request.session_id,
-            provider_resume_id: Some(
-                resume_id.unwrap_or_else(|| ProviderResumeId::new(new_session_id)),
-            ),
+            provider_resume_id: Some(provider_resume_id),
             process_output_schema: request.config.output_schema,
             command_tx,
             close_rx,

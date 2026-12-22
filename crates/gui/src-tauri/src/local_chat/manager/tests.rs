@@ -1265,3 +1265,147 @@ async fn closing_every_session_stops_structured_runs() {
     }
     assert!(manager.structured_runs.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn spontaneous_exit_cleans_registry_gate_bindings_and_recordings() {
+    use crate::local_chat::gate::LocalChatGateBinding;
+
+    struct SpontaneousExitHarness {
+        runtimes: Mutex<HashMap<String, LocalChatRuntime>>,
+    }
+
+    #[async_trait]
+    impl LocalChatHarness for SpontaneousExitHarness {
+        fn kind(&self) -> LocalChatHarnessKind {
+            LocalChatHarnessKind::Claude
+        }
+
+        async fn info(&self) -> LocalChatHarnessInfo {
+            LocalChatHarnessInfo {
+                harness: LocalChatHarnessKind::Claude,
+                label: "Claude".into(),
+                available: true,
+                unavailable_reason: None,
+                default_model_id: None,
+                models: Vec::new(),
+                default_reasoning_effort: None,
+                reasoning_efforts: Vec::new(),
+                speed_tiers: Vec::new(),
+                permission_modes: None,
+                personality_options: None,
+                supports_resume: true,
+            }
+        }
+
+        async fn create_session(
+            &self,
+            input: HarnessCreateSessionInput,
+            runtime: LocalChatRuntime,
+        ) -> Result<(), LocalChatSessionError> {
+            self.runtimes
+                .lock()
+                .unwrap()
+                .insert(input.backend_session_id, runtime);
+            Ok(())
+        }
+
+        async fn has_session(&self, backend_session_id: &str) -> bool {
+            self.runtimes
+                .lock()
+                .unwrap()
+                .contains_key(backend_session_id)
+        }
+
+        async fn send_message(
+            &self,
+            _backend_session_id: &str,
+            _content: &str,
+            _settings: LocalChatTurnSettings,
+        ) -> Result<(), LocalChatSessionError> {
+            Ok(())
+        }
+
+        async fn interrupt_turn(
+            &self,
+            _backend_session_id: &str,
+            _turn_id: Option<&str>,
+        ) -> Result<(), LocalChatSessionError> {
+            Ok(())
+        }
+
+        async fn close_session(
+            &self,
+            backend_session_id: &str,
+        ) -> Result<(), LocalChatSessionError> {
+            if let Some(runtime) = self.runtimes.lock().unwrap().remove(backend_session_id) {
+                runtime.notify_exit();
+            }
+            Ok(())
+        }
+    }
+
+    let harness = Arc::new(SpontaneousExitHarness {
+        runtimes: Mutex::new(HashMap::new()),
+    });
+    let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![harness.clone()]);
+    let bridge = manager.permission_bridge();
+
+    let mut input = create_input(LocalChatHarnessKind::Claude, "backend-crash");
+    input.gate = Some(LocalChatGateBinding {
+        project_id: None,
+        task_run_id: "run-1".into(),
+        step_id: Some(vertebrae_core::Id::fixture("approve")),
+        step_name: "approve".into(),
+        execution_id: "exec-1".into(),
+        artifact: "approval".into(),
+        role: None,
+        question: None,
+        output_schema: None,
+        revision: None,
+        draftable: None,
+        draft: None,
+    });
+
+    manager
+        .create_session_with_runtime(
+            input.clone(),
+            LocalChatRuntime::inert_with_permission_bridge_for_tests(bridge.clone()),
+        )
+        .await
+        .expect("initial create");
+
+    assert!(manager.is_registered("backend-crash").await);
+    assert!(bridge.has_gate_binding("backend-crash"));
+    assert_eq!(manager.recordings.chat_session_ids().len(), 1);
+
+    // Simulate spontaneous backend exit (as InteractiveSession::finish does).
+    let exited_runtime = harness
+        .runtimes
+        .lock()
+        .unwrap()
+        .remove("backend-crash")
+        .expect("runtime stored");
+    exited_runtime.notify_exit();
+
+    assert!(
+        !manager.is_registered("backend-crash").await,
+        "session_registry must be cleared on spontaneous exit"
+    );
+    assert!(
+        !bridge.has_gate_binding("backend-crash"),
+        "gate_bindings must be cleared on spontaneous exit"
+    );
+    assert!(
+        manager.recordings.chat_session_ids().is_empty(),
+        "Recordings must be cleared on spontaneous exit"
+    );
+
+    // Immediate restart with the same backend_session_id must succeed.
+    manager
+        .create_session_with_runtime(
+            input,
+            LocalChatRuntime::inert_with_permission_bridge_for_tests(bridge),
+        )
+        .await
+        .expect("immediate restart after spontaneous exit must succeed");
+}
