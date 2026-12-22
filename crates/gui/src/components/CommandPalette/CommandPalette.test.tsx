@@ -392,7 +392,7 @@ describe("CommandPalette", () => {
     type("artifacts");
     const option = screen.getByRole("option", { name: /^Artifacts/ });
     expect(option).toHaveAttribute("aria-selected", "true");
-    expect(option).toHaveTextContent("⌘2");
+    expect(option).toHaveTextContent("⌘3");
     fireEvent.keyDown(dialog, { key: "Enter" });
     expect(screen.getByTestId("location")).toHaveTextContent("/artifacts");
     expect(screen.queryByRole("dialog")).toBeNull();

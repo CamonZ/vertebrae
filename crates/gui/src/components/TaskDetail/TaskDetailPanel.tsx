@@ -18,6 +18,7 @@ import { Spinner } from "../Spinner";
 import { CodeRefsSummary } from "./CodeRefsSummary";
 import { RecordSpec } from "./RecordSpec";
 import { RunsInChatButton } from "./RunsInChatButton";
+import { TaskDetailSummary } from "./TaskDetailSummary";
 import { TaskDetailHeader } from "./TaskDetailHeader";
 import { TaskRelationsEditor, type RelationKind } from "./TaskRelationsEditor";
 import { TaskDetailDetailsSection } from "./TaskDetailDetailsSection";
@@ -31,7 +32,7 @@ import { SectionGroup } from "../molecules/SectionGroup";
 import { SegmentedControl } from "../molecules/SegmentedControl";
 import { formatStepName } from "../../utils/formatStepName";
 import { GroupLabel } from "./FieldLabel";
-import { locationCrumb } from "./locationCrumb";
+import { locationCrumb } from "../../utils/locationCrumb";
 import { StateBreakdown } from "../shared/HearthPrimitives";
 import { taskLocationStepLabel, taskLocationWorkflowLabel } from "../../utils/taskLocation";
 import { queryClient, queryKeys, unwrapCommand, upsertTaskRunInQueryCache } from "../../query";
@@ -381,7 +382,6 @@ export function TaskDetailPanel({
       <TaskDetailHeader
         taskData={taskData}
         taskLocation={taskLocation}
-        activeRun={activeRun}
         crossProjectLabel={crossProjectLabel}
         onTitleSave={(title) => saveTask((options) => { options.title = title; })}
         runControls={runControls}
@@ -393,6 +393,8 @@ export function TaskDetailPanel({
         onOpenDelete={deleteState.openDeleteDialog}
         onClose={onClose}
       />
+
+      {taskData && <TaskDetailSummary task={taskData} target={target} scope={owner} />}
 
       {taskData && deleteState.isDeleteDialogOpen && (
         <DeleteConfirmation

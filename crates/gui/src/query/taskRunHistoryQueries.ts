@@ -36,7 +36,9 @@ export type TaskRunHistoryData = InfiniteData<
   TaskRunHistoryCursor | null
 >;
 
-type HistoryKey = ReturnType<typeof queryKeys.taskRunHistory.list>;
+type HistoryKey =
+  | ReturnType<typeof queryKeys.taskRunHistory.list>
+  | ReturnType<typeof queryKeys.taskRunHistory.openTasks>;
 
 /** Finished runs that count as completed history; failed runs stay visible. */
 export function isCompletedRun(run: Pick<TaskRun, "status">): boolean {
@@ -68,11 +70,19 @@ export function taskRunHistoryQueryOptions(
   includeCompleted: boolean,
   search: string
 ) {
-  const queryKey = queryKeys.taskRunHistory.list(
+  return historyPagesOptions(
     scope,
-    includeCompleted,
-    search
+    queryKeys.taskRunHistory.list(scope, includeCompleted, search)
   );
+}
+
+export function openTaskRunHistoryQueryOptions(scope: ProjectScope | null) {
+  return historyPagesOptions(scope, queryKeys.taskRunHistory.openTasks(scope));
+}
+
+function historyPagesOptions(scope: ProjectScope | null, queryKey: HistoryKey) {
+  const { includeCompleted, search } = historyKeyParams(queryKey);
+
   return {
     queryKey,
     initialPageParam: null as TaskRunHistoryCursor | null,

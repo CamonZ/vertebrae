@@ -196,5 +196,11 @@ export const queryKeys = {
         ...queryKeys.taskRunHistory.all(scope),
         { includeCompleted, search },
       ] as const,
+    openTasks: (scope: ProjectScope | null) =>
+      [
+        ...queryKeys.taskRunHistory.all(scope),
+        "openTasks",
+        { includeCompleted: false, search: "" },
+      ] as const,
   },
 };

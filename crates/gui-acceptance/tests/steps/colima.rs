@@ -240,6 +240,6 @@ async fn selected(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(&client, "Colima project active in title bar", "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: colima-project';", vec![], Duration::from_secs(30)).await;
-    gui_acceptance::wait_for_page(&client, "/tasks", Some("colima-project")).await;
+    gui_acceptance::wait_for_page(&client, "/attention", Some("colima-project")).await;
     world.screenshot(&client, "colima-project-active").await;
 }

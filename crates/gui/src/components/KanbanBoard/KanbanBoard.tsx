@@ -8,6 +8,7 @@ import type {
 import { useTasks } from "../../hooks/useTasks";
 import { useWorkflows } from "../../hooks/useWorkflows";
 import { useWorkflowTransitions } from "../../hooks/useWorkflowTransitions";
+import { TaskSummaryProvider } from "../TaskSummary/TaskSummaryProvider";
 import { KanbanColumn } from "./KanbanColumn";
 import { topologicalColumnSort } from "./columnOrder";
 
@@ -299,17 +300,19 @@ export function KanbanBoard({ factoryName }: KanbanBoardProps) {
               </div>
             </div>
           ) : (
-            <div className="flex h-full gap-4">
-              {columnOrder.map((columnName) => (
-                <KanbanColumn
-                  key={columnName}
-                  columnName={columnName}
-                  tasks={columns.get(columnName) ?? []}
-                  selectedTaskId={selectedTaskId}
-                  onTaskSelect={handleTaskSelect}
-                />
-              ))}
-            </div>
+            <TaskSummaryProvider>
+              <div className="flex h-full gap-4">
+                {columnOrder.map((columnName) => (
+                  <KanbanColumn
+                    key={columnName}
+                    columnName={columnName}
+                    tasks={columns.get(columnName) ?? []}
+                    selectedTaskId={selectedTaskId}
+                    onTaskSelect={handleTaskSelect}
+                  />
+                ))}
+              </div>
+            </TaskSummaryProvider>
           )}
         </div>
       </div>

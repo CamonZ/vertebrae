@@ -42,8 +42,8 @@ describe("Sidebar Traces nav", () => {
       within(nav)
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
-    ).toEqual(["/tasks", "/artifacts", "/daemons", "/design"]);
-    expect(within(nav).getByRole("button", { name: "Chat" })).toBeVisible();
+    ).toEqual(["/attention", "/tasks", "/artifacts", "/design", "/daemons"]);
+    expect(within(nav).getByRole("button", { name: "Conversations" })).toBeVisible();
     expect(within(nav).getByRole("link", { name: "Tasks" })).toHaveAttribute(
       "aria-current",
       "page"
@@ -166,9 +166,9 @@ describe("Sidebar rail destinations", () => {
   });
 
   it.each([
-    ["1", "/tasks"],
-    ["2", "/artifacts"],
-    ["3", "/daemons"],
+    ["1", "/attention"],
+    ["2", "/tasks"],
+    ["3", "/artifacts"],
     ["4", "/design"],
   ])(
     "⌘%s hides the expanded chat and shows %s full width",
@@ -187,12 +187,12 @@ describe("Sidebar rail destinations", () => {
     }
   );
 
-  it("⌘5 brings the suspended chat back expanded and marks Chat as current", async () => {
+  it("⌘5 brings the suspended chat back expanded and marks Conversations as current", async () => {
     const user = userEvent.setup();
     renderAt("/tasks");
     openExpandedChat();
 
-    await user.keyboard("{Meta>}1{/Meta}");
+    await user.keyboard("{Meta>}2{/Meta}");
     await user.keyboard("{Meta>}5{/Meta}");
 
     expect(chatView()).toEqual({ panelOpen: true, presentation: "expanded" });

@@ -232,7 +232,7 @@ pub async fn before_scenario(
     let entry = format!("[data-testid='project-switcher-entry-{slug}']");
     gui_acceptance::click_when_ready(&client, Locator::Css(&entry), "scenario project entry").await;
 
-    gui_acceptance::wait_for_page(&client, "/tasks", Some(&slug)).await;
+    gui_acceptance::open_tasks_from_landing(&client, Some(&slug)).await;
     wait_for_realtime(world, &client).await;
     world.screenshot(&client, "after-setup-select").await;
 

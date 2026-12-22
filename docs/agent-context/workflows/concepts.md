@@ -20,8 +20,8 @@ Create, list, show, update, delete, export and import workflows
   (the next run continues the stopped run's conversation), and into child runs
   (each child forks the parent's). Without a directive a step starts fresh.
 - A factory is only a label grouping related workflows (GUI and export).
-- Give every workflow a kanban column (`--kanban-column`). The GUI's Atlas
-  map view groups workflows into phase columns by it, and the Atlas board view
+- Give every workflow a kanban column (`--kanban-column`). The GUI's
+  Workflows page groups workflows into phase columns on its map, and its board view
   (one factory's Kanban board) builds its columns from it. Without one, a
   workflow shows as "Unphased" on the map and its tasks fall into the board's
   "Unassigned" column.

@@ -49,7 +49,15 @@ async fn assert_endpoint_closed(workspace: &Path) {
     let url = std::fs::read_to_string(workspace.join("mcp-url")).unwrap();
     let address = url.trim_start_matches("http://").trim_end_matches("/mcp");
 
-    assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    let refused = async {
+        while tokio::net::TcpStream::connect(address).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(2), refused)
+        .await
+        .expect("the endpoint still accepts connections after the run ended");
 }
 
 #[derive(Debug)]

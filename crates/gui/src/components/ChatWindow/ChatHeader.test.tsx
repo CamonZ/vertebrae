@@ -65,7 +65,7 @@ describe("ChatHeader", () => {
 
   it.each([
     ["error", null, "err", "Error", "Error"],
-    ["blocked", "Permission: Bash", "accent", "Blocked: Permission: Bash", "Permission: Bash"],
+    ["blocked", "Allow Bash?", "accent", "Needs an answer: Allow Bash?", "Allow Bash?"],
     ["needs-you", "Asked you something", "accent", "Needs you: Asked you something", "Asked you something"],
     ["running", null, "ok", null, null],
     ["your-turn", null, "mute", null, null],

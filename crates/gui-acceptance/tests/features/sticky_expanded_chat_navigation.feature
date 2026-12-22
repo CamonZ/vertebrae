@@ -9,7 +9,7 @@ Feature: Sticky expanded chat navigation
     When I expand the chat workspace
     And I press the "Meta+1" key
     Then the GUI should not show an element with test id "chat-window-manager" within 5 seconds
-    And the URL should contain "/tasks"
+    And the URL should contain "/attention"
     When I press the "Meta+5" key
     Then the GUI should show a button labelled "Collapse chat workspace" within 5 seconds
     And the GUI should show "New Chat" within 5 seconds

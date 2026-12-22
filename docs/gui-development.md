@@ -383,6 +383,7 @@ maps the rest of Sacrum's messages back to the rule or transition they name.
   A failed edit restores the earlier transitions, and a failed create removes
   the unfinished step.
 
+The rail calls the Atlas page **Workflows**; the code keeps the Atlas name.
 The Atlas Graph has one renderer: the shared machine-flow path
 (`adapter/buildMachineFlow.ts` → `useLaidOutFlow` worker/cache →
 `AtlasMachineScene`), hosted by `ScopedMachineGraph.tsx` for a factory scope and
@@ -1226,7 +1227,7 @@ launcher. In priority order:
 
 | State | Signal | Dot |
 |---|---|---|
-| blocked | pending permission, plan or question in the current root turn; gate drafting/rejected while idle | accent + reason |
+| blocked, shown as "Needs an answer" | pending permission, plan or question in the current root turn; gate drafting/rejected while idle | accent + reason, such as "Allow Bash?" |
 | error | lifecycle `error` | err, no glow |
 | needs-you | turn-end check answered yes for an unviewed completed turn | accent + "Asked you something" |
 | your-turn | the check answered no, is pending, or failed | muted |
@@ -1245,6 +1246,67 @@ your-turn and needs-you; the user's reply clears them too. Viewed markers are
 saved in localStorage. The launcher glows only while a chat is running and
 shows a flat dot when chats are blocked, errored or need you ("N need
 you"). `chatAttentionJumpOrder` puts blocked chats first, then the oldest.
+
+## Rail destinations
+
+`utils/appDestinations.ts` is the one list behind the rail, its tooltips, the
+shortcuts and the command palette:
+
+| Destination | Shortcut |
+|---|---|
+| Attention | ⌘1 |
+| Tasks | ⌘2 |
+| Artifacts | ⌘3 |
+| Workflows (the Atlas page) | ⌘4 |
+| Conversations (the chat) | ⌘5 |
+| Daemons | none |
+| Settings | ⌘, |
+
+The app opens on Attention: `/` redirects to `/attention` in `src/router.tsx`.
+
+## Task attention states
+
+Every task has a one-line summary, defined in `utils/taskSummary.ts`. The
+Attention page, Tasks rows, board cards and the task detail header all draw it
+with `TaskSummaryLine`, so the words are the same everywhere:
+
+`[state: reason · waited] · [workflow › step · blocked · run · children done]`
+
+Tasks use the chat attention states and `chatAttentionRank`; there is no second
+order. `summarizeTask` takes the most urgent signal from the task's run and its
+associated chats. Equal states put the longest wait first.
+
+| State | Task signal | Action |
+|---|---|---|
+| blocked, shown as "Needs an answer" | an associated chat has a pending permission, plan or question | Open chat |
+| error | the newest run failed and the task is open, or an associated chat errored | Open run, or Open chat |
+| needs-you | the run waits at a `human_input` step (the reason is its question), or a chat's turn-end check answered yes | Answer, or Open chat |
+| your-turn | an associated chat finished its turn | Review changes if the chat has its own worktree, else Open chat |
+| running | the run is queued, executing, stopping or waiting on child tasks, or a chat is working | none |
+| idle | none of the above | none |
+
+- "Blocked" in task text only means dependencies ("blocked by other tasks"). It is
+  not an attention state.
+- A chat that only waits on a gate adds nothing, because the run already
+  reports that gate with its question.
+- Step names are labels. State and colour come from the run status,
+  `step_type`, `completed_at` and chat attention.
+- A waiting chat that belongs to no task in the project has no row. The page
+  shows **1 chat without a task needs you** in the view bar instead.
+- Actions open existing surfaces. They never move a task or start a run.
+
+**Where it is computed.** The GUI computes the summary. Permission prompts and
+turn-end answers exist only in the local chat, so Sacrum could not rank them,
+and every other input is already in the query cache that realtime events keep
+current. `useTaskSummaries` gathers the inputs. Active runs come with the task
+list. `useLatestTaskRuns` finds failed runs in the open-task run history and
+checks each against that task's own newest run, so a later run replaces an old
+failure. When that history cannot be loaded the page says so and does not claim
+that nothing needs the user.
+
+The Attention page keeps its order while the pointer or focus is in the list
+(`useHeldSections`) and offers **Show N changes** instead of moving rows.
+Elapsed times share one minute clock (`useMinuteClock`).
 
 ## Changes view filesystem refresh
 

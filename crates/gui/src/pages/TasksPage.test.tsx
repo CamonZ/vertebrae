@@ -43,7 +43,7 @@ let lastFilters: TaskFilterOptions | undefined;
 
 vi.mock("../hooks/useTasks", () => ({
   useTasks: (filters?: TaskFilterOptions) => {
-    lastFilters = filters;
+    lastFilters = filters ?? lastFilters;
     return { tasks: mockTasks, isLoading: false, error: null, refetch: vi.fn() };
   },
 }));

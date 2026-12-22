@@ -231,8 +231,8 @@
 .tasks-v2 .t-row {
   position: relative;
   display: grid;
-  /* indent · body · tags · status · priority · updated */
-  grid-template-columns: auto minmax(0, 1fr) auto 96px 72px 56px;
+  /* indent · body · tags · summary · priority · updated */
+  grid-template-columns: auto minmax(0, 1fr) auto 36cqw 72px 56px;
   align-items: center;
   column-gap: var(--s-3);
   padding: 0 var(--s-5);
@@ -421,20 +421,6 @@
   background: var(--warn);
 }
 
-.tasks-v2 .t-progress-live.running {
-  color: var(--accent);
-}
-
-.tasks-v2 .t-progress-live.waiting {
-  color: var(--warn);
-}
-
-.tasks-v2 .t-step {
-  flex-shrink: 0;
-  font-size: var(--text-secondary);
-  color: var(--fg-soft);
-}
-
 /* Tags lane: right-aligned so the pills end against the status lane. */
 .tasks-v2 .t-tags {
   display: flex;
@@ -458,44 +444,6 @@
 .tasks-v2 .t-tags .tag-more {
   color: var(--fg-faint);
   font-size: var(--text-meta);
-}
-
-/* Status column: run chip, Blocked or Done, aligned on one lane. */
-.tasks-v2 .t-status-col {
-  display: flex;
-  justify-content: flex-start;
-  min-width: 0;
-}
-
-.tasks-v2 .t-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.tasks-v2 .t-status.done {
-  color: var(--ok);
-  opacity: 0.85;
-}
-
-.tasks-v2 .t-status.blocked {
-  color: var(--err);
-}
-
-.tasks-v2 .t-status.idle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--fg-mute);
-}
-
-.tasks-v2 .t-status.blocked::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  border: 1.5px solid currentColor;
 }
 
 .tasks-v2 .t-when {
@@ -664,7 +612,7 @@
 
 @container task-list (max-width: 900px) {
   .tasks-v2 .t-row {
-    grid-template-columns: auto minmax(0, 1fr) 96px 72px 56px;
+    grid-template-columns: auto minmax(0, 1fr) 36cqw 72px 56px;
   }
 
   .tasks-v2 .t-tags,
@@ -674,11 +622,16 @@
 }
 
 @container task-list (max-width: 560px) {
-  .tasks-v2 .t-row {
-    grid-template-columns: auto minmax(0, 1fr) 56px;
+  .tasks-v2 .t-summary-col {
+    grid-area: 2 / 2 / auto / 4;
+    padding-left: var(--s-6);
   }
 
-  .tasks-v2 .t-status-col,
+  .tasks-v2 .t-row {
+    grid-template-columns: auto minmax(0, 1fr) 56px;
+    padding-block: var(--s-2);
+  }
+
   .tasks-v2 .t-pri-col {
     display: none;
   }

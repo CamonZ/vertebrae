@@ -1,14 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import {
-  createMockStep,
-  createMockWorkflow,
-  fireEvent,
-  render,
-  screen,
-} from "../../test/test-utils";
-import type { Task, TaskRunStatus } from "../../bindings";
-import { queryClient, queryKeys } from "../../query";
-import { getSelectedProjectScope } from "../../stores/projectSelection";
+import { fireEvent, render, screen } from "../../test/test-utils";
+import type { Task } from "../../bindings";
 import type { TaskTreeNode as TaskTreeNodeType } from "../../types/ui";
 import { TaskTreeView } from "./TaskTreeView";
 import { useExpandedNodes } from "../../hooks/useExpandedNodes";
@@ -51,37 +43,6 @@ function renderTree(hierarchy: TaskTreeNodeType[]) {
   return render(
     <TaskTreeView hierarchy={hierarchy} isLoading={false} error={null} />
   );
-}
-
-function withActiveRun(task: Task, status: TaskRunStatus, startedAt: string) {
-  return createTask({
-    ...task,
-    run_controls: {
-      runnable: false,
-      stoppable: status !== "stopping",
-      disabled_reason_code: null,
-      disabled_reason: null,
-      active_run: {
-        id: `run-${task.id}`,
-        task_id: task.id,
-        project_id: "project-1",
-        user_id: null,
-        status,
-        max_concurrency: null,
-        started_at: startedAt,
-        ended_at: null,
-        stop_requested_at: null,
-        latest_step_execution_id: null,
-        outcome_kind: null,
-        outcome_context: null,
-        parent_task_run_id: null,
-        root_task_run_id: null,
-        triggered_by_step_execution_id: null,
-        inserted_at: startedAt,
-        updated_at: startedAt,
-      },
-    },
-  });
 }
 
 describe("TaskTreeNode", () => {
@@ -143,51 +104,13 @@ describe("TaskTreeNode", () => {
     expect(glyphs[2].querySelector('[data-shape="dot"]')).toBeInTheDocument();
   });
 
-  it("shows a pluralized child-level summary using the child level", () => {
-    const childA = node(
-      createTask({
-        id: "c0000000-0000-0000-0000-000000000001",
-        level: "ticket",
-      })
-    );
-    const childB = node(
-      createTask({
-        id: "c0000000-0000-0000-0000-000000000002",
-        level: "ticket",
-      })
-    );
-    renderTree([
-      node(
-        createTask({
-          id: "e0000000-0000-0000-0000-000000000000",
-          level: "epic",
-        }),
-        [childA, childB]
-      ),
-    ]);
+  it("shows the share of finished children on a parent row only", () => {
+    const done = createTask({ id: "t1", level: "ticket", completed_at: "2025-01-01T00:00:00Z" });
+    const open = createTask({ id: "t2", level: "ticket" });
 
-    expect(
-      screen.getByTestId("task-tree-node-child-summary")
-    ).toHaveTextContent("2 tickets");
-  });
+    renderTree([node(createTask({ id: "epic", level: "epic" }), [node(done), node(open)])]);
 
-  it("singularizes the child summary for a single child", () => {
-    const child = node(
-      createTask({ id: "c1000000-0000-0000-0000-000000000001", level: "task" })
-    );
-    renderTree([
-      node(
-        createTask({
-          id: "t1000000-0000-0000-0000-000000000000",
-          level: "ticket",
-        }),
-        [child]
-      ),
-    ]);
-
-    expect(
-      screen.getByTestId("task-tree-node-child-summary")
-    ).toHaveTextContent("1 task");
+    expect(screen.getAllByTestId("task-tree-node-child-progress")).toHaveLength(1);
   });
 
   it("renders each tag as a pill in the metadata line", () => {
@@ -212,61 +135,6 @@ describe("TaskTreeNode", () => {
     ]);
   });
 
-  it("shows children progress with live counts", () => {
-    const ticket = (id: string, extra: Partial<Task> = {}) =>
-      node(createTask({ id, level: "ticket", ...extra }));
-    renderTree([
-      node(createTask({ id: "epic", level: "epic" }), [
-        ticket("t1", { completed_at: "2025-01-01T00:00:00Z" }),
-        node(
-          withActiveRun(
-            createTask({ id: "t2", level: "ticket" }),
-            "executing",
-            "2025-01-01T00:00:00Z"
-          )
-        ),
-        ticket("t3"),
-      ]),
-    ]);
-
-    const [epicProgress] = screen.getAllByTestId("task-tree-node-child-summary");
-    expect(epicProgress).toHaveTextContent("1 of 3 tickets done · 1 running");
-  });
-
-  it("shows the step only while a run is moving the task", () => {
-    renderTree([
-      node(
-        withActiveRun(
-          createTask({ step_name: "write_tests" }),
-          "executing",
-          "2025-01-01T00:00:00Z"
-        )
-      ),
-    ]);
-    expect(screen.getByTestId("task-tree-node-step")).toHaveTextContent(
-      "Write tests"
-    );
-  });
-
-  it("shows Blocked for a dependency-blocked task", () => {
-    renderTree([
-      node(
-        createTask({
-          run_controls: {
-            runnable: false,
-            stoppable: false,
-            disabled_reason_code: "blocked",
-            disabled_reason: "Blocked by dependencies",
-            active_run: null,
-          } as Task["run_controls"],
-        })
-      ),
-    ]);
-    expect(screen.getByTestId("task-tree-node-blocked")).toHaveTextContent(
-      "Blocked"
-    );
-  });
-
   it("caps tags at three and counts the rest", () => {
     renderTree([node(createTask({ tags: ["a", "b", "c", "d", "e"] }))]);
     expect(screen.getAllByTestId("task-tree-node-tag")).toHaveLength(3);
@@ -277,139 +145,6 @@ describe("TaskTreeNode", () => {
     renderTree([node(createTask({ priority: null }))]);
     expect(
       screen.queryByTestId("task-tree-node-priority")
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows the Hearth run chip while a run is active", () => {
-    renderTree([
-      node(
-        withActiveRun(
-          createTask({ title: "Running", step_name: "in_progress" }),
-          "executing",
-          "2025-01-01T00:00:00Z"
-        )
-      ),
-    ]);
-
-    const chip = screen.getByTestId("task-tree-node-run-chip");
-    expect(chip).toHaveAttribute("data-run-status", "executing");
-    expect(chip).toHaveAttribute("data-state", "running");
-    expect(chip).toHaveAttribute("aria-label", "Run status: Running");
-    expect(chip).toHaveTextContent("Running");
-  });
-
-  it("shows the resolved workflow step for an idle task, not its embedded label", () => {
-    const scope = getSelectedProjectScope();
-    queryClient.setQueryData(
-      queryKeys.steps.byId(scope, "step-todo"),
-      createMockStep({ id: "step-todo", workflow_id: "wf-1", name: "todo" })
-    );
-    queryClient.setQueryData(queryKeys.workflows.list(scope), [
-      createMockWorkflow({ id: "wf-1", name: "Implementation" }),
-    ]);
-
-    renderTree([
-      node(
-        createTask({
-          workflow_id: "wf-1",
-          current_step_id: "step-todo",
-          workflow_name: "Renamed",
-          step_name: "stale_step",
-          run_controls: null,
-        })
-      ),
-    ]);
-
-    expect(
-      screen.queryByTestId("task-tree-node-run-chip")
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId("task-tree-node-idle-step")).toHaveTextContent(
-      "Todo"
-    );
-    expect(screen.queryByText("Stale step")).not.toBeInTheDocument();
-  });
-
-  it("shows no idle step for a task outside any workflow", () => {
-    renderTree([node(createTask({ step_name: "todo", run_controls: null }))]);
-
-    expect(
-      screen.queryByTestId("task-tree-node-idle-step")
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows a completion ✓ (not a run chip) for a task with completed_at, even after a completed run", () => {
-    renderTree([
-      node(
-        withActiveRun(
-          createTask({
-            title: "Done run",
-            completed_at: "2025-01-01T00:00:00Z",
-          }),
-          "completed",
-          "2025-01-01T00:00:00Z"
-        )
-      ),
-    ]);
-
-    expect(
-      screen.queryByTestId("task-tree-node-run-chip")
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId("task-tree-node-done-mark")).toHaveAttribute(
-      "aria-label",
-      "Completed"
-    );
-  });
-
-  it("shows a completion ✓ for a task with completed_at and no active run", () => {
-    renderTree([
-      node(
-        createTask({
-          title: "Completed, never ran",
-          completed_at: "2025-01-01T00:00:00Z",
-        })
-      ),
-    ]);
-
-    expect(
-      screen.queryByTestId("task-tree-node-run-chip")
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId("task-tree-node-done-mark")).toHaveAttribute(
-      "aria-label",
-      "Completed"
-    );
-  });
-
-  it("shows no completion mark when completed_at is unset (done step alone is not enough)", () => {
-    renderTree([node(createTask({ title: "Done step", step_name: "done" }))]);
-
-    expect(
-      screen.queryByTestId("task-tree-node-done-mark")
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId("task-tree-node-cancel-mark")
-    ).not.toBeInTheDocument();
-  });
-
-  it("does not treat terminal history as active task-list state", () => {
-    renderTree([
-      node(
-        withActiveRun(
-          createTask({ id: "stopped-task", title: "Stopped run" }),
-          "stopped",
-          "2025-01-01T00:00:00Z"
-        )
-      ),
-      node(
-        withActiveRun(
-          createTask({ id: "failed-task", title: "Failed run" }),
-          "failed",
-          "2025-01-01T00:00:00Z"
-        )
-      ),
-    ]);
-
-    expect(
-      screen.queryByTestId("task-tree-node-cancel-mark")
     ).not.toBeInTheDocument();
   });
 

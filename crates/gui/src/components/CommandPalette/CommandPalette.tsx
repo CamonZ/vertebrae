@@ -86,10 +86,11 @@ function rankByLabel(items: PaletteItem[], query: string): PaletteItem[] {
 }
 
 const NAV_KEYWORDS: Record<AppDestinationId, string> = {
+  attention: "home inbox needs you waiting blocked",
   tasks: "tickets epics",
   artifacts: "files documents",
   daemons: "fleet workers",
-  design: "workflow atlas design workflows",
+  design: "atlas design steps factories",
   chat: "conversations chats",
   settings: "preferences providers",
 };
@@ -257,7 +258,7 @@ function PaletteDialog({
         scope: "navigate",
         label: destination.label,
         keywords: NAV_KEYWORDS[destination.id],
-        detail: shortcutLabel(destination),
+        detail: shortcutLabel(destination) ?? "",
         run: () => {
           openDestination(destination, navigate);
         },

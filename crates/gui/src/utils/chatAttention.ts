@@ -20,7 +20,7 @@ export interface ChatAttentionPresentation {
 }
 
 export const CHAT_ATTENTION: Readonly<Record<ChatAttentionState, ChatAttentionPresentation>> = {
-  blocked: { label: "Blocked", tone: "accent", needsUser: true },
+  blocked: { label: "Needs an answer", tone: "accent", needsUser: true },
   error: { label: "Error", tone: "err", needsUser: true },
   "needs-you": { label: "Needs you", tone: "accent", needsUser: true },
   "your-turn": { label: "Your turn", tone: "mute", needsUser: false },
@@ -68,12 +68,12 @@ const isRoot = (message: ChatMessage) => !("parentToolUseId" in message && messa
 function pendingBlockFor(message: ChatMessage): ChatTurnSignals["blocked"] {
   if (message.kind === "permission_request" && message.requestId && (message.status ?? "pending") === "pending") {
     return {
-      reason: message.toolName === "ExitPlanMode" ? "Plan" : `Permission: ${message.toolName}`,
+      reason: message.toolName === "ExitPlanMode" ? "Approve the plan?" : `Allow ${message.toolName}?`,
       since: message.timestamp,
     };
   }
   if (message.kind === "user_question" && message.status === "pending") {
-    return { reason: "Question", since: message.timestamp };
+    return { reason: "Reply to its question", since: message.timestamp };
   }
   return null;
 }
@@ -165,7 +165,7 @@ const blockedAttention = (
 ): ChatAttention | null => {
   if (signals.blocked && !closed) return { state: "blocked", ...signals.blocked };
   if (isGateBlocked(session, working, closed)) {
-    return { state: "blocked", reason: "Gate", since: session.gateStatus?.waitingSince ?? null };
+    return { state: "blocked", reason: "Answer the gate", since: session.gateStatus?.waitingSince ?? null };
   }
   return null;
 };

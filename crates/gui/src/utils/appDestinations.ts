@@ -1,12 +1,12 @@
 import type { NavigateFunction } from "react-router-dom";
 import { applyChatIntent } from "./chatVisibility";
 
-export type AppDestinationId = "tasks" | "artifacts" | "daemons" | "design" | "chat" | "settings";
+export type AppDestinationId = "attention" | "tasks" | "artifacts" | "daemons" | "design" | "chat" | "settings";
 
 interface DestinationBase {
   id: AppDestinationId;
   label: string;
-  key: string;
+  key: string | null;
 }
 
 export type PageDestination = Extract<AppDestination, { kind: "page" }>;
@@ -16,11 +16,12 @@ export type AppDestination =
   | (DestinationBase & { kind: "chat" });
 
 export const RAIL_DESTINATIONS: readonly AppDestination[] = [
-  { kind: "page", id: "tasks", label: "Tasks", key: "1", route: "/tasks", projectScoped: true },
-  { kind: "page", id: "artifacts", label: "Artifacts", key: "2", route: "/artifacts", projectScoped: true },
-  { kind: "page", id: "daemons", label: "Daemons", key: "3", route: "/daemons", projectScoped: true },
-  { kind: "page", id: "design", label: "Atlas", key: "4", route: "/design", projectScoped: true },
-  { kind: "chat", id: "chat", label: "Chat", key: "5" },
+  { kind: "page", id: "attention", label: "Attention", key: "1", route: "/attention", projectScoped: true },
+  { kind: "page", id: "tasks", label: "Tasks", key: "2", route: "/tasks", projectScoped: true },
+  { kind: "page", id: "artifacts", label: "Artifacts", key: "3", route: "/artifacts", projectScoped: true },
+  { kind: "page", id: "design", label: "Workflows", key: "4", route: "/design", projectScoped: true },
+  { kind: "chat", id: "chat", label: "Conversations", key: "5" },
+  { kind: "page", id: "daemons", label: "Daemons", key: null, route: "/daemons", projectScoped: true },
 ];
 
 export const SETTINGS_DESTINATION: AppDestination = {
@@ -43,14 +44,14 @@ export function pageDestinationAt(pathname: string): PageDestination | undefined
   );
 }
 
-export const shortcutLabel = ({ key }: AppDestination) => `⌘${key}`;
-export const ariaShortcut = ({ key }: AppDestination) => `Meta+${key}`;
+export const shortcutLabel = ({ key }: AppDestination) => (key ? `⌘${key}` : undefined);
+export const ariaShortcut = ({ key }: AppDestination) => (key ? `Meta+${key}` : undefined);
 
 export function destinationForShortcut(
   event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 ): AppDestination | undefined {
   if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return undefined;
-  return APP_DESTINATIONS.find(({ key }) => (KEY_CODES[key] ?? [`Digit${key}`, `Numpad${key}`]).includes(event.code));
+  return APP_DESTINATIONS.find(({ key }) => key && (KEY_CODES[key] ?? [`Digit${key}`, `Numpad${key}`]).includes(event.code));
 }
 
 export function openDestination(destination: AppDestination, navigate: NavigateFunction) {

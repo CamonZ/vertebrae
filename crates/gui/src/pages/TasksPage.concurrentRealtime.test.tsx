@@ -33,6 +33,10 @@ const runtime = vi.hoisted(() => ({
 vi.mock("../bindings", () => ({
   commands: {
     listProjectNotifications: () => Promise.resolve({ status: "ok", data: { notifications: [], has_more: false } }),
+    getTaskRunHistory: () => Promise.resolve({ status: "ok", data: { entries: [], has_more: false, hidden_completed_count: 0 } }),
+    getStep: () => Promise.resolve({ status: "error", error: "not found" }),
+    getExecution: () => Promise.resolve({ status: "error", error: "not found" }),
+    listWorkflows: () => Promise.resolve({ status: "ok", data: [] }),
     getTaskRuns: () => Promise.resolve({ status: "ok", data: runtime.runs }),
     listTasks: () => {
       runtime.list();
@@ -54,6 +58,12 @@ vi.mock("../bindings", () => ({
   ),
 }));
 vi.mock("../hooks/useWebSocketStatus", () => ({ useWebSocketStatus: () => runtime.socketStatus }));
+
+const summaryOf = (title: string) => {
+  const row = screen.getByText(title).closest<HTMLElement>('[data-testid="task-tree-node-row"]');
+  if (!row) throw new Error(`No row for ${title}`);
+  return within(row).getByTestId("task-summary");
+};
 
 function CachedRunBadge({ taskId }: { taskId: string }) {
   const activeRun = useActiveTaskRun(taskId);
@@ -114,7 +124,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
     runtime.runs = [running];
     const view = render(<RealtimeTasks timedTaskId={running.task_id} />);
     await screen.findByTestId("task-tree-node-run-elapsed");
-    expect(screen.getByTestId("task-tree-node-run-chip")).toHaveAttribute("data-run-status", "executing");
+    expect(summaryOf("Boundary task")).toHaveAttribute("data-run-status", "executing");
 
     if (delivery === "missed during disconnect") {
       runtime.socketStatus = "reconnecting";
@@ -138,7 +148,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
     await waitFor(() => {
       expect(queryClient.getQueryData(tasksKey)).toEqual([parkedTask]);
       expect(queryClient.getQueryData(runsKey)).toEqual([stopped]);
-      expect(screen.queryByTestId("task-tree-node-run-chip")).toBeNull();
+      expect(summaryOf("Boundary task")).not.toHaveAttribute("data-run-status");
     });
     expect(runtime.list).toHaveBeenCalledTimes(delivery === "delivered" ? 1 : 2);
 
@@ -153,7 +163,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
       expect(queryClient.getQueryData<Task[]>(tasksKey)?.at(0)?.run_controls).toEqual(nextTask.run_controls);
     });
     await waitFor(() => {
-      expect(screen.getByTestId("task-tree-node-run-chip")).toHaveAttribute("data-run-status", "executing");
+      expect(summaryOf("Boundary task")).toHaveAttribute("data-run-status", "executing");
     });
   });
 
@@ -184,7 +194,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
         });
       }
     });
-    await waitFor(() => { expect(screen.getAllByTestId("task-tree-node-run-chip")).toHaveLength(60); });
+    await waitFor(() => { expect(document.querySelectorAll('[data-testid="task-summary"][data-run-status]')).toHaveLength(60); });
     act(() => {
       for (const task of [...expected].reverse()) {
         emit("taskChangedEvent", { scope: testProjectScope, task_id: task.id, change_type: "Updated", archived: false, task });
@@ -197,7 +207,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
       if (!row) continue;
       expect(within(row).getByText(`tag-${String(i)}`)).toBeInTheDocument();
       expect(within(row).getByTestId("task-tree-node-priority")).toHaveAttribute("data-priority", "high");
-      expect(within(row).getByTestId("task-tree-node-run-chip")).toHaveAttribute("data-run-status", i % 2 ? "waiting" : "executing");
+      expect(within(row).getByTestId("task-summary")).toHaveAttribute("data-run-status", i % 2 ? "waiting" : "executing");
     }
     expect(queryClient.getQueryData(queryKeys.tasks.list(getSelectedProjectScope(), null))).toEqual(expected);
     expect(runtime.list).toHaveBeenCalledTimes(1);

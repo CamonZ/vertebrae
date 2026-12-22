@@ -11,21 +11,22 @@ const CODES = [
 ];
 
 const EXPECTED: Record<string, string> = {
-  1: "tasks",
-  2: "artifacts",
-  3: "daemons",
+  1: "attention",
+  2: "tasks",
+  3: "artifacts",
   4: "design",
   5: "chat",
   Comma: "settings",
 };
 
 test("rail slots and bare Command shortcuts match the slot table", () => {
-  expect(RAIL_DESTINATIONS.map(({ id, key }) => `${key}:${id}`)).toEqual([
-    "1:tasks",
-    "2:artifacts",
-    "3:daemons",
-    "4:design",
-    "5:chat",
+  expect(RAIL_DESTINATIONS.map(({ label, key }) => [label, key])).toEqual([
+    ["Attention", "1"],
+    ["Tasks", "2"],
+    ["Artifacts", "3"],
+    ["Workflows", "4"],
+    ["Conversations", "5"],
+    ["Daemons", null],
   ]);
   expect(SETTINGS_DESTINATION.key).toBe(",");
 

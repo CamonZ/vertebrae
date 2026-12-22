@@ -304,6 +304,7 @@ pub async fn wait_for_js(
 
 pub async fn wait_for_page(client: &Client, path: &str, project: Option<&str>) {
     let selector = match path.split('?').next().unwrap_or(path) {
+        "/attention" => "[data-testid='attention-list']",
         "/tasks" => "[data-testid='task-search-button']",
         "/design" => ".uv-controls",
         "/artifacts" => "[role='tree'][aria-label='Project artifacts']",
@@ -324,6 +325,21 @@ pub async fn wait_for_page(client: &Client, path: &str, project: Option<&str>) {
         std::time::Duration::from_secs(30),
     )
     .await;
+}
+
+/// Goes from the Attention landing page to Tasks through the rail, without
+/// reloading the document.
+pub async fn open_tasks_from_landing(client: &Client, project: Option<&str>) {
+    wait_for_page(client, "/attention", project).await;
+
+    click_when_ready(
+        client,
+        fantoccini::Locator::Css("[data-testid='sidebar-nav-tasks']"),
+        "Tasks in the rail",
+    )
+    .await;
+
+    wait_for_page(client, "/tasks", project).await;
 }
 
 /// Used before interacting with elements that may still be mounting or disabled.

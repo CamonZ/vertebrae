@@ -6,6 +6,7 @@ import {
 } from "react-router-dom";
 import { AppShell } from "./components";
 import {
+  AttentionPage,
   TasksPage,
   ArtifactsPage,
   SettingsPage,
@@ -36,8 +37,15 @@ export const appRoutes: RouteObject[] = [
     children: [
       {
         index: true,
-        // The default view is the Tasks page.
-        element: <Navigate to="/tasks" replace />,
+        element: <Navigate to="/attention" replace />,
+      },
+      {
+        path: "attention",
+        element: (
+          <GuardedRoute>
+            <AttentionPage />
+          </GuardedRoute>
+        ),
       },
       {
         path: "design",
