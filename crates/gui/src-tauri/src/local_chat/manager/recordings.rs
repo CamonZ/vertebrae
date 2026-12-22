@@ -2,14 +2,14 @@
 //! persistent chat session it serves and its worktree recorder.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::local_chat::worktree_delta::{resolve_recording_worktree, RecorderConfig, RecordingTap};
 use crate::local_chat::{LocalChatAnnotationStore, LocalChatSessionError};
 
 #[derive(Default)]
 pub(super) struct Recordings {
-    live: Mutex<HashMap<String, Recording>>,
+    live: Arc<Mutex<HashMap<String, Recording>>>,
     /// Where recorders write; without one, recording stays off.
     pub(super) store: Option<LocalChatAnnotationStore>,
     pub(super) config: RecorderConfig,
@@ -114,6 +114,16 @@ impl Recordings {
     pub(super) fn end(&self, backend_session_id: &str) {
         if let Some(recording) = self.lock().remove(backend_session_id) {
             recording.tap.stop();
+        }
+    }
+
+    pub(super) fn end_handle(&self) -> impl FnOnce(&str) + Send + 'static {
+        let live = Arc::clone(&self.live);
+        move |backend_session_id: &str| {
+            let mut guard = live.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(recording) = guard.remove(backend_session_id) {
+                recording.tap.stop();
+            }
         }
     }
 

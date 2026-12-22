@@ -174,10 +174,15 @@ impl CodexTranscriptReplay {
     }
 
     fn provider_root(&self) -> Result<PathBuf, HarnessError> {
-        let home = self
-            .home_dir
-            .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        if let Some(home) = &self.home_dir {
+            return Ok(home.join(".codex"));
+        }
+        if let Some(codex_home) = std::env::var_os("CODEX_HOME").filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(codex_home));
+        }
+        let home = std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
             .ok_or_else(|| {
                 HarnessError::Unavailable("could not determine the Codex home directory".into())
             })?;
@@ -624,5 +629,50 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(texts, vec!["hi"]);
+    }
+
+    #[test]
+    fn discovers_transcripts_under_custom_codex_home() {
+        let custom_codex_home = tempdir().unwrap();
+        let directory = custom_codex_home.path().join("sessions/2026/01/02");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("rollout-custom-codex-home-session.jsonl"),
+            concat!(
+                "{\"timestamp\":\"2026-01-02T00:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"custom-codex-home-session\"}}\n",
+                "{\"timestamp\":\"2026-01-02T00:00:01Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"from custom CODEX_HOME\"}]}}\n"
+            ),
+        )
+        .unwrap();
+
+        let previous = std::env::var_os("CODEX_HOME");
+        // SAFETY: test-only environment override restored immediately after replay().
+        unsafe {
+            std::env::set_var("CODEX_HOME", custom_codex_home.path());
+        }
+        let result = CodexTranscriptReplay::new(None).replay(&TranscriptReplayRequest {
+            provider_resume_id: ProviderResumeId::new("custom-codex-home-session"),
+            stream_id: StreamId::new("replay/custom-codex-home-session"),
+            project_path: None,
+            created_at: Some("2026-01-02T00:00:00Z".into()),
+        });
+        // SAFETY: restoring previous CODEX_HOME value after test.
+        unsafe {
+            match previous {
+                Some(value) => std::env::set_var("CODEX_HOME", value),
+                None => std::env::remove_var("CODEX_HOME"),
+            }
+        }
+
+        let replay = result.unwrap().expect("transcript found under CODEX_HOME");
+        let texts = replay
+            .events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                HarnessEventPayloadV1::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(texts, vec!["from custom CODEX_HOME"]);
     }
 }

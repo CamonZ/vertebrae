@@ -351,16 +351,18 @@ pub(crate) fn resolve_permission_request_inner(
 ) -> Result<Value, ResolvePermissionRequestError> {
     let decision = match input.behavior {
         PermissionDecisionBehavior::Allow => {
-            let value = input.updated_input.unwrap_or_else(|| json!({}));
-            if !value.is_object() {
-                return Err(permission_resolution_error(PermissionBridgeError::Invalid(
-                    "Allowed permission requests require updated_input to be a JSON object.".into(),
-                )));
+            if let Some(ref value) = input.updated_input {
+                if !value.is_object() {
+                    return Err(permission_resolution_error(PermissionBridgeError::Invalid(
+                        "Allowed permission requests require updated_input to be a JSON object."
+                            .into(),
+                    )));
+                }
             }
             LocalPermissionDecision {
                 behavior: "allow".into(),
                 message: None,
-                updated_input: Some(value),
+                updated_input: input.updated_input,
             }
         }
         PermissionDecisionBehavior::Deny => LocalPermissionDecision {
@@ -428,5 +430,79 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.kind, ResolvePermissionRequestErrorKind::Invalid);
+    }
+
+    #[tokio::test]
+    async fn permission_command_allow_without_updated_input_sends_allow_once_for_claude_and_codex()
+    {
+        use vertebrae_core::session::{
+            ApprovalCategory, ApprovalRequest, ControlDecision, ControlRequest,
+            ControlRequestEnvelope, ControlRequestId, PermissionGrantRequest, SessionId, ThreadId,
+            TurnId,
+        };
+
+        let manager = LocalChatSessionManager::with_harnesses_for_tests(Vec::new());
+        let bridge = manager.permission_bridge();
+
+        let cases = [
+            (
+                "claude-req",
+                ControlRequest::Approval(ApprovalRequest {
+                    category: ApprovalCategory::CommandExecution,
+                    title: "Run shell command".into(),
+                    details: Some(json!({
+                        "tool_name": "Bash",
+                        "tool_use_id": "toolu_1",
+                        "input": {"command": "ls"}
+                    })),
+                    modification_supported: true,
+                }),
+            ),
+            (
+                "codex-req",
+                ControlRequest::PermissionGrant(PermissionGrantRequest {
+                    permissions: vec!["fileSystem.write".into()],
+                    scope_supported: Vec::new(),
+                }),
+            ),
+        ];
+
+        for (request_id, request) in cases {
+            let envelope = ControlRequestEnvelope {
+                request_id: ControlRequestId::new(request_id),
+                session_id: Some(SessionId::new("provider-session")),
+                turn_id: Some(TurnId::new("turn-1")),
+                thread_id: Some(ThreadId::new("root-thread")),
+                is_root: Some(true),
+                request,
+                presentation: None,
+                timeout_ms: None,
+                automatic_resolution: None,
+            };
+            let rx = bridge.queue_harness_control_for_tests("backend-1", envelope.clone());
+
+            resolve_permission_request_inner(
+                &manager,
+                ResolvePermissionRequestInput {
+                    request_id: request_id.to_string(),
+                    behavior: PermissionDecisionBehavior::Allow,
+                    message: None,
+                    updated_input: None,
+                },
+            )
+            .expect("resolve allow");
+
+            let decision = rx.await.expect("decision delivered");
+            assert_eq!(decision.updated_input, None);
+            let resolution = crate::local_chat::permissions::local_decision_to_control_resolution(
+                &envelope, decision,
+            )
+            .expect("control resolution");
+            assert_eq!(
+                resolution.decision,
+                Some(ControlDecision::AllowOnce),
+                "Allow with updated_input=None must map to ControlDecision::AllowOnce for {request_id}"
+            );
+        }
     }
 }

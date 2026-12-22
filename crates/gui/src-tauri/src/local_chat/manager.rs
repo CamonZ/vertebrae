@@ -26,7 +26,7 @@ use crate::shell_environment::user_shell_environment;
 
 pub struct LocalChatSessionManager {
     harnesses: HashMap<LocalChatHarnessKind, Arc<dyn LocalChatHarness>>,
-    session_registry: RwLock<HashMap<String, LocalChatHarnessKind>>,
+    session_registry: Arc<std::sync::RwLock<HashMap<String, LocalChatHarnessKind>>>,
     lifecycle_gate: RwLock<()>,
     permission_bridge: PermissionBridge,
     shutdown_started: AtomicBool,
@@ -263,7 +263,7 @@ impl LocalChatSessionManager {
             .collect();
         Self {
             harnesses,
-            session_registry: RwLock::new(HashMap::new()),
+            session_registry: Arc::new(std::sync::RwLock::new(HashMap::new())),
             lifecycle_gate: RwLock::new(()),
             permission_bridge,
             shutdown_started: AtomicBool::new(false),
@@ -380,7 +380,7 @@ impl LocalChatSessionManager {
         // either began first, and is waited for and taken, or sees the
         // claim and starts nothing.
         {
-            let mut registry = self.session_registry.write().await;
+            let mut registry = self.write_session_registry();
             if registry.contains_key(&backend_session_id) {
                 return Err(LocalChatSessionError::SessionExists(backend_session_id));
             }
@@ -393,6 +393,8 @@ impl LocalChatSessionManager {
                     log::warn!(
                         "[LOCAL_CHAT] standby {backend_session_id} was gone when its chat came; starting anew: {error}"
                     );
+                    self.write_session_registry()
+                        .insert(backend_session_id.clone(), harness_kind);
                     self.start_session(input, harness, provider, runtime).await
                 }
                 // Its process may have the first turn: starting another
@@ -477,9 +479,12 @@ impl LocalChatSessionManager {
             }
             Err(error) => error,
         };
-        let died = matches!(error, LocalChatSessionError::SessionNotFound(_))
-            || !standby.harness.has_session(backend_session_id).await;
+        // Only retry if the standby was already gone before prompt bytes were
+        // written to the provider transport. Any post-write failure (including
+        // a crash or timeout after stdin write) must fail without retrying.
+        let died = matches!(error, LocalChatSessionError::SessionNotFound(_));
         self.recordings.end(backend_session_id);
+        standby.runtime.clear_on_exit();
         standby.close().await;
         if died {
             Adoption::Died(error)
@@ -546,6 +551,24 @@ impl LocalChatSessionManager {
             input.working_dir.clone(),
             runtime.recording(),
         );
+        let exit_session_id = backend_session_id.clone();
+        let exit_harness = input.harness;
+        let exit_registry = Arc::clone(&self.session_registry);
+        let exit_bridge = self.permission_bridge.clone();
+        let exit_end_recording = self.recordings.end_handle();
+        runtime.set_on_exit(move || {
+            let mut registry = exit_registry
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if registry
+                .get(&exit_session_id)
+                .is_some_and(|registered| *registered == exit_harness)
+            {
+                registry.remove(&exit_session_id);
+                exit_bridge.unbind_gate(&exit_session_id);
+                exit_end_recording(&exit_session_id);
+            }
+        });
         if let Some(worktree) = input.recording_worktree.clone() {
             if let Err(error) = self
                 .recordings
@@ -564,9 +587,7 @@ impl LocalChatSessionManager {
     }
 
     async fn is_registered(&self, backend_session_id: &str) -> bool {
-        self.session_registry
-            .read()
-            .await
+        self.read_session_registry()
             .contains_key(backend_session_id)
     }
 
@@ -767,7 +788,7 @@ impl LocalChatSessionManager {
 
     /// Persistent chat session ids that currently own a registered runtime.
     pub(crate) async fn live_chat_session_ids(&self) -> std::collections::HashSet<String> {
-        let registry = self.session_registry.read().await;
+        let registry = self.read_session_registry();
         self.recordings
             .chat_session_ids()
             .into_iter()
@@ -837,9 +858,7 @@ impl LocalChatSessionManager {
         }
         self.standbys.drain().await;
         let session_entries = self
-            .session_registry
-            .read()
-            .await
+            .read_session_registry()
             .iter()
             .map(|(session_id, harness)| (session_id.clone(), *harness))
             .collect::<Vec<_>>();
@@ -863,7 +882,7 @@ impl LocalChatSessionManager {
         .await;
         let failures = results.into_iter().filter(|failed| *failed).count();
 
-        self.session_registry.write().await.clear();
+        self.write_session_registry().clear();
         log::info!(
             "[LOCAL_CHAT] close_all_sessions finished: {} session(s), {} close failure(s)",
             session_count,
@@ -898,6 +917,11 @@ impl LocalChatSessionManager {
             .resolve_permission_request(request_id, decision)
     }
 
+    #[cfg(test)]
+    pub(crate) fn permission_bridge(&self) -> PermissionBridge {
+        self.permission_bridge.clone()
+    }
+
     fn harness(
         &self,
         harness: LocalChatHarnessKind,
@@ -912,9 +936,7 @@ impl LocalChatSessionManager {
         &self,
         backend_session_id: &str,
     ) -> Result<LocalChatHarnessKind, LocalChatSessionError> {
-        self.session_registry
-            .read()
-            .await
+        self.read_session_registry()
             .get(backend_session_id)
             .copied()
             .ok_or_else(|| LocalChatSessionError::SessionNotFound(backend_session_id.to_string()))
@@ -925,7 +947,7 @@ impl LocalChatSessionManager {
         backend_session_id: &str,
         harness_kind: LocalChatHarnessKind,
     ) {
-        let mut registry = self.session_registry.write().await;
+        let mut registry = self.write_session_registry();
         if registry
             .get(backend_session_id)
             .is_some_and(|registered| *registered == harness_kind)
@@ -934,6 +956,22 @@ impl LocalChatSessionManager {
             self.permission_bridge.unbind_gate(backend_session_id);
             self.recordings.end(backend_session_id);
         }
+    }
+
+    fn read_session_registry(
+        &self,
+    ) -> std::sync::RwLockReadGuard<'_, HashMap<String, LocalChatHarnessKind>> {
+        self.session_registry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write_session_registry(
+        &self,
+    ) -> std::sync::RwLockWriteGuard<'_, HashMap<String, LocalChatHarnessKind>> {
+        self.session_registry
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

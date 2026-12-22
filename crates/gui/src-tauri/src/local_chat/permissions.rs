@@ -644,20 +644,56 @@ impl PermissionBridge {
             return;
         }
 
-        match response_rx.recv() {
-            Ok(decision) => {
-                if let Err(err) = Self::write_permission_socket_decision(&mut stream, &decision) {
-                    let _ = Self::write_permission_socket_error(
-                        &mut stream,
-                        format!("failed to serialize permission decision: {err}"),
-                    );
+        self.await_permission_socket_decision(&mut stream, &request_id, response_rx);
+    }
+
+    #[cfg(unix)]
+    fn await_permission_socket_decision(
+        &self,
+        stream: &mut std::os::unix::net::UnixStream,
+        request_id: &str,
+        response_rx: std::sync::mpsc::Receiver<LocalPermissionDecision>,
+    ) {
+        let _ = stream.set_nonblocking(true);
+        let mut peer_probe = [0u8; 1];
+        loop {
+            match response_rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(decision) => {
+                    let _ = stream.set_nonblocking(false);
+                    if let Err(err) = Self::write_permission_socket_decision(stream, &decision) {
+                        let _ = Self::write_permission_socket_error(
+                            stream,
+                            format!("failed to serialize permission decision: {err}"),
+                        );
+                    }
+                    return;
                 }
-            }
-            Err(_) => {
-                let _ = Self::write_permission_socket_error(
-                    &mut stream,
-                    "permission request was cancelled".to_string(),
-                );
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    match std::io::Read::read(stream, &mut peer_probe) {
+                        Ok(0) => {
+                            self.remove_pending_request(request_id);
+                            return;
+                        }
+                        Ok(_) => {}
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(_) => {
+                            self.remove_pending_request(request_id);
+                            return;
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = Self::write_permission_socket_error(
+                        stream,
+                        "permission request was cancelled".to_string(),
+                    );
+                    return;
+                }
             }
         }
     }
@@ -1037,7 +1073,7 @@ fn requested_command(request: &ControlRequestEnvelope) -> Option<&str> {
         .and_then(serde_json::Value::as_str)
 }
 
-fn local_decision_to_control_resolution(
+pub(crate) fn local_decision_to_control_resolution(
     request: &ControlRequestEnvelope,
     decision: LocalPermissionDecision,
 ) -> Result<ControlResolution, HarnessError> {

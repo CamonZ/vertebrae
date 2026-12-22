@@ -136,6 +136,7 @@ pub(crate) struct InteractiveSession {
     pub(crate) events: Arc<LocalChatHarnessEventSink>,
     policy: &'static Policy,
     bridge: PermissionBridge,
+    runtime: Runtime,
     observer: std::sync::OnceLock<Box<dyn SessionObserver>>,
     provider: Option<LocalChatProviderSelection>,
 }
@@ -196,6 +197,7 @@ impl InteractiveSession {
                 weak.clone(),
             )),
             bridge: runtime.permission_bridge(),
+            runtime: runtime.clone(),
             observer: Default::default(),
         })
     }
@@ -384,6 +386,7 @@ impl InteractiveSession {
                 entries.remove(self.id());
             }
         }
+        self.runtime.notify_exit();
     }
 
     fn begin_close(&self) -> Option<Arc<dyn SessionHandle>> {
@@ -529,7 +532,7 @@ impl InteractiveSession {
             return Ok(());
         }
         rx.await
-            .map_err(|_| Error::SessionNotFound(self.id().into()))?
+            .map_err(|_| Error::SendFailed("Session closed while sending turn".into()))?
     }
 
     async fn submit(

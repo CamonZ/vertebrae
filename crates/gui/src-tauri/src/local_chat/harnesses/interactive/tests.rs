@@ -335,3 +335,62 @@ async fn compaction_waits_for_controls_and_closes_on_adapter_failure() {
     assert!(fake.closed.load(Ordering::SeqCst));
     assert!(lock(&sessions.0).is_empty());
 }
+
+#[tokio::test]
+async fn send_returns_send_failed_when_session_terminates_in_flight() {
+    struct HangingSendHandle {
+        id: SessionId,
+        dispatched: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl SessionHandle for HangingSendHandle {
+        fn session_id(&self) -> &SessionId {
+            &self.id
+        }
+
+        fn provider_resume_id(&self) -> Option<&ProviderResumeId> {
+            None
+        }
+
+        async fn send(&self, _r: SendTurnRequest) -> Result<Arc<dyn TurnHandle>, HarnessError> {
+            self.dispatched.notify_one();
+            std::future::pending().await
+        }
+
+        async fn close(&self) -> Result<SessionCloseOutcome, HarnessError> {
+            Ok(SessionCloseOutcome {
+                status: SessionCloseStatus::Closed,
+                error: None,
+            })
+        }
+    }
+
+    let runtime = Runtime::inert_for_tests();
+    let sessions = Sessions::default();
+    let session = sessions
+        .reserve(&input(), &runtime, &ClaudeLocalChatHarness::POLICY)
+        .unwrap();
+    let dispatched = Arc::new(tokio::sync::Notify::new());
+    let handle = Arc::new(HangingSendHandle {
+        id: "id".into(),
+        dispatched: Arc::clone(&dispatched),
+    });
+    session.publish(handle).await.unwrap();
+
+    let send_session = Arc::clone(&session);
+    let send_task = tokio::spawn(async move {
+        send_session
+            .send("edit file once".into(), Settings::default())
+            .await
+    });
+
+    dispatched.notified().await;
+    session.terminal();
+
+    let result = send_task.await.unwrap();
+    assert!(
+        matches!(result, Err(Error::SendFailed(_))),
+        "expected SendFailed after in-flight termination, got {result:?}"
+    );
+}
