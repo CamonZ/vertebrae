@@ -1297,7 +1297,7 @@ async fn resume_after_restart(world: &mut GuiWorld) {
 
 async fn verify_resume_after_restart(world: &mut GuiWorld, outdated: bool) {
     let client = world.webdriver.as_ref().unwrap().lock().await;
-    gui_acceptance::wait_for_page(&client, "/tasks", world.project_slug.as_deref()).await;
+    gui_acceptance::open_tasks_from_landing(&client, world.project_slug.as_deref()).await;
     let before = persisted_discussion(&client, world.temp_dir.as_deref().unwrap()).await;
     let resume_id = before["providerResumeId"]
         .as_str()
@@ -2642,7 +2642,7 @@ async fn capture_sessionless_tool_thread(world: &mut GuiWorld) {
 #[then("I can start the restored discussion on the recorded tool patch")]
 async fn ask_restored_tool_thread(world: &mut GuiWorld) {
     let client = world.webdriver.as_ref().unwrap().lock().await;
-    gui_acceptance::wait_for_page(&client, "/tasks", world.project_slug.as_deref()).await;
+    gui_acceptance::open_tasks_from_landing(&client, world.project_slug.as_deref()).await;
     if client
         .find(Locator::Css("[data-testid='local-chat-mini-panel']"))
         .await

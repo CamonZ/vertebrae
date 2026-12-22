@@ -2,7 +2,7 @@ import { testProjectScope } from "./test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
-import { createMemoryRouter, Navigate, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import * as React from "react";
 import { isValidElement } from "react";
 import { queryClient } from "./query/queryClient";
@@ -78,6 +78,7 @@ import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { TasksPage } from "./pages/TasksPage";
 import { DaemonsPage } from "./pages/DaemonsPage";
 import { appRoutes } from "./router";
+import { RAIL_DESTINATIONS } from "./utils/appDestinations";
 import { MachineGuard } from "./machineSetup/FirstRun";
 import { chooseDropdownValue } from "./test/dropdown";
 
@@ -87,10 +88,6 @@ import { chooseDropdownValue } from "./test/dropdown";
 function createTestRouter(initialEntries: string[]) {
   return createMemoryRouter(
     [
-      {
-        path: "/",
-        element: <Navigate to="/tasks" replace />,
-      },
       {
         path: "/design",
         element: <WorkflowAtlas />,
@@ -453,24 +450,6 @@ describe("Router Acceptance Tests", () => {
     });
   });
 
-  describe("Default route redirect", () => {
-    it("'/' redirects to '/tasks'", async () => {
-      const router = createTestRouter(["/"]);
-
-      render(
-        <TestWrapper>
-          <RouterProvider router={router} />
-        </TestWrapper>
-      );
-
-      await waitFor(() => {
-        expect(
-          screen.getByRole("heading", { name: "Tasks" })
-        ).toBeInTheDocument();
-      });
-    });
-  });
-
   describe("Daemons route", () => {
     it("renders the account-scoped fleet directly without a selected project", async () => {
       const router = createTestRouter(["/daemons"]);
@@ -485,6 +464,17 @@ describe("Router Acceptance Tests", () => {
         expect(screen.getByTestId("daemon-fleet-empty")).toBeInTheDocument();
       });
       expect(screen.getByTestId("daemons-page")).toBeInTheDocument();
+    });
+  });
+
+  describe("Landing page", () => {
+    it("opens on the first rail destination, Attention", () => {
+      const children = appRoutes.flatMap((route) => route.children ?? []);
+      const landing = children.find((child) => child.index)?.element;
+      const [first] = RAIL_DESTINATIONS;
+
+      expect(first).toMatchObject({ id: "attention", route: "/attention" });
+      expect(isValidElement<{ to: string }>(landing) && landing.props.to).toBe("/attention");
     });
   });
 

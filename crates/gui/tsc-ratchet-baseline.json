@@ -716,7 +716,7 @@
       "tsc": 2
     },
     "src/components/TaskList/TaskTreeNode.test.tsx": {
-      "tsc": 5
+      "tsc": 4
     },
     "src/components/TaskList/TaskTreeNode.tsx": {
       "tsc": 1

@@ -1,10 +1,7 @@
 import type { ReactNode } from "react";
-import type { Task, TaskRun } from "../../bindings";
+import type { Task } from "../../bindings";
 import type { TaskLocation } from "../../utils/taskLocation";
-import { taskLocationStepLabel, taskLocationWorkflowLabel } from "../../utils/taskLocation";
-import { formatStepName } from "../../utils/formatStepName";
-import { locationCrumb } from "./locationCrumb";
-import { IdChip, RunChip } from "../shared/HearthPrimitives";
+import { IdChip } from "../shared/HearthPrimitives";
 import { Spinner } from "../Spinner";
 import { OverflowMenu } from "../molecules/OverflowMenu";
 import { CloseIcon, ICON_BUTTON_CLASS, IconButton, PanelHeader, PlayIcon, StopIcon, WidePanelButton } from "../panels";
@@ -22,7 +19,6 @@ interface RunControlsSummary {
 export interface TaskDetailHeaderProps {
   taskData: Task | null;
   taskLocation: TaskLocation;
-  activeRun: TaskRun | null;
   crossProjectLabel: string | null;
   onTitleSave: (value: string) => Promise<void>;
   runControls: RunControlsSummary;
@@ -99,13 +95,9 @@ function HeaderControls(p: TaskDetailHeaderProps) {
 
 function HeaderMetadata({
   taskData,
-  taskLocation,
-  activeRun,
   crossProjectLabel,
 }: {
   taskData: Task;
-  taskLocation: TaskLocation;
-  activeRun: TaskRun | null;
   crossProjectLabel: string | null;
 }) {
   return (
@@ -117,19 +109,6 @@ function HeaderMetadata({
             {crossProjectLabel}
           </span>
         </MetaItem>
-      )}
-      {taskLocation.status !== "unassigned" && (
-        <MetaItem>
-          <span data-testid="task-detail-location" className="text-meta text-[var(--color-fg-mute)]">
-            {locationCrumb(
-              taskLocationWorkflowLabel(taskLocation),
-              formatStepName(taskLocationStepLabel(taskLocation), "Unavailable"),
-            )}
-          </span>
-        </MetaItem>
-      )}
-      {activeRun && (
-        <RunChip status={activeRun.status} small data-testid="task-detail-run-status" data-run-status={activeRun.status} />
       )}
     </>
   );
@@ -159,8 +138,6 @@ export function TaskDetailHeader(props: TaskDetailHeaderProps) {
         taskData ? (
           <HeaderMetadata
             taskData={taskData}
-            taskLocation={props.taskLocation}
-            activeRun={props.activeRun}
             crossProjectLabel={props.crossProjectLabel}
           />
         ) : null

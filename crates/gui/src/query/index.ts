@@ -12,6 +12,7 @@ export {
 export {
   TASK_RUN_HISTORY_PAGE_SIZE,
   reconcileTaskRunHistory,
+  openTaskRunHistoryQueryOptions,
   taskRunHistoryQueryOptions,
   upsertTaskRunInHistoryCache,
 } from "./taskRunHistoryQueries";

@@ -1,0 +1,100 @@
+.attention-heading {
+  padding: var(--s-3) var(--s-5) var(--s-1);
+  font-family: var(--sans);
+  font-size: var(--text-secondary);
+  font-weight: 500;
+  color: var(--fg-mute);
+}
+
+.attention-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 2fr) minmax(0, 3fr) 124px;
+  align-items: center;
+  column-gap: var(--s-2);
+  min-height: 36px;
+  padding: 0 var(--s-5);
+}
+
+.attention-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.attention-row.sel {
+  background: var(--selection);
+}
+
+.attention-row.sel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+
+.attention-title {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--sans);
+  font-size: var(--text-content);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.attention-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.attention-row .t-id,
+.attention-action {
+  position: relative;
+  z-index: 1;
+}
+
+.attention-action {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.attention-quiet {
+  padding: var(--s-3) var(--s-5);
+  font-size: var(--text-content);
+  color: var(--fg-mute);
+}
+
+.attention-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-5);
+  font-size: var(--text-secondary);
+  color: var(--err);
+  background: var(--err-wash);
+}
+
+@container task-list (max-width: 720px) {
+  .attention-row {
+    grid-template-columns: 14px auto minmax(0, 1fr) auto;
+    padding-block: var(--s-2);
+  }
+
+  .attention-row .task-summary {
+    grid-area: 2 / 2 / auto / 4;
+  }
+
+  .attention-action {
+    grid-area: 1 / 4 / span 2;
+  }
+
+  .attention-action:empty {
+    display: none;
+  }
+}

@@ -205,7 +205,6 @@ describe("TaskDetailPanel", () => {
     renderPanel({ id: "860cde1b-9093-42ff-a19d-7453f3b7891b", parent_id: "parent-1" }, null, onClose, onTaskSelect);
 
     expect(screen.getByTestId("task-detail-id")).toHaveTextContent("860cde1b");
-    expect(screen.getByTestId("task-detail-location")).toHaveTextContent("In progress");
     expect(screen.getByTestId("property-level")).toHaveTextContent("Task");
     expect(screen.getByTestId("property-priority")).toHaveTextContent("Medium");
     expect(screen.getByTestId("property-tags")).toHaveTextContent("tag1");

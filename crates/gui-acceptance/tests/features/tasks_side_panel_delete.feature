@@ -7,7 +7,7 @@ Feature: Tasks side panel deletion
     Then the GUI should show "Side Panel Detail Task" within 10 seconds
     When I click on the element containing text "Side Panel Detail Task"
     Then the GUI should show an element with test id "task-detail-panel" within 5 seconds
-    And the GUI should not show an element with test id "task-detail-run-status" within 5 seconds
+    And the GUI should show an element with test id "task-detail-summary" within 5 seconds
 
   Scenario: Delete a task through the Tasks side-panel button
     Given the GUI is showing the task list

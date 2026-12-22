@@ -148,7 +148,7 @@ async fn peer_client(address: &str, home: &Path, slug: &str) -> Client {
         .connect(address)
         .await
         .expect("launch isolated review catalog GUI");
-    gui_acceptance::wait_for_page(&client, "/tasks", Some(slug)).await;
+    gui_acceptance::open_tasks_from_landing(&client, Some(slug)).await;
     client
 }
 

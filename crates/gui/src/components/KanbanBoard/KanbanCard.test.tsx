@@ -64,7 +64,7 @@ describe("KanbanCard", () => {
       );
     });
 
-    it("shows only the title and id — no step, workflow, tags, or run chip", () => {
+    it("keeps tags, priority and run chips off the card", () => {
       const task = createMockTask({
         title: "Compact card",
         workflow_name: "CI Pipeline",

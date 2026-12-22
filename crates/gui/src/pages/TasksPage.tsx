@@ -11,6 +11,7 @@ import { useExpandedNodes } from "../hooks/useExpandedNodes";
 import { useShellHeader } from "../hooks/useShellHeader";
 import { useSummaryExpanded } from "../hooks/useSummaryExpanded";
 import { TaskTreeView } from "../components/TaskList";
+import { TaskSummaryProvider } from "../components/TaskSummary/TaskSummaryProvider";
 import { PaletteSearchButton } from "../components/molecules/PaletteSearchButton";
 import { Dropdown } from "../components/molecules/Dropdown";
 import { ScopeChip } from "../components/molecules/ScopeChip";
@@ -180,12 +181,14 @@ export function TasksPage() {
             <PaletteSearchButton label="Search tasks" data-testid="task-search-button" />
           </div>
           <div className="list">
-            <TaskTreeView
-              hierarchy={hierarchy} isLoading={isLoading && tasks.length === 0} error={error}
-              selectedTaskId={selectedTaskId} onTaskSelect={handleTaskSelect}
-              expandedNodes={expandedNodes} hideCompleted={hideCompleted}
-              filtering={filtering} summaryExpanded={summaryExpanded}
-            />
+            <TaskSummaryProvider>
+              <TaskTreeView
+                hierarchy={hierarchy} isLoading={isLoading && tasks.length === 0} error={error}
+                selectedTaskId={selectedTaskId} onTaskSelect={handleTaskSelect}
+                expandedNodes={expandedNodes} hideCompleted={hideCompleted}
+                filtering={filtering} summaryExpanded={summaryExpanded}
+              />
+            </TaskSummaryProvider>
           </div>
         </div>
       </div>

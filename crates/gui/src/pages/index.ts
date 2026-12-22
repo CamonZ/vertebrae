@@ -1,3 +1,4 @@
+export { AttentionPage } from "./AttentionPage";
 export { TasksPage } from "./TasksPage";
 export { ArtifactsPage } from "./ArtifactsPage";
 export { SettingsPage } from "./SettingsPage";

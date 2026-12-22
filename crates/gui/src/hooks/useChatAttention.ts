@@ -33,7 +33,7 @@ export function useChatAttention(sessionId: string): ChatAttention {
 }
 
 /** Chats that count toward "N need you": not discussions or child threads. */
-const counted = (session: ChatSession) =>
+export const counted = (session: ChatSession) =>
   !session.discussion && !session.providerChild;
 
 /**

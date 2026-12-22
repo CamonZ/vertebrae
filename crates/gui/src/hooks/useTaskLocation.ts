@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { commands, type Step, type Task, type Workflow } from "../bindings";
+import { commands, type ProjectScope, type Step, type Task, type Workflow } from "../bindings";
 import { queryKeys, unwrapCommand } from "../query";
 import {
   SELECTED_PROJECT_TARGET,
@@ -7,6 +7,16 @@ import {
   type ProjectTarget,
 } from "../query/projectTarget";
 import { resolveTaskLocation, type TaskLocation } from "../utils/taskLocation";
+
+export const stepQueryOptions = (scope: ProjectScope | null, stepId: string) => ({
+  queryKey: queryKeys.steps.byId(scope, stepId),
+  queryFn: () => unwrapCommand(commands.getStep(stepId, scope)),
+});
+
+export const workflowsQueryOptions = (scope: ProjectScope | null) => ({
+  queryKey: queryKeys.workflows.list(scope),
+  queryFn: () => unwrapCommand(commands.listWorkflows(scope)),
+});
 
 function selectTaskLocation(
   task: Task | null | undefined,
@@ -34,14 +44,12 @@ export function useTaskLocation(
   const workflowId = task?.workflow_id ?? "";
 
   const stepQuery = useQuery({
-    queryKey: queryKeys.steps.byId(scope, stepId),
-    queryFn: () => unwrapCommand(commands.getStep(stepId, scope)),
+    ...stepQueryOptions(scope, stepId),
     enabled: canQuery && Boolean(stepId),
   });
 
   const workflowsQuery = useQuery({
-    queryKey: queryKeys.workflows.list(scope),
-    queryFn: () => unwrapCommand(commands.listWorkflows(scope)),
+    ...workflowsQueryOptions(scope),
     enabled: canQuery && Boolean(stepId || workflowId),
   });
 

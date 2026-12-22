@@ -7,6 +7,7 @@ import {
   hearthStepKind,
   hearthStepStyle,
 } from "../WorkflowPipeline/stepTypeStyling";
+import { TaskSummaryLine } from "../TaskSummary/TaskSummaryLine";
 import { Glyph, IdChip } from "../shared/HearthPrimitives";
 
 interface KanbanCardProps {
@@ -82,15 +83,18 @@ export function KanbanCard({
       }}
     >
       <Glyph level={task.level} accent={runChip?.state === "running"} />
-      <h3
-        className={`min-w-0 flex-1 leading-snug text-[var(--color-fg)] line-clamp-2 ${
-          isEpic
-            ? "font-serif text-content font-normal italic tracking-tight"
-            : "text-content font-medium"
-        }`}
-      >
-        {task.title}
-      </h3>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <h3
+          className={`leading-snug text-[var(--color-fg)] line-clamp-2 ${
+            isEpic
+              ? "font-serif text-content font-normal italic tracking-tight"
+              : "text-content font-medium"
+          }`}
+        >
+          {task.title}
+        </h3>
+        <TaskSummaryLine taskId={task.id} className="wraps" />
+      </div>
       <IdChip
         id={task.id}
         kind="task"

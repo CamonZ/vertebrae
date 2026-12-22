@@ -1,0 +1,40 @@
+.task-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--sans);
+  font-size: var(--text-secondary);
+  color: var(--fg-mute);
+}
+
+.task-summary-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-summary-need {
+  color: var(--fg);
+}
+
+.task-summary[data-state="error"] .task-summary-need {
+  color: var(--err);
+}
+
+.task-summary[data-state="your-turn"] .task-summary-need {
+  color: var(--fg-soft);
+}
+
+.task-summary.wraps {
+  align-items: baseline;
+}
+
+.task-summary.wraps .task-summary-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+}

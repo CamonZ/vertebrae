@@ -97,10 +97,10 @@ describe("deriveChatAttention", () => {
   it("names blocked reasons and clears them once answered", () => {
     expect(derive([user("a"), permission("Bash")], undefined, { lifecycle: "streaming" })).toMatchObject({
       state: "blocked",
-      reason: "Permission: Bash",
+      reason: "Allow Bash?",
     });
-    expect(derive([user("a"), permission("ExitPlanMode")])).toMatchObject({ state: "blocked", reason: "Plan" });
-    expect(derive([user("a"), question()])).toMatchObject({ state: "blocked", reason: "Question" });
+    expect(derive([user("a"), permission("ExitPlanMode")])).toMatchObject({ state: "blocked", reason: "Approve the plan?" });
+    expect(derive([user("a"), question()])).toMatchObject({ state: "blocked", reason: "Reply to its question" });
     expect(derive([user("a"), permission("Bash", "resolved")]).state).toBe("idle");
     expect(derive([user("a"), question("resolved")], undefined, { lifecycle: "streaming" }).state).toBe("running");
   });
@@ -116,7 +116,7 @@ describe("deriveChatAttention", () => {
         draftUpdatedAt: null,
       },
     };
-    expect(derive([user("a")], undefined, gate)).toMatchObject({ state: "blocked", reason: "Gate", since: at(5) });
+    expect(derive([user("a")], undefined, gate)).toMatchObject({ state: "blocked", reason: "Answer the gate", since: at(5) });
     expect(derive([user("a")], undefined, { ...gate, lifecycle: "streaming" }).state).toBe("running");
   });
 

@@ -55,10 +55,12 @@ describe("task tree render isolation", () => {
     const next = buildTreeFromTasks([parent, changed, other], cache);
     view.rerender(<TaskTreeView {...props} hierarchy={next} />);
     expect(screen.getByText("Changed child")).toBeInTheDocument();
-    expect(screen.getByTestId("task-tree-node-run-chip")).toHaveAttribute(
-      "data-run-status",
-      "executing"
-    );
+    expect(
+      screen
+        .getByText("Changed child")
+        .closest('[role="treeitem"]')
+        ?.querySelector('[data-testid="task-tree-node-level-glyph"]')
+    ).toHaveAttribute("data-accent", "true");
     expect([
       ...new Set(
         vi

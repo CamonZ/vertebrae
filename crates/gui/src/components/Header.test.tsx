@@ -92,7 +92,8 @@ describe("Header (title bar)", () => {
     ["/tasks", "Tasks", true],
     ["/artifacts", "Artifacts", true],
     ["/daemons", "Daemons", true],
-    ["/design", "Atlas", true],
+    ["/attention", "Attention", true],
+    ["/design", "Workflows", true],
     ["/settings", "Settings", false],
   ])("names the project %s reads from under All projects", (route, label, projectScoped) => {
     window.history.pushState({}, "", route);

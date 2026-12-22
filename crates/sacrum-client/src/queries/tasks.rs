@@ -21,7 +21,10 @@ pub const TASK_FIELDS: &str = r#"
                 task_id
                 project_id
                 status
+                started_at
+                stop_requested_at
                 latest_step_execution_id
+                inserted_at
             }
         }
         rejection_reason
@@ -89,7 +92,10 @@ pub const TASK_SUMMARY_FIELDS: &str = r#"
                 task_id
                 project_id
                 status
+                started_at
+                stop_requested_at
                 latest_step_execution_id
+                inserted_at
             }
         }
     }
@@ -124,7 +130,10 @@ pub const TASK_LIST_FIELDS: &str = r#"
                 task_id
                 project_id
                 status
+                started_at
+                stop_requested_at
                 latest_step_execution_id
+                inserted_at
             }
         }
     }
@@ -574,6 +583,9 @@ mod tests {
     #[test]
     fn task_list_fields_include_list_contract_without_detail_associations() {
         let query = compact_graphql(TASK_LIST_FIELDS);
+        let (task_fields, active_run) = query
+            .split_once("active_run")
+            .expect("list fragment selects the active run");
 
         for field in [
             "id",
@@ -597,6 +609,13 @@ mod tests {
             assert!(query.contains(field), "list fragment is missing {field}");
         }
 
+        for run_field in ["status", "started_at", "stop_requested_at", "inserted_at"] {
+            assert!(
+                active_run.contains(run_field),
+                "active run is missing {run_field}"
+            );
+        }
+
         for detail_field in [
             "sections",
             "code_refs",
@@ -606,7 +625,7 @@ mod tests {
             "inserted_at",
         ] {
             assert!(
-                !query.contains(detail_field),
+                !task_fields.contains(detail_field),
                 "list fragment unexpectedly requests {detail_field}"
             );
         }

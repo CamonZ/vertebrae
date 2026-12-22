@@ -6,16 +6,13 @@ import type { useSummaryExpanded } from "../../hooks/useSummaryExpanded";
 import { computeVisibleChildren } from "../../utils/computeVisibleChildren";
 import { formatRelative } from "../../utils/formatRelative";
 import { attentionPriorityMark } from "../../utils/taskPriority";
-import { formatStepName } from "../../utils/formatStepName";
 import {
   deriveHearthStateBreakdown,
-  deriveRunStateChip,
   isActiveRunStatus,
 } from "../../utils/runState";
-import { Glyph, IdChip, RunChip } from "../shared/HearthPrimitives";
-
+import { Glyph, IdChip } from "../shared/HearthPrimitives";
+import { TaskSummaryLine } from "../TaskSummary/TaskSummaryLine";
 import { activeRunsFromTasks } from "../../hooks/useTaskRuns";
-import { useTaskLocation } from "../../hooks/useTaskLocation";
 
 interface TaskTreeNodeProps {
   node: TaskTreeNodeType;
@@ -30,109 +27,27 @@ interface TaskTreeNodeProps {
   activeRunsByTaskId?: ReadonlyMap<string, TaskRun>;
 }
 
-/**
- * The row's status, one slot for every state the scope chips count: an active
- * run shows its Hearth run chip; otherwise a dependency-blocked task shows
- * "Blocked", a completed task a quiet "Done", and an idle task the workflow
- * step it waits in. Terminal run history (stopped/failed) is not list state.
- */
-function RowStatus({
-  task,
-  runChip,
-  idleStep,
-}: {
-  task: Task;
-  runChip: ReturnType<typeof deriveRunStateChip>;
-  idleStep: string | null;
-}) {
-  if (runChip) {
-    return (
-      <RunChip
-        status={runChip.status}
-        label={runChip.label}
-        small
-        data-testid="task-tree-node-run-chip"
-        data-run-status={runChip.status ?? undefined}
-      />
-    );
-  }
-  if (task.completed_at) {
-    return (
-      <span
-        className="t-status done"
-        aria-label="Completed"
-        data-testid="task-tree-node-done-mark"
-      >
-        <svg
-          width="10"
-          height="10"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="3"
-          aria-hidden
-        >
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-        Done
-      </span>
-    );
-  }
-  if (task.run_controls?.disabled_reason_code === "blocked") {
-    return (
-      <span className="t-status blocked" data-testid="task-tree-node-blocked">
-        Blocked
-      </span>
-    );
-  }
-  if (idleStep) {
-    return (
-      <span className="t-status idle" data-testid="task-tree-node-idle-step">
-        {idleStep}
-      </span>
-    );
-  }
-  return null;
-}
-
-/**
- * Children progress for parents: a bar segmented by child state (done,
- * running, waiting, open) and "16 of 20 tickets done", with live counts
- * appended when children are running or waiting.
- */
 function ChildProgress({
   breakdown,
   total,
-  noun,
 }: {
   breakdown: ReturnType<typeof deriveHearthStateBreakdown>;
   total: number;
-  noun: string;
 }) {
   const { done, running, waiting } = breakdown;
   const pct = (value: number) => `${(value / total) * 100}%`;
+
   return (
-    <span className="t-progress" data-testid="task-tree-node-child-summary">
-      <span className="t-progress-bar" aria-hidden>
+    <span
+      className="t-progress"
+      aria-hidden
+      data-testid="task-tree-node-child-progress"
+    >
+      <span className="t-progress-bar">
         <span className="seg done" style={{ width: pct(done) }} />
         <span className="seg running" style={{ width: pct(running) }} />
         <span className="seg waiting" style={{ width: pct(waiting) }} />
       </span>
-      <span className="tabular-nums">
-        {done} of {total} {noun} done
-      </span>
-      {running > 0 && (
-        <span className="t-progress-live running tabular-nums">
-          {" "}
-          · {running} running
-        </span>
-      )}
-      {waiting > 0 && (
-        <span className="t-progress-live waiting tabular-nums">
-          {" "}
-          · {waiting} waiting
-        </span>
-      )}
     </span>
   );
 }
@@ -185,18 +100,6 @@ export function SummaryRow({
       <span className="sum-hint">{open ? "Hide" : "Show"}</span>
     </div>
   );
-}
-
-/** Plural noun for this node's children, by the children's level. */
-function childNoun(node: TaskTreeNodeType): string {
-  const childLevel = node.children[0]?.task.level ?? null;
-  const noun =
-    childLevel === "epic"
-      ? "epic"
-      : childLevel === "ticket"
-        ? "ticket"
-        : "task";
-  return node.children.length === 1 ? noun : `${noun}s`;
 }
 
 const MAX_TAGS = 3;
@@ -286,21 +189,9 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
     [activeRunsByTaskId, node]
   );
   const activeRun = localRuns.get(task.id) ?? null;
-  const runChip = deriveRunStateChip(activeRun);
   const activeRunStatus = activeRun?.status ?? null;
   const tags = task.tags ?? [];
   const showProgress = hasChildren && task.level !== "task";
-  // Step names are labels, shown only while a run is moving the task.
-  const stepLabel =
-    runChip?.isActive && task.step_name
-      ? formatStepName(task.step_name, "")
-      : null;
-  const location = useTaskLocation(task);
-  const idleStep =
-    location.status === "assigned"
-      ? formatStepName(location.stepName, "")
-      : null;
-
   const breakdown = useMemo(
     () =>
       deriveHearthStateBreakdown(
@@ -392,13 +283,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
             <ChildProgress
               breakdown={breakdown}
               total={node.children.length}
-              noun={childNoun(node)}
             />
-          )}
-          {stepLabel && (
-            <span className="t-step" data-testid="task-tree-node-step">
-              {stepLabel}
-            </span>
           )}
         </div>
         <span className="t-tags">
@@ -413,9 +298,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
             </span>
           )}
         </span>
-        <span className="t-status-col">
-          <RowStatus task={task} runChip={runChip} idleStep={idleStep} />
-        </span>
+        <TaskSummaryLine taskId={task.id} className="t-summary-col" />
         <span className="t-pri-col">
           {priority && (
             <span
