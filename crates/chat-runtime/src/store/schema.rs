@@ -1,0 +1,176 @@
+//! Versioned SQLite schema migrations driven by `PRAGMA user_version`.
+
+use rusqlite::Connection;
+
+use super::types::StoreError;
+
+/// Current SQLite schema version for `local-chat.db`.
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    harness TEXT NOT NULL,
+    model TEXT,
+    working_dir TEXT,
+    project_path TEXT,
+    provider_resume_id TEXT,
+    provider_parent_resume_id TEXT,
+    title TEXT,
+    lifecycle TEXT NOT NULL DEFAULT 'active',
+    status TEXT NOT NULL DEFAULT 'idle',
+    activity_status TEXT NOT NULL DEFAULT 'idle',
+    message_count INTEGER NOT NULL DEFAULT 0,
+    has_user_message INTEGER NOT NULL DEFAULT 0,
+    thread_total_tokens INTEGER,
+    parent_chat_id TEXT,
+    association_json TEXT,
+    discussion_binding_json TEXT,
+    gate_json TEXT,
+    steering_turn_ids_json TEXT,
+    queue_paused INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS turn_attempts (
+    request_id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL,
+    provider_turn_id TEXT,
+    prompt_text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'confirmed', 'completed', 'uncertain')),
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_turn_attempts_conversation
+    ON turn_attempts(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS queued_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(conversation_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_queued_messages_conversation_pos
+    ON queued_messages(conversation_id, position);
+
+CREATE TABLE IF NOT EXISTS acp_transcript_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(conversation_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_acp_transcript_conversation_seq
+    ON acp_transcript_entries(conversation_id, seq);
+
+CREATE TABLE IF NOT EXISTS pending_permissions (
+    permission_id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL,
+    turn_id TEXT,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_permissions_conversation
+    ON pending_permissions(conversation_id, status);
+
+CREATE TABLE IF NOT EXISTS annotations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    tool_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    subject_json TEXT,
+    payload_json TEXT NOT NULL,
+    record_json TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE(conversation_id, tool_id, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_annotations_conversation
+    ON annotations(conversation_id);
+
+CREATE TABLE IF NOT EXISTS catalog_outbox (
+    scope TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    tombstone INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (scope, entity_key)
+);
+
+CREATE TABLE IF NOT EXISTS catalog_sidecars (
+    kind TEXT NOT NULL,
+    sidecar_key TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (kind, sidecar_key)
+);
+
+CREATE TABLE IF NOT EXISTS app_state (
+    state_key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS migration_state (
+    stage TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    snapshot_dir TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quarantined_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_file TEXT NOT NULL,
+    record_ref TEXT NOT NULL,
+    error_message TEXT NOT NULL,
+    raw_content TEXT NOT NULL,
+    quarantined_at TEXT NOT NULL,
+    UNIQUE(source_file, record_ref)
+);
+"#;
+
+/// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
+/// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
+pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;",
+    )?;
+
+    let current: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+    if current > CURRENT_SCHEMA_VERSION {
+        return Err(StoreError::UnsupportedSchemaVersion {
+            found: current,
+            max_supported: CURRENT_SCHEMA_VERSION,
+        });
+    }
+
+    if current < 1 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA_V1)?;
+        tx.pragma_update(None, "user_version", 1_u32)?;
+        tx.commit()?;
+    }
+
+    let final_version: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+    Ok(final_version)
+}
