@@ -307,16 +307,40 @@ fn verify_ancestry_chain(state: &GuardState, peer_pid: u32) -> Result<(), String
     Ok(())
 }
 
+type RootProvider = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+#[derive(Clone)]
+enum RootSource {
+    AllowAll,
+    Static(Arc<Vec<PathBuf>>),
+    Dynamic(RootProvider),
+}
+
 /// Canonicalized project-root and worktree allowlist for `working_dir` and `worktree_path`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PathAuthorizer {
-    roots: Option<Arc<Vec<PathBuf>>>,
+    source: RootSource,
+}
+
+impl std::fmt::Debug for PathAuthorizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.source {
+            RootSource::AllowAll => f.write_str("PathAuthorizer::AllowAll"),
+            RootSource::Static(roots) => f
+                .debug_tuple("PathAuthorizer::Static")
+                .field(roots)
+                .finish(),
+            RootSource::Dynamic(_) => f.write_str("PathAuthorizer::Dynamic(..)"),
+        }
+    }
 }
 
 impl PathAuthorizer {
     /// Allow any path (explicit opt-in for unit tests that do not test path allowlisting).
     pub fn allow_all() -> Self {
-        Self { roots: None }
+        Self {
+            source: RootSource::AllowAll,
+        }
     }
 
     /// Restrict `working_dir` and `worktree_path` requests to paths that canonicalize
@@ -327,7 +351,17 @@ impl PathAuthorizer {
             .filter_map(|root| std::fs::canonicalize(&root).ok().or(Some(root)))
             .collect();
         Self {
-            roots: Some(Arc::new(canonical_roots)),
+            source: RootSource::Static(Arc::new(canonical_roots)),
+        }
+    }
+
+    /// Resolve authorized project roots dynamically on each authorization check.
+    ///
+    /// If the provider returns an empty list (no projects registered), all paths
+    /// are allowed, matching the zero-projects daemon startup behavior.
+    pub fn with_root_provider(provider: RootProvider) -> Self {
+        Self {
+            source: RootSource::Dynamic(provider),
         }
     }
 
@@ -340,8 +374,17 @@ impl PathAuthorizer {
             )
         })?;
 
-        let Some(roots) = &self.roots else {
-            return Ok(canonical);
+        let dynamic_roots;
+        let roots: &[PathBuf] = match &self.source {
+            RootSource::AllowAll => return Ok(canonical),
+            RootSource::Static(roots) => roots.as_slice(),
+            RootSource::Dynamic(provider) => {
+                dynamic_roots = provider();
+                if dynamic_roots.is_empty() {
+                    return Ok(canonical);
+                }
+                dynamic_roots.as_slice()
+            }
         };
 
         let requested_git_common_dir = canonical_git_common_dir(&canonical);

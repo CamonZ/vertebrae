@@ -4,10 +4,11 @@
 //! implementations live in the sibling modules re-exported below.
 
 use crate::local_chat::permissions::{LocalPermissionDecision, PermissionBridgeError};
+#[cfg(test)]
+use crate::local_chat::LocalChatSessionManager;
 use crate::local_chat::{
     infer_session_title, CreateLocalChatSessionInput, InferLocalChatSessionTitleInput,
     InferLocalChatSessionTitleOutput, LocalChatHarnessCatalog, LocalChatSessionError,
-    LocalChatSessionManager,
 };
 use crate::project_config::{ProjectConfig, SavedProject};
 use crate::types::{

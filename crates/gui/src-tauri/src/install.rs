@@ -217,6 +217,68 @@ pub(crate) fn install_added_upgrade_components() -> Result<(), CommandError> {
     Ok(())
 }
 
+fn stale_components_for_refresh(
+    status: &InstallationStatus,
+    worktree_mode: bool,
+) -> Vec<&'static str> {
+    [
+        (CLI_BIN, status.cli.needs_refresh),
+        (DAEMON_BIN, status.daemon.needs_refresh && !worktree_mode),
+        (GATE_BIN, status.gate.needs_refresh),
+        (SCORER_BIN, status.scorer.needs_refresh),
+    ]
+    .into_iter()
+    .filter_map(|(name, needs_refresh)| needs_refresh.then_some(name))
+    .collect()
+}
+
+/// Refresh any managed component whose bundled sidecar is newer than the
+/// staged binary (`needs_refresh == true`), keeping `vtb-daemon` version-locked
+/// with the desktop app after manual app upgrades.
+///
+/// In worktree dev mode (`VTB_WORKTREE_DAEMON_DIR` set), `vtb-daemon` is
+/// supervised by `scripts/worktree-daemon.py` and is not overwritten here.
+pub(crate) fn refresh_stale_managed_components() -> Result<bool, CommandError> {
+    let status = compute_status()?;
+    let worktree_mode = crate::local_daemon::worktree_directory().is_some();
+    let stale = stale_components_for_refresh(&status, worktree_mode);
+
+    if stale.is_empty() {
+        return Ok(false);
+    }
+
+    let mut daemon_refreshed = false;
+    let mut sources: Vec<(&str, PathBuf)> = Vec::with_capacity(stale.len());
+    for name in &stale {
+        if let Ok(source) = resolve_sidecar_path(name) {
+            if *name == DAEMON_BIN {
+                daemon_refreshed = true;
+            }
+            sources.push((*name, source));
+        }
+    }
+    if sources.is_empty() {
+        return Ok(false);
+    }
+
+    let pairs: Vec<(&str, &Path)> = sources
+        .iter()
+        .map(|(name, path)| (*name, path.as_path()))
+        .collect();
+    BinaryTransaction::activate(&pairs)
+        .map_err(installer_error)?
+        .commit();
+
+    if daemon_refreshed {
+        if let Err(error) = vertebrae_installer::relaunch_service_if_registered() {
+            log::warn!(
+                "[INSTALL] Refreshed vtb-daemon binary, but could not relaunch service: {error}"
+            );
+        }
+    }
+    Ok(true)
+}
+
 fn install_added_upgrade_component(name: &str, links: &Path) -> Result<(), CommandError> {
     let marker = upgrade_component_marker(name)?;
     if !path_is_missing(&marker)? {
@@ -871,5 +933,53 @@ mod tests {
             "error should guide the user toward rebuilding, got: {}",
             err.message
         );
+    }
+
+    fn component_with_refresh(needs_refresh: bool) -> ComponentStatus {
+        ComponentStatus {
+            installed_at_symlink: true,
+            needs_refresh,
+            symlink_path: "/tmp/bin/comp".into(),
+            on_path: true,
+        }
+    }
+
+    fn status_with_refresh(
+        cli: bool,
+        daemon: bool,
+        gate: bool,
+        scorer: bool,
+    ) -> InstallationStatus {
+        InstallationStatus {
+            cli: component_with_refresh(cli),
+            daemon: component_with_refresh(daemon),
+            gate: component_with_refresh(gate),
+            scorer: component_with_refresh(scorer),
+            service: ServiceState::Running { pid: 1234 },
+        }
+    }
+
+    #[test]
+    fn stale_components_refreshes_vtb_daemon_when_needs_refresh_is_true() {
+        let status = status_with_refresh(false, true, false, false);
+        assert_eq!(
+            stale_components_for_refresh(&status, false),
+            vec![DAEMON_BIN]
+        );
+    }
+
+    #[test]
+    fn stale_components_skips_vtb_daemon_in_worktree_dev_mode() {
+        let status = status_with_refresh(true, true, true, false);
+        assert_eq!(
+            stale_components_for_refresh(&status, true),
+            vec![CLI_BIN, GATE_BIN]
+        );
+    }
+
+    #[test]
+    fn stale_components_is_empty_when_nothing_needs_refresh() {
+        let status = status_with_refresh(false, false, false, false);
+        assert!(stale_components_for_refresh(&status, false).is_empty());
     }
 }

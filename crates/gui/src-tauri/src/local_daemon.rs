@@ -187,6 +187,94 @@ fn daemon_binary() -> Result<PathBuf, CommandError> {
     resolve_component(DAEMON_BINARY).ok_or_else(|| failure("vtb-daemon is not installed"))
 }
 
+fn resolve_daemon_binary_for_autostart() -> Result<PathBuf, CommandError> {
+    if worktree_directory().is_some() {
+        return crate::install::resolve_sidecar_path(DAEMON_BINARY);
+    }
+
+    resolve_component(DAEMON_BINARY)
+        .or_else(|| crate::install::resolve_sidecar_path(DAEMON_BINARY).ok())
+        .ok_or_else(|| failure("vtb-daemon is not installed"))
+}
+
+/// Ensure a local `vtb-daemon` process is running for local chat UDS IPC.
+///
+/// Respects `VTB_WORKTREE_DAEMON_DIR` in worktree dev mode, relaunches an
+/// already-registered OS service (`launchd` / `systemd`) when present, and
+/// falls back directly to spawning `vtb-daemon` in its own process group
+/// without installing a login service on unregistered machines. `vtb-daemon`
+/// itself holds an exclusive `DaemonHostLock` (`host.lock`), preventing dual
+/// daemons.
+pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
+    let binary = resolve_daemon_binary_for_autostart().map_err(|error| error.message)?;
+    if worktree_directory().is_some() {
+        return start_service(&binary).map_err(|error| error.message);
+    }
+
+    ensure_non_worktree_daemon_running(
+        &binary,
+        || {
+            vertebrae_installer::relaunch_service_if_registered()
+                .map_err(|error| format!("Could not restart the daemon service: {error}"))
+        },
+        spawn_detached_daemon,
+    )
+}
+
+fn ensure_non_worktree_daemon_running<R, S>(
+    binary: &Path,
+    relaunch_registered: R,
+    spawn_detached: S,
+) -> Result<(), String>
+where
+    R: FnOnce() -> Result<ServiceRelaunch, String>,
+    S: FnOnce(&Path) -> Result<(), String>,
+{
+    match relaunch_registered() {
+        Ok(ServiceRelaunch::NotRegistered) => {
+            log::info!(
+                "[LOCAL_DAEMON] OS service is not registered; spawning {} directly",
+                binary.display()
+            );
+            spawn_detached(binary)
+        }
+        Ok(relaunch) => {
+            log::info!("[LOCAL_DAEMON] Service relaunched: {relaunch:?}");
+            Ok(())
+        }
+        Err(service_error) => {
+            log::warn!(
+                "[LOCAL_DAEMON] Registered OS service relaunch failed ({service_error}); spawning {} directly",
+                binary.display()
+            );
+            spawn_detached(binary).map_err(|spawn_error| {
+                format!("{service_error}; direct spawn also failed: {spawn_error}")
+            })
+        }
+    }
+}
+
+fn spawn_detached_daemon(binary: &Path) -> Result<(), String> {
+    let mut command = Command::new(binary);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("Could not spawn {}: {error}", binary.display()))?;
+    log::info!(
+        "[LOCAL_DAEMON] Spawned detached vtb-daemon from {}",
+        binary.display()
+    );
+    Ok(())
+}
+
 fn enrollment_status(binary: &Path) -> Result<DaemonEnrollment, CommandError> {
     let output = Command::new(binary)
         .arg("enrollment-status")
@@ -531,5 +619,59 @@ mod tests {
 
         assert_eq!(bootstrap.daemon.name.as_deref(), Some("Studio 2"));
         server.verify().await;
+    }
+
+    #[test]
+    fn autostart_falls_back_to_detached_spawn_when_service_is_not_registered() {
+        let binary = PathBuf::from("/tmp/vtb-daemon");
+        let mut spawned: Option<PathBuf> = None;
+
+        ensure_non_worktree_daemon_running(
+            &binary,
+            || Ok(ServiceRelaunch::NotRegistered),
+            |path| {
+                spawned = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .expect("should fall back to detached spawn");
+
+        assert_eq!(spawned.as_deref(), Some(binary.as_path()));
+    }
+
+    #[test]
+    fn autostart_falls_back_to_detached_spawn_when_service_relaunch_errors() {
+        let binary = PathBuf::from("/tmp/vtb-daemon");
+        let mut spawned: Option<PathBuf> = None;
+
+        ensure_non_worktree_daemon_running(
+            &binary,
+            || Err("systemctl unavailable".to_owned()),
+            |path| {
+                spawned = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .expect("should fall back to detached spawn on relaunch error");
+
+        assert_eq!(spawned.as_deref(), Some(binary.as_path()));
+    }
+
+    #[test]
+    fn autostart_does_not_spawn_detached_when_registered_service_relaunches() {
+        let binary = PathBuf::from("/tmp/vtb-daemon");
+        let mut spawned = false;
+
+        ensure_non_worktree_daemon_running(
+            &binary,
+            || Ok(ServiceRelaunch::Restarted { pid: 42 }),
+            |_| {
+                spawned = true;
+                Ok(())
+            },
+        )
+        .expect("should succeed via registered service relaunch");
+
+        assert!(!spawned);
     }
 }

@@ -38,7 +38,7 @@ export const TOOL_ORDER: readonly ToolKey[] = [...REQUIRED_TOOLS, "scorer"];
 const AGENT_HARNESSES = ["claude", "codex"] as const;
 
 export const isToolAvailable = (component: ComponentStatus) =>
-  component.installed_at_symlink || component.on_path;
+  (component.installed_at_symlink || component.on_path) && !component.needs_refresh;
 
 const hasAllRequiredBinaries = (status: InstallationStatus) =>
   REQUIRED_TOOLS.every((key) => isToolAvailable(status[key]));

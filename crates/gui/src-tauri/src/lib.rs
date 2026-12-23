@@ -11,6 +11,7 @@ pub mod install;
 #[allow(dead_code)]
 pub(crate) mod local_backend;
 pub(crate) mod local_chat;
+pub use local_chat::{DaemonChatRuntimeClient, DaemonConnectionState};
 pub mod local_daemon;
 pub mod machine_assets;
 mod private_file;
@@ -253,6 +254,8 @@ define_command_groups! {
         commands::stop_orchestrator,
     ],
     handle_local_chat_utility_commands => [
+        commands::get_daemon_connection_state,
+        commands::reconnect_daemon_chat_runtime,
         commands::get_supported_local_chat_harnesses,
         commands::get_local_file_editors,
         commands::get_local_font_families,
@@ -429,6 +432,7 @@ macro_rules! registered_events {
             LocalChatBackgroundWorkEvent,
             LocalChatBackgroundRosterEvent,
             LocalChatAnnotationEvent,
+            local_chat::DaemonConnectionStateEvent,
             vertebrae_model::VertebraeModelSnapshot,
         ]
     };
@@ -505,6 +509,12 @@ fn setup_application(
             error.message
         );
     }
+    if let Err(error) = install::refresh_stale_managed_components() {
+        log::warn!(
+            "[STARTUP] Could not refresh stale managed components: {}",
+            error.message
+        );
+    }
 
     let provider_profiles = init_startup_telemetry_and_providers(app);
     app.manage(machine_assets::MachineAssetsState::provisioned());
@@ -531,30 +541,27 @@ fn setup_application(
         project_config,
     });
 
-    let annotation_store = LocalChatAnnotationStore::in_app_data_dir(local_chat::tauri_event_sink(
-        app.handle().clone(),
-    ));
-    let mut local_chat_manager_builder = LocalChatSessionManager::with_claude_startup_capabilities(
-        claude_startup_capabilities,
-        provider_profiles,
-    )
-    .with_annotation_store(annotation_store.clone());
-    match vertebrae_chat_runtime::store::LocalChatStore::open_default() {
-        Ok(store) => {
-            local_chat_manager_builder = local_chat_manager_builder.with_store(store);
-        }
-        Err(error) => {
-            log::warn!("[STARTUP] Local chat SQLite store unavailable: {error}");
-        }
-    }
-    let local_chat_manager = std::sync::Arc::new(local_chat_manager_builder);
-    local_chat_manager.prewarm_on(tauri::async_runtime::handle().inner());
-    let chat_runtime_client =
-        local_chat::InProcessChatRuntimeClient::new(std::sync::Arc::clone(&local_chat_manager));
-    local_chat::spawn_tauri_event_bridge(&chat_runtime_client, app.handle().clone());
+    let annotation_sink = local_chat::tauri_event_sink(app.handle().clone());
+    let annotation_store = match local_daemon::worktree_directory() {
+        Some(worktree_dir) => LocalChatAnnotationStore::new(
+            Ok(worktree_dir.join("local-chat-annotations")),
+            annotation_sink,
+        ),
+        None => LocalChatAnnotationStore::in_app_data_dir(annotation_sink),
+    };
+    let structured_run_manager =
+        std::sync::Arc::new(LocalChatSessionManager::with_claude_startup_capabilities(
+            claude_startup_capabilities,
+            provider_profiles,
+        ));
+    let chat_runtime_client = local_chat::DaemonChatRuntimeClient::new_default();
+    chat_runtime_client.spawn_supervisor(Some(app.handle().clone()));
     app.manage(chat_runtime_client);
+    app.manage(local_chat::StructuredRunRuntime::new(
+        structured_run_manager,
+    ));
     app.manage(annotation_store);
-    log::info!("[STARTUP] Local chat runtime client initialized");
+    log::info!("[STARTUP] Local chat daemon UDS runtime client initialized");
 
     match vertebrae_model::VertebraeModel::for_app(app.handle().clone()) {
         Ok(model) => {
@@ -654,9 +661,7 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
     if !matches!(event, RunEvent::ExitRequested { .. }) {
         return;
     }
-    log::info!("[SHUTDOWN] Closing active local chat harness sessions");
-    let chat_runtime = app_handle.state::<local_chat::InProcessChatRuntimeClient>();
-    tauri::async_runtime::block_on(chat_runtime.manager().shutdown());
+    log::info!("[SHUTDOWN] Disconnecting desktop UDS client (active chats continue in vtb-daemon)");
 
     log::info!("[SHUTDOWN] Closing Sacrum websocket");
     let socket = app_handle.state::<tokio::sync::Mutex<websocket_client::SacrumSocket>>();

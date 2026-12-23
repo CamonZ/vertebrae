@@ -70,8 +70,18 @@ describe("first run in the app shell", () => {
     expect(await screen.findByRole("heading", { name: "Add your first project" })).toBeInTheDocument();
   });
 
-  it("goes straight to the page when stale managed binaries are the only difference", async () => {
+  it("keeps the checklist when stale managed binaries need a refresh", async () => {
     world.machine = createFakeMachine({ ...readyMachine(), staleTools: true, agents: { claude: false, codex: false } });
+    initializeProjectScope(testProjectScope);
+    renderGuardedPage();
+
+    expect(await screen.findByRole("heading", { name: "Set up this machine" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Tasks" })).not.toBeInTheDocument();
+    await waitFor(() => { expect(screen.getByTestId("machine-row-tools-state")).toHaveTextContent("Needs setup"); });
+  });
+
+  it("goes straight to the page when optional agents are missing on a ready machine", async () => {
+    world.machine = createFakeMachine({ ...readyMachine(), agents: { claude: false, codex: false } });
     initializeProjectScope(testProjectScope);
     renderGuardedPage();
 

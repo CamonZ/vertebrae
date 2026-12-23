@@ -161,7 +161,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Acquire the daemon-lifetime lock and boot LocalHost unconditionally,
     // even when unenrolled, offline, or retired.
-    let daemon_host = Arc::new(DaemonHost::boot(Arc::new(LocalHost::new()))?);
+    let data_dir = vertebrae_daemon::resolve_daemon_data_dir()?;
+    let daemon_host = Arc::new(DaemonHost::boot_in(
+        &data_dir,
+        Arc::new(LocalHost::in_data_dir(&data_dir)),
+    )?);
     tracing::info!(
         lock_path = %daemon_host.lock_path().display(),
         "vtb-daemon LocalHost booted"
@@ -170,7 +174,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (projects, capabilities) = load_workflow_projects_and_capabilities();
 
     #[cfg(unix)]
-    let uds_server = bind_local_uds(daemon_host.local_host(), &projects)?;
+    let uds_server = bind_local_uds(&data_dir, daemon_host.local_host())?;
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {
@@ -203,17 +207,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(unix)]
 fn bind_local_uds(
+    data_dir: &std::path::Path,
     local_host: &LocalHost,
-    projects: &[ProjectEntry],
 ) -> Result<vertebrae_chat_runtime::UdsChatRuntimeServer, Box<dyn std::error::Error>> {
-    let data_dir = vertebrae_daemon::resolve_daemon_data_dir()?;
-    let authorized_roots: Vec<PathBuf> = projects.iter().map(|p| PathBuf::from(&p.path)).collect();
-    let authorizer = if authorized_roots.is_empty() {
-        vertebrae_chat_runtime::PathAuthorizer::allow_all()
-    } else {
-        vertebrae_chat_runtime::PathAuthorizer::with_roots(authorized_roots)
-    };
-    let server = local_host.bind_uds(&data_dir, authorizer)?;
+    let authorizer = vertebrae_chat_runtime::PathAuthorizer::with_root_provider(Arc::new(|| {
+        vertebrae_sacrum_client::load_config_file()
+            .unwrap_or_default()
+            .projects
+            .values()
+            .map(|section| PathBuf::from(&section.path))
+            .collect()
+    }));
+    let server = local_host.bind_uds(data_dir, authorizer)?;
     tracing::info!(
         socket_path = %server.socket_path().display(),
         "vtb-daemon LocalHost UDS server listening"

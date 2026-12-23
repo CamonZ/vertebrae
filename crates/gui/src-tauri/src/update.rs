@@ -334,10 +334,13 @@ fn finalize_activated_update(
     result.progress[GUI_PROGRESS].state = UpdateComponentState::PendingRelaunch;
     result.progress[GUI_PROGRESS].message = "Installed; GUI relaunch remains deferred".to_string();
     result.state = UpdateTransactionState::DeferredRelaunch;
-    result.recovery_action = Some(
+    result.recovery_action = Some(if daemon_changed {
+        "Update completed without a forced restart. vtb-daemon was updated; relaunch the GUI to reconnect on the matching version (the GUI will not fall back to an embedded writer)."
+            .to_string()
+    } else {
         "Update completed without a forced restart. Relaunch the GUI later to use the new GUI build."
-            .to_string(),
-    );
+            .to_string()
+    });
     result.restart_forced = false;
     emit_progress(app_handle, result);
     Ok(())

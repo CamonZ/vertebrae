@@ -162,7 +162,13 @@ impl CredentialRenewer for ScriptedRenewer {
 #[tokio::test]
 async fn workflow_host_unenrolled_keeps_local_host_serving_chats() {
     let data_dir = tempdir().unwrap();
-    let host = Arc::new(DaemonHost::boot_in(data_dir.path(), Arc::new(LocalHost::new())).unwrap());
+    let host = Arc::new(
+        DaemonHost::boot_in(
+            data_dir.path(),
+            Arc::new(LocalHost::in_data_dir(data_dir.path())),
+        )
+        .unwrap(),
+    );
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     let hooks = WorkflowHostHooks {
@@ -189,7 +195,13 @@ async fn workflow_host_unenrolled_keeps_local_host_serving_chats() {
 #[tokio::test]
 async fn workflow_host_unreachable_sacrum_retries_while_local_host_serves_chats() {
     let data_dir = tempdir().unwrap();
-    let host = Arc::new(DaemonHost::boot_in(data_dir.path(), Arc::new(LocalHost::new())).unwrap());
+    let host = Arc::new(
+        DaemonHost::boot_in(
+            data_dir.path(),
+            Arc::new(LocalHost::in_data_dir(data_dir.path())),
+        )
+        .unwrap(),
+    );
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     // Bind and immediately drop a TCP listener to get an unreachable port.
@@ -233,7 +245,13 @@ async fn workflow_host_unreachable_sacrum_retries_while_local_host_serves_chats(
 #[tokio::test]
 async fn workflow_host_connects_refreshes_credentials_and_retires_while_local_host_serves_chats() {
     let data_dir = tempdir().unwrap();
-    let host = Arc::new(DaemonHost::boot_in(data_dir.path(), Arc::new(LocalHost::new())).unwrap());
+    let host = Arc::new(
+        DaemonHost::boot_in(
+            data_dir.path(),
+            Arc::new(LocalHost::in_data_dir(data_dir.path())),
+        )
+        .unwrap(),
+    );
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let (endpoint, server_handle) = spawn_mock_phoenix_server().await;
 
@@ -310,8 +328,15 @@ async fn second_daemon_against_same_data_dir_fails_cleanly_on_lock() {
     let sentinel = data_dir.path().join("state.txt");
     std::fs::write(&sentinel, "intact").unwrap();
 
-    let first = DaemonHost::boot_in(data_dir.path(), Arc::new(LocalHost::new())).unwrap();
-    let second = DaemonHost::boot_in(data_dir.path(), Arc::new(LocalHost::new()));
+    let first = DaemonHost::boot_in(
+        data_dir.path(),
+        Arc::new(LocalHost::in_data_dir(data_dir.path())),
+    )
+    .unwrap();
+    let second = DaemonHost::boot_in(
+        data_dir.path(),
+        Arc::new(LocalHost::in_data_dir(data_dir.path())),
+    );
     assert!(matches!(second, Err(HostLockError::AlreadyRunning { .. })));
 
     // Existing state in data_dir is untouched.

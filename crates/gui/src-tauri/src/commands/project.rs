@@ -82,17 +82,28 @@ pub async fn save_sacrum_settings(
 #[tauri::command]
 #[specta::specta]
 pub async fn initialize_project(
-    chat_runtime: State<'_, crate::local_chat::InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, crate::local_chat::DaemonChatRuntimeClient>,
     path: String,
     name: Option<String>,
     numbering: TicketNumbering,
 ) -> Result<InitializeProjectResult, CommandError> {
-    let capabilities =
-        installed_harness_capabilities(&chat_runtime.manager().catalog().await.map_err(
-            |error| CommandError {
-                message: error.to_string(),
-            },
-        )?);
+    use crate::local_chat::{ChatRuntimeClient, ChatRuntimeSnapshot, ChatRuntimeSnapshotQuery};
+    let catalog = match chat_runtime
+        .query_snapshot(ChatRuntimeSnapshotQuery::Catalog)
+        .await
+        .map_err(|error| CommandError {
+            message: error.to_string(),
+        })? {
+        ChatRuntimeSnapshot::Catalog(catalog) => catalog,
+        ChatRuntimeSnapshot::ActiveConversations(_)
+        | ChatRuntimeSnapshot::Conversation(_)
+        | ChatRuntimeSnapshot::PendingPermissions(_) => {
+            return Err(CommandError {
+                message: "unexpected snapshot response for catalog query".to_string(),
+            });
+        }
+    };
+    let capabilities = installed_harness_capabilities(&catalog);
     initialize_project_inner(path, name, &numbering, capabilities).await
 }
 

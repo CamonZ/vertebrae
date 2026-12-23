@@ -6,6 +6,27 @@
 //! Tauri dependencies.
 
 pub(crate) mod session_index;
+pub(crate) mod uds_bridge;
+
+pub use uds_bridge::{DaemonChatRuntimeClient, DaemonConnectionState, DaemonConnectionStateEvent};
+
+/// Non-persistent runtime strictly for one-shot structured runs (review stories)
+/// and title inference. Never attaches `LocalChatStore` (`local-chat.db`) and
+/// never hosts interactive chat sessions.
+#[derive(Clone)]
+pub struct StructuredRunRuntime {
+    manager: Arc<LocalChatSessionManager>,
+}
+
+impl StructuredRunRuntime {
+    pub fn new(manager: Arc<LocalChatSessionManager>) -> Self {
+        Self { manager }
+    }
+
+    pub fn manager(&self) -> &Arc<LocalChatSessionManager> {
+        &self.manager
+    }
+}
 
 pub use vertebrae_chat_runtime::{
     acp_transcript, annotations, file_history, gate, harnesses, infer_session_title, permissions,
@@ -113,6 +134,7 @@ pub(crate) fn tauri_event_sink(app_handle: tauri::AppHandle) -> LocalChatEventSi
     }))
 }
 
+#[allow(dead_code)]
 /// Forward `ChatRuntimeClient::subscribe_events()` onto Tauri's `AppHandle`.
 pub(crate) fn spawn_tauri_event_bridge(
     client: &InProcessChatRuntimeClient,

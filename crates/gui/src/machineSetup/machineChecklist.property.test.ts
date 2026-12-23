@@ -128,7 +128,8 @@ function drawSnapshot(tc: TC): MachineSnapshot {
   };
 }
 
-const found = (component: ComponentStatus) => component.installed_at_symlink || component.on_path;
+const found = (component: ComponentStatus) =>
+  (component.installed_at_symlink || component.on_path) && !component.needs_refresh;
 
 function expectedToolsOk(tools: MachineSnapshot["tools"]) {
   if (tools.status !== "ok") return tools.status === "error";
@@ -166,7 +167,7 @@ describe("machine setup readiness", () => {
     }, { testCases: 300 });
   });
 
-  test("ignores agents, skills, the optional scorer and stale managed binaries", () => {
+  test("ignores agents, skills and the optional scorer", () => {
     hegel.test((tc) => {
       const snapshot = drawSnapshot(tc);
       const tools = snapshot.tools.status === "ok"
@@ -175,7 +176,6 @@ describe("machine setup readiness", () => {
             data: {
               ...snapshot.tools.data,
               scorer: drawComponent(tc),
-              cli: { ...snapshot.tools.data.cli, needs_refresh: tc.draw(gs.booleans()) },
             },
           }
         : snapshot.tools;

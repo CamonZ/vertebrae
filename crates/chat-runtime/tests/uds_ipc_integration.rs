@@ -569,6 +569,89 @@ async fn path_authorization_accepts_valid_sibling_git_worktree() {
 }
 
 #[tokio::test]
+async fn security_dynamic_root_provider_authorizes_projects_added_after_bind() {
+    let tmp = short_tempdir();
+    let proj1 = tmp.path().join("proj-1");
+    let proj2 = tmp.path().join("proj-2");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&proj1).expect("create proj-1");
+    std::fs::create_dir_all(&proj2).expect("create proj-2");
+    std::fs::create_dir_all(&outside).expect("create outside");
+
+    let roots = Arc::new(std::sync::RwLock::new(vec![proj1.clone()]));
+    let roots_for_provider = Arc::clone(&roots);
+
+    let sock_path = uds::socket_path(tmp.path());
+    let manager = build_mock_manager();
+    let in_process = InProcessChatRuntimeClient::new(Arc::clone(&manager));
+    let config = UdsServerConfig::new(sock_path.clone()).with_path_authorizer(
+        PathAuthorizer::with_root_provider(Arc::new(move || {
+            roots_for_provider
+                .read()
+                .expect("read dynamic roots")
+                .clone()
+        })),
+    );
+    let server = UdsChatRuntimeServer::bind(in_process, config).expect("bind UDS server");
+
+    let client = UdsChatRuntimeClient::connect(&sock_path)
+        .await
+        .expect("connect");
+
+    // Initially registered project is authorized.
+    client
+        .send_command(ChatRuntimeCommand::CreateSession(create_session_input(
+            "dyn-proj1",
+            &proj1,
+        )))
+        .await
+        .expect("proj-1 should be authorized");
+
+    // Unregistered proj-2 is rejected before it is added.
+    let err = client
+        .send_command(ChatRuntimeCommand::CreateSession(create_session_input(
+            "dyn-proj2-before",
+            &proj2,
+        )))
+        .await
+        .expect_err("proj-2 should be rejected before registration");
+    assert!(
+        err.to_string().contains("outside authorized project roots"),
+        "unexpected error: {err}"
+    );
+
+    // Register proj-2 dynamically after server bind.
+    roots
+        .write()
+        .expect("write dynamic roots")
+        .push(proj2.clone());
+
+    // Newly registered proj-2 is now authorized.
+    client
+        .send_command(ChatRuntimeCommand::CreateSession(create_session_input(
+            "dyn-proj2-after",
+            &proj2,
+        )))
+        .await
+        .expect("proj-2 should be authorized after dynamic registration");
+
+    // Still-unregistered outside path remains rejected.
+    let err = client
+        .send_command(ChatRuntimeCommand::CreateSession(create_session_input(
+            "dyn-outside",
+            &outside,
+        )))
+        .await
+        .expect_err("outside path must remain rejected");
+    assert!(
+        err.to_string().contains("outside authorized project roots"),
+        "unexpected error: {err}"
+    );
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn security_child_shell_in_agent_process_group_is_rejected() {
     let tmp = short_tempdir();
     let sock_path = uds::socket_path(tmp.path());

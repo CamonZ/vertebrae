@@ -16,8 +16,8 @@ mod prompt;
 
 use crate::commands::{require_active_ticket, AppState, CommandError};
 use crate::local_chat::{
-    InProcessChatRuntimeClient, LocalChatHarnessKind, LocalChatSessionManager, RunProgress,
-    RunStop, StructuredRunInput,
+    LocalChatHarnessKind, LocalChatSessionManager, RunProgress, RunStop, StructuredRunInput,
+    StructuredRunRuntime,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -323,7 +323,7 @@ async fn context(
 pub async fn generate_review_story(
     app: AppHandle,
     state: State<'_, AppState>,
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, StructuredRunRuntime>,
     request: ReviewStoryRequest,
 ) -> Result<ReviewStoryDraft, CommandError> {
     request.pr.validate()?;
@@ -349,7 +349,7 @@ pub async fn generate_review_story(
 pub async fn amend_review_story(
     app: AppHandle,
     state: State<'_, AppState>,
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, StructuredRunRuntime>,
     request: ReviewStoryRequest,
     story: StoryOutline,
 ) -> Result<ReviewStoryAmendment, CommandError> {
@@ -375,7 +375,7 @@ pub async fn amend_review_story(
 #[tauri::command]
 #[specta::specta]
 pub fn stop_review_story(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, StructuredRunRuntime>,
     request_id: String,
 ) -> bool {
     chat_runtime.manager().stop_structured_run(&request_id)
