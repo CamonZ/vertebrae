@@ -297,7 +297,6 @@ define_command_groups! {
         commands::load_local_chat_queues,
         commands::acp_transcript::load_acp_transcript,
         commands::acp_transcript::recover_acp_transcript,
-        commands::acp_transcript::save_acp_transcript,
     ],
     handle_review_anchor_and_thread_commands => [
         commands::chat_catalog::check_review_anchor_worktree,

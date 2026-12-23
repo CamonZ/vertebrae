@@ -10,6 +10,26 @@ use crate::store::{AcpTranscriptEntry, LocalChatStore, StoreError};
 
 const MAX_TRANSCRIPT_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Build a `ChatMessage`-compatible JSON payload for an ACP user prompt.
+pub fn user_message_payload(text: &str, timestamp: &str) -> Value {
+    serde_json::json!({
+        "kind": "user",
+        "text": text,
+        "timestamp": timestamp,
+    })
+}
+
+/// Persist an ACP user prompt in SQLite WAL using the `ChatMessage` schema.
+pub fn append_user_message(
+    store: &LocalChatStore,
+    conversation_id: &str,
+    text: &str,
+    now: &str,
+) -> Result<AcpTranscriptEntry, StoreError> {
+    let payload = user_message_payload(text, now);
+    append_entry(store, conversation_id, &payload, now)
+}
+
 /// Persist a single streaming ACP transcript entry incrementally in SQLite WAL.
 /// Unsent or discarded queued prompts are never written here.
 pub fn append_entry(

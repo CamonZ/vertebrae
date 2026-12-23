@@ -111,6 +111,7 @@ pub enum ChatRuntimeSnapshotQuery {
     ActiveConversations,
     Conversation { backend_session_id: String },
     PendingPermissions { conversation_id: String },
+    AcpTranscript { conversation_id: String },
 }
 
 /// Snapshot payloads returned by `ChatRuntimeClient::query_snapshot`.
@@ -121,6 +122,7 @@ pub enum ChatRuntimeSnapshot {
     ActiveConversations(Vec<ConversationSnapshot>),
     Conversation(Option<Box<ConversationSnapshot>>),
     PendingPermissions(Vec<PendingPermissionEntry>),
+    AcpTranscript(Vec<serde_json::Value>),
 }
 
 /// Transport-agnostic client interface for interactive chat execution.
@@ -416,6 +418,11 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
             ChatRuntimeSnapshotQuery::PendingPermissions { conversation_id } => {
                 Ok(ChatRuntimeSnapshot::PendingPermissions(
                     self.manager.list_pending_permissions(&conversation_id),
+                ))
+            }
+            ChatRuntimeSnapshotQuery::AcpTranscript { conversation_id } => {
+                Ok(ChatRuntimeSnapshot::AcpTranscript(
+                    self.manager.load_acp_transcript(&conversation_id)?,
                 ))
             }
         }

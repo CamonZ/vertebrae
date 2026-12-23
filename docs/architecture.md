@@ -416,6 +416,75 @@ snapshot to `Daemon` and the ephemeral event to `DaemonMetrics`; the frontend
 merges metrics only into existing connection-scoped cache entries. Live health,
 freshness, and capability values shown by the inspector therefore remain
 server-derived and unavailable values are not inferred locally.
-- **Provider-neutral local chat harnesses** for Claude and Codex sessions,
-  built through the shared `HarnessRuntimeFactory` (see [Harness Modules](#harness-modules))
+- **Provider-neutral local chat harnesses** for Claude, Codex, and ACP sessions,
+  hosted in `crates/chat-runtime` inside `vtb-daemon` and accessed from the GUI
+  over the local Unix domain socket (UDS) client
 - Workflow execution commands delegate to Sacrum; daemon clients pick up execution events
+
+## Headless Runtime & Dual-Peer Daemon (`crates/chat-runtime`, `crates/daemon`)
+
+`vtb-daemon` runs two independent peers behind a single daemon-lifetime `fs2` lock
+in `vertebrae_installer::data_dir()`:
+
+- **LocalHost (always on):** Boots `crates/chat-runtime` (per-conversation Tokio
+  actors driven by pure `step(state, event) -> (next_state, Vec<Effect>)`
+  transitions) and binds the local UDS control server (`0o700` directory, `0o600`
+  socket, `<104`-byte macOS `sun_path` guard) unconditionally at startup—even when
+  unenrolled, offline, or after workflow identity retirement.
+- **WorkflowHost (enrollment-gated):** Runs `DaemonSupervisor` → `ProjectSupervisor`
+  → `StepExecutor` against Sacrum when enrolled. Credential expiry, Sacrum outages,
+  or identity retirement stop *only* `WorkflowHost` and never exit `vtb-daemon` or
+  disrupt active local chat sessions.
+- **Graceful shutdown:** Receiving `SIGTERM`/`SIGINT` drains in-flight local UDS
+  connections, stops `WorkflowHost` cleanly, checkpoints the SQLite WAL database,
+  removes the UDS socket file, and releases the `fs2` lock.
+
+### Unified SQLite WAL Store, Backup & Rollback
+
+App-owned local chat state (sessions, turn attempt ledger, queues, reconnectable
+permissions, incremental ACP transcripts, and catalog metadata) lives in one
+SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
+`vertebrae_installer::data_dir()`. Provider-owned transcripts (`~/.claude`,
+`~/.codex`) remain read-only and Git refs (`refs/vertebrae/*`) remain in `.git`.
+
+- **Backup:** Stop `vtb-daemon` (or run `sqlite3 local-chat.db ".backup local-chat.backup.db"`)
+  so WAL frames are flushed into a consistent snapshot.
+- **Rollback:** Legacy v3/v1 `deny_unknown_fields` JSON/JSONL files are left
+  untouched/snapshotted during import. To roll back, stop `vtb-daemon`, move
+  `local-chat.db` (plus `-wal`/`-shm`) aside, and restore the previous binary
+  release; the legacy files remain intact.
+
+### Version-Locked Upgrades & UDS Security
+
+- **Exact handshake:** Every UDS connection exchanges
+  `Hello { protocol_version, storage_schema_version, daemon_version }`. On any
+  mismatch, the GUI surfaces a version-mismatch banner and **never** falls back
+  to a second embedded writer against `local-chat.db`.
+- **Upgrade order:** Upgrade `vtb-daemon` and the desktop GUI together (or restart
+  `vtb-daemon` immediately after updating the bundle) so both sides report the same
+  `daemon_version` and `storage_schema_version`.
+- **Peer-PID ancestry guard:** Control UDS connections verify peer credentials
+  (`LOCAL_PEERPID` on macOS, `SO_PEERCRED` on Linux) and reject daemon-spawned
+  agent child process groups so agents cannot self-approve permissions. `vtb-gate`
+  uses a separate socket from the client control socket.
+
+### Operational Troubleshooting
+
+| Symptom | Cause | Action |
+|---|---|---|
+| GUI shows **Daemon version mismatch** banner | Desktop app and running `vtb-daemon` have different `daemon_version` or `storage_schema_version` | Restart `vtb-daemon` from the updated installation (`launchctl`/`systemctl` or app relaunch); never delete `local-chat.db` to bypass version checks. |
+| GUI shows **Daemon unavailable** | `vtb-daemon` is not running or socket path exceeds 104 bytes on macOS | Check `vtb-daemon` logs in `vertebrae_installer::data_dir()`, verify socket dir permissions (`0o700`) and socket mode (`0o600`), and ensure `XDG_RUNTIME_DIR`/data dir path is short. |
+| Second `vtb-daemon` exits immediately with `AlreadyRunning` | Existing daemon holds the `fs2` lock in `data_dir` | Inspect the running PID; stop the existing instance cleanly before starting another. |
+| Agent tool call receives `PermissionDenied` on control socket | Peer-PID ancestry guard blocked a daemon-spawned child process | Expected security behavior; approvals must be resolved by a non-child client (e.g. desktop GUI). |
+| Turn marked `uncertain` after crash | Process crashed after bytes were written to provider (`dispatched` in Turn Attempt Ledger) | Inspect conversation state on reconnect and explicitly retry or dismiss; the runtime never auto-retries post-dispatch. |
+
+### Baseline vs. Post-Cutover Latency & Memory Profile
+
+- **Memory:** Consolidating 6 fragmented JSON/JSONL stores and per-window
+  `LocalChatSessionManager` instances into one `vtb-daemon` `LocalHost` with
+  SQLite WAL removes duplicate in-memory transcript/catalog copies from the Tauri
+  process; closing the desktop GUI frees WebView/React memory while active turns
+  and queued follow-ups continue in `vtb-daemon`.
+- **Latency:** Local UDS round-trips (`send_command` / `query_snapshot` / ordered
+  `(epoch, seq)` stream delivery) add sub-millisecond IPC overhead while
+  eliminating full-file JSON rewrites on every ACP transcript delta and queue edit.

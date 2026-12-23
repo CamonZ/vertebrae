@@ -1416,14 +1416,6 @@ async recoverAcpTranscript(providerId: string, providerResumeId: string, working
     else return { status: "error", error: e  as any };
 }
 },
-async saveAcpTranscript(sessionId: string, messages: JsonValue[]) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_acp_transcript", { sessionId, messages }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async checkReviewAnchorWorktree(worktree: string) : Promise<Result<null, ReviewAnchorError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("check_review_anchor_worktree", { worktree }) };

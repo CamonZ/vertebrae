@@ -425,12 +425,13 @@ impl LocalChatSessionManager {
                 // Persist streaming ACP output incrementally in SQLite WAL.
                 if harness_kind == LocalChatHarnessKind::Acp {
                     if let Some(store) = &store_for_events {
-                        if let Some(payload) = acp_transcript_payload_for_event(&event) {
+                        let now = chrono::Utc::now().to_rfc3339();
+                        if let Some(payload) = acp_transcript_payload_for_event(&event, &now) {
                             let _ = crate::acp_transcript::append_entry(
                                 store,
                                 &chat_session_id,
                                 &payload,
-                                &chrono::Utc::now().to_rfc3339(),
+                                &now,
                             );
                         }
                     }
@@ -448,6 +449,17 @@ impl LocalChatSessionManager {
             self.permission_bridge.clone(),
         );
         self.create_session_with_runtime(input, runtime).await
+    }
+
+    pub fn load_acp_transcript(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<serde_json::Value>, LocalChatSessionError> {
+        let Some(store) = &self.store else {
+            return Ok(Vec::new());
+        };
+        crate::acp_transcript::load_entries(store, conversation_id)
+            .map_err(|error| LocalChatSessionError::StartFailed(error.to_string()))
     }
 
     pub async fn active_conversations(&self) -> Vec<crate::actor::ConversationSnapshot> {
@@ -669,6 +681,17 @@ impl LocalChatSessionManager {
             .filter(|prompt| !prompt.trim().is_empty());
         let taken = match first_turn {
             Some(prompt) => {
+                if input.harness == LocalChatHarnessKind::Acp {
+                    if let Some(store) = &self.store {
+                        let now = chrono::Utc::now().to_rfc3339();
+                        let _ = crate::acp_transcript::append_user_message(
+                            store,
+                            &input.chat_session_id,
+                            prompt,
+                            &now,
+                        );
+                    }
+                }
                 standby
                     .harness
                     .send_message(backend_session_id, prompt, LocalChatTurnSettings::default())
@@ -711,6 +734,23 @@ impl LocalChatSessionManager {
         handle: &crate::actor::ConversationHandle,
     ) -> Result<(), LocalChatSessionError> {
         self.bind_session(&input, &runtime, handle).await;
+        if input.harness == LocalChatHarnessKind::Acp {
+            if let (Some(store), Some(prompt)) = (
+                &self.store,
+                input
+                    .initial_prompt
+                    .as_deref()
+                    .filter(|prompt| !prompt.trim().is_empty()),
+            ) {
+                let now = chrono::Utc::now().to_rfc3339();
+                let _ = crate::acp_transcript::append_user_message(
+                    store,
+                    &input.chat_session_id,
+                    prompt,
+                    &now,
+                );
+            }
+        }
         harness
             .create_session(input.into_harness_input(provider), runtime)
             .await
@@ -1324,29 +1364,60 @@ fn route_delivery_event_to_actor(
     }
 }
 
+fn insert_opt(map: &mut serde_json::Map<String, serde_json::Value>, key: &str, val: Option<&str>) {
+    if let Some(v) = val {
+        map.insert(key.into(), serde_json::Value::String(v.into()));
+    }
+}
+
 fn acp_transcript_payload_for_event(
     event: &crate::events::LocalChatEvent,
+    timestamp: &str,
 ) -> Option<serde_json::Value> {
     use crate::events::LocalChatEvent;
-    match event {
-        LocalChatEvent::Text(e) if !e.is_partial => serde_json::to_value(e).ok(),
-        LocalChatEvent::ToolCall(e) => serde_json::to_value(e).ok(),
-        LocalChatEvent::ToolResult(e) => serde_json::to_value(e).ok(),
-        LocalChatEvent::FileChange(e) => serde_json::to_value(e).ok(),
-        LocalChatEvent::End(e) => serde_json::to_value(e).ok(),
+    let (mut val, parent) = match event {
+        LocalChatEvent::Text(e) if !e.is_partial => {
+            let mut v =
+                serde_json::json!({ "kind": "assistant", "text": e.text, "timestamp": timestamp });
+            if let Some(m) = v.as_object_mut() {
+                insert_opt(m, "turnId", e.turn_id.as_deref());
+                insert_opt(m, "itemId", e.item_id.as_deref());
+            }
+            (v, e.parent_tool_use_id.as_deref())
+        }
+        LocalChatEvent::ToolCall(e) => {
+            let mut v = serde_json::json!({ "kind": "tool_call", "toolId": e.tool_id, "toolName": e.tool_name, "input": e.input, "timestamp": timestamp });
+            if let Some(m) = v.as_object_mut() {
+                insert_opt(m, "summary", e.summary.as_deref());
+            }
+            (v, e.parent_tool_use_id.as_deref())
+        }
+        LocalChatEvent::ToolResult(e) => (
+            serde_json::json!({ "kind": "tool_result", "toolId": e.tool_id, "result": e.result, "isError": e.is_error, "timestamp": timestamp }),
+            e.parent_tool_use_id.as_deref(),
+        ),
+        LocalChatEvent::FileChange(e) => (
+            serde_json::json!({ "kind": "file_edit", "toolId": e.tool_id, "status": e.status, "changes": serde_json::to_value(&e.changes).ok()?, "timestamp": timestamp }),
+            e.parent_tool_use_id.as_deref(),
+        ),
         LocalChatEvent::Init(_)
         | LocalChatEvent::Title(_)
-        | LocalChatEvent::Text(_)
-        | LocalChatEvent::SteeringInput(_)
         | LocalChatEvent::TurnStarted(_)
+        | LocalChatEvent::SteeringInput(_)
+        | LocalChatEvent::Text(_)
+        | LocalChatEvent::Usage(_)
+        | LocalChatEvent::End(_)
+        | LocalChatEvent::Error(_)
         | LocalChatEvent::Warning(_)
         | LocalChatEvent::Compaction(_)
         | LocalChatEvent::BackgroundWork(_)
         | LocalChatEvent::BackgroundRoster(_)
-        | LocalChatEvent::Usage(_)
-        | LocalChatEvent::Error(_)
-        | LocalChatEvent::Annotation(_) => None,
+        | LocalChatEvent::Annotation(_) => return None,
+    };
+    if let Some(m) = val.as_object_mut() {
+        insert_opt(m, "parentToolUseId", parent);
     }
+    Some(val)
 }
 
 mod providers;
