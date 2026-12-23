@@ -8342,6 +8342,7 @@ dependencies = [
  "futures",
  "git2",
  "hegeltest",
+ "libc",
  "log",
  "notify",
  "rusqlite",

@@ -334,7 +334,8 @@ pub struct LocalChatBackgroundRosterEvent {
     pub observed_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event_kind", content = "data", rename_all = "snake_case")]
 pub enum LocalChatEvent {
     Init(LocalChatSessionInitEvent),
     Title(LocalChatSessionTitleEvent),

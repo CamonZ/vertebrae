@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::actor::ConversationSnapshot;
@@ -24,7 +25,8 @@ use crate::stream::{
 };
 
 /// Unified runtime event stream delivered to subscribers.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeEvent {
     LocalChat(LocalChatEvent),
     PermissionRequest(PermissionRequestEvent),
@@ -32,7 +34,8 @@ pub enum ChatRuntimeEvent {
 }
 
 /// Commands accepted by `ChatRuntimeClient::send_command`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "command", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeCommand {
     CreateSession(CreateLocalChatSessionInput),
     PrewarmSession(CreateLocalChatSessionInput),
@@ -91,7 +94,8 @@ pub enum ChatRuntimeCommand {
 }
 
 /// Result returned by `ChatRuntimeClient::send_command`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeCommandOutput {
     Unit,
     Bool(bool),
@@ -100,7 +104,8 @@ pub enum ChatRuntimeCommandOutput {
 }
 
 /// Snapshot queries accepted by `ChatRuntimeClient::query_snapshot`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "query", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeSnapshotQuery {
     Catalog,
     ActiveConversations,
@@ -109,7 +114,8 @@ pub enum ChatRuntimeSnapshotQuery {
 }
 
 /// Snapshot payloads returned by `ChatRuntimeClient::query_snapshot`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeSnapshot {
     Catalog(LocalChatHarnessCatalog),
     ActiveConversations(Vec<ConversationSnapshot>),
