@@ -32,6 +32,7 @@ pub mod private_file;
 pub mod replay;
 pub mod shell_environment;
 pub mod standby;
+pub mod store;
 pub mod telemetry;
 pub mod title_inference;
 pub mod worktree_delta;
