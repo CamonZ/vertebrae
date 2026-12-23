@@ -141,15 +141,28 @@ async fn retired_identity_blocks_account_token_fallback() {
     .unwrap();
     std::fs::write(directory.join("daemon.lock"), "").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let log_path = home.path().join("daemon.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
-        .output()
-        .await
+        .env("VTB_WORKTREE_DAEMON_DIR", home.path().join("data"))
+        .stdout(std::process::Stdio::from(log.try_clone().unwrap()))
+        .stderr(std::process::Stdio::from(log))
+        .spawn()
         .unwrap();
-    assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!stderr.contains("Connecting to Phoenix WebSocket"));
+
+    let logged = wait_for_log(
+        &log_path,
+        "Standalone daemon identity is retired; WorkflowHost stopped while LocalHost remains active",
+    )
+    .await;
+    // LocalHost stays alive after WorkflowHost retirement.
+    assert!(daemon.try_wait().unwrap().is_none());
+    let _ = daemon.kill().await;
+    let _ = daemon.wait().await;
+
+    assert!(!logged.contains("Connecting to Phoenix WebSocket"));
     assert!(
         std::fs::read_to_string(directory.join("config.toml"))
             .unwrap()
@@ -252,4 +265,128 @@ async fn expired_credential_waits_for_reenrollment_instead_of_exiting() {
         exit.success(),
         "shutdown during startup retries exits cleanly"
     );
+}
+
+#[tokio::test]
+async fn enroll_replace_existing_succeeds_for_active_and_retired_different_daemon_id() {
+    let home = tempfile::tempdir().unwrap();
+    let directory = config_dir(home.path());
+    std::fs::create_dir_all(&directory).unwrap();
+    let server = MockServer::start().await;
+
+    // 1. Replace an active enrollment with a different daemon_id.
+    write_identity(
+        &directory,
+        &server.uri(),
+        "OLD-ACTIVE-TOKEN",
+        "2099-01-01T00:00:00Z",
+    );
+    Mock::given(method("POST"))
+        .and(path("/api/daemon/exchange"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "daemon_id": SECOND_ID,
+            "access_token": "replaced-active-access",
+            "access_token_expires_at": "2099-01-01T00:00:00Z",
+            "refresh_token": "replaced-active-refresh",
+            "refresh_token_expires_at": "2099-01-01T00:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+        .args([
+            "enroll",
+            "--endpoint",
+            &server.uri(),
+            "--daemon-id",
+            SECOND_ID,
+            "--token-stdin",
+            "--replace-existing",
+        ])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"bootstrap-active-replace\n")
+        .await
+        .unwrap();
+    let output = child.wait_with_output().await.unwrap();
+    assert!(
+        output.status.success(),
+        "replacing active different daemon_id failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved = std::fs::read_to_string(directory.join("daemon.toml")).unwrap();
+    assert!(saved.contains(SECOND_ID));
+    assert!(saved.contains("replaced-active-access"));
+    assert!(!saved.contains(FIRST_ID));
+
+    // 2. Replace a retired enrollment with a different daemon_id.
+    std::fs::write(
+        directory.join("daemon.toml"),
+        format!(
+            "endpoint = \"{}\"\ndaemon_id = \"{SECOND_ID}\"\nretired = true\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/api/daemon/exchange"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "daemon_id": FIRST_ID,
+            "access_token": "replaced-retired-access",
+            "access_token_expires_at": "2099-01-01T00:00:00Z",
+            "refresh_token": "replaced-retired-refresh",
+            "refresh_token_expires_at": "2099-01-01T00:00:00Z",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+        .args([
+            "enroll",
+            "--endpoint",
+            &server.uri(),
+            "--daemon-id",
+            FIRST_ID,
+            "--token-stdin",
+            "--replace-existing",
+        ])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"bootstrap-retired-replace\n")
+        .await
+        .unwrap();
+    let output = child.wait_with_output().await.unwrap();
+    assert!(
+        output.status.success(),
+        "replacing retired different daemon_id failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved = std::fs::read_to_string(directory.join("daemon.toml")).unwrap();
+    assert!(saved.contains(FIRST_ID));
+    assert!(saved.contains("replaced-retired-access"));
+    assert!(!saved.contains("retired = true"));
+    server.verify().await;
 }

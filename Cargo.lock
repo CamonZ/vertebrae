@@ -8482,6 +8482,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "vertebrae-chat-runtime",
  "vertebrae-code-scoring",
  "vertebrae-core",
  "vertebrae-harness",

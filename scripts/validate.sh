@@ -74,6 +74,7 @@ run_gui() {
 run_formal() {
   bash scripts/check-history-window.sh
   bash scripts/check-turn-delivery-tla.sh
+  bash scripts/check-host-ownership.sh
   bash scripts/check-replay-proof.sh
   bash scripts/check-turn-delivery-proof.sh
 }
@@ -91,6 +92,7 @@ case "$mode" in
   tla)
     bash scripts/check-history-window.sh
     bash scripts/check-turn-delivery-tla.sh
+    bash scripts/check-host-ownership.sh
     ;;
   formal) run_formal ;;
   full) run_rust; run_gui; run_formal ;;
