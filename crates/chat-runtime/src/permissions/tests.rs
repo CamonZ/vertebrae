@@ -66,12 +66,33 @@ fn insert_pending(
     input: Value,
 ) -> mpsc::Receiver<LocalPermissionDecision> {
     let (response_tx, response_rx) = mpsc::channel();
+    let generation = bridge.current_generation(session_id);
+    let event = PermissionRequestEvent {
+        scope: None,
+        question_presentation: None,
+        request_id: id.into(),
+        session_id: Some(session_id.into()),
+        turn_id: None,
+        thread_id: None,
+        is_root: true,
+        tool_name: tool_name.into(),
+        tool_use_id: id.into(),
+        input: input.clone(),
+        message: None,
+        questions: None,
+        input_error: None,
+    };
     bridge.pending_permissions.lock().unwrap().insert(
         id.into(),
         PendingPermission {
             session_id: session_id.into(),
+            conversation_id: bridge.conversation_id_for_session(session_id),
+            generation,
+            turn_id: None,
             tool_name: tool_name.into(),
             input,
+            event,
+            created_at: chrono::Utc::now().to_rfc3339(),
             response_tx,
         },
     );
@@ -261,11 +282,17 @@ async fn invalid_harness_question_answer_remains_pending_for_retry() {
     );
     request.turn_id = None;
     let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+    let event = harness_permission_event("backend-control", &request).unwrap();
     bridge.pending_harness_controls.lock().unwrap().insert(
         "retry-question".into(),
         PendingHarnessControl {
             session_id: "backend-control".into(),
+            conversation_id: "backend-control".into(),
+            generation: 1,
+            turn_id: None,
             request,
+            event,
+            created_at: chrono::Utc::now().to_rfc3339(),
             response_tx,
         },
     );
@@ -853,5 +880,157 @@ mod unix_socket_tests {
                 .contains_key("eof-req-1"),
             "pending permission entry must be removed on peer disconnect"
         );
+    }
+
+    #[test]
+    fn vtb_gate_socket_unblocks_promptly_on_interrupt() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        let bridge = PermissionBridge::new();
+        bridge.bind_session_conversation("backend-gate-int", "conv-gate-int");
+        let mut dismissals = bridge.subscribe_dismissals();
+
+        let (event_tx, event_rx) = mpsc::channel();
+        let emitter: crate::harness::PermissionEventEmitter = Arc::new(move |ev| {
+            let _ = event_tx.send(ev);
+            Ok(())
+        });
+
+        let (mut client, server) = UnixStream::pair().expect("unix stream pair");
+        let request = json!({
+            "request_id": "gate-int-1",
+            "tool_name": "Bash",
+            "tool_use_id": "tu-gate-int",
+            "input": {"command": "echo hi"}
+        });
+        writeln!(client, "{request}").expect("write gate request");
+        client.flush().expect("flush gate request");
+
+        let handler_bridge = bridge.clone();
+        let handler = std::thread::spawn(move || {
+            handler_bridge.handle_permission_socket_connection(
+                server,
+                "backend-gate-int".to_string(),
+                emitter,
+            );
+        });
+
+        let emitted = event_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("permission event emitted");
+        assert_eq!(emitted.request_id, "gate-int-1");
+        assert_eq!(bridge.list_pending_permissions("conv-gate-int").len(), 1);
+
+        // Simulate InteractiveSession::interrupt failing pending permissions with Interrupted.
+        bridge.fail_pending_permissions_for_session_with_cause(
+            "backend-gate-int",
+            FailClosedCause::Interrupted,
+            "Turn interrupted",
+        );
+
+        let mut response_line = String::new();
+        BufReader::new(&client)
+            .read_line(&mut response_line)
+            .expect("read fail-closed response from vtb-gate socket");
+        let decision: LocalPermissionDecision =
+            serde_json::from_str(&response_line).expect("parse socket decision");
+        assert_eq!(decision.behavior, "deny");
+        assert_eq!(decision.message.as_deref(), Some("Turn interrupted"));
+
+        handler.join().expect("socket handler exits cleanly");
+        let dismissed = dismissals.try_recv().expect("dismissal broadcast");
+        assert_eq!(dismissed.request_id, "gate-int-1");
+        assert_eq!(dismissed.conversation_id, "conv-gate-int");
+        assert_eq!(
+            dismissed.resolution,
+            PermissionResolution::FailedClosed {
+                cause: FailClosedCause::Interrupted
+            }
+        );
+    }
+
+    #[test]
+    fn vtb_gate_socket_timeout_persists_under_conversation_id_and_broadcasts_conversation_id() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("local-chat.db");
+        let store = Arc::new(crate::store::LocalChatStore::open(&db_path).expect("open store"));
+        let now = chrono::Utc::now().to_rfc3339();
+        store
+            .ensure_conversation("conv-gate-timeout", "claude", &now)
+            .expect("ensure conversation");
+
+        let bridge = PermissionBridge::with_store(store.clone())
+            .with_request_timeout(Duration::from_millis(60));
+        bridge.bind_session_conversation("backend-gate-timeout", "conv-gate-timeout");
+        let mut dismissals = bridge.subscribe_dismissals();
+
+        let (event_tx, event_rx) = mpsc::channel();
+        let emitter: crate::harness::PermissionEventEmitter = Arc::new(move |ev| {
+            let _ = event_tx.send(ev);
+            Ok(())
+        });
+
+        let (mut client, server) = UnixStream::pair().expect("unix stream pair");
+        let request = json!({
+            "request_id": "gate-timeout-1",
+            "tool_name": "Bash",
+            "tool_use_id": "tu-gate-timeout",
+            "input": {"command": "echo hi"}
+        });
+        writeln!(client, "{request}").expect("write gate request");
+        client.flush().expect("flush gate request");
+
+        let handler_bridge = bridge.clone();
+        let handler = std::thread::spawn(move || {
+            handler_bridge.handle_permission_socket_connection(
+                server,
+                "backend-gate-timeout".to_string(),
+                emitter,
+            );
+        });
+
+        let emitted = event_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("permission event emitted");
+        assert_eq!(emitted.request_id, "gate-timeout-1");
+
+        let mut response_line = String::new();
+        BufReader::new(&client)
+            .read_line(&mut response_line)
+            .expect("read timeout response from vtb-gate socket");
+        let decision: LocalPermissionDecision =
+            serde_json::from_str(&response_line).expect("parse socket decision");
+        assert_eq!(decision.behavior, "deny");
+
+        handler.join().expect("socket handler exits cleanly");
+
+        let dismissed = dismissals.try_recv().expect("dismissal broadcast");
+        assert_eq!(dismissed.request_id, "gate-timeout-1");
+        assert_eq!(dismissed.conversation_id, "conv-gate-timeout");
+        assert_eq!(
+            dismissed.resolution,
+            PermissionResolution::FailedClosed {
+                cause: FailClosedCause::Timeout
+            }
+        );
+
+        assert!(
+            bridge
+                .list_pending_permissions("conv-gate-timeout")
+                .is_empty(),
+            "timed-out permission must not remain pending in memory"
+        );
+
+        let rows = store
+            .list_pending_permissions("conv-gate-timeout")
+            .expect("list permissions from SQLite");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].permission_id, "gate-timeout-1");
+        assert_eq!(rows[0].conversation_id, "conv-gate-timeout");
+        assert_eq!(rows[0].status, "failed_closed_timeout");
     }
 }

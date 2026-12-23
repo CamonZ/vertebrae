@@ -823,9 +823,10 @@ async fn run_conversation_actor(
                 let effects = conversation_step(&mut state, ConversationEvent::InterruptTurn);
                 for effect in &effects {
                     if matches!(effect, ConversationEffect::CancelPendingPermissions { .. }) {
-                        permission_bridge.fail_pending_permissions_for_session(
+                        permission_bridge.fail_pending_permissions_for_session_with_cause(
                             &state.session_id,
-                            "Local chat turn was interrupted",
+                            crate::permissions::FailClosedCause::Interrupted,
+                            "Turn interrupted",
                         );
                     }
                 }

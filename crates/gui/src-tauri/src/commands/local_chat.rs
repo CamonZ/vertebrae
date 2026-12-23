@@ -55,9 +55,11 @@ pub async fn get_supported_local_chat_harnesses(
         .map_err(command_error)?
     {
         ChatRuntimeSnapshot::Catalog(catalog) => Ok(catalog),
-        ChatRuntimeSnapshot::ActiveConversations(_) | ChatRuntimeSnapshot::Conversation(_) => Err(
-            command_error("unexpected snapshot response for catalog query"),
-        ),
+        ChatRuntimeSnapshot::ActiveConversations(_)
+        | ChatRuntimeSnapshot::Conversation(_)
+        | ChatRuntimeSnapshot::PendingPermissions(_) => Err(command_error(
+            "unexpected snapshot response for catalog query",
+        )),
     }
 }
 

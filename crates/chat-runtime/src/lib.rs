@@ -119,8 +119,8 @@ pub use events::{
     LocalChatSessionInitEvent, LocalChatSessionTitleEvent, LocalChatSessionUsageEvent,
     LocalChatSessionWarningEvent, LocalChatSpeedTierStatus, LocalChatSteeringInputEvent,
     LocalChatTextEvent, LocalChatToolCallEvent, LocalChatToolResultEvent,
-    LocalChatTurnStartedEvent, PermissionRequestEvent, QuestionPresentation, UserQuestion,
-    UserQuestionOption,
+    LocalChatTurnStartedEvent, PermissionDismissedEvent, PermissionRequestEvent,
+    QuestionPresentation, UserQuestion, UserQuestionOption,
 };
 pub use gate::{LocalChatGateBinding, LocalChatGateRevision};
 pub use harness::{
@@ -133,6 +133,10 @@ pub use harness::{
 };
 pub use harnesses::claude::ClaudeStartupCapabilities;
 pub use manager::LocalChatSessionManager;
+pub use permissions::{
+    FailClosedCause, LocalPermissionDecision, PendingPermissionEntry, PermissionBridge,
+    PermissionBridgeError, PermissionDecision, PermissionResolution,
+};
 pub use title_inference::{
     infer_session_title, InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
 };

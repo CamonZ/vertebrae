@@ -290,9 +290,10 @@ impl LocalChatSessionManager {
     }
 
     /// Attach a SQLite WAL [`crate::store::LocalChatStore`] so conversation
-    /// actors persist turn attempts, queued messages, and incremental ACP
-    /// transcripts atomically in Rust.
+    /// actors persist turn attempts, queued messages, pending permissions, and
+    /// incremental ACP transcripts atomically in Rust.
     pub fn with_store(mut self, store: crate::store::LocalChatStore) -> Self {
+        self.permission_bridge.set_store(Arc::new(store.clone()));
         self.store = Some(store);
         self
     }
@@ -552,6 +553,8 @@ impl LocalChatSessionManager {
             actors.insert(backend_session_id.clone(), handle.clone());
             handle
         };
+        self.permission_bridge
+            .bind_session_conversation(&backend_session_id, &input.chat_session_id);
         let started = match self.standbys.take(&input).await {
             Some(standby) => match self.adopt(&input, standby, &handle).await {
                 Adoption::Taken => Ok(()),
@@ -1146,6 +1149,38 @@ impl LocalChatSessionManager {
             }
         }
         result
+    }
+
+    /// Resolve a permission request using the typed [`crate::permissions::PermissionResolution`]
+    /// discriminated union with optional generation check.
+    pub fn resolve_permission_decision(
+        &self,
+        request_id: &str,
+        expected_generation: Option<u64>,
+        resolution: crate::permissions::PermissionResolution,
+    ) -> Result<crate::permissions::PermissionResolution, PermissionBridgeError> {
+        let result = self.permission_bridge.resolve_permission_decision(
+            request_id,
+            expected_generation,
+            resolution,
+        );
+        if result.is_ok() {
+            let actors = self.read_actors();
+            for handle in actors.values() {
+                handle.notify_permission_resolved(request_id.to_string());
+            }
+        }
+        result
+    }
+
+    /// List currently pending permissions for `conversation_id` at the active
+    /// generation so reconnecting clients can discover unapproved prompts.
+    pub fn list_pending_permissions(
+        &self,
+        conversation_id: &str,
+    ) -> Vec<crate::permissions::PendingPermissionEntry> {
+        self.permission_bridge
+            .list_pending_permissions(conversation_id)
     }
 
     pub fn permission_bridge(&self) -> PermissionBridge {

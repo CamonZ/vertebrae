@@ -9,20 +9,23 @@ use async_trait::async_trait;
 use tokio::sync::broadcast;
 
 use crate::actor::ConversationSnapshot;
-use crate::events::{LocalChatEvent, LocalChatEventSink, PermissionRequestEvent};
+use crate::events::{
+    LocalChatEvent, LocalChatEventSink, PermissionDismissedEvent, PermissionRequestEvent,
+};
 use crate::gate::LocalChatGateBinding;
 use crate::harness::{
     CreateLocalChatSessionInput, LocalChatHarnessCatalog, LocalChatSessionError,
     LocalChatTurnSettings,
 };
 use crate::manager::LocalChatSessionManager;
-use crate::permissions::LocalPermissionDecision;
+use crate::permissions::{LocalPermissionDecision, PendingPermissionEntry, PermissionResolution};
 
 /// Unified runtime event stream delivered to subscribers.
 #[derive(Debug, Clone)]
 pub enum ChatRuntimeEvent {
     LocalChat(LocalChatEvent),
     PermissionRequest(PermissionRequestEvent),
+    PermissionDismissed(PermissionDismissedEvent),
 }
 
 /// Commands accepted by `ChatRuntimeClient::send_command`.
@@ -76,6 +79,11 @@ pub enum ChatRuntimeCommand {
         request_id: String,
         decision: LocalPermissionDecision,
     },
+    ResolvePermissionDecision {
+        request_id: String,
+        expected_generation: Option<u64>,
+        resolution: PermissionResolution,
+    },
     Shutdown,
 }
 
@@ -94,6 +102,7 @@ pub enum ChatRuntimeSnapshotQuery {
     Catalog,
     ActiveConversations,
     Conversation { backend_session_id: String },
+    PendingPermissions { conversation_id: String },
 }
 
 /// Snapshot payloads returned by `ChatRuntimeClient::query_snapshot`.
@@ -102,6 +111,7 @@ pub enum ChatRuntimeSnapshot {
     Catalog(LocalChatHarnessCatalog),
     ActiveConversations(Vec<ConversationSnapshot>),
     Conversation(Option<Box<ConversationSnapshot>>),
+    PendingPermissions(Vec<PendingPermissionEntry>),
 }
 
 /// Transport-agnostic client interface for interactive chat execution.
@@ -130,6 +140,12 @@ pub struct InProcessChatRuntimeClient {
 impl InProcessChatRuntimeClient {
     pub fn new(manager: Arc<LocalChatSessionManager>) -> Self {
         let (events_tx, _) = broadcast::channel(1024);
+        let dismissal_tx = events_tx.clone();
+        manager
+            .permission_bridge()
+            .register_dismissal_listener(Arc::new(move |event| {
+                let _ = dismissal_tx.send(ChatRuntimeEvent::PermissionDismissed(event));
+            }));
         Self { manager, events_tx }
     }
 
@@ -281,6 +297,16 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                     .map_err(|err| LocalChatSessionError::StartFailed(format!("{err:?}")))?;
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
+            ChatRuntimeCommand::ResolvePermissionDecision {
+                request_id,
+                expected_generation,
+                resolution,
+            } => {
+                self.manager
+                    .resolve_permission_decision(&request_id, expected_generation, resolution)
+                    .map_err(|err| LocalChatSessionError::StartFailed(format!("{err:?}")))?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
             ChatRuntimeCommand::Shutdown => {
                 self.manager.shutdown().await;
                 Ok(ChatRuntimeCommandOutput::Unit)
@@ -305,6 +331,11 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                         .conversation_snapshot(&backend_session_id)
                         .await
                         .map(Box::new),
+                ))
+            }
+            ChatRuntimeSnapshotQuery::PendingPermissions { conversation_id } => {
+                Ok(ChatRuntimeSnapshot::PendingPermissions(
+                    self.manager.list_pending_permissions(&conversation_id),
                 ))
             }
         }
