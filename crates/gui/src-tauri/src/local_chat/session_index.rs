@@ -1,10 +1,13 @@
+#[cfg(test)]
+use super::LocalChatSessionManager;
 use super::{
-    LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind, LocalChatSessionManager,
+    DaemonChatRuntimeClient, LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind,
 };
 use crate::commands::{chat_catalog, command_error, AppState, CommandError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -250,13 +253,14 @@ async fn read_session_index_and_sweep(
     local_chat_manager: &LocalChatSessionManager,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
     let index = read_session_index(path)?;
-    sweep_orphaned_annotations(path, annotation_store, local_chat_manager, &index).await;
+    let live = local_chat_manager.live_chat_session_ids().await;
+    sweep_orphaned_annotations(path, annotation_store, &live, &index).await;
     Ok(index.sessions)
 }
 
 pub(crate) async fn load_sessions(
     state: &AppState,
-    manager: &LocalChatSessionManager,
+    chat_runtime: &DaemonChatRuntimeClient,
     annotations: &LocalChatAnnotationStore,
     recovery: Option<&tauri::AppHandle>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
@@ -264,8 +268,9 @@ pub(crate) async fn load_sessions(
 
     let _index_guard = INDEX_SERIAL.lock().await;
     let (path, _index_file, index) = open_index().await?;
+    let live = chat_runtime.live_chat_session_ids().await;
     if state.sacrum_client.read().await.is_none() {
-        sweep_orphaned_annotations(&path, annotations, manager, &index).await;
+        sweep_orphaned_annotations(&path, annotations, &live, &index).await;
     }
 
     let mut sessions = index.sessions;
@@ -276,7 +281,6 @@ pub(crate) async fn load_sessions(
         None => chat_catalog::hydrate_cached(state, &mut sessions).await?,
     }
 
-    let live = manager.live_chat_session_ids().await;
     let changed = chat_catalog::reset_inactive_activity(&mut sessions, &live);
     if let Some(app) = recovery.filter(|_| !changed.is_empty()) {
         let edit = SyncRequest::Edit {
@@ -337,7 +341,7 @@ async fn with_codex_lineage(
 pub(crate) async fn save_sessions(
     app: &tauri::AppHandle,
     state: &AppState,
-    local_chat_manager: &LocalChatSessionManager,
+    chat_runtime: &DaemonChatRuntimeClient,
     annotation_store: &LocalChatAnnotationStore,
     input: SaveLocalChatSessionIndexInput,
 ) -> Result<(), CommandError> {
@@ -347,7 +351,8 @@ pub(crate) async fn save_sessions(
         return Ok(());
     }
 
-    write_session_index_and_sweep(&path, index, annotation_store, local_chat_manager).await
+    let live = chat_runtime.live_chat_session_ids().await;
+    write_session_index_and_sweep(&path, index, annotation_store, &live).await
 }
 
 /// Atomically replace the session index at `path`, then sweep annotation
@@ -356,10 +361,10 @@ async fn write_session_index_and_sweep(
     path: &Path,
     index: LocalChatSessionIndex,
     annotation_store: &LocalChatAnnotationStore,
-    local_chat_manager: &LocalChatSessionManager,
+    live_session_ids: &HashSet<String>,
 ) -> Result<(), CommandError> {
     index.write(path)?;
-    sweep_orphaned_annotations(path, annotation_store, local_chat_manager, &index).await;
+    sweep_orphaned_annotations(path, annotation_store, live_session_ids, &index).await;
     Ok(())
 }
 
@@ -369,7 +374,7 @@ async fn write_session_index_and_sweep(
 async fn sweep_orphaned_annotations(
     index_path: &Path,
     annotation_store: &LocalChatAnnotationStore,
-    local_chat_manager: &LocalChatSessionManager,
+    live_session_ids: &HashSet<String>,
     index: &LocalChatSessionIndex,
 ) {
     // Once any account has catalog state, the legacy index no longer lists
@@ -380,7 +385,7 @@ async fn sweep_orphaned_annotations(
     }
 
     let known_session_ids = index.session_ids();
-    let live_session_ids = local_chat_manager.live_chat_session_ids().await;
+    let live_session_ids = live_session_ids.clone();
     let store = annotation_store.clone();
     let swept = tauri::async_runtime::spawn_blocking(move || {
         store.sweep_orphans(&known_session_ids, &live_session_ids)
@@ -533,7 +538,8 @@ mod tests {
                 let mut index = read_session_index(&path).unwrap();
                 index.sessions.truncate(1);
                 index.sessions[0].metadata.label = "Edited".into();
-                write_session_index_and_sweep(&path, index, &store, &manager)
+                let live = manager.live_chat_session_ids().await;
+                write_session_index_and_sweep(&path, index, &store, &live)
                     .await
                     .unwrap();
                 let saved = read_session_index(&path).unwrap();

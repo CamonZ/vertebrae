@@ -111,6 +111,16 @@ impl<E> StreamSubscription<E> {
         }
     }
 
+    /// Create an immediately-closed subscription (e.g. when a UDS client is disconnected).
+    pub fn closed() -> Self {
+        let (_tx, rx) = mpsc::channel(1);
+        Self {
+            rx,
+            overflowed: Arc::new(AtomicBool::new(false)),
+            on_drop: None,
+        }
+    }
+
     #[cfg(unix)]
     pub(crate) fn from_parts_with_drop(
         rx: mpsc::Receiver<StreamFrame<ConversationSnapshot, E>>,

@@ -4,8 +4,9 @@ pub use queue::*;
 use super::*;
 use crate::local_chat::{
     gate::validate_gate_binding, ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeCommandOutput,
-    ChatRuntimeSnapshot, ChatRuntimeSnapshotQuery, InProcessChatRuntimeClient, LocalChatAnnotation,
-    LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind, LocalChatTurnSettings,
+    ChatRuntimeSnapshot, ChatRuntimeSnapshotQuery, DaemonChatRuntimeClient, DaemonConnectionState,
+    LocalChatAnnotation, LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind,
+    LocalChatTurnSettings, StructuredRunRuntime,
 };
 use crate::local_chat::{replay, session_index};
 pub use replay::{
@@ -43,11 +44,30 @@ pub async fn read_chat_history_file(
     .map_err(command_error)
 }
 
+/// Return the current daemon UDS connection state.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_daemon_connection_state(
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
+) -> Result<DaemonConnectionState, CommandError> {
+    Ok(chat_runtime.connection_state().await)
+}
+
+/// Trigger an immediate daemon UDS reconnect attempt and return the resulting state.
+#[tauri::command]
+#[specta::specta]
+pub async fn reconnect_daemon_chat_runtime(
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
+) -> Result<DaemonConnectionState, CommandError> {
+    chat_runtime.trigger_reconnect();
+    Ok(chat_runtime.connection_state().await)
+}
+
 /// List supported local chat harnesses for provider-neutral local sessions.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_supported_local_chat_harnesses(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
 ) -> Result<LocalChatHarnessCatalog, CommandError> {
     match chat_runtime
         .query_snapshot(ChatRuntimeSnapshotQuery::Catalog)
@@ -69,7 +89,7 @@ pub async fn get_supported_local_chat_harnesses(
 #[tauri::command]
 #[specta::specta]
 pub async fn prewarm_local_chat_session(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     input: CreateLocalChatSessionInput,
 ) -> Result<bool, LocalChatSessionError> {
     match chat_runtime
@@ -87,7 +107,7 @@ pub async fn prewarm_local_chat_session(
 #[tauri::command]
 #[specta::specta]
 pub async fn release_local_chat_standby(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     chat_session_id: String,
 ) -> Result<(), LocalChatSessionError> {
     chat_runtime
@@ -100,7 +120,7 @@ pub async fn release_local_chat_standby(
 #[tauri::command]
 #[specta::specta]
 pub async fn create_local_chat_session(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     mut input: CreateLocalChatSessionInput,
 ) -> Result<(), LocalChatSessionError> {
     if let Some(gate) = input.gate {
@@ -119,7 +139,7 @@ pub async fn create_local_chat_session(
 #[tauri::command]
 #[specta::specta]
 pub async fn refresh_local_chat_session_gate(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
     gate: LocalChatGateBinding,
 ) -> Result<bool, LocalChatSessionError> {
@@ -151,7 +171,7 @@ pub fn human_input_gate_fields(output_schema: Value) -> Vec<crate::local_chat::g
 #[tauri::command]
 #[specta::specta]
 pub async fn send_local_chat_message(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
     content: String,
     settings: Option<LocalChatTurnSettings>,
@@ -170,7 +190,7 @@ pub async fn send_local_chat_message(
 #[tauri::command]
 #[specta::specta]
 pub async fn compact_local_chat_session(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
 ) -> Result<(), LocalChatSessionError> {
     chat_runtime
@@ -183,7 +203,7 @@ pub async fn compact_local_chat_session(
 #[tauri::command]
 #[specta::specta]
 pub async fn steer_local_chat_turn(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
     expected_turn_id: String,
     content: String,
@@ -207,7 +227,7 @@ pub async fn steer_local_chat_turn(
 #[tauri::command]
 #[specta::specta]
 pub async fn interrupt_local_chat_turn(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
     expected_turn_id: Option<String>,
 ) -> Result<(), LocalChatSessionError> {
@@ -224,7 +244,7 @@ pub async fn interrupt_local_chat_turn(
 #[tauri::command]
 #[specta::specta]
 pub async fn close_local_chat_session(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
 ) -> Result<(), LocalChatSessionError> {
     chat_runtime
@@ -239,7 +259,7 @@ pub async fn close_local_chat_session(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_local_chat_recording_worktree(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     backend_session_id: String,
     worktree_path: Option<String>,
     intended_branch: Option<String>,
@@ -258,7 +278,7 @@ pub async fn set_local_chat_recording_worktree(
 #[tauri::command]
 #[specta::specta]
 pub async fn infer_local_chat_session_title(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, StructuredRunRuntime>,
     input: InferLocalChatSessionTitleInput,
 ) -> Result<InferLocalChatSessionTitleOutput, CommandError> {
     let provider_id = input.provider_id.clone();
@@ -281,10 +301,10 @@ pub async fn infer_local_chat_session_title(
 #[specta::specta]
 pub async fn load_local_chat_session_index(
     state: State<'_, AppState>,
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     annotation_store: State<'_, LocalChatAnnotationStore>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    session_index::load_sessions(&state, chat_runtime.manager(), &annotation_store, None).await
+    session_index::load_sessions(&state, &chat_runtime, &annotation_store, None).await
 }
 
 /// Reload the index after a full catalog recovery. Reserved for migration and
@@ -294,16 +314,10 @@ pub async fn load_local_chat_session_index(
 pub async fn recover_local_chat_session_index(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     annotation_store: State<'_, LocalChatAnnotationStore>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    session_index::load_sessions(
-        &state,
-        chat_runtime.manager(),
-        &annotation_store,
-        Some(&app),
-    )
-    .await
+    session_index::load_sessions(&state, &chat_runtime, &annotation_store, Some(&app)).await
 }
 
 /// Save the app-managed local chat metadata index atomically.
@@ -312,18 +326,11 @@ pub async fn recover_local_chat_session_index(
 pub async fn save_local_chat_session_index(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     annotation_store: State<'_, LocalChatAnnotationStore>,
     input: SaveLocalChatSessionIndexInput,
 ) -> Result<(), CommandError> {
-    session_index::save_sessions(
-        &app,
-        &state,
-        chat_runtime.manager(),
-        &annotation_store,
-        input,
-    )
-    .await
+    session_index::save_sessions(&app, &state, &chat_runtime, &annotation_store, input).await
 }
 
 /// Load the Vertebrae-owned tool-call annotations of one chat session.
@@ -415,12 +422,55 @@ pub async fn load_local_chat_session_replay(
 #[tauri::command]
 #[specta::specta]
 pub async fn resolve_permission_request(
-    chat_runtime: State<'_, InProcessChatRuntimeClient>,
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
     input: ResolvePermissionRequestInput,
 ) -> Result<Value, ResolvePermissionRequestError> {
-    resolve_permission_request_inner(chat_runtime.manager(), input)
+    let decision = build_permission_decision(input.behavior, input.updated_input, input.message)?;
+    let decision_json = serde_json::to_value(&decision).map_err(|error| {
+        permission_resolution_error(PermissionBridgeError::Invalid(error.to_string()))
+    })?;
+    chat_runtime
+        .send_command(ChatRuntimeCommand::ResolvePermission {
+            request_id: input.request_id,
+            decision,
+        })
+        .await
+        .map_err(|error| {
+            permission_resolution_error(PermissionBridgeError::Invalid(error.to_string()))
+        })?;
+    Ok(decision_json)
 }
 
+fn build_permission_decision(
+    behavior: PermissionDecisionBehavior,
+    updated_input: Option<Value>,
+    message: Option<String>,
+) -> Result<LocalPermissionDecision, ResolvePermissionRequestError> {
+    match behavior {
+        PermissionDecisionBehavior::Allow => {
+            if let Some(ref value) = updated_input {
+                if !value.is_object() {
+                    return Err(permission_resolution_error(PermissionBridgeError::Invalid(
+                        "Allowed permission requests require updated_input to be a JSON object."
+                            .into(),
+                    )));
+                }
+            }
+            Ok(LocalPermissionDecision {
+                behavior: "allow".into(),
+                message: None,
+                updated_input,
+            })
+        }
+        PermissionDecisionBehavior::Deny => Ok(LocalPermissionDecision {
+            behavior: "deny".into(),
+            message: Some(message.unwrap_or_else(|| "Denied from Vertebrae GUI".into())),
+            updated_input: None,
+        }),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_permission_request_inner(
     local_chat_manager: &LocalChatSessionManager,
     input: ResolvePermissionRequestInput,

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::net::UnixStream;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::actor::ConversationSnapshot;
 use crate::client::{
@@ -61,6 +61,7 @@ struct ClientInner {
     next_subscription_id: AtomicU64,
     shared: Arc<ReaderShared>,
     handshake: HandshakeResult,
+    disconnected_rx: watch::Receiver<bool>,
 }
 
 /// `ChatRuntimeClient` communicating with `vtb-daemon` over a local Unix domain socket.
@@ -120,6 +121,8 @@ impl UdsChatRuntimeClient {
 
         let (outbound_tx, mut outbound_rx) = mpsc::channel::<ClientMessage>(256);
         let (events_tx, _) = broadcast::channel(1024);
+        let (disconnected_tx, disconnected_rx) = watch::channel(false);
+        let disconnected_tx = Arc::new(disconnected_tx);
 
         let shared = Arc::new(ReaderShared {
             pending: Mutex::new(HashMap::new()),
@@ -133,18 +136,23 @@ impl UdsChatRuntimeClient {
             next_subscription_id: AtomicU64::new(1),
             shared: Arc::clone(&shared),
             handshake,
+            disconnected_rx,
         });
 
-        // Writer task: exits as soon as all `UdsChatRuntimeClient` handles drop `outbound_tx`.
+        // Writer task: exits as soon as all `UdsChatRuntimeClient` handles drop `outbound_tx`
+        // or the underlying socket write fails.
+        let writer_disconnected_tx = Arc::clone(&disconnected_tx);
         tokio::spawn(async move {
             while let Some(msg) = outbound_rx.recv().await {
                 if write_frame(&mut writer, &msg, write_timeout).await.is_err() {
+                    let _ = writer_disconnected_tx.send(true);
                     break;
                 }
             }
         });
 
         // Reader task: holds only `Arc<ReaderShared>` (no `outbound_tx` cycle).
+        let reader_disconnected_tx = Arc::clone(&disconnected_tx);
         tokio::spawn(async move {
             while let Ok(Some(msg)) = read_frame::<_, ServerMessage>(&mut reader).await {
                 match msg {
@@ -183,7 +191,8 @@ impl UdsChatRuntimeClient {
                     }
                 }
             }
-            // Connection closed: fail all pending requests cleanly by dropping senders.
+            // Connection closed: fail all pending requests cleanly by dropping senders
+            // and signal disconnect to any supervisors watching this client.
             shared
                 .pending
                 .lock()
@@ -194,6 +203,7 @@ impl UdsChatRuntimeClient {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
+            let _ = reader_disconnected_tx.send(true);
         });
 
         Ok(Self { inner })
@@ -202,6 +212,21 @@ impl UdsChatRuntimeClient {
     /// The `HandshakeResult::Accepted` returned by the daemon.
     pub fn handshake(&self) -> &HandshakeResult {
         &self.inner.handshake
+    }
+
+    /// Returns `true` once the underlying UDS reader or writer task has exited.
+    pub fn is_disconnected(&self) -> bool {
+        *self.inner.disconnected_rx.borrow()
+    }
+
+    /// Resolves when the underlying UDS transport closes.
+    pub async fn closed(&self) {
+        let mut rx = self.inner.disconnected_rx.clone();
+        while !*rx.borrow_and_update() {
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
     }
 
     async fn round_trip(

@@ -311,6 +311,19 @@ impl LocalChatSessionManager {
         self
     }
 
+    /// Returns whether an annotation store is attached for worktree and
+    /// file-history recording.
+    #[must_use]
+    pub fn has_annotation_store(&self) -> bool {
+        self.recordings.store.is_some()
+    }
+
+    /// Access the attached annotation store, if configured.
+    #[must_use]
+    pub fn annotation_store(&self) -> Option<&LocalChatAnnotationStore> {
+        self.recordings.store.as_ref()
+    }
+
     #[cfg(test)]
     pub(crate) fn with_recorder_config_for_tests(
         mut self,

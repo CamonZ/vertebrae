@@ -1,5 +1,6 @@
 import { optionalPhase } from "../chat/chatSession";
 import { commands, type LocalChatSessionError, type Result } from "../bindings";
+import { canSendChatCommandsNow } from "./useDaemonConnectionState";
 import { useChatStore, lookupChat, type ChatSession, type LocalChatLifecycle } from "../stores/chatStore";
 import { phaseOf, type PhaseEvent } from "../chat/sessionPhase";
 import { getConnectionGeneration, getProjectScopeGeneration } from "../stores/projectSelection";
@@ -43,6 +44,7 @@ function missingHistory(s: ChatSession) {
 }
 
 export async function doStartSession(session: ChatSession, id: string, prompt?: string, options: Options = {}) {
+  if (!canSendChatCommandsNow()) return false;
   const recovery = session.harness === "acp" && pendingAcpHistory(id);
   if (recovery) {
     const generation = getConnectionGeneration();
@@ -100,6 +102,7 @@ export function localChatTurnSettings(s: ChatSession) {
 export async function doSendMessage(backend: string, id: string, content: string, options: Options = {}) {
   const session = lookupChat(id);
   if (!session) return false;
+  if (!canSendChatCommandsNow()) return false;
   const attempt = begin(id, backend, "sending", content, options.addUserMessage !== false);
   if (!attempt) return false;
   try {

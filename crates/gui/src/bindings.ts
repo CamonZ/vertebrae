@@ -137,7 +137,7 @@ async setProjectKeyPrefix(projectId: string, keyPrefix: string) : Promise<Result
 },
 /**
  * Remove a project from the saved list
- * 
+ *
  * Removes the project from config.toml by slug. If the removed project
  * is the currently selected project, clears the selection and services.
  */
@@ -206,7 +206,7 @@ async hasProjectSelected() : Promise<Result<boolean, CommandError>> {
 },
 /**
  * List tasks with optional filters
- * 
+ *
  * Returns a list of task summaries matching the filter criteria.
  */
 async listTasks(filter: TaskFilterOptions | null, scope: ProjectScope | null) : Promise<Result<Task[], CommandError>> {
@@ -219,7 +219,7 @@ async listTasks(filter: TaskFilterOptions | null, scope: ProjectScope | null) : 
 },
 /**
  * List tasks that are ready to be worked on.
- * 
+ *
  * Mirrors `vtb ready`: the backend `list_ready` query returns tasks that are
  * not completed and have no incomplete blockers; archived tasks are filtered
  * out here, exactly as the CLI does.
@@ -234,7 +234,7 @@ async listReady() : Promise<Result<Task[], CommandError>> {
 },
 /**
  * Get a single task by ID with its relations
- * 
+ *
  * Returns the full task details.
  */
 async getTask(id: string, scope: ProjectScope | null) : Promise<Result<Task, CommandError>> {
@@ -355,7 +355,7 @@ async markNotificationsRead(ids: string[]) : Promise<Result<Notification[], Comm
 },
 /**
  * Set the parent task
- * 
+ *
  * Sets the parent of the given task. If the task already has a parent, it will be replaced.
  * Validates that both tasks exist.
  */
@@ -369,7 +369,7 @@ async setParent(scope: ProjectScope, taskId: string, parentId: string) : Promise
 },
 /**
  * Remove the parent task
- * 
+ *
  * Removes the parent relationship from the given task, making it a root task.
  */
 async removeParent(scope: ProjectScope, taskId: string) : Promise<Result<null, CommandError>> {
@@ -382,7 +382,7 @@ async removeParent(scope: ProjectScope, taskId: string) : Promise<Result<null, C
 },
 /**
  * Add a dependency relationship
- * 
+ *
  * Makes the given task depend on another task (the task is blocked by the dependency).
  * Validates that both tasks exist and that adding the dependency won't create a cycle.
  */
@@ -396,7 +396,7 @@ async addDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : 
 },
 /**
  * Remove a dependency relationship
- * 
+ *
  * Removes a dependency from the given task (the task is no longer blocked by this dependency).
  */
 async removeDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
@@ -409,7 +409,7 @@ async removeDependency(scope: ProjectScope, taskId: string, dependsOnId: string)
 },
 /**
  * Replace the full dependency set for a task
- * 
+ *
  * Saves picker changes atomically instead of issuing one mutation per add/remove.
  */
 async syncDependencies(scope: ProjectScope, taskId: string, dependsOnIds: string[]) : Promise<Result<null, CommandError>> {
@@ -422,7 +422,7 @@ async syncDependencies(scope: ProjectScope, taskId: string, dependsOnIds: string
 },
 /**
  * Create a new task with the given title, optional description, level, and parent task
- * 
+ *
  * Returns the ID of the newly created task.
  * Validates that parent task exists if specified.
  */
@@ -436,7 +436,7 @@ async createTask(scope: ProjectScope, title: string, description: string | null,
 },
 /**
  * Update a task with multiple fields
- * 
+ *
  * Specify only the fields you want to update. Omitted fields remain unchanged.
  */
 async updateTask(scope: ProjectScope, taskId: string, options: UpdateTaskOptions) : Promise<Result<null, CommandError>> {
@@ -449,7 +449,7 @@ async updateTask(scope: ProjectScope, taskId: string, options: UpdateTaskOptions
 },
 /**
  * Assign a workflow to a task
- * 
+ *
  * Associates the given workflow with the task for workflow state management.
  */
 async assignWorkflow(scope: ProjectScope, taskId: string, workflowId: string) : Promise<Result<null, CommandError>> {
@@ -462,10 +462,10 @@ async assignWorkflow(scope: ProjectScope, taskId: string, workflowId: string) : 
 },
 /**
  * Delete a task with optional cascade delete for child tasks
- * 
+ *
  * When cascade is true, deletes the task and all its descendants.
  * When cascade is false, deletes the task but orphans its children (they lose their parent).
- * 
+ *
  * This operation is atomic - either fully succeeds or fully fails.
  */
 async deleteTask(scope: ProjectScope, taskId: string, cascade: boolean) : Promise<Result<null, CommandError>> {
@@ -478,7 +478,7 @@ async deleteTask(scope: ProjectScope, taskId: string, cascade: boolean) : Promis
 },
 /**
  * Add a section to a task
- * 
+ *
  * Creates a new section with the given type and content.
  * For step and testing_criterion types, content can be optional.
  * The order is assigned by Sacrum.
@@ -493,7 +493,7 @@ async addSection(scope: ProjectScope, taskId: string, sectionType: string, conte
 },
 /**
  * Edit a section's content by its ordinal (position)
- * 
+ *
  * Updates the content of an existing section identified by its type and ordinal.
  */
 async editSection(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number, newContent: string) : Promise<Result<Section, CommandError>> {
@@ -522,7 +522,7 @@ async swapSections(scope: ProjectScope, taskId: string, sectionType: string, ord
 },
 /**
  * Remove a section from a task by its ordinal (position)
- * 
+ *
  * Deletes a section identified by its type and ordinal.
  * Remaining sections of the same type are renumbered.
  */
@@ -536,7 +536,7 @@ async removeSection(scope: ProjectScope, taskId: string, sectionType: string, or
 },
 /**
  * Add a code reference to a testing criterion section
- * 
+ *
  * Appends a code reference to an existing testing criterion section.
  */
 async addCriterionRef(scope: ProjectScope, taskId: string, sectionOrdinal: number, filePath: string, lineNumber: number | null, name: string | null) : Promise<Result<null, CommandError>> {
@@ -549,7 +549,7 @@ async addCriterionRef(scope: ProjectScope, taskId: string, sectionOrdinal: numbe
 },
 /**
  * Add a code reference to a task
- * 
+ *
  * Appends a code reference with optional line numbers and description.
  */
 async addCodeRef(scope: ProjectScope, taskId: string, reference: CodeRef) : Promise<Result<null, CommandError>> {
@@ -562,9 +562,9 @@ async addCodeRef(scope: ProjectScope, taskId: string, reference: CodeRef) : Prom
 },
 /**
  * Remove code references from a task
- * 
+ *
  * Deletes one or more code references from the given task.
- * 
+ *
  * * `indices` - If provided, only these 0-based indices will be removed. Otherwise all are removed.
  */
 async removeCodeRefs(scope: ProjectScope, taskId: string, indices: number[] | null) : Promise<Result<null, CommandError>> {
@@ -577,7 +577,7 @@ async removeCodeRefs(scope: ProjectScope, taskId: string, indices: number[] | nu
 },
 /**
  * Replace all code references for a task
- * 
+ *
  * Removes all existing code references and adds the provided ones.
  */
 async replaceCodeRefs(scope: ProjectScope, taskId: string, refs: CodeRef[]) : Promise<Result<null, CommandError>> {
@@ -590,7 +590,7 @@ async replaceCodeRefs(scope: ProjectScope, taskId: string, refs: CodeRef[]) : Pr
 },
 /**
  * List all workflows
- * 
+ *
  * Returns a list of all workflows in the database.
  */
 async listWorkflows(scope: ProjectScope | null) : Promise<Result<Workflow[], CommandError>> {
@@ -603,7 +603,7 @@ async listWorkflows(scope: ProjectScope | null) : Promise<Result<Workflow[], Com
 },
 /**
  * Get a single workflow by ID
- * 
+ *
  * Returns the full workflow details including steps.
  */
 async getWorkflow(id: string) : Promise<Result<Workflow, CommandError>> {
@@ -616,7 +616,7 @@ async getWorkflow(id: string) : Promise<Result<Workflow, CommandError>> {
 },
 /**
  * Get a workflow with its associated tasks
- * 
+ *
  * Returns the workflow along with all tasks that reference this workflow.
  */
 async getWorkflowWithTasks(id: string, scope: ProjectScope | null) : Promise<Result<WorkflowWithTasks, CommandError>> {
@@ -629,7 +629,7 @@ async getWorkflowWithTasks(id: string, scope: ProjectScope | null) : Promise<Res
 },
 /**
  * Get a workflow with its associated tasks including full details and relations
- * 
+ *
  * Returns the workflow along with all tasks that reference this workflow,
  * including full task details (sections, refs) and relations (parent, children, dependencies).
  * Uses optimized single-query database access via graph traversal.
@@ -644,12 +644,12 @@ async getWorkflowWithTaskDetails(id: string) : Promise<Result<WorkflowWithTasks,
 },
 /**
  * Fetch the full pipeline summary in a single GraphQL round-trip.
- * 
+ *
  * Returns one entry per workflow with preloaded steps (each carrying
  * `pipeline_counts`/`active_count` aggregates plus their outbound
  * transitions) and inter-workflow transitions. The Sacrum resolver runs at
  * most 4 SQL queries regardless of project size.
- * 
+ *
  * The frontend keeps these aggregates fresh by refetching this authoritative
  * summary after Sacrum websocket events that can change pipeline counts. It
  * does NOT issue a per-task execution query on mount.
@@ -664,7 +664,7 @@ async getPipelineSummary(scope: ProjectScope) : Promise<Result<PipelineSummary, 
 },
 /**
  * List all workflow transitions
- * 
+ *
  * Returns all defined transitions between workflows, including workflow names
  * from the same workflow fetch.
  */
@@ -735,7 +735,7 @@ async deleteWorkflow(scope: ProjectScope, workflowId: string) : Promise<Result<n
 },
 /**
  * Get all step executions for a task
- * 
+ *
  * Returns a chronological list of all step executions for the given task.
  * This shows how the task has progressed through workflow steps over time.
  */
@@ -749,7 +749,7 @@ async getTaskExecutions(taskId: string, scope: ProjectScope | null) : Promise<Re
 },
 /**
  * Fetch a single step execution by ID with full detail.
- * 
+ *
  * Returns the full StepExecution struct (including prompt, output, context,
  * transition_result, model, tokens, cost, duration_ms, handoff, session_id)
  * or `None` when no execution matches the given ID.
@@ -764,7 +764,7 @@ async getExecution(executionId: string, scope: ProjectScope | null) : Promise<Re
 },
 /**
  * Get all session logs for a step execution
- * 
+ *
  * Returns a chronological list of all session logs for the given execution.
  * This shows the content recorded during the step execution.
  */
@@ -808,7 +808,7 @@ async getTaskSubtreeExecutionSummary(taskId: string, scope: ProjectScope | null)
 },
 /**
  * Page through the current project's run history in one request.
- * 
+ *
  * `limit` defaults to Sacrum's page size. Without `include_completed`, runs
  * of completed tasks and runs that finished completed or stopped are left
  * out; `hidden_completed_count` counts only the finished runs of open tasks.
@@ -823,7 +823,7 @@ async getTaskRunHistory(includeCompleted: boolean, search: string | null, after:
 },
 /**
  * Get the trace for a single TaskRun.
- * 
+ *
  * `root_task_run_id` is a legacy parameter name; Sacrum accepts any TaskRun
  * id and returns that run's scoped trace.
  */
@@ -871,7 +871,7 @@ async submitHumanInputDraft(executionId: string) : Promise<Result<GateDraft, Com
 },
 /**
  * List all steps for a workflow
- * 
+ *
  * Returns all first-class Step entities associated with the given workflow ID.
  */
 async listStepsForWorkflow(workflowId: string) : Promise<Result<Step[], CommandError>> {
@@ -884,7 +884,7 @@ async listStepsForWorkflow(workflowId: string) : Promise<Result<Step[], CommandE
 },
 /**
  * Get a single step by ID
- * 
+ *
  * Returns the Step entity with the given ID.
  */
 async getStep(stepId: string, scope: ProjectScope | null) : Promise<Result<Step | null, CommandError>> {
@@ -897,7 +897,7 @@ async getStep(stepId: string, scope: ProjectScope | null) : Promise<Result<Step 
 },
 /**
  * Create a new step for a workflow
- * 
+ *
  * Creates a new first-class Step entity with the given properties.
  */
 async createStep(options: CreateStepOptions, scope: ProjectScope) : Promise<Result<Step, CommandError>> {
@@ -910,7 +910,7 @@ async createStep(options: CreateStepOptions, scope: ProjectScope) : Promise<Resu
 },
 /**
  * Update an existing step
- * 
+ *
  * Updates the step with the given ID. Only fields that are Some will be updated.
  */
 async updateStep(options: UpdateStepOptions, scope: ProjectScope) : Promise<Result<null, CommandError>> {
@@ -923,7 +923,7 @@ async updateStep(options: UpdateStepOptions, scope: ProjectScope) : Promise<Resu
 },
 /**
  * Delete a step
- * 
+ *
  * Deletes the step with the given ID.
  */
 async deleteStep(stepId: string, scope: ProjectScope) : Promise<Result<null, CommandError>> {
@@ -947,7 +947,7 @@ async runWorkflow(taskId: string, maxConcurrency: number | null) : Promise<Resul
 },
 /**
  * Stop a durable TaskRun by explicit run ID or by active task ID.
- * 
+ *
  * If both IDs are provided, `task_run_id` takes precedence.
  */
 async stopRun(request: StopRunRequest) : Promise<Result<TaskRun | null, CommandError>> {
@@ -960,7 +960,7 @@ async stopRun(request: StopRunRequest) : Promise<Result<TaskRun | null, CommandE
 },
 /**
  * Orchestrate a task through its entire workflow via the TaskRun path.
- * 
+ *
  * Compatibility shim for existing frontend call sites. New code should call
  * `run_workflow`, which returns the durable TaskRun.
  */
@@ -974,7 +974,7 @@ async orchestrateTask(taskId: string) : Promise<Result<null, CommandError>> {
 },
 /**
  * Stop the running TaskRun for a task via Sacrum.
- * 
+ *
  * Idempotent: if no orchestrator is running for the task, the call still
  * resolves successfully. The daemon receives the corresponding cancel_step
  * event and terminates any in-flight child process.
@@ -982,6 +982,28 @@ async orchestrateTask(taskId: string) : Promise<Result<null, CommandError>> {
 async stopOrchestrator(taskId: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_orchestrator", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Return the current daemon UDS connection state.
+ */
+async getDaemonConnectionState() : Promise<Result<DaemonConnectionState, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_daemon_connection_state") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Trigger an immediate daemon UDS reconnect attempt and return the resulting state.
+ */
+async reconnectDaemonChatRuntime() : Promise<Result<DaemonConnectionState, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reconnect_daemon_chat_runtime") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2002,7 +2024,7 @@ async rotateDaemonCredentials(connectionId: string, daemonId: string) : Promise<
 },
 /**
  * Quit the application.
- * 
+ *
  * Used by the first-run install screen's Cancel button so a user who does not
  * want to install the bundled tools can exit cleanly rather than being routed
  * into an app that can't function without them.
@@ -2017,7 +2039,7 @@ async quitApplication() : Promise<Result<null, CommandError>> {
 },
 /**
  * Check the signed GUI release metadata for every supported channel.
- * 
+ *
  * The updater plugin normally reads the single endpoint configured for the
  * current bundle. Channel selection needs independent availability, so each
  * endpoint is checked through a separate native updater builder. This keeps
@@ -2047,7 +2069,7 @@ async applyApprovedLocalBackendUpdate(approved: boolean, channel: string, versio
  * check. The plugin currently logs only that the endpoint returned a
  * non-success status, so this follow-up request captures the configured URL,
  * HTTP status, content type, and a bounded response preview in the app log.
- * 
+ *
  * This command is diagnostic-only: it never downloads, installs, or relaunches
  * the application. It is called only after the signed updater check fails.
  */
@@ -2061,7 +2083,7 @@ async diagnoseGuiUpdateCheck(reason: string) : Promise<Result<null, CommandError
 },
 /**
  * Probe the current install state without making any changes.
- * 
+ *
  * Safe to call on every app launch — performs only filesystem lookups and a
  * single OS service-manager status query (no `launchctl load`, no copy).
  */
@@ -2075,7 +2097,7 @@ async installationStatus() : Promise<Result<InstallationStatus, CommandError>> {
 },
 /**
  * Install the selected components from the bundled sidecars.
- * 
+ *
  * Each selected component's sidecar (`<exe_dir>/<name>`) is handed to
  * `vertebrae_installer::install_binary`, which copies it into the per-OS
  * data dir, sets `0o755`, and symlinks it into `~/.local/bin`. Once every
@@ -2083,7 +2105,7 @@ async installationStatus() : Promise<Result<InstallationStatus, CommandError>> {
  * `--user` so it starts at login. A failure there is logged rather than
  * returned: the machine setup daemon row owns the service and retries it.
  * The scorer needs no service, since its clients start it.
- * 
+ *
  * Returns the post-install [`InstallationStatus`] so the caller can refresh
  * its UI without a follow-up `installation_status()` round-trip.
  */
@@ -2209,6 +2231,7 @@ async setVertebraeModelPath(path: string | null) : Promise<Result<null, CommandE
 export const events = __makeEvents__<{
 artifactChangedEvent: ArtifactChangedEvent,
 daemonChangedEvent: DaemonChangedEvent,
+daemonConnectionStateEvent: DaemonConnectionStateEvent,
 daemonMetricsEvent: DaemonMetricsEvent,
 localBackendProgressEvent: LocalBackendProgressEvent,
 localChatAnnotationEvent: LocalChatAnnotationEvent,
@@ -2251,6 +2274,7 @@ worktreeChangedEvent: WorktreeChangedEvent
 }>({
 artifactChangedEvent: "artifact-changed-event",
 daemonChangedEvent: "daemon-changed-event",
+daemonConnectionStateEvent: "daemon-connection-state-event",
 daemonMetricsEvent: "daemon-metrics-event",
 localBackendProgressEvent: "local-backend-progress-event",
 localChatAnnotationEvent: "local-chat-annotation-event",
@@ -2304,22 +2328,22 @@ export type ActivityInput = { name: string; input: Partial<{ [key in string]: Js
 /**
  * Configuration for an agent execution.
  */
-export type AgentConfig = { 
+export type AgentConfig = {
 /**
  * Provider ID: a built-in provider (`anthropic`, `openai`, `typesafe`)
  * or a custom `[providers.<id>]` entry from the executing machine's
  * config.toml. `None` means the step harness's built-in provider, or
  * Anthropic when no harness is selected.
  */
-provider?: string | null; model?: string | null; codex_model_provider?: string | null; reasoning_effort?: string | null; 
+provider?: string | null; model?: string | null; codex_model_provider?: string | null; reasoning_effort?: string | null;
 /**
  * Provider-neutral serving speed preference.
  */
-speed_tier?: SpeedTier | null; 
+speed_tier?: SpeedTier | null;
 /**
  * Provider-specific style identifier, normalized but otherwise opaque.
  */
-personality?: string | null; 
+personality?: string | null;
 /**
  * Provider-neutral output-detail preference.
  */
@@ -2331,53 +2355,53 @@ export type AnnotationSubject = { kind: "association"; id: string } | { kind: "t
 /**
  * An answer: its items, the provider and, when incomplete, why.
  */
-export type Answer<T> = { provider: ProviderId; items: T[]; 
+export type Answer<T> = { provider: ProviderId; items: T[];
 /**
  * `None` when the answer is complete.
  */
 truncated: Truncation | null }
 /**
  * An artifact file, optionally enriched with attachment context.
- * 
+ *
  * Sacrum exposes the creation timestamp as `inserted_at`; the core model uses
  * the same `created_at` name as the other domain models while accepting both
  * wire names during deserialization.
  */
-export type Artifact = { 
+export type Artifact = {
 /**
  * Unique artifact identifier.
  */
-id: string; 
+id: string;
 /**
  * Project that owns the artifact when the operation establishes project scope.
- * 
+ *
  * Sacrum's root `artifact(id:)` query is user-scoped and does not return
  * the owning project. In that case this is `None`; clients must not infer
  * ownership from their active project configuration.
  */
-project_id?: string | null; 
+project_id?: string | null;
 /**
  * Artifact filename.
  */
-filename: string; 
+filename: string;
 /**
  * Artifact body.
  */
-body: string; 
+body: string;
 /**
  * Stable logical name of the attachment returned by an attachment-context
  * operation. Root artifact reads may leave this unset.
  */
-logical_name?: string | null; 
+logical_name?: string | null;
 /**
  * Provider-neutral attachment provenance returned by an attachment-context
  * operation. Root artifact reads may leave this unset.
  */
-metadata?: ArtifactLinkMetadata | null; 
+metadata?: ArtifactLinkMetadata | null;
 /**
  * Creation timestamp.
  */
-created_at: string | null; 
+created_at: string | null;
 /**
  * Last update timestamp.
  */
@@ -2390,7 +2414,7 @@ export type ArtifactChangeType = "Created" | "Updated" | "Deleted"
 export type ArtifactChangedEvent = { scope: ProjectScope; artifact_id: string; task_id: string | null; change_type: ArtifactChangeType; artifact: Artifact | null; filename?: string | null; logical_name?: string | null; presentation?: string | null }
 /**
  * Versioned, provider-neutral provenance for an artifact attachment.
- * 
+ *
  * The envelope mirrors Sacrum's supported contract. Provider-specific or
  * forward-compatible data belongs in `extensions` and is preserved exactly.
  */
@@ -2398,33 +2422,33 @@ export type ArtifactLinkMetadata = { version: number; content_kind: string; form
 export type AssetInstall = { state: "installed"; path: string; files: number } | { state: "failed"; message: string }
 export type AssociationEntity = { id: string; title: string; level: Level }
 export type AssociationEventKind = "user" | "tool"
-export type AssociationInput = { attempt_id: string | null; project_root: string; event_kind: AssociationEventKind; text: string; 
+export type AssociationInput = { attempt_id: string | null; project_root: string; event_kind: AssociationEventKind; text: string;
 /**
  * Eligible entities read from the React Query cache (user events only).
  */
-candidates: AssociationEntity[]; candidate_project_root: string | null; 
+candidates: AssociationEntity[]; candidate_project_root: string | null;
 /**
  * Current association; only its missing parts are asked about.
  */
 entity: AssociationEntity | null; worktree_path: string | null }
-export type AssociationResult = { selection: AssociationSelection; 
+export type AssociationResult = { selection: AssociationSelection;
 /**
  * An existing project worktree the user explicitly tied to the conversation.
  */
-worktree: AssociationWorktree | null; 
+worktree: AssociationWorktree | null;
 /**
  * User events: the inventory now, before any requested worktree exists.
  * Tool events: the worktrees the event touched.
  */
-worktrees: AssociationWorktree[]; 
+worktrees: AssociationWorktree[];
 /**
  * The user asked to create a worktree; a later tool event will reveal it.
  */
-create_worktree: boolean; 
+create_worktree: boolean;
 /**
  * Creation intent only; a correlated successful command must confirm the ticket.
  */
-create_ticket: boolean; 
+create_ticket: boolean;
 /**
  * Set when the decision could not run or an explicit reference did not
  * resolve; nothing is guessed and the rest of the result still applies.
@@ -2437,33 +2461,33 @@ export type BoundaryEffect = { callee: string; site: SourceLocation; kind: Effec
 /**
  * One call site.
  */
-export type Call = { 
+export type Call = {
 /**
  * The definition the call is in; `None` for code outside every
  * definition (module-level code).
  */
-caller: CodeSymbol | null; 
+caller: CodeSymbol | null;
 /**
  * The callee as written, receiver or path included (`self.save`,
  * `fs::write`).
  */
-callee: string; 
+callee: string;
 /**
  * The callee's name at the call.
  */
 site: SourceLocation; resolution: Resolution }
-export type CapturedReviewAnchor = { originalCommitId: string; originalBlobId: string; 
+export type CapturedReviewAnchor = { originalCommitId: string; originalBlobId: string;
 /**
  * The captured lines, as the retained blob has them.
  */
 code: string }
-export type ChangeSides = { old: FileBody; new: FileBody; 
+export type ChangeSides = { old: FileBody; new: FileBody;
 /**
  * In semantic mode only.
  */
 semantic: SemanticOutcome | null }
 export type ChangedPath = { path: string; old_path: string | null }
-export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[]; 
+export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[];
 /**
  * Indices into the comparison's calls, on their respective sides.
  */
@@ -2478,15 +2502,15 @@ export type ChapterOutline = { title: string; summary: string }
  * so a caller can tell a stale symbol key (`unknown_symbol`: fetch the
  * file's definitions again) from an unsupported language.
  */
-export type CodeIntelligenceError = { kind: "provider"; error: IntelligenceError } | 
+export type CodeIntelligenceError = { kind: "provider"; error: IntelligenceError } |
 /**
  * The worktree, path or commit was refused or could not be read.
  */
-{ kind: "files"; message: string } | 
+{ kind: "files"; message: string } |
 /**
  * The request outlived its budget and the command's margin.
  */
-{ kind: "timed_out" } | 
+{ kind: "timed_out" } |
 /**
  * The worker failed.
  */
@@ -2498,20 +2522,20 @@ export type CodeRef = { path: string; line_start?: number | null; line_end?: num
 /**
  * A definition: where it is and what it is.
  */
-export type CodeSymbol = { 
+export type CodeSymbol = {
 /**
  * Snapshot-relative, with `/` separators.
  */
-path: string; name: string; kind: DeclarationKind; 
+path: string; name: string; kind: DeclarationKind;
 /**
  * The whole definition, comments and attributes before it excluded.
  */
-span: LineSpan; 
+span: LineSpan;
 /**
  * The line of its name (1-based); with `path` and `name`, it
  * identifies the symbol in requests ([`SymbolKey`]).
  */
-line: number; 
+line: number;
 /**
  * Enclosing definitions' names, outermost first.
  */
@@ -2520,12 +2544,12 @@ scope: string[] }
  * Error response type for commands - simple string wrapper with specta support
  */
 export type CommandError = { message: string }
-export type ComparisonCall = { side: Side; call: Call; changed_caller: number | null; 
+export type ComparisonCall = { side: Side; call: Call; changed_caller: number | null;
 /**
  * Changed candidates. The call still contains the provider's full
  * resolution, including unchanged candidates.
  */
-changed_targets: number[]; effect: EffectKind | null; 
+changed_targets: number[]; effect: EffectKind | null;
 /**
  * Recognized boundary calls made by an exact, unchanged callee.
  */
@@ -2541,7 +2565,7 @@ export type ComparisonSnapshot = { base_commit: string; selected_base_commit: st
 /**
  * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
  * this machine.
- * 
+ *
  * The machine setup checklist renders different copy depending on whether the user
  * already has the binary available from a previous `cargo install`,
  * package-manager install, or GUI-managed install. We surface the managed
@@ -2549,24 +2573,24 @@ export type ComparisonSnapshot = { base_commit: string; selected_base_commit: st
  * checks while stale GUI-managed installs can be rewritten from the bundled
  * sidecars.
  */
-export type ComponentStatus = { 
+export type ComponentStatus = {
 /**
  * `true` if `<bin_dir>/<name>` exists (i.e. we previously staged this
  * component, or another tool did). When this is `true` and
  * `needs_refresh` is `false`, the installer can be skipped for this
  * component.
  */
-installed_at_symlink: boolean; 
+installed_at_symlink: boolean;
 /**
  * `true` if this component has an installer-managed staged binary or
  * managed symlink whose bytes differ from the bundled sidecar shipped
  * with this GUI. Unrelated PATH-only binaries never set this flag.
  */
-needs_refresh: boolean; 
+needs_refresh: boolean;
 /**
  * Absolute path of the symlink we manage in `~/.local/bin`.
  */
-symlink_path: string; 
+symlink_path: string;
 /**
  * `true` if some executable named `<name>` is resolvable on `$PATH`
  * (anywhere — not necessarily the symlink we manage). Lets the UI
@@ -2578,21 +2602,21 @@ on_path: boolean }
  * smell, its complement for a missing quality.
  */
 export type ConfidenceBand = "moderate" | "strong"
-export type ConfidenceBands = { 
+export type ConfidenceBands = {
 /**
  * A review signal fires at this confidence.
  */
-fires_at: number; 
+fires_at: number;
 /**
  * A fired signal is strong from this confidence.
  */
 strong_at: number }
-export type CreateLocalChatSessionInput = { discussion?: boolean; harness: LocalChatHarnessKind; backend_session_id: string; 
+export type CreateLocalChatSessionInput = { discussion?: boolean; harness: LocalChatHarnessKind; backend_session_id: string;
 /**
  * Persistent chat session this runtime serves; Vertebrae-owned
  * records such as tool-call annotations are keyed by it.
  */
-chat_session_id: string; 
+chat_session_id: string;
 /**
  * Explicit Sacrum project ID that owns this chat session.
  */
@@ -2601,18 +2625,18 @@ project_id?: string | null;
  * Git worktree whose per-tool-call changes are recorded: the project
  * root or one of its worktrees. Absent leaves recording off.
  */
-recording_worktree?: string | null; 
+recording_worktree?: string | null;
 /**
  * Intended branch from the persisted association. Missing or detached
  * associations do not record; this is never inferred again on resume.
  */
-recording_branch?: string | null; working_dir: string | null; initial_prompt: string | null; provider_resume_id: string | null; model_id: string | null; reasoning_effort: string | null; speed_tier?: string | null; permission_mode: PermissionMode | null; personality: string | null; 
+recording_branch?: string | null; working_dir: string | null; initial_prompt: string | null; provider_resume_id: string | null; model_id: string | null; reasoning_effort: string | null; speed_tier?: string | null; permission_mode: PermissionMode | null; personality: string | null;
 /**
  * Provider ID selected in the picker. Absent or built-in IDs use the
  * harness's built-in provider; custom IDs must be configured in
  * config.toml for `harness`.
  */
-provider_id?: string | null; 
+provider_id?: string | null;
 /**
  * Waiting `human_input` gate this chat resolves. New sessions append
  * the gate protocol to their developer instructions, and the bound
@@ -2622,11 +2646,11 @@ gate?: LocalChatGateBinding | null }
 /**
  * Options for creating a workflow step.
  */
-export type CreateStepOptions = { workflow_id: string; name: string; goal: string | null; order: number; transitions_to: string[]; transition_sessions?: Partial<{ [key in string]: SessionDirective }>; step_type?: StepType; 
+export type CreateStepOptions = { workflow_id: string; name: string; goal: string | null; order: number; transitions_to: string[]; transition_sessions?: Partial<{ [key in string]: SessionDirective }>; step_type?: StepType;
 /**
  * Runtime harness to select; omission preserves Sacrum's default.
  */
-harness?: StepHarness | null; 
+harness?: StepHarness | null;
 /**
  * Config fields declared by `step_type` (snake_case keys; `agent_config`
  * uses the core `AgentConfig` shape). Omitted fields take the type's
@@ -2648,6 +2672,14 @@ export type DaemonChangeType = "Created" | "Updated" | "Deleted"
  */
 export type DaemonChangedEvent = { connection_id: string; daemon_id: string; change_type: DaemonChangeType; daemon: Daemon | null }
 export type DaemonCommandError = { kind: DaemonErrorKind; message: string }
+/**
+ * Frontend-visible daemon UDS connection state (discriminated union).
+ */
+export type DaemonConnectionState = { kind: "connected"; epoch: number } | { kind: "reconnecting"; attempt: number } | { kind: "version_mismatch"; guiVersion: string; daemonVersion: string } | { kind: "unavailable"; reason: string }
+/**
+ * Tauri event emitted whenever the daemon UDS connection state transitions.
+ */
+export type DaemonConnectionStateEvent = DaemonConnectionState
 export type DaemonCredentialMetadata = { id: string; credential_kind: string; status: string; expires_at: string; consumed_at: string | null; revoked_at: string | null; inserted_at: string | null; updated_at: string | null }
 export type DaemonDetailSnapshot = { connection_id: string; daemon: Daemon | null }
 export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
@@ -2672,16 +2704,16 @@ export type DecisionModelSettings = { enabled: boolean; provider: string; model:
 /**
  * What happened to a declaration as a whole.
  */
-export type DeclarationChange = { kind: "added"; new: LineSpan; head: number } | { kind: "removed"; old: LineSpan; head: number } | 
+export type DeclarationChange = { kind: "added"; new: LineSpan; head: number } | { kind: "removed"; old: LineSpan; head: number } |
 /**
  * It now sits elsewhere (and may be edited inside).
  */
-{ kind: "moved"; old: LineSpan; new: LineSpan } | 
+{ kind: "moved"; old: LineSpan; new: LineSpan } |
 /**
  * Its name changed; the spans locate the name and `sites` every
  * changed use, the name included.
  */
-{ kind: "renamed"; old: LineSpan; new: LineSpan; from: string; to: string; sites: Occurrence[] } | 
+{ kind: "renamed"; old: LineSpan; new: LineSpan; from: string; to: string; sites: Occurrence[] } |
 /**
  * Only code inside it changed.
  */
@@ -2689,23 +2721,23 @@ export type DeclarationChange = { kind: "added"; new: LineSpan; head: number } |
 /**
  * One changed declaration (or the code outside every declaration).
  */
-export type DeclarationDiff = { 
+export type DeclarationDiff = {
 /**
  * Enclosing declarations, outermost first. Never a field, variant or
  * import: changes inside one belong to its container.
  */
-scope: ScopeSegment[]; 
+scope: ScopeSegment[];
 /**
  * The declaration; `None` for code outside every declaration. A field,
  * variant or import is a subject only when it is itself added,
  * removed, moved or renamed.
  */
-subject: ScopeSegment | null; change: DeclarationChange; 
+subject: ScopeSegment | null; change: DeclarationChange;
 /**
  * Facts of `change` when it is one to all of the declaration (an
  * added declaration's are those of everything in it); else empty.
  */
-facts: Facts; 
+facts: Facts;
 /**
  * What changed inside it, in line order.
  */
@@ -2714,17 +2746,17 @@ parts: Part[] }
  * What a declaration declares, from the grammar's tags query
  * (`@definition.<kind>`) or this crate's supplement to it.
  */
-export type DeclarationKind = "function" | "method" | 
+export type DeclarationKind = "function" | "method" |
 /**
  * Classes, structs, enums and unions.
  */
 "class" | "interface" | "module" | "macro" | "constant" | "impl" | "type" | "field" | "variant" | "import"
 export type DiffTotals = { additions: number; deletions: number; binary_files: number }
-export type DirectoryEntry = { name: string; 
+export type DirectoryEntry = { name: string;
 /**
  * Worktree-relative path with `/` separators.
  */
-path: string; 
+path: string;
 /**
  * What the entry is, following a symlink that stays in the worktree.
  */
@@ -2742,7 +2774,7 @@ export type DiscussionModel = { harness: LocalChatHarnessKind; providerId?: stri
  * A chapter as the model wrote it.
  */
 export type DraftChapter = { title: string; summary: string; refs: DraftRef[] }
-export type DraftRef = { 
+export type DraftRef = {
 /**
  * A hunk id from the request, if the model kept to them.
  */
@@ -2752,7 +2784,7 @@ export type EditKind = "added" | "removed" | "modified" | "renamed" | "moved" | 
  * What a known API touches.
  */
 export type EffectKind = "filesystem" | "network" | "process" | "database" | "ipc_command" | "event" | "env" | "ui"
-export type EntryKind = "file" | "directory" | 
+export type EntryKind = "file" | "directory" |
 /**
  * Special files, and symlinks that dangle or leave the worktree.
  */
@@ -2763,7 +2795,7 @@ export type EnvironmentEdit = { name: string; secret: SecretEdit }
  * Definitions contain version, script, and output_schema. Context is a
  * server-written execution snapshot and is never authored by clients.
  */
-export type ExecuteConfig = { version: number; script: string; 
+export type ExecuteConfig = { version: number; script: string;
 /**
  * Authored static inputs on a definition, which Sacrum merges under
  * `inputs`; the complete PromptContext on a rendered execution. Separate
@@ -2778,19 +2810,19 @@ export type ExecutionStatus = "in_progress" | "cancelling" | "completed" | "fail
  * One fact about a change, e.g. "now calls `retry`".
  */
 export type Fact = { kind: FactKind; change: FactChange }
-export type FactChange = 
+export type FactChange =
 /**
  * Present on the new side only.
  */
-{ kind: "added"; subject: string } | 
+{ kind: "added"; subject: string } |
 /**
  * Present on the old side only.
  */
-{ kind: "removed"; subject: string } | 
+{ kind: "removed"; subject: string } |
 /**
  * One subject replaced by another (`x > 1` → `x > 2`).
  */
-{ kind: "changed"; from: string; to: string } | 
+{ kind: "changed"; from: string; to: string } |
 /**
  * Context rather than a difference: the change sits inside it.
  */
@@ -2799,55 +2831,55 @@ export type FactChange =
  * What a fact is about. Declared in [`FactCategory`] order, so facts sort
  * by category.
  */
-export type FactKind = 
+export type FactKind =
 /**
  * A use of a known API at a system boundary.
  */
-{ type: "effect"; effect: EffectKind } | { type: "spawn" } | { type: "lock" } | { type: "async" } | { type: "await" } | 
+{ type: "effect"; effect: EffectKind } | { type: "spawn" } | { type: "lock" } | { type: "async" } | { type: "await" } |
 /**
  * Rust's `?`.
  */
-{ type: "propagation" } | 
+{ type: "propagation" } |
 /**
  * `unwrap`/`expect`, TypeScript's non-null `!`.
  */
-{ type: "unwrap" } | 
+{ type: "unwrap" } |
 /**
  * A `catch` or `except` handler.
  */
-{ type: "catch" } | 
+{ type: "catch" } |
 /**
  * `throw`, `raise` or a panicking macro.
  */
-{ type: "throw" } | 
+{ type: "throw" } |
 /**
  * The error type of a `Result` or an `except` clause.
  */
-{ type: "error_type" } | 
+{ type: "error_type" } |
 /**
  * `pub`, `export` or an accessibility modifier.
  */
-{ type: "visibility" } | 
+{ type: "visibility" } |
 /**
  * The parameters or return type of a public callable.
  */
-{ type: "signature" } | 
+{ type: "signature" } |
 /**
  * An `if`, `else`, ternary or `elif`; its subject is the condition.
  */
-{ type: "branch" } | 
+{ type: "branch" } |
 /**
  * A `match` arm, `case` or `switch` case; its subject is the pattern.
  */
-{ type: "match_arm" } | { type: "early_return" } | 
+{ type: "match_arm" } | { type: "early_return" } |
 /**
  * Its subject is the condition or iterable.
  */
-{ type: "loop" } | 
+{ type: "loop" } |
 /**
  * A call to code no API table knows.
  */
-{ type: "call" } | { type: "literal" } | { type: "field" } | { type: "type_annotation" } | 
+{ type: "call" } | { type: "literal" } | { type: "field" } | { type: "type_annotation" } |
 /**
  * The change is inside test code.
  */
@@ -2856,7 +2888,7 @@ export type FactKind =
  * The facts of one change, at most [`Facts::MAX`] of them (the most
  * telling first); `omitted` counts the rest.
  */
-export type Facts = { 
+export type Facts = {
 /**
  * Sorted by category, then kind.
  */
@@ -2864,7 +2896,7 @@ items: Fact[]; omitted: number }
 /**
  * Why a file is shown as a line diff instead.
  */
-export type FallbackReason = "unsupported_language" | "syntax_error" | "too_large" | "timed_out" | 
+export type FallbackReason = "unsupported_language" | "syntax_error" | "too_large" | "timed_out" |
 /**
  * A side is binary, unreadable or not UTF-8. The engine takes text, so
  * only callers that read the sides report this.
@@ -2878,28 +2910,28 @@ export type FileStatus = "added" | "modified" | "deleted" | "renamed"
 /**
  * The response being built on a draftable gate, as Sacrum reports it.
  */
-export type GateDraft = { execution_id: string; 
+export type GateDraft = { execution_id: string;
 /**
  * Answered fields by `output_schema` property name.
  */
-values: JsonValue; 
+values: JsonValue;
 /**
  * Required fields not yet answered.
  */
-missing: string[]; 
+missing: string[];
 /**
  * Answers that violate the schema.
  */
-invalid: GateDraftViolation[]; 
+invalid: GateDraftViolation[];
 /**
  * True when nothing required is missing and the whole draft validates.
  */
-complete: boolean; 
+complete: boolean;
 /**
  * When the draft last changed (ISO 8601).
  */
 updated_at?: string | null }
-export type GateDraftViolation = { 
+export type GateDraftViolation = {
 /**
  * JSON pointer to the offending value, such as `/approved`.
  */
@@ -2907,38 +2939,38 @@ path: string; message: string }
 /**
  * A top-level property of a gate's output schema.
  */
-export type GateField = { name: string; required: boolean; 
+export type GateField = { name: string; required: boolean;
 /**
  * Type or allowed values; nested shapes are summarized by type.
  */
-type: string; 
+type: string;
 /**
  * The field's description, which is the question to ask for it.
  */
-question: string | null; 
+question: string | null;
 /**
  * JSON type of the answer (`string`, `number`, `integer`, `boolean`,
  * `array`, `object`); absent when the property declares none.
  */
-value_type: string | null; 
+value_type: string | null;
 /**
  * Allowed values of a string enum, or of each item of an enum array.
  */
-choices: string[] | null; 
+choices: string[] | null;
 /**
  * Whether the answer is a list of `choices` (multi-select).
  */
-multiple: boolean; 
+multiple: boolean;
 /**
  * The string `format` hint, such as `date` or `email`.
  */
 format: string | null }
 export type GithubAnchoredThread = { threadId: string; anchor: GithubThreadAnchor }
-export type GithubBranchPrs = { branch: string; 
+export type GithubBranchPrs = { branch: string;
 /**
  * Open PRs whose head is the branch, from any repository.
  */
-prs: GithubPullRequest[]; 
+prs: GithubPullRequest[];
 /**
  * Every open PR of the branch is listed; never auto-link otherwise.
  */
@@ -2947,47 +2979,47 @@ export type GithubCheckCancel = "allowed" | "no_permission" | "provider" | "not_
 export type GithubCheckOutcome = "success" | "neutral" | "skipped" | "failure" | "cancelled" | "timed_out" | "action_required" | "startup_failure" | "stale" | "error"
 export type GithubCheckRerun = "allowed" | "no_permission" | "pull_request_closed" | "run_in_progress" | "provider" | "not_applicable"
 export type GithubCheckStatus = "failed" | "running" | "queued" | "passed"
-export type GithubErrorKind = "gh_missing" | "auth_expired" | "rate_limited" | "not_found" | 
+export type GithubErrorKind = "gh_missing" | "auth_expired" | "rate_limited" | "not_found" |
 /**
  * GitHub refused: retrying cannot help.
  */
-"forbidden" | 
+"forbidden" |
 /**
  * The request is invalid and was refused before it was sent:
  * resending it unchanged cannot help.
  */
-"rejected" | 
+"rejected" |
 /**
  * The request went out but its outcome is unknown (no answer in time,
  * a dropped connection, a server error, or an answer that does not
  * confirm the write): a write may have been applied, so check before
  * resending.
  */
-"ambiguous" | 
+"ambiguous" |
 /**
  * A transient failure the request never got past: retrying may help.
  */
 "other"
 export type GithubFailure = { kind: GithubErrorKind; message: string; retryAfterSecs: number | null }
-export type GithubOpenPrsPoll = 
+export type GithubOpenPrsPoll =
 /**
  * No branch was asked about.
  */
 { status: "not_requested" } | { status: "read"; branches: GithubBranchPrs[] } | { status: "failed"; failure: GithubFailure }
 export type GithubPolledPr = { number: number; result: GithubPolledPrResult }
 export type GithubPolledPrResult = { status: "read"; pr: GithubPullRequest; checks: GithubPrChecks } | { status: "failed"; failure: GithubFailure }
-export type GithubPrCheck = { id: string; name: string; provider: string; status: GithubCheckStatus; outcome: GithubCheckOutcome | null; startedAt: string | null; completedAt: string | null; url: string | null; summary: string | null; failedStep: string | null; 
+export type GithubPrCheck = { id: string; name: string; provider: string; status: GithubCheckStatus; outcome: GithubCheckOutcome | null; startedAt: string | null; completedAt: string | null; url: string | null; summary: string | null; failedStep: string | null;
 /**
  * A GitHub Actions job: its page and logs live on GitHub.
  */
-actionsJob: boolean; 
+actionsJob: boolean;
 /**
  * The Actions workflow run the job belongs to; cancelling cancels every
  * job sharing it.
  */
 actionsRun: string | null; rerun: GithubCheckRerun; cancel: GithubCheckCancel }
 export type GithubPrChecks = { prNumber: number; repo: string; headSha: string; checks: GithubPrCheck[]; truncated: boolean }
-export type GithubPrPollBatch = { remotes: GithubRemotePoll[]; 
+export type GithubPrPollBatch = { remotes: GithubRemotePoll[];
 /**
  * Seconds to hold off polling: GitHub's hourly budget is nearly spent.
  */
@@ -2995,15 +3027,15 @@ holdOffSecs: number | null }
 /**
  * What to read from one remote.
  */
-export type GithubPrPollRequest = { host: string; 
+export type GithubPrPollRequest = { host: string;
 /**
  * `owner/name`.
  */
-repo: string; 
+repo: string;
 /**
  * Branches whose open PRs to list.
  */
-branches: string[]; 
+branches: string[];
 /**
  * Linked PRs to read with their checks.
  */
@@ -3011,15 +3043,15 @@ numbers: number[] }
 /**
  * One read of a PR's review threads.
  */
-export type GithubPrReviewThreads = { repo: string; prNumber: number; 
+export type GithubPrReviewThreads = { repo: string; prNumber: number;
 /**
  * The PR's GitHub node ID: where a new thread is written.
  */
-pullRequestId: string; 
+pullRequestId: string;
 /**
  * The signed-in GitHub user, who authors replies and new threads.
  */
-viewerLogin: string | null; 
+viewerLogin: string | null;
 /**
  * Commit the published `Right` anchors refer to.
  */
@@ -3028,17 +3060,17 @@ export type GithubPrState = "open" | "draft" | "merged" | "closed"
 export type GithubPullRequest = { owner: string; repo: string; number: number; title: string; state: GithubPrState; headRef: string; headRepo: string | null; baseRef: string; url: string; author: string | null; updatedAt: string | null }
 export type GithubRemotePoll = { host: string; repo: string; openPrs: GithubOpenPrsPoll; pullRequests: GithubPolledPr[] }
 export type GithubReviewAuthor = { login: string }
-export type GithubReviewComment = { id: string; 
+export type GithubReviewComment = { id: string;
 /**
  * `None` when the author's account was deleted.
  */
-author: GithubReviewAuthor | null; 
+author: GithubReviewAuthor | null;
 /**
  * GitHub-flavoured Markdown as written; untrusted.
  */
 body: string; createdAt: string | null; url: string }
 export type GithubReviewThread = { id: string; anchor: GithubThreadAnchor; resolved: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; viewerCanReply: boolean; comments: GithubReviewComment[]; commentsTruncated: boolean }
-export type GithubSnippetLine = { number: number; text: string; 
+export type GithubSnippetLine = { number: number; text: string;
 /**
  * One of the commented lines.
  */
@@ -3047,19 +3079,19 @@ focus: boolean }
  * Where a thread is anchored on the PR's published diff, as GitHub
  * reports it.
  */
-export type GithubThreadAnchor = { path: string; 
+export type GithubThreadAnchor = { path: string;
 /**
  * Side of the last commented line.
  */
-side: ReviewThreadSide; 
+side: ReviewThreadSide;
 /**
  * Side of the first commented line; `None` for a single line.
  */
-startSide: ReviewThreadSide | null; 
+startSide: ReviewThreadSide | null;
 /**
  * Published range on the PR head; `None` once the thread is outdated.
  */
-line: number | null; startLine: number | null; 
+line: number | null; startLine: number | null;
 /**
  * Range on the commit the thread was written against.
  */
@@ -3067,45 +3099,45 @@ originalLine: number | null; originalStartLine: number | null; originalCommitOid
 /**
  * The published commits and the comparison Changes shows.
  */
-export type GithubThreadMappingRequest = { headOid: string; baseOid: string; 
+export type GithubThreadMappingRequest = { headOid: string; baseOid: string;
 /**
  * The shown new side: a commit, or the working tree when `None`.
  */
-shownTarget: string | null; 
+shownTarget: string | null;
 /**
  * The shown old side.
  */
 shownBase: string; threads: GithubAnchoredThread[] }
-export type GithubThreadPlacement = 
+export type GithubThreadPlacement =
 /**
  * The commented lines are unchanged in the shown comparison; local
  * edits above them may have moved them from `published_line`, the
  * published end line.
  */
-{ kind: "anchored"; startLine: number; line: number; publishedLine: number } | 
+{ kind: "anchored"; startLine: number; line: number; publishedLine: number } |
 /**
  * Local edits changed the commented lines: the thread stays at its
  * published range, with the published text.
  */
-{ kind: "edited"; startLine: number; line: number; published: GithubSnippetLine[]; editedLines: number[]; publishedCommit: string } | 
+{ kind: "edited"; startLine: number; line: number; published: GithubSnippetLine[]; editedLines: number[]; publishedCommit: string } |
 /**
  * GitHub no longer places the thread on the PR's diff; `original` is
  * the commented code where its commit is available locally.
  */
-{ kind: "outdated"; originalStartLine: number | null; originalLine: number | null; original: GithubSnippetLine[]; originalCommit: string | null } | 
+{ kind: "outdated"; originalStartLine: number | null; originalLine: number | null; original: GithubSnippetLine[]; originalCommit: string | null } |
 /**
  * A commit is not available locally (fetch to verify): shown at the
  * published range as GitHub reports it.
  */
-{ kind: "unverified"; startLine: number; line: number } | 
+{ kind: "unverified"; startLine: number; line: number } |
 /**
  * The thread cannot be placed locally.
  */
-{ kind: "unplaceable"; reason: GithubUnplaceableReason } | 
+{ kind: "unplaceable"; reason: GithubUnplaceableReason } |
 /**
  * The thread comments on the whole file.
  */
-{ kind: "file_level" } | 
+{ kind: "file_level" } |
 /**
  * The file is absent from the shown side of the comparison, or HEAD is
  * unborn and the working tree is shown.
@@ -3115,7 +3147,7 @@ export type GithubThreadPosition = { threadId: string; placement: GithubThreadPl
 /**
  * One write to a PR's review threads, as the user asked for it.
  */
-export type GithubThreadWrite = { kind: "reply"; threadId: string; body: string } | { kind: "resolve"; threadId: string } | { kind: "reopen"; threadId: string } | 
+export type GithubThreadWrite = { kind: "reply"; threadId: string; body: string } | { kind: "resolve"; threadId: string } | { kind: "reopen"; threadId: string } |
 /**
  * A new thread on published lines of the diff of the PR whose node ID
  * its threads' read answered.
@@ -3126,11 +3158,11 @@ export type GithubThreadWrite = { kind: "reply"; threadId: string; body: string 
  * comment GitHub posted.
  */
 export type GithubThreadWritten = { threadId: string; commentId: string | null }
-export type GithubUnplaceableReason = 
+export type GithubUnplaceableReason =
 /**
  * The published range does not exist in the published file.
  */
-"invalid_anchor" | 
+"invalid_anchor" |
 /**
  * The file is not readable text (binary, too large, or a Git failure).
  */
@@ -3145,20 +3177,20 @@ export type HistoryRead = FileBody | { error: HistoryFailure }
  * already rendered (`role` is never rendered); attaching an artifact named
  * `artifact` whose body satisfies `output_schema` resolves the gate.
  */
-export type HumanInputConfig = { version?: number; 
+export type HumanInputConfig = { version?: number;
 /**
  * How the resolving agent behaves and what kind of decision this is;
  * stored verbatim, `None` means the client's generic role
  */
-role?: string | null; 
+role?: string | null;
 /**
  * Liquid template framing what must be answered and why
  */
-question?: string | null; 
+question?: string | null;
 /**
  * Logical name of the artifact that resolves the gate
  */
-artifact?: string | null; 
+artifact?: string | null;
 /**
  * JSON Schema the response must satisfy; `None` accepts any response
  */
@@ -3168,23 +3200,23 @@ output_schema?: JsonValue | null }
  * `human_input` execution. Sacrum decides what is `missing` and whether the
  * draft is `complete`; clients only report it.
  */
-export type HumanInputDraft = { execution_id: string; 
+export type HumanInputDraft = { execution_id: string;
 /**
  * Answered fields by `output_schema` property name.
  */
-values?: Partial<{ [key in string]: JsonValue }>; 
+values?: Partial<{ [key in string]: JsonValue }>;
 /**
  * Required properties not yet set.
  */
-missing?: string[]; 
+missing?: string[];
 /**
  * Values that violate the schema.
  */
-invalid?: HumanInputDraftViolation[]; 
+invalid?: HumanInputDraftViolation[];
 /**
  * True when nothing required is missing and the whole draft validates.
  */
-complete: boolean; 
+complete: boolean;
 /**
  * When the draft last changed; `None` before its first change.
  */
@@ -3192,7 +3224,7 @@ updated_at?: string | null }
 /**
  * A draft value that violates the gate's `output_schema`.
  */
-export type HumanInputDraftViolation = { 
+export type HumanInputDraftViolation = {
 /**
  * JSON pointer to the offending value, such as `/approved`; empty for
  * the whole draft.
@@ -3201,13 +3233,13 @@ path: string; message: string }
 /**
  * A call into a symbol, `depth` calls away from the requested one.
  */
-export type IncomingCall = { 
+export type IncomingCall = {
 /**
  * The symbol called: the requested one at depth 1, a caller of the
  * previous depth's below that.
  */
 target: SymbolKey; call: Call; depth: number }
-export type InferLocalChatSessionTitleInput = { harness: LocalChatHarnessKind; initial_prompts: string[]; working_dir: string | null; 
+export type InferLocalChatSessionTitleInput = { harness: LocalChatHarnessKind; initial_prompts: string[]; working_dir: string | null;
 /**
  * Provider the chat runs on. Custom providers infer titles through
  * their own endpoint and default model.
@@ -3217,23 +3249,23 @@ export type InferLocalChatSessionTitleOutput = { title: string | null; confidenc
 /**
  * Result returned after GUI-native project initialization.
  */
-export type InitializeProjectResult = { 
+export type InitializeProjectResult = {
 /**
  * Project slug registered in config.toml.
  */
-slug: string; 
+slug: string;
 /**
  * Sacrum project ID.
  */
-project_id: string; 
+project_id: string;
 /**
  * Display name used for the Sacrum project.
  */
-project_name: string; 
+project_name: string;
 /**
  * Canonical local project path.
  */
-path: string; 
+path: string;
 /**
  * Whether this call created the project on Sacrum.
  */
@@ -3246,7 +3278,7 @@ export type InstallSelection = { cli: boolean; daemon: boolean; gate: boolean; s
  * Aggregate snapshot of installation state returned from both
  * `installation_status()` and `install_components()`.
  */
-export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus; gate: ComponentStatus; 
+export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus; gate: ComponentStatus;
 /**
  * The local scorer, which other tools start on demand; optional.
  */
@@ -3255,19 +3287,19 @@ export type IntelligenceAnswer = ({ operation: "definitions" } & Answer<CodeSymb
 /**
  * Why a request has no answer at all.
  */
-export type IntelligenceError = 
+export type IntelligenceError =
 /**
  * No provider covers the file's language.
  */
-{ kind: "unsupported_language"; path: string } | 
+{ kind: "unsupported_language"; path: string } |
 /**
  * The file is missing, binary or too large.
  */
-{ kind: "unreadable"; path: string } | 
+{ kind: "unreadable"; path: string } |
 /**
  * No definition matches the key (the file may have changed).
  */
-{ kind: "unknown_symbol"; key: SymbolKey } | 
+{ kind: "unknown_symbol"; key: SymbolKey } |
 /**
  * Reading the snapshot failed.
  */
@@ -3276,7 +3308,7 @@ export type IntelligenceRequest = { operation: "definitions"; path: string } | {
 /**
  * The files a request reads.
  */
-export type IntelligenceSnapshot = { kind: "working_tree" } | 
+export type IntelligenceSnapshot = { kind: "working_tree" } |
 /**
  * A commit (or anything naming one) of the worktree's repository.
  */
@@ -3298,37 +3330,37 @@ export type LiteralCommand = { name: string; args: string[] }
 /**
  * Config of an `llm_inference` step.
  */
-export type LlmInferenceConfig = { version?: number; 
+export type LlmInferenceConfig = { version?: number;
 /**
  * Prompt sent to the agent when executing this step
  */
-prompt?: string | null; 
+prompt?: string | null;
 /**
  * JSON Schema describing the expected output of this step
  */
-output_schema?: JsonValue | null; 
+output_schema?: JsonValue | null;
 /**
  * Agent file paths
  */
-agents?: string[]; 
+agents?: string[];
 /**
  * Skill names
  */
-skills?: string[]; 
+skills?: string[];
 /**
  * Agent configuration
  */
 agent_config?: AgentConfig }
-export type LoadLocalChatSessionReplayInput = { session_id: string; harness: LocalChatHarnessKind; provider_resume_id: string | null; project_path: string | null; created_at: string | null; 
+export type LoadLocalChatSessionReplayInput = { session_id: string; harness: LocalChatHarnessKind; provider_resume_id: string | null; project_path: string | null; created_at: string | null;
 /**
  * Opaque cursor returned by the previous (newer) replay page.
  */
-cursor: string | null; 
+cursor: string | null;
 /**
  * Requested normalized event count; the harness applies a safe maximum.
  */
 limit: number | null }
-export type LoadLocalChatSessionReplayOutput = { 
+export type LoadLocalChatSessionReplayOutput = {
 /**
  * Each entry is one serialized, normalized HarnessEventV1 JSON object.
  */
@@ -3346,7 +3378,7 @@ export type LocalBackendUpdateRelease = { channel: string; version: string; buil
 export type LocalBackendUpdateResult = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateStatus = { management: string; configured: boolean; channel: string | null; current_version: string | null; current_build: string | null; current_image_ref: string | null; current_generated_at: string | null; latest: LocalBackendUpdateRelease | null; available: boolean; adoption_message: string | null; diagnostic: LocalBackendUpdateDiagnostic | null }
 export type LocalChatActivityStatus = "idle" | "working"
-export type LocalChatAnnotation = { session_id: string; tool_id: string; subject?: AnnotationSubject | null; kind: string; payload: JsonValue; 
+export type LocalChatAnnotation = { session_id: string; tool_id: string; subject?: AnnotationSubject | null; kind: string; payload: JsonValue;
 /**
  * RFC 3339 timestamp of when Vertebrae recorded the entry.
  */
@@ -3356,7 +3388,7 @@ export type LocalChatBackgroundRosterEntry = { work_id: string; kind: string; pr
 /**
  * Every background task the provider reports as running; replaces the last.
  */
-export type LocalChatBackgroundRosterEvent = { backend_session_id: string; harness: LocalChatHarnessKind; event_id: string; 
+export type LocalChatBackgroundRosterEvent = { backend_session_id: string; harness: LocalChatHarnessKind; event_id: string;
 /**
  * Work first seen in this roster belongs to this turn.
  */
@@ -3364,19 +3396,19 @@ turn_id?: string | null; work: LocalChatBackgroundRosterEntry[]; observed_at: st
 /**
  * Not tied to the foreground turn: it can arrive between turns.
  */
-export type LocalChatBackgroundWorkEvent = { backend_session_id: string; harness: LocalChatHarnessKind; event_id: string; turn_id?: string | null; thread_id?: string | null; work_id: string; generation: number; 
+export type LocalChatBackgroundWorkEvent = { backend_session_id: string; harness: LocalChatHarnessKind; event_id: string; turn_id?: string | null; thread_id?: string | null; work_id: string; generation: number;
 /**
  * `command` or `other`.
  */
-kind: string; provider_kind?: string | null; 
+kind: string; provider_kind?: string | null;
 /**
  * `running`, `completed`, `failed`, `cancelled` or `unknown`.
  */
-status: string; description?: string | null; progress?: string | null; launch_tool_id?: string | null; 
+status: string; description?: string | null; progress?: string | null; launch_tool_id?: string | null;
 /**
  * RFC 3339.
  */
-started_at?: string | null; finished_at?: string | null; error?: string | null; 
+started_at?: string | null; finished_at?: string | null; error?: string | null;
 /**
  * RFC 3339.
  */
@@ -3403,34 +3435,34 @@ project_id?: string | null; task_run_id: string; step_id?: string | null; step_n
 /**
  * The waiting execution the resolution is attached to.
  */
-execution_id: string; 
+execution_id: string;
 /**
  * Logical name of the artifact that resolves the gate.
  */
-artifact: string; 
+artifact: string;
 /**
  * The author's role for the resolving agent; absent uses the generic
  * gate role.
  */
-role?: string | null; 
+role?: string | null;
 /**
  * Rendered gate question; what the user must answer and why.
  */
-question?: string | null; 
+question?: string | null;
 /**
  * JSON Schema the resolution must satisfy; absent accepts any JSON.
  */
-output_schema?: JsonValue | null; 
+output_schema?: JsonValue | null;
 /**
  * Present when the run returned to this step after an earlier
  * resolution, so the waiting execution is a revision.
  */
-revision?: LocalChatGateRevision | null; 
+revision?: LocalChatGateRevision | null;
 /**
  * Whether Sacrum accepts the response field by field; a draftable gate
  * is answered through `vtb gate` and its draft decides completeness.
  */
-draftable?: boolean | null; 
+draftable?: boolean | null;
 /**
  * The waiting execution's draft when the chat was bound: the answers so
  * far and what is still needed, so the agent never re-asks them.
@@ -3440,11 +3472,11 @@ draft?: GateDraft | null }
  * A later visit of a gate: the review rejected the earlier resolution and
  * the route looped back, carrying its reasons as the execution's handoff.
  */
-export type LocalChatGateRevision = { 
+export type LocalChatGateRevision = {
 /**
  * 1-based visit of this step in the run; always 2 or more.
  */
-attempt: number; 
+attempt: number;
 /**
  * The waiting execution's handoff: the review's verdict and reasons.
  */
@@ -3461,7 +3493,7 @@ export type LocalChatProjectHistory = { sessions: LocalChatSessionIndexEntry[]; 
  * harness's model catalog; custom providers list exactly their configured
  * models.
  */
-export type LocalChatProviderInfo = { id: string; label: string; harness: LocalChatHarnessKind; custom: boolean; available: boolean; unavailable_reason: string | null; 
+export type LocalChatProviderInfo = { id: string; label: string; harness: LocalChatHarnessKind; custom: boolean; available: boolean; unavailable_reason: string | null;
 /**
  * `None` means "use the harness's model catalog".
  */
@@ -3470,24 +3502,24 @@ export type LocalChatReasoningEffortOption = { id: string; label: string }
 export type LocalChatSessionEndEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id: string; thread_id?: string | null; is_root: boolean; duration_ms: number; cost_usd: number; num_turns: number; result: string; is_error: boolean; context_tokens: number; context_window: number; item_id?: string | null; completion_status?: string | null }
 export type LocalChatSessionError = { SessionExists: string } | { SessionNotFound: string } | { SendFailed: string } | { CompactionFailed: string } | { SpawnFailed: string } | { StartFailed: string } | { UnavailableHarness: { harness: LocalChatHarnessKind; reason: string | null } } | { UnsupportedHarness: LocalChatHarnessKind } | { InvalidChatSessionId: string } | { InvalidRecordingWorktree: string } | { RunFailed: string } | { RunStopped: Record<string, never> }
 export type LocalChatSessionErrorEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; error: string; item_id?: string | null }
-export type LocalChatSessionIndexEntry = ({ label: string; title: string | null; titleStatus: string | null; titleConfidence: number | null; titleUserMessageCount: number; harness: LocalChatHarnessKind; 
+export type LocalChatSessionIndexEntry = ({ label: string; title: string | null; titleStatus: string | null; titleConfidence: number | null; titleUserMessageCount: number; harness: LocalChatHarnessKind;
 /**
  * Provider the session was started with; absent means the harness's
  * built-in provider.
  */
-providerId?: string | null; model: string | null; selectedModelId: string | null; selectedReasoningEffort: string | null; selectedSpeedTier?: string | null; selectedPersonality: string | null; permissionMode: PermissionMode | null; createdAt: string; updatedAt: string; providerResumeId: string | null; 
+providerId?: string | null; model: string | null; selectedModelId: string | null; selectedReasoningEffort: string | null; selectedSpeedTier?: string | null; selectedPersonality: string | null; permissionMode: PermissionMode | null; createdAt: string; updatedAt: string; providerResumeId: string | null;
 /**
  * Provider lineage used to group history without opening conversations.
  */
-providerParentResumeId?: string | null; threadTotalTokens: number | null; messageCount: number; hasUserMessage?: boolean | null; lifecycle: string; status: string }) & { activityStatus?: LocalChatActivityStatus; 
+providerParentResumeId?: string | null; threadTotalTokens: number | null; messageCount: number; hasUserMessage?: boolean | null; lifecycle: string; status: string }) & { activityStatus?: LocalChatActivityStatus;
 /**
  * Optional association metadata; no raw tool payloads.
  */
-association?: JsonValue | null; id: string; discussionBinding?: LocalChatDiscussionBinding | null; projectPath: string | null; 
+association?: JsonValue | null; id: string; discussionBinding?: LocalChatDiscussionBinding | null; projectPath: string | null;
 /**
  * Local steering attribution for provider transcripts without turn boundaries.
  */
-steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: string[] | null; parentChatId?: string | null; 
+steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: string[] | null; parentChatId?: string | null;
 /**
  * Waiting `human_input` gate the chat resolves; Resolve reopens the chat
  * bound to the same run and step.
@@ -3495,7 +3527,7 @@ steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: 
 gate?: LocalChatGateBinding | null }
 export type LocalChatSessionInitEvent = { backend_session_id: string; harness: LocalChatHarnessKind; provider_resume_id: string | null; model: string; tools: string[]; speed_tier_status?: LocalChatSpeedTierStatus | null }
 export type LocalChatSessionTitleEvent = { backend_session_id: string; harness: LocalChatHarnessKind; title: string }
-export type LocalChatSessionUsageEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; model: string; context_tokens: number; context_window: number; 
+export type LocalChatSessionUsageEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; model: string; context_tokens: number; context_window: number;
 /**
  * Cumulative thread token total, distinct from the current request's
  * context utilization above.
@@ -3523,15 +3555,15 @@ export type LocalFileEditor = { id: string; name: string; path: string }
 /**
  * One file's local-only lines in the PR view.
  */
-export type LocalLines = { 
+export type LocalLines = {
 /**
  * The file's path in the PR view (its new path).
  */
-path: string; 
+path: string;
 /**
  * Added lines, by worktree line number, the PR head does not have.
  */
-additions: LineRange[]; 
+additions: LineRange[];
 /**
  * Removed lines, by base line number, the PR head still has.
  */
@@ -3540,11 +3572,11 @@ deletions: LineRange[] }
  * Local work the PR head does not have. Counted only while the worktree
  * has the PR's branch checked out: any other checkout's work is not the PR's.
  */
-export type LocalWork = { 
+export type LocalWork = {
 /**
  * Commits on the checked-out branch that are not on the PR head.
  */
-commits: number; 
+commits: number;
 /**
  * Staged, unstaged or untracked edits.
  */
@@ -3568,11 +3600,11 @@ export type NewFilePatch = { path: string; patch: string }
 /**
  * A published notification as Sacrum stores it.
  */
-export type Notification = { id: string; project_id: string; 
+export type Notification = { id: string; project_id: string;
 /**
  * Markdown, exactly as published.
  */
-message: string; severity: NotificationSeverity; inserted_at: string; 
+message: string; severity: NotificationSeverity; inserted_at: string;
 /**
  * When the owner marked it read; `None` while unread.
  */
@@ -3587,7 +3619,7 @@ export type NotificationChangedEvent = { scope: ProjectScope; change_type: Notif
 /**
  * A page of history, oldest first.
  */
-export type NotificationPage = { notifications: Notification[]; 
+export type NotificationPage = { notifications: Notification[];
 /**
  * True when more notifications follow the last one returned.
  */
@@ -3610,15 +3642,15 @@ export type OutputVerbosity = "low" | "medium" | "high"
 /**
  * One change inside a declaration.
  */
-export type Part = { kind: "added"; new: LineSpan; facts: Facts } | { kind: "removed"; old: LineSpan; facts: Facts } | 
+export type Part = { kind: "added"; new: LineSpan; facts: Facts } | { kind: "removed"; old: LineSpan; facts: Facts } |
 /**
  * Code that stayed in place and changed.
  */
-{ kind: "changed"; old: LineSpan; new: LineSpan; facts: Facts } | 
+{ kind: "changed"; old: LineSpan; new: LineSpan; facts: Facts } |
 /**
  * A change to a callable's header (parameters, return type, ...).
  */
-{ kind: "signature"; old: LineSpan | null; new: LineSpan | null; facts: Facts } | { kind: "moved"; old: LineSpan; new: LineSpan; facts: Facts } | 
+{ kind: "signature"; old: LineSpan | null; new: LineSpan | null; facts: Facts } | { kind: "moved"; old: LineSpan; new: LineSpan; facts: Facts } |
 /**
  * A local name changed consistently; `sites` are every changed use.
  */
@@ -3634,23 +3666,23 @@ export type PermissionRequestEvent = { scope?: ProjectScope | null; question_pre
  * resolver-computed `pipeline_counts`/`active_count` aggregates and the
  * preloaded list of intra-workflow `transitions_to` step IDs.
  */
-export type PipelineStep = { id: string; name: string; workflow_id: string; goal: string | null; step_order: number; step_type: string | null; 
+export type PipelineStep = { id: string; name: string; workflow_id: string; goal: string | null; step_order: number; step_type: string | null;
 /**
  * IDs of the steps that this step transitions into within the same workflow.
  */
-transitions_to: string[]; 
+transitions_to: string[];
 /**
  * Session directives on those transitions, keyed by destination step id.
  */
-transition_sessions: Partial<{ [key in string]: SessionDirective }>; 
+transition_sessions: Partial<{ [key in string]: SessionDirective }>;
 /**
  * Per-level task counts for tasks currently parked at this step.
  */
-task_counts: PipelineTaskCounts; 
+task_counts: PipelineTaskCounts;
 /**
  * Canonical per-step counts from Sacrum, including active TaskRun count.
  */
-pipeline_counts: PipelineStepCounts; 
+pipeline_counts: PipelineStepCounts;
 /**
  * Number of active TaskRuns for tasks currently parked at this step.
  */
@@ -3662,7 +3694,7 @@ active_count: number }
 export type PipelineStepCounts = { epic: number; ticket: number; task: number; active: number }
 /**
  * Full pipeline summary payload returned by `get_pipeline_summary`.
- * 
+ *
  * One `PipelineWorkflow` per workflow in the project. There is intentionally
  * no top-level flat task index — the GUI refreshes this authoritative
  * aggregate payload from Sacrum websocket events.
@@ -3688,7 +3720,7 @@ export type PlacedRef = { hunk: string; chapter: number; why: string }
  * a missing quality fires when the quality its probe detects is unlikely.
  */
 export type Polarity = "smell" | "missing_quality"
-export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork; 
+export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
 /**
  * Per file, the shown lines that are local only (not on the PR head).
  */
@@ -3701,7 +3733,7 @@ export type Priority = "low" | "medium" | "high" | "critical"
  * One probe (label) of a head. Orientation descriptors have no review: they
  * describe the code rather than flag a concern.
  */
-export type Probe = { id: string; 
+export type Probe = { id: string;
 /**
  * Plain-English name; for a missing quality, it names the absence.
  */
@@ -3727,7 +3759,7 @@ export type ProviderSettings = { id: string; harness: string; endpoint: string; 
 /**
  * The PR's published commits, as GitHub last reported them.
  */
-export type PublishedPr = { 
+export type PublishedPr = {
 /**
  * `owner/name`: one of the worktree's GitHub remotes.
  */
@@ -3737,7 +3769,7 @@ export type RecoveredAcpMessage = { user: boolean; text: string }
 /**
  * One use of a symbol's name that may refer to it.
  */
-export type Reference = { kind: ReferenceKind; site: SourceLocation; 
+export type Reference = { kind: ReferenceKind; site: SourceLocation;
 /**
  * The definition the use is in, if any.
  */
@@ -3745,7 +3777,7 @@ enclosing: CodeSymbol | null; resolution: Resolution }
 /**
  * What a reference is.
  */
-export type ReferenceKind = "call" | "import" | 
+export type ReferenceKind = "call" | "import" |
 /**
  * Any other use of the name.
  */
@@ -3753,20 +3785,20 @@ export type ReferenceKind = "call" | "import" |
 /**
  * How sure an edge's target is.
  */
-export type Resolution = 
+export type Resolution =
 /**
  * Exactly one definition is bound to the name where it is used.
  */
-{ quality: "exact"; target: CodeSymbol } | 
+{ quality: "exact"; target: CodeSymbol } |
 /**
  * Nothing binds the name there; one definition elsewhere has it.
  */
-{ quality: "name_match"; target: CodeSymbol } | 
+{ quality: "name_match"; target: CodeSymbol } |
 /**
  * Several definitions may be meant: shadowed or duplicated names, or
  * several definitions sharing the name. Innermost binding first.
  */
-{ quality: "ambiguous"; candidates: CodeSymbol[] } | 
+{ quality: "ambiguous"; candidates: CodeSymbol[] } |
 /**
  * No definition was found (an external API, a dynamic call, a name
  * the provider cannot follow).
@@ -3778,11 +3810,11 @@ export type ResolvePermissionRequestInput = { request_id: string; behavior: Perm
 /**
  * How to check and act on a heuristic review signal.
  */
-export type Review = { polarity: Polarity; 
+export type Review = { polarity: Polarity;
 /**
  * What a reviewer checks to decide whether the signal is a real issue.
  */
-verify: string[]; 
+verify: string[];
 /**
  * How to remediate the signal when it is real.
  */
@@ -3790,7 +3822,7 @@ guidance: string }
 export type ReviewAnchorError = "not_repository" | "unborn_head" | "invalid_path" | "invalid_range" | "content_unavailable" | "catalog_unavailable" | "parent_unavailable" | "git"
 export type ReviewAnchorLocation = { path: string; side: ReviewThreadSide; source: ReviewAnchorSource }
 export type ReviewAnchorParent = { chatId: string; projectPath: string | null }
-export type ReviewAnchorRequest = { worktree: string; threadId: string; location: ReviewAnchorLocation; range: ReviewLineRange; subject: ReviewAnchorSubject; parent: ReviewAnchorParent | null; 
+export type ReviewAnchorRequest = { worktree: string; threadId: string; location: ReviewAnchorLocation; range: ReviewLineRange; subject: ReviewAnchorSubject; parent: ReviewAnchorParent | null;
 /**
  * GitHub threads the new discussion reads from its first turn (the
  * selection box's "Include thread" chips).
@@ -3838,15 +3870,15 @@ export type ReviewStoryProgress = { requestId: string; phase: ReviewStoryPhase; 
 /**
  * What the model is given to write or amend a story from.
  */
-export type ReviewStoryRequest = { base?: string | null; head?: string | null; worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null; 
+export type ReviewStoryRequest = { base?: string | null; head?: string | null; worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null;
 /**
  * The PR's linked ticket, read for context.
  */
-ticketId?: string | null; 
+ticketId?: string | null;
 /**
  * Generating: every hunk of the PR. Amending: the hunks to place.
  */
-hunks: StoryHunk[]; 
+hunks: StoryHunk[];
 /**
  * Names this request's progress events.
  */
@@ -3860,7 +3892,7 @@ export type ReviewThreadHome = "worktree" | "tool_call"
  * Complete anchor and current position. Snake-case aliases decode Sacrum rows;
  * the desktop IPC contract uses camelCase.
  */
-export type ReviewThreadInput = { parentChatId: string; path: string; side: ReviewThreadSide; homeKind: ReviewThreadHome; toolUseId: string | null; originalCommitId: string; originalBlobId: string; originalStartLine: number; originalLine: number; startLine: number | null; line: number | null; status: ReviewThreadStatus; outdatedNoted: boolean; originKind: ReviewThreadOrigin; 
+export type ReviewThreadInput = { parentChatId: string; path: string; side: ReviewThreadSide; homeKind: ReviewThreadHome; toolUseId: string | null; originalCommitId: string; originalBlobId: string; originalStartLine: number; originalLine: number; startLine: number | null; line: number | null; status: ReviewThreadStatus; outdatedNoted: boolean; originKind: ReviewThreadOrigin;
 /**
  * A local origin identity (a full-file discussion's `full-file:` key);
  * never a GitHub thread, which is a link.
@@ -3883,12 +3915,12 @@ export type ReviewThreadOrigin = "local"
 export type ReviewThreadPosition = { status: ReviewThreadStatus; startLine: number | null; line: number | null }
 export type ReviewThreadSide = "LEFT" | "RIGHT"
 export type ReviewThreadStatus = "open" | "outdated"
-export type ReviewThreadUpdate = { kind: "position"; position: ReviewThreadPosition } | { kind: "outdated_note" } | { kind: "anchor"; anchor: ReviewThreadInput } | 
+export type ReviewThreadUpdate = { kind: "position"; position: ReviewThreadPosition } | { kind: "outdated_note" } | { kind: "anchor"; anchor: ReviewThreadInput } |
 /**
  * Adds links (a thread read as context, or a thread or reply the
  * discussion posted); one already there is kept once.
  */
-{ kind: "add_links"; links: ReviewThreadLink[] } | 
+{ kind: "add_links"; links: ReviewThreadLink[] } |
 /**
  * Removes one link; an absent link is no change.
  */
@@ -3896,7 +3928,7 @@ export type ReviewThreadUpdate = { kind: "position"; position: ReviewThreadPosit
 /**
  * Config of a `route` step.
  */
-export type RouteConfig = { version?: number; 
+export type RouteConfig = { version?: number;
 /**
  * Opaque deterministic route configuration owned by Sacrum
  */
@@ -3905,11 +3937,11 @@ export type RunActivity = { kind: "starting" } | { kind: "tool"; summary: string
 /**
  * What a structured run is doing, for whoever waits on it.
  */
-export type RunProgress = { 
+export type RunProgress = {
 /**
  * Tools the model has called so far.
  */
-tools: number; 
+tools: number;
 /**
  * What it is doing now: the last tool's summary, thinking or writing.
  */
@@ -3918,25 +3950,25 @@ export type RuntimeKind = "docker" | "podman"
 /**
  * Current Sacrum settings state for GUI onboarding.
  */
-export type SacrumConfigStatus = { 
+export type SacrumConfigStatus = {
 /**
  * Shared config.toml path, when the platform exposes a config directory.
  */
-config_path: string | null; 
+config_path: string | null;
 /**
  * Whether config.toml exists on disk.
  */
-config_exists: boolean; 
+config_exists: boolean;
 /**
  * Sacrum URL used by GUI onboarding.
  */
-url: string; 
+url: string;
 /**
  * Whether a non-empty API token is configured.
  */
 has_token: boolean }
 export type SaveLocalChatSessionIndexInput = { sessions: LocalChatSessionIndexEntry[]; deletedIds?: string[]; changedIds?: string[] | null }
-export type SaveOutcome = { kind: "saved"; revision: string } | 
+export type SaveOutcome = { kind: "saved"; revision: string } |
 /**
  * The file no longer matches the expected revision; nothing was written.
  * `current` is absent when the file is missing or not a text document.
@@ -3945,15 +3977,15 @@ export type SaveOutcome = { kind: "saved"; revision: string } |
 /**
  * A saved project in the project list
  */
-export type SavedProject = { 
+export type SavedProject = {
 /**
  * Project slug (from config.toml key)
  */
-slug: string; 
+slug: string;
 /**
  * Sacrum project ID (UUID)
  */
-project_id: string; 
+project_id: string;
 /**
  * Git root path for the project
  */
@@ -3962,7 +3994,7 @@ path: string }
  * A named declaration such as `impl Foo` or `fn bar`, with its opening
  * line on each side it exists on.
  */
-export type ScopeSegment = { kind: DeclarationKind; 
+export type ScopeSegment = { kind: DeclarationKind;
 /**
  * The source's keyword before the name (`fn`, `struct`, `def`), or
  * a word for the kind where there is none.
@@ -3995,22 +4027,22 @@ export type SemanticOutcome = { status: "semantic"; language: string; declaratio
  * `--user` on Linux). Mirrors [`vertebrae_installer::ServiceStatus`] in a
  * shape that's friendlier to TypeScript.
  */
-export type ServiceState = 
+export type ServiceState =
 /**
  * Service is registered and currently running.
  */
-{ kind: "running"; pid: number } | 
+{ kind: "running"; pid: number } |
 /**
  * Service is registered but not currently running.
  */
-{ kind: "loaded"; last_exit_status: number } | 
+{ kind: "loaded"; last_exit_status: number } |
 /**
  * Service is not registered with the OS service manager.
  */
 { kind: "not_loaded" } | { kind: "worktree_stopped" }
 /**
  * The session directive a step transition carries into its destination.
- * 
+ *
  * `step_id` names the step whose conversation is resumed or forked and
  * defaults to the destination; Sacrum rejects it with `new`.
  */
@@ -4018,33 +4050,33 @@ export type SessionDirective = { mode: SessionMode; step_id?: string | null }
 /**
  * A session log entry (domain model)
  */
-export type SessionLog = { 
+export type SessionLog = {
 /**
  * Unique identifier
  */
-id?: string | null; 
+id?: string | null;
 /**
  * Step execution ID
  */
-step_execution_id: string; 
+step_execution_id: string;
 /**
  * Log content
  */
-content: string; 
+content: string;
 /**
  * Log format, e.g. stream-json or openai
  */
-format?: string | null; 
+format?: string | null;
 /**
  * Stable key for log entries that should be updated in place.
  */
-logical_key?: string | null; 
+logical_key?: string | null;
 /**
  * When Sacrum accepted the first event of this log's logical item.
  * Clients order items by it; rows stored before Sacrum recorded it
  * omit it and fall back to `created_at`.
  */
-item_started_at?: string | null; 
+item_started_at?: string | null;
 /**
  * When created
  */
@@ -4075,7 +4107,7 @@ export type Signal = { head: string; probe: string; confidence: number; band: Co
 /**
  * A point in a file, 1-based.
  */
-export type SourceLocation = { path: string; line: number; 
+export type SourceLocation = { path: string; line: number;
 /**
  * In UTF-8 bytes from the line's start, 1-based.
  */
@@ -4083,16 +4115,16 @@ column: number }
 /**
  * Serving speed requested for one workflow execution.
  */
-export type SpeedTier = 
+export type SpeedTier =
 /**
  * Preserve the provider's normal serving behavior.
  */
-"default" | 
+"default" |
 /**
  * Prefer the provider's low-latency serving tier when available.
  */
 "fast"
-export type Step = ({ step_type: StepType; config: StepConfig | null }) & { id?: string | null; name: string; workflow_id: string; goal?: string | null; 
+export type Step = ({ step_type: StepType; config: StepConfig | null }) & { id?: string | null; name: string; workflow_id: string; goal?: string | null;
 /**
  * Runtime harness selected for inference. `None` preserves Sacrum's
  * configured default or provider backfill for existing workflows.
@@ -4106,7 +4138,7 @@ export type StepChangeType = "Created" | "Updated" | "Deleted"
  * Event payload for step changes.
  * Emitted when a step is created, updated, or deleted.
  * For create/update events, `step` carries the deserialized entity.
- * 
+ *
  * Sacrum's step payload has no outgoing edges, so realtime events set
  * `includes_transitions` to false and their `step.transitions_to` /
  * `step.transition_sessions` are empty placeholders, not the step's edges.
@@ -4116,58 +4148,58 @@ export type StepChangeType = "Created" | "Updated" | "Deleted"
 export type StepChangedEvent = { scope: ProjectScope; step_id: string; workflow_id: string; change_type: StepChangeType; step: Step | null; includes_transitions: boolean }
 /**
  * A step's `step_type`-specific configuration.
- * 
+ *
  * Serializes as the bare config object; the owning step's `step_type` is the
  * discriminator, so deserialization goes through [`StepConfig::from_value`].
  */
 export type StepConfig = LlmInferenceConfig | StructuredInferenceConfig | ExecuteConfig | RouteConfig | WaitChildrenConfig | HumanInputConfig
 /**
  * A record of a workflow step execution (domain model)
- * 
+ *
  * `config` is decoded by `step_type`, so deserialization goes through the
  * manual [`Deserialize`] impl below.
  */
-export type StepExecution = { 
+export type StepExecution = {
 /**
  * Unique identifier
  */
-id?: string | null; 
+id?: string | null;
 /**
  * Task ID
  */
-task_id: string; 
+task_id: string;
 /**
  * Task run ID, when the execution belongs to a durable TaskRun.
  */
-task_run_id?: string | null; 
+task_run_id?: string | null;
 /**
  * Workflow ID
  */
-workflow_id: string; step_id?: string | null; 
+workflow_id: string; step_id?: string | null;
 /**
  * Step name
  */
-step_name: string; 
+step_name: string;
 /**
  * Semantic workflow step type, when provided by Sacrum.
  */
-step_type?: string | null; 
+step_type?: string | null;
 /**
  * When execution started
  */
-started_at: string; 
+started_at: string;
 /**
  * When execution completed
  */
-completed_at?: string | null; 
+completed_at?: string | null;
 /**
  * Execution status
  */
-status: ExecutionStatus; 
+status: ExecutionStatus;
 /**
  * JSON context data
  */
-context?: string | null; 
+context?: string | null;
 /**
  * The step config this execution ran with, templates rendered: the
  * rendered prompt for `llm_inference`, the resolved state for
@@ -4175,45 +4207,45 @@ context?: string | null;
  * the rendered script/typed context snapshot for `execute`. `None` for
  * stop and finish.
  */
-config?: StepConfig | null; 
+config?: StepConfig | null;
 /**
  * Final text result
  */
-output?: string | null; 
+output?: string | null;
 /**
  * Transition decision result
  */
-transition_result?: string | null; 
+transition_result?: string | null;
 /**
  * Model used
  */
-model_used?: string | null; 
+model_used?: string | null;
 /**
  * Claude session ID
  */
-session_id?: string | null; 
+session_id?: string | null;
 /**
  * Token usage statistics
  */
-token_usage?: TokenUsage | null; 
+token_usage?: TokenUsage | null;
 /**
  * Cost in USD
  */
-cost_usd?: number | null; 
+cost_usd?: number | null;
 /**
  * Duration in milliseconds
  */
-duration_ms?: number | null; 
+duration_ms?: number | null;
 /**
  * Model provider (e.g., "anthropic", "openai")
  */
-model_provider?: string | null; 
+model_provider?: string | null;
 /**
  * Handoff payload from a route step — JSON-encoded string mirroring the
  * sacrum `handoff` map field. Optional because most executions do not
  * emit a handoff.
  */
-handoff?: string | null; 
+handoff?: string | null;
 /**
  * The response being built on a draftable `human_input` execution;
  * `None` for every other execution.
@@ -4235,7 +4267,7 @@ export type StepExecutionChangedEvent = { scope: ProjectScope; execution_id: str
 export type StepExecutionStatus = "Pending" | "Running" | "Completed" | "Failed"
 /**
  * Shared harness runtimes selectable for an individual workflow step.
- * 
+ *
  * This is separate from model/provider and request configuration: the
  * harness selects the runtime adapter, while model and request settings
  * remain in their existing configuration objects.
@@ -4249,7 +4281,7 @@ export type StepTransitionChangeType = "Created" | "Updated" | "Deleted"
  * Event payload for step transition changes.
  * Emitted when a step transition is created, updated in place (label or
  * session directive) or deleted.
- * 
+ *
  * The edge is hoisted from the Sacrum payload so the pipeline reducer and
  * the per-step cache can update each step's `transitions_to[]` and
  * `transition_sessions` without a refetch. Sacrum sends the full edge on
@@ -4270,7 +4302,7 @@ export type StopRunRequest = { task_run_id: string | null; task_id: string | nul
 /**
  * A hunk as the model reads it: `id` is what its answer names it by.
  */
-export type StoryHunk = { walkId?: string | null; id: string; path: string; 
+export type StoryHunk = { walkId?: string | null; id: string; path: string;
 /**
  * The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
  * a file's top level or when unknown.
@@ -4281,12 +4313,12 @@ export type StoryOutline = { explanation: string; chapters: ChapterOutline[] }
  * Config of a `structured_inference` step. Sacrum requires every field on
  * create; they stay optional here so partial payloads decode.
  */
-export type StructuredInferenceConfig = { version?: number; provider?: string | null; model?: string | null; 
+export type StructuredInferenceConfig = { version?: number; provider?: string | null; model?: string | null;
 /**
  * Input sent to the provider: a string, object, or array that may hold
  * `{{ dotted.path }}` references Sacrum resolves at dispatch
  */
-state?: JsonValue | null; 
+state?: JsonValue | null;
 /**
  * Provider-shaped questions Sacrum resolves and validates for this step.
  */
@@ -4295,7 +4327,7 @@ questions?: JsonValue | null }
  * A semantic declaration and its edit spans, in the comparison's diff file.
  */
 export type SymbolEdit = { path: string; old_path: string; index: number; old_revision: string | null; new_revision: string | null; declaration: DeclarationDiff }
-export type SymbolId = { path: string; scope: string[]; kind: DeclarationKind | null; 
+export type SymbolId = { path: string; scope: string[]; kind: DeclarationKind | null;
 /**
  * Distinguishes repeated declarations with the same scope path.
  */
@@ -4307,102 +4339,102 @@ occurrence: number }
 export type SymbolKey = { path: string; name: string; line: number }
 /**
  * A task in the Vertebrae task management system (domain model)
- * 
+ *
  * This is the canonical task type used throughout the system.
  */
-export type Task = { id: string; number?: number | null; key?: string | null; 
+export type Task = { id: string; number?: number | null; key?: string | null;
 /**
  * Task title
  */
-title: string; 
+title: string;
 /**
  * Optional description
  */
-description?: string | null; 
+description?: string | null;
 /**
  * Hierarchy level (epic, ticket, task)
  */
-level: Level; 
+level: Level;
 /**
  * Owning project, when the backend reports it
  */
-project_id?: string | null; 
+project_id?: string | null;
 /**
  * Optional priority
  */
-priority?: Priority | null; 
+priority?: Priority | null;
 /**
  * Tags for categorization
  */
-tags?: string[]; workflow_id?: string | null; current_step_id?: string | null; 
+tags?: string[]; workflow_id?: string | null; current_step_id?: string | null;
 /**
  * Workflow name (if task is assigned to a workflow)
  */
-workflow_name?: string | null; 
+workflow_name?: string | null;
 /**
  * Current step name (if task has a current step in workflow)
  */
-step_name?: string | null; 
+step_name?: string | null;
 /**
  * Current step type (if task has a current step in workflow)
  */
-step_type?: StepType | null; 
+step_type?: StepType | null;
 /**
  * Server-derived TaskRun controls for Run/Stop surfaces.
  */
-run_controls?: TaskRunControls | null; 
+run_controls?: TaskRunControls | null;
 /**
  * Whether this task is archived
  */
-archived?: boolean; 
+archived?: boolean;
 /**
  * Optional worktree path for this task
  */
-worktree?: string | null; 
+worktree?: string | null;
 /**
  * Rejection reason
  */
-rejection_reason?: string | null; 
+rejection_reason?: string | null;
 /**
  * Parent task ID (if any)
  */
-parent_id?: string | null; 
+parent_id?: string | null;
 /**
  * IDs of tasks this task depends on
  */
-dependency_ids?: string[]; 
+dependency_ids?: string[];
 /**
  * Embedded sections
  */
-sections?: Section[]; 
+sections?: Section[];
 /**
  * Embedded code references
  */
-refs?: CodeRef[]; 
+refs?: CodeRef[];
 /**
  * Blocker tasks (populated by get_task, empty by default)
  */
-blockers?: Task[]; 
+blockers?: Task[];
 /**
  * Dependent tasks (populated by get_task, empty by default)
  */
-dependents?: Task[]; 
+dependents?: Task[];
 /**
  * Child tasks (populated by get_task, empty by default)
  */
-children?: Task[]; 
+children?: Task[];
 /**
  * Creation timestamp
  */
-created_at?: string | null; 
+created_at?: string | null;
 /**
  * Last update timestamp
  */
-updated_at?: string | null; 
+updated_at?: string | null;
 /**
  * When this task was started
  */
-started_at?: string | null; 
+started_at?: string | null;
 /**
  * When this task was completed
  */
@@ -4415,7 +4447,7 @@ export type TaskChangeType = "Created" | "Updated" | "Deleted" | "StatusChanged"
  * Event payload for task changes.
  * Emitted when a task is created, updated, deleted, or its status changes.
  * For create/update events, `task` carries the full deserialized entity.
- * 
+ *
  * `current_step_id`, `workflow_id`, `level`, and `archived` are hoisted from
  * the Sacrum CDC payload so the reducer can act on `Deleted` events (which
  * carry a before-image tombstone, not a full Task) without keeping a local
@@ -4426,35 +4458,35 @@ export type TaskChangedEvent = { scope: ProjectScope; task_id: string; change_ty
 /**
  * Filter options for listing tasks
  */
-export type TaskFilterOptions = { 
+export type TaskFilterOptions = {
 /**
  * Filter by step names (OR semantics) - workflow step names
  */
-step_names: string[] | null; 
+step_names: string[] | null;
 /**
  * Filter by levels (OR semantics)
  */
-levels: Level[] | null; 
+levels: Level[] | null;
 /**
  * Filter by tags (OR semantics)
  */
-tags: string[] | null; 
+tags: string[] | null;
 /**
  * Show only root items (no parent)
  */
-root_only: boolean | null; 
+root_only: boolean | null;
 /**
  * Show only children of a specific task
  */
-children_of: string | null; 
+children_of: string | null;
 /**
  * Search text in title and description
  */
-search: string | null; 
+search: string | null;
 /**
  * Filter by workflow_id (tasks assigned to a specific workflow)
  */
-workflow_id: string | null; 
+workflow_id: string | null;
 /**
  * Filter by current_step_id (tasks currently sitting at a specific step)
  */
@@ -4470,72 +4502,72 @@ export type TaskRelationsChangedEvent = { scope: ProjectScope; task_id: string }
 /**
  * A durable workflow run for a task.
  */
-export type TaskRun = { 
+export type TaskRun = {
 /**
  * Unique identifier.
  */
-id: string; 
+id: string;
 /**
  * Task ID.
  */
-task_id: string; 
+task_id: string;
 /**
  * Project ID.
  */
-project_id: string; 
+project_id: string;
 /**
  * User ID, present in GraphQL responses that request it.
  */
-user_id?: string | null; 
+user_id?: string | null;
 /**
  * Durable run lifecycle status.
  */
-status: TaskRunStatus; 
+status: TaskRunStatus;
 /**
  * Effective maximum number of concurrent step attempts for this run's
  * root TaskRun tree. `None` uses Sacrum's global execution-pool limit.
  */
-max_concurrency?: number | null; 
+max_concurrency?: number | null;
 /**
  * When the run started.
  */
-started_at?: string | null; 
+started_at?: string | null;
 /**
  * When the run ended.
  */
-ended_at?: string | null; 
+ended_at?: string | null;
 /**
  * When a stop was requested.
  */
-stop_requested_at?: string | null; 
+stop_requested_at?: string | null;
 /**
  * Latest step execution ID associated with the run.
  */
-latest_step_execution_id?: string | null; 
+latest_step_execution_id?: string | null;
 /**
  * Terminal outcome kind.
  */
-outcome_kind?: string | null; 
+outcome_kind?: string | null;
 /**
  * Structured terminal outcome context.
  */
-outcome_context?: JsonValue | null; 
+outcome_context?: JsonValue | null;
 /**
  * Parent task run ID for child workflow runs.
  */
-parent_task_run_id?: string | null; 
+parent_task_run_id?: string | null;
 /**
  * Root task run ID for a trace tree.
  */
-root_task_run_id?: string | null; 
+root_task_run_id?: string | null;
 /**
  * Step execution that triggered this child run.
  */
-triggered_by_step_execution_id?: string | null; 
+triggered_by_step_execution_id?: string | null;
 /**
  * Creation timestamp from Sacrum.
  */
-inserted_at?: string | null; 
+inserted_at?: string | null;
 /**
  * Last update timestamp from Sacrum.
  */
@@ -4571,11 +4603,11 @@ export type TaskRunHistoryEntry = { task_run: TaskRun; task: TaskRunHistoryTask 
 /**
  * A page of project run history, most recently updated first.
  */
-export type TaskRunHistoryPage = { entries: TaskRunHistoryEntry[]; 
+export type TaskRunHistoryPage = { entries: TaskRunHistoryEntry[];
 /**
  * True when more entries follow the last one returned.
  */
-has_more: boolean; 
+has_more: boolean;
 /**
  * Matching entries hidden only by the completed filter; zero when
  * completed history is included.
@@ -4591,12 +4623,12 @@ export type TaskRunHistoryTask = { id: string; title: string; level: Level; pare
 export type TaskRunStatus = "queued" | "executing" | "waiting" | "stopping" | "stopped" | "completed" | "failed"
 /**
  * Event payload for orchestrator-driven task workflow step changes.
- * 
+ *
  * Mirrors Sacrum's `task_run_step_changed` wire event. Fires whenever a
  * task's `current_step_id` changes while a TaskRun exists, and at run-end
  * paths (completion, retry exhaustion, stop) where `to_step_id` will be
  * `null` because the run has left active statuses.
- * 
+ *
  * Disjoint with `TaskStepChangedEvent`: manual moves are blocked while an
  * orchestrator is active, so clients never receive both for the same
  * transition.
@@ -4608,11 +4640,11 @@ export type TaskRunStepChangedEvent = { scope: ProjectScope; task_run_id: string
 export type TaskRunTrace = { root_task_run_id: string; task_runs?: TaskRun[]; step_executions?: StepExecution[]; session_logs?: SessionLog[] }
 /**
  * Event payload for manual task workflow step changes (no TaskRun involved).
- * 
+ *
  * Mirrors Sacrum's `task_step_changed` wire event. Fires for manual moves
  * (`assign_workflow`, `advance_to_step`, `move_to_step`) when no orchestrator
  * run exists for the task. Only emitted when `from_step_id != to_step_id`.
- * 
+ *
  * `from_step_id` may be `null` on the first workflow assignment. `to_step_id`
  * is always present on this event — run-end paths are reported through
  * `TaskRunStepChangedEvent` instead.
@@ -4628,19 +4660,19 @@ export type TokenUsage = { input_tokens: number; output_tokens: number; cache_re
 /**
  * Why an answer is incomplete.
  */
-export type Truncation = 
+export type Truncation =
 /**
  * The time budget ran out.
  */
-"timed_out" | 
+"timed_out" |
 /**
  * More files needed reading than the budget allows.
  */
-"file_limit" | 
+"file_limit" |
 /**
  * More results were found than the budget allows.
  */
-"result_limit" | 
+"result_limit" |
 /**
  * Callers exist beyond the deepest level answered (the depth asked,
  * or the budget's `max_depth` when that is lower).
@@ -4654,15 +4686,15 @@ export type TurnAttention = "needs_you" | "your_turn" | "undecided"
 /**
  * One completed root turn to judge or look up.
  */
-export type TurnAttentionInput = { project_path: string | null; session_id: string; 
+export type TurnAttentionInput = { project_path: string | null; session_id: string;
 /**
  * Opaque, stable identity of the completed turn within the chat.
  */
-turn_key: string; 
+turn_key: string;
 /**
  * The turn's last assistant message; truncated here, never in the client.
  */
-message: string; 
+message: string;
 /**
  * Live completions may ask the decision model; replay only looks up.
  */
@@ -4678,35 +4710,35 @@ export type UpdateStepOptions = { step_id: string; name: string | null; goal: st
 /**
  * Options for updating a task - allows updating multiple fields at once
  */
-export type UpdateTaskOptions = { 
+export type UpdateTaskOptions = {
 /**
  * New title (if provided)
  */
-title: string | null; 
+title: string | null;
 /**
  * New description (if provided, null clears it)
  */
-description?: string | null; 
+description?: string | null;
 /**
  * New priority (if provided, null clears it)
  */
-priority?: string | null; 
+priority?: string | null;
 /**
  * Tags to add
  */
-add_tags?: string[]; 
+add_tags?: string[];
 /**
  * Tags to remove
  */
-remove_tags?: string[]; 
+remove_tags?: string[];
 /**
  * New task level (epic, ticket, task)
  */
-level: string | null; 
+level: string | null;
 /**
  * Whether the task is archived
  */
-archived: boolean | null; 
+archived: boolean | null;
 /**
  * Worktree path (if provided, null clears it)
  */
@@ -4715,7 +4747,7 @@ export type UpdateTransactionResult = { transaction_id: string | null; state: Up
 export type UpdateTransactionState = "preflight" | "downloading" | "verifying" | "activating" | "health_checked" | "deferred_relaunch" | "success" | "partial_failure" | "retryable_failure"
 /**
  * Options for updating a workflow from the GUI.
- * 
+ *
  * Only fields that are Some will be updated; a `clear_*` flag removes an
  * optional field when no new value is given.
  */
@@ -4734,7 +4766,7 @@ export type VertebraeModelSnapshot = { status: VertebraeModelStatus; local_path:
  * Where a ready model's files are.
  */
 export type VertebraeModelSource = "download" | "local_path"
-export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } | 
+export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } |
 /**
  * Checking the files on disk against their checksums.
  */
@@ -4742,11 +4774,11 @@ export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downl
 /**
  * Config of a `wait_children` step.
  */
-export type WaitChildrenConfig = { version?: number; 
+export type WaitChildrenConfig = { version?: number;
 /**
  * JSON Schema describing the expected output of this step
  */
-output_schema?: JsonValue | null; 
+output_schema?: JsonValue | null;
 /**
  * Fork directive every child run enters with: `{mode: fork, step_id}`
  * naming an llm_inference step of this workflow. Sacrum rejects any
@@ -4756,51 +4788,51 @@ session?: SessionDirective | null }
 /**
  * A workflow definition (domain model)
  */
-export type Workflow = { 
+export type Workflow = {
 /**
  * Unique identifier
  */
-id?: string | null; 
+id?: string | null;
 /**
  * Workflow name
  */
-name: string; 
+name: string;
 /**
  * Optional description
  */
-description?: string | null; 
+description?: string | null;
 /**
  * Initial step ID
  */
-initial_step?: string | null; 
+initial_step?: string | null;
 /**
  * Additional metadata
  */
-metadata?: Partial<{ [key in string]: string }>; 
+metadata?: Partial<{ [key in string]: string }>;
 /**
  * Display order
  */
-order?: number; 
+order?: number;
 /**
  * Whether this is the default workflow for new tasks
  */
-is_default?: boolean; 
+is_default?: boolean;
 /**
  * Optional kanban column for workflows
  */
-kanban_column?: string | null; 
+kanban_column?: string | null;
 /**
  * Optional factory name used to group related workflows
  */
-factory_name?: string | null; 
+factory_name?: string | null;
 /**
  * Transitions to other workflows
  */
-transitions?: WorkflowTransition[]; 
+transitions?: WorkflowTransition[];
 /**
  * Creation timestamp
  */
-created_at?: string | null; 
+created_at?: string | null;
 /**
  * Last update timestamp
  */
@@ -4808,11 +4840,11 @@ updated_at?: string | null }
 /**
  * The type of change that occurred on a workflow.
  */
-export type WorkflowChangeType = "Created" | "Updated" | "Deleted" | 
+export type WorkflowChangeType = "Created" | "Updated" | "Deleted" |
 /**
  * A task was assigned to this workflow
  */
-"TaskAssigned" | 
+"TaskAssigned" |
 /**
  * A task was unassigned from a workflow
  */
@@ -4826,27 +4858,27 @@ export type WorkflowChangedEvent = { scope: ProjectScope; workflow_id: string; c
 /**
  * A workflow transition edge (domain model)
  */
-export type WorkflowTransition = { 
+export type WorkflowTransition = {
 /**
  * Unique identifier
  */
-id?: string | null; 
+id?: string | null;
 /**
  * Source workflow ID
  */
-from_workflow: string; 
+from_workflow: string;
 /**
  * Target workflow ID
  */
-to_workflow: string; 
+to_workflow: string;
 /**
  * Human-readable label
  */
-label: string; 
+label: string;
 /**
  * Optional target step ID in the target workflow
  */
-target_step?: string | null; 
+target_step?: string | null;
 /**
  * Creation timestamp
  */
@@ -4858,7 +4890,7 @@ export type WorkflowTransitionChangeType = "Created" | "Deleted"
 /**
  * Event payload for workflow transition changes.
  * Emitted when a workflow-to-workflow transition is created or deleted.
- * 
+ *
  * `target_step_id` and `label` are hoisted from the Sacrum payload so the
  * pipeline reducer can construct a complete `PipelineWorkflowTransition`
  * on `Created` without a refetch.
@@ -4867,31 +4899,31 @@ export type WorkflowTransitionChangedEvent = { scope: ProjectScope; transition_i
 /**
  * Workflow transition with its endpoint workflow names, for the GUI.
  */
-export type WorkflowTransitionDetails = { 
+export type WorkflowTransitionDetails = {
 /**
  * Transition ID (string form)
  */
-id: string | null; 
+id: string | null;
 /**
  * Source workflow ID
  */
-from_workflow_id: string; 
+from_workflow_id: string;
 /**
  * Source workflow name
  */
-from_workflow_name: string; 
+from_workflow_name: string;
 /**
  * Target workflow ID
  */
-to_workflow_id: string; 
+to_workflow_id: string;
 /**
  * Target workflow name
  */
-to_workflow_name: string; 
+to_workflow_name: string;
 /**
  * Human-readable label for this transition
  */
-label: string; 
+label: string;
 /**
  * Optional target step ID in the destination workflow
  */
@@ -4899,11 +4931,11 @@ target_step_id: string | null }
 /**
  * Workflow with its associated tasks
  */
-export type WorkflowWithTasks = { 
+export type WorkflowWithTasks = {
 /**
  * The workflow itself
  */
-workflow: Workflow; 
+workflow: Workflow;
 /**
  * Tasks associated with this workflow
  */
@@ -4915,7 +4947,7 @@ export type WorktreeChanges = { base_branch: string | null; base_unavailable: st
  * Where a worktree branch's pull requests live. Read from git config only;
  * GitHub is never asked.
  */
-export type WorktreeGithub = { status: "github"; branch: string; headRef: string; host: string; headRepo: string; baseRepo: string; searchRepos: string[]; createPrUrl: string } | 
+export type WorktreeGithub = { status: "github"; branch: string; headRef: string; host: string; headRepo: string; baseRepo: string; searchRepos: string[]; createPrUrl: string } |
 /**
  * There is no GitHub branch to look up (no Git repository, an invalid
  * branch name, the repository's default branch, or no GitHub remote).
