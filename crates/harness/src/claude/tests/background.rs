@@ -150,7 +150,7 @@ fn progress_derives_start_from_provider_elapsed_time_only() {
 #[test]
 fn claude_background_stream_matches_the_gui_bridge_golden() {
     let golden_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../gui/src-tauri/src/local_chat/harnesses/fixtures/background-claude.harness.json");
+        .join("../chat-runtime/src/harnesses/fixtures/background-claude.harness.json");
     let mut decoder = decoder("sess-bg", "local-chat:backend-1");
     let mut sequencer = Sequencer::default();
     let mut events = Vec::new();
@@ -190,8 +190,10 @@ fn claude_background_stream_matches_the_gui_bridge_golden() {
     let golden = std::fs::read_to_string(&golden_path)
         .unwrap_or_else(|error| panic!("{}: {error}", golden_path.display()));
 
+    let actual_value: serde_json::Value = serde_json::from_str(&actual).unwrap();
+    let golden_value: serde_json::Value = serde_json::from_str(&golden).unwrap();
     assert_eq!(
-        actual, golden,
+        actual_value, golden_value,
         "regenerate with VERTEBRAE_UPDATE_GOLDEN=1 after review"
     );
 }

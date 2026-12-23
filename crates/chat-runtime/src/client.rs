@@ -1,0 +1,277 @@
+//! Transport-agnostic `ChatRuntimeClient` interface.
+//!
+//! Tauri calls `InProcessChatRuntimeClient` in-process now; Phase 4 swaps the
+//! implementation to a UDS client without changing React or Tauri command shapes.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use tokio::sync::broadcast;
+
+use crate::actor::ConversationSnapshot;
+use crate::events::{LocalChatEvent, LocalChatEventSink, PermissionRequestEvent};
+use crate::gate::LocalChatGateBinding;
+use crate::harness::{
+    CreateLocalChatSessionInput, LocalChatHarnessCatalog, LocalChatSessionError,
+    LocalChatTurnSettings,
+};
+use crate::manager::LocalChatSessionManager;
+use crate::permissions::LocalPermissionDecision;
+
+/// Unified runtime event stream delivered to subscribers.
+#[derive(Debug, Clone)]
+pub enum ChatRuntimeEvent {
+    LocalChat(LocalChatEvent),
+    PermissionRequest(PermissionRequestEvent),
+}
+
+/// Commands accepted by `ChatRuntimeClient::send_command`.
+#[derive(Debug, Clone)]
+pub enum ChatRuntimeCommand {
+    CreateSession(CreateLocalChatSessionInput),
+    PrewarmSession(CreateLocalChatSessionInput),
+    ReleaseStandby {
+        chat_session_id: String,
+    },
+    SendMessage {
+        backend_session_id: String,
+        content: String,
+        settings: LocalChatTurnSettings,
+    },
+    CompactSession {
+        backend_session_id: String,
+    },
+    InterruptTurn {
+        backend_session_id: String,
+        expected_turn_id: Option<String>,
+    },
+    SteerTurn {
+        backend_session_id: String,
+        expected_turn_id: String,
+        content: String,
+    },
+    RefreshGate {
+        backend_session_id: String,
+        gate: LocalChatGateBinding,
+    },
+    SetRecordingWorktree {
+        backend_session_id: String,
+        worktree_path: Option<String>,
+        intended_branch: Option<String>,
+    },
+    CloseSession {
+        backend_session_id: String,
+    },
+    ResolvePermission {
+        request_id: String,
+        decision: LocalPermissionDecision,
+    },
+    Shutdown,
+}
+
+/// Result returned by `ChatRuntimeClient::send_command`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatRuntimeCommandOutput {
+    Unit,
+    Bool(bool),
+    String(String),
+}
+
+/// Snapshot queries accepted by `ChatRuntimeClient::query_snapshot`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatRuntimeSnapshotQuery {
+    Catalog,
+    ActiveConversations,
+    Conversation { backend_session_id: String },
+}
+
+/// Snapshot payloads returned by `ChatRuntimeClient::query_snapshot`.
+#[derive(Debug, Clone)]
+pub enum ChatRuntimeSnapshot {
+    Catalog(LocalChatHarnessCatalog),
+    ActiveConversations(Vec<ConversationSnapshot>),
+    Conversation(Option<Box<ConversationSnapshot>>),
+}
+
+/// Transport-agnostic client interface for interactive chat execution.
+#[async_trait]
+pub trait ChatRuntimeClient: Send + Sync {
+    async fn send_command(
+        &self,
+        command: ChatRuntimeCommand,
+    ) -> Result<ChatRuntimeCommandOutput, LocalChatSessionError>;
+
+    async fn query_snapshot(
+        &self,
+        query: ChatRuntimeSnapshotQuery,
+    ) -> Result<ChatRuntimeSnapshot, LocalChatSessionError>;
+
+    fn subscribe_events(&self) -> broadcast::Receiver<ChatRuntimeEvent>;
+}
+
+/// In-process `ChatRuntimeClient` backed directly by `LocalChatSessionManager`.
+#[derive(Clone)]
+pub struct InProcessChatRuntimeClient {
+    manager: Arc<LocalChatSessionManager>,
+    events_tx: broadcast::Sender<ChatRuntimeEvent>,
+}
+
+impl InProcessChatRuntimeClient {
+    pub fn new(manager: Arc<LocalChatSessionManager>) -> Self {
+        let (events_tx, _) = broadcast::channel(1024);
+        Self { manager, events_tx }
+    }
+
+    pub fn manager(&self) -> &Arc<LocalChatSessionManager> {
+        &self.manager
+    }
+
+    pub fn event_sink(&self) -> LocalChatEventSink {
+        let tx = self.events_tx.clone();
+        LocalChatEventSink::from_emitter(Arc::new(move |event| {
+            let _ = tx.send(ChatRuntimeEvent::LocalChat(event));
+            Ok(())
+        }))
+    }
+
+    pub fn permission_emitter(
+        &self,
+    ) -> Arc<dyn Fn(PermissionRequestEvent) -> Result<(), String> + Send + Sync> {
+        let tx = self.events_tx.clone();
+        Arc::new(move |event| {
+            let _ = tx.send(ChatRuntimeEvent::PermissionRequest(event));
+            Ok(())
+        })
+    }
+}
+
+#[async_trait]
+impl ChatRuntimeClient for InProcessChatRuntimeClient {
+    #[allow(clippy::too_many_lines)]
+    async fn send_command(
+        &self,
+        command: ChatRuntimeCommand,
+    ) -> Result<ChatRuntimeCommandOutput, LocalChatSessionError> {
+        match command {
+            ChatRuntimeCommand::CreateSession(input) => {
+                self.manager
+                    .create_session_with_runtime_sinks(
+                        input,
+                        self.event_sink(),
+                        self.permission_emitter(),
+                    )
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::PrewarmSession(input) => {
+                let prewarmed = self
+                    .manager
+                    .prewarm_session_with_runtime_sinks(
+                        input,
+                        self.event_sink(),
+                        self.permission_emitter(),
+                    )
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::Bool(prewarmed))
+            }
+            ChatRuntimeCommand::ReleaseStandby { chat_session_id } => {
+                self.manager.release_standby(&chat_session_id).await;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::SendMessage {
+                backend_session_id,
+                content,
+                settings,
+            } => {
+                self.manager
+                    .send_message(&backend_session_id, &content, settings)
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::CompactSession { backend_session_id } => {
+                self.manager.compact_session(&backend_session_id).await?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::InterruptTurn {
+                backend_session_id,
+                expected_turn_id,
+            } => {
+                self.manager
+                    .interrupt_turn(&backend_session_id, expected_turn_id.as_deref())
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::SteerTurn {
+                backend_session_id,
+                expected_turn_id,
+                content,
+            } => {
+                let turn_id = self
+                    .manager
+                    .steer_turn(&backend_session_id, &expected_turn_id, content)
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::String(turn_id))
+            }
+            ChatRuntimeCommand::RefreshGate {
+                backend_session_id,
+                gate,
+            } => {
+                let refreshed = self.manager.refresh_gate(&backend_session_id, gate).await?;
+                Ok(ChatRuntimeCommandOutput::Bool(refreshed))
+            }
+            ChatRuntimeCommand::SetRecordingWorktree {
+                backend_session_id,
+                worktree_path,
+                intended_branch,
+            } => {
+                self.manager
+                    .set_recording_worktree(&backend_session_id, worktree_path, intended_branch)
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::CloseSession { backend_session_id } => {
+                self.manager.close_session(&backend_session_id).await?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::ResolvePermission {
+                request_id,
+                decision,
+            } => {
+                self.manager
+                    .resolve_permission_request(&request_id, decision)
+                    .map_err(|err| LocalChatSessionError::StartFailed(format!("{err:?}")))?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::Shutdown => {
+                self.manager.shutdown().await;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+        }
+    }
+
+    async fn query_snapshot(
+        &self,
+        query: ChatRuntimeSnapshotQuery,
+    ) -> Result<ChatRuntimeSnapshot, LocalChatSessionError> {
+        match query {
+            ChatRuntimeSnapshotQuery::Catalog => {
+                Ok(ChatRuntimeSnapshot::Catalog(self.manager.catalog().await?))
+            }
+            ChatRuntimeSnapshotQuery::ActiveConversations => Ok(
+                ChatRuntimeSnapshot::ActiveConversations(self.manager.active_conversations().await),
+            ),
+            ChatRuntimeSnapshotQuery::Conversation { backend_session_id } => {
+                Ok(ChatRuntimeSnapshot::Conversation(
+                    self.manager
+                        .conversation_snapshot(&backend_session_id)
+                        .await
+                        .map(Box::new),
+                ))
+            }
+        }
+    }
+
+    fn subscribe_events(&self) -> broadcast::Receiver<ChatRuntimeEvent> {
+        self.events_tx.subscribe()
+    }
+}

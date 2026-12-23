@@ -290,7 +290,7 @@ async fn background_commands_stay_visible_after_the_reply_and_settle_later() {
 /// replaced. Set `VERTEBRAE_UPDATE_GOLDEN=1` to rewrite it.
 fn assert_gui_golden(events: &[HarnessEventV1]) {
     let golden_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../gui/src-tauri/src/local_chat/harnesses/fixtures/background-codex.harness.json");
+        .join("../chat-runtime/src/harnesses/fixtures/background-codex.harness.json");
     let bridged = events.iter().filter(|event| {
         event.stream_id.as_str() == "stream"
             && matches!(
@@ -324,8 +324,10 @@ fn assert_gui_golden(events: &[HarnessEventV1]) {
     let golden = std::fs::read_to_string(&golden_path)
         .unwrap_or_else(|error| panic!("{}: {error}", golden_path.display()));
 
+    let actual_value: serde_json::Value = serde_json::from_str(&actual).unwrap();
+    let golden_value: serde_json::Value = serde_json::from_str(&golden).unwrap();
     assert_eq!(
-        actual, golden,
+        actual_value, golden_value,
         "regenerate with VERTEBRAE_UPDATE_GOLDEN=1 after review"
     );
 }

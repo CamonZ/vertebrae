@@ -397,7 +397,7 @@ mod tests {
                 sacrum_client: RwLock::new(Some(client)),
                 project_config,
             })
-            .manage(LocalChatSessionManager::with_harnesses_for_tests(Vec::new()))
+            .manage(LocalChatSessionManager::with_harnesses(Vec::new()))
             .manage(tokio::sync::Mutex::new(
                 crate::websocket_client::SacrumSocket::disconnected(),
             ))
