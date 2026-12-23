@@ -1,0 +1,7 @@
+[tools]
+aeneas = "build-cfd79c8"
+charon = "nightly-2026.12.03"
+
+[versions]
+lean = "leanprover/lean4:v4.36.0"
+hax-lean-lib = "v0.3.46"

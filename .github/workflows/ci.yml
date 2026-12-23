@@ -159,6 +159,9 @@ jobs:
           ccache --zero-stats
           scripts/validate.sh rust-coverage
 
+      - name: Run TLA+ Rust trace conformance checks
+        run: scripts/validate.sh tla-conform
+
       - name: Record coverage cache use
         if: always() && steps.coverage-cache.outcome == 'success'
         env:

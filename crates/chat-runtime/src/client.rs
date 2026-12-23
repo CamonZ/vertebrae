@@ -19,6 +19,9 @@ use crate::harness::{
 };
 use crate::manager::LocalChatSessionManager;
 use crate::permissions::{LocalPermissionDecision, PendingPermissionEntry, PermissionResolution};
+use crate::stream::{
+    ConversationStreamHub, StreamFrame, StreamSubscription, DEFAULT_SUBSCRIBER_BUFFER_CAPACITY,
+};
 
 /// Unified runtime event stream delivered to subscribers.
 #[derive(Debug, Clone)]
@@ -128,6 +131,19 @@ pub trait ChatRuntimeClient: Send + Sync {
     ) -> Result<ChatRuntimeSnapshot, LocalChatSessionError>;
 
     fn subscribe_events(&self) -> broadcast::Receiver<ChatRuntimeEvent>;
+
+    /// Subscribe to a conversation's bounded `(epoch, seq)` ordered event stream.
+    fn subscribe_conversation_stream(
+        &self,
+        conversation_id: &str,
+        capacity: Option<usize>,
+    ) -> StreamSubscription<ChatRuntimeEvent>;
+
+    /// Fetch a consistent `(epoch, seq)` snapshot frame for a conversation.
+    async fn snapshot_with_cursor(
+        &self,
+        backend_session_id: &str,
+    ) -> Option<StreamFrame<ConversationSnapshot, ChatRuntimeEvent>>;
 }
 
 /// In-process `ChatRuntimeClient` backed directly by `LocalChatSessionManager`.
@@ -135,28 +151,80 @@ pub trait ChatRuntimeClient: Send + Sync {
 pub struct InProcessChatRuntimeClient {
     manager: Arc<LocalChatSessionManager>,
     events_tx: broadcast::Sender<ChatRuntimeEvent>,
+    stream_hub: Arc<ConversationStreamHub<ChatRuntimeEvent>>,
 }
 
 impl InProcessChatRuntimeClient {
     pub fn new(manager: Arc<LocalChatSessionManager>) -> Self {
         let (events_tx, _) = broadcast::channel(1024);
+        let stream_hub = Arc::new(ConversationStreamHub::new(1));
         let dismissal_tx = events_tx.clone();
+        let dismissal_hub = Arc::clone(&stream_hub);
         manager
             .permission_bridge()
             .register_dismissal_listener(Arc::new(move |event| {
-                let _ = dismissal_tx.send(ChatRuntimeEvent::PermissionDismissed(event));
+                let conv_id = event.conversation_id.clone();
+                let runtime_event = ChatRuntimeEvent::PermissionDismissed(event);
+                let _ = dismissal_tx.send(runtime_event.clone());
+                dismissal_hub.publish(&conv_id, runtime_event);
             }));
-        Self { manager, events_tx }
+        Self {
+            manager,
+            events_tx,
+            stream_hub,
+        }
     }
 
     pub fn manager(&self) -> &Arc<LocalChatSessionManager> {
         &self.manager
     }
 
+    /// Access the ordered `(epoch, seq)` per-conversation stream hub.
+    pub fn stream_hub(&self) -> &Arc<ConversationStreamHub<ChatRuntimeEvent>> {
+        &self.stream_hub
+    }
+
+    /// Subscribe to a conversation's bounded `(epoch, seq)` ordered event stream.
+    pub fn subscribe_conversation_stream(
+        &self,
+        conversation_id: &str,
+        capacity: Option<usize>,
+    ) -> StreamSubscription<ChatRuntimeEvent> {
+        self.stream_hub.subscribe(
+            conversation_id,
+            capacity.unwrap_or(DEFAULT_SUBSCRIBER_BUFFER_CAPACITY),
+        )
+    }
+
+    /// Fetch a consistent `(epoch, seq)` snapshot frame for a conversation.
+    ///
+    /// Captures the stream cursor *before* querying the actor snapshot so any
+    /// concurrent delta published during snapshot transfer has `seq > cursor.seq`
+    /// and is buffered/applied by `ClientStreamReconciler` instead of dropped.
+    pub async fn snapshot_with_cursor(
+        &self,
+        backend_session_id: &str,
+    ) -> Option<StreamFrame<ConversationSnapshot, ChatRuntimeEvent>> {
+        let cursor = self.stream_hub.cursor(backend_session_id);
+        let snapshot = self
+            .manager
+            .conversation_snapshot(backend_session_id)
+            .await?;
+        Some(StreamFrame::Snapshot {
+            epoch: cursor.epoch,
+            seq: cursor.seq,
+            state: snapshot,
+        })
+    }
+
     pub fn event_sink(&self) -> LocalChatEventSink {
         let tx = self.events_tx.clone();
+        let hub = Arc::clone(&self.stream_hub);
         LocalChatEventSink::from_emitter(Arc::new(move |event| {
-            let _ = tx.send(ChatRuntimeEvent::LocalChat(event));
+            let conv_id = event.session_id().to_owned();
+            let runtime_event = ChatRuntimeEvent::LocalChat(event);
+            let _ = tx.send(runtime_event.clone());
+            hub.publish(&conv_id, runtime_event);
             Ok(())
         }))
     }
@@ -165,8 +233,14 @@ impl InProcessChatRuntimeClient {
         &self,
     ) -> Arc<dyn Fn(PermissionRequestEvent) -> Result<(), String> + Send + Sync> {
         let tx = self.events_tx.clone();
+        let hub = Arc::clone(&self.stream_hub);
         Arc::new(move |event| {
-            let _ = tx.send(ChatRuntimeEvent::PermissionRequest(event));
+            let conv_id = event.session_id.clone();
+            let runtime_event = ChatRuntimeEvent::PermissionRequest(event);
+            let _ = tx.send(runtime_event.clone());
+            if let Some(conv_id) = conv_id {
+                hub.publish(&conv_id, runtime_event);
+            }
             Ok(())
         })
     }
@@ -343,5 +417,20 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
 
     fn subscribe_events(&self) -> broadcast::Receiver<ChatRuntimeEvent> {
         self.events_tx.subscribe()
+    }
+
+    fn subscribe_conversation_stream(
+        &self,
+        conversation_id: &str,
+        capacity: Option<usize>,
+    ) -> StreamSubscription<ChatRuntimeEvent> {
+        InProcessChatRuntimeClient::subscribe_conversation_stream(self, conversation_id, capacity)
+    }
+
+    async fn snapshot_with_cursor(
+        &self,
+        backend_session_id: &str,
+    ) -> Option<StreamFrame<ConversationSnapshot, ChatRuntimeEvent>> {
+        InProcessChatRuntimeClient::snapshot_with_cursor(self, backend_session_id).await
     }
 }

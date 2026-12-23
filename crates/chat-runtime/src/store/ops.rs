@@ -599,6 +599,47 @@ impl LocalChatStore {
         })
     }
 
+    /// List all pending catalog outbox entries for `scope` ordered by `updated_at`, `entity_key`.
+    pub fn list_catalog_entries(&self, scope: &str) -> Result<Vec<CatalogEntryRecord>, StoreError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT scope, entity_key, project_id, payload_json, tombstone, updated_at
+                 FROM catalog_outbox
+                 WHERE scope = ?1
+                 ORDER BY updated_at ASC, entity_key ASC",
+            )?;
+            let rows = stmt.query_map(params![scope], |row| {
+                let payload_str: String = row.get(3)?;
+                let payload_json =
+                    serde_json::from_str(&payload_str).unwrap_or(serde_json::Value::Null);
+                Ok(CatalogEntryRecord {
+                    scope: row.get(0)?,
+                    entity_key: row.get(1)?,
+                    project_id: row.get(2)?,
+                    payload_json,
+                    tombstone: row.get::<_, i64>(4)? != 0,
+                    updated_at: row.get(5)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Remove a delivered catalog outbox entry for `(scope, entity_key)`.
+    pub fn delete_catalog_entry(&self, scope: &str, entity_key: &str) -> Result<(), StoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM catalog_outbox WHERE scope = ?1 AND entity_key = ?2",
+                params![scope, entity_key],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Set a catalog sidecar key/value (`accounts`, `ownership`, etc.).
     pub fn set_catalog_sidecar(
         &self,
@@ -618,6 +659,29 @@ impl LocalChatStore {
                 params![kind, key, encoded, now],
             )?;
             Ok(())
+        })
+    }
+
+    /// List all catalog sidecar entries of a given `kind`.
+    pub fn list_catalog_sidecars(&self, kind: &str) -> Result<Vec<(String, Value)>, StoreError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT sidecar_key, value_json
+                 FROM catalog_sidecars
+                 WHERE kind = ?1
+                 ORDER BY sidecar_key ASC",
+            )?;
+            let rows = stmt.query_map(params![kind], |row| {
+                let key: String = row.get(0)?;
+                let raw: String = row.get(1)?;
+                let value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                Ok((key, value))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
         })
     }
 

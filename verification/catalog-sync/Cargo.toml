@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "catalog_sync"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../crates/chat-runtime/src/catalog_sync_core.rs"
