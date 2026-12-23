@@ -6,8 +6,32 @@ use std::{
 };
 
 use crate::private_file;
+use crate::store::{AcpTranscriptEntry, LocalChatStore, StoreError};
 
 const MAX_TRANSCRIPT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Persist a single streaming ACP transcript entry incrementally in SQLite WAL.
+/// Unsent or discarded queued prompts are never written here.
+pub fn append_entry(
+    store: &LocalChatStore,
+    conversation_id: &str,
+    payload: &Value,
+    now: &str,
+) -> Result<AcpTranscriptEntry, StoreError> {
+    store.append_acp_transcript_entry(conversation_id, payload, now)
+}
+
+/// Load all incremental ACP transcript entries for `conversation_id` in `seq` order.
+pub fn load_entries(
+    store: &LocalChatStore,
+    conversation_id: &str,
+) -> Result<Vec<Value>, StoreError> {
+    let entries = store.list_acp_transcript(conversation_id)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| entry.payload_json)
+        .collect())
+}
 
 pub async fn load(session_id: String) -> io::Result<Vec<Value>> {
     tokio::task::spawn_blocking(move || {

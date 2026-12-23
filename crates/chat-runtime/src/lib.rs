@@ -35,6 +35,8 @@ pub mod standby;
 pub mod store;
 pub mod telemetry;
 pub mod title_inference;
+pub mod turn_delivery;
+pub mod turn_delivery_core;
 pub mod worktree_delta;
 pub mod worktree_watch;
 
@@ -133,4 +135,8 @@ pub use harnesses::claude::ClaudeStartupCapabilities;
 pub use manager::LocalChatSessionManager;
 pub use title_inference::{
     infer_session_title, InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
+};
+pub use turn_delivery::{
+    turn_delivery_step, Accepted, QueuedPrompt, TurnAttemptState, TurnCompletionOutcome,
+    TurnDeliveryCoordinator, TurnDeliveryEffect, TurnDeliveryEvent, TurnDeliveryState,
 };

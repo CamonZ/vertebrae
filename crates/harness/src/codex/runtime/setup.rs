@@ -172,6 +172,7 @@ fn build_session_state(inputs: SessionStateInputs) -> Arc<SessionState> {
         cleanup: AsyncMutex::new(None),
         children: Mutex::new(HashMap::new()),
         declared_threads: Mutex::new([inputs.thread].into_iter().collect()),
+        accepted_provider_turns: Mutex::new(std::collections::HashSet::new()),
         closed,
         closed_rx,
         background_commands: Mutex::default(),

@@ -16,11 +16,7 @@ export {
   listPersistedLocalChatSessions,
   readSessions as allPersistedLocalChatSessions,
 } from "./localChatCatalog";
-import {
-  persistAcpTranscript,
-  resetAcpTranscriptRetries,
-  writeAcpTranscript,
-} from "../utils/acpTranscriptPersistence";
+import { resetAcpTranscriptRetries } from "../utils/acpTranscriptPersistence";
 import { writeLocalChatQueue } from "../utils/localChatQueueStorage";
 import { unwrapCommand } from "./commandResult";
 import { commands, type LocalChatSessionIndexEntry } from "../bindings";
@@ -122,7 +118,6 @@ function restoreLocalContent(session: ChatSession, local?: ChatSession) {
 
 function clearSessionFiles(session: ChatSession) {
   if (session.queuedMessages?.length) void writeQueue(session.id, null);
-  if (session.harness === "acp") void writeAcpTranscript(session.id, []);
 }
 
 function writeSessions(sessions: Record<string, ChatSession>): Promise<boolean> {
@@ -259,15 +254,13 @@ export function persistLocalChatSession(session: ChatSession): Promise<boolean> 
   }
 
   const next = serializeSession(session, previous);
-  const transcript =
-    next.harness === "acp" ? persistAcpTranscript(next.id, previous?.messages, next.messages) : true;
   const queue =
     previous?.queuedMessages === next.queuedMessages
       ? true
       : writeQueue(next.id, next.queuedMessages?.length ? next : null);
   sessions[next.id] = next;
   const index = saveSession(sessions, next, previous);
-  return Promise.all([index, queue, transcript]).then((results) => results.every(Boolean));
+  return Promise.all([index, queue]).then((results) => results.every(Boolean));
 }
 
 function saveSession(sessions: Sessions, next: ChatSession, previous?: ChatSession) {
@@ -289,7 +282,6 @@ function removeSession(id: string, previous?: ChatSession) {
   return Promise.all([
     writeSessions(sessions),
     previous?.queuedMessages?.length ? writeQueue(id, null) : true,
-    previous?.harness === "acp" ? writeAcpTranscript(id, []) : true,
   ]).then((results) => results.every(Boolean));
 }
 
@@ -302,7 +294,6 @@ export function clearPersistedLocalChatSessions(): void {
   pendingChangedIds.clear();
   for (const session of Object.values(readSessions())) {
     pendingDeletedIds.add(session.id);
-    if (session.harness === "acp") void writeAcpTranscript(session.id, []);
   }
   resetCatalog();
   void scheduleIndexSave();

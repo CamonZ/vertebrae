@@ -80,6 +80,25 @@ ON CONFLICT(id) DO UPDATE SET
     updated_at = excluded.updated_at";
 
 impl LocalChatStore {
+    /// Ensure a parent `conversations` row exists without overwriting existing
+    /// metadata. Used when a live session starts so child rows (`turn_attempts`,
+    /// `chat_queue_items`, `acp_transcript_entries`) satisfy foreign keys.
+    pub fn ensure_conversation(
+        &self,
+        id: &str,
+        harness: &str,
+        now: &str,
+    ) -> Result<(), StoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO conversations (id, harness, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?3)",
+                params![id, harness, now],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Insert or update a conversation metadata row.
     pub fn upsert_conversation(&self, record: &ConversationRecord) -> Result<(), StoreError> {
         let association = encode_opt_json(&record.association_json)?;
@@ -254,6 +273,17 @@ impl LocalChatStore {
                 result.push(row?);
             }
             Ok(result)
+        })
+    }
+
+    /// Remove a single queued message by `request_id` without touching dispatched attempts.
+    pub fn remove_queued_message(&self, request_id: &str) -> Result<bool, StoreError> {
+        self.with_conn(|conn| {
+            let deleted = conn.execute(
+                "DELETE FROM queued_messages WHERE request_id = ?1",
+                params![request_id],
+            )?;
+            Ok(deleted > 0)
         })
     }
 

@@ -41,6 +41,9 @@ pub struct LocalChatSessionManager {
     prewarming: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Single-owner per-conversation Tokio actors, keyed by backend session id.
     actors: Arc<std::sync::RwLock<HashMap<String, crate::actor::ConversationHandle>>>,
+    /// Optional SQLite WAL store for Turn Attempt Ledger, queue draining, and
+    /// incremental ACP transcript persistence.
+    store: Option<crate::store::LocalChatStore>,
 }
 
 type StructuredRuns = std::sync::Mutex<HashMap<String, (RunStop, usize)>>;
@@ -282,7 +285,22 @@ impl LocalChatSessionManager {
             binaries,
             prewarming: std::sync::Mutex::new(None),
             actors: Arc::new(std::sync::RwLock::new(HashMap::new())),
+            store: None,
         }
+    }
+
+    /// Attach a SQLite WAL [`crate::store::LocalChatStore`] so conversation
+    /// actors persist turn attempts, queued messages, and incremental ACP
+    /// transcripts atomically in Rust.
+    pub fn with_store(mut self, store: crate::store::LocalChatStore) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Returns whether a SQLite WAL [`crate::store::LocalChatStore`] is attached.
+    #[must_use]
+    pub fn has_store(&self) -> bool {
+        self.store.is_some()
     }
 
     /// Store that worktree recorders append their annotations to; without
@@ -382,8 +400,36 @@ impl LocalChatSessionManager {
                 }
                 permission_emitter(event)
             });
+
+        let actors_for_events = Arc::clone(&self.actors);
+        let store_for_events = self.store.clone();
+        let chat_session_id = input.chat_session_id.clone();
+        let harness_kind = input.harness;
+        let downstream_sink = event_sink;
+        let wrapped_event_sink =
+            crate::events::LocalChatEventSink::from_emitter(Arc::new(move |event| {
+                // Persist streaming ACP output incrementally in SQLite WAL.
+                if harness_kind == LocalChatHarnessKind::Acp {
+                    if let Some(store) = &store_for_events {
+                        if let Some(payload) = acp_transcript_payload_for_event(&event) {
+                            let _ = crate::acp_transcript::append_entry(
+                                store,
+                                &chat_session_id,
+                                &payload,
+                                &chrono::Utc::now().to_rfc3339(),
+                            );
+                        }
+                    }
+                }
+                // Route turn lifecycle events into the owning ConversationActor so
+                // Rust drains the next queued turn automatically without React.
+                route_delivery_event_to_actor(&actors_for_events, &event);
+                downstream_sink.emit(event);
+                Ok(())
+            }));
+
         let runtime = LocalChatRuntime::new(
-            event_sink,
+            wrapped_event_sink,
             wrapped_permission_emitter,
             self.permission_bridge.clone(),
         );
@@ -421,9 +467,11 @@ impl LocalChatSessionManager {
         handle.snapshot().await
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_conversation_handle(
         &self,
         backend_session_id: &str,
+        conversation_id: &str,
         harness: Arc<dyn LocalChatHarness>,
         gate: Option<crate::LocalChatGateBinding>,
         recording_worktree: Option<std::path::PathBuf>,
@@ -443,10 +491,12 @@ impl LocalChatSessionManager {
         });
         crate::actor::ConversationHandle::spawn(
             backend_session_id.to_string(),
+            conversation_id.to_string(),
             harness,
             gate,
             recording_worktree,
             self.permission_bridge.clone(),
+            self.store.clone(),
             on_cleanup,
         )
     }
@@ -470,6 +520,23 @@ impl LocalChatSessionManager {
             .recording_worktree
             .clone()
             .map(std::path::PathBuf::from);
+        if let Some(store) = &self.store {
+            let harness_name = match input.harness {
+                LocalChatHarnessKind::Claude => "claude",
+                LocalChatHarnessKind::Codex => "codex",
+                LocalChatHarnessKind::Acp => "acp",
+            };
+            if let Err(error) = store.ensure_conversation(
+                &input.chat_session_id,
+                harness_name,
+                &chrono::Utc::now().to_rfc3339(),
+            ) {
+                log::warn!(
+                    "[LOCAL_CHAT] failed to ensure conversation '{}' in local-chat.db: {error}",
+                    input.chat_session_id
+                );
+            }
+        }
         let mut handle = {
             let mut actors = self.write_actors();
             if actors.contains_key(&backend_session_id) {
@@ -477,6 +544,7 @@ impl LocalChatSessionManager {
             }
             let handle = self.spawn_conversation_handle(
                 &backend_session_id,
+                &input.chat_session_id,
                 Arc::clone(&harness),
                 gate_for_actor.clone(),
                 recording_worktree_for_actor.clone(),
@@ -494,6 +562,7 @@ impl LocalChatSessionManager {
                     let old_handle = handle;
                     handle = self.spawn_conversation_handle(
                         &backend_session_id,
+                        &input.chat_session_id,
                         Arc::clone(&harness),
                         gate_for_actor,
                         recording_worktree_for_actor,
@@ -770,6 +839,44 @@ impl LocalChatSessionManager {
             handle.notify_runtime_exited();
         }
         result
+    }
+
+    /// Submit a turn request keyed by client `request_id` through the owning
+    /// `ConversationActor`'s [`crate::turn_delivery::TurnDeliveryCoordinator`].
+    ///
+    /// Commits atomically to SQLite WAL before returning [`crate::turn_delivery::Accepted`].
+    /// Retrying with the same `request_id` returns the recorded outcome without
+    /// re-dispatching. Mid-turn submissions are queued in strict FIFO order and
+    /// drained automatically in Rust when the active turn ends.
+    pub async fn submit_turn(
+        &self,
+        backend_session_id: &str,
+        request_id: impl Into<String>,
+        content: impl Into<String>,
+        settings: LocalChatTurnSettings,
+    ) -> Result<crate::turn_delivery::Accepted, LocalChatSessionError> {
+        let _lifecycle = self.lifecycle_gate.read().await;
+        let handle = self.conversation_handle(backend_session_id)?;
+        let result = handle
+            .submit_turn(request_id.into(), content.into(), settings)
+            .await;
+        if matches!(result, Err(LocalChatSessionError::SessionNotFound(_))) {
+            self.remove_actor_entry(backend_session_id, &handle);
+            handle.notify_runtime_exited();
+        }
+        result
+    }
+
+    /// Discard an unsent queued message by `request_id` without ever writing it
+    /// to the ACP transcript or dispatching it to a provider.
+    pub async fn discard_queued_turn(
+        &self,
+        backend_session_id: &str,
+        request_id: impl Into<String>,
+    ) -> Result<(), LocalChatSessionError> {
+        let _lifecycle = self.lifecycle_gate.read().await;
+        let handle = self.conversation_handle(backend_session_id)?;
+        handle.discard_queued(request_id.into()).await
     }
 
     /// Rebind a live gate chat and deliver a hidden protocol refresh turn.
@@ -1099,6 +1206,98 @@ impl LocalChatSessionManager {
 impl Default for LocalChatSessionManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn route_delivery_event_to_actor(
+    actors: &Arc<std::sync::RwLock<HashMap<String, crate::actor::ConversationHandle>>>,
+    event: &crate::events::LocalChatEvent,
+) {
+    use crate::events::LocalChatEvent;
+    use crate::turn_delivery::TurnCompletionOutcome;
+
+    match event {
+        LocalChatEvent::TurnStarted(e) if e.is_root => {
+            if let Some(handle) = actors
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&e.backend_session_id)
+                .cloned()
+            {
+                handle.notify_provider_confirmed(e.turn_id.clone());
+            }
+        }
+        LocalChatEvent::End(e) if e.is_root => {
+            let outcome = if e.is_error {
+                TurnCompletionOutcome::Failed
+            } else if matches!(
+                e.completion_status.as_deref(),
+                Some("interrupted" | "cancelled")
+            ) {
+                TurnCompletionOutcome::Interrupted
+            } else {
+                TurnCompletionOutcome::Succeeded
+            };
+            if let Some(handle) = actors
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&e.backend_session_id)
+                .cloned()
+            {
+                handle.notify_turn_ended(outcome);
+            }
+        }
+        LocalChatEvent::Error(e) if e.is_root => {
+            if let Some(handle) = actors
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&e.backend_session_id)
+                .cloned()
+            {
+                handle.notify_provider_crashed(e.error.clone());
+            }
+        }
+        LocalChatEvent::Init(_)
+        | LocalChatEvent::Title(_)
+        | LocalChatEvent::Text(_)
+        | LocalChatEvent::SteeringInput(_)
+        | LocalChatEvent::TurnStarted(_)
+        | LocalChatEvent::ToolCall(_)
+        | LocalChatEvent::ToolResult(_)
+        | LocalChatEvent::FileChange(_)
+        | LocalChatEvent::Warning(_)
+        | LocalChatEvent::Compaction(_)
+        | LocalChatEvent::BackgroundWork(_)
+        | LocalChatEvent::BackgroundRoster(_)
+        | LocalChatEvent::Usage(_)
+        | LocalChatEvent::End(_)
+        | LocalChatEvent::Error(_)
+        | LocalChatEvent::Annotation(_) => {}
+    }
+}
+
+fn acp_transcript_payload_for_event(
+    event: &crate::events::LocalChatEvent,
+) -> Option<serde_json::Value> {
+    use crate::events::LocalChatEvent;
+    match event {
+        LocalChatEvent::Text(e) if !e.is_partial => serde_json::to_value(e).ok(),
+        LocalChatEvent::ToolCall(e) => serde_json::to_value(e).ok(),
+        LocalChatEvent::ToolResult(e) => serde_json::to_value(e).ok(),
+        LocalChatEvent::FileChange(e) => serde_json::to_value(e).ok(),
+        LocalChatEvent::End(e) => serde_json::to_value(e).ok(),
+        LocalChatEvent::Init(_)
+        | LocalChatEvent::Title(_)
+        | LocalChatEvent::Text(_)
+        | LocalChatEvent::SteeringInput(_)
+        | LocalChatEvent::TurnStarted(_)
+        | LocalChatEvent::Warning(_)
+        | LocalChatEvent::Compaction(_)
+        | LocalChatEvent::BackgroundWork(_)
+        | LocalChatEvent::BackgroundRoster(_)
+        | LocalChatEvent::Usage(_)
+        | LocalChatEvent::Error(_)
+        | LocalChatEvent::Annotation(_) => None,
     }
 }
 

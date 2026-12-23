@@ -135,13 +135,13 @@ it("manages steering queue reservation, failure release, stale/newer turns, and 
   expect(optionalPhase(lookupChat(id))?.turn?.turnId).toBe("next");
   expect(send).not.toHaveBeenCalled();
   route.routeLocalChatSessionEndEvent({ ...end, turn_id: "next" });
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
 
   startTurn();
   store().enqueueQueuedMessage(id, "queued-2");
   steer.mockImplementationOnce(() => { route.routeLocalChatSessionEndEvent(end); return Promise.reject(new Error("offline")); });
   await expect(route.steerLocalChatTurn(id, "backend", "turn", "redirect")).rejects.toThrow("offline");
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(1);
   expect(lookupChat(id)?.phase?.steering).toBeUndefined();
 
   startTurn();

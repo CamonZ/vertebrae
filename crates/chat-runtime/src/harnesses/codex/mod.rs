@@ -93,7 +93,7 @@ impl CodexLocalChatHarness {
 impl Provider for CodexLocalChatHarness {
     const POLICY: Policy = Policy {
         compaction: true,
-        background_send: true,
+        background_send: false,
         turn_id: |id, n| vertebrae_core::session::TurnId::new(format!("{id}:{n}")),
         ..Policy::new(Kind::Codex, "Codex default", |mut s| {
             s.model_id = explicit(

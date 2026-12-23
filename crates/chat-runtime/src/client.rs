@@ -38,6 +38,16 @@ pub enum ChatRuntimeCommand {
         content: String,
         settings: LocalChatTurnSettings,
     },
+    SubmitTurn {
+        backend_session_id: String,
+        request_id: String,
+        content: String,
+        settings: LocalChatTurnSettings,
+    },
+    DiscardQueued {
+        backend_session_id: String,
+        request_id: String,
+    },
     CompactSession {
         backend_session_id: String,
     },
@@ -75,6 +85,7 @@ pub enum ChatRuntimeCommandOutput {
     Unit,
     Bool(bool),
     String(String),
+    Accepted(crate::turn_delivery::Accepted),
 }
 
 /// Snapshot queries accepted by `ChatRuntimeClient::query_snapshot`.
@@ -183,8 +194,36 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                 content,
                 settings,
             } => {
+                if self.manager.has_store() {
+                    let request_id = uuid::Uuid::new_v4().to_string();
+                    self.manager
+                        .submit_turn(&backend_session_id, request_id, content, settings)
+                        .await?;
+                } else {
+                    self.manager
+                        .send_message(&backend_session_id, &content, settings)
+                        .await?;
+                }
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
+            ChatRuntimeCommand::SubmitTurn {
+                backend_session_id,
+                request_id,
+                content,
+                settings,
+            } => {
+                let accepted = self
+                    .manager
+                    .submit_turn(&backend_session_id, request_id, content, settings)
+                    .await?;
+                Ok(ChatRuntimeCommandOutput::Accepted(accepted))
+            }
+            ChatRuntimeCommand::DiscardQueued {
+                backend_session_id,
+                request_id,
+            } => {
                 self.manager
-                    .send_message(&backend_session_id, &content, settings)
+                    .discard_queued_turn(&backend_session_id, request_id)
                     .await?;
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
