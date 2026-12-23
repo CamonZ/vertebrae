@@ -136,13 +136,12 @@ async function stepResume(state: ModelState, action: "resume" | "command-error" 
   state.paused = action !== "resume";
 }
 
-async function stepTerminal(state: ModelState, action: "session-error" | "completed" | "stopped" | "turn-error", index: number, before: number) {
+function stepTerminal(state: ModelState, action: "session-error" | "completed" | "stopped" | "turn-error", index: number, before: number) {
   runTerminalTurn(state.app, action, `turn-${String(index)}`);
-  if (action === "completed" && !state.paused && state.queue.length) {
-    const head = state.queue.shift();
-    await vi.waitFor(() => { expect(io.queue?.queuedMessages ?? []).toEqual(state.queue); });
-    expect(sentTexts(before)).toEqual([head]);
-  } else if (action !== "completed") {
+  // Automatic queue draining on turn completion is owned by Rust
+  // TurnDeliveryCoordinator; React no longer drains on turnEnded.
+  expect(sentTexts(before)).toEqual([]);
+  if (action !== "completed") {
     state.paused = state.queue.length > 0;
   }
 }
@@ -170,10 +169,10 @@ async function stepAction(state: ModelState, action: Action, index: number) {
     resume: () => stepResume(state, "resume", before),
     "command-error": () => stepResume(state, "command-error", before),
     reject: () => stepResume(state, "reject", before),
-    completed: () => stepTerminal(state, "completed", index, before),
-    stopped: () => stepTerminal(state, "stopped", index, before),
-    "turn-error": () => stepTerminal(state, "turn-error", index, before),
-    "session-error": () => stepTerminal(state, "session-error", index, before),
+    completed: () => { stepTerminal(state, "completed", index, before); },
+    stopped: () => { stepTerminal(state, "stopped", index, before); },
+    "turn-error": () => { stepTerminal(state, "turn-error", index, before); },
+    "session-error": () => { stepTerminal(state, "session-error", index, before); },
   };
   await handlers[action]();
 }

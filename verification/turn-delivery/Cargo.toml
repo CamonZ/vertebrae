@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "turn_delivery"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../crates/chat-runtime/src/turn_delivery_core.rs"

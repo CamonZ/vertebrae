@@ -17,6 +17,11 @@ use crate::harness::{
     LocalChatHarness, LocalChatHarnessKind, LocalChatSessionError, LocalChatTurnSettings,
 };
 use crate::permissions::PermissionBridge;
+use crate::store::LocalChatStore;
+use crate::turn_delivery::{
+    turn_delivery_step, Accepted, TurnAttemptState, TurnCompletionOutcome, TurnDeliveryCoordinator,
+    TurnDeliveryEffect, TurnDeliveryEvent, TurnDeliveryState,
+};
 
 // ---------------------------------------------------------------------------
 // Pure, zero-I/O conversation state machine core
@@ -225,6 +230,25 @@ pub(crate) enum ConversationActorMessage {
         settings: LocalChatTurnSettings,
         reply: oneshot::Sender<Result<(), LocalChatSessionError>>,
     },
+    SubmitTurn {
+        request_id: String,
+        content: String,
+        settings: LocalChatTurnSettings,
+        reply: oneshot::Sender<Result<Accepted, LocalChatSessionError>>,
+    },
+    ProviderTurnEnded {
+        outcome: TurnCompletionOutcome,
+    },
+    ProviderConfirmed {
+        provider_turn_id: String,
+    },
+    ProviderCrashed {
+        reason: String,
+    },
+    DiscardQueued {
+        request_id: String,
+        reply: oneshot::Sender<Result<(), LocalChatSessionError>>,
+    },
     Compact {
         reply: oneshot::Sender<Result<(), LocalChatSessionError>>,
     },
@@ -270,10 +294,12 @@ impl ConversationHandle {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn(
         session_id: String,
+        conversation_id: String,
         harness: Arc<dyn LocalChatHarness>,
         gate: Option<LocalChatGateBinding>,
         recording_worktree: Option<PathBuf>,
         permission_bridge: PermissionBridge,
+        store: Option<LocalChatStore>,
         on_cleanup: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let harness_kind = harness.kind();
@@ -281,8 +307,10 @@ impl ConversationHandle {
         let (tx, rx) = mpsc::channel(64);
         tokio::spawn(run_conversation_actor(
             state,
+            conversation_id,
             harness,
             permission_bridge,
+            store,
             on_cleanup,
             rx,
         ));
@@ -327,6 +355,63 @@ impl ConversationHandle {
 
     pub(crate) fn notify_runtime_exited(&self) {
         let _ = self.tx.try_send(ConversationActorMessage::RuntimeExited);
+    }
+
+    pub(crate) fn notify_turn_ended(&self, outcome: TurnCompletionOutcome) {
+        let _ = self
+            .tx
+            .try_send(ConversationActorMessage::ProviderTurnEnded { outcome });
+    }
+
+    pub(crate) fn notify_provider_confirmed(&self, provider_turn_id: String) {
+        let _ = self
+            .tx
+            .try_send(ConversationActorMessage::ProviderConfirmed { provider_turn_id });
+    }
+
+    pub(crate) fn notify_provider_crashed(&self, reason: String) {
+        let _ = self
+            .tx
+            .try_send(ConversationActorMessage::ProviderCrashed { reason });
+    }
+
+    pub(crate) async fn submit_turn(
+        &self,
+        request_id: String,
+        content: String,
+        settings: LocalChatTurnSettings,
+    ) -> Result<Accepted, LocalChatSessionError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ConversationActorMessage::SubmitTurn {
+                request_id,
+                content,
+                settings,
+                reply,
+            })
+            .await
+            .map_err(|_| {
+                LocalChatSessionError::SessionNotFound("conversation actor closed".into())
+            })?;
+        rx.await.map_err(|_| {
+            LocalChatSessionError::SessionNotFound("conversation actor dropped".into())
+        })?
+    }
+
+    pub(crate) async fn discard_queued(
+        &self,
+        request_id: String,
+    ) -> Result<(), LocalChatSessionError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ConversationActorMessage::DiscardQueued { request_id, reply })
+            .await
+            .map_err(|_| {
+                LocalChatSessionError::SessionNotFound("conversation actor closed".into())
+            })?;
+        rx.await.map_err(|_| {
+            LocalChatSessionError::SessionNotFound("conversation actor dropped".into())
+        })?
     }
 
     pub(crate) async fn send_message(
@@ -461,14 +546,105 @@ impl ConversationHandle {
     }
 }
 
-#[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+enum ActorDelivery {
+    Persistent(TurnDeliveryCoordinator),
+    InMemory(TurnDeliveryState),
+}
+
+impl ActorDelivery {
+    fn new(conversation_id: String, store: Option<LocalChatStore>, now: &str) -> Self {
+        match store {
+            Some(store) => {
+                match TurnDeliveryCoordinator::open(conversation_id.clone(), store.clone(), 1, now)
+                {
+                    Ok(coord) => Self::Persistent(coord),
+                    Err(_) => {
+                        Self::Persistent(TurnDeliveryCoordinator::new(conversation_id, store, 1))
+                    }
+                }
+            }
+            None => Self::InMemory(TurnDeliveryState::new(1)),
+        }
+    }
+
+    fn state(&self) -> &TurnDeliveryState {
+        match self {
+            Self::Persistent(coord) => coord.state(),
+            Self::InMemory(state) => state,
+        }
+    }
+
+    fn submit(
+        &mut self,
+        request_id: String,
+        prompt: String,
+        now: &str,
+    ) -> Result<(Accepted, Vec<TurnDeliveryEffect>), LocalChatSessionError> {
+        match self {
+            Self::Persistent(coord) => coord
+                .submit(request_id, prompt, now)
+                .map_err(|e| LocalChatSessionError::SendFailed(e.to_string())),
+            Self::InMemory(state) => {
+                let effects = turn_delivery_step(
+                    state,
+                    TurnDeliveryEvent::Submit {
+                        request_id: request_id.clone(),
+                        prompt,
+                    },
+                );
+                let deduplicated = effects
+                    .iter()
+                    .any(|e| matches!(e, TurnDeliveryEffect::Deduplicated { .. }));
+                let current_state = state.ledger.get(&request_id).cloned().unwrap_or_else(|| {
+                    TurnAttemptState::Queued {
+                        request_id: request_id.clone(),
+                    }
+                });
+                Ok((
+                    Accepted {
+                        request_id,
+                        state: current_state,
+                        deduplicated,
+                    },
+                    effects,
+                ))
+            }
+        }
+    }
+
+    fn handle_event(
+        &mut self,
+        event: TurnDeliveryEvent,
+        now: &str,
+    ) -> Result<Vec<TurnDeliveryEffect>, LocalChatSessionError> {
+        match self {
+            Self::Persistent(coord) => coord
+                .handle_event(event, now)
+                .map_err(|e| LocalChatSessionError::SendFailed(e.to_string())),
+            Self::InMemory(state) => Ok(turn_delivery_step(state, event)),
+        }
+    }
+}
+
+fn actor_now_iso() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+#[allow(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    clippy::too_many_arguments
+)]
 async fn run_conversation_actor(
     mut state: ConversationState,
+    conversation_id: String,
     harness: Arc<dyn LocalChatHarness>,
     permission_bridge: PermissionBridge,
+    store: Option<LocalChatStore>,
     on_cleanup: Arc<dyn Fn() + Send + Sync>,
     mut rx: mpsc::Receiver<ConversationActorMessage>,
 ) {
+    let mut delivery = ActorDelivery::new(conversation_id, store, &actor_now_iso());
     while let Some(msg) = rx.recv().await {
         match msg {
             ConversationActorMessage::MarkStarted => {
@@ -507,6 +683,126 @@ async fn run_conversation_actor(
                     )))
                 };
                 let _ = reply.send(result);
+            }
+            ConversationActorMessage::SubmitTurn {
+                request_id,
+                content,
+                settings,
+                reply,
+            } => {
+                if state.phase != ConversationPhase::Active {
+                    let _ = reply.send(Err(LocalChatSessionError::SessionNotFound(format!(
+                        "session '{}' is not active",
+                        state.session_id
+                    ))));
+                    continue;
+                }
+                let now = actor_now_iso();
+                let submitted = delivery.submit(request_id, content, &now);
+                match submitted {
+                    Ok((accepted, effects)) => {
+                        for effect in effects {
+                            if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
+                                let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
+                                if let Err(error) = harness
+                                    .send_message(&state.session_id, &prompt, settings.clone())
+                                    .await
+                                {
+                                    let gen = delivery.state().generation;
+                                    let _ = delivery.handle_event(
+                                        TurnDeliveryEvent::ProviderCrashed {
+                                            generation: gen,
+                                            reason: error.to_string(),
+                                        },
+                                        &actor_now_iso(),
+                                    );
+                                    let _ = conversation_step(
+                                        &mut state,
+                                        ConversationEvent::TurnSettled,
+                                    );
+                                }
+                            }
+                        }
+                        let _ = reply.send(Ok(accepted));
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+            ConversationActorMessage::ProviderTurnEnded { outcome } => {
+                let _ = conversation_step(&mut state, ConversationEvent::TurnSettled);
+                if let Some(req_id) = delivery.state().active_request_id().map(str::to_string) {
+                    let gen = delivery.state().generation;
+                    if let Ok(effects) = delivery.handle_event(
+                        TurnDeliveryEvent::TurnEnded {
+                            request_id: req_id,
+                            generation: gen,
+                            outcome,
+                        },
+                        &actor_now_iso(),
+                    ) {
+                        for effect in effects {
+                            if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
+                                let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
+                                if let Err(error) = harness
+                                    .send_message(
+                                        &state.session_id,
+                                        &prompt,
+                                        LocalChatTurnSettings::default(),
+                                    )
+                                    .await
+                                {
+                                    let gen = delivery.state().generation;
+                                    let _ = delivery.handle_event(
+                                        TurnDeliveryEvent::ProviderCrashed {
+                                            generation: gen,
+                                            reason: error.to_string(),
+                                        },
+                                        &actor_now_iso(),
+                                    );
+                                    let _ = conversation_step(
+                                        &mut state,
+                                        ConversationEvent::TurnSettled,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ConversationActorMessage::ProviderConfirmed { provider_turn_id } => {
+                if let Some(req_id) = delivery.state().active_request_id().map(str::to_string) {
+                    let gen = delivery.state().generation;
+                    let _ = delivery.handle_event(
+                        TurnDeliveryEvent::ProviderConfirmed {
+                            request_id: req_id,
+                            generation: gen,
+                            provider_turn_id,
+                        },
+                        &actor_now_iso(),
+                    );
+                }
+            }
+            ConversationActorMessage::ProviderCrashed { reason } => {
+                let _ = conversation_step(&mut state, ConversationEvent::TurnSettled);
+                let gen = delivery.state().generation;
+                let _ = delivery.handle_event(
+                    TurnDeliveryEvent::ProviderCrashed {
+                        generation: gen,
+                        reason,
+                    },
+                    &actor_now_iso(),
+                );
+            }
+            ConversationActorMessage::DiscardQueued { request_id, reply } => {
+                let res = delivery
+                    .handle_event(
+                        TurnDeliveryEvent::DiscardQueued { request_id },
+                        &actor_now_iso(),
+                    )
+                    .map(|_| ());
+                let _ = reply.send(res);
             }
             ConversationActorMessage::Compact { reply } => {
                 let effects = conversation_step(&mut state, ConversationEvent::CompactSession);

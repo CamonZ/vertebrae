@@ -341,12 +341,11 @@ impl Session {
                         payload: self.phase.active().map(|turn| turn.content.as_str()),
                     },
                 );
-                if initialized_before_send
-                    && let Some(turn) = self.phase.active_mut()
-                    && let Some(response) = turn.response.take()
-                {
-                    let _ = response.send(Ok(()));
-                }
+                // On turn 2+ (initialized_before_send == true), keep
+                // `turn.response` pending until Claude emits an echoed user
+                // record (`--replay-user-messages`) or first output event,
+                // rather than confirming immediately after writing to stdin.
+                let _ = initialized_before_send;
             }
             Err(BeginTurnError::StdinClosed(turn, error)) if !self.deadlines.is_initialized() => {
                 // The process stopped reading before it started a
@@ -703,6 +702,11 @@ impl Session {
         }
         if declared {
             self.initialized().await?;
+        }
+        // Confirm turn 2+ once Claude emits an echoed user record or first
+        // provider output event for the active turn.
+        if let Some(turn) = self.phase.active_mut() {
+            confirm_turn_if_input_emitted(turn);
         }
         if let Some((_, outcome)) = terminal {
             self.terminal(outcome, terminal_matches_pending).await?;
@@ -1230,4 +1234,58 @@ pub(super) async fn emit_pending_turn_input(
     }
     turn.input_emitted = true;
     Ok(())
+}
+
+fn confirm_turn_if_input_emitted(turn: &mut PendingTurn) -> bool {
+    if turn.input_emitted
+        && let Some(response) = turn.response.take()
+    {
+        let _ = response.send(Ok(()));
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_two_confirmation_waits_for_echo_or_output_event() {
+        let (tx, mut rx) = oneshot::channel();
+        let (outcome_tx, _outcome_rx) = watch::channel(OutcomeState::Pending);
+        let mut turn = PendingTurn {
+            id: TurnId::new("turn-2"),
+            content: "follow-up".into(),
+            input_emitted: true,
+            response: Some(tx),
+            outcome_tx,
+        };
+
+        // Before Claude emits an echoed user record or first output event,
+        // turn 2+ confirmation must remain pending.
+        assert!(rx.try_recv().is_err());
+
+        // Once Claude emits an echoed user record or first output event,
+        // confirmation resolves once and never re-sends.
+        assert!(confirm_turn_if_input_emitted(&mut turn));
+        assert_eq!(rx.try_recv(), Ok(Ok(())));
+        assert!(!confirm_turn_if_input_emitted(&mut turn));
+    }
+
+    #[test]
+    fn uninitialized_turn_does_not_confirm_before_input_emitted() {
+        let (tx, mut rx) = oneshot::channel();
+        let (outcome_tx, _outcome_rx) = watch::channel(OutcomeState::Pending);
+        let mut turn = PendingTurn {
+            id: TurnId::new("turn-1"),
+            content: "first".into(),
+            input_emitted: false,
+            response: Some(tx),
+            outcome_tx,
+        };
+
+        assert!(!confirm_turn_if_input_emitted(&mut turn));
+        assert!(rx.try_recv().is_err());
+    }
 }

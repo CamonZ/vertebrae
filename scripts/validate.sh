@@ -73,7 +73,9 @@ run_gui() {
 
 run_formal() {
   bash scripts/check-history-window.sh
+  bash scripts/check-turn-delivery-tla.sh
   bash scripts/check-replay-proof.sh
+  bash scripts/check-turn-delivery-proof.sh
 }
 
 mode=${1:-full}
@@ -82,8 +84,14 @@ case "$mode" in
   rust-checks) run_rust_checks ;;
   rust-coverage) run_rust_coverage ;;
   gui) run_gui ;;
-  lean) bash scripts/check-replay-proof.sh ;;
-  tla) bash scripts/check-history-window.sh ;;
+  lean)
+    bash scripts/check-replay-proof.sh
+    bash scripts/check-turn-delivery-proof.sh
+    ;;
+  tla)
+    bash scripts/check-history-window.sh
+    bash scripts/check-turn-delivery-tla.sh
+    ;;
   formal) run_formal ;;
   full) run_rust; run_gui; run_formal ;;
   -h|--help) usage ;;

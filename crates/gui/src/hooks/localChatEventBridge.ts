@@ -7,7 +7,6 @@ import { getSelectedProjectScope } from "../stores/projectSelection";
 import { backgroundRosterFromEvent, backgroundUpdateFromEvent } from "../chat/backgroundWork";
 import { recoveredSpeedTier } from "../utils/localChatSpeedTier";
 import { resolveContextWindow } from "../utils/modelContextWindow";
-import { flushNextQueuedMessage } from "./localChatTurnDelivery";
 
 type Scope = { backend_session_id: string; is_root?: boolean; turn_id?: string | null; thread_id?: string | null };
 const now = () => new Date().toISOString();
@@ -34,7 +33,6 @@ function accepts(s: ChatSession, p: Scope, final = false) {
 }
 function dispatchRoot(id: string, event: PhaseEvent, terminal: boolean) {
   const changed = store().dispatch(id, event);
-  if (changed && event.kind === "turnEnded") void flushNextQueuedMessage(id);
   return !terminal || changed;
 }
 function deliver(p: Scope, event: PhaseEvent, check: "content" | "final" | "terminal" = "content") {

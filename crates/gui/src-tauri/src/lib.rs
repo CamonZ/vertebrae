@@ -534,13 +534,20 @@ fn setup_application(
     let annotation_store = LocalChatAnnotationStore::in_app_data_dir(local_chat::tauri_event_sink(
         app.handle().clone(),
     ));
-    let local_chat_manager = std::sync::Arc::new(
-        LocalChatSessionManager::with_claude_startup_capabilities(
-            claude_startup_capabilities,
-            provider_profiles,
-        )
-        .with_annotation_store(annotation_store.clone()),
-    );
+    let mut local_chat_manager_builder = LocalChatSessionManager::with_claude_startup_capabilities(
+        claude_startup_capabilities,
+        provider_profiles,
+    )
+    .with_annotation_store(annotation_store.clone());
+    match vertebrae_chat_runtime::store::LocalChatStore::open_default() {
+        Ok(store) => {
+            local_chat_manager_builder = local_chat_manager_builder.with_store(store);
+        }
+        Err(error) => {
+            log::warn!("[STARTUP] Local chat SQLite store unavailable: {error}");
+        }
+    }
+    let local_chat_manager = std::sync::Arc::new(local_chat_manager_builder);
     local_chat_manager.prewarm_on(tauri::async_runtime::handle().inner());
     let chat_runtime_client =
         local_chat::InProcessChatRuntimeClient::new(std::sync::Arc::clone(&local_chat_manager));

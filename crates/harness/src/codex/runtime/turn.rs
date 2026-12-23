@@ -203,7 +203,13 @@ impl SessionState {
         let response = match response {
             Ok(response) => response,
             Err(_) if *self.closed_rx.borrow() => return Ok(None),
-            Err(error) => return Err(error),
+            Err(error) => {
+                if let Some(reconciled) = self.reconcile_unacked_turn_start(turn_id).await {
+                    reconciled
+                } else {
+                    return Err(error);
+                }
+            }
         };
 
         let provider_turn = required_string(
@@ -238,6 +244,10 @@ impl SessionState {
         previous_model: Option<String>,
         confirmed_model: Option<String>,
     ) -> Result<(), HarnessError> {
+        self.accepted_provider_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(provider_turn.to_string());
         if confirmed_model != previous_model {
             self.sink
                 .emit_snapshot(
@@ -316,6 +326,30 @@ impl SessionState {
                 response => return Ok((connection, response, notifications, connection_closed)),
             }
         }
+    }
+
+    /// Reconcile an unacknowledged `turn/start` via `thread/read(includeTurns: true)`
+    /// without ever re-sending `turn/start`.
+    async fn reconcile_unacked_turn_start(&self, turn_id: &TurnId) -> Option<Value> {
+        let seen_turns = self
+            .accepted_provider_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let connection = self.reconnect().await.ok()?;
+        let snapshot = connection
+            .request_with_timeout(
+                "thread/read",
+                json!({
+                    "threadId": self.root_thread_id.as_str(),
+                    "includeTurns": true,
+                }),
+                self.config.request_timeout,
+                Some(turn_id.clone()),
+            )
+            .await
+            .ok()?;
+        extract_unseen_provider_turn(&snapshot, &seen_turns)
     }
 
     async fn drive_active_turn(
@@ -498,5 +532,55 @@ impl SessionState {
             ));
         }
         Ok(turn_id.clone())
+    }
+}
+
+fn extract_unseen_provider_turn(
+    snapshot: &Value,
+    seen_turns: &std::collections::HashSet<String>,
+) -> Option<Value> {
+    let turns = snapshot
+        .pointer("/thread/turns")
+        .or_else(|| snapshot.pointer("/turns"))
+        .and_then(Value::as_array)?;
+    let latest = turns.last()?;
+    let provider_turn_id = latest.get("id").and_then(Value::as_str)?;
+    if seen_turns.contains(provider_turn_id) {
+        return None;
+    }
+    Some(json!({ "turn": { "id": provider_turn_id } }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn reconcile_accepts_strictly_new_provider_turn() {
+        let seen = HashSet::from(["turn-1".to_string()]);
+        let snapshot = json!({
+            "thread": {
+                "turns": [
+                    { "id": "turn-1" },
+                    { "id": "turn-2" }
+                ]
+            }
+        });
+        let reconciled = extract_unseen_provider_turn(&snapshot, &seen);
+        assert_eq!(reconciled, Some(json!({ "turn": { "id": "turn-2" } })));
+    }
+
+    #[test]
+    fn reconcile_rejects_already_seen_prior_turn() {
+        let seen = HashSet::from(["turn-1".to_string()]);
+        let snapshot = json!({
+            "thread": {
+                "turns": [
+                    { "id": "turn-1" }
+                ]
+            }
+        });
+        assert_eq!(extract_unseen_provider_turn(&snapshot, &seen), None);
     }
 }

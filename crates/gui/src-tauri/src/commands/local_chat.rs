@@ -75,7 +75,9 @@ pub async fn prewarm_local_chat_session(
         .await?
     {
         ChatRuntimeCommandOutput::Bool(prewarmed) => Ok(prewarmed),
-        ChatRuntimeCommandOutput::Unit | ChatRuntimeCommandOutput::String(_) => Ok(false),
+        ChatRuntimeCommandOutput::Unit
+        | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Accepted(_) => Ok(false),
     }
 }
 
@@ -128,7 +130,9 @@ pub async fn refresh_local_chat_session_gate(
         .await?
     {
         ChatRuntimeCommandOutput::Bool(refreshed) => Ok(refreshed),
-        ChatRuntimeCommandOutput::Unit | ChatRuntimeCommandOutput::String(_) => Ok(false),
+        ChatRuntimeCommandOutput::Unit
+        | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Accepted(_) => Ok(false),
     }
 }
 
@@ -191,7 +195,9 @@ pub async fn steer_local_chat_turn(
         .await?
     {
         ChatRuntimeCommandOutput::String(turn_id) => Ok(turn_id),
-        ChatRuntimeCommandOutput::Unit | ChatRuntimeCommandOutput::Bool(_) => Ok(String::new()),
+        ChatRuntimeCommandOutput::Unit
+        | ChatRuntimeCommandOutput::Bool(_)
+        | ChatRuntimeCommandOutput::Accepted(_) => Ok(String::new()),
     }
 }
 

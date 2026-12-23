@@ -50,6 +50,7 @@ pub(crate) struct SessionState {
     pub(super) cleanup: AsyncMutex<Option<watch::Receiver<Option<SessionCloseOutcome>>>>,
     pub(super) children: Mutex<HashMap<String, ChildInfo>>,
     pub(super) declared_threads: Mutex<HashSet<String>>,
+    pub(super) accepted_provider_turns: Mutex<HashSet<String>>,
     pub(super) closed: watch::Sender<bool>,
     pub(super) closed_rx: watch::Receiver<bool>,
     pub(super) background_commands: Mutex<super::background::BackgroundCommands>,
