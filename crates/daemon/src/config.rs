@@ -373,9 +373,6 @@ impl DaemonEnrollmentStorage {
                     daemon_id: existing_id,
                 });
             }
-            if existing_id != daemon_id {
-                return Err(ConfigError::IdentityMismatch { existing_id });
-            }
         }
         Ok(storage)
     }
@@ -810,15 +807,31 @@ mod tests {
     }
 
     #[test]
-    fn different_identity_cannot_replace_existing_config() {
+    fn replace_existing_allows_replacing_active_or_retired_different_daemon_id() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("daemon.toml");
         save_daemon_identity_at(&path, &identity("daemon-1", "secret"), false).unwrap();
-        let error =
-            save_daemon_identity_at(&path, &identity("daemon-2", "other"), true).unwrap_err();
-        assert!(
-            matches!(error, ConfigError::IdentityMismatch { .. }),
-            "{error}"
+
+        // Replacing an active identity with a different daemon_id succeeds.
+        let replacement = identity("daemon-2", "other");
+        save_daemon_identity_at(&path, &replacement, true).unwrap();
+        assert_eq!(load_daemon_identity_at(&path).unwrap(), Some(replacement));
+
+        // Retiring daemon-2 and replacing with daemon-3 also succeeds.
+        DaemonEnrollmentStorage::begin_at(&path, "daemon-2", true)
+            .unwrap()
+            .retire()
+            .unwrap();
+        assert!(matches!(
+            load_daemon_identity_at(&path),
+            Err(ConfigError::Retired)
+        ));
+
+        let replacement_after_retire = identity("daemon-3", "fresh");
+        save_daemon_identity_at(&path, &replacement_after_retire, true).unwrap();
+        assert_eq!(
+            load_daemon_identity_at(&path).unwrap(),
+            Some(replacement_after_retire)
         );
     }
 

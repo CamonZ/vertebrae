@@ -18,6 +18,7 @@ use crate::actors::project_supervisor::{ProjectConfig, ProjectMessage, ProjectSu
 use crate::capabilities::SharedDaemonCapabilities;
 use crate::config::DaemonIdentity;
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
+use crate::host::WorkflowHostEvent;
 pub use crate::phoenix::ChannelAction;
 use crate::phoenix::{
     ChannelRecovery, PhoenixError, PhoenixMessage, PhoenixSocket,
@@ -266,6 +267,7 @@ pub struct DaemonConfig {
     pub renewal: RenewalPolicy,
     pub renewer: Arc<dyn CredentialRenewer>,
     pub reenrollment: ReenrollmentSignal,
+    pub workflow_observer: Option<Arc<dyn Fn(WorkflowHostEvent) + Send + Sync>>,
 }
 
 impl DaemonConfig {
@@ -281,6 +283,21 @@ impl DaemonConfig {
             renewal: RenewalPolicy::default(),
             renewer: Arc::new(SacrumCredentialRenewer::default()),
             reenrollment: ReenrollmentSignal::default(),
+            workflow_observer: None,
+        }
+    }
+
+    pub fn with_workflow_observer(
+        mut self,
+        observer: Arc<dyn Fn(WorkflowHostEvent) + Send + Sync>,
+    ) -> Self {
+        self.workflow_observer = Some(observer);
+        self
+    }
+
+    pub(crate) fn notify_workflow(&self, event: WorkflowHostEvent) {
+        if let Some(observer) = &self.workflow_observer {
+            observer(event);
         }
     }
 }
@@ -559,6 +576,34 @@ impl Actor for DaemonSupervisor {
     }
 }
 
+fn adopt_renewed_credential(identity: Option<DaemonIdentity>, state: &mut DaemonState) {
+    if let Some(identity) = identity {
+        tracing::info!(
+            daemon_id = %identity.daemon_id,
+            access_token_expires_at = %identity.access_token_expires_at,
+            "Adopting refreshed daemon credentials; reconnecting"
+        );
+        state.credential.set(identity.access_token.clone());
+        state.config.identity = identity;
+    }
+}
+
+fn trigger_reenrollment(
+    reason: ReenrollmentReason,
+    myself: &ActorRef<DaemonMessage>,
+    state: &mut DaemonState,
+) {
+    if reason == ReenrollmentReason::IdentityRetired {
+        retire_standalone_identity(&state.config.identity);
+    }
+    state.credential.set("");
+    state
+        .config
+        .reenrollment
+        .set_with_identity(reason, &state.config.identity);
+    myself.stop(Some(format!("re-enrollment required: {reason}")));
+}
+
 fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Option<DaemonEvent> {
     match msg {
         DaemonMessage::ConnectionLost => Some(DaemonEvent::ConnectionLost),
@@ -621,7 +666,12 @@ impl DaemonSupervisor {
                 }));
                 None
             }
-            DaemonEffect::StartTelemetry => self.start_daemon_telemetry(myself, state).await,
+            DaemonEffect::StartTelemetry => {
+                state.config.notify_workflow(WorkflowHostEvent::Connected {
+                    endpoint: state.config.base_url.clone(),
+                });
+                self.start_daemon_telemetry(myself, state).await
+            }
             DaemonEffect::StopTelemetry => {
                 abort_handle(&mut state.telemetry_handle);
                 None
@@ -631,32 +681,19 @@ impl DaemonSupervisor {
                 delay,
                 abort_existing,
             } => {
+                state
+                    .config
+                    .notify_workflow(WorkflowHostEvent::Disconnected);
                 self.spawn_reconnect(delay, abort_existing, myself, state)
                     .await;
                 None
             }
             DaemonEffect::AdoptCredential => {
-                if let Some(identity) = renewed_identity.take() {
-                    tracing::info!(
-                        daemon_id = %identity.daemon_id,
-                        access_token_expires_at = %identity.access_token_expires_at,
-                        "Adopting refreshed daemon credentials; reconnecting"
-                    );
-                    state.credential.set(identity.access_token.clone());
-                    state.config.identity = identity;
-                }
+                adopt_renewed_credential(renewed_identity.take(), state);
                 None
             }
             DaemonEffect::Reenroll(reason) => {
-                if reason == ReenrollmentReason::IdentityRetired {
-                    retire_standalone_identity(&state.config.identity);
-                }
-                state.credential.set("");
-                state
-                    .config
-                    .reenrollment
-                    .set_with_identity(reason, &state.config.identity);
-                myself.stop(Some(format!("re-enrollment required: {reason}")));
+                trigger_reenrollment(reason, myself, state);
                 None
             }
             DaemonEffect::Stop(reason) => {

@@ -5,6 +5,8 @@ mod connection;
 pub mod enrollment;
 mod harness_sinks;
 pub mod helpers;
+pub mod host;
+pub mod host_lock;
 pub mod output_validator;
 pub mod phoenix;
 pub mod provider;
@@ -16,6 +18,7 @@ pub mod settings_synthesis;
 pub mod startup_gate;
 pub mod step_dispatch;
 pub mod telemetry;
+pub mod workflow_host;
 
 pub use actors::project_supervisor::{
     CancelStepPayload, RunStepPayload, build_step_config_from_payload, parse_cancel_step_payload,
@@ -31,9 +34,17 @@ pub use config::{
     persist_renewed_credential, retire_daemon_identity, save_daemon_identity,
 };
 pub use enrollment::{DaemonEnrollmentClient, EnrollmentError, EnrollmentResult};
+pub use host::{DaemonHost, LocalHost, WorkflowHostEvent, WorkflowHostState, workflow_host_step};
+pub use host_lock::{
+    DaemonHostLock, HostLockError, WORKTREE_DAEMON_DIR_ENV, resolve_daemon_data_dir,
+};
 pub use provider::{
     ProviderResolutionError, reported_provider_and_harness, resolve_provider,
     resolve_provider_from_agent_config,
 };
 pub use session_log_event_sink::SessionLogEventSink;
 pub use telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL, REPORT_VERSION};
+pub use workflow_host::{
+    REENROLLMENT_POLL_INTERVAL, WorkflowHostHooks, is_reenrolled, run_workflow_host,
+    wait_for_reenrollment,
+};
