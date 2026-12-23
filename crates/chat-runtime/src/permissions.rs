@@ -11,10 +11,11 @@ use vertebrae_core::session::{
     HarnessError, QuestionAnswer, ResolutionSource,
 };
 
-use crate::gate::LocalChatGateBinding;
-
+use crate::events::{PermissionDismissedEvent, PermissionRequestEvent};
 #[cfg(unix)]
-use crate::events::{PermissionRequestEvent, UserQuestion, UserQuestionOption};
+use crate::events::{UserQuestion, UserQuestionOption};
+use crate::gate::LocalChatGateBinding;
+use crate::store::{LocalChatStore, PendingPermissionRecord};
 
 pub(crate) const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
 
@@ -24,6 +25,166 @@ pub enum PermissionBridgeError {
     Unavailable,
     Invalid(String),
     Internal(String),
+}
+
+/// Reason a pending permission or user question was failed closed without
+/// user approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum FailClosedCause {
+    Timeout,
+    Interrupted,
+    SessionReplaced,
+    ProviderDisconnected,
+}
+
+impl FailClosedCause {
+    pub fn default_message(self) -> &'static str {
+        match self {
+            Self::Timeout => "Permission request timed out",
+            Self::Interrupted => "Turn interrupted",
+            Self::SessionReplaced => "Session generation was replaced",
+            Self::ProviderDisconnected => "Provider session disconnected",
+        }
+    }
+
+    pub fn status_str(self) -> &'static str {
+        match self {
+            Self::Timeout => "failed_closed_timeout",
+            Self::Interrupted => "failed_closed_interrupted",
+            Self::SessionReplaced => "failed_closed_session_replaced",
+            Self::ProviderDisconnected => "failed_closed_provider_disconnected",
+        }
+    }
+}
+
+/// Tagged discriminated union for permission and user-question resolutions.
+///
+/// Prevents invalid combinations of decision behavior and payload fields at
+/// compile time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PermissionResolution {
+    AllowOnce,
+    AllowModified {
+        updated_input: serde_json::Value,
+    },
+    Deny {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    AnswerQuestions {
+        answers: serde_json::Map<String, serde_json::Value>,
+    },
+    FailedClosed {
+        cause: FailClosedCause,
+    },
+}
+
+/// Alias for callers referring to the typed decision enum.
+pub type PermissionDecision = PermissionResolution;
+
+impl PermissionResolution {
+    pub fn is_approval(&self) -> bool {
+        matches!(
+            self,
+            Self::AllowOnce | Self::AllowModified { .. } | Self::AnswerQuestions { .. }
+        )
+    }
+
+    pub fn status_str(&self) -> &'static str {
+        match self {
+            Self::AllowOnce | Self::AllowModified { .. } | Self::AnswerQuestions { .. } => {
+                "resolved_allow"
+            }
+            Self::Deny { .. } => "resolved_deny",
+            Self::FailedClosed { cause } => cause.status_str(),
+        }
+    }
+
+    pub fn to_local_decision(
+        &self,
+        original_input: Option<&serde_json::Value>,
+    ) -> LocalPermissionDecision {
+        match self {
+            Self::AllowOnce => LocalPermissionDecision {
+                behavior: "allow".to_string(),
+                message: None,
+                updated_input: None,
+            },
+            Self::AllowModified { updated_input } => LocalPermissionDecision {
+                behavior: "allow".to_string(),
+                message: None,
+                updated_input: Some(updated_input.clone()),
+            },
+            Self::Deny { reason } => LocalPermissionDecision {
+                behavior: "deny".to_string(),
+                message: reason.clone(),
+                updated_input: None,
+            },
+            Self::AnswerQuestions { answers } => {
+                let mut updated = serde_json::Map::new();
+                if let Some(questions) = original_input.and_then(|v| v.get("questions")) {
+                    updated.insert("questions".to_string(), questions.clone());
+                }
+                updated.insert(
+                    "answers".to_string(),
+                    serde_json::Value::Object(answers.clone()),
+                );
+                LocalPermissionDecision {
+                    behavior: "allow".to_string(),
+                    message: None,
+                    updated_input: Some(serde_json::Value::Object(updated)),
+                }
+            }
+            Self::FailedClosed { cause } => LocalPermissionDecision {
+                behavior: "deny".to_string(),
+                message: Some(cause.default_message().to_string()),
+                updated_input: None,
+            },
+        }
+    }
+
+    pub fn from_local_decision(
+        decision: LocalPermissionDecision,
+        is_question: bool,
+    ) -> Result<Self, String> {
+        if decision.behavior != "allow" {
+            return Ok(Self::Deny {
+                reason: decision.message,
+            });
+        }
+        if is_question {
+            let answers = decision
+                .updated_input
+                .as_ref()
+                .and_then(|v| v.get("answers"))
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .ok_or_else(|| {
+                    "AskUserQuestion updatedInput requires an answers object".to_string()
+                })?;
+            return Ok(Self::AnswerQuestions { answers });
+        }
+        match decision.updated_input {
+            Some(updated_input) => Ok(Self::AllowModified { updated_input }),
+            None => Ok(Self::AllowOnce),
+        }
+    }
+}
+
+/// Reconnectable snapshot of a pending permission or user-question prompt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PendingPermissionEntry {
+    pub permission_id: String,
+    pub conversation_id: String,
+    pub generation: u64,
+    pub turn_id: Option<String>,
+    pub event: PermissionRequestEvent,
+    pub created_at: String,
 }
 
 #[cfg(unix)]
@@ -53,26 +214,59 @@ struct PermissionSocketRequest {
 
 struct PendingPermission {
     session_id: String,
+    conversation_id: String,
+    generation: u64,
+    turn_id: Option<String>,
     tool_name: String,
     input: serde_json::Value,
+    event: PermissionRequestEvent,
+    created_at: String,
     response_tx: std::sync::mpsc::Sender<LocalPermissionDecision>,
 }
 
 struct PendingHarnessControl {
     session_id: String,
+    conversation_id: String,
+    generation: u64,
+    turn_id: Option<String>,
     request: ControlRequestEnvelope,
+    event: PermissionRequestEvent,
+    created_at: String,
     response_tx: tokio::sync::oneshot::Sender<LocalPermissionDecision>,
 }
 
 struct PendingHarnessControlCleanup {
     request_id: String,
-    pending: Arc<Mutex<HashMap<String, PendingHarnessControl>>>,
+    bridge: PermissionBridge,
 }
 
 impl Drop for PendingHarnessControlCleanup {
     fn drop(&mut self) {
-        if let Ok(mut pending) = self.pending.lock() {
-            pending.remove(&self.request_id);
+        let removed = self
+            .bridge
+            .pending_harness_controls
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(&self.request_id));
+        if let Some(removed) = removed {
+            let resolution = PermissionResolution::FailedClosed {
+                cause: FailClosedCause::ProviderDisconnected,
+            };
+            self.bridge.persist_resolved_in_store(
+                &self.request_id,
+                &removed.conversation_id,
+                removed.generation,
+                removed.turn_id.as_deref(),
+                &removed.event,
+                &removed.created_at,
+                &resolution,
+            );
+            self.bridge.broadcast_dismissal(
+                self.request_id.clone(),
+                removed.conversation_id,
+                removed.generation,
+                resolution,
+            );
         }
     }
 }
@@ -180,6 +374,8 @@ fn validate_ask_user_question_decision(
     Ok(())
 }
 
+type DismissalListener = Arc<dyn Fn(PermissionDismissedEvent) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct PermissionBridge {
     pending_permissions: Arc<Mutex<HashMap<String, PendingPermission>>>,
@@ -187,6 +383,24 @@ pub struct PermissionBridge {
     /// Gate chats by backend session ID. Their bound submission command is
     /// approved without prompting, whichever harness asks.
     gate_bindings: Arc<Mutex<HashMap<String, LocalChatGateBinding>>>,
+    /// Mapping from backend_session_id to canonical conversation_id (chat_session_id).
+    session_conversations: Arc<Mutex<HashMap<String, String>>>,
+    /// Current generation per conversation_id (starts at 1).
+    generations: Arc<Mutex<HashMap<String, u64>>>,
+    /// Optional SQLite WAL store for durable pending_permissions persistence.
+    store: Arc<Mutex<Option<Arc<LocalChatStore>>>>,
+    /// Broadcast channel for permission resolution/cancellation/timeout dismissals.
+    dismissal_tx: tokio::sync::broadcast::Sender<PermissionDismissedEvent>,
+    /// Synchronous dismissal listeners (e.g. `InProcessChatRuntimeClient`).
+    dismissal_listeners: Arc<Mutex<Vec<DismissalListener>>>,
+    /// Optional timeout for pending permission requests (fails closed on expiry).
+    request_timeout: Option<std::time::Duration>,
+}
+
+impl Default for PermissionBridge {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(unix)]
@@ -229,11 +443,258 @@ impl Drop for PermissionSocketGuard {
 }
 
 impl PermissionBridge {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
+        let (dismissal_tx, _) = tokio::sync::broadcast::channel(256);
         Self {
             pending_permissions: Arc::new(Mutex::new(HashMap::new())),
             pending_harness_controls: Arc::new(Mutex::new(HashMap::new())),
             gate_bindings: Arc::new(Mutex::new(HashMap::new())),
+            session_conversations: Arc::new(Mutex::new(HashMap::new())),
+            generations: Arc::new(Mutex::new(HashMap::new())),
+            store: Arc::new(Mutex::new(None)),
+            dismissal_tx,
+            dismissal_listeners: Arc::new(Mutex::new(Vec::new())),
+            request_timeout: None,
+        }
+    }
+
+    pub fn register_dismissal_listener(
+        &self,
+        listener: Arc<dyn Fn(PermissionDismissedEvent) + Send + Sync>,
+    ) {
+        if let Ok(mut listeners) = self.dismissal_listeners.lock() {
+            listeners.push(listener);
+        }
+    }
+
+    pub fn with_store(store: Arc<LocalChatStore>) -> Self {
+        let bridge = Self::new();
+        bridge.set_store(store);
+        bridge
+    }
+
+    pub fn set_store(&self, store: Arc<LocalChatStore>) {
+        if let Ok(mut guard) = self.store.lock() {
+            *guard = Some(store);
+        }
+    }
+
+    pub fn with_request_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.request_timeout = Some(timeout);
+        self
+    }
+
+    pub fn subscribe_dismissals(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<PermissionDismissedEvent> {
+        self.dismissal_tx.subscribe()
+    }
+
+    /// Resolve `session_or_conversation_id` to its bound canonical
+    /// `conversation_id`, falling back to the input itself when unbound.
+    pub fn conversation_id_for_session(&self, session_or_conversation_id: &str) -> String {
+        self.session_conversations
+            .lock()
+            .ok()
+            .and_then(|map| map.get(session_or_conversation_id).cloned())
+            .unwrap_or_else(|| session_or_conversation_id.to_string())
+    }
+
+    /// Bind `backend_session_id` to `conversation_id` (`chat_session_id`).
+    /// If `conversation_id` already had a previous session, advances its
+    /// generation and fails closed any pending permissions from earlier
+    /// generations with [`FailClosedCause::SessionReplaced`].
+    pub fn bind_session_conversation(
+        &self,
+        backend_session_id: &str,
+        conversation_id: &str,
+    ) -> u64 {
+        let already_had_session = {
+            let mut gens = self
+                .generations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if gens.contains_key(conversation_id) {
+                true
+            } else {
+                gens.insert(conversation_id.to_string(), 1);
+                false
+            }
+        };
+        let generation = if already_had_session {
+            self.advance_generation(conversation_id)
+        } else {
+            1
+        };
+        if let Ok(mut map) = self.session_conversations.lock() {
+            map.insert(backend_session_id.to_string(), conversation_id.to_string());
+        }
+        generation
+    }
+
+    pub fn current_generation(&self, conversation_id: &str) -> u64 {
+        let canonical = self.conversation_id_for_session(conversation_id);
+        self.generations
+            .lock()
+            .ok()
+            .and_then(|gens| gens.get(&canonical).copied())
+            .unwrap_or(1)
+    }
+
+    /// Advance the session generation for `conversation_id` and fail closed
+    /// any pending permissions from previous generations so approvals can
+    /// never be replayed into a replacement session.
+    pub fn advance_generation(&self, conversation_id: &str) -> u64 {
+        let canonical = self.conversation_id_for_session(conversation_id);
+        let new_gen = {
+            let mut gens = self
+                .generations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let entry = gens.entry(canonical.clone()).or_insert(1);
+            *entry += 1;
+            *entry
+        };
+        self.fail_pending_permissions_for_session_with_cause(
+            &canonical,
+            FailClosedCause::SessionReplaced,
+            FailClosedCause::SessionReplaced.default_message(),
+        );
+        new_gen
+    }
+
+    /// Return all currently pending permissions for `conversation_id` at the
+    /// active generation, ordered by creation timestamp.
+    pub fn list_pending_permissions(&self, conversation_id: &str) -> Vec<PendingPermissionEntry> {
+        let canonical = self.conversation_id_for_session(conversation_id);
+        let active_gen = self.current_generation(&canonical);
+        let mut entries = Vec::new();
+        if let Ok(pending) = self.pending_permissions.lock() {
+            for (permission_id, item) in pending.iter() {
+                if (item.conversation_id == canonical || item.session_id == conversation_id)
+                    && item.generation == active_gen
+                {
+                    entries.push(PendingPermissionEntry {
+                        permission_id: permission_id.clone(),
+                        conversation_id: item.conversation_id.clone(),
+                        generation: item.generation,
+                        turn_id: item.turn_id.clone(),
+                        event: item.event.clone(),
+                        created_at: item.created_at.clone(),
+                    });
+                }
+            }
+        }
+        if let Ok(pending) = self.pending_harness_controls.lock() {
+            for (permission_id, item) in pending.iter() {
+                if (item.conversation_id == canonical || item.session_id == conversation_id)
+                    && item.generation == active_gen
+                {
+                    entries.push(PendingPermissionEntry {
+                        permission_id: permission_id.clone(),
+                        conversation_id: item.conversation_id.clone(),
+                        generation: item.generation,
+                        turn_id: item.turn_id.clone(),
+                        event: item.event.clone(),
+                        created_at: item.created_at.clone(),
+                    });
+                }
+            }
+        }
+        entries.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.permission_id.cmp(&b.permission_id))
+        });
+        entries
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn persist_pending_in_store(
+        &self,
+        permission_id: &str,
+        conversation_id: &str,
+        generation: u64,
+        turn_id: Option<&str>,
+        event: &PermissionRequestEvent,
+        created_at: &str,
+    ) {
+        let store = self.store.lock().ok().and_then(|guard| guard.clone());
+        let Some(store) = store else {
+            return;
+        };
+        let payload_json = serde_json::to_value(event).unwrap_or_else(|_| serde_json::json!({}));
+        let record = PendingPermissionRecord {
+            permission_id: permission_id.to_string(),
+            conversation_id: conversation_id.to_string(),
+            generation,
+            turn_id: turn_id.map(ToOwned::to_owned),
+            payload_json,
+            status: "pending".to_string(),
+            created_at: created_at.to_string(),
+            resolved_at: None,
+        };
+        if let Err(err) = store.upsert_pending_permission(&record) {
+            log::warn!(
+                "Failed SQLite persistence for pending permission {permission_id} (conversation {conversation_id}): {err}"
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn persist_resolved_in_store(
+        &self,
+        permission_id: &str,
+        conversation_id: &str,
+        generation: u64,
+        turn_id: Option<&str>,
+        event: &PermissionRequestEvent,
+        created_at: &str,
+        resolution: &PermissionResolution,
+    ) {
+        let store = self.store.lock().ok().and_then(|guard| guard.clone());
+        let Some(store) = store else {
+            return;
+        };
+        let payload_json = serde_json::to_value(event).unwrap_or_else(|_| serde_json::json!({}));
+        let record = PendingPermissionRecord {
+            permission_id: permission_id.to_string(),
+            conversation_id: conversation_id.to_string(),
+            generation,
+            turn_id: turn_id.map(ToOwned::to_owned),
+            payload_json,
+            status: resolution.status_str().to_string(),
+            created_at: created_at.to_string(),
+            resolved_at: Some(chrono::Utc::now().to_rfc3339()),
+        };
+        if let Err(err) = store.upsert_pending_permission(&record) {
+            log::warn!(
+                "Failed SQLite resolution update for permission {permission_id} (conversation {conversation_id}): {err}"
+            );
+        }
+    }
+
+    fn broadcast_dismissal(
+        &self,
+        request_id: String,
+        conversation_id: String,
+        generation: u64,
+        resolution: PermissionResolution,
+    ) {
+        let event = PermissionDismissedEvent {
+            request_id,
+            conversation_id,
+            generation,
+            resolution,
+        };
+        let _ = self.dismissal_tx.send(event.clone());
+        let listeners = self
+            .dismissal_listeners
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_default();
+        for listener in listeners {
+            listener(event.clone());
         }
     }
 
@@ -300,6 +761,35 @@ impl PermissionBridge {
         request: ControlRequestEnvelope,
     ) -> tokio::sync::oneshot::Receiver<LocalPermissionDecision> {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        let conversation_id = self.conversation_id_for_session(session_id);
+        let generation = self.current_generation(&conversation_id);
+        let event = harness_permission_event(session_id, &request).unwrap_or_else(|_| {
+            PermissionRequestEvent {
+                scope: None,
+                question_presentation: None,
+                request_id: request.request_id.to_string(),
+                session_id: Some(session_id.to_string()),
+                turn_id: request.turn_id.as_ref().map(ToString::to_string),
+                thread_id: request.thread_id.as_ref().map(ToString::to_string),
+                is_root: request.is_root.unwrap_or(true),
+                tool_name: "Approval".to_string(),
+                tool_use_id: request.request_id.to_string(),
+                input: serde_json::json!({}),
+                message: None,
+                questions: None,
+                input_error: None,
+            }
+        });
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let turn_id = request.turn_id.as_ref().map(ToString::to_string);
+        self.persist_pending_in_store(
+            request.request_id.as_str(),
+            &conversation_id,
+            generation,
+            turn_id.as_deref(),
+            &event,
+            &created_at,
+        );
         self.pending_harness_controls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -307,14 +797,20 @@ impl PermissionBridge {
                 request.request_id.to_string(),
                 PendingHarnessControl {
                     session_id: session_id.to_string(),
+                    conversation_id,
+                    generation,
+                    turn_id,
                     request,
+                    event,
+                    created_at,
                     response_tx,
                 },
             );
         response_rx
     }
 
-    pub(crate) async fn request_harness_control(
+    #[allow(clippy::too_many_lines)]
+    pub async fn request_harness_control(
         &self,
         backend_session_id: &str,
         permission_emitter: Option<crate::harness::PermissionEventEmitter>,
@@ -332,6 +828,10 @@ impl PermissionBridge {
         })?;
         let request_id = request.request_id.to_string();
         let event = harness_permission_event(backend_session_id, &request)?;
+        let conversation_id = self.conversation_id_for_session(backend_session_id);
+        let generation = self.current_generation(&conversation_id);
+        let turn_id = request.turn_id.as_ref().map(ToString::to_string);
+        let created_at = chrono::Utc::now().to_rfc3339();
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         {
             let mut pending = self.pending_harness_controls.lock().map_err(|_| {
@@ -346,23 +846,86 @@ impl PermissionBridge {
                 request_id.clone(),
                 PendingHarnessControl {
                     session_id: backend_session_id.to_string(),
+                    conversation_id: conversation_id.clone(),
+                    generation,
+                    turn_id: turn_id.clone(),
                     request: request.clone(),
+                    event: event.clone(),
+                    created_at: created_at.clone(),
                     response_tx,
                 },
             );
         }
+        self.persist_pending_in_store(
+            &request_id,
+            &conversation_id,
+            generation,
+            turn_id.as_deref(),
+            &event,
+            &created_at,
+        );
         let _cleanup = PendingHarnessControlCleanup {
             request_id: request_id.clone(),
-            pending: self.pending_harness_controls.clone(),
+            bridge: self.clone(),
         };
-        if let Err(error) = permission_emitter(event) {
-            return Err(HarnessError::Control(format!(
-                "failed to emit permission request event: {error}"
-            )));
+        // Best-effort live broadcast: if no client is currently connected or
+        // the emitter returns an error, the request remains pending in the
+        // registry and SQLite WAL for reconnect discovery.
+        if let Err(error) = permission_emitter(event.clone()) {
+            log::debug!(
+                "Permission request {request_id} queued without active live subscriber: {error}"
+            );
         }
-        let decision = response_rx
-            .await
-            .map_err(|_| HarnessError::Control("permission request was cancelled".to_string()))?;
+        let effective_timeout = request
+            .timeout_ms
+            .map(std::time::Duration::from_millis)
+            .or(self.request_timeout);
+        let mut response_rx = response_rx;
+        let decision = match effective_timeout {
+            Some(timeout) => match tokio::time::timeout(timeout, &mut response_rx).await {
+                Ok(Ok(decision)) => decision,
+                Ok(Err(_)) => {
+                    return Err(HarnessError::Control(
+                        "permission request was cancelled".to_string(),
+                    ));
+                }
+                Err(_) => {
+                    let removed = self
+                        .pending_harness_controls
+                        .lock()
+                        .ok()
+                        .and_then(|mut pending| pending.remove(&request_id));
+                    if removed.is_some() {
+                        let resolution = PermissionResolution::FailedClosed {
+                            cause: FailClosedCause::Timeout,
+                        };
+                        self.persist_resolved_in_store(
+                            &request_id,
+                            &conversation_id,
+                            generation,
+                            turn_id.as_deref(),
+                            &event,
+                            &created_at,
+                            &resolution,
+                        );
+                        self.broadcast_dismissal(
+                            request_id,
+                            conversation_id,
+                            generation,
+                            resolution.clone(),
+                        );
+                        resolution.to_local_decision(None)
+                    } else {
+                        response_rx.await.map_err(|_| {
+                            HarnessError::Control("permission request was cancelled".to_string())
+                        })?
+                    }
+                }
+            },
+            None => response_rx.await.map_err(|_| {
+                HarnessError::Control("permission request was cancelled".to_string())
+            })?,
+        };
         local_decision_to_control_resolution(&request, decision)
     }
 
@@ -632,27 +1195,36 @@ impl PermissionBridge {
             return;
         }
 
+        let request_id = request.request_id.clone();
+        let tool_name = request.tool_name.clone();
+        let input = request.input.clone();
+        let event = Self::socket_permission_event(request, session_id.clone());
         let (response_tx, response_rx) = std::sync::mpsc::channel();
-        if let Err(message) = self.register_pending_request(&request, &session_id, response_tx) {
+        if let Err(message) = self.register_pending_request(
+            &request_id,
+            &session_id,
+            &tool_name,
+            &input,
+            event.clone(),
+            response_tx,
+        ) {
             let _ = Self::write_permission_socket_error(&mut stream, message);
             return;
         }
 
-        let request_id = request.request_id.clone();
-        let event = Self::socket_permission_event(request, session_id);
+        // Best-effort live broadcast: if no client is connected, keep the
+        // request pending in the registry and SQLite WAL for reconnect.
         if let Err(err) = permission_emitter(event) {
-            self.remove_pending_request(&request_id);
-            let _ = Self::write_permission_socket_error(
-                &mut stream,
-                format!("failed to emit permission request event: {err}"),
+            log::debug!(
+                "Socket permission request {request_id} queued without active live subscriber: {err}"
             );
-            return;
         }
 
         self.await_permission_socket_decision(&mut stream, &request_id, response_rx);
     }
 
     #[cfg(unix)]
+    #[allow(clippy::too_many_lines)]
     fn await_permission_socket_decision(
         &self,
         stream: &mut std::os::unix::net::UnixStream,
@@ -661,7 +1233,38 @@ impl PermissionBridge {
     ) {
         let _ = stream.set_nonblocking(true);
         let mut peer_probe = [0u8; 1];
+        let started_at = std::time::Instant::now();
         loop {
+            if let Some(timeout) = self.request_timeout {
+                if started_at.elapsed() >= timeout {
+                    if let Some(removed) = self.take_pending_socket_request(request_id) {
+                        let resolution = PermissionResolution::FailedClosed {
+                            cause: FailClosedCause::Timeout,
+                        };
+                        self.persist_resolved_in_store(
+                            request_id,
+                            &removed.conversation_id,
+                            removed.generation,
+                            removed.turn_id.as_deref(),
+                            &removed.event,
+                            &removed.created_at,
+                            &resolution,
+                        );
+                        self.broadcast_dismissal(
+                            request_id.to_string(),
+                            removed.conversation_id,
+                            removed.generation,
+                            resolution.clone(),
+                        );
+                        let _ = stream.set_nonblocking(false);
+                        let _ = Self::write_permission_socket_decision(
+                            stream,
+                            &resolution.to_local_decision(None),
+                        );
+                    }
+                    return;
+                }
+            }
             match response_rx.recv_timeout(std::time::Duration::from_millis(50)) {
                 Ok(decision) => {
                     let _ = stream.set_nonblocking(false);
@@ -676,7 +1279,26 @@ impl PermissionBridge {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     match std::io::Read::read(stream, &mut peer_probe) {
                         Ok(0) => {
-                            self.remove_pending_request(request_id);
+                            if let Some(removed) = self.take_pending_socket_request(request_id) {
+                                let resolution = PermissionResolution::FailedClosed {
+                                    cause: FailClosedCause::ProviderDisconnected,
+                                };
+                                self.persist_resolved_in_store(
+                                    request_id,
+                                    &removed.conversation_id,
+                                    removed.generation,
+                                    removed.turn_id.as_deref(),
+                                    &removed.event,
+                                    &removed.created_at,
+                                    &resolution,
+                                );
+                                self.broadcast_dismissal(
+                                    request_id.to_string(),
+                                    removed.conversation_id,
+                                    removed.generation,
+                                    resolution,
+                                );
+                            }
                             return;
                         }
                         Ok(_) => {}
@@ -686,7 +1308,26 @@ impl PermissionBridge {
                                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
                             ) => {}
                         Err(_) => {
-                            self.remove_pending_request(request_id);
+                            if let Some(removed) = self.take_pending_socket_request(request_id) {
+                                let resolution = PermissionResolution::FailedClosed {
+                                    cause: FailClosedCause::ProviderDisconnected,
+                                };
+                                self.persist_resolved_in_store(
+                                    request_id,
+                                    &removed.conversation_id,
+                                    removed.generation,
+                                    removed.turn_id.as_deref(),
+                                    &removed.event,
+                                    &removed.created_at,
+                                    &resolution,
+                                );
+                                self.broadcast_dismissal(
+                                    request_id.to_string(),
+                                    removed.conversation_id,
+                                    removed.generation,
+                                    resolution,
+                                );
+                            }
                             return;
                         }
                     }
@@ -704,39 +1345,60 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
     fn register_pending_request(
         &self,
-        request: &PermissionSocketRequest,
+        request_id: &str,
         session_id: &str,
+        tool_name: &str,
+        input: &serde_json::Value,
+        event: PermissionRequestEvent,
         response_tx: std::sync::mpsc::Sender<LocalPermissionDecision>,
     ) -> Result<(), String> {
-        let mut pending = self
-            .pending_permissions
-            .lock()
-            .map_err(|_| "permission responder lock is poisoned".to_string())?;
-        if pending.contains_key(&request.request_id) {
-            return Err(format!(
-                "duplicate permission request id: {}",
-                request.request_id
-            ));
+        let conversation_id = self.conversation_id_for_session(session_id);
+        let generation = self.current_generation(&conversation_id);
+        let turn_id = event.turn_id.clone();
+        let created_at = chrono::Utc::now().to_rfc3339();
+        {
+            let mut pending = self
+                .pending_permissions
+                .lock()
+                .map_err(|_| "permission responder lock is poisoned".to_string())?;
+            if pending.contains_key(request_id) {
+                return Err(format!("duplicate permission request id: {request_id}"));
+            }
+            pending.insert(
+                request_id.to_string(),
+                PendingPermission {
+                    session_id: session_id.to_string(),
+                    conversation_id: conversation_id.clone(),
+                    generation,
+                    turn_id: turn_id.clone(),
+                    tool_name: tool_name.to_string(),
+                    input: input.clone(),
+                    event: event.clone(),
+                    created_at: created_at.clone(),
+                    response_tx,
+                },
+            );
         }
-        pending.insert(
-            request.request_id.clone(),
-            PendingPermission {
-                session_id: session_id.to_string(),
-                tool_name: request.tool_name.clone(),
-                input: request.input.clone(),
-                response_tx,
-            },
+        self.persist_pending_in_store(
+            request_id,
+            &conversation_id,
+            generation,
+            turn_id.as_deref(),
+            &event,
+            &created_at,
         );
         Ok(())
     }
 
     #[cfg(unix)]
-    fn remove_pending_request(&self, request_id: &str) {
-        if let Ok(mut pending) = self.pending_permissions.lock() {
-            pending.remove(request_id);
-        }
+    fn take_pending_socket_request(&self, request_id: &str) -> Option<PendingPermission> {
+        self.pending_permissions
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(request_id))
     }
 
     #[cfg(unix)]
@@ -765,44 +1427,151 @@ impl PermissionBridge {
         stream.flush()
     }
 
-    pub(crate) fn resolve_permission_request(
+    /// Resolve a pending permission or user question using the typed
+    /// [`PermissionResolution`] discriminated union. Enforces generation
+    /// scoping, single-resolution, SQLite WAL persistence, and broadcast
+    /// dismissal to all subscribers.
+    #[allow(clippy::too_many_lines)]
+    pub fn resolve_permission_decision(
+        &self,
+        request_id: &str,
+        expected_generation: Option<u64>,
+        resolution: PermissionResolution,
+    ) -> Result<PermissionResolution, PermissionBridgeError> {
+        // Try socket-based pending_permissions first.
+        let maybe_socket_pending = {
+            let mut pending = self.pending_permissions.lock().map_err(|_| {
+                PermissionBridgeError::Internal("permission responder lock is poisoned".to_string())
+            })?;
+            if let Some(request) = pending.get(request_id) {
+                let active_gen = self.current_generation(&request.conversation_id);
+                if expected_generation.is_some_and(|g| g != request.generation)
+                    || request.generation != active_gen
+                {
+                    return Err(PermissionBridgeError::Invalid(format!(
+                        "stale permission generation for {request_id}"
+                    )));
+                }
+                let local_decision = resolution.to_local_decision(Some(&request.input));
+                if request.tool_name == ASK_USER_QUESTION_TOOL {
+                    validate_ask_user_question_decision(&request.input, &local_decision)
+                        .map_err(PermissionBridgeError::Invalid)?;
+                }
+                pending.remove(request_id).map(|p| (p, local_decision))
+            } else {
+                None
+            }
+        };
+
+        if let Some((pending, local_decision)) = maybe_socket_pending {
+            self.persist_resolved_in_store(
+                request_id,
+                &pending.conversation_id,
+                pending.generation,
+                pending.turn_id.as_deref(),
+                &pending.event,
+                &pending.created_at,
+                &resolution,
+            );
+            let send_result = pending.response_tx.send(local_decision);
+            self.broadcast_dismissal(
+                request_id.to_string(),
+                pending.conversation_id,
+                pending.generation,
+                resolution.clone(),
+            );
+            send_result.map_err(|_| PermissionBridgeError::Unavailable)?;
+            return Ok(resolution);
+        }
+
+        // Otherwise resolve from harness controls.
+        let (pending, local_decision) = {
+            let mut pending_controls = self.pending_harness_controls.lock().map_err(|_| {
+                PermissionBridgeError::Internal("permission responder lock is poisoned".into())
+            })?;
+            let request = pending_controls
+                .get(request_id)
+                .ok_or_else(|| PermissionBridgeError::NotFound(request_id.to_string()))?;
+            let active_gen = self.current_generation(&request.conversation_id);
+            if expected_generation.is_some_and(|g| g != request.generation)
+                || request.generation != active_gen
+            {
+                return Err(PermissionBridgeError::Invalid(format!(
+                    "stale permission generation for {request_id}"
+                )));
+            }
+            let local_decision = resolution.to_local_decision(None);
+            if matches!(request.request.request, ControlRequest::UserQuestion { .. }) {
+                validate_harness_question_decision(&request.request, &local_decision)
+                    .map_err(PermissionBridgeError::Invalid)?;
+            }
+            let removed = pending_controls
+                .remove(request_id)
+                .ok_or_else(|| PermissionBridgeError::NotFound(request_id.to_string()))?;
+            (removed, local_decision)
+        };
+        self.persist_resolved_in_store(
+            request_id,
+            &pending.conversation_id,
+            pending.generation,
+            pending.turn_id.as_deref(),
+            &pending.event,
+            &pending.created_at,
+            &resolution,
+        );
+        let send_result = pending.response_tx.send(local_decision);
+        self.broadcast_dismissal(
+            request_id.to_string(),
+            pending.conversation_id,
+            pending.generation,
+            resolution.clone(),
+        );
+        send_result.map_err(|_| PermissionBridgeError::Unavailable)?;
+        Ok(resolution)
+    }
+
+    pub fn resolve_permission_request(
         &self,
         request_id: &str,
         decision: LocalPermissionDecision,
     ) -> Result<serde_json::Value, PermissionBridgeError> {
-        let pending = {
-            let mut pending = self.pending_permissions.lock().map_err(|_| {
-                PermissionBridgeError::Internal("permission responder lock is poisoned".to_string())
-            })?;
-            let Some(request) = pending.get(request_id) else {
-                drop(pending);
-                return self.resolve_harness_control(request_id, decision);
-            };
-            if request.tool_name == ASK_USER_QUESTION_TOOL {
-                validate_ask_user_question_decision(&request.input, &decision)
-                    .map_err(PermissionBridgeError::Invalid)?;
+        let is_question = {
+            let socket_q = self.pending_permissions.lock().ok().and_then(|p| {
+                p.get(request_id)
+                    .map(|r| r.tool_name == ASK_USER_QUESTION_TOOL)
+            });
+            let harness_q = self.pending_harness_controls.lock().ok().and_then(|p| {
+                p.get(request_id)
+                    .map(|r| matches!(r.request.request, ControlRequest::UserQuestion { .. }))
+            });
+            socket_q.or(harness_q).unwrap_or(false)
+        };
+        // Preserve exact validation error for socket AskUserQuestion when
+        // questions field is tampered with.
+        if is_question && decision.behavior == "allow" {
+            if let Ok(pending) = self.pending_permissions.lock() {
+                if let Some(req) = pending.get(request_id) {
+                    validate_ask_user_question_decision(&req.input, &decision)
+                        .map_err(PermissionBridgeError::Invalid)?;
+                }
             }
-            pending.remove(request_id)
         }
-        .ok_or_else(|| {
-            PermissionBridgeError::Internal(format!(
-                "permission request disappeared while resolving: {request_id}"
-            ))
-        })?;
-        pending
-            .response_tx
-            .send(decision.clone())
-            .map_err(|_| PermissionBridgeError::Unavailable)?;
+        let resolution = PermissionResolution::from_local_decision(decision.clone(), is_question)
+            .map_err(PermissionBridgeError::Invalid)?;
+        self.resolve_permission_decision(request_id, None, resolution)?;
         serde_json::to_value(decision)
             .map_err(|err| PermissionBridgeError::Internal(err.to_string()))
     }
 
-    pub(crate) fn fail_pending_permissions_for_session(
+    #[allow(clippy::too_many_lines)]
+    pub fn fail_pending_permissions_for_session_with_cause(
         &self,
         session_id: &str,
+        cause: FailClosedCause,
         cancellation_message: impl Into<String>,
     ) {
         let cancellation_message = cancellation_message.into();
+        let resolution = PermissionResolution::FailedClosed { cause };
         let pending_for_session = {
             let mut pending = match self.pending_permissions.lock() {
                 Ok(pending) => pending,
@@ -810,21 +1579,38 @@ impl PermissionBridge {
             };
             let request_ids: Vec<String> = pending
                 .iter()
-                .filter(|(_request_id, pending)| pending.session_id == session_id)
+                .filter(|(_request_id, pending)| {
+                    pending.session_id == session_id || pending.conversation_id == session_id
+                })
                 .map(|(request_id, _pending)| request_id.clone())
                 .collect();
             request_ids
                 .into_iter()
-                .filter_map(|request_id| pending.remove(&request_id))
+                .filter_map(|request_id| pending.remove(&request_id).map(|p| (request_id, p)))
                 .collect::<Vec<_>>()
         };
 
-        for pending in pending_for_session {
+        for (request_id, pending) in pending_for_session {
+            self.persist_resolved_in_store(
+                &request_id,
+                &pending.conversation_id,
+                pending.generation,
+                pending.turn_id.as_deref(),
+                &pending.event,
+                &pending.created_at,
+                &resolution,
+            );
             let _ = pending.response_tx.send(LocalPermissionDecision {
                 behavior: "deny".to_string(),
                 message: Some(cancellation_message.clone()),
                 updated_input: None,
             });
+            self.broadcast_dismissal(
+                request_id,
+                pending.conversation_id,
+                pending.generation,
+                resolution.clone(),
+            );
         }
 
         let pending_controls = {
@@ -834,48 +1620,50 @@ impl PermissionBridge {
             };
             let request_ids = pending
                 .iter()
-                .filter(|(_, pending)| pending.session_id == session_id)
+                .filter(|(_, pending)| {
+                    pending.session_id == session_id || pending.conversation_id == session_id
+                })
                 .map(|(request_id, _)| request_id.clone())
                 .collect::<Vec<_>>();
             request_ids
                 .into_iter()
-                .filter_map(|request_id| pending.remove(&request_id))
+                .filter_map(|request_id| pending.remove(&request_id).map(|p| (request_id, p)))
                 .collect::<Vec<_>>()
         };
-        for pending in pending_controls {
+        for (request_id, pending) in pending_controls {
+            self.persist_resolved_in_store(
+                &request_id,
+                &pending.conversation_id,
+                pending.generation,
+                pending.turn_id.as_deref(),
+                &pending.event,
+                &pending.created_at,
+                &resolution,
+            );
             let _ = pending.response_tx.send(LocalPermissionDecision {
                 behavior: "deny".into(),
                 message: Some(cancellation_message.clone()),
                 updated_input: None,
             });
+            self.broadcast_dismissal(
+                request_id,
+                pending.conversation_id,
+                pending.generation,
+                resolution.clone(),
+            );
         }
     }
 
-    fn resolve_harness_control(
+    pub(crate) fn fail_pending_permissions_for_session(
         &self,
-        request_id: &str,
-        decision: LocalPermissionDecision,
-    ) -> Result<serde_json::Value, PermissionBridgeError> {
-        let mut pending_controls = self.pending_harness_controls.lock().map_err(|_| {
-            PermissionBridgeError::Internal("permission responder lock is poisoned".into())
-        })?;
-        let pending = pending_controls
-            .get(request_id)
-            .ok_or_else(|| PermissionBridgeError::NotFound(request_id.to_string()))?;
-        if matches!(pending.request.request, ControlRequest::UserQuestion { .. }) {
-            validate_harness_question_decision(&pending.request, &decision)
-                .map_err(PermissionBridgeError::Invalid)?;
-        }
-        let pending = pending_controls
-            .remove(request_id)
-            .ok_or_else(|| PermissionBridgeError::NotFound(request_id.to_string()))?;
-        drop(pending_controls);
-        pending
-            .response_tx
-            .send(decision.clone())
-            .map_err(|_| PermissionBridgeError::Unavailable)?;
-        serde_json::to_value(decision)
-            .map_err(|error| PermissionBridgeError::Internal(error.to_string()))
+        session_id: &str,
+        cancellation_message: impl Into<String>,
+    ) {
+        self.fail_pending_permissions_for_session_with_cause(
+            session_id,
+            FailClosedCause::ProviderDisconnected,
+            cancellation_message,
+        );
     }
 }
 

@@ -575,5 +575,16 @@ pub struct PermissionRequestEvent {
     pub input_error: Option<String>,
 }
 
+/// Broadcast to all connected clients when a pending permission or user
+/// question is resolved, cancelled, timed out, or failed closed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PermissionDismissedEvent {
+    pub request_id: String,
+    pub conversation_id: String,
+    pub generation: u64,
+    pub resolution: crate::permissions::PermissionResolution,
+}
+
 #[cfg(test)]
 mod tests;

@@ -135,6 +135,14 @@ pub(crate) fn spawn_tauri_event_bridge(
                         );
                     }
                 }
+                Ok(ChatRuntimeEvent::PermissionDismissed(event)) => {
+                    if let Err(error) = app_handle.emit("permission-dismissed-event", &event) {
+                        log::warn!(
+                            "Failed to forward permission dismissal '{}' to Tauri: {error}",
+                            event.request_id
+                        );
+                    }
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                     log::warn!("Tauri chat event bridge lagged by {skipped} event(s)");
                 }

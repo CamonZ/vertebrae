@@ -460,6 +460,15 @@ impl InteractiveSession {
     }
 
     pub(super) async fn interrupt(&self, expected: Option<&str>) -> Result<(), Error> {
+        // Proactively fail closed any pending permissions/questions before
+        // interrupting the provider turn so providers blocked on an approval
+        // unblock cleanly without deadlocking.
+        self.bridge.fail_pending_permissions_for_session_with_cause(
+            self.id(),
+            crate::permissions::FailClosedCause::Interrupted,
+            "Turn interrupted",
+        );
+
         let turn = self.active_turn();
         if turn.is_none() && expected.is_some() {
             if let Some(error) = self.policy.missing_turn_error {
