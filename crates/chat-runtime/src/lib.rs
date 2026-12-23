@@ -37,6 +37,7 @@ pub mod standby;
 pub mod store;
 pub mod stream;
 pub mod stream_cursor_core;
+pub mod subscribers;
 pub mod telemetry;
 pub mod title_inference;
 pub mod turn_delivery;
@@ -152,6 +153,12 @@ pub use stream::{
 pub use stream_cursor_core::{
     apply_buffered_delta, reconcile_frame, CursorState, IncomingFrame, ReconcileOutcome,
     ResnapshotReasonCore,
+};
+pub use subscribers::{
+    ConversationAssociation, DefaultTitleInferrer, GateAuthority, GateAuthorityCheck,
+    GateBlockReason, GateSyncOutcome, GateSyncStatus, GateSyncSubscriber, HeadlessSubscribers,
+    RecordedWorktreeDelta, TitleInferenceSubscriber, TitleInferrer, TitlePromptContext,
+    WorktreeAssociationSubscriber,
 };
 pub use title_inference::{
     infer_session_title, InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
