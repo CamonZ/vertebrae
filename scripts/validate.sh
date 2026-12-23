@@ -8,15 +8,16 @@ rust_driver=${VTB_RUST_DRIVER:-forge}
 
 usage() {
   cat <<'EOF'
-Usage: scripts/validate.sh [rust|gui|lean|tla|formal|full]
+Usage: scripts/validate.sh [rust|gui|lean|tla|tla-conform|formal|full]
 
   rust           all Rust checks and workspace coverage
   rust-checks    format, clippy, guideline fixtures, and GUI Rust tests
   rust-coverage  instrumented workspace tests and the line coverage gate
   gui            sidecar staging, GUI static checks, and GUI tests
   lean           extract and prove Rust replay pagination
-  tla            check the history window and negative control
-  formal         lean and tla validation
+  tla            check TLA+ models and negative controls
+  tla-conform    generate Rust traces and check TLA+ trace conformance
+  formal         lean, tla, and tla-conform validation
   full           rust, gui and formal validation (default)
 EOF
 }
@@ -71,12 +72,22 @@ run_gui() {
   (cd crates/gui && bun run --bun test)
 }
 
+run_tla_conform() {
+  bash scripts/check-stream-cursor-tla.sh --conform
+  bash scripts/check-catalog-sync-tla.sh --conform
+}
+
 run_formal() {
   bash scripts/check-history-window.sh
   bash scripts/check-turn-delivery-tla.sh
   bash scripts/check-host-ownership.sh
+  bash scripts/check-stream-cursor-tla.sh
+  bash scripts/check-catalog-sync-tla.sh
+  run_tla_conform
   bash scripts/check-replay-proof.sh
   bash scripts/check-turn-delivery-proof.sh
+  bash scripts/check-stream-cursor-proof.sh
+  bash scripts/check-catalog-sync-proof.sh
 }
 
 mode=${1:-full}
@@ -88,12 +99,17 @@ case "$mode" in
   lean)
     bash scripts/check-replay-proof.sh
     bash scripts/check-turn-delivery-proof.sh
+    bash scripts/check-stream-cursor-proof.sh
+    bash scripts/check-catalog-sync-proof.sh
     ;;
   tla)
     bash scripts/check-history-window.sh
     bash scripts/check-turn-delivery-tla.sh
     bash scripts/check-host-ownership.sh
+    bash scripts/check-stream-cursor-tla.sh
+    bash scripts/check-catalog-sync-tla.sh
     ;;
+  tla-conform) run_tla_conform ;;
   formal) run_formal ;;
   full) run_rust; run_gui; run_formal ;;
   -h|--help) usage ;;

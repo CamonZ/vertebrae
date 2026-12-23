@@ -355,6 +355,28 @@ pub enum LocalChatEvent {
 }
 
 impl LocalChatEvent {
+    /// Session identifier associated with this event.
+    pub fn session_id(&self) -> &str {
+        match self {
+            LocalChatEvent::Init(e) => &e.backend_session_id,
+            LocalChatEvent::Title(e) => &e.backend_session_id,
+            LocalChatEvent::SteeringInput(e) => &e.backend_session_id,
+            LocalChatEvent::TurnStarted(e) => &e.backend_session_id,
+            LocalChatEvent::Text(e) => &e.backend_session_id,
+            LocalChatEvent::ToolCall(e) => &e.backend_session_id,
+            LocalChatEvent::ToolResult(e) => &e.backend_session_id,
+            LocalChatEvent::FileChange(e) => &e.backend_session_id,
+            LocalChatEvent::Usage(e) => &e.backend_session_id,
+            LocalChatEvent::End(e) => &e.backend_session_id,
+            LocalChatEvent::Error(e) => &e.backend_session_id,
+            LocalChatEvent::Warning(e) => &e.backend_session_id,
+            LocalChatEvent::Compaction(e) => &e.backend_session_id,
+            LocalChatEvent::BackgroundWork(e) => &e.backend_session_id,
+            LocalChatEvent::BackgroundRoster(e) => &e.backend_session_id,
+            LocalChatEvent::Annotation(e) => &e.session_id,
+        }
+    }
+
     #[cfg(test)]
     pub fn tauri_event_name(&self) -> &'static str {
         match self {

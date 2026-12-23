@@ -30,6 +30,13 @@ export { isRunPane, paneSessionIds } from "../chat/chatWorkspace";
 export type * from "../chat/chatSession";
 export type { ChatStore, OpenRunPaneOptions } from "../chat/chatStoreTypes";
 export { normalizePaneLayout } from "../chat/chatLayout";
+export type {
+  ResnapshotReason,
+  StreamCursorState,
+  StreamFrame,
+  StreamProjectionState,
+} from "../chat/streamFrame";
+export { createStreamProjection, reduceStreamFrame } from "../chat/streamFrame";
 
 const emptyState: ChatStoreState = {
   sessions: {},

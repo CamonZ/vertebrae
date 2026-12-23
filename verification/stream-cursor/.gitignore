@@ -1,0 +1,6 @@
+/target
+/proofs/lean/.lake
+/proofs/lean/StreamCursor/Extraction
+/proofs/lean/StreamCursor/Assumptions
+/proofs/lean/lakefile.toml
+/proofs/lean/lean-toolchain

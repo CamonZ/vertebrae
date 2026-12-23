@@ -19,6 +19,8 @@ pub mod acp_transcript;
 pub mod actor;
 pub mod annotations;
 pub mod binaries;
+pub mod catalog_sync;
+pub mod catalog_sync_core;
 pub mod client;
 pub mod events;
 pub mod file_history;
@@ -33,6 +35,8 @@ pub mod replay;
 pub mod shell_environment;
 pub mod standby;
 pub mod store;
+pub mod stream;
+pub mod stream_cursor_core;
 pub mod telemetry;
 pub mod title_inference;
 pub mod turn_delivery;
@@ -108,6 +112,10 @@ pub use actor::{
     ConversationSnapshot, ConversationState,
 };
 pub use annotations::{LocalChatAnnotation, LocalChatAnnotationEvent, LocalChatAnnotationStore};
+pub use catalog_sync::{
+    CatalogEntityKind, CatalogRecord, CatalogSyncEngine, DeliveryPassReport, OutboxDeliveryOutcome,
+};
+pub use catalog_sync_core::{merge_entry, CatalogEntryCore};
 pub use client::{
     ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent,
     ChatRuntimeSnapshot, ChatRuntimeSnapshotQuery, InProcessChatRuntimeClient,
@@ -136,6 +144,14 @@ pub use manager::LocalChatSessionManager;
 pub use permissions::{
     FailClosedCause, LocalPermissionDecision, PendingPermissionEntry, PermissionBridge,
     PermissionBridgeError, PermissionDecision, PermissionResolution,
+};
+pub use stream::{
+    ClientStreamReconciler, ConversationStreamHub, ReconcilerAction, ResnapshotReason,
+    StreamCursor, StreamFrame, StreamSubscription, DEFAULT_SUBSCRIBER_BUFFER_CAPACITY,
+};
+pub use stream_cursor_core::{
+    apply_buffered_delta, reconcile_frame, CursorState, IncomingFrame, ReconcileOutcome,
+    ResnapshotReasonCore,
 };
 pub use title_inference::{
     infer_session_title, InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,

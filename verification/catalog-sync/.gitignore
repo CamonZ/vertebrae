@@ -1,0 +1,6 @@
+/target
+/proofs/lean/.lake
+/proofs/lean/CatalogSync/Extraction
+/proofs/lean/CatalogSync/Assumptions
+/proofs/lean/lakefile.toml
+/proofs/lean/lean-toolchain
