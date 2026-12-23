@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::gate::LocalChatGateBinding;
@@ -27,7 +28,7 @@ use crate::turn_delivery::{
 // Pure, zero-I/O conversation state machine core
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConversationPhase {
     Starting,
     Active,
@@ -193,7 +194,7 @@ fn drain_permissions(state: &mut ConversationState, effects: &mut Vec<Conversati
 // Per-conversation Tokio actor shell
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConversationSnapshot {
     pub session_id: String,
     pub harness_kind: LocalChatHarnessKind,

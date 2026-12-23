@@ -87,9 +87,43 @@ impl<E> Default for ConversationStreamState<E> {
 pub struct StreamSubscription<E = ChatRuntimeEvent> {
     rx: mpsc::Receiver<StreamFrame<ConversationSnapshot, E>>,
     overflowed: Arc<AtomicBool>,
+    on_drop: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl<E> Drop for StreamSubscription<E> {
+    fn drop(&mut self) {
+        if let Some(on_drop) = self.on_drop.take() {
+            on_drop();
+        }
+    }
 }
 
 impl<E> StreamSubscription<E> {
+    #[allow(dead_code)]
+    pub(crate) fn from_parts(
+        rx: mpsc::Receiver<StreamFrame<ConversationSnapshot, E>>,
+        overflowed: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            rx,
+            overflowed,
+            on_drop: None,
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn from_parts_with_drop(
+        rx: mpsc::Receiver<StreamFrame<ConversationSnapshot, E>>,
+        overflowed: Arc<AtomicBool>,
+        on_drop: Box<dyn FnOnce() + Send>,
+    ) -> Self {
+        Self {
+            rx,
+            overflowed,
+            on_drop: Some(on_drop),
+        }
+    }
+
     /// Receive the next frame. If the subscriber's bounded buffer overflowed while
     /// it was stalled, stale buffered frames are drained and
     /// `ResnapshotRequired { reason: BufferOverflow }` is returned immediately.
@@ -223,7 +257,11 @@ impl<E> ConversationStreamHub<E> {
                 overflowed: Arc::clone(&overflowed),
             });
 
-        StreamSubscription { rx, overflowed }
+        StreamSubscription {
+            rx,
+            overflowed,
+            on_drop: None,
+        }
     }
 
     /// Publish an event to all subscribers of `conversation_id` with the next

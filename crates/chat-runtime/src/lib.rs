@@ -42,6 +42,7 @@ pub mod telemetry;
 pub mod title_inference;
 pub mod turn_delivery;
 pub mod turn_delivery_core;
+pub mod uds;
 pub mod worktree_delta;
 pub mod worktree_watch;
 
@@ -166,4 +167,10 @@ pub use title_inference::{
 pub use turn_delivery::{
     turn_delivery_step, Accepted, QueuedPrompt, TurnAttemptState, TurnCompletionOutcome,
     TurnDeliveryCoordinator, TurnDeliveryEffect, TurnDeliveryEvent, TurnDeliveryState,
+};
+pub use uds::{HandshakeResult, Hello, PROTOCOL_VERSION};
+#[cfg(unix)]
+pub use uds::{
+    PathAuthorizer, PeerCredentials, ProcessAncestryGuard, UdsChatRuntimeClient,
+    UdsChatRuntimeServer, UdsClientError, UdsServerConfig,
 };

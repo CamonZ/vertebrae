@@ -167,10 +167,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "vtb-daemon LocalHost booted"
     );
 
+    let (projects, capabilities) = load_workflow_projects_and_capabilities();
+
+    #[cfg(unix)]
+    let uds_server = bind_local_uds(daemon_host.local_host(), &projects)?;
+
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {
         let host = Arc::clone(&daemon_host);
-        let (projects, capabilities) = load_workflow_projects_and_capabilities();
         let hooks = WorkflowHostHooks::production(projects, capabilities);
         tokio::spawn(async move {
             if let Err(error) = run_workflow_host(host, hooks, shutdown_rx).await {
@@ -183,6 +187,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Shutdown signal received; stopping WorkflowHost and LocalHost");
     let _ = shutdown_tx.send(true);
 
+    #[cfg(unix)]
+    uds_server.shutdown().await;
+
     let _ = tokio::time::timeout(Duration::from_secs(15), workflow_host_handle).await;
     match Arc::try_unwrap(daemon_host) {
         Ok(host) => host.shutdown().await,
@@ -192,6 +199,26 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     tracing::info!("vtb-daemon stopped");
     Ok(())
+}
+
+#[cfg(unix)]
+fn bind_local_uds(
+    local_host: &LocalHost,
+    projects: &[ProjectEntry],
+) -> Result<vertebrae_chat_runtime::UdsChatRuntimeServer, Box<dyn std::error::Error>> {
+    let data_dir = vertebrae_daemon::resolve_daemon_data_dir()?;
+    let authorized_roots: Vec<PathBuf> = projects.iter().map(|p| PathBuf::from(&p.path)).collect();
+    let authorizer = if authorized_roots.is_empty() {
+        vertebrae_chat_runtime::PathAuthorizer::allow_all()
+    } else {
+        vertebrae_chat_runtime::PathAuthorizer::with_roots(authorized_roots)
+    };
+    let server = local_host.bind_uds(&data_dir, authorizer)?;
+    tracing::info!(
+        socket_path = %server.socket_path().display(),
+        "vtb-daemon LocalHost UDS server listening"
+    );
+    Ok(server)
 }
 
 fn load_workflow_projects_and_capabilities() -> (Vec<ProjectEntry>, Arc<DaemonCapabilities>) {

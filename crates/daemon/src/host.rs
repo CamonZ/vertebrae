@@ -11,6 +11,10 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use vertebrae_chat_runtime::{InProcessChatRuntimeClient, LocalChatSessionManager};
+#[cfg(unix)]
+use vertebrae_chat_runtime::{
+    PathAuthorizer, ProcessAncestryGuard, UdsChatRuntimeServer, UdsServerConfig, uds as chat_uds,
+};
 
 use crate::host_lock::{DaemonHostLock, HostLockError};
 use crate::renewal::ReenrollmentReason;
@@ -142,6 +146,8 @@ pub fn workflow_host_step(state: WorkflowHostState, event: WorkflowHostEvent) ->
 pub struct LocalHost {
     manager: Arc<LocalChatSessionManager>,
     client: InProcessChatRuntimeClient,
+    #[cfg(unix)]
+    ancestry_guard: ProcessAncestryGuard,
 }
 
 impl LocalHost {
@@ -154,7 +160,12 @@ impl LocalHost {
     /// startup capabilities or tests).
     pub fn with_manager(manager: Arc<LocalChatSessionManager>) -> Self {
         let client = InProcessChatRuntimeClient::new(Arc::clone(&manager));
-        Self { manager, client }
+        Self {
+            manager,
+            client,
+            #[cfg(unix)]
+            ancestry_guard: ProcessAncestryGuard::new(),
+        }
     }
 
     /// Transport-agnostic client for local interactive conversations.
@@ -165,6 +176,28 @@ impl LocalHost {
     /// Underlying `LocalChatSessionManager`.
     pub fn manager(&self) -> &Arc<LocalChatSessionManager> {
         &self.manager
+    }
+
+    /// Shared peer-PID ancestry guard wired into the local UDS server so
+    /// daemon-spawned agent/harness/script process groups can be registered.
+    #[cfg(unix)]
+    pub fn ancestry_guard(&self) -> &ProcessAncestryGuard {
+        &self.ancestry_guard
+    }
+
+    /// Bind the per-user Unix domain socket server for `LocalHost` inside
+    /// `<data_dir>/ipc/chat-runtime.sock` (`0o700` symlink-checked dir, `0o600` socket).
+    #[cfg(unix)]
+    pub fn bind_uds(
+        &self,
+        data_dir: &Path,
+        path_authorizer: PathAuthorizer,
+    ) -> std::io::Result<UdsChatRuntimeServer> {
+        let socket_path = chat_uds::resolve_socket_path(data_dir);
+        let config = UdsServerConfig::new(socket_path)
+            .with_ancestry_guard(self.ancestry_guard.clone())
+            .with_path_authorizer(path_authorizer);
+        UdsChatRuntimeServer::bind(self.client.clone(), config)
     }
 
     /// Gracefully shut down `LocalHost`: stop accepting new turns, settle or
