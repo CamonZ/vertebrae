@@ -762,3 +762,462 @@ async fn supervisor_surfaces_unavailable_when_auto_start_fails() {
     assert_eq!(start_calls.load(Ordering::SeqCst), 1);
     supervisor.abort();
 }
+
+struct ParityHarness {
+    kind: LocalChatHarnessKind,
+    sessions: Mutex<HashMap<String, (LocalChatRuntime, Option<std::path::PathBuf>)>>,
+    delivered_prompts: Mutex<Vec<(String, Option<std::path::PathBuf>, String)>>,
+}
+
+impl ParityHarness {
+    fn new(kind: LocalChatHarnessKind) -> Self {
+        Self {
+            kind,
+            sessions: Mutex::new(HashMap::new()),
+            delivered_prompts: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn emit_text(&self, backend_session_id: &str, turn_id: &str, text: &str, is_partial: bool) {
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((runtime, _)) = sessions.get(backend_session_id) {
+            runtime
+                .event_sink()
+                .emit(LocalChatEvent::Text(LocalChatTextEvent {
+                    backend_session_id: backend_session_id.to_owned(),
+                    harness: self.kind,
+                    turn_id: Some(turn_id.to_owned()),
+                    thread_id: None,
+                    is_root: true,
+                    text: text.to_owned(),
+                    is_partial,
+                    completion_status: (!is_partial).then(|| "completed".to_owned()),
+                    parent_tool_use_id: None,
+                    item_id: None,
+                }));
+        }
+    }
+
+    fn emit_file_change(&self, backend_session_id: &str, turn_id: &str, path: &str) {
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((runtime, _)) = sessions.get(backend_session_id) {
+            runtime.event_sink().emit(LocalChatEvent::FileChange(
+                vertebrae_chat_runtime::LocalChatFileChangeEvent {
+                    backend_session_id: backend_session_id.to_owned(),
+                    harness: self.kind,
+                    turn_id: Some(turn_id.to_owned()),
+                    thread_id: None,
+                    is_root: true,
+                    tool_id: format!("tool-{turn_id}"),
+                    status: "completed".to_owned(),
+                    changes: vec![vertebrae_chat_runtime::LocalChatFileChange {
+                        path: path.to_owned(),
+                        kind: "update".to_owned(),
+                        diff: Some("@@ -1 +1 @@\n-old\n+new\n".to_owned()),
+                    }],
+                    parent_tool_use_id: None,
+                },
+            ));
+        }
+    }
+
+    fn emit_end(&self, backend_session_id: &str, turn_id: &str) {
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((runtime, _)) = sessions.get(backend_session_id) {
+            runtime.event_sink().emit(LocalChatEvent::End(
+                vertebrae_chat_runtime::LocalChatSessionEndEvent {
+                    backend_session_id: backend_session_id.to_owned(),
+                    harness: self.kind,
+                    turn_id: turn_id.to_owned(),
+                    thread_id: None,
+                    is_root: true,
+                    duration_ms: 10,
+                    cost_usd: 0.0,
+                    num_turns: 1,
+                    result: "ok".to_owned(),
+                    is_error: false,
+                    context_tokens: 0,
+                    context_window: 0,
+                    item_id: None,
+                    completion_status: Some("completed".to_owned()),
+                },
+            ));
+        }
+    }
+
+    fn delivered(&self) -> Vec<(String, Option<std::path::PathBuf>, String)> {
+        self.delivered_prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+#[async_trait]
+impl LocalChatHarness for ParityHarness {
+    fn kind(&self) -> LocalChatHarnessKind {
+        self.kind
+    }
+
+    async fn info(&self) -> LocalChatHarnessInfo {
+        LocalChatHarnessInfo {
+            harness: self.kind,
+            label: format!("Parity {:?}", self.kind),
+            available: true,
+            unavailable_reason: None,
+            default_model_id: None,
+            models: Vec::new(),
+            default_reasoning_effort: None,
+            reasoning_efforts: Vec::new(),
+            speed_tiers: Vec::new(),
+            permission_modes: None,
+            personality_options: None,
+            supports_resume: true,
+        }
+    }
+
+    async fn create_session(
+        &self,
+        input: HarnessCreateSessionInput,
+        runtime: LocalChatRuntime,
+    ) -> Result<(), LocalChatSessionError> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        runtime
+            .event_sink()
+            .emit(LocalChatEvent::Init(LocalChatSessionInitEvent {
+                backend_session_id: input.backend_session_id.clone(),
+                harness: self.kind,
+                provider_resume_id: input.provider_resume_id,
+                model: "parity-model".into(),
+                tools: Vec::new(),
+                speed_tier_status: None,
+            }));
+        sessions.insert(
+            input.backend_session_id,
+            (runtime, input.working_dir.map(std::path::PathBuf::from)),
+        );
+        Ok(())
+    }
+
+    async fn send_message(
+        &self,
+        backend_session_id: &str,
+        content: &str,
+        _settings: LocalChatTurnSettings,
+    ) -> Result<(), LocalChatSessionError> {
+        let worktree = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(backend_session_id)
+            .and_then(|(_, wd)| wd.clone());
+        self.delivered_prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((backend_session_id.to_owned(), worktree, content.to_owned()));
+        Ok(())
+    }
+
+    async fn interrupt_turn(
+        &self,
+        _backend_session_id: &str,
+        _expected_turn_id: Option<&str>,
+    ) -> Result<(), LocalChatSessionError> {
+        Ok(())
+    }
+
+    async fn close_session(&self, backend_session_id: &str) -> Result<(), LocalChatSessionError> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(backend_session_id);
+        Ok(())
+    }
+
+    async fn has_session(&self, backend_session_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(backend_session_id)
+    }
+}
+
+#[tokio::test]
+async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_codex_and_acp() {
+    for kind in [
+        LocalChatHarnessKind::Claude,
+        LocalChatHarnessKind::Codex,
+        LocalChatHarnessKind::Acp,
+    ] {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let worktree_dir = dir.path().join("original-worktree");
+        std::fs::create_dir_all(&worktree_dir).expect("create worktree dir");
+        let socket_path = dir.path().join("parity-runtime.sock");
+        let store =
+            vertebrae_chat_runtime::store::LocalChatStore::open(dir.path().join("local-chat.db"))
+                .expect("open LocalChatStore");
+
+        let harness = Arc::new(ParityHarness::new(kind));
+        let manager = Arc::new(
+            LocalChatSessionManager::with_harnesses(vec![
+                harness.clone() as Arc<dyn LocalChatHarness>
+            ])
+            .with_store(store.clone()),
+        );
+        let in_process = InProcessChatRuntimeClient::new(Arc::clone(&manager));
+
+        let mut config = UdsServerConfig::new(socket_path.clone());
+        config.path_authorizer = PathAuthorizer::allow_all();
+        let server = UdsChatRuntimeServer::bind(in_process.clone(), config)
+            .expect("bind UdsChatRuntimeServer");
+
+        // 1. Desktop process #1 connects, creates a session in `original-worktree`, and starts turn 1.
+        let desktop_before_quit = DaemonChatRuntimeClient::for_socket(socket_path.clone());
+        desktop_before_quit
+            .connect_once()
+            .await
+            .expect("initial desktop connect");
+
+        let backend_session_id = format!("sess-quit-parity-{kind:?}");
+        let chat_session_id = format!("chat-quit-parity-{kind:?}");
+        desktop_before_quit
+            .send_command(ChatRuntimeCommand::CreateSession(
+                CreateLocalChatSessionInput {
+                    backend_session_id: backend_session_id.clone(),
+                    chat_session_id: chat_session_id.clone(),
+                    harness: kind,
+                    provider_id: (kind == LocalChatHarnessKind::Acp)
+                        .then(|| "acp-provider".to_owned()),
+                    project_id: None,
+                    working_dir: Some(worktree_dir.to_string_lossy().into_owned()),
+                    recording_worktree: Some(worktree_dir.to_string_lossy().into_owned()),
+                    recording_branch: Some("feature/parity".to_owned()),
+                    provider_resume_id: None,
+                    model_id: None,
+                    reasoning_effort: None,
+                    speed_tier: None,
+                    permission_mode: None,
+                    personality: None,
+                    initial_prompt: None,
+                    gate: None,
+                    discussion: false,
+                },
+            ))
+            .await
+            .expect("create session");
+
+        // Start turn 1 and emit a mid-stream delta.
+        desktop_before_quit
+            .send_command(ChatRuntimeCommand::SendMessage {
+                backend_session_id: backend_session_id.clone(),
+                content: "turn-1 prompt".into(),
+                settings: LocalChatTurnSettings::default(),
+            })
+            .await
+            .expect("send turn 1");
+        harness.emit_text(&backend_session_id, "turn-1", "turn-1 partial", true);
+
+        // Queue a follow-up while turn 1 is mid-stream; TurnDeliveryCoordinator must hold it in SQLite WAL.
+        desktop_before_quit
+            .send_command(ChatRuntimeCommand::SendMessage {
+                backend_session_id: backend_session_id.clone(),
+                content: "queued-followup prompt".into(),
+                settings: LocalChatTurnSettings::default(),
+            })
+            .await
+            .expect("queue follow-up");
+
+        assert_eq!(
+            harness.delivered().len(),
+            1,
+            "{kind:?}: follow-up must stay queued in SQLite WAL while turn 1 is active"
+        );
+        let queued_before_quit = store
+            .list_queued_messages(&chat_session_id)
+            .expect("list queued messages before quit");
+        assert_eq!(
+            queued_before_quit.len(),
+            1,
+            "{kind:?}: expected 1 queued follow-up persisted in SQLite WAL before quit"
+        );
+
+        // 2. Quit desktop process #1 mid-stream.
+        drop(desktop_before_quit);
+
+        // 3. While desktop is quit, turn 1 finishes; Rust actor drains the queued follow-up once.
+        harness.emit_text(&backend_session_id, "turn-1", "turn-1 complete", false);
+        harness.emit_end(&backend_session_id, "turn-1");
+
+        let drain_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < drain_deadline && harness.delivered().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // Verify original worktree and single delivery of both prompts.
+        let delivered = harness.delivered();
+        assert_eq!(
+            delivered.len(),
+            2,
+            "{kind:?}: expected turn 1 and single follow-up delivery drained by Rust actor"
+        );
+        assert_eq!(delivered[0].1.as_deref(), Some(worktree_dir.as_path()));
+        assert_eq!(delivered[0].2, "turn-1 prompt");
+        assert_eq!(delivered[1].1.as_deref(), Some(worktree_dir.as_path()));
+        assert_eq!(delivered[1].2, "queued-followup prompt");
+
+        // Follow-up emits file-change + text deltas and completes while desktop is still quit.
+        harness.emit_file_change(&backend_session_id, "turn-2", "src/lib.rs");
+        harness.emit_text(&backend_session_id, "turn-2", "followup complete", false);
+        harness.emit_end(&backend_session_id, "turn-2");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // 4. Reopen desktop process #2 and verify persisted history, drained queue, and gap-free live events.
+        let desktop_after_reopen = DaemonChatRuntimeClient::for_socket(socket_path.clone());
+        desktop_after_reopen
+            .connect_once()
+            .await
+            .expect("reopen desktop connect");
+
+        let active_after = desktop_after_reopen
+            .query_snapshot(ChatRuntimeSnapshotQuery::ActiveConversations)
+            .await
+            .expect("query active conversations on reopen");
+        match active_after {
+            ChatRuntimeSnapshot::ActiveConversations(convs) => {
+                assert!(
+                    convs.iter().any(|c| c.session_id == backend_session_id),
+                    "{kind:?}: session must still be live after desktop reopen"
+                );
+            }
+            other => panic!("{kind:?}: expected ActiveConversations, got {other:?}"),
+        }
+
+        // Verify persisted queue drained and both turn attempts recorded in SQLite WAL.
+        let queued_after = store
+            .list_queued_messages(&chat_session_id)
+            .expect("list queued messages after reopen");
+        assert!(
+            queued_after.is_empty(),
+            "{kind:?}: queued follow-up must be drained after turn 1 completed"
+        );
+        let turn_attempts = store
+            .list_turn_attempts(&chat_session_id)
+            .expect("list turn attempts after reopen");
+        assert!(
+            turn_attempts.len() >= 2,
+            "{kind:?}: expected both turn 1 and turn 2 attempts persisted in SQLite WAL, got {}",
+            turn_attempts.len()
+        );
+
+        // For ACP, verify persisted transcript entries (including file-change delta) are readable on reopen.
+        if kind == LocalChatHarnessKind::Acp {
+            let transcript = desktop_after_reopen
+                .query_snapshot(ChatRuntimeSnapshotQuery::AcpTranscript {
+                    conversation_id: chat_session_id.clone(),
+                })
+                .await
+                .expect("query ACP transcript on reopen");
+            match transcript {
+                ChatRuntimeSnapshot::AcpTranscript(entries) => {
+                    assert!(
+                        entries.iter().any(|e| {
+                            e.get("kind").and_then(|k| k.as_str()) == Some("user")
+                                && e.get("text").and_then(|t| t.as_str()).is_some()
+                                && e.get("timestamp")
+                                    .and_then(|ts| ts.as_str())
+                                    .is_some_and(|ts| !ts.is_empty())
+                        }),
+                        "ACP transcript must include user prompt entry with kind=\"user\" and timestamp: {entries:?}"
+                    );
+                    assert!(
+                        entries.iter().any(|e| {
+                            e.get("kind").and_then(|k| k.as_str()) == Some("file_edit")
+                                && e.get("toolId").and_then(|id| id.as_str()).is_some()
+                                && e.get("timestamp")
+                                    .and_then(|ts| ts.as_str())
+                                    .is_some_and(|ts| !ts.is_empty())
+                                && e.get("changes")
+                                    .and_then(|c| c.as_array())
+                                    .is_some_and(|arr| {
+                                        arr.iter().any(|ch| {
+                                            ch.get("path").and_then(|p| p.as_str())
+                                                == Some("src/lib.rs")
+                                        })
+                                    })
+                        }),
+                        "ACP transcript must include persisted file_edit entry with camelCase toolId, timestamp, and changes for src/lib.rs: {entries:?}"
+                    );
+                    assert!(
+                        entries.iter().any(|e| {
+                            e.get("kind").and_then(|k| k.as_str()) == Some("assistant")
+                                && e.get("text").and_then(|t| t.as_str())
+                                    == Some("followup complete")
+                                && e.get("timestamp")
+                                    .and_then(|ts| ts.as_str())
+                                    .is_some_and(|ts| !ts.is_empty())
+                        }),
+                        "ACP transcript must include persisted assistant entry with kind=\"assistant\", timestamp, and followup text: {entries:?}"
+                    );
+                    assert!(
+                        entries
+                            .iter()
+                            .all(|e| e.get("kind").and_then(|k| k.as_str()).is_some()),
+                        "all ACP transcript entries must be ChatMessage-compatible with a kind field: {entries:?}"
+                    );
+                }
+                other => panic!("expected AcpTranscript snapshot, got {other:?}"),
+            }
+        }
+
+        let mut live_sub =
+            desktop_after_reopen.subscribe_conversation_stream(&backend_session_id, Some(16));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        harness.emit_text(&backend_session_id, "turn-3", "live-after-reopen", true);
+
+        let mut last_seq = 0u64;
+        let mut saw_live = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(Some(item)) =
+                tokio::time::timeout(Duration::from_millis(300), live_sub.recv()).await
+            {
+                if let StreamFrame::Delta { seq, event, .. } = item {
+                    assert!(
+                        seq > last_seq,
+                        "{kind:?}: expected strictly increasing seq ({} > {})",
+                        seq,
+                        last_seq
+                    );
+                    last_seq = seq;
+                    if let vertebrae_chat_runtime::ChatRuntimeEvent::LocalChat(
+                        LocalChatEvent::Text(text),
+                    ) = event
+                    {
+                        if text.text == "live-after-reopen" {
+                            saw_live = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            saw_live,
+            "{kind:?}: reopened desktop must receive gap-free live events"
+        );
+
+        server.shutdown().await;
+    }
+}

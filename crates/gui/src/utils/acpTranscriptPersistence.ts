@@ -2,63 +2,12 @@ import { phaseOf } from "../chat/chatSession";
 import { commands, type JsonValue } from "../bindings";
 import type { ChatMessage, ChatSession } from "../stores/chatStore";
 
-const writes = new Map<string, Promise<boolean>>();
-const failedWrites = new Set<string>();
 const recoveries = new Map<string, Promise<void>>();
 const optionalCommands = () => commands as Partial<typeof commands>;
-
-export function writeAcpTranscript(id: string, messages: ChatMessage[]): Promise<boolean> {
-  const save = optionalCommands().saveAcpTranscript;
-  if (!save) return Promise.resolve(true);
-  const write = (writes.get(id) ?? Promise.resolve(true))
-    .then(async () => {
-      const snapshot = JSON.parse(JSON.stringify(messages)) as JsonValue[];
-      const attempts = messages.length ? 1 : 2;
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        try {
-          if ((await save(id, snapshot)).status === "ok") {
-            failedWrites.delete(id);
-            return true;
-          }
-        } catch {
-          // Keep transcript text out of diagnostics.
-        }
-      }
-      if (messages.length) failedWrites.add(id);
-      console.warn("Could not save local ACP transcript", id);
-      return false;
-    })
-    .finally(() => {
-      if (writes.get(id) === write) writes.delete(id);
-    });
-  writes.set(id, write);
-  return write;
-}
-
-export function persistAcpTranscript(
-  id: string,
-  previous: ChatMessage[] | undefined,
-  messages: ChatMessage[]
-): Promise<boolean> {
-  if (
-    messages.length &&
-    (failedWrites.has(id) ||
-      previous?.length !== messages.length ||
-      messages.some((message, index) => message !== previous[index]))
-  ) {
-    return writeAcpTranscript(id, messages);
-  }
-  return writes.get(id) ?? Promise.resolve(true);
-}
-
-export const resetAcpTranscriptRetries = () => {
-  failedWrites.clear();
-};
 
 export async function readAcpTranscript(id: string): Promise<JsonValue[] | null> {
   const load = optionalCommands().loadAcpTranscript;
   if (!load) return null;
-  await writes.get(id);
   try {
     const result = await load(id);
     if (result.status === "ok") return result.data;

@@ -97,7 +97,8 @@ pub async fn initialize_project(
         ChatRuntimeSnapshot::Catalog(catalog) => catalog,
         ChatRuntimeSnapshot::ActiveConversations(_)
         | ChatRuntimeSnapshot::Conversation(_)
-        | ChatRuntimeSnapshot::PendingPermissions(_) => {
+        | ChatRuntimeSnapshot::PendingPermissions(_)
+        | ChatRuntimeSnapshot::AcpTranscript(_) => {
             return Err(CommandError {
                 message: "unexpected snapshot response for catalog query".to_string(),
             });

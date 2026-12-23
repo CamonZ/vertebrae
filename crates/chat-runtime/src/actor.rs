@@ -645,7 +645,7 @@ async fn run_conversation_actor(
     on_cleanup: Arc<dyn Fn() + Send + Sync>,
     mut rx: mpsc::Receiver<ConversationActorMessage>,
 ) {
-    let mut delivery = ActorDelivery::new(conversation_id, store, &actor_now_iso());
+    let mut delivery = ActorDelivery::new(conversation_id.clone(), store.clone(), &actor_now_iso());
     while let Some(msg) = rx.recv().await {
         match msg {
             ConversationActorMessage::MarkStarted => {
@@ -672,6 +672,17 @@ async fn run_conversation_actor(
             } => {
                 let effects = conversation_step(&mut state, ConversationEvent::SendTurn);
                 let result = if effects.contains(&ConversationEffect::SendTurn) {
+                    if state.harness_kind == LocalChatHarnessKind::Acp {
+                        if let Some(store) = &store {
+                            let now = actor_now_iso();
+                            let _ = crate::acp_transcript::append_user_message(
+                                store,
+                                &conversation_id,
+                                &content,
+                                &now,
+                            );
+                        }
+                    }
                     let res = harness
                         .send_message(&state.session_id, &content, settings)
                         .await;
@@ -705,6 +716,17 @@ async fn run_conversation_actor(
                         for effect in effects {
                             if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
                                 let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
+                                if state.harness_kind == LocalChatHarnessKind::Acp {
+                                    if let Some(store) = &store {
+                                        let now = actor_now_iso();
+                                        let _ = crate::acp_transcript::append_user_message(
+                                            store,
+                                            &conversation_id,
+                                            &prompt,
+                                            &now,
+                                        );
+                                    }
+                                }
                                 if let Err(error) = harness
                                     .send_message(&state.session_id, &prompt, settings.clone())
                                     .await
@@ -746,6 +768,17 @@ async fn run_conversation_actor(
                         for effect in effects {
                             if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
                                 let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
+                                if state.harness_kind == LocalChatHarnessKind::Acp {
+                                    if let Some(store) = &store {
+                                        let now = actor_now_iso();
+                                        let _ = crate::acp_transcript::append_user_message(
+                                            store,
+                                            &conversation_id,
+                                            &prompt,
+                                            &now,
+                                        );
+                                    }
+                                }
                                 if let Err(error) = harness
                                     .send_message(
                                         &state.session_id,

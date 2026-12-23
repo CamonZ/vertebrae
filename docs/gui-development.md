@@ -1776,3 +1776,25 @@ reads and hashing cannot delay catalog writes. If the process stops after
 creating the ref but before saving its repository entry, the ref can remain
 in Git without a catalog record. Catalog recovery releases only tracked
 refs. An orphan in this window retains its blob until the ref is removed.
+
+### Headless Daemon Client & Desktop-Quit Continuity
+
+The desktop GUI connects to `vtb-daemon` over the local Unix domain socket
+(`DaemonChatRuntimeClient` in `crates/gui/src-tauri/src/local_chat/uds_bridge.rs`)
+instead of owning an embedded `LocalChatSessionManager` writer.
+
+- **Quit continuity:** Quitting the desktop app mid-turn with a queued follow-up
+  leaves the conversation actor running in `vtb-daemon` in its original worktree.
+  The queue drains once, file changes and transcript deltas persist to SQLite WAL
+  (`local-chat.db`), and reopening the GUI restores gap-free history and live
+  `(epoch, seq)` events.
+- **Version-locked updates:** On `Hello` mismatch, `DaemonConnectionBanner`
+  prompts the user to restart/update the matching `vtb-daemon` rather than
+  opening a second writer.
+- **Retired frontend write paths:** Legacy frontend ACP transcript file writes
+  (`saveAcpTranscript` / `writeAcpTranscript` / `persistAcpTranscript`) are
+  removed; `crates/chat-runtime` persists ACP transcripts incrementally in
+  `local-chat.db`.
+- **Operational runbook:** See [Headless Runtime & Dual-Peer Daemon](architecture.md#headless-runtime--dual-peer-daemon-crateschat-runtime-cratesdaemon)
+  for dual-peer lifecycle, SQLite WAL backup/rollback, version-locked upgrade
+  order, and troubleshooting.

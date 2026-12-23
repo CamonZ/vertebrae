@@ -16,7 +16,6 @@ export {
   listPersistedLocalChatSessions,
   readSessions as allPersistedLocalChatSessions,
 } from "./localChatCatalog";
-import { resetAcpTranscriptRetries } from "../utils/acpTranscriptPersistence";
 import { writeLocalChatQueue } from "../utils/localChatQueueStorage";
 import { unwrapCommand } from "./commandResult";
 import { commands, type LocalChatSessionIndexEntry } from "../bindings";
@@ -290,7 +289,6 @@ export function removePersistedLocalChatSession(id: string) {
 }
 
 export function clearPersistedLocalChatSessions(): void {
-  resetAcpTranscriptRetries();
   pendingChangedIds.clear();
   for (const session of Object.values(readSessions())) {
     pendingDeletedIds.add(session.id);

@@ -160,6 +160,27 @@ it("restores ACP transcripts separately and retires pending questions", async ()
   expect(loadPersistedLocalChatSession("a")?.messages).toMatchObject([{ kind: "user_question", status: "unavailable" }]);
 });
 
+it("hydrates SQLite WAL ACP ChatMessage payloads with camelCase fields", async () => {
+  vi.mocked(commands).loadLocalChatSessionIndex.mockResolvedValue(ok([row("acp-wal", { harness: "acp", messageCount: 5 })]));
+  vi.spyOn(commands, "loadAcpTranscript").mockResolvedValue(
+    ok([
+      { kind: "user", text: "first turn", timestamp: "2026-01-01T00:00:00Z" },
+      { kind: "assistant", text: "reply", timestamp: "2026-01-01T00:00:01Z", turnId: "turn-1", itemId: "item-1" },
+      { kind: "tool_call", toolId: "tool-1", toolName: "edit", input: "{}", timestamp: "2026-01-01T00:00:02Z" },
+      { kind: "tool_result", toolId: "tool-1", result: "ok", isError: false, timestamp: "2026-01-01T00:00:03Z" },
+      { kind: "file_edit", toolId: "tool-1", status: "completed", changes: [{ path: "src/lib.rs", kind: "modify", diff: null }], timestamp: "2026-01-01T00:00:04Z" },
+    ])
+  );
+  await hydrateLocalChatSessionIndex();
+  expect(loadPersistedLocalChatSession("acp-wal")?.messages).toEqual([
+    { kind: "user", text: "first turn", timestamp: "2026-01-01T00:00:00Z" },
+    { kind: "assistant", text: "reply", timestamp: "2026-01-01T00:00:01Z", turnId: "turn-1", itemId: "item-1" },
+    { kind: "tool_call", toolId: "tool-1", toolName: "edit", input: "{}", timestamp: "2026-01-01T00:00:02Z" },
+    { kind: "tool_result", toolId: "tool-1", result: "ok", isError: false, timestamp: "2026-01-01T00:00:03Z" },
+    { kind: "file_edit", toolId: "tool-1", status: "completed", changes: [{ path: "src/lib.rs", kind: "modify", diff: null }], timestamp: "2026-01-01T00:00:04Z" },
+  ]);
+});
+
 it("remembers and clears the preferred model", () => {
   persistLastUsedLocalChatModelId("  preferred  ");
   expect(loadLastUsedLocalChatModelId()).toBe("preferred");
