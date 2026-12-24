@@ -210,7 +210,7 @@ pub fn core_step(mut state: CoreState, event: CoreEvent) -> CoreStepResult {
             let (next_state, dispatched) = if matches!(outcome, CoreOutcome::Succeeded) {
                 try_drain_core(state)
             } else {
-                state.queue_paused = true;
+                state.queue_paused = !state.queue.is_empty();
                 (state, None)
             };
             CoreStepResult {
@@ -240,7 +240,7 @@ pub fn core_step(mut state: CoreState, event: CoreEvent) -> CoreStepResult {
             Some(active_id) => {
                 state.active = None;
                 state.active_confirmed = false;
-                state.queue_paused = true;
+                state.queue_paused = !state.queue.is_empty();
                 state.ledger = upsert_ledger(state.ledger, active_id, CoreAttemptStatus::Completed);
                 CoreStepResult {
                     next_state: state,

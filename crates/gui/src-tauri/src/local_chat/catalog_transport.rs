@@ -53,7 +53,8 @@ fn request(
                         ChatRuntimeCommandOutput::String(raw) => {
                             Ok((!raw.is_empty()).then(|| raw.into_bytes()))
                         }
-                        _ => Err(unavailable()),
+                        ChatRuntimeCommandOutput::Queue(_)
+                        | ChatRuntimeCommandOutput::Accepted(_) => Err(unavailable()),
                     }
                 })
                 .await

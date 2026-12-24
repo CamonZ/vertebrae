@@ -279,6 +279,7 @@ define_command_groups! {
         commands::refresh_local_chat_session_gate,
         commands::human_input_gate_fields,
         commands::send_local_chat_message,
+        commands::local_chat_delivery_queue,
         commands::compact_local_chat_session,
         commands::interrupt_local_chat_turn,
         commands::steer_local_chat_turn,

@@ -95,7 +95,7 @@ async function finishLaunch(s: ChatSession, id: string, text: string | null, ech
     if (!isPendingAttempt(id, attempt)) return false;
     const result = await createBackendSession(s, attempt.backend, dir, text);
     if (result.status === "error") return failed(id, attempt, result.error, true);
-    if (send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming: !!text }) && generation === getProjectScopeGeneration()) {
+    if (send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming: !!text && !result.data?.paused }) && generation === getProjectScopeGeneration()) {
       inferSessionTitleInBackground(s, echo ? text : null, dir);
     }
     return true;
@@ -141,7 +141,8 @@ export async function doSendMessage(backend: string, id: string, content: string
     if (result.status === "error") return failed(id, attempt, result.error, false);
     const streaming = result.data !== false;
     send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming });
-    return streaming;
+    // A daemon-queued message has transferred ownership even while idle.
+    return !options.deliver || streaming;
   } catch (error) {
     return failed(id, attempt, error, false);
   }

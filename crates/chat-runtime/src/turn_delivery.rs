@@ -112,6 +112,7 @@ pub struct Accepted {
 
 /// A queued prompt waiting for its turn in strict FIFO order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct QueuedPrompt {
     pub request_id: String,
     pub prompt: String,
@@ -799,11 +800,27 @@ impl TurnDeliveryCoordinator {
                 });
         }
 
-        Ok(Self {
+        let mut coordinator = Self {
             conversation_id,
             store,
             state,
-        })
+        };
+        if let Some(TurnAttemptState::Confirmed { request_id, .. }) =
+            coordinator.state.active.clone()
+        {
+            coordinator.handle_event(
+                TurnDeliveryEvent::TurnEnded {
+                    request_id,
+                    generation: coordinator.state.generation,
+                    outcome: TurnCompletionOutcome::Interrupted,
+                },
+                now,
+            )?;
+        }
+        if coordinator.state.has_uncertain_attempt() && !coordinator.state.queue_paused {
+            coordinator.handle_event(TurnDeliveryEvent::PauseQueue, now)?;
+        }
+        Ok(coordinator)
     }
 
     pub fn state(&self) -> &TurnDeliveryState {
@@ -1065,5 +1082,183 @@ fn outcome_error(outcome: TurnCompletionOutcome) -> Option<&'static str> {
         TurnCompletionOutcome::Succeeded => None,
         TurnCompletionOutcome::Failed => Some("turn failed"),
         TurnCompletionOutcome::Interrupted => Some("turn interrupted"),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum QueueAction {
+    Inspect,
+    Resume,
+    Discard(Vec<String>),
+    Handled(String),
+    Retry(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct QueueView {
+    pub reason: Option<String>,
+    pub waiting: Vec<QueuedPrompt>,
+    pub uncertain: Option<QueuedPrompt>,
+    pub paused: bool,
+    pub active: bool,
+}
+
+impl TurnDeliveryCoordinator {
+    async fn has_response(&self, turn: &str) -> Result<bool, StoreError> {
+        let Some(conversation) = self.store.get_conversation(&self.conversation_id)? else {
+            return Ok(false);
+        };
+        if conversation.harness == "acp" {
+            let entries = crate::acp_transcript::load_entries(&self.store, &self.conversation_id)?;
+            return Ok(entries.iter().any(|e| {
+                e["kind"] == "assistant" && e["turnId"] == turn && e["parentToolUseId"].is_null()
+            }));
+        }
+        Ok(crate::replay::completed_turn(conversation, turn.to_owned()).await)
+    }
+
+    async fn reconcile(
+        &self,
+        action: &QueueAction,
+        next: &mut TurnDeliveryState,
+        effects: &mut Vec<TurnDeliveryEffect>,
+    ) -> Result<Option<QueuedPrompt>, StoreError> {
+        let mut uncertain = None;
+        if next.has_uncertain_attempt() {
+            let attempts = self.store.list_turn_attempts(&self.conversation_id)?;
+
+            for attempt in &attempts {
+                let id = &attempt.request_id;
+                if !matches!(
+                    next.ledger.get(id),
+                    Some(TurnAttemptState::Uncertain { .. })
+                ) {
+                    continue;
+                }
+                let linked = match attempt.provider_turn_id.as_deref() {
+                    Some(turn)
+                        if !turn.trim().is_empty()
+                            && attempts
+                                .iter()
+                                .filter(|a| a.provider_turn_id.as_deref() == Some(turn))
+                                .count()
+                                == 1 =>
+                    {
+                        self.has_response(turn).await?
+                    }
+                    Some(_) | None => false,
+                };
+                let retry = matches!(action, QueueAction::Retry(key) if key == id);
+                if linked || retry || matches!(action, QueueAction::Handled(key) if key == id) {
+                    effects.extend(turn_delivery_step(
+                        next,
+                        TurnDeliveryEvent::ReconcileUncertain {
+                            request_id: id.clone(),
+                            confirmed_provider_turn_id: None,
+                            outcome: Some(if retry && !linked {
+                                TurnCompletionOutcome::Interrupted
+                            } else {
+                                TurnCompletionOutcome::Succeeded
+                            }),
+                        },
+                    ));
+                    if retry && !linked {
+                        effects.extend(turn_delivery_step(
+                            next,
+                            TurnDeliveryEvent::Submit {
+                                request_id: uuid::Uuid::new_v4().to_string(),
+                                prompt: attempt.prompt_text.clone(),
+                            },
+                        ));
+                    }
+                } else {
+                    uncertain = Some(QueuedPrompt {
+                        request_id: id.clone(),
+                        prompt: attempt.prompt_text.clone(),
+                    });
+                }
+            }
+        }
+        Ok(uncertain)
+    }
+
+    fn queue_view(&self, uncertain: Option<QueuedPrompt>) -> QueueView {
+        let state = &self.state;
+        let reason = if !state.queue_paused {
+            None
+        } else if uncertain.is_some() {
+            Some("Delivery uncertain")
+        } else {
+            Some(
+                match state
+                    .dispatched_order
+                    .last()
+                    .and_then(|id| state.ledger.get(id))
+                {
+                    Some(TurnAttemptState::Completed {
+                        outcome: TurnCompletionOutcome::Failed,
+                        ..
+                    }) => "The previous turn failed",
+                    Some(TurnAttemptState::Completed {
+                        outcome: TurnCompletionOutcome::Interrupted,
+                        ..
+                    }) => "The previous turn was interrupted",
+                    _ => "Review the queue before continuing",
+                },
+            )
+        };
+        QueueView {
+            waiting: state.queue.iter().cloned().collect(),
+            uncertain,
+            paused: state.queue_paused,
+            active: state.active.is_some(),
+            reason: reason.map(str::to_owned),
+        }
+    }
+
+    pub(crate) async fn recover(
+        &mut self,
+        action: QueueAction,
+        now: &str,
+    ) -> Result<(QueueView, Vec<TurnDeliveryEffect>), StoreError> {
+        if matches!(action, QueueAction::Inspect) && !self.state.has_uncertain_attempt() {
+            return Ok((self.queue_view(None), Vec::new()));
+        }
+        let mut next = self.state.clone();
+        let mut effects = Vec::new();
+        let uncertain = self.reconcile(&action, &mut next, &mut effects).await?;
+        if !next.has_uncertain_attempt() {
+            let resume = match action {
+                QueueAction::Resume => true,
+                QueueAction::Discard(ids)
+                    if next.queue.iter().map(|q| &q.request_id).eq(ids.iter()) =>
+                {
+                    for request_id in ids {
+                        effects.extend(turn_delivery_step(
+                            &mut next,
+                            TurnDeliveryEvent::DiscardQueued { request_id },
+                        ));
+                    }
+                    true
+                }
+                QueueAction::Handled(_)
+                | QueueAction::Retry(_)
+                | QueueAction::Inspect
+                | QueueAction::Discard(_) => false,
+            };
+            if resume && next.queue_paused {
+                effects.extend(turn_delivery_step(
+                    &mut next,
+                    TurnDeliveryEvent::ResumeQueue,
+                ));
+            }
+        }
+        if !effects.is_empty() {
+            self.apply_effects_atomically(&effects, now)?;
+        }
+        self.state = next;
+        Ok((self.queue_view(uncertain), effects))
     }
 }

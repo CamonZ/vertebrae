@@ -70,6 +70,10 @@ pub enum ChatRuntimeCommand {
         content: String,
         settings: LocalChatTurnSettings,
     },
+    Queue {
+        backend_session_id: String,
+        action: crate::turn_delivery::QueueAction,
+    },
     DiscardQueued {
         backend_session_id: String,
         request_id: String,
@@ -117,6 +121,7 @@ pub enum ChatRuntimeCommandOutput {
     Unit,
     Bool(bool),
     String(String),
+    Queue(crate::turn_delivery::QueueView),
     Accepted(crate::turn_delivery::Accepted),
 }
 
@@ -398,8 +403,19 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                         self.permission_emitter(),
                     )
                     .await?;
+                let backend = input.backend_session_id.clone();
                 if let Some(live) = &self.live {
                     live.register(input, self).await;
+                }
+                // A launch prompt also passes through the durable queue.
+                if self.manager.has_store() {
+                    let view = self
+                        .manager
+                        .queue(&backend, crate::turn_delivery::QueueAction::Inspect)
+                        .await?;
+                    if view.paused {
+                        return Ok(ChatRuntimeCommandOutput::Queue(view));
+                    }
                 }
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
@@ -423,20 +439,23 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                 content,
                 settings,
             } => {
-                if self.manager.has_store() {
+                let dispatched = if self.manager.has_store() {
                     let request_id = uuid::Uuid::new_v4().to_string();
-                    self.manager
+                    let accepted = self
+                        .manager
                         .submit_turn(&backend_session_id, request_id, content.clone(), settings)
                         .await?;
+                    matches!(accepted.state, crate::TurnAttemptState::Dispatched { .. })
                 } else {
                     self.manager
                         .send_message(&backend_session_id, &content, settings)
                         .await?;
-                }
+                    true
+                };
                 if let Some(live) = &self.live {
                     live.prompt(backend_session_id, content);
                 }
-                Ok(ChatRuntimeCommandOutput::Unit)
+                Ok(ChatRuntimeCommandOutput::Bool(dispatched))
             }
             ChatRuntimeCommand::SubmitTurn {
                 backend_session_id,
@@ -455,6 +474,12 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                 }
                 Ok(ChatRuntimeCommandOutput::Accepted(accepted))
             }
+            ChatRuntimeCommand::Queue {
+                backend_session_id,
+                action,
+            } => Ok(ChatRuntimeCommandOutput::Queue(
+                self.manager.queue(&backend_session_id, action).await?,
+            )),
             ChatRuntimeCommand::DiscardQueued {
                 backend_session_id,
                 request_id,

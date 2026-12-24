@@ -471,6 +471,7 @@ fn validate_command_paths(
         | ChatRuntimeCommand::ReleaseStandby { .. }
         | ChatRuntimeCommand::SendMessage { .. }
         | ChatRuntimeCommand::SubmitTurn { .. }
+        | ChatRuntimeCommand::Queue { .. }
         | ChatRuntimeCommand::DiscardQueued { .. }
         | ChatRuntimeCommand::CompactSession { .. }
         | ChatRuntimeCommand::InterruptTurn { .. }

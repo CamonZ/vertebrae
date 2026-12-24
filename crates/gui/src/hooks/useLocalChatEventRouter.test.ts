@@ -126,7 +126,7 @@ it("shares listener registrations, unwinds partial failures, and recovers with a
 });
 
 it("manages steering queue reservation, failure release, stale/newer turns, and duplicate rejection", async () => {
-  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status: "ok", data: null });
+  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status: "ok", data: true });
   const steer = vi.spyOn(commands, "steerLocalChatTurn");
   const startTurn = () => { store().beginActiveTurn(id); route.routeLocalChatTurnStartedEvent(root); };
 

@@ -101,6 +101,7 @@ pub async fn prewarm_local_chat_session(
         ChatRuntimeCommandOutput::Bool(prewarmed) => Ok(prewarmed),
         ChatRuntimeCommandOutput::Unit
         | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Queue(_)
         | ChatRuntimeCommandOutput::Accepted(_) => Ok(false),
     }
 }
@@ -124,15 +125,23 @@ pub async fn release_local_chat_standby(
 pub async fn create_local_chat_session(
     chat_runtime: State<'_, DaemonChatRuntimeClient>,
     mut input: CreateLocalChatSessionInput,
-) -> Result<(), LocalChatSessionError> {
+) -> Result<Option<vertebrae_chat_runtime::turn_delivery::QueueView>, LocalChatSessionError> {
     if let Some(gate) = input.gate {
         input.gate = Some(validate_gate_binding(gate, input.project_id.as_deref()).await?);
     }
 
-    chat_runtime
+    match chat_runtime
         .send_command(ChatRuntimeCommand::CreateSession(input))
-        .await?;
-    Ok(())
+        .await?
+    {
+        ChatRuntimeCommandOutput::Queue(view) => Ok(Some(view)),
+        ChatRuntimeCommandOutput::Unit => Ok(None),
+        ChatRuntimeCommandOutput::Bool(_)
+        | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Accepted(_) => Err(LocalChatSessionError::StartFailed(
+            "Unexpected launch response".into(),
+        )),
+    }
 }
 
 /// Rebind a live gate chat to the currently waiting execution and send the
@@ -156,6 +165,7 @@ pub async fn refresh_local_chat_session_gate(
         ChatRuntimeCommandOutput::Bool(refreshed) => Ok(refreshed),
         ChatRuntimeCommandOutput::Unit
         | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Queue(_)
         | ChatRuntimeCommandOutput::Accepted(_) => Ok(false),
     }
 }
@@ -177,15 +187,47 @@ pub async fn send_local_chat_message(
     backend_session_id: String,
     content: String,
     settings: Option<LocalChatTurnSettings>,
-) -> Result<(), LocalChatSessionError> {
-    chat_runtime
+) -> Result<bool, LocalChatSessionError> {
+    match chat_runtime
         .send_command(ChatRuntimeCommand::SendMessage {
             backend_session_id,
             content,
             settings: settings.unwrap_or_default(),
         })
-        .await?;
-    Ok(())
+        .await?
+    {
+        ChatRuntimeCommandOutput::Bool(sent) => Ok(sent),
+        ChatRuntimeCommandOutput::Queue(_)
+        | ChatRuntimeCommandOutput::Unit
+        | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Accepted(_) => Err(LocalChatSessionError::SendFailed(
+            "Unexpected send response".into(),
+        )),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn local_chat_delivery_queue(
+    chat_runtime: State<'_, DaemonChatRuntimeClient>,
+    backend_session_id: String,
+    action: vertebrae_chat_runtime::turn_delivery::QueueAction,
+) -> Result<vertebrae_chat_runtime::turn_delivery::QueueView, LocalChatSessionError> {
+    match chat_runtime
+        .send_command(ChatRuntimeCommand::Queue {
+            backend_session_id,
+            action,
+        })
+        .await?
+    {
+        ChatRuntimeCommandOutput::Queue(view) => Ok(view),
+        ChatRuntimeCommandOutput::Bool(_)
+        | ChatRuntimeCommandOutput::Unit
+        | ChatRuntimeCommandOutput::String(_)
+        | ChatRuntimeCommandOutput::Accepted(_) => Err(LocalChatSessionError::SendFailed(
+            "Unexpected queue response".into(),
+        )),
+    }
 }
 
 /// Compact an idle local conversation, waiting for provider completion.
@@ -221,6 +263,7 @@ pub async fn steer_local_chat_turn(
         ChatRuntimeCommandOutput::String(turn_id) => Ok(turn_id),
         ChatRuntimeCommandOutput::Unit
         | ChatRuntimeCommandOutput::Bool(_)
+        | ChatRuntimeCommandOutput::Queue(_)
         | ChatRuntimeCommandOutput::Accepted(_) => Ok(String::new()),
     }
 }

@@ -18,7 +18,7 @@ use crate::harness::LocalChatSessionError;
 use crate::stream::StreamFrame;
 
 /// Current UDS wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Maximum allowed frame payload size (32 MiB, matching `vtb-scorer`).
 pub const MAX_FRAME_BYTES: u32 = 32 * 1024 * 1024;
