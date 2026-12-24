@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -168,6 +168,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA_V1)?;
         tx.pragma_update(None, "user_version", 1_u32)?;
+        tx.commit()?;
+    }
+
+    if current < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch("ALTER TABLE conversations ADD COLUMN catalog_metadata_json TEXT;")?;
+        tx.pragma_update(None, "user_version", 2_u32)?;
         tx.commit()?;
     }
 

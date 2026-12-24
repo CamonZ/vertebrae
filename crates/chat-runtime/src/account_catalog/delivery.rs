@@ -2,8 +2,7 @@
 
 use super::{
     entity::{Mutation, Outbox, RejectionCode, WireEntry},
-    error, merge_entry, Catalog, CommandError, DurableCatalog, EntityKey, Entry, MergeSource,
-    SaveTrigger,
+    error, merge_entry, Catalog, CommandError, EntityKey, Entry, MergeSource,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,11 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 use vertebrae_sacrum_client::{GraphqlClient, SacrumClientError};
 
-#[cfg(test)]
-mod tests;
-
 /// Bounded conflict retries per entry, using the last authoritative revision.
-pub(super) const DELIVERY_ATTEMPTS: usize = 2;
+pub const DELIVERY_ATTEMPTS: usize = 2;
 
 #[derive(Deserialize)]
 struct Ack {
@@ -44,11 +40,11 @@ fn rejection_code(error: &SacrumClientError) -> Option<RejectionCode> {
         })
 }
 
-pub(super) fn is_discussion(payload: &Value) -> bool {
+pub fn is_discussion(payload: &Value) -> bool {
     payload["metadata"]["kind"] == "discussion"
 }
 
-struct Dependencies {
+pub struct Dependencies {
     chat: Option<EntityKey>,
     thread: Option<EntityKey>,
 }
@@ -76,12 +72,7 @@ fn binds_to_parent(id: &EntityKey, payload: &Value) -> bool {
     matches!(id, EntityKey::Thread(_)) || is_discussion(payload)
 }
 
-pub(super) fn parent_deleted(
-    catalog: &Catalog,
-    project: &str,
-    id: &EntityKey,
-    desired: &Value,
-) -> bool {
+pub fn parent_deleted(catalog: &Catalog, project: &str, id: &EntityKey, desired: &Value) -> bool {
     binds_to_parent(id, desired)
         && Dependencies::of(id, desired).iter().any(|parent| {
             catalog
@@ -90,7 +81,7 @@ pub(super) fn parent_deleted(
         })
 }
 
-fn priority(id: &EntityKey, desired: &Value) -> u8 {
+pub fn priority(id: &EntityKey, desired: &Value) -> u8 {
     match id {
         EntityKey::Chat(_) if !is_discussion(desired) => 0,
         EntityKey::Thread(_) => 1,
@@ -98,7 +89,7 @@ fn priority(id: &EntityKey, desired: &Value) -> u8 {
     }
 }
 
-fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
+pub fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
     let mut pending: BTreeMap<_, _> = catalog
         .records(project)
         .filter_map(|(id, record)| {
@@ -160,7 +151,7 @@ fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
     ordered
 }
 
-pub(super) fn discard_children(catalog: &mut Catalog, project: &str, parent: &EntityKey) {
+pub fn discard_children(catalog: &mut Catalog, project: &str, parent: &EntityKey) {
     let Some(records) = catalog.projects.get_mut(project) else {
         return;
     };
@@ -203,18 +194,18 @@ pub(super) fn discard_children(catalog: &mut Catalog, project: &str, parent: &En
     });
 }
 
-enum Outcome {
+pub enum Outcome {
     Accepted(Entry),
     Conflict(Option<Entry>),
     Rejected(RejectionCode),
 }
 
-enum AttemptControl {
+pub enum AttemptControl {
     Continue,
     Stop,
 }
 
-fn apply_outcome(
+pub fn apply_outcome(
     catalog: &mut Catalog,
     project: &str,
     id: &EntityKey,
@@ -249,7 +240,7 @@ fn apply_outcome(
     }
 }
 
-fn blocked(catalog: &Catalog, project: &str, id: &EntityKey, payload: &Value) -> bool {
+pub fn blocked(catalog: &Catalog, project: &str, id: &EntityKey, payload: &Value) -> bool {
     if parent_deleted(catalog, project, id, payload) {
         return true;
     }
@@ -267,22 +258,9 @@ fn blocked(catalog: &Catalog, project: &str, id: &EntityKey, payload: &Value) ->
 }
 
 /// Send pending entries of one project using the cached server revisions.
-/// Pending intents are already durable with stable mutation IDs before delivery
-/// starts, so acknowledgements and conflict updates are persisted once per pass.
-pub(super) async fn deliver(
-    client: &GraphqlClient,
-    project: &str,
-    machine: &str,
-    store: &mut DurableCatalog,
-) -> Result<usize, CommandError> {
-    let result = deliver_entries(client, project, machine, store).await;
-    store.commit(SaveTrigger::DeliveryBatch)?;
-    result
-}
-
 /// The guarded write mutation for one entity kind. Chat acks also return the
 /// owning project, so a chat Sacrum holds under another project is detected.
-fn delivery_query(kind: super::EntityKind) -> String {
+pub fn delivery_query(kind: super::EntityKind) -> String {
     format!(
         "mutation {operation}($p:Uuid4!,$m:Uuid4!,$c:{scalar}!,$r:Int!,$n:Uuid4!,$v:Json!){{{mutation}(projectId:$p,installationId:$m,{field}:$c,expectedRevision:$r,mutationId:$n,payload:$v){{status entry{{id:{field} {owner}revision payload}}}}}}",
         owner = if matches!(kind, super::EntityKind::Chat) { "projectId " } else { "" },
@@ -297,7 +275,7 @@ fn delivery_query(kind: super::EntityKind) -> String {
 /// Sacrum holds the chat under another project: the entry is observed there
 /// and delivery to this project stops.
 fn ack_outcome(
-    store: &mut DurableCatalog,
+    store: &mut Catalog,
     project: &str,
     id: &EntityKey,
     expected_revision: u64,
@@ -315,7 +293,9 @@ fn ack_outcome(
         return Err(error());
     }
     if let Some(owner) = owner.filter(|owner| owner != project) {
-        let _ = store.observe(&owner, entry);
+        if let Some(entry) = entry {
+            let _ = super::merge(store, &owner, entry);
+        }
         return Ok(None);
     }
     Ok(Some(match ack.status {
@@ -349,19 +329,19 @@ fn log_attempt(record: &super::Record, project: &str, id: &EntityKey) {
     );
 }
 
-async fn deliver_entries(
+pub async fn deliver_entries(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
-    store: &mut DurableCatalog,
+    store: &mut Catalog,
 ) -> Result<usize, CommandError> {
     let mut sent = 0;
-    for id in pending_order(store.catalog(), project) {
+    for id in pending_order(store, project) {
         let kind = id.kind();
         let query = delivery_query(kind);
 
         for _ in 0..DELIVERY_ATTEMPTS {
-            let Some(record) = store.catalog().record(project, &id) else {
+            let Some(record) = store.record(project, &id) else {
                 break;
             };
             let Outbox::Pending {
@@ -372,7 +352,7 @@ async fn deliver_entries(
             else {
                 break;
             };
-            if blocked(store.catalog(), project, &id, payload) {
+            if blocked(store, project, &id, payload) {
                 break;
             }
 
@@ -399,14 +379,8 @@ async fn deliver_entries(
                 Err(failure) => Outcome::Rejected(rejection_code(&failure).ok_or_else(error)?),
             };
 
-            let mut control = AttemptControl::Continue;
-            let _ = store.apply(|catalog| {
-                let (mutation, next) = apply_outcome(catalog, project, &id, outcome);
-                control = next;
-                mutation
-            });
-
-            if let Some(record) = store.catalog().record(project, &id) {
+            let (_, control) = apply_outcome(store, project, &id, outcome);
+            if let Some(record) = store.record(project, &id) {
                 log_attempt(record, project, &id);
             }
 

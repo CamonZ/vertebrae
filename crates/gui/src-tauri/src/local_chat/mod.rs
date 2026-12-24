@@ -5,7 +5,8 @@
 //! delta recording, and title inference live in `crates/chat-runtime` with zero
 //! Tauri dependencies.
 
-pub(crate) mod session_index;
+pub(crate) mod catalog_transport;
+pub(crate) mod session_projection;
 pub(crate) mod uds_bridge;
 
 pub use uds_bridge::{DaemonChatRuntimeClient, DaemonConnectionState, DaemonConnectionStateEvent};

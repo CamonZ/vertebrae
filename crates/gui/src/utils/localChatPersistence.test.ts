@@ -75,6 +75,17 @@ it("preserves local edits across a failed save, CDC and retry", async () => {
   expect(readSessions()).toEqual({});
 });
 
+it("sends only edited conversations even when the cache contains unrelated rows", async () => {
+  await persistLocalChatSession(chat("other"));
+  await persistLocalChatSession(chat("edited"));
+  const request = vi.mocked(commands).saveLocalChatSessionIndex.mock.calls.at(-1)?.[0];
+  expect(request?.changedIds).toEqual(["edited"]);
+  expect(request?.sessions.map((session) => session.id)).toEqual(["edited"]);
+  const saves = vi.mocked(commands).saveLocalChatSessionIndex.mock.calls.length;
+  await retryCatalogSave();
+  expect(vi.mocked(commands).saveLocalChatSessionIndex.mock.calls).toHaveLength(saves);
+});
+
 it("does not acknowledge an edit made during an earlier write", async () => {
   const save = vi.spyOn(commands, "saveLocalChatSessionIndex");
   let finish = () => {};

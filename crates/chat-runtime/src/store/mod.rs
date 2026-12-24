@@ -6,6 +6,7 @@
 //! migrations. Provider-owned transcripts (`~/.claude`, `~/.codex`) remain
 //! read-only and Git refs (`refs/vertebrae/*`) remain in each project's `.git`.
 
+mod catalog;
 pub mod importer;
 mod ops;
 pub mod schema;

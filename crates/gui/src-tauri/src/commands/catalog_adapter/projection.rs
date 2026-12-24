@@ -1,5 +1,5 @@
 use super::*;
-use crate::local_chat::session_index::{CatalogMetadata, LocalChatDiscussionBinding};
+use crate::local_chat::session_projection::{CatalogMetadata, LocalChatDiscussionBinding};
 
 #[derive(Serialize, Deserialize)]
 struct CatalogPayload {

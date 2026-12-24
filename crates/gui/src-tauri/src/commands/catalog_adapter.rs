@@ -19,7 +19,7 @@ use vertebrae_sacrum_client::GraphqlClient;
 
 mod classifications;
 mod delivery;
-mod entity;
+
 mod history;
 mod migration;
 mod relocation;
@@ -40,110 +40,21 @@ pub(crate) use review_threads::*;
 
 use delivery::deliver;
 use entity::{
-    enqueue, enqueue_entity, fetch_snapshot, merge, merge_entry, EntityKey, EntityKind, Entry,
-    MergeSource, Mutation, PendingOrigin, Record, RejectionCode, ThreadId,
+    enqueue, enqueue_entity, fetch_snapshot, merge, EntityKey, EntityKind, Entry, Mutation,
+    PendingOrigin, Record, RejectionCode, ThreadId,
 };
+
 #[cfg(test)]
 use reconciliation::expected_diagnostic;
 use reconciliation::write_expected_diagnostic;
 
 static SERIAL: Mutex<()> = Mutex::const_new(());
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    #[serde(default)]
-    projects: BTreeMap<String, BTreeMap<EntityKey, Record>>,
-    unmapped: Vec<String>,
-    #[serde(default)]
-    sidecars: BTreeMap<String, migration::Sidecar>,
-    #[serde(default)]
-    migration: migration::Migration,
-    #[serde(default)]
-    annotations: BTreeMap<String, migration::AnnotationInventory>,
-    // Local-only Git common directories, keyed by project and thread.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    anchor_repositories: BTreeMap<String, BTreeMap<Uuid, std::path::PathBuf>>,
-    // Checkout identity is local and distinct from the shared ref namespace.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    anchor_checkouts: BTreeMap<String, BTreeMap<Uuid, String>>,
-    // Chats the last active-only history read hid, so a reopened sidebar
-    // filters cached rows before its next read returns.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    history_exclusions: BTreeMap<String, Vec<String>>,
-}
-
-impl Catalog {
-    fn records(&self, project: &str) -> impl Iterator<Item = (&EntityKey, &Record)> {
-        self.projects
-            .get(project)
-            .into_iter()
-            .flat_map(|records| records.iter())
+use vertebrae_chat_runtime::account_catalog::{entity, update, Catalog};
+impl From<vertebrae_chat_runtime::account_catalog::CommandError> for CommandError {
+    fn from(_: vertebrae_chat_runtime::account_catalog::CommandError) -> Self {
+        error()
     }
-
-    fn record(&self, project: &str, id: &EntityKey) -> Option<&Record> {
-        self.projects.get(project)?.get(id)
-    }
-
-    #[cfg(test)]
-    fn record_mut(&mut self, project: &str, id: &EntityKey) -> Option<&mut Record> {
-        self.projects.get_mut(project)?.get_mut(id)
-    }
-
-    fn upsert(&mut self, project: &str, id: &EntityKey) -> &mut Record {
-        self.projects
-            .entry(project.into())
-            .or_default()
-            .entry(id.clone())
-            .or_default()
-    }
-
-    fn chat(&self, project: &str, id: &str) -> Option<&Record> {
-        self.record(project, &EntityKey::chat(id))
-    }
-
-    fn set_unmapped(&mut self, unmapped: Vec<String>) -> Mutation {
-        if self.unmapped == unmapped {
-            return Mutation::Unchanged;
-        }
-        self.unmapped = unmapped;
-        Mutation::Changed
-    }
-
-    fn set_history_exclusions(&mut self, project: &str, excluded_ids: Vec<String>) -> Mutation {
-        if excluded_ids.is_empty() {
-            return if self.history_exclusions.remove(project).is_some() {
-                Mutation::Changed
-            } else {
-                Mutation::Unchanged
-            };
-        }
-        update(
-            &mut self.history_exclusions,
-            project.to_owned(),
-            excluded_ids,
-        )
-    }
-
-    fn offline(&self, project: &str) {
-        let pending = self
-            .records(project)
-            .filter(|(_, r)| r.is_pending())
-            .count();
-        tracing::info!(
-            pending,
-            unmapped = self.unmapped.len(),
-            "chat_catalog_offline"
-        );
-    }
-}
-
-fn update<T: PartialEq>(map: &mut BTreeMap<String, T>, id: String, value: T) -> Mutation {
-    if map.get(&id) == Some(&value) {
-        return Mutation::Unchanged;
-    }
-    map.insert(id, value);
-    Mutation::Changed
 }
 
 fn error() -> CommandError {
@@ -159,7 +70,7 @@ fn key(project: &str, chat: &str) -> String {
 /// The GUI serializes catalog writers with SERIAL and index writers with INDEX_SERIAL.
 /// The application data directory is trusted and owned by this user.
 pub(super) fn durable_write(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
-    crate::private_file::replace(path, bytes).map_err(|_| error())
+    crate::local_chat::catalog_transport::write(path, bytes)
 }
 
 async fn lock_file(root: &Path, name: &str) -> Result<fs::File, CommandError> {
@@ -333,10 +244,9 @@ pub async fn export_local_chat_catalog_diagnostic(
 }
 
 fn read_catalog_versioned(path: &Path) -> Result<(Catalog, bool), CommandError> {
-    match fs::read(path) {
-        Ok(bytes) => storage::decode_versioned(&bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Catalog::default(), false)),
-        Err(_) => Err(error()),
+    match crate::local_chat::catalog_transport::read(path)? {
+        Some(bytes) => storage::decode_versioned(&bytes),
+        None => Ok((Catalog::default(), false)),
     }
 }
 
@@ -396,7 +306,10 @@ struct Recovery {
 }
 
 fn root() -> Result<std::path::PathBuf, CommandError> {
-    let root = vertebrae_installer::data_dir().map_err(|_| error())?;
+    let root = crate::local_daemon::worktree_directory()
+        .map(Ok)
+        .unwrap_or_else(vertebrae_installer::data_dir)
+        .map_err(|_| error())?;
     fs::create_dir_all(&root).map_err(|_| error())?;
     Ok(root)
 }
@@ -469,7 +382,8 @@ impl CatalogAccess {
     }
 }
 
-/// Hydrate the owner-scoped disk cache without contacting Sacrum.
+/// Register a new credential before the first offline edit or CDC event.
+/// Known credentials hydrate entirely from the cached scope.
 pub(crate) async fn hydrate_cached(
     state: &AppState,
     sessions: &mut Vec<LocalChatSessionIndexEntry>,
@@ -478,7 +392,7 @@ pub(crate) async fn hydrate_cached(
         return Ok(());
     };
     let ownership = read_ownership(&access.root)?;
-    let Ok(scope) = scope_identity(&access.root, &access.client, &access.machine, false).await
+    let Ok(scope) = scope_identity(&access.root, &access.client, &access.machine, true).await
     else {
         sessions.retain(|session| !ownership.contains_key(&session.id));
         return Ok(());
@@ -500,35 +414,10 @@ fn read_ownership(root: &Path) -> Result<BTreeMap<String, String>, CommandError>
 }
 
 fn read_mapping(path: &Path) -> Result<BTreeMap<String, String>, CommandError> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| error()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(_) => Err(error()),
+    match crate::local_chat::catalog_transport::read(path)? {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| error()),
+        None => Ok(BTreeMap::new()),
     }
-}
-
-/// Send every configured project's pending catalog writes after reconnect.
-/// Mutation-only: never reads a catalog snapshot.
-#[tauri::command]
-#[specta::specta]
-pub async fn deliver_local_chat_catalog_outbox(
-    state: tauri::State<'_, AppState>,
-) -> Result<(), CommandError> {
-    let Some(access) = CatalogAccess::open(&state).await? else {
-        return Ok(());
-    };
-    let path = access.path(true).await?;
-    let mut store = DurableCatalog::load(path)?;
-    for project in state.project_config.get_projects() {
-        deliver_or_log(
-            &access.client,
-            &project.project_id,
-            &access.machine,
-            &mut store,
-        )
-        .await;
-    }
-    Ok(())
 }
 
 /// Delivery failures keep their intents on disk for the next attempt.
@@ -700,7 +589,7 @@ fn apply_local_projection(
             changed = changed.or(update(
                 &mut catalog.sidecars,
                 id.clone(),
-                migration::Sidecar::from_session(session),
+                migration::from_session(session),
             ));
         }
 
@@ -912,10 +801,20 @@ fn apply_entry(
         .catalog()
         .record(project, &id)
         .map(|record| record.visible().clone());
+    #[cfg(test)]
     if !store.observe(project, [entry]).is_changed() {
         return Ok(false);
     }
+    #[cfg(test)]
     store.commit(SaveTrigger::RealtimeCdc)?;
+    #[cfg(not(test))]
+    {
+        store.commit(SaveTrigger::RealtimeCdc)?;
+        if !crate::local_chat::catalog_transport::merge(store.path(), project, entry)? {
+            return Ok(false);
+        }
+        store.reload()?;
+    }
 
     let record = store.catalog().record(project, &id).ok_or_else(error)?;
     if previous.as_ref() == Some(record.visible()) {
@@ -934,10 +833,22 @@ pub(crate) async fn save_pending(
     state: &AppState,
     app: &tauri::AppHandle,
     path: &Path,
-    index: &mut crate::local_chat::session_index::LocalChatSessionIndex,
-    input: crate::local_chat::session_index::SaveLocalChatSessionIndexInput,
+    index: &mut crate::local_chat::session_projection::LocalChatSessionIndex,
+    input: crate::local_chat::session_projection::SaveLocalChatSessionIndexInput,
 ) -> Result<bool, CommandError> {
-    let previous = std::mem::replace(&mut index.sessions, input.sessions);
+    let previous = std::mem::take(&mut index.sessions);
+    index.sessions = input.sessions;
+    // Older clients send full snapshots without changedIds. For a delta,
+    // retain other pending sessions even while no account is configured.
+    if input.changed_ids.is_some() {
+        let supplied: BTreeSet<_> = index.sessions.iter().map(|row| row.id.clone()).collect();
+        index.sessions.extend(
+            previous
+                .iter()
+                .filter(|row| !supplied.contains(&row.id) && !input.deleted_ids.contains(&row.id))
+                .cloned(),
+        );
+    }
     let Some(access) = CatalogAccess::open(state).await? else {
         return Ok(false);
     };

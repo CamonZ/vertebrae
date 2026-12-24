@@ -6,7 +6,7 @@ use super::{
     GithubThreadPlacement, GithubThreadPosition, GithubUnplaceableReason,
 };
 use crate::{
-    commands::{chat_catalog::ReviewThreadSide, github::GithubFailure},
+    commands::{catalog_adapter::ReviewThreadSide, github::GithubFailure},
     review_anchors::{
         numbered_lines, open_head, place_published_anchors, AnchorError, PublishedAnchor,
         PublishedPlacement, ReviewLineRange, Source, Texts,

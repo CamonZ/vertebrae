@@ -11,7 +11,9 @@ fn boot_imports_once_and_preserves_legacy_chat() -> Result<(), Box<dyn std::erro
     let files = [
         (
             "local-chat-session-index.json",
-            r#"{"version":1,"sessions":[{"id":"chat","harness":"acp","providerResumeId":"resume","association":{"taskId":"ticket"}}]}"#,
+            r#"{"version":1,"sessions":[{"id":"chat","harness":"acp","providerResumeId":"resume","association":{"taskId":"ticket"}},
+            {"id":"selected","harness":"codex","association":{"selectedWorktree":"/repo/wt","branch":"feature"},
+            "providerId":"custom","selectedModelId":"model","titleConfidence":0.75,"label":"Second"}]}"#,
         ),
         (
             "local-chat-queues/chat.json",
@@ -40,6 +42,20 @@ fn boot_imports_once_and_preserves_legacy_chat() -> Result<(), Box<dyn std::erro
             chat.association_json.expect("association")["taskId"],
             "ticket"
         );
+        assert!(chat.catalog_metadata_json.is_none());
+        let selected = store
+            .get_conversation("selected")?
+            .expect("second conversation");
+        let metadata = selected.catalog_metadata_json.expect("catalog metadata");
+        assert_eq!(metadata["label"], "Second");
+        assert_eq!(metadata["providerId"], "custom");
+        assert_eq!(metadata["selectedModelId"], "model");
+        assert_eq!(metadata["titleConfidence"], 0.75);
+        assert_eq!(
+            selected.association_json.expect("checkout")["selectedWorktree"],
+            "/repo/wt"
+        );
+        assert!(store.list_queued_messages("selected")?.is_empty());
         assert!(chat.queue_paused);
         let queue = store.list_queued_messages("chat")?;
         assert_eq!(queue.len(), 1);
@@ -66,6 +82,51 @@ fn boot_rejects_broken_database_or_snapshot() -> std::io::Result<()> {
         fs::write(dir.path().join(name), "corrupt")?;
         fs::write(dir.path().join("local-chat-session-index.json"), "[]")?;
         assert!(LocalHost::in_data_dir(dir.path()).is_err(), "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_socket_merges_once_and_survives_restart() -> Result<(), Box<dyn std::error::Error>>
+{
+    use vertebrae_chat_runtime::{
+        ChatRuntimeClient, ChatRuntimeCommand as Command, ChatRuntimeCommandOutput as Reply,
+        UdsChatRuntimeClient,
+        account_catalog::entity::{EntityKey, Entry},
+        uds::{PathAuthorizer, resolve_socket_path},
+    };
+    let dir = tempdir()?;
+    let key = "a".repeat(64);
+    let path = dir.path().join(format!("chat-catalog-{key}.json"));
+    for first in [true, false] {
+        let host = LocalHost::in_data_dir(dir.path())?;
+        let server = host.bind_uds(dir.path(), PathAuthorizer::allow_all())?;
+        let client = UdsChatRuntimeClient::connect(&resolve_socket_path(dir.path())).await?;
+        let change = Command::MergeCatalog {
+            key: key.clone(),
+            project: "project".into(),
+            entry: Entry {
+                id: EntityKey::chat("chat"),
+                revision: 2,
+                payload: serde_json::json!({"deleted":true}),
+            },
+        };
+        assert_eq!(client.send_command(change).await?, Reply::Bool(first));
+        let Reply::String(raw) = client
+            .send_command(Command::ReadCatalog { key: key.clone() })
+            .await?
+        else {
+            return Err("missing account".into());
+        };
+        let doc: serde_json::Value = serde_json::from_str(&raw)?;
+        assert_eq!(
+            doc["projects"]["project"]["chat:chat"]["remote"]["payload"]["deleted"],
+            true
+        );
+        assert!(!path.exists());
+        drop(client);
+        server.shutdown().await;
+        host.shutdown().await;
     }
     Ok(())
 }

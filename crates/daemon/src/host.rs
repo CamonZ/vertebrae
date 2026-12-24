@@ -151,6 +151,7 @@ pub fn workflow_host_step(state: WorkflowHostState, event: WorkflowHostEvent) ->
 
 /// Always-on local peer hosting `crates/chat-runtime`.
 pub struct LocalHost {
+    catalog_worker: OnceLock<tokio::task::JoinHandle<()>>,
     manager: Arc<LocalChatSessionManager>,
     client: InProcessChatRuntimeClient,
     #[cfg(unix)]
@@ -208,8 +209,10 @@ impl LocalHost {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_micros() as u64;
-        let client = InProcessChatRuntimeClient::with_epoch(Arc::clone(&manager), epoch);
+        let client =
+            InProcessChatRuntimeClient::with_epoch(Arc::clone(&manager), epoch).with_live_catalog();
         Self {
+            catalog_worker: OnceLock::new(),
             manager,
             client,
             #[cfg(unix)]
@@ -246,12 +249,18 @@ impl LocalHost {
         let config = UdsServerConfig::new(socket_path)
             .with_ancestry_guard(self.ancestry_guard.clone())
             .with_path_authorizer(path_authorizer);
-        UdsChatRuntimeServer::bind(self.client.clone(), config)
+        let server = UdsChatRuntimeServer::bind(self.client.clone(), config)?;
+        self.catalog_worker
+            .get_or_init(|| self.client.spawn_catalog_worker());
+        Ok(server)
     }
 
     /// Gracefully shut down `LocalHost`: stop accepting new turns, settle or
     /// interrupt active work under a bounded timeout, and close child processes.
     pub async fn shutdown(&self) {
+        if let Some(worker) = self.catalog_worker.get() {
+            worker.abort();
+        }
         self.manager.shutdown().await;
     }
 }

@@ -244,12 +244,13 @@ async fn cascade_updates_open_changes(world: &mut GuiWorld) {
     // while keeping its catalog and runtime separate from the primary process.
     let home = peer_home();
     let source = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-    for entry in fs::read_dir(data_dir(&source)).unwrap() {
-        let entry = entry.unwrap();
-        if is_catalog(&entry.file_name().to_string_lossy()) {
-            fs::copy(entry.path(), data_dir(home.path()).join(entry.file_name())).unwrap();
-        }
-    }
+    let (scope, snapshot) = account_catalog(&source);
+    let peer_store = vertebrae_chat_runtime::store::LocalChatStore::open(
+        data_dir(home.path()).join("local-chat.db"),
+    )
+    .unwrap();
+    peer_store.save_catalog_document(&scope, &snapshot).unwrap();
+    drop(peer_store);
     let (_driver, address) = peer_driver(home.path(), &world.env["VTB_URL"]).await;
     let peer = peer_client(&address, home.path(), slug).await;
     listen_to_threads(&peer).await;
@@ -353,15 +354,18 @@ async fn review_thread_cdc_and_recovery(world: &mut GuiWorld) {
     expect_thread_event(&peer, project, removed, false).await;
     peer.close().await.unwrap();
 
-    let data = data_dir(home.path());
-    for entry in fs::read_dir(&data).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if is_catalog(&name) {
-            fs::remove_file(entry.path()).unwrap();
-        }
-    }
+    let (scope, _) = account_catalog(home.path());
+    let database = rusqlite::Connection::open(data_dir(home.path()).join("local-chat.db")).unwrap();
+    assert_eq!(
+        database
+            .execute(
+                "DELETE FROM catalog_sidecars WHERE kind='catalog_document' AND sidecar_key=?1",
+                [scope]
+            )
+            .unwrap(),
+        1
+    );
+    drop(database);
 
     let peer = peer_client(&address, home.path(), slug).await;
     listen_to_threads(&peer).await;
@@ -409,26 +413,27 @@ async fn review_thread_cdc_and_recovery(world: &mut GuiWorld) {
     peer.close().await.unwrap();
 }
 
-fn is_catalog(file: &str) -> bool {
-    file.strip_prefix("chat-catalog-")
-        .and_then(|suffix| suffix.strip_suffix(".json"))
-        .is_some_and(|scope| {
-            scope.len() == 64 && scope.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+fn account_catalog(home: &Path) -> (String, Value) {
+    let db = rusqlite::Connection::open_with_flags(
+        data_dir(home).join("local-chat.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let (scope, raw):(String,String) = db.query_row(
+        "SELECT sidecar_key,value_json FROM catalog_sidecars WHERE kind='catalog_document' AND length(sidecar_key)=64 AND sidecar_key NOT GLOB '*[^0-9a-fA-F]*'",
+        [],|row|Ok((row.get(0)?,row.get(1)?))
+    ).expect("account catalog exists");
+    (scope, serde_json::from_str(&raw).unwrap())
 }
 
 fn read_catalog(home: &Path, diagnostics: bool) -> Value {
-    let path = fs::read_dir(data_dir(home))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| is_catalog(path.file_name().unwrap().to_str().unwrap()))
-        .expect("account catalog exists");
-    let path = if diagnostics {
-        path.with_extension("expected.json")
+    let (scope, snapshot) = account_catalog(home);
+    if diagnostics {
+        let path = data_dir(home).join(format!("chat-catalog-{scope}.expected.json"));
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     } else {
-        path
-    };
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        snapshot
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

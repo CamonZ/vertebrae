@@ -8,7 +8,7 @@ use super::super::{
     write_expected_diagnostic, EntityKind, HistoryQuery, ReviewThreadInput, ThreadId,
 };
 use super::*;
-use crate::commands::chat_catalog::{enqueue, exchange, load, merge, save};
+use crate::commands::catalog_adapter::{enqueue, exchange, load, merge, save};
 use hegel::{generators as gs, TestCase};
 use serde_json::Value;
 use std::collections::BTreeSet;

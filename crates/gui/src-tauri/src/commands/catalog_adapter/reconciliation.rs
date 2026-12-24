@@ -7,7 +7,6 @@
 //! account-scoped catalog file.
 
 use super::{
-    durable_write,
     entity::{EntityKey, RejectionCode},
     error, installation, migration, Catalog, CommandError,
 };
@@ -182,9 +181,10 @@ pub(super) fn write_expected_diagnostic(
     let root = catalog_path.parent().ok_or_else(error)?;
     let expected = build_diagnostic(root, state)?;
     let expected_path = catalog_path.with_extension("expected.json");
-    durable_write(
+    crate::private_file::replace(
         &expected_path,
         &serde_json::to_vec(&expected).map_err(|_| error())?,
-    )?;
+    )
+    .map_err(|_| error())?;
     Ok(expected_path)
 }

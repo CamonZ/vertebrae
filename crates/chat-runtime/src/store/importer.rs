@@ -79,6 +79,9 @@ where
             ImportStage::ImportSessionIndex => {
                 import_session_index(store, &options.data_dir, &now)?;
             }
+            ImportStage::BackfillCatalogMetadata => {
+                backfill_catalog_metadata(store, &snapshot_dir)?
+            }
             ImportStage::ImportCatalog => import_catalogs(store, &options.data_dir, &now)?,
             ImportStage::ImportQueues => import_queues(store, &options.data_dir, &now)?,
             ImportStage::ImportAcpTranscripts => {
@@ -858,6 +861,7 @@ fn apply_legacy_conversation_fields(record: &mut ConversationRecord, value: &Val
         .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok());
     record.parent_chat_id = get_opt_str(value, "parentChatId");
+    record.catalog_metadata_json = catalog_metadata(value);
     record.association_json = value.get("association").cloned();
     record.discussion_binding_json = value.get("discussionBinding").cloned();
     record.gate_json = value.get("gate").cloned();
@@ -883,4 +887,80 @@ fn truncate_raw(raw: &str) -> &str {
         end -= 1;
     }
     &raw[..end]
+}
+
+// A v1 database may have finished importing already. Recover only missing
+// metadata from the immutable snapshot, without replaying queues or resumes.
+fn backfill_catalog_metadata(store: &LocalChatStore, snapshot: &Path) -> Result<(), StoreError> {
+    if snapshot.try_exists()? {
+        for entry in fs::read_dir(snapshot)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let key = if name == "local-chat-session-index.json" {
+                "sessions"
+            } else if let Some(scope) = name
+                .strip_prefix("chat-catalog-")
+                .and_then(|s| s.strip_suffix(".json"))
+            {
+                if !matches!(scope, "accounts" | "ownership")
+                    && !(scope.len() == 64 && scope.bytes().all(|c| c.is_ascii_hexdigit()))
+                {
+                    continue;
+                }
+                scope
+            } else {
+                continue;
+            };
+            if entry.file_type()?.is_file() && store.catalog_document(key)?.is_none() {
+                if let Ok(value) = serde_json::from_slice(&fs::read(entry.path())?) {
+                    store.save_catalog_document(key, &value)?;
+                }
+            }
+        }
+    }
+    let path = snapshot.join("local-chat-session-index.json");
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let raw = fs::read(path)?;
+    // Malformed legacy input was quarantined by ImportSessionIndex.
+    let Ok(parsed) = serde_json::from_slice::<Value>(&raw) else {
+        return Ok(());
+    };
+    for entry in extract_session_index_entries(&parsed).unwrap_or_default() {
+        let (Some(id), Some(metadata)) = (entry["id"].as_str(), catalog_metadata(entry)) else {
+            continue;
+        };
+        store.with_conn(|conn| {
+            conn.execute(
+                "UPDATE conversations SET catalog_metadata_json = ?1
+                 WHERE id = ?2 AND catalog_metadata_json IS NULL",
+                params![metadata.to_string(), id],
+            )?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+pub(super) fn catalog_metadata(value: &Value) -> Option<Value> {
+    let mut metadata = serde_json::Map::new();
+    for key in [
+        "label",
+        "titleStatus",
+        "titleConfidence",
+        "titleUserMessageCount",
+        "providerId",
+        "selectedModelId",
+        "selectedReasoningEffort",
+        "selectedSpeedTier",
+        "selectedPersonality",
+        "permissionMode",
+    ] {
+        if let Some(field) = value.get(key) {
+            metadata.insert(key.to_owned(), field.clone());
+        }
+    }
+    (!metadata.is_empty()).then_some(Value::Object(metadata))
 }

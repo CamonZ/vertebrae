@@ -8,12 +8,12 @@ use crate::local_chat::{
     LocalChatAnnotation, LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind,
     LocalChatTurnSettings, StructuredRunRuntime,
 };
-use crate::local_chat::{replay, session_index};
+use crate::local_chat::{replay, session_projection};
 pub use replay::{
     LoadLocalChatSessionReplayInput, LoadLocalChatSessionReplayOutput, LocalChatChildSession,
 };
 use serde_json::Value;
-pub use session_index::{
+pub use session_projection::{
     LocalChatActivityStatus, LocalChatDiscussionBinding, LocalChatSessionIndexEntry,
     SaveLocalChatSessionIndexInput,
 };
@@ -306,7 +306,7 @@ pub async fn load_local_chat_session_index(
     chat_runtime: State<'_, DaemonChatRuntimeClient>,
     annotation_store: State<'_, LocalChatAnnotationStore>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    session_index::load_sessions(&state, &chat_runtime, &annotation_store, None).await
+    session_projection::load_sessions(&state, &chat_runtime, &annotation_store, None).await
 }
 
 /// Reload the index after a full catalog recovery. Reserved for migration and
@@ -319,7 +319,7 @@ pub async fn recover_local_chat_session_index(
     chat_runtime: State<'_, DaemonChatRuntimeClient>,
     annotation_store: State<'_, LocalChatAnnotationStore>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    session_index::load_sessions(&state, &chat_runtime, &annotation_store, Some(&app)).await
+    session_projection::load_sessions(&state, &chat_runtime, &annotation_store, Some(&app)).await
 }
 
 /// Save the app-managed local chat metadata index atomically.
@@ -332,7 +332,7 @@ pub async fn save_local_chat_session_index(
     annotation_store: State<'_, LocalChatAnnotationStore>,
     input: SaveLocalChatSessionIndexInput,
 ) -> Result<(), CommandError> {
-    session_index::save_sessions(&app, &state, &chat_runtime, &annotation_store, input).await
+    session_projection::save_sessions(&app, &state, &chat_runtime, &annotation_store, input).await
 }
 
 /// Load the Vertebrae-owned tool-call annotations of one chat session.

@@ -375,6 +375,22 @@ async fn headless_multi_turn_gate_chat_refresh_title_worktree_deltas_and_catalog
         .await
         .expect("send turn 1 message");
 
+    // A gate kickoff must neither replace the gate label nor consume a
+    // prompt slot before the first visible user message.
+    let hidden = title_sync
+        .on_user_prompt(TitlePromptContext {
+            conversation_id: conv_id,
+            backend_session_id: backend_id,
+            project_id: "proj-1",
+            harness: LocalChatHarnessKind::Claude,
+            working_dir: Some(worktree_path.clone()),
+            prompt: "  <vertebrae-hidden-turn>\nResolve the gate\n</vertebrae-hidden-turn>",
+        })
+        .await
+        .unwrap();
+    assert_eq!(hidden, None);
+    assert_eq!(title_sync.title(conv_id), None);
+
     let inferred = title_sync
         .on_user_prompt(TitlePromptContext {
             conversation_id: conv_id,

@@ -4,39 +4,10 @@
 //! remain local. Unknown annotation kinds are retained rather than guessed at.
 
 use super::*;
-use std::collections::BTreeSet;
 
 pub(super) const VERSION: u32 = 1;
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Migration {
-    #[serde(default)]
-    pub pending: BTreeMap<String, Value>,
-    #[serde(default)]
-    pub verified: BTreeSet<String>,
-    #[serde(default)]
-    pub version: u32,
-}
-
-#[derive(Default, Debug, Serialize, Deserialize, PartialEq)]
-pub(super) struct AnnotationInventory {
-    local_only: usize,
-    unsupported: usize,
-    malformed: usize,
-    #[serde(default)]
-    unavailable: bool,
-}
-
-impl AnnotationInventory {
-    pub(super) fn unavailable() -> Self {
-        Self {
-            unavailable: true,
-            ..Self::default()
-        }
-    }
-}
-
+pub(super) use vertebrae_chat_runtime::account_catalog::{AnnotationInventory, Sidecar};
 /// Inventory records without discarding damaged lines or inventing historical
 /// classifier provenance. The only current producer is the local Git recorder.
 pub(super) fn inventory_annotations(
@@ -91,35 +62,20 @@ pub(super) fn inventory_annotations(
     Ok(inventory)
 }
 
-/// Only the local portion of a session. Backend hydration supplies its summary.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Sidecar {
-    pub project_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discussion: Option<super::super::local_chat::LocalChatDiscussionBinding>,
-    pub association: Option<Value>,
-    pub gate: Option<crate::local_chat::LocalChatGateBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub steering_turn_ids: Option<BTreeMap<String, String>>,
-}
-
-impl Sidecar {
-    pub fn from_session(session: &LocalChatSessionIndexEntry) -> Self {
-        let mut association = session.association.clone();
-        if let Some(fields) = association.as_mut().and_then(Value::as_object_mut) {
-            for field in ["ticketId", "ticketTitle", "entityLevel"] {
-                fields.remove(field);
-            }
+pub(super) fn from_session(session: &LocalChatSessionIndexEntry) -> Sidecar {
+    let mut association = session.association.clone();
+    if let Some(fields) = association.as_mut().and_then(Value::as_object_mut) {
+        for field in ["ticketId", "ticketTitle", "entityLevel"] {
+            fields.remove(field);
         }
+    }
 
-        Self {
-            project_path: session.project_path.clone(),
-            discussion: session.discussion_binding.clone(),
-            association,
-            gate: session.gate.clone(),
-            steering_turn_ids: session.steering_turn_ids.clone(),
-        }
+    Sidecar {
+        project_path: session.project_path.clone(),
+        discussion: session.discussion_binding.clone(),
+        association,
+        gate: session.gate.clone(),
+        steering_turn_ids: session.steering_turn_ids.clone(),
     }
 }
 
@@ -189,7 +145,7 @@ pub(super) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry
                 chat == session.id
                     && catalog.chat(project, chat).is_some()
                     && catalog.migration.verified.contains(id)
-                    && *sidecar == Sidecar::from_session(session)
+                    && *sidecar == from_session(session)
             })
         })
 }
@@ -229,7 +185,7 @@ pub(super) async fn finish(
 
 pub(super) fn cleanup_index(root: &Path, catalog: &Catalog) -> Result<(), CommandError> {
     let path = root.join("local-chat-session-index.json");
-    use crate::local_chat::session_index::{remove_index, IndexFile};
+    use crate::local_chat::session_projection::{remove_index, IndexFile};
     let mut document = IndexFile::read(&path)?;
     let rows = document.rows()?;
     let before = rows.len();

@@ -436,7 +436,7 @@ async fn classify_scoped(
         return classify_cached(config, commands).await;
     };
     let (target, persisted) =
-        super::chat_catalog::load_classifications(state, &project_path, &session_id).await?;
+        super::catalog_adapter::load_classifications(state, &project_path, &session_id).await?;
     let (output, additions) = classify_durable(config, commands, persisted).await?;
     if !additions.is_empty() {
         target.store(state, app, additions).await?;

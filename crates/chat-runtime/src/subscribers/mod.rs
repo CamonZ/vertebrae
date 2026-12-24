@@ -13,6 +13,7 @@
 //! without mutating durable local-chat files behind `crates/chat-runtime`'s back.
 
 pub mod gate_sync;
+pub mod live;
 pub mod title_sync;
 pub mod worktree_sync;
 
@@ -35,6 +36,12 @@ pub(crate) fn patch_chat_catalog_record(
     patch: Map<String, Value>,
     updated_at: String,
 ) {
+    // Title inference, gate refresh and recorder callbacks can finish together.
+    // Serialize the entire read/patch/write so each sees the previous fields.
+    let _edit = catalog
+        .subscriber_edits
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let existing = catalog.get_record(conversation_id);
     if existing.as_ref().is_some_and(|r| r.deleted) {
         return;
@@ -63,11 +70,21 @@ pub(crate) fn patch_chat_catalog_record(
         project_id.to_owned()
     };
 
+    if existing.as_ref().is_some_and(|record| {
+        record.project_id == effective_project_id
+            && serde_json::from_str::<Value>(&record.payload_json)
+                .ok()
+                .as_ref()
+                .and_then(Value::as_object)
+                == Some(&payload_obj)
+    }) {
+        return;
+    }
     let next_revision = existing
         .as_ref()
         .map_or(1, |r| r.revision.saturating_add(1));
 
-    let _ = catalog.upsert_local(
+    if let Err(error) = catalog.upsert_local(
         &effective_project_id,
         CatalogRecord {
             entity_key: conversation_id.to_owned(),
@@ -79,7 +96,9 @@ pub(crate) fn patch_chat_catalog_record(
             payload_json: Value::Object(payload_obj).to_string(),
             updated_at,
         },
-    );
+    ) {
+        tracing::warn!(%error,"failed to persist subscriber update");
+    }
 }
 
 pub use gate_sync::{

@@ -29,13 +29,13 @@ vi.mock("../stores/projectSelection", () => ({
   isCurrentProjectScopeGeneration: (value: number) => value === mocks.generation,
 }));
 
-import { useChatCatalogSync } from "./useChatCatalogSync";
+import { useCatalogProjection } from "./useCatalogProjection";
 
 const emit = (name: string, payload: unknown) => {
   act(() => { mocks.handlers.get(name)?.({ payload }); });
 };
 
-describe("useChatCatalogSync", () => {
+describe("useCatalogProjection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.generation = 1;
@@ -44,16 +44,16 @@ describe("useChatCatalogSync", () => {
     mocks.deliver.mockResolvedValue({ status: "ok", data: null });
   });
 
-  it("delivers outbox on startup/connect, recovers on reconnect & fallback events, and retries after error", async () => {
+  it("leaves delivery to the daemon on startup/connect, recovers on reconnect & fallback events, and retries after error", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mocks.refresh.mockRejectedValueOnce(new Error("secret transcript"));
 
-    renderHook(useChatCatalogSync);
-    await waitFor(() => { expect(mocks.deliver).toHaveBeenCalledTimes(1); });
+    renderHook(useCatalogProjection);
+    expect(mocks.deliver).not.toHaveBeenCalled();
     expect(mocks.refresh).not.toHaveBeenCalled();
 
     emit("websocket-state-changed", "connected");
-    await waitFor(() => { expect(mocks.deliver).toHaveBeenCalledTimes(2); });
+    expect(mocks.deliver).not.toHaveBeenCalled();
     expect(mocks.refresh).not.toHaveBeenCalled();
 
     emit("websocket-state-changed", "reconnecting");
@@ -71,7 +71,7 @@ describe("useChatCatalogSync", () => {
     let finish!: () => void;
     mocks.refresh.mockImplementationOnce(() => new Promise<void>((r) => { finish = r; }));
 
-    const { rerender, unmount } = renderHook(useChatCatalogSync);
+    const { rerender, unmount } = renderHook(useCatalogProjection);
     act(() => {
       for (let n = 0; n < 10; n++) mocks.handlers.get("chat-catalog-changed")?.({ payload: "" });
     });
@@ -96,7 +96,7 @@ describe("useChatCatalogSync", () => {
   });
 
   it("applies CDC entries incrementally and drops entries for retired scopes", () => {
-    const { rerender } = renderHook(useChatCatalogSync);
+    const { rerender } = renderHook(useCatalogProjection);
     const stale = mocks.handlers.get("chat-catalog-entry-changed");
     const session = { id: "chat", label: "Remote" };
 

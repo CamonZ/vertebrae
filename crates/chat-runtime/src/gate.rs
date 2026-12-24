@@ -1530,3 +1530,87 @@ mod binding_tests {
         );
     }
 }
+
+/// Resolve the current execution from the project-scoped Sacrum trace.
+pub(crate) struct SacrumGateAuthority;
+
+#[async_trait::async_trait]
+impl crate::subscribers::GateAuthority for SacrumGateAuthority {
+    async fn fetch_waiting_gate(
+        &self,
+        project: &str,
+        run: &str,
+        step: Option<&str>,
+    ) -> Result<Option<LocalChatGateBinding>, String> {
+        let service = load_project_sacrum_client(project).map_err(|e| e.to_string())?;
+        let id = run.parse().map_err(|_| "invalid task run")?;
+        let trace = service
+            .task_run_trace(id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(current) = trace
+            .task_runs
+            .iter()
+            .find(|r| r.id == id && r.project_id.to_string() == project)
+        else {
+            return Err("missing project task run".into());
+        };
+        if current.status != vertebrae_core::TaskRunStatus::Waiting {
+            return Ok(None);
+        }
+        let execution = current
+            .latest_step_execution_id
+            .ok_or("missing waiting execution")?;
+        let waiting = trace
+            .step_executions
+            .iter()
+            .find(|s| s.id == Some(execution) && s.task_run_id == Some(id))
+            .ok_or("missing execution trace")?;
+        if step.is_some_and(|expected| {
+            waiting.step_id.map(|s| s.to_string()).as_deref() != Some(expected)
+        }) || !matches!(
+            waiting.config,
+            Some(vertebrae_core::StepConfig::HumanInput(_))
+        ) {
+            return Ok(None);
+        }
+        let binding = LocalChatGateBinding {
+            project_id: Some(project.into()),
+            task_run_id: run.into(),
+            step_id: waiting.step_id,
+            step_name: waiting.step_name.clone(),
+            execution_id: execution.to_string(),
+            artifact: String::new(),
+            role: None,
+            question: None,
+            output_schema: None,
+            revision: None,
+            draftable: None,
+            draft: None,
+        };
+        canonical_gate_binding(trace, binding)
+            .map(Some)
+            .map_err(|e| e.to_string())
+    }
+
+    async fn verify_execution_waiting(
+        &self,
+        project: &str,
+        run: &str,
+        execution: &str,
+    ) -> Result<crate::subscribers::GateAuthorityCheck, String> {
+        use crate::subscribers::GateAuthorityCheck;
+        Ok(match self.fetch_waiting_gate(project, run, None).await? {
+            Some(gate) if gate.execution_id == execution => {
+                GateAuthorityCheck::Waiting(Box::new(gate))
+            }
+            Some(gate) => GateAuthorityCheck::Advanced {
+                current_execution_id: Some(gate.execution_id),
+                run_status: "waiting".into(),
+            },
+            None => GateAuthorityCheck::NotWaiting {
+                reason: "no waiting human input".into(),
+            },
+        })
+    }
+}

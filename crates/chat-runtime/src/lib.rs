@@ -15,6 +15,7 @@
     )
 )]
 
+pub mod account_catalog;
 pub mod acp_transcript;
 pub mod actor;
 pub mod annotations;

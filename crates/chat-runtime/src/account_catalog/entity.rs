@@ -8,23 +8,23 @@ use uuid::Uuid;
 use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct ChatId(pub(super) String);
+pub struct ChatId(pub String);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct ThreadId(pub(super) Uuid);
+pub struct ThreadId(pub Uuid);
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum EntityKey {
+pub enum EntityKey {
     Chat(ChatId),
     Thread(ThreadId),
 }
 
 impl EntityKey {
-    pub(super) fn chat(id: impl Into<String>) -> Self {
+    pub fn chat(id: impl Into<String>) -> Self {
         Self::Chat(ChatId(id.into()))
     }
 
-    pub(super) fn kind(&self) -> EntityKind {
+    pub fn kind(&self) -> EntityKind {
         match self {
             Self::Chat(_) => EntityKind::Chat,
             Self::Thread(_) => EntityKind::Thread,
@@ -63,26 +63,26 @@ impl<'de> Deserialize<'de> for EntityKey {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct Entry {
-    pub(super) id: EntityKey,
-    pub(super) revision: u64,
-    pub(super) payload: Value,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: EntityKey,
+    pub revision: u64,
+    pub payload: Value,
 }
 
 #[must_use]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Mutation {
+pub enum Mutation {
     Unchanged,
     Changed,
 }
 
 impl Mutation {
-    pub(super) fn is_changed(self) -> bool {
+    pub fn is_changed(self) -> bool {
         matches!(self, Self::Changed)
     }
 
-    pub(super) fn or(self, other: Self) -> Self {
+    pub fn or(self, other: Self) -> Self {
         match (self, other) {
             (Self::Changed, _) | (_, Self::Changed) => Self::Changed,
             (Self::Unchanged, Self::Unchanged) => Self::Unchanged,
@@ -92,13 +92,13 @@ impl Mutation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum RejectionCode {
+pub enum RejectionCode {
     InvalidPayload,
     NotFound,
 }
 
 impl RejectionCode {
-    pub(super) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::InvalidPayload => "invalid_payload",
             Self::NotFound => "not_found",
@@ -107,20 +107,20 @@ impl RejectionCode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PendingOrigin {
+pub enum PendingOrigin {
     LocalEdit,
     LegacyImport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum DeliveryStatus {
+pub enum DeliveryStatus {
     Queued,
     Conflicted,
     Rejected(RejectionCode),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Outbox {
+pub enum Outbox {
     /// No pending local intent. Retains the last mutation ID so v3 disk
     /// round-trips remain deterministic.
     Synced { last_mutation_id: String },
@@ -142,15 +142,15 @@ impl Default for Outbox {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Remote {
-    pub(super) revision: u64,
-    pub(super) payload: Value,
+pub struct Remote {
+    pub revision: u64,
+    pub payload: Value,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Record {
-    pub(super) remote: Remote,
-    pub(super) outbox: Outbox,
+pub struct Record {
+    pub remote: Remote,
+    pub outbox: Outbox,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -235,7 +235,7 @@ impl<'de> Deserialize<'de> for Record {
 }
 
 impl Record {
-    pub(super) fn from_wire_parts(
+    pub fn from_wire_parts(
         remote: Remote,
         desired: Option<Value>,
         mutation_id: String,
@@ -270,22 +270,22 @@ impl Record {
         Self { remote, outbox }
     }
 
-    pub(super) fn visible(&self) -> &Value {
+    pub fn visible(&self) -> &Value {
         self.desired().unwrap_or(&self.remote.payload)
     }
 
-    pub(super) fn desired(&self) -> Option<&Value> {
+    pub fn desired(&self) -> Option<&Value> {
         match &self.outbox {
             Outbox::Synced { .. } => None,
             Outbox::Pending { desired, .. } => Some(desired),
         }
     }
 
-    pub(super) fn is_pending(&self) -> bool {
+    pub fn is_pending(&self) -> bool {
         matches!(self.outbox, Outbox::Pending { .. })
     }
 
-    pub(super) fn is_conflicted(&self) -> bool {
+    pub fn is_conflicted(&self) -> bool {
         matches!(
             self.outbox,
             Outbox::Pending {
@@ -295,7 +295,7 @@ impl Record {
         )
     }
 
-    pub(super) fn is_import_only(&self) -> bool {
+    pub fn is_import_only(&self) -> bool {
         matches!(
             self.outbox,
             Outbox::Pending {
@@ -305,7 +305,7 @@ impl Record {
         )
     }
 
-    pub(super) fn rejection_code(&self) -> Option<RejectionCode> {
+    pub fn rejection_code(&self) -> Option<RejectionCode> {
         if let Outbox::Pending {
             status: DeliveryStatus::Rejected(code),
             ..
@@ -317,26 +317,25 @@ impl Record {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn mutation_id(&self) -> &str {
+    pub fn mutation_id(&self) -> &str {
         match &self.outbox {
             Outbox::Synced { last_mutation_id } => last_mutation_id,
             Outbox::Pending { mutation_id, .. } => mutation_id,
         }
     }
 
-    pub(super) fn tombstoned(&self) -> bool {
+    pub fn tombstoned(&self) -> bool {
         self.remote.payload["deleted"] == true || self.visible()["deleted"] == true
     }
 
-    pub(super) fn clear_intent(&mut self) {
+    pub fn clear_intent(&mut self) {
         if let Outbox::Pending { mutation_id, .. } = &mut self.outbox {
             let last_mutation_id = std::mem::take(mutation_id);
             self.outbox = Outbox::Synced { last_mutation_id };
         }
     }
 
-    pub(super) fn mark_conflicted(&mut self, rotate_mutation_id: bool) {
+    pub fn mark_conflicted(&mut self, rotate_mutation_id: bool) {
         if let Outbox::Pending {
             mutation_id,
             status,
@@ -350,13 +349,13 @@ impl Record {
         }
     }
 
-    pub(super) fn mark_rejected(&mut self, code: RejectionCode) {
+    pub fn mark_rejected(&mut self, code: RejectionCode) {
         if let Outbox::Pending { status, .. } = &mut self.outbox {
             *status = DeliveryStatus::Rejected(code);
         }
     }
 
-    pub(super) fn clear_rejection(&mut self) -> Mutation {
+    pub fn clear_rejection(&mut self) -> Mutation {
         if let Outbox::Pending { status, .. } = &mut self.outbox {
             if matches!(status, DeliveryStatus::Rejected(_)) {
                 *status = DeliveryStatus::Queued;
@@ -366,7 +365,7 @@ impl Record {
         Mutation::Unchanged
     }
 
-    pub(super) fn set_origin(&mut self, next: PendingOrigin) -> Mutation {
+    pub fn set_origin(&mut self, next: PendingOrigin) -> Mutation {
         if let Outbox::Pending { origin, .. } = &mut self.outbox {
             if *origin != next {
                 *origin = next;
@@ -377,16 +376,11 @@ impl Record {
     }
 }
 
-pub(super) fn enqueue(
-    catalog: &mut Catalog,
-    project: &str,
-    chat: &str,
-    payload: Value,
-) -> Mutation {
+pub fn enqueue(catalog: &mut Catalog, project: &str, chat: &str, payload: Value) -> Mutation {
     enqueue_entity(catalog, project, &EntityKey::chat(chat), payload)
 }
 
-pub(super) fn enqueue_entity(
+pub fn enqueue_entity(
     catalog: &mut Catalog,
     project: &str,
     id: &EntityKey,
@@ -414,19 +408,19 @@ pub(super) fn enqueue_entity(
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum MergeSource {
+pub enum MergeSource {
     Observed,
     Acknowledged,
 }
 
-pub(super) fn merge(catalog: &mut Catalog, project: &str, entry: Entry) -> Mutation {
+pub fn merge(catalog: &mut Catalog, project: &str, entry: Entry) -> Mutation {
     merge_entry(catalog, project, entry, MergeSource::Observed)
 }
 
 impl Catalog {
     /// The other project holding this chat at the highest revision. Owned, so
     /// the caller can relocate the chat while holding the answer.
-    pub(super) fn other_chat_owner(&self, project: &str, id: &EntityKey) -> Option<(String, u64)> {
+    pub fn other_chat_owner(&self, project: &str, id: &EntityKey) -> Option<(String, u64)> {
         if !matches!(id, EntityKey::Chat(_)) {
             return None;
         }
@@ -482,7 +476,7 @@ impl Catalog {
 
 /// Ignore stale rows and duplicate revisions. A physical delete can arrive
 /// with the revision of its last live row and still supersedes that row.
-pub(super) fn merge_entry(
+pub fn merge_entry(
     catalog: &mut Catalog,
     project: &str,
     entry: Entry,
@@ -544,7 +538,7 @@ pub(super) fn merge_entry(
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum EntityKind {
+pub enum EntityKind {
     Chat,
     Thread,
 }
@@ -557,7 +551,7 @@ impl EntityKind {
         }
     }
 
-    pub(super) fn key(self, raw: String) -> Result<EntityKey, CommandError> {
+    pub fn key(self, raw: String) -> Result<EntityKey, CommandError> {
         match self {
             Self::Chat => Ok(EntityKey::chat(raw)),
             Self::Thread => Uuid::parse_str(&raw)
@@ -566,28 +560,28 @@ impl EntityKind {
         }
     }
 
-    pub(super) fn mutation_operation(self) -> &'static str {
+    pub fn mutation_operation(self) -> &'static str {
         match self {
             Self::Chat => "PutChatCatalog",
             Self::Thread => "PutReviewThread",
         }
     }
 
-    pub(super) fn mutation(self) -> &'static str {
+    pub fn mutation(self) -> &'static str {
         match self {
             Self::Chat => "putChatCatalog",
             Self::Thread => "putReviewThread",
         }
     }
 
-    pub(super) fn field(self) -> &'static str {
+    pub fn field(self) -> &'static str {
         match self {
             Self::Chat => "chatId",
             Self::Thread => "threadId",
         }
     }
 
-    pub(super) fn scalar(self) -> &'static str {
+    pub fn scalar(self) -> &'static str {
         match self {
             Self::Chat => "String",
             Self::Thread => "Uuid4",
@@ -623,17 +617,17 @@ impl EntityKind {
 }
 
 #[derive(Deserialize)]
-pub(super) struct WireEntry {
+pub struct WireEntry {
     #[serde(rename = "projectId")]
-    pub(super) project: Option<String>,
+    pub project: Option<String>,
     #[serde(alias = "chatId", alias = "threadId")]
-    pub(super) id: String,
-    pub(super) revision: u64,
-    pub(super) payload: Value,
+    pub id: String,
+    pub revision: u64,
+    pub payload: Value,
 }
 
 impl WireEntry {
-    pub(super) fn into_entry(self, kind: EntityKind) -> Result<Entry, CommandError> {
+    pub fn into_entry(self, kind: EntityKind) -> Result<Entry, CommandError> {
         Ok(Entry {
             id: kind.key(self.id)?,
             revision: self.revision,
@@ -649,7 +643,7 @@ struct Page {
     next_cursor: Option<String>,
 }
 
-pub(super) async fn fetch_snapshot(
+pub async fn fetch_snapshot(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
@@ -658,7 +652,7 @@ pub(super) async fn fetch_snapshot(
     fetch_pages(client, project, machine, kind, true).await
 }
 
-pub(super) async fn fetch_pages(
+pub async fn fetch_pages(
     client: &GraphqlClient,
     project: &str,
     machine: &str,

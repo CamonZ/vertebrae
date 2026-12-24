@@ -1,7 +1,7 @@
 #![allow(unused_must_use)]
 
 use super::*;
-use crate::commands::chat_catalog::entity::Remote;
+use crate::commands::catalog_adapter::entity::Remote;
 use std::sync::{Arc, Mutex};
 use vertebrae_sacrum_client::SacrumConfig;
 use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
@@ -32,9 +32,7 @@ fn queue_session(catalog: &mut Catalog, session: &LocalChatSessionIndexEntry) ->
         "classifier_fingerprint": "c".repeat(64),
         "labels": []
     }]);
-    catalog
-        .sidecars
-        .insert(id.clone(), Sidecar::from_session(session));
+    catalog.sidecars.insert(id.clone(), from_session(session));
     queue(catalog, &id, payload.clone());
     enqueue(catalog, "project", &session.id, payload.clone());
     payload
@@ -143,7 +141,7 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     );
     assert_eq!(
         load(&path).unwrap().sidecars["project/chat"],
-        Sidecar::from_session(&chat)
+        from_session(&chat)
     );
     assert!(can_retire(restarted.catalog(), &chat));
     let mut recovered = Vec::new();

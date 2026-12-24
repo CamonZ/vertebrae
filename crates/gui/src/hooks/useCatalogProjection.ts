@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { commands, events } from "../bindings";
+import { events } from "../bindings";
 import {
   applyCatalogEntries,
   recoverCatalog,
@@ -16,12 +16,8 @@ interface CatalogEntryChanged {
   session: LocalChatSessionIndexEntry | null;
 }
 
-/**
- * Startup delivers pending writes from the cache. Reconnect and explicit
- * invalidation reconcile missed changes before replaying the outbox.
- * Ordinary CDC entries are already merged by the backend.
- */
-export function useChatCatalogSync() {
+/** Refresh the view after reconnect. The daemon owns outbox retries. */
+export function useCatalogProjection() {
   const generation = useProjectScopeGeneration();
   const needsRecovery = useRef(false);
 
@@ -59,16 +55,6 @@ export function useChatCatalogSync() {
       }
     };
 
-    const deliverOutbox = async () => {
-      try {
-        const result = await commands.deliverLocalChatCatalogOutbox();
-        if (result.status !== "ok")
-          console.warn("[ChatCatalogSync] outbox_delivery_failed");
-      } catch {
-        console.warn("[ChatCatalogSync] outbox_delivery_failed");
-      }
-    };
-
     const subscriptions = [
       listen<string>("websocket-state-changed", ({ payload }) => {
         if (!isCurrent()) return;
@@ -79,8 +65,6 @@ export function useChatCatalogSync() {
           if (needsRecovery.current) {
             needsRecovery.current = false;
             void recover();
-          } else {
-            void deliverOutbox();
           }
         }
       }),
@@ -96,7 +80,6 @@ export function useChatCatalogSync() {
       events.reviewThreadCatalogRecoveryNeeded.listen(() => void recover()),
     ];
 
-    if (!needsRecovery.current) void deliverOutbox();
 
     return () => {
       disposed = true;
