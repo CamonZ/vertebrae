@@ -176,7 +176,7 @@ export function resetDiscussions() {
   });
   mocked.checkReviewAnchorWorktree.mockResolvedValue(OK);
   mocked.createLocalChatSession.mockResolvedValue(OK);
-  mocked.sendLocalChatMessage.mockResolvedValue(OK);
+  mocked.sendLocalChatMessage.mockResolvedValue({status:"ok",data:true});
   mocked.interruptLocalChatTurn.mockResolvedValue(OK);
   mocked.mapReviewThreads.mockResolvedValue({ status: "ok", data: [] });
   mocked.putReviewThread.mockResolvedValue(OK);

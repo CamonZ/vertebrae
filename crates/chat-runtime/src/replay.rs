@@ -199,3 +199,52 @@ fn replay_page(
     captures.attach(request, &mut page.events, legacy.as_deref());
     Ok(Some(page))
 }
+
+/// Only original provider correlation is evidence. In particular, do not use
+/// replay_page's legacy timestamp-based file-history associations here.
+pub(crate) async fn completed_turn(
+    conversation: crate::store::ConversationRecord,
+    turn_id: String,
+) -> bool {
+    use vertebrae_core::session::CompletionStatus;
+    let harness = match conversation.harness.as_str() {
+        "claude" => LocalChatHarnessKind::Claude,
+        "codex" => LocalChatHarnessKind::Codex,
+        _ => return false,
+    };
+    let input = LoadLocalChatSessionReplayInput {
+        session_id: conversation.id,
+        harness,
+        provider_resume_id: conversation.provider_resume_id,
+        project_path: conversation.project_path.or(conversation.working_dir),
+        created_at: Some(conversation.created_at),
+        cursor: None,
+        limit: None,
+    };
+    let Some((kind, request)) = input.replay_request() else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || {
+        let factory = HarnessRuntimeFactory::new(HarnessFactoryConfig::default());
+        let page = TranscriptReplayPageRequest {
+            cursor: None,
+            limit: None,
+        };
+        let Ok(Some(page)) = factory.replay_transcript_page(kind, &request, &page) else {
+            return false;
+        };
+        page.events.iter().any(|event| {
+            event.stream_id == request.stream_id
+                && event.correlation.parent_tool_call_id.is_none()
+                && event
+                    .correlation
+                    .turn_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == turn_id)
+                && matches!(&event.payload, HarnessEventPayloadV1::TurnFinished(outcome)
+                    if outcome.status == CompletionStatus::Completed && outcome.error.is_none())
+        })
+    })
+    .await
+    .unwrap_or(false)
+}

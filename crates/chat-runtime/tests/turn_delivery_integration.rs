@@ -621,6 +621,10 @@ fn everystate_conform_jsonl_trace_for_retries_crashes_and_double_turn_ended() {
         lines.push(snapshot(&state, &dispatch_count).to_string());
     }
 
+    conform(&lines);
+}
+
+fn conform(lines: &[String]) {
     let dir = tempdir().expect("tempdir");
     let trace_path = dir.path().join("trace.jsonl");
     std::fs::write(&trace_path, lines.join("\n") + "\n").expect("write trace");
@@ -914,4 +918,292 @@ fn ensure_conversation_allows_turn_submission_without_prior_upsert() {
         effect,
         TurnDeliveryEffect::DispatchToProvider { request_id, .. } if request_id == "req-turn-2"
     )));
+}
+
+use vertebrae_chat_runtime::{
+    turn_delivery::{QueueAction, QueueView},
+    ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeCommandOutput, InProcessChatRuntimeClient,
+};
+
+async fn queue(client: &InProcessChatRuntimeClient, action: QueueAction) -> QueueView {
+    let out = client
+        .send_command(ChatRuntimeCommand::Queue {
+            backend_session_id: "backend".into(),
+            action,
+        })
+        .await
+        .expect("queue command");
+    let ChatRuntimeCommandOutput::Queue(view) = out else {
+        panic!("expected queue")
+    };
+    view
+}
+
+async fn send(client: &InProcessChatRuntimeClient, text: &str) -> bool {
+    let out = client
+        .send_command(ChatRuntimeCommand::SendMessage {
+            backend_session_id: "backend".into(),
+            content: text.into(),
+            settings: LocalChatTurnSettings::default(),
+        })
+        .await
+        .expect("send");
+    let ChatRuntimeCommandOutput::Bool(sent) = out else {
+        panic!("expected disposition")
+    };
+    sent
+}
+
+async fn open_client(
+    store: LocalChatStore,
+) -> (InProcessChatRuntimeClient, Arc<HeadlessTestAdapter>) {
+    let kind = LocalChatHarnessKind::Acp;
+    let backend_id = String::from("backend");
+    let conv_id = String::from("chat");
+    let adapter = Arc::new(HeadlessTestAdapter::new(kind));
+    let manager = LocalChatSessionManager::with_harnesses(vec![
+        Arc::clone(&adapter) as Arc<dyn LocalChatHarness>
+    ])
+    .with_store(store);
+    let client = InProcessChatRuntimeClient::new(Arc::new(manager));
+    client
+        .send_command(ChatRuntimeCommand::CreateSession(
+            CreateLocalChatSessionInput {
+                discussion: false,
+                backend_session_id: backend_id.clone(),
+                chat_session_id: conv_id.clone(),
+                project_id: None,
+                harness: kind,
+                provider_id: None,
+                working_dir: None,
+                recording_worktree: None,
+                recording_branch: None,
+                initial_prompt: None,
+                model_id: None,
+                reasoning_effort: None,
+                speed_tier: None,
+                permission_mode: None,
+                personality: None,
+                provider_resume_id: None,
+                gate: None,
+            },
+        ))
+        .await
+        .expect("create");
+    (client, adapter)
+}
+
+fn finish(adapter: &HeadlessTestAdapter, turn: &str, status: &str) {
+    let backend_id = String::from("backend");
+    let kind = LocalChatHarnessKind::Acp;
+    adapter.emit(LocalChatEvent::End(LocalChatSessionEndEvent {
+        backend_session_id: backend_id.clone(),
+        harness: kind,
+        turn_id: turn.to_string(),
+        thread_id: None,
+        is_root: true,
+        item_id: None,
+        result: "assistant reply 1".into(),
+        is_error: status == "failed",
+        completion_status: Some(status.into()),
+        duration_ms: 10,
+        cost_usd: 0.0,
+        num_turns: 1,
+        context_tokens: 0,
+        context_window: 0,
+    }));
+}
+
+#[tokio::test]
+async fn daemon_recovery_conforms_and_drains_once() {
+    let (_dir, store) = setup_store("chat", "acp");
+    let mut lines = Vec::new();
+    let observe = |view: &QueueView| observed(&store, view);
+    {
+        let (before, _adapter) = open_client(store.clone()).await;
+        lines.push(observe(&queue(&before, QueueAction::Inspect).await));
+        for r in ["r1", "r2", "r3"] {
+            before
+                .send_command(ChatRuntimeCommand::SubmitTurn {
+                    backend_session_id: "backend".into(),
+                    request_id: r.into(),
+                    content: r.into(),
+                    settings: LocalChatTurnSettings::default(),
+                })
+                .await
+                .expect("submit");
+            lines.push(observe(&queue(&before, QueueAction::Inspect).await));
+        }
+    }
+    let (client, adapter) = open_client(store.clone()).await;
+    for action in [
+        QueueAction::Inspect,
+        QueueAction::Resume,
+        QueueAction::Handled("r1".into()),
+        QueueAction::Resume,
+    ] {
+        let view = queue(&client, action).await;
+        lines.push(observe(&view));
+        if view.uncertain.is_some() {
+            assert!(adapter.sent_prompts.lock().expect("lock").is_empty());
+        }
+    }
+    assert_eq!(*adapter.sent_prompts.lock().expect("lock"), ["r2"]);
+    finish(&adapter, "second", "completed");
+    let view = queue(&client, QueueAction::Inspect).await;
+    assert!(view.waiting.is_empty());
+    assert_eq!(*adapter.sent_prompts.lock().expect("lock"), ["r2", "r3"]);
+    conform(&lines);
+}
+
+#[tokio::test]
+async fn daemon_endings_and_restart() {
+    for status in ["failed", "interrupted"] {
+        let (_dir, store) = setup_store("chat", "acp");
+        let mut coord = TurnDeliveryCoordinator::new("chat", store.clone(), 1);
+        coord.submit("old", "old", "now").expect("seed");
+        coord
+            .handle_event(
+                TurnDeliveryEvent::ProviderConfirmed {
+                    request_id: "old".into(),
+                    generation: 1,
+                    provider_turn_id: "confirmed".into(),
+                },
+                "now",
+            )
+            .expect("confirm");
+        let (client, adapter) = open_client(store).await;
+        assert!(!queue(&client, QueueAction::Inspect).await.active);
+        assert!(send(&client, "first").await);
+        finish(&adapter, "first", status);
+        assert!(send(&client, "second").await);
+        assert!(!send(&client, "third").await);
+        finish(&adapter, "second", status);
+        let paused = queue(&client, QueueAction::Inspect).await;
+        assert!(paused.paused && !paused.active);
+        let ids = paused.waiting.into_iter().map(|q| q.request_id).collect();
+        let view = queue(&client, QueueAction::Discard(ids)).await;
+        assert!(!view.paused && view.waiting.is_empty());
+        assert!(send(&client, "fourth").await);
+        assert_eq!(
+            *adapter.sent_prompts.lock().expect("lock"),
+            ["first", "second", "fourth"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_correlated_response_settles_uncertain() {
+    use vertebrae_chat_runtime::store::{TransitionWithTranscript, TurnAttemptState as Stored};
+    for linked in [false, true] {
+        let (_dir, store) = setup_store("chat", "acp");
+        let mut coordinator = TurnDeliveryCoordinator::new("chat", store.clone(), 1);
+        coordinator.submit("r1", "repeat", "now").expect("submit");
+        store.set_queue_paused("chat", true, "now").expect("pause");
+        acp_transcript::append_user_message(&store, "chat", "repeat", "now").expect("user");
+        store
+            .transition_attempt_and_append_transcript(&TransitionWithTranscript {
+                request_id: "r1",
+                next_state: Stored::Uncertain,
+                provider_turn_id: linked.then_some("provider"),
+                error_message: Some("lost"),
+                transcript_payload: Some(
+                    &json!({"kind":"assistant","text":"done","turnId":"provider"}),
+                ),
+                now: "now",
+            })
+            .expect("record");
+        let (client, adapter) = open_client(store).await;
+        let view = queue(&client, QueueAction::Inspect).await;
+        assert_eq!(view.uncertain.is_none(), linked);
+        if !linked {
+            let view = queue(&client, QueueAction::Retry("r1".into())).await;
+            assert_eq!(view.waiting.len(), 1);
+            assert_ne!(view.waiting[0].request_id, "r1");
+            assert!(adapter.sent_prompts.lock().expect("lock").is_empty());
+            queue(&client, QueueAction::Resume).await;
+            assert_eq!(*adapter.sent_prompts.lock().expect("lock"), ["repeat"]);
+        }
+    }
+}
+fn observed(store: &LocalChatStore, view: &QueueView) -> String {
+    let attempts = store.list_turn_attempts("chat").expect("attempts");
+    let active = attempts
+        .iter()
+        .find(|a| matches!(a.state.as_str(), "dispatched" | "confirmed"))
+        .map_or("none", |a| a.request_id.as_str());
+    let mut ledger = BTreeMap::from([
+        ("r1".to_string(), "unseen"),
+        ("r2".to_string(), "unseen"),
+        ("r3".to_string(), "unseen"),
+    ]);
+    for a in &attempts {
+        ledger.insert(
+            a.request_id.clone(),
+            if a.generation == 0 {
+                "discarded"
+            } else {
+                a.state.as_str()
+            },
+        );
+    }
+    for q in &view.waiting {
+        ledger.insert(q.request_id.clone(), "queued");
+    }
+    json!({"state":{"queuePaused":view.paused,"active":active,"queue":view.waiting.iter().map(|q|&q.request_id).collect::<Vec<_>>(),"ledger":ledger}}).to_string()
+}
+
+#[tokio::test]
+async fn paused_discard_conforms_through_client() {
+    for status in ["failed", "interrupted", "restart"] {
+        let (_dir, store) = setup_store("chat", "acp");
+        let (mut client, adapter) = open_client(store.clone()).await;
+        let mut lines = vec![observed(
+            &store,
+            &queue(&client, QueueAction::Inspect).await,
+        )];
+        for id in ["r1", "r2", "r3"] {
+            client
+                .send_command(ChatRuntimeCommand::SubmitTurn {
+                    backend_session_id: "backend".into(),
+                    request_id: id.into(),
+                    content: id.into(),
+                    settings: LocalChatTurnSettings::default(),
+                })
+                .await
+                .expect("submit");
+            lines.push(observed(
+                &store,
+                &queue(&client, QueueAction::Inspect).await,
+            ));
+        }
+        if status == "restart" {
+            adapter.emit(LocalChatEvent::TurnStarted(LocalChatTurnStartedEvent {
+                backend_session_id: "backend".into(),
+                harness: LocalChatHarnessKind::Acp,
+                turn_id: "provider".into(),
+                thread_id: None,
+                is_root: true,
+            }));
+            lines.push(observed(
+                &store,
+                &queue(&client, QueueAction::Inspect).await,
+            ));
+            drop(client);
+            (client, _) = open_client(store.clone()).await;
+        } else {
+            finish(&adapter, "provider", status);
+        }
+        let view = queue(&client, QueueAction::Inspect).await;
+        assert!(view.paused && !view.active);
+        lines.push(observed(&store, &view));
+        let cleared = queue(
+            &client,
+            QueueAction::Discard(vec!["r2".into(), "r3".into()]),
+        )
+        .await;
+        assert!(!cleared.paused && cleared.waiting.is_empty());
+        lines.push(observed(&store, &cleared));
+        conform(&lines);
+    }
 }

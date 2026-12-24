@@ -1019,6 +1019,17 @@ impl LocalChatSessionManager {
         result
     }
 
+    pub async fn queue(
+        &self,
+        backend_session_id: &str,
+        action: crate::turn_delivery::QueueAction,
+    ) -> Result<crate::turn_delivery::QueueView, LocalChatSessionError> {
+        let _lifecycle = self.lifecycle_gate.read().await;
+        self.conversation_handle(backend_session_id)?
+            .queue(action)
+            .await
+    }
+
     /// Discard an unsent queued message by `request_id` without ever writing it
     /// to the ACP transcript or dispatching it to a provider.
     pub async fn discard_queued_turn(

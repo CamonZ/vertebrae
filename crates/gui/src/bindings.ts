@@ -1159,7 +1159,7 @@ async openLocalFile(input: OpenLocalFileInput) : Promise<Result<null, CommandErr
 /**
  * Create a provider-neutral local chat session.
  */
-async createLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Result<null, LocalChatSessionError>> {
+async createLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Result<QueueView | null, LocalChatSessionError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_local_chat_session", { input }) };
 } catch (e) {
@@ -1215,9 +1215,17 @@ async humanInputGateFields(outputSchema: JsonValue) : Promise<GateField[]> {
 /**
  * Send a message to a provider-neutral local chat session.
  */
-async sendLocalChatMessage(backendSessionId: string, content: string, settings: LocalChatTurnSettings | null) : Promise<Result<null, LocalChatSessionError>> {
+async sendLocalChatMessage(backendSessionId: string, content: string, settings: LocalChatTurnSettings | null) : Promise<Result<boolean, LocalChatSessionError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("send_local_chat_message", { backendSessionId, content, settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async localChatDeliveryQueue(backendSessionId: string, action: QueueAction) : Promise<Result<QueueView, LocalChatSessionError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("local_chat_delivery_queue", { backendSessionId, action }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3757,6 +3765,12 @@ export type PublishedPr = {
  */
 repo: string; number: number; headOid: string; baseOid: string }
 export type QuestionPresentation = "approval" | "fixed_choice"
+export type QueueAction = "Inspect" | "Resume" | { Discard: string[] } | { Handled: string } | { Retry: string }
+export type QueueView = { reason: string | null; waiting: QueuedPrompt[]; uncertain: QueuedPrompt | null; paused: boolean; active: boolean }
+/**
+ * A queued prompt waiting for its turn in strict FIFO order.
+ */
+export type QueuedPrompt = { request_id: string; prompt: string }
 export type RecoveredAcpMessage = { user: boolean; text: string }
 /**
  * One use of a symbol's name that may refer to it.

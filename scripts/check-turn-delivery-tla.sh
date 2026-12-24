@@ -25,3 +25,14 @@ if failure["status"] != "invariant" or failure["name"] != "DispatchedAtMostOnce"
 print("Broken TurnDelivery model violated DispatchedAtMostOnce as expected")
 ' <<< "$result"
 python3 ../../scripts/check-lifecycle.py
+
+status=0
+result=$(check_model TurnDeliveryStuck.cfg) || status=$?
+[[ $status == 13 ]]
+python3 -c '
+import json, sys
+failure = json.load(sys.stdin)
+if failure["status"] != "liveness" or failure["name"] != "Progress" or not failure["trace"]:
+    sys.exit(f"Unexpected counterexample: {failure}")
+print("Disabling recovery violated Progress as expected")
+' <<< "$result"

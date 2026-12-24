@@ -248,6 +248,10 @@ pub(crate) enum ConversationActorMessage {
     ProviderCrashed {
         reason: String,
     },
+    Queue {
+        action: crate::turn_delivery::QueueAction,
+        reply: oneshot::Sender<Result<crate::turn_delivery::QueueView, LocalChatSessionError>>,
+    },
     DiscardQueued {
         request_id: String,
         reply: oneshot::Sender<Result<(), LocalChatSessionError>>,
@@ -519,6 +523,22 @@ impl ConversationHandle {
         })?
     }
 
+    pub(crate) async fn queue(
+        &self,
+        action: crate::turn_delivery::QueueAction,
+    ) -> Result<crate::turn_delivery::QueueView, LocalChatSessionError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ConversationActorMessage::Queue { action, reply })
+            .await
+            .map_err(|_| {
+                LocalChatSessionError::SessionNotFound("conversation actor closed".into())
+            })?;
+        rx.await.map_err(|_| {
+            LocalChatSessionError::SessionNotFound("conversation actor dropped".into())
+        })?
+    }
+
     pub(crate) async fn discard_queued(
         &self,
         request_id: String,
@@ -691,18 +711,16 @@ enum ActorDelivery {
 }
 
 impl ActorDelivery {
-    fn new(conversation_id: String, store: Option<LocalChatStore>, now: &str) -> Self {
+    fn new(
+        conversation_id: String,
+        store: Option<LocalChatStore>,
+        now: &str,
+    ) -> Result<Self, crate::store::StoreError> {
         match store {
             Some(store) => {
-                match TurnDeliveryCoordinator::open(conversation_id.clone(), store.clone(), 1, now)
-                {
-                    Ok(coord) => Self::Persistent(coord),
-                    Err(_) => {
-                        Self::Persistent(TurnDeliveryCoordinator::new(conversation_id, store, 1))
-                    }
-                }
+                TurnDeliveryCoordinator::open(conversation_id, store, 1, now).map(Self::Persistent)
             }
-            None => Self::InMemory(TurnDeliveryState::new(1)),
+            None => Ok(Self::InMemory(TurnDeliveryState::new(1))),
         }
     }
 
@@ -804,7 +822,13 @@ async fn run_conversation_actor(
     on_cleanup: Arc<dyn Fn() + Send + Sync>,
     mut rx: mpsc::Receiver<ConversationActorMessage>,
 ) {
-    let mut delivery = ActorDelivery::new(conversation_id.clone(), store.clone(), &actor_now_iso());
+    // Never replace an unreadable durable ledger with a fresh one.
+    let Ok(mut delivery) =
+        ActorDelivery::new(conversation_id.clone(), store.clone(), &actor_now_iso())
+    else {
+        return;
+    };
+
     loop {
         let msg = tokio::select! {
             biased;
@@ -887,44 +911,20 @@ async fn run_conversation_actor(
                 let now = actor_now_iso();
                 let submitted = delivery.submit(request_id, content, &now);
                 match submitted {
-                    Ok((accepted, effects)) => {
-                        for effect in effects {
-                            if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
-                                let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
-                                if state.harness_kind == LocalChatHarnessKind::Acp {
-                                    if let Some(store) = &store {
-                                        let now = actor_now_iso();
-                                        let _ = crate::acp_transcript::append_user_message(
-                                            store,
-                                            &conversation_id,
-                                            &prompt,
-                                            &now,
-                                        );
-                                    }
-                                }
-                                begin_dispatch(&routing).await;
-                                if let Err(error) = harness
-                                    .send_message(&state.session_id, &prompt, settings.clone())
-                                    .await
-                                {
-                                    routing
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                        .active = false;
-                                    let gen = delivery.state().generation;
-                                    let _ = delivery.handle_event(
-                                        TurnDeliveryEvent::ProviderCrashed {
-                                            generation: gen,
-                                            reason: error.to_string(),
-                                        },
-                                        &actor_now_iso(),
-                                    );
-                                    let _ = conversation_step(
-                                        &mut state,
-                                        ConversationEvent::TurnSettled,
-                                    );
-                                }
-                            }
+                    Ok((mut accepted, effects)) => {
+                        dispatch_turn(
+                            effects,
+                            settings,
+                            &mut state,
+                            store.as_ref(),
+                            &conversation_id,
+                            &routing,
+                            &harness,
+                            &mut delivery,
+                        )
+                        .await;
+                        if let Some(recorded) = delivery.state().ledger.get(&accepted.request_id) {
+                            accepted.state = recorded.clone();
                         }
                         let _ = reply.send(Ok(accepted));
                     }
@@ -951,48 +951,17 @@ async fn run_conversation_actor(
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .pending_commit = false;
-                        for effect in effects {
-                            if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
-                                let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
-                                if state.harness_kind == LocalChatHarnessKind::Acp {
-                                    if let Some(store) = &store {
-                                        let now = actor_now_iso();
-                                        let _ = crate::acp_transcript::append_user_message(
-                                            store,
-                                            &conversation_id,
-                                            &prompt,
-                                            &now,
-                                        );
-                                    }
-                                }
-                                begin_dispatch(&routing).await;
-                                if let Err(error) = harness
-                                    .send_message(
-                                        &state.session_id,
-                                        &prompt,
-                                        LocalChatTurnSettings::default(),
-                                    )
-                                    .await
-                                {
-                                    routing
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                        .active = false;
-                                    let gen = delivery.state().generation;
-                                    let _ = delivery.handle_event(
-                                        TurnDeliveryEvent::ProviderCrashed {
-                                            generation: gen,
-                                            reason: error.to_string(),
-                                        },
-                                        &actor_now_iso(),
-                                    );
-                                    let _ = conversation_step(
-                                        &mut state,
-                                        ConversationEvent::TurnSettled,
-                                    );
-                                }
-                            }
-                        }
+                        dispatch_turn(
+                            effects,
+                            LocalChatTurnSettings::default(),
+                            &mut state,
+                            store.as_ref(),
+                            &conversation_id,
+                            &routing,
+                            &harness,
+                            &mut delivery,
+                        )
+                        .await;
                     }
                 }
             }
@@ -1026,6 +995,36 @@ async fn run_conversation_actor(
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .pending_commit = false;
+                }
+            }
+            ConversationActorMessage::Queue { action, reply } => {
+                let result = match &mut delivery {
+                    ActorDelivery::Persistent(coord) => coord
+                        .recover(action, &actor_now_iso())
+                        .await
+                        .map_err(|e| LocalChatSessionError::SendFailed(e.to_string())),
+                    ActorDelivery::InMemory(_) => Err(LocalChatSessionError::SendFailed(
+                        "Queue requires durable storage".into(),
+                    )),
+                };
+                match result {
+                    Ok((view, effects)) => {
+                        dispatch_turn(
+                            effects,
+                            LocalChatTurnSettings::default(),
+                            &mut state,
+                            store.as_ref(),
+                            &conversation_id,
+                            &routing,
+                            &harness,
+                            &mut delivery,
+                        )
+                        .await;
+                        let _ = reply.send(Ok(view));
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                    }
                 }
             }
             ConversationActorMessage::DiscardQueued { request_id, reply } => {
@@ -1212,6 +1211,54 @@ async fn execute_terminal_effects(
         }
     }
     result
+}
+
+#[allow(clippy::too_many_arguments)] // Borrow the actor resources without cloning ownership.
+async fn dispatch_turn(
+    effects: Vec<TurnDeliveryEffect>,
+    settings: LocalChatTurnSettings,
+    state: &mut ConversationState,
+    store: Option<&LocalChatStore>,
+    conversation_id: &str,
+    routing: &std::sync::Mutex<Routing>,
+    harness: &Arc<dyn LocalChatHarness>,
+    delivery: &mut ActorDelivery,
+) {
+    for effect in effects {
+        if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
+            let _ = conversation_step(state, ConversationEvent::SendTurn);
+            if state.harness_kind == LocalChatHarnessKind::Acp {
+                if let Some(store) = store {
+                    let now = actor_now_iso();
+                    let _ = crate::acp_transcript::append_user_message(
+                        store,
+                        conversation_id,
+                        &prompt,
+                        &now,
+                    );
+                }
+            }
+            begin_dispatch(routing).await;
+            if let Err(error) = harness
+                .send_message(&state.session_id, &prompt, settings.clone())
+                .await
+            {
+                routing
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .active = false;
+                let gen = delivery.state().generation;
+                let _ = delivery.handle_event(
+                    TurnDeliveryEvent::ProviderCrashed {
+                        generation: gen,
+                        reason: error.to_string(),
+                    },
+                    &actor_now_iso(),
+                );
+                let _ = conversation_step(state, ConversationEvent::TurnSettled);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

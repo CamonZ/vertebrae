@@ -42,7 +42,7 @@ it("handles start failure, send queueing, settled-before-reply, missing backend,
   expect(result.current.session).toMatchObject({ phase: { kind: "error", backend: null, turn: null } });
 
   act(() => { store().setBackendSessionId(id, "backend"); store().setSessionLifecycle(id, "idle"); store().setSessionSelectedModel(id, "model"); });
-  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue(ok);
+  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status:"ok", data:true } as const);
   await act(async () => { await result.current.sendMessage("one"); await result.current.sendMessage("two"); });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send).toHaveBeenNthCalledWith(1, "backend", "one", expect.objectContaining({ model_id: "model" }));
@@ -52,7 +52,7 @@ it("handles start failure, send queueing, settled-before-reply, missing backend,
   expect(await flushNextQueuedMessage(id)).toBe(false);
 
   act(() => { store().clearQueuedMessages(id); store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); });
-  send.mockImplementationOnce(() => { store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); return Promise.resolve(ok); });
+  send.mockImplementationOnce(() => { store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); return Promise.resolve({ status:"ok", data:true } as const); });
   await act(async () => { await result.current.sendMessage("hello"); });
   expect(result.current.session).toMatchObject({ phase: { kind: "idle", turn: null, backend: "backend" } });
 
@@ -151,7 +151,7 @@ it("guards open, title inference/regeneration across project generations, and AC
 
   setProvider("acp", "backend");
   store().enqueueQueuedMessage(id, "first");
-  const send = vi.spyOn(commands, "sendLocalChatMessage").mockImplementation(() => { store().clearQueuedMessages(id); store().enqueueQueuedMessage(id, "first"); return Promise.resolve(ok); });
+  const send = vi.spyOn(commands, "sendLocalChatMessage").mockImplementation(() => { store().clearQueuedMessages(id); store().enqueueQueuedMessage(id, "first"); return Promise.resolve({ status:"ok", data:true } as const); });
   const first = flushNextQueuedMessage(id);
   expect(await flushNextQueuedMessage(id)).toBe(false);
   expect(await first).toBe(true);
@@ -180,4 +180,23 @@ it("waits for launch and surfaces a rejected follow-up without replacing the act
   expect(current().messages.at(-1)).toMatchObject({ kind: "error", message: "offline" });
   expect(phaseOf(current()).kind).toBe("streaming");
   expect(current().queuedMessages ?? []).toEqual([]);
+});
+
+it("settles a queued daemon acknowledgement without starting generation", async () => {
+  vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({status:"ok", data:false});
+  const {result} = renderHook(() => useLocalChat(id));
+  await act(async () => { await result.current.sendMessage("waiting"); });
+  expect(current().phase).toMatchObject({kind:"idle",turn:null});
+  expect(current().queuedMessages ?? []).toEqual([]);
+});
+
+it("releases a restored draft once the paused daemon owns it", async () => {
+  setProvider("acp", "backend");
+  store().enqueueQueuedMessage(id, "restored");
+  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({status:"ok", data:false});
+  expect(await flushNextQueuedMessage(id, true)).toBe(true);
+  expect(current().queuedMessages ?? []).toEqual([]);
+  expect(await flushNextQueuedMessage(id, true)).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(current().phase).toMatchObject({kind:"idle",turn:null});
 });
