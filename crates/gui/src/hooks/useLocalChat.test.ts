@@ -44,8 +44,12 @@ it("handles start failure, send queueing, settled-before-reply, missing backend,
   act(() => { store().setBackendSessionId(id, "backend"); store().setSessionLifecycle(id, "idle"); store().setSessionSelectedModel(id, "model"); });
   const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue(ok);
   await act(async () => { await result.current.sendMessage("one"); await result.current.sendMessage("two"); });
-  expect(send).toHaveBeenCalledExactlyOnceWith("backend", "one", expect.objectContaining({ model_id: "model" }));
-  expect(result.current.session?.queuedMessages).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenNthCalledWith(1, "backend", "one", expect.objectContaining({ model_id: "model" }));
+  expect(send).toHaveBeenNthCalledWith(2, "backend", "two", expect.objectContaining({ model_id: "model" }));
+  expect(current().queuedMessages ?? []).toEqual([]);
+  expect(current().messages.at(-1)).toMatchObject({ kind: "user", text: "two" });
+  expect(await flushNextQueuedMessage(id)).toBe(false);
 
   act(() => { store().clearQueuedMessages(id); store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); });
   send.mockImplementationOnce(() => { store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); return Promise.resolve(ok); });
@@ -154,4 +158,26 @@ it("guards open, title inference/regeneration across project generations, and AC
   expect(send).toHaveBeenCalledTimes(1);
   expect(current().queuedMessages).toEqual(["first"]);
   expect(current().phase?.delivery).toBeUndefined();
+});
+
+it("waits for launch and surfaces a rejected follow-up without replacing the active turn", async () => {
+  setProvider("claude", null);
+  let finishLaunch: () => void = () => { throw new Error("launch not started"); };
+  const started = new Promise<typeof ok>((resolve) => { finishLaunch = () => { resolve(ok); }; });
+  vi.spyOn(commands, "createLocalChatSession").mockReturnValue(started);
+  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status: "error", error: { SendFailed: "offline" } });
+  const { result } = renderHook(() => useLocalChat(id));
+  await act(async () => {
+    const launch = result.current.startSession("first");
+    await Promise.resolve();
+    const followup = result.current.sendMessage("next");
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+    finishLaunch();
+    await Promise.all([launch, followup]);
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(current().messages.at(-1)).toMatchObject({ kind: "error", message: "offline" });
+  expect(phaseOf(current()).kind).toBe("streaming");
+  expect(current().queuedMessages ?? []).toEqual([]);
 });

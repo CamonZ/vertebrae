@@ -8,7 +8,7 @@ import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { loadMainChatWorktree } from "../utils/chatAssociation/defaultWorktree";
 import { commandErrorKind, commandErrorMessage } from "../utils/localChatCommandError";
 import { doRegenerateSessionTitle, inferSessionTitleInBackground } from "./localChatTitles";
-import { doCloseSession, doSendMessage, doStartSession } from "./localChatTurnDelivery";
+import { doCloseSession, doSendMessage, doStartSession, queueFollowup } from "./localChatTurnDelivery";
 
 export { doRegenerateSessionTitle, titleInferenceTranscript } from "./localChatTitles";
 export {
@@ -51,7 +51,7 @@ export function useLocalChat(sessionId: string | null) {
     if (lifecycle === "compacting") return;
     if (!["starting", "resuming"].includes(lifecycle)) inferSessionTitleInBackground(live, content, live.projectPath ?? null);
     if (["starting", "resuming", "sending", "streaming"].includes(lifecycle) || phase.steering) {
-      useChatStore.getState().dispatch(sessionId, { domain: "session", kind: "queued", text: content, timestamp: new Date().toISOString() });
+      await queueFollowup(live, phase.backend, content);
       return;
     }
     await doSendMessage(phase.backend, sessionId, content);

@@ -394,6 +394,18 @@ impl LocalChatSessionManager {
         event_sink: crate::events::LocalChatEventSink,
         permission_emitter: crate::harness::PermissionEventEmitter,
     ) -> Result<(), LocalChatSessionError> {
+        let runtime = self.session_runtime(&input, event_sink, permission_emitter);
+        self.create_session_with_runtime(input, runtime).await
+    }
+
+    // Standbys keep their original sinks after adoption, including the route
+    // that tells the conversation actor when to drain the next durable turn.
+    fn session_runtime(
+        &self,
+        input: &CreateLocalChatSessionInput,
+        event_sink: crate::events::LocalChatEventSink,
+        permission_emitter: crate::harness::PermissionEventEmitter,
+    ) -> LocalChatRuntime {
         let actors = Arc::clone(&self.actors);
         let wrapped_permission_emitter: crate::harness::PermissionEventEmitter =
             Arc::new(move |event| {
@@ -438,12 +450,11 @@ impl LocalChatSessionManager {
                 Ok(())
             }));
 
-        let runtime = LocalChatRuntime::new(
+        LocalChatRuntime::new(
             wrapped_event_sink,
             wrapped_permission_emitter,
             self.permission_bridge.clone(),
-        );
-        self.create_session_with_runtime(input, runtime).await
+        )
     }
 
     pub fn load_acp_transcript(
@@ -525,7 +536,7 @@ impl LocalChatSessionManager {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) async fn create_session_with_runtime(
         &self,
-        input: CreateLocalChatSessionInput,
+        mut input: CreateLocalChatSessionInput,
         runtime: LocalChatRuntime,
     ) -> Result<(), LocalChatSessionError> {
         let _lifecycle = self.lifecycle_gate.read().await;
@@ -547,17 +558,31 @@ impl LocalChatSessionManager {
                 LocalChatHarnessKind::Codex => "codex",
                 LocalChatHarnessKind::Acp => "acp",
             };
-            if let Err(error) = store.ensure_conversation(
-                &input.chat_session_id,
-                harness_name,
-                &chrono::Utc::now().to_rfc3339(),
-            ) {
-                log::warn!(
-                    "[LOCAL_CHAT] failed to ensure conversation '{}' in local-chat.db: {error}",
-                    input.chat_session_id
-                );
-            }
+            store
+                .ensure_conversation(
+                    &input.chat_session_id,
+                    harness_name,
+                    &chrono::Utc::now().to_rfc3339(),
+                )
+                .map_err(|error| LocalChatSessionError::StartFailed(error.to_string()))?;
         }
+        // A prompt sent inside harness creation would be invisible to the
+        // ledger. Start the session first, then submit it like any other turn.
+        let initial_turn = self.store.as_ref().and_then(|_| {
+            input
+                .initial_prompt
+                .take()
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| {
+                    let settings = LocalChatTurnSettings {
+                        model_id: input.model_id.clone(),
+                        reasoning_effort: input.reasoning_effort.clone(),
+                        speed_tier: input.speed_tier.clone(),
+                        permission_mode: input.permission_mode.clone(),
+                    };
+                    (text, settings)
+                })
+        });
         let mut handle = {
             let mut actors = self.write_actors();
             if actors.contains_key(&backend_session_id) {
@@ -610,6 +635,16 @@ impl LocalChatSessionManager {
             handle.mark_start_failed().await;
         } else {
             handle.mark_started().await;
+            if let Some((prompt, settings)) = initial_turn {
+                if let Err(error) = handle
+                    .submit_turn(uuid::Uuid::new_v4().to_string(), prompt, settings)
+                    .await
+                {
+                    let _ = handle.close().await;
+                    self.remove_actor_entry(&backend_session_id, &handle);
+                    return Err(error);
+                }
+            }
         }
         started
     }
@@ -620,11 +655,7 @@ impl LocalChatSessionManager {
         event_sink: crate::events::LocalChatEventSink,
         permission_emitter: crate::harness::PermissionEventEmitter,
     ) -> Result<bool, LocalChatSessionError> {
-        let runtime = LocalChatRuntime::new(
-            event_sink,
-            permission_emitter,
-            self.permission_bridge.clone(),
-        );
+        let runtime = self.session_runtime(&input, event_sink, permission_emitter);
         self.prewarm_session_with_runtime(input, runtime).await
     }
 

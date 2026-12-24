@@ -13,7 +13,10 @@ use tokio::sync::watch;
 use vertebrae_chat_runtime::{
     InProcessChatRuntimeClient, LocalChatAnnotationStore, LocalChatEventSink,
     LocalChatSessionManager,
-    store::{LOCAL_CHAT_DB_FILENAME, LocalChatStore},
+    store::{
+        LOCAL_CHAT_DB_FILENAME, LegacyImportOptions, LocalChatStore, StoreError,
+        import_legacy_data_dir,
+    },
 };
 #[cfg(unix)]
 use vertebrae_chat_runtime::{
@@ -157,63 +160,34 @@ pub struct LocalHost {
 impl LocalHost {
     /// Boot `LocalHost` with default chat harnesses, annotation store, and
     /// SQLite local chat store rooted in `resolve_daemon_data_dir()`.
-    pub fn new() -> Self {
-        match resolve_daemon_data_dir() {
-            Ok(data_dir) => Self::in_data_dir(&data_dir),
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    "Failed to resolve daemon data dir; falling back to default app data dir"
-                );
-                let deferred_sink: Arc<OnceLock<LocalChatEventSink>> = Arc::new(OnceLock::new());
-                let annotation_sink = Self::deferred_event_sink(&deferred_sink);
-                let annotation_store = LocalChatAnnotationStore::in_app_data_dir(annotation_sink);
-                let mut manager =
-                    LocalChatSessionManager::new().with_annotation_store(annotation_store);
-                match LocalChatStore::open_default() {
-                    Ok(store) => {
-                        manager = manager.with_store(store);
-                    }
-                    Err(store_error) => {
-                        tracing::warn!(
-                            error = %store_error,
-                            "Local chat SQLite store unavailable; continuing without persistence"
-                        );
-                    }
-                }
-                let host = Self::with_manager(Arc::new(manager));
-                let _ = deferred_sink.set(host.client.event_sink());
-                host
-            }
-        }
+    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(Self::in_data_dir(&resolve_daemon_data_dir()?)?)
     }
 
     /// Boot `LocalHost` with `local-chat.db` and `local-chat-annotations`
     /// rooted inside `data_dir` and live annotation events wired into
     /// `InProcessChatRuntimeClient`'s event broadcast and `ConversationStreamHub`.
-    pub fn in_data_dir(data_dir: &Path) -> Self {
+    pub fn in_data_dir(data_dir: &Path) -> Result<Self, StoreError> {
+        let store = LocalChatStore::open(data_dir.join(LOCAL_CHAT_DB_FILENAME))?;
+        let report = import_legacy_data_dir(&store, &LegacyImportOptions::new(data_dir))?;
+        if !report.quarantined.is_empty() {
+            tracing::warn!(
+                count = report.quarantined.len(),
+                "Legacy chat records quarantined during migration"
+            );
+        }
         let deferred_sink: Arc<OnceLock<LocalChatEventSink>> = Arc::new(OnceLock::new());
         let annotation_sink = Self::deferred_event_sink(&deferred_sink);
         let annotation_store = LocalChatAnnotationStore::new(
             Ok(data_dir.join("local-chat-annotations")),
             annotation_sink,
         );
-        let mut manager = LocalChatSessionManager::new().with_annotation_store(annotation_store);
-        match LocalChatStore::open(data_dir.join(LOCAL_CHAT_DB_FILENAME)) {
-            Ok(store) => {
-                manager = manager.with_store(store);
-            }
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    data_dir = %data_dir.display(),
-                    "Local chat SQLite store unavailable; continuing without persistence"
-                );
-            }
-        }
+        let manager = LocalChatSessionManager::new()
+            .with_annotation_store(annotation_store)
+            .with_store(store);
         let host = Self::with_manager(Arc::new(manager));
         let _ = deferred_sink.set(host.client.event_sink());
-        host
+        Ok(host)
     }
 
     fn deferred_event_sink(deferred: &Arc<OnceLock<LocalChatEventSink>>) -> LocalChatEventSink {
@@ -277,12 +251,6 @@ impl LocalHost {
     }
 }
 
-impl Default for LocalHost {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Dual-peer daemon host owning the daemon-lifetime lock, always-on `LocalHost`,
 /// and observable `WorkflowHostState`.
 pub struct DaemonHost {
@@ -292,28 +260,31 @@ pub struct DaemonHost {
 }
 
 impl DaemonHost {
-    /// Acquire the daemon-lifetime lock in `data_dir` and boot `LocalHost`
-    /// unconditionally.
-    pub fn boot_in(data_dir: &Path, local_host: Arc<LocalHost>) -> Result<Self, HostLockError> {
+    /// Hold the writer lock throughout migration, before exposing either peer.
+    pub fn start_in(data_dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let lock = DaemonHostLock::acquire_in(data_dir)?;
-        let (workflow_state_tx, _) = watch::channel(WorkflowHostState::Unenrolled);
-        Ok(Self {
-            lock,
-            local_host,
-            workflow_state_tx,
-        })
+        let local_host = Arc::new(LocalHost::in_data_dir(data_dir)?);
+        Ok(Self::with_lock(lock, local_host))
     }
 
-    /// Acquire the daemon-lifetime lock in the default/worktree data dir and
-    /// boot `LocalHost` unconditionally.
+    pub fn boot_in(data_dir: &Path, local_host: Arc<LocalHost>) -> Result<Self, HostLockError> {
+        Ok(Self::with_lock(
+            DaemonHostLock::acquire_in(data_dir)?,
+            local_host,
+        ))
+    }
+
     pub fn boot(local_host: Arc<LocalHost>) -> Result<Self, HostLockError> {
-        let lock = DaemonHostLock::acquire()?;
+        Ok(Self::with_lock(DaemonHostLock::acquire()?, local_host))
+    }
+
+    fn with_lock(lock: DaemonHostLock, local_host: Arc<LocalHost>) -> Self {
         let (workflow_state_tx, _) = watch::channel(WorkflowHostState::Unenrolled);
-        Ok(Self {
+        Self {
             lock,
             local_host,
             workflow_state_tx,
-        })
+        }
     }
 
     /// Path to the held daemon-lifetime lock file.
@@ -438,7 +409,7 @@ mod tests {
     #[test]
     fn local_host_in_data_dir_isolates_stores_and_reads_worktree_history() {
         let temp_dir = tempfile::tempdir().expect("tempdir");
-        let host = LocalHost::in_data_dir(temp_dir.path());
+        let host = LocalHost::in_data_dir(temp_dir.path()).expect("boot");
         assert!(
             host.manager().has_annotation_store(),
             "LocalHost::in_data_dir() must attach LocalChatAnnotationStore so worktree_delta and file-history recording stay active"
@@ -520,7 +491,7 @@ mod tests {
         };
 
         let temp_dir = tempfile::tempdir().expect("tempdir");
-        let host = LocalHost::in_data_dir(temp_dir.path());
+        let host = LocalHost::in_data_dir(temp_dir.path()).expect("boot");
         let mut local_rx = host.client().subscribe_events();
 
         #[cfg(unix)]

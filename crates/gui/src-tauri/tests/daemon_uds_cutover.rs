@@ -864,6 +864,10 @@ impl ParityHarness {
 
 #[async_trait]
 impl LocalChatHarness for ParityHarness {
+    fn starts_sessions_ahead(&self) -> bool {
+        self.kind == LocalChatHarnessKind::Claude
+    }
+
     fn kind(&self) -> LocalChatHarnessKind {
         self.kind
     }
@@ -992,52 +996,49 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
 
         let backend_session_id = format!("sess-quit-parity-{kind:?}");
         let chat_session_id = format!("chat-quit-parity-{kind:?}");
-        desktop_before_quit
-            .send_command(ChatRuntimeCommand::CreateSession(
-                CreateLocalChatSessionInput {
-                    backend_session_id: backend_session_id.clone(),
-                    chat_session_id: chat_session_id.clone(),
-                    harness: kind,
-                    provider_id: (kind == LocalChatHarnessKind::Acp)
-                        .then(|| "acp-provider".to_owned()),
-                    project_id: None,
-                    working_dir: Some(worktree_dir.to_string_lossy().into_owned()),
-                    recording_worktree: Some(worktree_dir.to_string_lossy().into_owned()),
-                    recording_branch: Some("feature/parity".to_owned()),
-                    provider_resume_id: None,
-                    model_id: None,
-                    reasoning_effort: None,
-                    speed_tier: None,
-                    permission_mode: None,
-                    personality: None,
-                    initial_prompt: None,
-                    gate: None,
-                    discussion: false,
-                },
-            ))
+        use tauri::Manager;
+        let desktop = tauri::test::mock_app();
+        desktop.manage(desktop_before_quit);
+        let input = CreateLocalChatSessionInput {
+            backend_session_id: backend_session_id.clone(),
+            chat_session_id: chat_session_id.clone(),
+            harness: kind,
+            provider_id: (kind == LocalChatHarnessKind::Acp).then(|| "acp-provider".to_owned()),
+            project_id: None,
+            working_dir: Some(worktree_dir.to_string_lossy().into_owned()),
+            recording_worktree: Some(worktree_dir.to_string_lossy().into_owned()),
+            recording_branch: Some("feature/parity".to_owned()),
+            provider_resume_id: None,
+            model_id: None,
+            reasoning_effort: None,
+            speed_tier: None,
+            permission_mode: None,
+            personality: None,
+            initial_prompt: Some("turn-1 prompt".into()),
+            gate: None,
+            discussion: false,
+        };
+        if kind == LocalChatHarnessKind::Claude {
+            assert!(
+                gui_lib::commands::prewarm_local_chat_session(desktop.state(), input.clone())
+                    .await
+                    .expect("prewarm Claude")
+            );
+        }
+        gui_lib::commands::create_local_chat_session(desktop.state(), input)
             .await
-            .expect("create session");
-
-        // Start turn 1 and emit a mid-stream delta.
-        desktop_before_quit
-            .send_command(ChatRuntimeCommand::SendMessage {
-                backend_session_id: backend_session_id.clone(),
-                content: "turn-1 prompt".into(),
-                settings: LocalChatTurnSettings::default(),
-            })
-            .await
-            .expect("send turn 1");
+            .expect("create session with initial prompt");
         harness.emit_text(&backend_session_id, "turn-1", "turn-1 partial", true);
 
         // Queue a follow-up while turn 1 is mid-stream; TurnDeliveryCoordinator must hold it in SQLite WAL.
-        desktop_before_quit
-            .send_command(ChatRuntimeCommand::SendMessage {
-                backend_session_id: backend_session_id.clone(),
-                content: "queued-followup prompt".into(),
-                settings: LocalChatTurnSettings::default(),
-            })
-            .await
-            .expect("queue follow-up");
+        gui_lib::commands::send_local_chat_message(
+            desktop.state(),
+            backend_session_id.clone(),
+            "queued-followup prompt".into(),
+            Some(LocalChatTurnSettings::default()),
+        )
+        .await
+        .expect("queue follow-up");
 
         assert_eq!(
             harness.delivered().len(),
@@ -1054,7 +1055,7 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
         );
 
         // 2. Quit desktop process #1 mid-stream.
-        drop(desktop_before_quit);
+        drop(desktop);
 
         // 3. While desktop is quit, turn 1 finishes; Rust actor drains the queued follow-up once.
         harness.emit_text(&backend_session_id, "turn-1", "turn-1 complete", false);
@@ -1116,9 +1117,15 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
             .list_turn_attempts(&chat_session_id)
             .expect("list turn attempts after reopen");
         assert!(
-            turn_attempts.len() >= 2,
+            turn_attempts.len() == 2,
             "{kind:?}: expected both turn 1 and turn 2 attempts persisted in SQLite WAL, got {}",
             turn_attempts.len()
+        );
+
+        assert_eq!(
+            harness.delivered().len(),
+            2,
+            "reopening must not replay a turn"
         );
 
         // For ACP, verify persisted transcript entries (including file-change delta) are readable on reopen.

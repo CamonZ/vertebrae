@@ -146,7 +146,10 @@ describe("ChatWindow", () => {
     fireEvent.change(input, { target: { value: "next" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
-      expect(required(useChatStore.getState().sessions["test-session"]).queuedMessages).toHaveLength(1);
+      expect(mockedCommands.sendLocalChatMessage.mock.calls.at(-1)).toEqual(["live", "next", expect.any(Object)]);
+      const session = required(useChatStore.getState().sessions["test-session"]);
+      expect(session.messages.at(-1)).toMatchObject({ kind: "user", text: "next" });
+      expect(session.queuedMessages ?? []).toEqual([]);
     });
   });
 

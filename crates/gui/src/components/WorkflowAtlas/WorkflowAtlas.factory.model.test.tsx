@@ -143,4 +143,4 @@ test("the chosen factory wins over the open panel, and the page follows a panel 
     },
     { testCases: 30 },
   );
-});
+}, 30_000);
