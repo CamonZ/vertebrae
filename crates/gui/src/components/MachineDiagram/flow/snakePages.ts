@@ -9,6 +9,8 @@ export interface Section {
   readonly id: string;
   readonly columns: readonly Snake[];
   readonly height: number;
+  /** Minimum separation when this section does not open a page. */
+  readonly gapBefore?: number;
   readonly region: boolean;
   readonly follows: boolean;
 }
@@ -43,7 +45,10 @@ export function pagedBlocks(
   let page = { column: 0, columns: 0, height: 0 };
 
   for (const group of inGroups(sections)) {
-    const height = group.reduce((sum, section) => sum + section.height, 0);
+    const height = group.reduce(
+      (sum, section) => sum + section.height + (section.gapBefore ?? 0),
+      0
+    );
 
     if (page.height > 0 && page.height + height > maxHeight)
       page = { column: page.column + page.columns, columns: 0, height: 0 };
@@ -66,7 +71,7 @@ export function pagedBlocks(
       page = {
         column: page.column,
         columns: Math.max(page.columns, columns.length),
-        height: page.height + section.height,
+        height: page.height + section.height + (page.height === 0 ? 0 : section.gapBefore ?? 0),
       };
     }
   }
