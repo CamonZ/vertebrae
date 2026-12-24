@@ -25,7 +25,7 @@ Element.prototype.scrollIntoView = vi.fn();
 const mockedCommands = vi.mocked(commands);
 
 vi.mock("../../bindings", async () => {
-  const { withBuiltinProviders } = await import("../../test/localChatCatalog");
+  const { chatCatalogWithAgents } = await import("../../test/localChatCatalog");
   const ok = (data: unknown) => vi.fn().mockResolvedValue({ status: "ok", data });
   const listener = () => ({ listen: vi.fn(() => Promise.resolve(() => {})) });
   return {
@@ -52,23 +52,7 @@ vi.mock("../../bindings", async () => {
       getWorktreePublishedHead: ok(null),
       listWorktreeDirectory: ok({ path: "", entries: [], truncated: false }),
       getCurrentProjectPath: ok("/test/project"),
-      getSupportedLocalChatHarnesses: ok(
-        withBuiltinProviders({
-          default_harness: "claude",
-          harnesses: [
-            {
-              harness: "claude", label: "Claude", available: true, unavailable_reason: null,
-              default_model_id: "sonnet", default_reasoning_effort: null, reasoning_efforts: [], supports_resume: true,
-              models: [{ id: "sonnet", label: "Sonnet" }, { id: "opus", label: "Opus" }],
-            },
-            {
-              harness: "codex", label: "Codex", available: false, unavailable_reason: "Not installed",
-              default_model_id: null, default_reasoning_effort: null, reasoning_efforts: [], supports_resume: true,
-              models: [],
-            },
-          ],
-        })
-      ),
+      getSupportedLocalChatHarnesses: ok(chatCatalogWithAgents()),
       createLocalChatSession: ok(null),
       getLocalFileRoots: ok(["/test/project"]),
       inferLocalChatSessionTitle: ok({ title: "Inferred Title", confidence: 0.91, sufficient_signal: true }),
@@ -244,6 +228,45 @@ describe("ChatWindow", () => {
 
     await clickPaneControl(user, "Regenerate chat title");
     expect(mockedCommands.inferLocalChatSessionTitle).not.toHaveBeenCalled();
+  });
+
+  it.each(["local:acp:archive", "local:acp:writer"])("starts a chat with the selected agent %s", async (providerId) => {
+    const user = userEvent.setup();
+    renderSession(createSession(), true);
+
+    chooseDropdownValue(await findComposerPicker("local-chat-provider-picker"), providerId);
+    await user.type(screen.getByTestId("local-chat-composer"), "Start");
+    await user.click(screen.getByTitle("Start session"));
+
+    await waitFor(() => {
+      expect(mockedCommands.createLocalChatSession.mock.calls[0]?.[0]).toMatchObject({
+        harness: "acp", provider_id: providerId, initial_prompt: "Start",
+      });
+    });
+    expect(loadPersistedLocalChatSession("test-session")).toMatchObject({ providerId });
+  });
+
+  it("resumes the saved agent even when another provider is the default", async () => {
+    const user = userEvent.setup();
+    renderSession(createSession({
+      harness: "acp",
+      providerId: "local:acp:writer",
+      providerResumeId: "saved-session",
+      messages: [{ kind: "user", text: "Start", timestamp: "2024-01-01T12:00:00Z" }],
+    }), true);
+
+    expect(await findComposerPicker("local-chat-provider-picker")).toBeDisabled();
+    await user.type(screen.getByTestId("local-chat-composer"), "Continue");
+    await user.click(screen.getByTitle("Resume session"));
+
+    await waitFor(() => {
+      expect(mockedCommands.createLocalChatSession.mock.calls[0]?.[0]).toMatchObject({
+        harness: "acp",
+        provider_id: "local:acp:writer",
+        provider_resume_id: "saved-session",
+        initial_prompt: "Continue",
+      });
+    });
   });
 
   it("persists selected model changes and sends the model when starting", async () => {

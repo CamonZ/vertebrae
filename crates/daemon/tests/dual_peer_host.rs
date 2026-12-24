@@ -55,13 +55,18 @@ async fn assert_local_host_serves_chats(host: &DaemonHost) {
         snapshot,
         ChatRuntimeSnapshot::ActiveConversations(_)
     ));
-    let catalog = host
+    let permissions = host
         .local_host()
         .client()
-        .query_snapshot(ChatRuntimeSnapshotQuery::Catalog)
+        .query_snapshot(ChatRuntimeSnapshotQuery::PendingPermissions {
+            conversation_id: "chat".into(),
+        })
         .await
         .unwrap();
-    assert!(matches!(catalog, ChatRuntimeSnapshot::Catalog(_)));
+    assert!(matches!(
+        permissions,
+        ChatRuntimeSnapshot::PendingPermissions(_)
+    ));
 }
 
 async fn wait_for_workflow_state(

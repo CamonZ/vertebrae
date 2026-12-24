@@ -4,7 +4,6 @@ use super::{Error, Info, Input, Kind, Policy, Runtime};
 use crate::binaries::ProviderBinaries;
 use crate::helpers::build_augmented_path_from;
 
-use crate::shell_environment::user_shell_environment;
 use async_trait::async_trait;
 
 use std::{path::PathBuf, sync::Arc};
@@ -24,10 +23,6 @@ pub(crate) struct CodexLocalChatHarness {
 }
 
 impl CodexLocalChatHarness {
-    pub(crate) fn new() -> Self {
-        Self::with_binaries(Arc::new(ProviderBinaries::new(user_shell_environment())))
-    }
-
     pub(crate) fn with_binaries(binaries: Arc<ProviderBinaries>) -> Self {
         Self {
             sessions: Sessions::default(),
@@ -250,7 +245,8 @@ fn resolve_codex_personality(
 
 #[test]
 fn config_reuses_the_endpoint_cache_and_pins_the_binary() {
-    let harness = CodexLocalChatHarness::new();
+    let binaries = ProviderBinaries::new(crate::shell_environment::user_shell_environment());
+    let harness = CodexLocalChatHarness::with_binaries(Arc::new(binaries));
     let binary = PathBuf::from("/test/codex");
 
     let config = harness.factory_config(binary.clone(), vec![]);

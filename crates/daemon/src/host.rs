@@ -534,7 +534,9 @@ mod tests {
                 .expect("connect UDS client");
             let rx = uds_client.subscribe_events();
             let _ = uds_client
-                .query_snapshot(vertebrae_chat_runtime::ChatRuntimeSnapshotQuery::Catalog)
+                .query_snapshot(
+                    vertebrae_chat_runtime::ChatRuntimeSnapshotQuery::ActiveConversations,
+                )
                 .await
                 .expect("UDS handshake and event subscription ready");
             (server, uds_client, rx)

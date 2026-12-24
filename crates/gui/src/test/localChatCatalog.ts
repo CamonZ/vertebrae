@@ -55,3 +55,32 @@ export function withBuiltinProviders(
     providers: [...builtins, ...customProviders],
   };
 }
+
+export function chatCatalogWithAgents(): LocalChatHarnessCatalog {
+  const acp: LocalChatHarnessInfo = {
+    harness: "acp", label: "ACP agent", available: true, unavailable_reason: null,
+    default_model_id: null, models: [], default_reasoning_effort: null, reasoning_efforts: [], supports_resume: false,
+  };
+  const agents = ["archive", "writer"].map((label) => ({
+    id: `local:acp:${label}`, label, harness: acp.harness, custom: true, available: true,
+    unavailable_reason: null, models: null, default_model_id: null,
+    discovered: { ...acp, supports_resume: true },
+  }));
+
+  return withBuiltinProviders({
+    default_harness: "claude",
+    harnesses: [
+      {
+        harness: "claude", label: "Claude", available: true, unavailable_reason: null,
+        default_model_id: "sonnet", default_reasoning_effort: null, reasoning_efforts: [], supports_resume: true,
+        models: [{ id: "sonnet", label: "Sonnet" }, { id: "opus", label: "Opus" }],
+      },
+      {
+        harness: "codex", label: "Codex", available: false, unavailable_reason: "Not installed",
+        default_model_id: null, default_reasoning_effort: null, reasoning_efforts: [], supports_resume: true,
+        models: [],
+      },
+      acp,
+    ],
+  }, agents);
+}

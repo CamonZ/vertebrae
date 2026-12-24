@@ -14,7 +14,7 @@ Usage: scripts/validate.sh [rust|gui|lean|tla|tla-conform|formal|full]
   rust-checks    format, clippy, guideline fixtures, and GUI Rust tests
   rust-coverage  instrumented workspace tests and the line coverage gate
   gui            sidecar staging, GUI static checks, and GUI tests
-  lean           extract and prove Rust replay pagination
+  lean           extract and verify all four Lean proofs
   tla            check TLA+ models and negative controls
   tla-conform    generate Rust traces and check TLA+ trace conformance
   formal         lean, tla, and tla-conform validation
@@ -84,10 +84,7 @@ run_formal() {
   bash scripts/check-stream-cursor-tla.sh
   bash scripts/check-catalog-sync-tla.sh
   run_tla_conform
-  bash scripts/check-replay-proof.sh
-  bash scripts/check-turn-delivery-proof.sh
-  bash scripts/check-stream-cursor-proof.sh
-  bash scripts/check-catalog-sync-proof.sh
+  python3 scripts/check-lean.py
 }
 
 mode=${1:-full}
@@ -96,12 +93,7 @@ case "$mode" in
   rust-checks) run_rust_checks ;;
   rust-coverage) run_rust_coverage ;;
   gui) run_gui ;;
-  lean)
-    bash scripts/check-replay-proof.sh
-    bash scripts/check-turn-delivery-proof.sh
-    bash scripts/check-stream-cursor-proof.sh
-    bash scripts/check-catalog-sync-proof.sh
-    ;;
+  lean) python3 scripts/check-lean.py ;;
   tla)
     bash scripts/check-history-window.sh
     bash scripts/check-turn-delivery-tla.sh
