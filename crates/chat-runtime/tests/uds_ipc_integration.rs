@@ -1272,3 +1272,76 @@ async fn readiness_requires_the_service_peer_and_compatible_chat_versions() {
         }
     }
 }
+
+#[tokio::test]
+async fn uds_interrupt_resume_and_close_preserves_provider_identity() {
+    let tmp = short_tempdir();
+    let socket = uds::socket_path(tmp.path());
+    for kind in [
+        LocalChatHarnessKind::Claude,
+        LocalChatHarnessKind::Codex,
+        LocalChatHarnessKind::Acp,
+    ] {
+        let harness = Arc::new(MockHarness::new(kind));
+        let manager = Arc::new(LocalChatSessionManager::with_harnesses(vec![
+            harness.clone()
+        ]));
+        let server = UdsChatRuntimeServer::bind(
+            InProcessChatRuntimeClient::new(manager),
+            UdsServerConfig::new(socket.clone()),
+        )
+        .unwrap();
+        let client = UdsChatRuntimeClient::connect(&socket).await.unwrap();
+        let mut events = client.subscribe_events();
+        let mut input = create_session_input("first", tmp.path());
+        input.harness = kind;
+        let resume_id = format!("provider-{kind:?}");
+        for sid in ["first", "resumed"] {
+            input.backend_session_id = sid.into();
+            client
+                .send_command(ChatRuntimeCommand::CreateSession(input.clone()))
+                .await
+                .unwrap();
+            let init = tokio::time::timeout(Duration::from_secs(3), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(init,ChatRuntimeEvent::LocalChat(LocalChatEvent::Init(e)) if e.backend_session_id == sid && e.harness == kind && e.provider_resume_id == input.provider_resume_id)
+            );
+            client
+                .send_command(ChatRuntimeCommand::SendMessage {
+                    backend_session_id: sid.into(),
+                    content: sid.into(),
+                    settings: LocalChatTurnSettings::default(),
+                })
+                .await
+                .unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(3), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(reply,ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(e)) if e.backend_session_id == sid && e.text == format!("echo:{sid}"))
+            );
+            if sid == "first" {
+                client
+                    .send_command(ChatRuntimeCommand::InterruptTurn {
+                        backend_session_id: sid.into(),
+                        expected_turn_id: None,
+                    })
+                    .await
+                    .unwrap();
+                input.provider_resume_id = Some(resume_id.clone());
+            }
+            client
+                .send_command(ChatRuntimeCommand::CloseSession {
+                    backend_session_id: sid.into(),
+                })
+                .await
+                .unwrap();
+            assert!(!harness.has_session(sid).await);
+        }
+        server.shutdown().await;
+    }
+}

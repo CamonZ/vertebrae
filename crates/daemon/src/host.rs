@@ -203,7 +203,12 @@ impl LocalHost {
     /// Boot `LocalHost` with an explicit `LocalChatSessionManager` (for custom
     /// startup capabilities or tests).
     pub fn with_manager(manager: Arc<LocalChatSessionManager>) -> Self {
-        let client = InProcessChatRuntimeClient::new(Arc::clone(&manager));
+        // A fresh daemon must never reuse the previous host's replay cursors.
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64;
+        let client = InProcessChatRuntimeClient::with_epoch(Arc::clone(&manager), epoch);
         Self {
             manager,
             client,

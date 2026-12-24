@@ -80,25 +80,38 @@ export async function sendGateHiddenTurn(sessionId: string, text: string): Promi
   return true;
 }
 
-async function gateProjectPath(projectId: string | null): Promise<string | null> {
+async function readGateProjects() {
+  const result = await commands.getProjects().catch(() => null);
+  return result?.status === "ok" ? result.data : [];
+}
+
+async function gateProjectPath(projectId: string | null, generation: number): Promise<string | null> {
   try {
     if (!projectId) {
       const current = await commands.getCurrentProjectPath();
       return current.status === "ok" ? normalizeProjectPath(current.data) : null;
     }
-    const result = await commands.getProjects();
-    if (result.status === "error") return null;
-    const path = normalizeProjectPath(result.data.find((p) => p.project_id === projectId)?.path);
-    const conflict = result.data.some((p) => p.project_id !== projectId && normalizeProjectPath(p.path) === path);
+    // ProjectConfig also returns an empty list on a failed config read.
+    // Retry only discovery, before any chat or provider side effects.
+    let projects = await readGateProjects();
+    if (!projects.length && generation === getConnectionGeneration()) projects = await readGateProjects();
+    const path = normalizeProjectPath(projects.find((p) => p.project_id === projectId)?.path);
+    const conflict = projects.some((p) => p.project_id !== projectId && normalizeProjectPath(p.path) === path);
     return conflict ? null : path;
   } catch {
     return null;
   }
 }
 
-function shouldRecoverGateChat(session: ChatSession, hasDraft: boolean): boolean {
-  const hasHistory = session.messages.length > 0 || (session.messageCount ?? 0) > 0 || !!session.providerResumeId;
-  return hasDraft && !phaseOf(session).backend && hasHistory && !isBusy(session);
+function hasGateHistory(session: ChatSession): boolean {
+  return session.messages.length > 0 || (session.messageCount ?? 0) > 0 || !!session.providerResumeId;
+}
+
+function shouldRecoverGateChat(session: ChatSession, gate: LocalChatGateBinding): boolean {
+  if (!gate.draftable || isBusy(session)) return false;
+  if (phaseOf(session).backend) return !!session.restoredGateOwner;
+  const hasAnswers = Object.keys(gate.draft?.values ?? {}).length > 0;
+  return hasGateHistory(session) || hasAnswers;
 }
 
 async function kickoffGateSession(
@@ -157,12 +170,12 @@ async function openOrKickoffGateSession(prepared: PreparedGate, generation: numb
   const { gate, projectPath, run, entity, settings } = prepared;
   const store = useChatStore.getState;
 
-  const { sessionId: openedId, gateChanged } = store().openGateSession(gate, projectPath, settings);
+  const { sessionId: openedId, gateChanged, created } = store().openGateSession(gate, projectPath, settings);
   const opened = lookupChat(openedId);
   if (!opened) return openedId;
 
-  const recovering = shouldRecoverGateChat(opened, !!gate.draftable);
-  const sessionId = recovering ? store().replaceGateSession(openedId, gate, projectPath) : openedId;
+  const recovering = shouldRecoverGateChat(opened, gate);
+  const sessionId = recovering && !created ? store().replaceGateSession(openedId, gate, projectPath) : openedId;
 
   linkGateChat(sessionId, run, entity);
   const session = lookupChat(sessionId);
@@ -180,7 +193,7 @@ export async function resolveGateInChat(context: HumanInputGateContext): Promise
   const binding = gateChatBinding(context);
   if (!binding) return null;
   const generation = getConnectionGeneration();
-  const projectPath = await gateProjectPath(context.run.project_id);
+  const projectPath = await gateProjectPath(context.run.project_id, generation);
   if (generation !== getConnectionGeneration()) return null;
   if (!projectPath) {
     useNotificationStore.getState().addNotification({

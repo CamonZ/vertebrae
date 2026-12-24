@@ -4,6 +4,8 @@
 //! Never falls back to an embedded `LocalChatSessionManager` or direct
 //! `local-chat.db` writer when the daemon is unavailable or version-mismatched.
 
+mod projection;
+
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -222,7 +224,17 @@ impl DaemonChatRuntimeClient {
         app_handle: Option<tauri::AppHandle>,
     ) -> tauri::async_runtime::JoinHandle<()> {
         let this = self.clone();
+        let (owners, mut changes) = tokio::sync::watch::channel(HashSet::<String>::new());
+        if let Some(app) = &app_handle {
+            use tauri::Listener;
+            app.listen("local-chat-owners", move |event| {
+                if let Ok(ids) = serde_json::from_str(event.payload()) {
+                    owners.send_replace(ids);
+                }
+            });
+        }
         tauri::async_runtime::spawn(async move {
+            let mut projection = projection::Projection::default();
             let mut attempt: u32 = 0;
             let mut ever_connected = false;
             let mut last_ensure_attempt: Option<Instant> = None;
@@ -235,31 +247,11 @@ impl DaemonChatRuntimeClient {
                         let current_status = this.connection_state().await;
                         emit_connection_state(&app_handle, &current_status);
 
-                        let mut rx = client.subscribe_events();
-                        let closed = client.closed();
-                        tokio::pin!(closed);
-                        loop {
-                            tokio::select! {
-                                () = &mut closed => {
-                                    break;
-                                }
-                                recv = rx.recv() => {
-                                    match recv {
-                                        Ok(event) => {
-                                            let _ = this.events_tx.send(event.clone());
-                                            if let Some(ref handle) = app_handle {
-                                                forward_event_to_tauri(handle, &event);
-                                            }
-                                        }
-                                        Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                                            log::warn!(
-                                                "Daemon UDS event bridge lagged by {skipped} event(s)"
-                                            );
-                                        }
-                                        Err(broadcast::error::RecvError::Closed) => break,
-                                    }
-                                }
-                            }
+                        if let Err(error) = projection
+                            .follow(&client, &this, app_handle.as_ref(), &mut changes)
+                            .await
+                        {
+                            log::warn!("Daemon event recovery failed: {error}");
                         }
 
                         // Connection dropped; clear client and transition to Reconnecting.
@@ -355,7 +347,7 @@ impl DaemonChatRuntimeClient {
         {
             Ok(ChatRuntimeSnapshot::ActiveConversations(conversations)) => conversations
                 .into_iter()
-                .map(|conv| conv.session_id)
+                .map(|conv| conv.conversation_id)
                 .collect(),
             _ => HashSet::new(),
         }

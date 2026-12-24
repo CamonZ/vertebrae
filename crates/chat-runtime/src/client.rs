@@ -21,7 +21,8 @@ use crate::harness::{
 use crate::manager::LocalChatSessionManager;
 use crate::permissions::{LocalPermissionDecision, PendingPermissionEntry, PermissionResolution};
 use crate::stream::{
-    ConversationStreamHub, StreamFrame, StreamSubscription, DEFAULT_SUBSCRIBER_BUFFER_CAPACITY,
+    ConversationStreamHub, StreamCursor, StreamFrame, StreamSubscription,
+    DEFAULT_SUBSCRIBER_BUFFER_CAPACITY,
 };
 
 /// Unified runtime event stream delivered to subscribers.
@@ -109,9 +110,19 @@ pub enum ChatRuntimeCommandOutput {
 pub enum ChatRuntimeSnapshotQuery {
     Catalog,
     ActiveConversations,
-    Conversation { backend_session_id: String },
-    PendingPermissions { conversation_id: String },
-    AcpTranscript { conversation_id: String },
+    Replay {
+        backend_session_id: String,
+        after: StreamCursor,
+    },
+    Conversation {
+        backend_session_id: String,
+    },
+    PendingPermissions {
+        conversation_id: String,
+    },
+    AcpTranscript {
+        conversation_id: String,
+    },
 }
 
 /// Snapshot payloads returned by `ChatRuntimeClient::query_snapshot`.
@@ -120,6 +131,11 @@ pub enum ChatRuntimeSnapshotQuery {
 pub enum ChatRuntimeSnapshot {
     Catalog(LocalChatHarnessCatalog),
     ActiveConversations(Vec<ConversationSnapshot>),
+    /// One slot per sequence through cursor, with None for registry-only events.
+    Replay {
+        cursor: StreamCursor,
+        events: Vec<Option<LocalChatEvent>>,
+    },
     Conversation(Option<Box<ConversationSnapshot>>),
     PendingPermissions(Vec<PendingPermissionEntry>),
     AcpTranscript(Vec<serde_json::Value>),
@@ -159,13 +175,20 @@ pub trait ChatRuntimeClient: Send + Sync {
 pub struct InProcessChatRuntimeClient {
     manager: Arc<LocalChatSessionManager>,
     events_tx: broadcast::Sender<ChatRuntimeEvent>,
+    ordered: broadcast::Sender<(Option<StreamCursor>, ChatRuntimeEvent)>,
     stream_hub: Arc<ConversationStreamHub<ChatRuntimeEvent>>,
 }
 
 impl InProcessChatRuntimeClient {
     pub fn new(manager: Arc<LocalChatSessionManager>) -> Self {
+        Self::with_epoch(manager, 1)
+    }
+
+    pub fn with_epoch(manager: Arc<LocalChatSessionManager>, epoch: u64) -> Self {
         let (events_tx, _) = broadcast::channel(1024);
-        let stream_hub = Arc::new(ConversationStreamHub::new(1));
+        let stream_hub = Arc::new(ConversationStreamHub::recording(epoch));
+        let (ordered, _) = broadcast::channel(1024);
+        let dismissals = ordered.clone();
         let dismissal_tx = events_tx.clone();
         let dismissal_hub = Arc::clone(&stream_hub);
         manager
@@ -173,14 +196,22 @@ impl InProcessChatRuntimeClient {
             .register_dismissal_listener(Arc::new(move |event| {
                 let conv_id = event.conversation_id.clone();
                 let runtime_event = ChatRuntimeEvent::PermissionDismissed(event);
-                let _ = dismissal_tx.send(runtime_event.clone());
-                dismissal_hub.publish(&conv_id, runtime_event);
+                let cursor = dismissal_hub.publish(&conv_id, runtime_event.clone());
+                let _ = dismissals.send((Some(cursor), runtime_event.clone()));
+                let _ = dismissal_tx.send(runtime_event);
             }));
         Self {
             manager,
             events_tx,
+            ordered,
             stream_hub,
         }
+    }
+
+    pub(crate) fn ordered_events(
+        &self,
+    ) -> broadcast::Receiver<(Option<StreamCursor>, ChatRuntimeEvent)> {
+        self.ordered.subscribe()
     }
 
     pub fn manager(&self) -> &Arc<LocalChatSessionManager> {
@@ -227,12 +258,14 @@ impl InProcessChatRuntimeClient {
 
     pub fn event_sink(&self) -> LocalChatEventSink {
         let tx = self.events_tx.clone();
+        let ordered = self.ordered.clone();
         let hub = Arc::clone(&self.stream_hub);
         LocalChatEventSink::from_emitter(Arc::new(move |event| {
             let conv_id = event.session_id().to_owned();
             let runtime_event = ChatRuntimeEvent::LocalChat(event);
-            let _ = tx.send(runtime_event.clone());
-            hub.publish(&conv_id, runtime_event);
+            let cursor = hub.publish(&conv_id, runtime_event.clone());
+            let _ = ordered.send((Some(cursor), runtime_event.clone()));
+            let _ = tx.send(runtime_event);
             Ok(())
         }))
     }
@@ -241,14 +274,14 @@ impl InProcessChatRuntimeClient {
         &self,
     ) -> Arc<dyn Fn(PermissionRequestEvent) -> Result<(), String> + Send + Sync> {
         let tx = self.events_tx.clone();
+        let ordered = self.ordered.clone();
         let hub = Arc::clone(&self.stream_hub);
         Arc::new(move |event| {
             let conv_id = event.session_id.clone();
             let runtime_event = ChatRuntimeEvent::PermissionRequest(event);
-            let _ = tx.send(runtime_event.clone());
-            if let Some(conv_id) = conv_id {
-                hub.publish(&conv_id, runtime_event);
-            }
+            let cursor = conv_id.map(|id| hub.publish(&id, runtime_event.clone()));
+            let _ = ordered.send((cursor, runtime_event.clone()));
+            let _ = tx.send(runtime_event);
             Ok(())
         })
     }
@@ -368,6 +401,7 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
             }
             ChatRuntimeCommand::CloseSession { backend_session_id } => {
                 self.manager.close_session(&backend_session_id).await?;
+                self.stream_hub.forget(&backend_session_id);
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
             ChatRuntimeCommand::ResolvePermission {
@@ -401,6 +435,13 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
         query: ChatRuntimeSnapshotQuery,
     ) -> Result<ChatRuntimeSnapshot, LocalChatSessionError> {
         match query {
+            ChatRuntimeSnapshotQuery::Replay {
+                backend_session_id,
+                after,
+            } => {
+                let (cursor, events) = self.stream_hub.replay(&backend_session_id, after)?;
+                Ok(ChatRuntimeSnapshot::Replay { cursor, events })
+            }
             ChatRuntimeSnapshotQuery::Catalog => {
                 Ok(ChatRuntimeSnapshot::Catalog(self.manager.catalog().await?))
             }

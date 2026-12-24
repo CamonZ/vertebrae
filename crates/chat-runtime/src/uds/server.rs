@@ -374,14 +374,15 @@ fn dispatch_client_message(
             });
         }
         ClientMessage::SubscribeEvents => {
-            let mut rx = client.subscribe_events();
+            let mut rx = client.ordered_events();
             let conn_tx = outbound_tx.clone();
             sub_tasks.spawn(async move {
                 loop {
                     match rx.recv().await {
-                        Ok(event) => {
+                        Ok((cursor, event)) => {
                             if conn_tx
                                 .send(ServerMessage::RuntimeEvent {
+                                    cursor,
                                     event: Box::new(event),
                                 })
                                 .await
@@ -390,7 +391,11 @@ fn dispatch_client_message(
                                 break;
                             }
                         }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if conn_tx.send(ServerMessage::EventsLagged).await.is_err() {
+                                break;
+                            }
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }

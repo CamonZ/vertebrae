@@ -78,6 +78,7 @@ pub async fn get_supported_local_chat_harnesses(
         ChatRuntimeSnapshot::ActiveConversations(_)
         | ChatRuntimeSnapshot::Conversation(_)
         | ChatRuntimeSnapshot::PendingPermissions(_)
+        | ChatRuntimeSnapshot::Replay { .. }
         | ChatRuntimeSnapshot::AcpTranscript(_) => Err(command_error(
             "unexpected snapshot response for catalog query",
         )),

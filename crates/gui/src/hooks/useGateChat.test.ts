@@ -8,6 +8,8 @@ import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { GATE_CHAT_KICKOFF, GATE_CHAT_RECOVERY_KICKOFF } from "../utils/gateChat";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
 import { refreshGateChat, resolveGateInChat } from "./useGateChat";
+import { routeChatOwner } from "./localChatEventBridge";
+import { chatView } from "./localChatView";
 import { doStartSession } from "./useLocalChat";
 
 const mocks = vi.hoisted(() => ({
@@ -72,6 +74,28 @@ describe("useGateChat", () => {
     expect(await resolveGateInChat(ctx({ run }))).toBe(id);
   });
 
+  it.each(["empty", "error", "rejection"])("opens a fresh reviewed gate once after a transient %s project read", async (failure) => {
+    const run = { ...ctx().run, project_id: "owner" };
+    if (failure === "rejection") mocks.getProjects.mockRejectedValueOnce(new Error("unavailable"));
+    else mocks.getProjects.mockResolvedValueOnce(failure === "empty" ? { status: "ok", data: [] } : { status: "error" });
+    mocks.getProjects.mockResolvedValue({ status: "ok", data: [{ slug: "repo", project_id: "owner", path: "/owner" }] });
+    const id = await openGate({ run });
+    expect(useChatStore.getState().activeSessionId).toBe(id);
+    expect(mocks.createLocalChatSession).toHaveBeenCalledTimes(1);
+    expect(mocks.createLocalChatSession.mock.calls[0]?.[0]).toMatchObject({
+      working_dir: "/owner", initial_prompt: GATE_CHAT_KICKOFF, gate: { project_id: "owner", draftable: false },
+    });
+  });
+
+  it("does not retry a gate lookup on a replacement connection", async () => {
+    mocks.getProjects.mockResolvedValueOnce({ status: "ok", data: [] });
+    const opening = resolveGateInChat(ctx({ run: { ...ctx().run, project_id: "owner" } }));
+    resetProjectScopedStores();
+    expect(await opening).toBeNull();
+    expect(mocks.getProjects).toHaveBeenCalledTimes(1);
+    expect(mocks.createLocalChatSession).not.toHaveBeenCalled();
+  });
+
   it("rejects missing/ambiguous projects and retires pending draft reads on project switch", async () => {
     const run = { ...ctx().run, project_id: "owner" };
     const other = { slug: "other", project_id: "other", path: "/repo/" };
@@ -121,6 +145,41 @@ describe("useGateChat", () => {
     const failed = await openGate({ attempt: 3, execution: { step_id: "approval-id", id: "exec-3", handoff: '{"reasons":"retry"}' } as StepExecution });
     expect(phaseOf(getSession(failed)).kind).toBe("error");
     expect(getSession(failed).messages.some((m) => m.kind === "gate_evaluation")).toBe(false);
+  });
+
+  it.each([false, true])("restores a gate owner without duplicating its session (active=%s)", async (active) => {
+    mocks.getHumanInputDraft.mockResolvedValue({ status: "ok", data: null });
+    const id = await openGate();
+    const store = useChatStore.getState();
+    store.setSessionLifecycle(id, "idle");
+    store.setBackendSessionId(id, null);
+    routeChatOwner([id, "owner", active]);
+    expect(await openGate()).toBe(id);
+    const catalog = { capabilities: {} } as Parameters<typeof chatView>[2];
+    expect(chatView(getSession(id), true, catalog)).toMatchObject({
+      composerPlaceholder: active ? "Type a message..." : "Type a message to resume...",
+      canSendMessage: true,
+    });
+    store.dispatch(id, { domain: "session", kind: "sendStarted", mode: "sending", backend: "owner",
+      localId: "send", text: "Continue", timestamp: "now", echo: true });
+    expect(phaseOf(getSession(id)).backend).toBe("owner");
+    expect(getSession(id).restoredGateOwner).toBeUndefined();
+    expect(mocks.createLocalChatSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers from saved answers before transcript hydration and after idle owner replay", async () => {
+    const draft = { execution_id: "exec-1", values: { approved: true }, missing: ["reason"], invalid: [], complete: false };
+    mocks.getHumanInputDraft.mockResolvedValue({ status: "ok", data: draft });
+    const id = await openGate();
+    expect(mocks.createLocalChatSession.mock.calls[0]?.[0]).toMatchObject({ initial_prompt: GATE_CHAT_RECOVERY_KICKOFF });
+    const store = useChatStore.getState();
+    store.setSessionLifecycle(id, "idle");
+    expect(await openGate()).toBe(id);
+    store.setBackendSessionId(id, null);
+    routeChatOwner([id, "owner", false]);
+    expect(await openGate()).not.toBe(id);
+    expect(mocks.createLocalChatSession.mock.calls[1]?.[0]).toMatchObject({ initial_prompt: GATE_CHAT_RECOVERY_KICKOFF });
+    mocks.getHumanInputDraft.mockResolvedValue({ status: "ok", data: null });
   });
 
   it("recovers ended draftable chats into a new session, or resumes in place when not draftable", async () => {

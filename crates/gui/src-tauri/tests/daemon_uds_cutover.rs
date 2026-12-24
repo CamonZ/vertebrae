@@ -37,8 +37,8 @@ use vertebrae_chat_runtime::stream::{ResnapshotReason, StreamFrame};
 use vertebrae_chat_runtime::uds::wire::{read_frame, write_frame, HandshakeResult, Hello};
 use vertebrae_chat_runtime::uds::{PathAuthorizer, UdsChatRuntimeServer, UdsServerConfig};
 use vertebrae_chat_runtime::{
-    ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeSnapshot, ChatRuntimeSnapshotQuery,
-    InProcessChatRuntimeClient, LocalChatSessionManager,
+    ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeEvent, ChatRuntimeSnapshot,
+    ChatRuntimeSnapshotQuery, InProcessChatRuntimeClient, LocalChatSessionManager,
 };
 use vertebrae_core::session::{
     ApprovalCategory, ApprovalRequest, ControlRequest, ControlRequestEnvelope, ControlRequestId,
@@ -313,7 +313,59 @@ async fn desktop_disconnect_reconnect_restores_state_without_gaps_or_duplicates(
         .await
         .expect("send initial message");
 
-    // 2. Register a pending permission in the daemon while connected.
+    // 2. Start the real GUI supervisor, then disconnect it after the first echo.
+    let desktop = DaemonChatRuntimeClient::for_socket(socket_path.clone());
+    let mut projected = desktop.subscribe_events();
+    let supervisor = desktop.spawn_supervisor(None);
+    async fn next(rx: &mut tokio::sync::broadcast::Receiver<ChatRuntimeEvent>) -> ChatRuntimeEvent {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+    let init = next(&mut projected).await;
+    assert!(matches!(
+        init,
+        ChatRuntimeEvent::LocalChat(LocalChatEvent::Init(_))
+    ));
+    let echo = next(&mut projected).await;
+    assert!(
+        matches!(echo, ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(e)) if e.text == "echo:hello daemon")
+    );
+    // Turn annotations use the persistent chat ID, which has no backend snapshot.
+    let annotation = vertebrae_chat_runtime::LocalChatAnnotation {
+        session_id: "chat-cutover-1".into(),
+        tool_id: String::new(),
+        subject: Some(
+            vertebrae_chat_runtime::annotations::AnnotationSubject::Turn("turn-1".into()),
+        ),
+        kind: "worktree_origin".into(),
+        payload: json!({ "worktree": "/recorded" }),
+        recorded_at: "2026-12-24T00:00:00Z".into(),
+    };
+    in_process.event_sink().emit(LocalChatEvent::Annotation(
+        vertebrae_chat_runtime::annotations::LocalChatAnnotationEvent {
+            session_id: annotation.session_id.clone(),
+            annotation: annotation.clone(),
+        },
+    ));
+    assert!(matches!(
+        next(&mut projected).await,
+        ChatRuntimeEvent::LocalChat(LocalChatEvent::Annotation(event)) if event.annotation == annotation
+    ));
+    // Keep a separate UDS connection for the tiny subscriber below.
+    let isolated = dir.path().join("offline.sock");
+    let other_server =
+        UdsChatRuntimeServer::bind(in_process.clone(), UdsServerConfig::new(isolated.clone()))
+            .unwrap();
+    let client1 = DaemonChatRuntimeClient::for_socket(isolated);
+    client1.connect_once().await.unwrap();
+    server.shutdown().await;
+    wait_for_state(&desktop, |s| {
+        !matches!(s, DaemonConnectionState::Connected { .. })
+    })
+    .await;
+
     let perm_envelope = ControlRequestEnvelope {
         request_id: ControlRequestId::from("perm-req-1".to_owned()),
         session_id: Some(SessionId::from(backend_session_id.clone())),
@@ -330,7 +382,7 @@ async fn desktop_disconnect_reconnect_restores_state_without_gaps_or_duplicates(
         automatic_resolution: None,
         timeout_ms: None,
     };
-    let _perm_rx = manager
+    let perm_rx = manager
         .permission_bridge()
         .queue_harness_control_for_tests(&backend_session_id, perm_envelope);
 
@@ -366,6 +418,23 @@ async fn desktop_disconnect_reconnect_restores_state_without_gaps_or_duplicates(
 
     // 4. Simulate desktop quit: drop client1 while daemon server and session stay alive.
     drop(client1);
+    other_server.shutdown().await;
+    let server = UdsChatRuntimeServer::bind(
+        in_process.clone(),
+        UdsServerConfig::new(socket_path.clone()),
+    )
+    .unwrap();
+    desktop.trigger_reconnect();
+    for i in 0..16 {
+        let event = next(&mut projected).await;
+        assert!(
+            matches!(event, ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(e)) if e.text == format!("delta-{i}"))
+        );
+    }
+    let event = next(&mut projected).await;
+    assert!(
+        matches!(event, ChatRuntimeEvent::PermissionRequest(req) if req.request_id == "perm-req-1")
+    );
 
     // 5. Simulate desktop relaunch: connect client2 and resnapshot active conversations + permissions.
     let client2 = DaemonChatRuntimeClient::for_socket(socket_path);
@@ -433,6 +502,69 @@ async fn desktop_disconnect_reconnect_restores_state_without_gaps_or_duplicates(
         }
     }
     assert_eq!(post_seqs.len(), 2);
+    for expected in ["after-reconnect-1", "after-reconnect-2"] {
+        let event = next(&mut projected).await;
+        assert!(
+            matches!(event, ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(e)) if e.text == expected)
+        );
+    }
+    // No yield on this current-thread server: its 1024-slot global receiver
+    // must lag. The surviving frames overlap the paged replay.
+    drop(sub2);
+    for i in 0..1100 {
+        harness.emit_delta(&backend_session_id, &format!("burst-{i}"));
+    }
+    for i in 0..1100 {
+        let event = next(&mut projected).await;
+        let ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(text)) = event else {
+            panic!("unexpected event during replay: {event:?}");
+        };
+        assert_eq!(text.text, format!("burst-{i}"));
+    }
+    in_process.stream_hub().bump_epoch();
+    harness.emit_delta(&backend_session_id, "new-epoch");
+    let event = next(&mut projected).await;
+    assert!(
+        matches!(&event, ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(e)) if e.text == "new-epoch")
+    );
+    // Advance only the ordered hub. The next global frame must trigger
+    // recovery of the missing sequence before the live frame is delivered.
+    let ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(mut missed)) = event else {
+        unreachable!()
+    };
+    missed.text = "missing-sequence".into();
+    in_process.stream_hub().publish(
+        &backend_session_id,
+        ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(missed)),
+    );
+    harness.emit_delta(&backend_session_id, "after-gap");
+    for expected in ["missing-sequence", "after-gap"] {
+        let event = next(&mut projected).await;
+        assert!(
+            matches!(event, ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(e)) if e.text == expected)
+        );
+    }
+    let answer = ChatRuntimeCommand::ResolvePermissionDecision {
+        request_id: "perm-req-1".into(),
+        expected_generation: None,
+        resolution: vertebrae_chat_runtime::permissions::PermissionResolution::AllowOnce,
+    };
+    desktop.send_command(answer.clone()).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), perm_rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .behavior,
+        "allow"
+    );
+    assert!(desktop.send_command(answer).await.is_err());
+    let dismissal = next(&mut projected).await;
+    assert!(
+        matches!(dismissal, ChatRuntimeEvent::PermissionDismissed(e) if e.request_id == "perm-req-1")
+    );
+    supervisor.abort();
+    let _ = supervisor.await;
 
     server.shutdown().await;
 }
@@ -1120,10 +1252,24 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
 
         // 4. Reopen desktop process #2 and verify persisted history, drained queue, and gap-free live events.
         let desktop_after_reopen = DaemonChatRuntimeClient::for_socket(socket_path.clone());
-        desktop_after_reopen
-            .connect_once()
-            .await
-            .expect("reopen desktop connect");
+        let mut history = desktop_after_reopen.subscribe_events();
+        let supervisor = desktop_after_reopen.spawn_supervisor(None);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut texts = Vec::new();
+            while texts.len() < 3 {
+                if let ChatRuntimeEvent::LocalChat(LocalChatEvent::Text(text)) =
+                    history.recv().await.unwrap()
+                {
+                    texts.push(text.text);
+                }
+            }
+            assert_eq!(
+                texts,
+                ["turn-1 partial", "turn-1 complete", "followup complete"]
+            );
+        })
+        .await
+        .unwrap();
 
         let active_after = desktop_after_reopen
             .query_snapshot(ChatRuntimeSnapshotQuery::ActiveConversations)
@@ -1271,6 +1417,36 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
             "{kind:?}: reopened desktop must receive gap-free live events"
         );
 
+        desktop_after_reopen
+            .send_command(ChatRuntimeCommand::CloseSession {
+                backend_session_id: backend_session_id.clone(),
+            })
+            .await
+            .unwrap();
+        let mut resumed = input.clone();
+        resumed.backend_session_id = format!("resumed-{kind:?}");
+        resumed.initial_prompt = None;
+        resumed.provider_resume_id = Some(format!("provider-{kind:?}"));
+        desktop_after_reopen
+            .send_command(ChatRuntimeCommand::CreateSession(resumed.clone()))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ChatRuntimeEvent::LocalChat(LocalChatEvent::Init(init)) =
+                    history.recv().await.unwrap()
+                {
+                    assert_eq!(init.provider_resume_id, resumed.provider_resume_id);
+                    assert_eq!(init.backend_session_id, resumed.backend_session_id);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(harness.delivered().len(), 2);
+        supervisor.abort();
+        let _ = supervisor.await;
         server.shutdown().await;
     }
 }

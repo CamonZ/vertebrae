@@ -56,6 +56,7 @@ function begin(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "
     command: e.localId
   }, e.mode);
   const started = { ...next, phase, providerChildrenStopped: false, streamingAssistant: null };
+  delete started.restoredGateOwner;
   return e.echo && e.text ? appendMessage(started, { kind: "user", text: e.text, timestamp: e.timestamp }) : started;
 }
 
