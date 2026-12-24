@@ -5,6 +5,38 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunLogPage {
+    pub task_run: TaskRun,
+    pub entries: Vec<RunLogEntry>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunLogEntry {
+    #[serde(deserialize_with = "crate::models::StepExecution::deserialize_history")]
+    pub step_execution: crate::models::StepExecution,
+    pub session_log: RunHistoryLog,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunHistoryLog {
+    pub id: SessionLogId,
+    pub step_execution_id: StepExecutionId,
+    pub content: Option<String>,
+    pub content_bytes: i32,
+    pub oversized: bool,
+    pub format: String,
+    pub logical_key: Option<String>,
+    pub item_started_at: Option<DateTime<Utc>>,
+    pub inserted_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
 /// Largest run-history page Sacrum serves.
 pub const TASK_RUN_HISTORY_PAGE_MAX: usize = 200;
 

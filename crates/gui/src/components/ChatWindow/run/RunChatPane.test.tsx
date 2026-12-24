@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   executions: [] as ReturnType<typeof createMockStepExecution>[],
   threads: null as Thread[] | null,
   traceError: null as string | null,
+  oldest: "latest",
+  older: vi.fn(),
   gate: null as object | null,
   resolveGateInChat: vi.fn(),
   stopRun: vi.fn(async () => ({ status: "ok", data: null })),
@@ -19,9 +21,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../../hooks", () => ({
   useTask: () => ({ task: mocks.task, isLoading: false, error: null }),
-  useRunTrace: () => ({ stepExecutions: mocks.executions, logsByExecutionId: {}, logBucketsByExecutionId: {}, isLoading: false, error: mocks.traceError, refetch: vi.fn() }),
 }));
-vi.mock("../../../hooks/useTaskRuns", () => ({ useTaskRuns: () => ({ runs: mocks.runs, isLoading: false, error: null }) }));
+vi.mock("../../../hooks/useRunLogHistory", () => ({
+  useRunLogHistory: () => ({
+    run: mocks.traceError ? null : mocks.runs[0], stepExecutions: mocks.executions,
+    logsByExecutionId: {}, logBucketsByExecutionId: {}, failure: mocks.traceError,
+    hasMore: true, oldestLogId: mocks.oldest, older: mocks.older,
+  }),
+}));
 vi.mock("../../../hooks/useGateChat", () => ({ resolveGateInChat: mocks.resolveGateInChat }));
 vi.mock("../../../bindings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../bindings")>();
@@ -108,6 +115,30 @@ describe("RunPaneWindow", () => {
     const { container } = renderPane({ focusThreadId: "sub-1" });
     expect(container.querySelector(".th-name")).toHaveTextContent("write_failing_test");
     expect(screen.getByTestId("run-pane-title")).toHaveTextContent("write_failing_test · Ship the thing");
+  });
+
+  it("preserves the visible position after paging and follows writes only at the bottom", () => {
+    mocks.threads = subagentThreads();
+    const { props, rerender } = renderPane();
+    const viewport = screen.getByTestId("run-pane-scroll");
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: () => viewport.querySelector(".th-name")?.textContent === "earlier" ? 1600 : 1000 },
+    });
+    viewport.scrollTop = 700;
+    fireEvent.scroll(viewport);
+    viewport.scrollTop = 60;
+    fireEvent.scroll(viewport);
+    expect(mocks.older).toHaveBeenCalledOnce();
+    mocks.oldest = "earlier";
+    mocks.threads = subagentThreads().map(thread => ({ ...thread, step: { to: "earlier", kind: "llm", at: "01:21:00" } }));
+    rerender(<RunPaneWindow {...props} pane={{ ...pane }} />);
+    expect(viewport.scrollTop).toBe(660);
+    viewport.scrollTop = 1300;
+    fireEvent.scroll(viewport);
+    mocks.threads = subagentThreads();
+    rerender(<RunPaneWindow {...props} pane={{ ...pane }} />);
+    expect(viewport.scrollTop).toBe(1000);
   });
 
   it("wires gate Stop and Resolve beside the run pane", async () => {

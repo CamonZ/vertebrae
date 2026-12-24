@@ -194,9 +194,7 @@ struct StepExecutionFields {
     #[serde(default)]
     token_usage: Option<TokenUsage>,
     #[serde(flatten)]
-    token_counters: TokenCounters,
-    #[serde(default, alias = "cost", deserialize_with = "wire::number_or_string")]
-    cost_usd: Option<f64>,
+    usage: ExecutionUsage,
     #[serde(default)]
     duration_ms: Option<u64>,
     #[serde(default)]
@@ -205,6 +203,22 @@ struct StepExecutionFields {
     handoff: Option<String>,
     #[serde(default)]
     draft: Option<HumanInputDraft>,
+}
+
+/// Scalar usage returned separately for bounded log-history executions.
+#[derive(Deserialize)]
+pub struct ExecutionUsage {
+    #[serde(flatten)]
+    token_counters: TokenCounters,
+    #[serde(default, alias = "cost", deserialize_with = "wire::number_or_string")]
+    cost_usd: Option<f64>,
+}
+
+impl ExecutionUsage {
+    pub fn apply_to(&self, execution: &mut StepExecution) {
+        execution.token_usage = self.token_counters.usage();
+        execution.cost_usd = self.cost_usd;
+    }
 }
 
 /// Sacrum's token counters for one execution.
@@ -296,22 +310,39 @@ impl<'de> Deserialize<'de> for StepExecution {
     {
         use serde::de::Error;
 
-        let fields = StepExecutionFields::deserialize(deserializer)?;
+        let mut fields = StepExecutionFields::deserialize(deserializer)?;
         let step_type = StepType::from_wire_str(fields.step_type.as_deref().unwrap_or_default());
-        let config = StepConfig::from_value(&step_type, fields.config.unwrap_or_default())
+        let config = StepConfig::from_value(&step_type, fields.config.take().unwrap_or_default())
             .map_err(|e| {
-                D::Error::custom(format!(
-                    "Invalid {step_type} config for step execution {}: {e}",
-                    fields.id.map(|id| id.to_string()).unwrap_or_default()
-                ))
-            })?;
+            D::Error::custom(format!(
+                "Invalid {step_type} config for step execution {}: {e}",
+                fields.id.map(|id| id.to_string()).unwrap_or_default()
+            ))
+        })?;
+        Ok(Self::from_fields(fields, config))
+    }
+}
+
+impl StepExecution {
+    // History selects scalar context only. A full execute payload still
+    // requires validated script config in the normal deserializer.
+    pub(crate) fn deserialize_history<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        Ok(Self::from_fields(
+            StepExecutionFields::deserialize(deserializer)?,
+            None,
+        ))
+    }
+
+    fn from_fields(fields: StepExecutionFields, config: Option<StepConfig>) -> Self {
         let completed_at = fields.completed_at.or(if fields.status.is_terminal() {
             fields.updated_at
         } else {
             None
         });
 
-        Ok(StepExecution {
+        StepExecution {
             id: fields.id,
             task_id: fields.task_id,
             task_run_id: fields.task_run_id,
@@ -328,13 +359,15 @@ impl<'de> Deserialize<'de> for StepExecution {
             transition_result: fields.transition_result,
             model_used: fields.model_used,
             session_id: fields.session_id,
-            token_usage: fields.token_usage.or_else(|| fields.token_counters.usage()),
-            cost_usd: fields.cost_usd,
+            token_usage: fields
+                .token_usage
+                .or_else(|| fields.usage.token_counters.usage()),
+            cost_usd: fields.usage.cost_usd,
             duration_ms: fields.duration_ms,
             model_provider: fields.model_provider,
             handoff: fields.handoff,
             draft: fields.draft,
-        })
+        }
     }
 }
 

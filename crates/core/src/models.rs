@@ -20,7 +20,7 @@ pub use artifact::{
     Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,
     UpdateArtifactInput,
 };
-pub use execution::{ExecutionStatus, SessionLog, StepExecution};
+pub use execution::{ExecutionStatus, ExecutionUsage, SessionLog, StepExecution};
 pub use run::{RunState, TaskRun, TaskRunControls, TaskRunStatus, TaskRunSummary, TaskRunTrace};
 pub use step::{SessionDirective, SessionMode, Step, StepKind, StepType, StepUpdate};
 pub use step_config::{

@@ -1,8 +1,7 @@
 /**
  * RunChatPane — a durable TaskRun rendered read-only inside a chat pane.
  *
- * Data comes from the single-run trace path (useRunTrace → sessionLogStore,
- * normalized with runToThreads) and renders through the shared <Thread>
+ * Data comes from bounded run log pages and renders through the shared <Thread>
  * primitive with step heads. There is no composer and no ChatSession: a
  * waiting human_input gate shows its gate card instead.
  */
@@ -19,8 +18,10 @@ import {
   type ReactNode,
 } from "react";
 import { commands, type TaskRun } from "../../../bindings";
-import { useRunTrace, useTask } from "../../../hooks";
-import { useTaskRuns } from "../../../hooks/useTaskRuns";
+import { useTask } from "../../../hooks";
+import { useRunLogHistory } from "../../../hooks/useRunLogHistory";
+import { useSelectedProjectScope, useConnectionGeneration } from "../../../stores/projectSelection";
+import type { ProjectScope } from "../../../bindings";
 import { resolveGateInChat } from "../../../hooks/useGateChat";
 import { useChatStore, type RunChatPane } from "../../../stores/chatStore";
 import { computeExecutionRollups, formatTokenCount } from "../../../utils";
@@ -36,7 +37,7 @@ import { HumanInputGate } from "./HumanInputGate";
 import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
 import { ThreadFindContext } from "../../thread/find";
-import { findThread, countThreadMessages } from "./runThreads";
+import { findThread } from "./runThreads";
 
 export interface RunPaneWindowProps {
   pane: RunChatPane;
@@ -75,26 +76,25 @@ function RunStatusDot({ run }: { run: TaskRun | null }) {
   );
 }
 
-export const RunPaneWindow = memo(function RunPaneWindow({
+export const RunPaneWindow = memo(function RunPaneWindow(props: RunPaneWindowProps) {
+  const selected = useSelectedProjectScope();
+  const scope = props.pane.scope ?? selected;
+  const generation = useConnectionGeneration();
+  const key = JSON.stringify([generation, scope?.connection_id, scope?.project_id, props.pane.taskId, props.pane.runId]);
+  return <RunContent key={key} {...props} scope={scope} />;
+});
+
+function RunContent({
+  scope,
   pane,
   focusPane,
   closeChatPanel,
   registerFind,
-}: RunPaneWindowProps) {
+}: RunPaneWindowProps & { scope: ProjectScope | null }) {
   const { taskId, runId, focusThreadId, scrollRequest } = pane;
   const { task } = useTask(taskId, pane.scope);
-  const { runs, error: runsError } = useTaskRuns(taskId, pane.scope);
-  const run = useMemo(
-    () => runs.find((candidate) => candidate.id === runId) ?? null,
-    [runs, runId]
-  );
-  const {
-    stepExecutions,
-    logsByExecutionId,
-    logBucketsByExecutionId,
-    isLoading,
-    error: traceError,
-  } = useRunTrace(taskId, runId, { scope: pane.scope });
+  const history = useRunLogHistory(taskId, runId, scope);
+  const { run, stepExecutions, logsByExecutionId, logBucketsByExecutionId } = history;
 
   const threads = useMemo<ThreadModel[]>(
     () =>
@@ -119,8 +119,8 @@ export const RunPaneWindow = memo(function RunPaneWindow({
 
   const humanInputGate = useMemo(() => {
     if (focusThreadId || !run || run.status !== "waiting") return null;
-    return resolveHumanInputGate(run, stepExecutions);
-  }, [focusThreadId, run, stepExecutions]);
+    return resolveHumanInputGate(run, history.gate ? [history.gate] : stepExecutions);
+  }, [focusThreadId, run, stepExecutions, history.gate]);
 
   const stoppable = task?.run_controls?.stoppable === true;
   const [isStopping, setIsStopping] = useState(false);
@@ -150,11 +150,11 @@ export const RunPaneWindow = memo(function RunPaneWindow({
         .openRunPane({
           taskId,
           runId,
-          scope: pane.scope,
+          scope,
           focusThreadId: thread.id,
         });
     },
-    [taskId, runId, pane.scope]
+    [taskId, runId, scope]
   );
 
   const [showTimestamps, setShowTimestamps] = useState(false);
@@ -173,15 +173,23 @@ export const RunPaneWindow = memo(function RunPaneWindow({
   }, []);
 
   // Keep a live run pinned to its tail while the reader is at the bottom.
-  const messageCount = useMemo(
-    () => countThreadMessages(shownThreads),
-    [shownThreads]
-  );
+  const lastTop = useRef(0);
   const pinnedRef = useRef(true);
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [messageCount]);
+    if (!el) return;
+    const follow = () => {
+      if (!pinnedRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(follow);
+    observer.observe(el);
+    if (el.lastElementChild) observer.observe(el.lastElementChild);
+    return () => { observer.disconnect(); };
+  }, [shownThreads]);
 
   // Scroll requests (history step rows, deep links) wait for their thread.
   const handledScrollNonce = useRef<number | null>(null);
@@ -203,7 +211,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
   const title = focusThreadId
     ? `${focused?.label ?? "Subagent"} · ${task?.title ?? taskId.slice(0, 8)}`
     : (task?.title ?? taskId.slice(0, 8));
-  const error = runsError ?? traceError;
+  const error = history.failure;
   const workspaceActions = useWorkspaceActions();
 
   const leading: HeaderAction[] = [
@@ -227,16 +235,16 @@ export const RunPaneWindow = memo(function RunPaneWindow({
 
   const mode = showTimestamps ? "timed" : "bare";
   let body: ReactNode;
-  if (error) {
+  if (error && !run) {
     body = (
       <div
         data-testid="run-pane-error"
         className="m-4 rounded-[var(--radius-md)] border border-[var(--color-err)]/40 bg-[var(--color-err-wash)] p-4 text-content text-[var(--color-err)]"
       >
-        Failed to load run: {error}
+        Failed to load run: {error} <button type="button" onClick={history.retry}>Retry</button>
       </div>
     );
-  } else if ((isLoading || !run) && shownThreads.length === 0) {
+  } else if (!run && shownThreads.length === 0) {
     body = (
       <div
         data-testid="run-pane-loading"
@@ -324,7 +332,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
               testId="run-pane-run-id"
             />
             <span>
-              {rollups.totalAttempts}{" "}
+              {history.hasMore && "Loaded "}{rollups.totalAttempts}{" "}
               {rollups.totalAttempts === 1 ? "step" : "steps"}
             </span>
             {rollups.totalWallTimeMs > 0 && (
@@ -359,6 +367,9 @@ export const RunPaneWindow = memo(function RunPaneWindow({
           data-testid="run-pane-scroll"
           onScroll={(event) => {
             const el = event.currentTarget;
+            const upward = el.scrollTop < lastTop.current;
+            lastTop.current = el.scrollTop;
+            if (upward && el.scrollTop < 120 && history.hasMore && !history.busy && !error) history.older();
             pinnedRef.current =
               el.scrollHeight - el.scrollTop - el.clientHeight < PIN_THRESHOLD;
           }}
@@ -367,7 +378,23 @@ export const RunPaneWindow = memo(function RunPaneWindow({
             viewport={scrollRef}
             pinned={pinnedRef}
             threads={shownThreads}
+            oldestLogId={history.oldestLogId}
           >
+            {run && (error || history.hasMore) && (
+              <div className="h-8 text-center text-content text-[var(--color-fg-mute)]">
+                {error && <span role="alert">{error} </span>}
+                <button type="button" disabled={history.busy} onClick={() => {
+                  pinnedRef.current = false;
+                  if (error) history.retry();
+                  else history.older();
+                }}>
+                  {error ? "Retry" : history.busy ? "Loading…" : "Load older logs"}
+                </button>
+              </div>
+            )}
+            {history.oversized > 0 && (
+              <div role="status">{history.oversized} oversized log entries omitted by the server.</div>
+            )}
             {body}
           </RunScrollAnchor>
         </div>
@@ -385,4 +412,4 @@ export const RunPaneWindow = memo(function RunPaneWindow({
       </div>
     </section>
   );
-});
+}

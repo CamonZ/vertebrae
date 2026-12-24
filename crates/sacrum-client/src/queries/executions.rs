@@ -374,3 +374,42 @@ pub const STOP_ORCHESTRATOR: &str = r#"
         }
     }
 "#;
+
+pub const RUN_LOG_PAGE: &str = r#"
+    query RunLogPage($run: Uuid4!, $before: String) {
+        task_run_log_history(task_run_id: $run, before_cursor: $before, limit: 50) {
+            task_run {
+                id task_id project_id status started_at ended_at stop_requested_at
+                latest_step_execution_id inserted_at updated_at
+            }
+            entries {
+                step_execution {
+                    id task_id task_run_id workflow_id step_id step_name step_type
+                    status model model_provider duration_ms inserted_at updated_at
+                }
+                session_log {
+                    id step_execution_id content content_bytes oversized format logical_key
+                    item_started_at inserted_at updated_at
+                }
+            }
+            has_more next_cursor
+        }
+    }
+"#;
+
+// TaskRunLogHistoryExecution lacks usage fields. Select just these scalars
+// on StepExecution for the distinct inference attempts in a single page.
+pub const RUN_LOG_USAGE: &str = r#"
+    fragment RunLogUsage on StepExecution {
+        input_tokens
+        output_tokens
+        session_input_tokens
+        session_cache_read_input_tokens
+        session_output_tokens
+        session_total_tokens
+        context_window_input_tokens
+        context_window_cache_read_input_tokens
+        context_window_total_tokens
+        cost
+    }
+"#;

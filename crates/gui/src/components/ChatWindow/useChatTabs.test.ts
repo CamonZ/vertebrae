@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
-import type { TaskRun } from "../../bindings";
+import { commands, type TaskRun } from "../../bindings";
 import { queryClient, queryKeys } from "../../query";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import type { ChatPane } from "../../chat/chatWorkspace";
@@ -14,6 +14,14 @@ const session = (id: string): ChatSession => ({
 afterEach(() => { queryClient.clear(); useChatStore.setState({ sessions: {} }); });
 
 describe("useChatTabs", () => {
+  it("does not fetch task history for a cold run tab", () => {
+    const history = vi.spyOn(commands, "getTaskRuns");
+    const order: ChatPane[] = [{ id: "run", kind: "run", taskId: "task-1", runId: "run-1" }];
+    renderHook(() => useChatTabs(order));
+    expect(history).not.toHaveBeenCalled();
+    history.mockRestore();
+  });
+
   it("counts failed runs as needing user and preserves tab identity on no-op streaming updates", () => {
     useChatStore.setState({ sessions: { a: session("a") } });
     queryClient.setQueryData(queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-1"), [{ id: "run-1", task_id: "task-1", status: "failed" } as TaskRun]);

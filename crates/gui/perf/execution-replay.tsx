@@ -6,7 +6,7 @@ import { RunPaneWindow } from "../src/components/ChatWindow/run/RunChatPane";
 import { useSessionLogChangeListener } from "../src/hooks/useSessionLogChangeListener";
 import { queryClient } from "../src/query/queryClient";
 import { initializeProjectScope } from "../src/stores/projectSelection";
-import { sessionLogs, executionHistory } from "../src/query/sessionLogs";
+import { emit as emitEvent } from "@tauri-apps/api/event";
 import "../src/index.css";
 
 const scope = { connection_id: "local", project_id: "fixture" };
@@ -120,16 +120,24 @@ let history = [before, call, other, after];
 
 initializeProjectScope(scope);
 mockIPC(
-  (command, args) => {
+  async (command, args) => {
     switch (command) {
       case "get_task":
         return { id: pane.taskId, title: "Execution replay" };
-      case "get_task_runs":
-        return [{ id: pane.runId, started_at, status: "executing" }];
-      case "get_task_run_trace":
-        return { step_executions: [execution], session_logs: [] };
-      case "get_execution_logs":
-        return history;
+      case "get_run_log_page": {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const older = (args as { before: string | null }).before;
+        const rows = older ? history.slice(0, 1) : history;
+        return {
+          task_run: { id: pane.runId, task_id: pane.taskId, project_id: scope.project_id, started_at, status: "executing" },
+          entries: rows.toReversed().map((row) => ({
+            step_execution: execution,
+            session_log: { ...row, inserted_at: row.created_at, oversized: false },
+          })),
+          has_more: !older,
+          next_cursor: older ? null : "earlier",
+        };
+      }
       case "analyze_tool_activities":
         return (args as { calls: unknown[] }).calls.map(() => ({
           operations: [],
@@ -259,14 +267,19 @@ async function verify() {
     result,
     after,
   ];
-  await queryClient.fetchQuery(executionHistory(scope,execution.id));
+  await emitEvent("websocket-state-changed", "connected");
+  await waitFor(() => scroll.innerText.includes("Loading"));
+  await waitFor(() => scroll.innerText.includes("Load older logs"));
   await check("reconnect", "from-subagent\n");
-  sessionLogs.setLogs(execution.id, history);
+
+  await emitEvent("websocket-state-changed", "connected");
+  await waitFor(() => scroll.innerText.includes("Loading"));
+  await waitFor(() => scroll.innerText.includes("Load older logs"));
   await check("history", "from-subagent\n");
 
   const earlier = "Newly loaded earlier prose.";
   history = [log(1, "text", { text: earlier }), ...history];
-  await queryClient.fetchQuery(executionHistory(scope,execution.id));
+  scroll.querySelector<HTMLButtonElement>("button")!.click();
   await waitFor(() => scroll.innerText.includes(earlier));
   await check("prepended", "from-subagent\n");
   return {

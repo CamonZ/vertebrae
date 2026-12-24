@@ -239,6 +239,7 @@ define_command_groups! {
         commands::get_task_runs,
         commands::get_task_subtree_execution_summary,
         commands::get_task_run_history,
+        commands::get_run_log_page,
         commands::get_task_run_trace,
         commands::get_human_input_draft,
         commands::set_human_input_draft,
