@@ -90,16 +90,19 @@ fn worktrees(root: &Path, deadline: Instant) -> Result<Vec<AssociationWorktree>,
     let stdout = git_worktree_list(root, deadline)?;
     let text = String::from_utf8_lossy(&stdout);
     let mut entries: Vec<AssociationWorktree> = vec![];
+    let mut current = None;
     for field in text.split('\0') {
         if let Some(path) = field.strip_prefix("worktree ") {
+            current = None;
             if let Ok(path) = std::fs::canonicalize(path) {
                 entries.push(AssociationWorktree {
                     path: path.to_string_lossy().into(),
                     branch: None,
                 });
+                current = entries.last_mut();
             }
         } else if let Some(branch) = field.strip_prefix("branch refs/heads/") {
-            if let Some(entry) = entries.last_mut() {
+            if let Some(entry) = current.take() {
                 entry.branch = Some(branch.into());
             }
         }
@@ -168,6 +171,13 @@ fn project_worktrees(
 }
 
 pub(super) fn main_chat_worktree(root: &str) -> Option<AssociationWorktree> {
+    main_with_config(root, None)
+}
+
+fn main_with_config(
+    root: &str,
+    config: Option<&VertebraeConfigFile>,
+) -> Option<AssociationWorktree> {
     use vertebrae_worktree_changes::git;
 
     let root = std::fs::canonicalize(root).ok()?;
@@ -180,13 +190,62 @@ pub(super) fn main_chat_worktree(root: &str) -> Option<AssociationWorktree> {
     }
 
     // A project container has a default only when it owns a single main checkout.
-    let scope = scope(root.to_str()?).ok()?;
+    let scope = match config {
+        Some(config) => scope_with_config(root.clone(), config.clone()),
+        None => scope(root.to_str()?),
+    }
+    .ok()?;
     let mut primary = scope.worktrees.into_iter().filter(|entry| {
         let path = Path::new(&entry.path);
         path.parent() == Some(root.as_path()) && path.join(".git").is_dir()
     });
     let main = primary.next()?;
     primary.next().is_none().then_some(main)
+}
+
+// A prunable Git entry can still identify a deleted execution directory.
+// Never infer repository identity from a checkout name or a shared parent.
+fn deleted_checkout_main(path: &str, settings: &VertebraeConfigFile) -> Option<String> {
+    let deadline = Instant::now() + GIT_TIMEOUT;
+    for project in settings.projects.values() {
+        let root = Path::new(&project.path);
+        if !root.join(".git").exists() {
+            continue;
+        }
+        let Ok(raw) = git_worktree_list(root, deadline) else {
+            continue;
+        };
+        if raw
+            .split(|b| *b == 0)
+            .any(|field| field.strip_prefix(b"worktree ") == Some(path.as_bytes()))
+        {
+            return main_chat_worktree(root.to_str()?).map(|w| w.path);
+        }
+    }
+    None
+}
+
+pub(super) fn choices(
+    project: &str,
+    anchor: Option<&str>,
+    config: Option<&VertebraeConfigFile>,
+) -> Option<Vec<AssociationWorktree>> {
+    let main = main_with_config(project, config)
+        .map(|w| w.path)
+        .or_else(|| {
+            if Path::new(project).exists() {
+                return None;
+            }
+            config
+                .and_then(|settings| deleted_checkout_main(project, settings))
+                .or_else(|| main_with_config(anchor?, config).map(|w| w.path))
+        })?;
+    let mut entries = worktrees(Path::new(&main), Instant::now() + GIT_TIMEOUT).ok()?;
+    entries.retain(|entry| {
+        Path::new(&entry.path).join(".git").exists()
+            && main_chat_worktree(&entry.path).is_some_and(|w| w.path == main)
+    });
+    Some(entries)
 }
 
 /// Resolve the conversation against registered project containers and their
@@ -451,6 +510,19 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert!(all.iter().any(|w| w.branch.as_deref() == Some("feature")
             && Path::new(&w.path) == std::fs::canonicalize(&other).unwrap()));
+        let foreign = fixture_repo(&dir.path().join("foreign"));
+        let live = choices(repo.to_str().unwrap(), foreign.to_str(), None).unwrap();
+        assert_eq!(live, all);
+        std::fs::remove_dir_all(&other).unwrap();
+        assert_eq!(
+            choices(repo.to_str().unwrap(), None, None).unwrap(),
+            vec![main.clone()]
+        );
+        fixture_repo(&other);
+        assert_eq!(
+            choices(repo.to_str().unwrap(), None, None).unwrap(),
+            vec![main]
+        );
     }
 
     fn fixture_git(repo: &Path, args: &[&str]) {
@@ -492,6 +564,39 @@ mod tests {
                 path: path.to_string_lossy().into(),
             },
         );
+    }
+
+    #[test]
+    fn deleted_execution_uses_live_anchor_or_prunable_registration() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let repo = fixture_repo(&root.join("main"));
+        let deleted = root.join("linked");
+        let path = deleted.to_str().unwrap();
+        fixture_git(&repo, &["worktree", "add", "-b", "linked", path]);
+        std::fs::remove_dir_all(&deleted).unwrap();
+        let expected = vec![main_chat_worktree(repo.to_str().unwrap()).unwrap()];
+        assert_eq!(choices(path, repo.to_str(), None).unwrap(), expected);
+        let mut settings = VertebraeConfigFile::default();
+        register(&mut settings, "project", &repo);
+        assert_eq!(choices(path, None, Some(&settings)).unwrap(), expected);
+    }
+
+    #[test]
+    fn container_inventory_only_applies_with_one_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut settings = VertebraeConfigFile::default();
+        register(&mut settings, "project", &root);
+        let list = || choices(root.to_str().unwrap(), None, Some(&settings));
+        assert!(list().is_none());
+        let repo = fixture_repo(&root.join("one"));
+        assert_eq!(
+            list().unwrap(),
+            vec![main_chat_worktree(repo.to_str().unwrap()).unwrap()]
+        );
+        fixture_repo(&root.join("two"));
+        assert!(list().is_none());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { CheckoutPicker } from "./CheckoutPicker";
 import { paneAttributes } from "../../panes/paneAttributes";
 import { phaseOf } from "../../chat/sessionPhase";
 import { hasOlder, replayBusy } from "../../chat/replay";
@@ -322,6 +323,9 @@ export function ChatWindow({
               }
             : null
         }
+        checkoutPicker={chat.session.projectPath && !chat.session.discussion ? (
+          <CheckoutPicker key={sessionId} session={chat.session} closeBackend={() => chat.closeLocalChatSession({ markClosed: false })} />
+        ) : null}
         worktree={
           ownWorktreePath && worktreeSlug
             ? { slug: worktreeSlug, path: ownWorktreePath }

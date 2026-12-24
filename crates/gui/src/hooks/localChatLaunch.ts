@@ -6,6 +6,7 @@ import { useChatStore } from "../stores/chatStore";
 import type { ChatSession } from "../stores/chatStore";
 import { gateChatAcceptsSubmission } from "../utils/gateChat";
 import { harnessPermissionMode } from "../utils/permissionMode";
+import { readRecord } from "../utils/chatAssociation/state";
 import { associationRecordingTarget } from "./useChatAssociation";
 
 function optionalSessionLaunchFields(
@@ -75,7 +76,8 @@ export function sessionPermissionMode(session: ChatSession): PermissionMode {
 
 /** Where `session`'s backend session runs, when the session says. */
 export function knownWorkingDir(session: ChatSession): string | null {
-  return session.discussion?.worktreePath ?? session.projectPath ?? null;
+  const record = readRecord(session.association);
+  return session.discussion?.worktreePath ?? (record.selectedWorktree ? record.worktreePath : null) ?? session.projectPath ?? null;
 }
 
 /** The open project's path, for a session that does not say where it runs. */

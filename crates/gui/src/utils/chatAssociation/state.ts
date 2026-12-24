@@ -15,6 +15,9 @@ export type AssociationRecord = {
   worktreePath: string | null;
   branch: string | null;
   defaultWorktree?: boolean;
+  repositoryRoot?: string;
+  selectedWorktree?: boolean;
+  freshProvider?: boolean;
   lastProcessedAt: string | null;
   processedAtCount: number;
   awaitingWorktree: string[] | null;
@@ -58,13 +61,19 @@ function validAwaitingTicket(pending: unknown): boolean {
   );
 }
 
+function validCheckoutFields(v: Record<string, unknown>) {
+  return ["defaultWorktree", "selectedWorktree", "freshProvider"].every(
+    (key) => v[key] === undefined || typeof v[key] === "boolean"
+  ) && (v.repositoryRoot === undefined || typeof v.repositoryRoot === "string");
+}
+
 function validRecordFields(v: Record<string, unknown>): boolean {
   const awaiting = v.awaitingWorktree;
   return (
     TEXT_FIELDS.every((k) => isText(v[k])) &&
     ENTITY_SOURCES.has(v.entitySource) &&
     typeof v.processedAtCount === "number" &&
-    (v.defaultWorktree === undefined || typeof v.defaultWorktree === "boolean") &&
+    validCheckoutFields(v) &&
     (awaiting === null || (Array.isArray(awaiting) && awaiting.every((p) => typeof p === "string"))) &&
     Array.isArray(v.recentWorktrees) &&
     v.recentWorktrees.every(isWorktree)
@@ -117,7 +126,7 @@ export function worktreeFor(ticketId: string | null, worktrees: readonly Worktre
 }
 
 export function attachWorktree(record: AssociationRecord, worktree: Worktree | undefined): void {
-  if (!worktree) return;
+  if (!worktree || record.selectedWorktree) return;
   record.worktreePath = worktree.path;
   record.branch = worktree.branch;
   delete record.defaultWorktree;
@@ -211,7 +220,7 @@ export async function resolveAssociationEvent(
 }
 
 function applyEntitySelection(next: AssociationRecord, selection: AssociationEntity): void {
-  if (next.ticketId && next.ticketId !== selection.id) {
+  if (!next.selectedWorktree && next.ticketId && next.ticketId !== selection.id) {
     Object.assign(next, { worktreePath: null, branch: null, awaitingWorktree: null });
     delete next.defaultWorktree;
   }

@@ -1537,3 +1537,22 @@
     animation: none;
   }
 }
+
+.checkout-picker {
+  max-width: min(42rem, 90vw);
+  color: var(--fg);
+  background: var(--bg-2);
+  border: 1px solid var(--bg-3);
+  border-radius: var(--radius-md);
+  white-space: normal;
+}
+.checkout-picker button {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.checkout-picker button:hover:not(:disabled) {
+  background: var(--bg-3);
+}
