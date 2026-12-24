@@ -82,11 +82,13 @@ run_tla_conform() {
   done
   bash scripts/check-stream-cursor-tla.sh --conform
   bash scripts/check-catalog-sync-tla.sh --conform
+  bash verification/updater/conform.sh
 }
 
 run_formal() {
   bash scripts/check-history-window.sh
   bash scripts/check-turn-delivery-tla.sh
+  python3 verification/updater/check.py
   bash scripts/check-host-ownership.sh
   bash scripts/check-stream-cursor-tla.sh
   bash scripts/check-catalog-sync-tla.sh
@@ -104,6 +106,7 @@ case "$mode" in
   tla)
     bash scripts/check-history-window.sh
     bash scripts/check-turn-delivery-tla.sh
+    python3 verification/updater/check.py
     bash scripts/check-host-ownership.sh
     bash scripts/check-stream-cursor-tla.sh
     bash scripts/check-catalog-sync-tla.sh
