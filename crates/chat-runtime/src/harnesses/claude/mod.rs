@@ -113,12 +113,6 @@ pub(crate) struct ClaudeLocalChatHarness {
 }
 
 impl ClaudeLocalChatHarness {
-    pub(crate) fn new() -> Self {
-        let caps = ClaudeStartupCapabilities::without_compatibility_probe();
-        let binaries = Arc::new(ProviderBinaries::new(caps.shell_environment.clone()));
-        Self::with_startup_capabilities(caps, binaries)
-    }
-
     pub(crate) fn with_startup_capabilities(
         startup_capabilities: ClaudeStartupCapabilities,
         binaries: Arc<ProviderBinaries>,

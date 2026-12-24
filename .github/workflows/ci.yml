@@ -228,15 +228,55 @@ jobs:
         run: bun run --bun test --shard=${{ matrix.shard }}/4 --maxWorkers=2
         working-directory: crates/gui
 
-  formal-lean:
-    name: Replay pagination proof
+  lean-build:
+    name: Build Lean proof dependencies
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      proofs: ${{ steps.prepare.outputs.proofs }}
     steps:
       - uses: actions/checkout@v4
       - name: Make room for Lean, Mathlib and the Rust extraction toolchain
         run: sudo rm -rf /usr/local/lib/android/sdk
-      - run: scripts/validate.sh lean
+      - name: Extract Rust and compile shared Lean dependencies
+        id: prepare
+        run: |
+          python3 scripts/check-lean.py --prepare
+          echo "proofs=$(python3 scripts/check-lean.py --list)" >> "$GITHUB_OUTPUT"
+          tar -C target/verification -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/lean.tar.zst" lean elan/bin elan/settings.toml
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lean-workspace-${{ github.sha }}
+          path: ${{ runner.temp }}/lean.tar.zst
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+          overwrite: true
+
+  formal-lean:
+    name: Lean proof (${{ matrix.proof }})
+    needs: lean-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        proof: ${{ fromJSON(needs.lean-build.outputs.proofs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room for the compiled Lean workspace
+        run: sudo rm -rf /usr/local/lib/android/sdk
+      - uses: actions/download-artifact@v7
+        with:
+          name: lean-workspace-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Verify proof obligations and allowed axioms
+        env:
+          PROOF: ${{ matrix.proof }}
+        run: |
+          mkdir -p target/verification
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C target/verification
+          python3 scripts/check-lean.py --prepared "$PROOF"
 
   formal-tla:
     name: History window model
@@ -249,7 +289,7 @@ jobs:
   ci:
     name: Check & Test
     if: always()
-    needs: [rust, rust-coverage, gui-static, gui-tests, formal-lean, formal-tla]
+    needs: [rust, rust-coverage, gui-static, gui-tests, lean-build, formal-lean, formal-tla]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every validation job

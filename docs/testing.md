@@ -7,7 +7,7 @@ Use the repository entrypoint for the authoritative completion checks:
 ```bash
 scripts/validate.sh rust  # focused Rust iteration
 scripts/validate.sh gui   # focused GUI iteration
-scripts/validate.sh lean  # Rust replay page proof
+scripts/validate.sh lean  # all four Lean proofs
 scripts/validate.sh tla   # history window model and negative control
 scripts/validate.sh formal # both formal checks
 scripts/validate.sh       # full completion profile
@@ -749,14 +749,30 @@ Colima retains its existing independent required check.
 The existing dev/test optimization profiles are retained until a controlled
 benchmark demonstrates that aligning them improves total build-plus-test time.
 
-## Replay verification
+## Formal verification
 
-The full profile and CI's Check & Test aggregate require both formal checks.
+The full profile and CI's Check & Test aggregate require the Lean and TLA+ checks.
 Run them on Apple Silicon macOS or x86-64 or ARM64 Linux with rustup, curl,
-shasum, tar with zstd support, Git, Python 3 and npm. Allow several gigabytes
+shasum, tar with zstd support, Git, Python 3.11+ and npm. Allow several gigabytes
 for the initial downloads and builds. The Lean check installs cargo-hax 0.5.1
 and elan 4.5.0 under the repository's target directory. Charon installs its
 nightly toolchain through rustup. Hax and Mathlib also use user caches.
+
+The [Lean driver](../scripts/check-lean.py) lists the proofs for both local
+validation and the CI matrix. It extracts each Rust crate into Lean and checks
+that the toolchain and Lake dependency pins agree. One Lake build compiles the
+imports of every proof obligation in a shared workspace under
+`target/verification/lean`. CI archives that workspace and the elan launchers.
+Each matrix job builds one proof and runs its `Check.lean` axiom check. All
+matrix jobs must pass, and a failure leaves the other jobs running.
+
+Use `python3 scripts/check-lean.py --list` to see the proof names. For an
+individual proof, run `python3 scripts/check-lean.py turn-delivery`. To reproduce
+the CI split locally, run `python3 scripts/check-lean.py --prepare` followed by
+`python3 scripts/check-lean.py --prepared turn-delivery`. Repeat preparation
+after changing Rust inputs, proofs, or dependencies.
+
+### Replay verification
 
 The [extraction crate](../verification/replay/Cargo.toml) compiles the same
 [page calculation](../crates/harness/src/runtime/replay/bounds.rs) used by

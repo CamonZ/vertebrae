@@ -16,7 +16,9 @@ use fantoccini::Client;
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
+use vertebrae_core::StopRunTarget;
 use vertebrae_sacrum_client::GraphqlClient;
+use vertebrae_sacrum_client::daemon_service::{DaemonRefusal, DaemonServiceError};
 
 #[derive(World)]
 #[world(init = Self::new)]
@@ -221,9 +223,6 @@ impl GuiWorld {
         }
     }
 
-    /// Spawn vtb-daemon for the project this scenario configured, sharing
-    /// HOME=/root with the GUI (the setup hook registers the project there).
-    /// Blocks until the daemon logs that it joined the Phoenix channel.
     pub async fn start_daemon(&mut self) {
         assert!(self.daemon.is_none(), "daemon already running");
         let project_id = self
@@ -348,6 +347,40 @@ impl GuiWorld {
         }
         if let Some(home) = self.standalone_home.take() {
             let _ = std::fs::remove_dir_all(home);
+        }
+    }
+
+    async fn cleanup_backend(&mut self) {
+        self.stop_daemon().await;
+        let Some(client) = &self.graphql_client else {
+            return;
+        };
+
+        for task_id in self.created_task_ids.iter().rev() {
+            let task_id = id(task_id);
+            if self.daemon_id.is_some()
+                && let Err(error) = client.stop_run(StopRunTarget::TaskId(task_id)).await
+            {
+                eprintln!("Failed to stop scenario task {task_id}: {error}");
+            }
+            if let Err(error) = client.delete_task(task_id, true).await {
+                eprintln!("Failed to delete scenario task {task_id}: {error}");
+            }
+        }
+
+        if let Some(daemon_id) = &self.daemon_id {
+            match client.unregister_daemon(daemon_id).await {
+                Ok(_) | Err(DaemonServiceError::Refused(DaemonRefusal::NotFound)) => {}
+                Err(error) => {
+                    eprintln!("Failed to unregister scenario daemon {daemon_id}: {error}")
+                }
+            }
+        }
+
+        for workflow_id in self.created_workflow_ids.iter().rev() {
+            if let Err(error) = client.delete_workflow(id(workflow_id)).await {
+                eprintln!("Failed to delete scenario workflow {workflow_id}: {error}");
+            }
         }
     }
 
@@ -674,29 +707,7 @@ async fn main() {
                         world.scenario_timing.take();
                         return;
                     }
-                    // Stop the daemon first so it can't hold DB locks while we
-                    // delete the workflows/tasks underneath it.
-                    world.stop_daemon().await;
-                    // Clean up tasks created during the scenario
-                    if let Some(client) = &world.graphql_client {
-                        if let Some(daemon_id) = &world.daemon_id {
-                            let daemon_service = client.clone();
-                            let _ = daemon_service.unregister_daemon(daemon_id).await;
-                        }
-
-                        let task_service = client.clone();
-                        for task_id in world.created_task_ids.iter().rev() {
-                            let _ = task_service.delete_task(crate::id(task_id), true).await;
-                        }
-
-                        // Clean up workflows created during the scenario
-                        let workflow_service = client.clone();
-                        for workflow_id in world.created_workflow_ids.iter().rev() {
-                            let _ = workflow_service
-                                .delete_workflow(crate::id(workflow_id))
-                                .await;
-                        }
-                    }
+                    world.cleanup_backend().await;
                     steps::setup::after_scenario(world, first_run).await;
                     world.scenario_timing.take();
                 }

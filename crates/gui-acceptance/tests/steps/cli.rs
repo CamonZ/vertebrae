@@ -254,6 +254,22 @@ async fn start_task_workflow_via_cli(world: &mut GuiWorld) {
     world
         .run_vtb_ok(&["start-taskrun", &task_id], "vtb start-taskrun")
         .await;
+
+    let daemon_id = world.daemon_id.as_deref().expect("scenario daemon");
+    let client = world.graphql_client.as_ref().expect("scenario client");
+    let task: serde_json::Value = client
+        .execute(
+            "query TaskOwner($id: Uuid4!) { task(id: $id) { workspace { daemon_id } } }",
+            serde_json::json!({ "id": task_id }),
+            "task",
+        )
+        .await
+        .expect("read task workspace");
+
+    assert_eq!(
+        task["workspace"]["daemon_id"], daemon_id,
+        "task {task_id} must run on the scenario daemon"
+    );
 }
 
 #[when("I stop the task workflow via the CLI")]

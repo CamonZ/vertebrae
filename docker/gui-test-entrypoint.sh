@@ -8,7 +8,7 @@ source /app/docker/acceptance-timing.sh
 ACCEPTANCE_SUITE=gui
 source /app/docker/acceptance-runtime.sh
 cleanup() {
-    for process_id in "${TAURI_DRIVER_PID:-}" "${VITE_PID:-}" "${XVFB_PID:-}"; do
+    for process_id in "${TAURI_DRIVER_PID:-}" "${CHAT_DAEMON_PID:-}" "${VITE_PID:-}" "${XVFB_PID:-}"; do
         if [ -n "$process_id" ]; then
             kill "$process_id" 2>/dev/null || true
         fi
@@ -151,6 +151,21 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
 fi
 status=0
 if [ "${GUI_ACCEPTANCE_PODMAN_ONLY:-0}" != 1 ]; then
+    chat_config=$(mktemp -d)
+    mkdir -p "$chat_config/vertebrae"
+    ln -s "$HOME/.config/vertebrae/config.toml" "$chat_config/vertebrae/config.toml"
+
+    XDG_CONFIG_HOME="$chat_config" vtb-daemon > /tmp/gui-chat-daemon.log 2>&1 &
+    CHAT_DAEMON_PID=$!
+    for attempt in $(seq 1 100); do
+        if [ -S "$HOME/.local/share/vertebrae/ipc/chat-runtime.sock" ]; then break; fi
+        if ! kill -0 "$CHAT_DAEMON_PID" 2>/dev/null || [ "$attempt" -eq 100 ]; then
+            echo "GUI chat daemon failed to start" >&2
+            exit 1
+        fi
+        sleep 0.1
+    done
+
     if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
         cd /app/crates/gui-acceptance
         acceptance_time scenarios "$VTB_ACCEPTANCE_TEST_BINARY" "${feature_args[@]}" "$@" || status=$?

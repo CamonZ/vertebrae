@@ -105,13 +105,9 @@ const LOCAL_CHAT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl LocalChatSessionManager {
     pub fn new() -> Self {
-        Self::with_harnesses_and_permission_bridge(
-            vec![
-                Arc::new(ClaudeLocalChatHarness::new()),
-                Arc::new(CodexLocalChatHarness::new()),
-                Arc::new(AcpLocalChatHarness::new(None)),
-            ],
-            PermissionBridge::new(),
+        Self::with_claude_startup_capabilities(
+            ClaudeStartupCapabilities::resolve(),
+            BTreeMap::new(),
         )
     }
 
@@ -119,6 +115,7 @@ impl LocalChatSessionManager {
         startup_capabilities: ClaudeStartupCapabilities,
         provider_profiles: BTreeMap<ProviderId, ProviderProfile>,
     ) -> Self {
+        let config_path = vertebrae_sacrum_client::config_path();
         let binaries = Arc::new(ProviderBinaries::new(
             startup_capabilities.shell_environment.clone(),
         ));
@@ -129,15 +126,13 @@ impl LocalChatSessionManager {
                     Arc::clone(&binaries),
                 )),
                 Arc::new(CodexLocalChatHarness::with_binaries(Arc::clone(&binaries))),
-                Arc::new(AcpLocalChatHarness::new(
-                    vertebrae_sacrum_client::config_path(),
-                )),
+                Arc::new(AcpLocalChatHarness::new(config_path.clone())),
             ],
             PermissionBridge::new(),
             binaries,
         );
         manager.provider_profiles = provider_profiles;
-        manager.provider_config_path = vertebrae_sacrum_client::config_path();
+        manager.provider_config_path = config_path;
         manager
     }
 

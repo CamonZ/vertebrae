@@ -337,32 +337,65 @@ async fn catalog_lists_builtin_and_custom_providers_but_not_typesafe_profiles() 
 }
 
 #[tokio::test]
-async fn custom_provider_session_runs_on_its_configured_harness() {
-    let claude = MockHarness::new(LocalChatHarnessKind::Claude);
-    let codex = MockHarness::new(LocalChatHarnessKind::Codex);
+async fn builtin_and_custom_providers_route_to_their_configured_harness() {
+    for (kind, builtin, custom, expected) in [
+        (
+            LocalChatHarnessKind::Claude,
+            "anthropic",
+            "openrouter",
+            StepHarness::Claude,
+        ),
+        (
+            LocalChatHarnessKind::Codex,
+            "openai",
+            "local",
+            StepHarness::Codex,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.toml");
+        let harness = Arc::new(MockHarness::new(kind));
+        let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![harness.clone()])
+            .with_provider_config_path_for_tests(path.clone());
+
+        let mut input = create_input(kind, builtin);
+        input.provider_id = Some(builtin.into());
+        manager
+            .create_session_with_runtime(input, LocalChatRuntime::inert_for_tests())
+            .await
+            .unwrap();
+
+        let profile =
+            format!("[providers.{custom}]\nharness = '{expected}'\nmodels = ['custom-model']\n");
+        std::fs::write(path, profile).unwrap();
+
+        let mut input = create_input(kind, custom);
+        input.provider_id = Some(custom.into());
+        manager
+            .create_session_with_runtime(input, LocalChatRuntime::inert_for_tests())
+            .await
+            .unwrap();
+
+        let calls = harness.calls();
+        let [MockCall::Create(first), MockCall::Create(second)] = calls.as_slice() else {
+            panic!("expected exactly two sessions on {expected}");
+        };
+        assert_eq!(first.provider_id.as_deref(), Some(builtin));
+        assert!(first.provider.is_none());
+
+        let provider = second.provider.as_ref().expect("custom provider selection");
+        assert_eq!(provider.id.as_str(), custom);
+        assert_eq!(provider.profile.harness, expected);
+    }
+}
+
+#[tokio::test]
+async fn mismatched_providers_are_rejected_before_launch() {
     let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![
-        Arc::new(claude.clone()),
-        Arc::new(codex.clone()),
+        Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),
+        Arc::new(MockHarness::new(LocalChatHarnessKind::Codex)),
     ])
     .with_provider_profiles_for_tests(custom_profiles());
-
-    let mut input = create_input(LocalChatHarnessKind::Codex, "backend-local");
-    input.provider_id = Some("local".into());
-    manager
-        .create_session_with_runtime(input, LocalChatRuntime::inert_for_tests())
-        .await
-        .expect("custom Codex provider should route to Codex");
-
-    let MockCall::Create(created) = &codex.calls()[0] else {
-        panic!("expected a create call");
-    };
-    let provider = created
-        .provider
-        .as_ref()
-        .expect("custom provider selection");
-    assert_eq!(provider.id.as_str(), "local");
-    assert_eq!(provider.profile.harness, StepHarness::Codex);
-    assert!(claude.calls().is_empty());
 
     for (harness, provider_id, expected) in [
         (
