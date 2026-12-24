@@ -2653,10 +2653,12 @@ dependencies = [
  "cucumber",
  "daemon-acceptance",
  "fantoccini",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",
  "uuid",
+ "vertebrae-chat-runtime",
  "vertebrae-core",
  "vertebrae-sacrum-client",
 ]

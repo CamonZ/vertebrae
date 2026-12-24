@@ -673,3 +673,98 @@ fn hegel_multi_table_transactional_invariants(tc: hegel::TestCase) {
         }
     }
 }
+
+#[test]
+fn upgrade_completed_v1_import_restores_preferences_without_replaying_queue(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new()?;
+    let db = dir.path().join("local-chat.db");
+    let options = LegacyImportOptions::new(dir.path());
+    let index = dir.path().join("local-chat-session-index.json");
+    write_file(
+        &index,
+        r#"[{"id":"old","harness":"acp","selectedSpeedTier":"fast","queuedMessages":["first"]}]"#,
+    );
+    {
+        let store = LocalChatStore::open(&db)?;
+        import_legacy_data_dir(&store, &options)?;
+    }
+    {
+        let conn = rusqlite::Connection::open(&db)?;
+        conn.execute_batch(
+            "ALTER TABLE conversations DROP COLUMN catalog_metadata_json;
+            DELETE FROM migration_state WHERE stage='backfill_catalog_metadata';
+            UPDATE conversations SET provider_resume_id='newer';
+            DELETE FROM queued_messages;
+            PRAGMA user_version=1;",
+        )?;
+    }
+    fs::remove_file(index)?;
+    for _ in 0..2 {
+        let store = LocalChatStore::open(&db)?;
+        import_legacy_data_dir(&store, &options)?;
+        let row = store.get_conversation("old")?.expect("existing row");
+        assert_eq!(
+            row.catalog_metadata_json,
+            Some(json!({"selectedSpeedTier":"fast"}))
+        );
+        assert_eq!(row.provider_resume_id.as_deref(), Some("newer"));
+        assert!(store.list_queued_messages("old")?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn catalog_checkout_preserves_resume_until_explicit_fresh_provider(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new()?;
+    let db = dir.path().join("local-chat.db");
+    let store = LocalChatStore::open(&db)?;
+    let mut row = ConversationRecord::new("one", "claude", "now");
+    row.provider_resume_id = Some("resume".into());
+    store.upsert_conversation(&row)?;
+    for fresh in [false, true] {
+        let doc = json!({
+            "version":3,
+            "projects":{"p":{"chat:one":{"desired":{"metadata":{"harness":"claude","providerResumeId":null,"label":"One"}}}}},
+            "sidecars":{"p/one":{"association":{"selectedWorktree":true,"worktreePath":"/wt","freshProvider":fresh}}}
+        });
+        store.save_catalog_document(&"a".repeat(64), &doc)?;
+        let reopened = LocalChatStore::open(&db)?;
+        let row = reopened.get_conversation("one")?.expect("row");
+        assert_eq!(
+            row.provider_resume_id.as_deref(),
+            (!fresh).then_some("resume")
+        );
+        assert_eq!(
+            row.association_json.expect("association")["worktreePath"],
+            "/wt"
+        );
+        assert_eq!(row.catalog_metadata_json.expect("metadata")["label"], "One");
+    }
+    Ok(())
+}
+
+#[test]
+fn moved_chat_drops_checkout_but_keeps_inferred_title_and_preferences(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new()?;
+    let store = LocalChatStore::open(dir.path().join("local-chat.db"))?;
+    let mut row = ConversationRecord::new("one", "claude", "now");
+    row.title = Some("Inferred".into());
+    row.catalog_metadata_json = Some(json!({"selectedModelId":"saved"}));
+    row.association_json = Some(json!({"worktreePath":"/old"}));
+    store.upsert_conversation(&row)?;
+    store.save_catalog_document(&"a".repeat(64), &json!({
+        "version":3,"projects":{"new":{"chat:one":{"desired":{"metadata":{"harness":"claude","title":null,"label":"New"}}}}},
+        "sidecars":{"new/one":{"project_path":"/new","association":null}}
+    }))?;
+    let saved = store.get_conversation("one")?.unwrap();
+    assert_eq!(saved.title.as_deref(), Some("Inferred"));
+    assert_eq!(
+        saved.catalog_metadata_json.unwrap()["selectedModelId"],
+        "saved"
+    );
+    assert!(saved.association_json.is_none());
+    Ok(())
+}

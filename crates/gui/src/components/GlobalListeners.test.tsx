@@ -18,8 +18,8 @@ const mockUseLocalChatEventRouter = vi.fn();
 const mockUseGateChatSync = vi.fn();
 const mockUseChatCatalogSync = vi.fn();
 
-vi.mock("../hooks/useChatCatalogSync", () => ({
-  useChatCatalogSync: () => mockUseChatCatalogSync(),
+vi.mock("../hooks/useCatalogProjection", () => ({
+  useCatalogProjection: () => mockUseChatCatalogSync(),
 }));
 
 vi.mock("../hooks", () => ({

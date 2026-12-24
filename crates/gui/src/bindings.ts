@@ -1338,18 +1338,6 @@ async loadCachedLocalChatProjectExclusions(projectId: string) : Promise<Result<s
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Send every configured project's pending catalog writes after reconnect.
- * Mutation-only: never reads a catalog snapshot.
- */
-async deliverLocalChatCatalogOutbox() : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("deliver_local_chat_catalog_outbox") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async moveLocalChat(chatId: string, sourcePath: string, destinationId: string, mutationId: string) : Promise<Result<LocalChatSessionIndexEntry[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("move_local_chat", { chatId, sourcePath, destinationId, mutationId }) };

@@ -352,10 +352,290 @@ async fn second_daemon_against_same_data_dir_fails_cleanly_on_lock() {
 
 #[tokio::test]
 async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
+    // Isolate SacrumConfig discovery from developer credentials and parallel tests.
+    if std::env::var_os("VTB_LOOPBACK_CHAT_CHILD").is_none() {
+        let home = tempdir().unwrap();
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed",
+                "--nocapture",
+            ])
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join(".config"))
+            .env_remove("VTB_URL")
+            .env_remove("VTB_TOKEN")
+            .env("VTB_LOOPBACK_CHAT_CHILD", home.path())
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    exercise_closed_gui(None).await;
+}
+
+/// Run with a disposable local Sacrum project containing a waiting approval
+/// gate. The fixture's vtb binary and config must point at that same project.
+#[tokio::test]
+#[ignore = "consumes a waiting gate on a disposable loopback Sacrum fixture"]
+async fn live_sacrum_gate_during_headless_chat() {
+    let url = vertebrae_sacrum_client::SacrumConfig::load_account()
+        .unwrap()
+        .base_url;
+    assert!(
+        url.strip_prefix("http://127.0.0.1:")
+            .is_some_and(|port| port.parse::<u16>().is_ok())
+    );
+    let gate: vertebrae_chat_runtime::LocalChatGateBinding =
+        serde_json::from_str(&std::env::var("VTB_CHAT_TEST_GATE").unwrap()).unwrap();
+    assert_eq!(gate.artifact, "approval");
+    exercise_closed_gui(Some(gate)).await;
+}
+
+async fn wait_for_gate_status(
+    store: &vertebrae_chat_runtime::store::LocalChatStore,
+    chat: &str,
+    expected: &str,
+) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let engine = vertebrae_chat_runtime::CatalogSyncEngine::new(Arc::new(store.clone()));
+            let row = engine.get_record(chat).unwrap();
+            let payload: serde_json::Value = serde_json::from_str(&row.payload_json).unwrap();
+            let status = &payload["gate_sync_status"];
+            if status["kind"] == expected {
+                if expected == "blocked" {
+                    assert_eq!(status["reason"]["kind"], "execution_advanced");
+                }
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("daemon observed Sacrum gate transition");
+}
+
+/// Seed the same durable edit a disconnected desktop would leave behind.
+/// No GUI or delivery command runs after the daemon starts its listener.
+async fn verify_automatic_delivery(
+    host: &DaemonHost,
+    store: &vertebrae_chat_runtime::store::LocalChatStore,
+    project: &str,
+    chat: &str,
+) {
+    use serde_json::{Value, json};
+    use vertebrae_chat_runtime::{
+        account_catalog::{Catalog, entity},
+        uds::PathAuthorizer,
+    };
+    use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
+    let root = store.path().parent().unwrap();
+    let client = GraphqlClient::new(SacrumConfig::load_account().unwrap());
+    let machine = vertebrae_installer::installation_id_in(root).unwrap();
+    client.execute::<Value>("mutation RegisterChatInstallation($id:Uuid4!){registerChatInstallation(installationId:$id){id userId}}",json!({"id":machine}),"registerChatInstallation").await.unwrap();
+    let scope = "a".repeat(64);
+    store
+        .save_catalog_document("accounts", &json!({(client.connection_identity()):scope}))
+        .unwrap();
+    let mut catalog = Catalog::default();
+    let payload = json!({
+        "status":"idle","metadata":{"label":"Gate chat","harness":"claude","titleUserMessageCount":0,
+        "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+        "messageCount":1,"lifecycle":"idle","status":"open"},
+        "task_id":null,"parent_chat_id":null,"gate_execution_id":null,"gate_task_run_id":null,
+        "review_thread_id":null,"classifications":[],"deleted":false
+    });
+    let _ = entity::enqueue(&mut catalog, project, chat, payload.clone());
+    let mut document = serde_json::to_value(catalog).unwrap();
+    document["version"] = json!(3);
+    store.save_catalog_document(&scope, &document).unwrap();
+    let server = host
+        .local_host()
+        .bind_uds(root, PathAuthorizer::allow_all())
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(25), async {
+        loop {
+            let state = store.catalog_document(&scope).unwrap().unwrap();
+            let record = &state["projects"][project][format!("chat:{chat}")];
+            if record["remote"]["revision"] == 1 {
+                assert!(record["desired"].is_null());
+                assert_eq!(record["remote"]["payload"], payload);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("daemon acknowledged offline edit");
+    let rows = entity::fetch_snapshot(&client, project, &machine, entity::EntityKind::Chat)
+        .await
+        .unwrap();
+    assert_eq!(rows[&entity::EntityKey::chat(chat)].payload, payload);
+    server.shutdown().await;
+}
+
+const RUN: &str = "55555555-5555-5555-5555-555555555555";
+const STEP: &str = "66666666-6666-6666-6666-666666666666";
+const GATE_EXEC: &str = "77777777-7777-7777-7777-777777777777";
+
+#[derive(Default)]
+struct Loopback {
+    completed: std::sync::atomic::AtomicBool,
+    writes: AtomicUsize,
+    entry: std::sync::Mutex<Option<serde_json::Value>>,
+    pause: std::sync::atomic::AtomicBool,
+    started: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+impl Loopback {
+    async fn respond(&self, body: &str, project: &str, task: &str) -> serde_json::Value {
+        use serde_json::{Value, json};
+        use vertebrae_core::{HumanInputConfig, StepConfig, StepExecution};
+        let request: Value = serde_json::from_str(body.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let query = request["query"].as_str().unwrap();
+        let vars = &request["variables"];
+        if vars.get("root_task_run_id").is_some() {
+            let mut execution =
+                StepExecution::new(task.parse().unwrap(), STEP.parse().unwrap(), "approve");
+            execution.id = Some(GATE_EXEC.parse().unwrap());
+            execution.step_id = Some(STEP.parse().unwrap());
+            execution.task_run_id = Some(RUN.parse().unwrap());
+            execution.step_type = Some("human_input".into());
+            execution.config = Some(StepConfig::HumanInput(HumanInputConfig {
+                artifact: Some("approval".into()),
+                ..Default::default()
+            }));
+            let status = if self.completed.load(Ordering::SeqCst) {
+                "completed"
+            } else {
+                "waiting"
+            };
+            return json!({"task_run_trace":{"root_task_run_id":RUN,"task_runs":[{
+                "id":RUN,"task_id":task,"project_id":project,"status":status,"latest_step_execution_id":GATE_EXEC
+            }],"step_executions":[execution]}});
+        }
+        if query.contains("registerChatInstallation") {
+            return json!({"registerChatInstallation":{"id":vars["id"],"userId":task}});
+        }
+        if query.contains("putChatCatalog") {
+            let payload: Value = serde_json::from_str(vars["v"].as_str().unwrap()).unwrap();
+            let revision = self.writes.fetch_add(1, Ordering::SeqCst) + 1;
+            let entry = json!({"chatId":vars["c"],"revision":revision,"payload":payload});
+            *self.entry.lock().unwrap() = Some(entry.clone());
+            return json!({"putChatCatalog":{"status":"accepted","entry":entry}});
+        }
+        if query.contains("chatCatalog(") {
+            let mut rows: Vec<_> = self.entry.lock().unwrap().clone().into_iter().collect();
+            if self.pause.swap(false, Ordering::SeqCst) {
+                self.started.notify_one();
+                self.resume.notified().await;
+                rows.push(json!({"chatId":"remote","revision":1,"payload":{"deleted":true}}));
+            }
+            return json!({"chatCatalog":{"entries":rows,"nextCursor":null}});
+        }
+        json!({"reviewThreads":{"entries":[],"nextCursor":null}})
+    }
+}
+
+async fn reconnect_and_race(
+    host: &DaemonHost,
+    store: &vertebrae_chat_runtime::store::LocalChatStore,
+    fixture: &Loopback,
+    backend: &str,
+    chat: &str,
+    project: &str,
+) {
+    use vertebrae_chat_runtime::{
+        CatalogSyncEngine, ChatRuntimeCommand as Command, StreamCursor, StreamFrame,
+        UdsChatRuntimeClient,
+        account_catalog::entity::{EntityKey, Entry},
+        uds::{PathAuthorizer, resolve_socket_path},
+    };
+    let root = store.path().parent().unwrap();
+    let socket = resolve_socket_path(root);
+    let server = host
+        .local_host()
+        .bind_uds(root, PathAuthorizer::allow_all())
+        .unwrap();
+    let engine = CatalogSyncEngine::new(Arc::new(store.clone()));
+    let before = engine.get_record(chat).unwrap();
+    let key = "a".repeat(64);
+    let original = store.catalog_document(&key).unwrap();
+    let first = UdsChatRuntimeClient::connect(&socket).await.unwrap();
+    let Some(StreamFrame::Snapshot { epoch, seq, .. }) = first.snapshot_with_cursor(backend).await
+    else {
+        panic!("missing headless snapshot")
+    };
+    drop(first);
+    let peer = UdsChatRuntimeClient::connect(&socket).await.unwrap();
+    let replay = peer
+        .query_snapshot(ChatRuntimeSnapshotQuery::Replay {
+            backend_session_id: backend.into(),
+            after: StreamCursor { epoch, seq },
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(replay,ChatRuntimeSnapshot::Replay{cursor,events} if cursor==StreamCursor{epoch,seq} && events.is_empty())
+    );
+    let after = CatalogSyncEngine::new(Arc::new(store.clone()))
+        .get_record(chat)
+        .unwrap();
+    assert_eq!(before.revision, after.revision);
+    assert_eq!(before.payload_json, after.payload_json);
+    assert_eq!(original, store.catalog_document(&key).unwrap());
+    assert_eq!(fixture.writes.load(Ordering::SeqCst), 1);
+
+    // Hold a snapshot response until both kinds of UDS edits have committed.
+    fixture.pause.store(true, Ordering::SeqCst);
+    let edit = async {
+        fixture.started.notified().await;
+        let mut value = original.unwrap();
+        value["unmapped"] = serde_json::json!(["offline"]);
+        peer.send_command(Command::SaveCatalog {
+            key: key.clone(),
+            value,
+        })
+        .await
+        .unwrap();
+        peer.send_command(Command::MergeCatalog {
+            key: key.clone(),
+            project: project.into(),
+            entry: Entry {
+                id: EntityKey::chat("cdc"),
+                revision: 2,
+                payload: serde_json::json!({"deleted":true}),
+            },
+        })
+        .await
+        .unwrap();
+        fixture.resume.notify_one();
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(engine.background_pass(), edit);
+    })
+    .await
+    .unwrap();
+    let saved = store.catalog_document(&key).unwrap().unwrap();
+    assert_eq!(saved["unmapped"][0], "offline");
+    assert_eq!(
+        saved["projects"][project]["chat:cdc"]["remote"]["revision"],
+        2
+    );
+    assert!(saved["projects"][project]["chat:remote"].is_null());
+    assert_eq!(fixture.writes.load(Ordering::SeqCst), 1);
+    drop(peer);
+    server.shutdown().await;
+}
+
+async fn exercise_closed_gui(gate: Option<vertebrae_chat_runtime::LocalChatGateBinding>) {
     use std::sync::Mutex;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use vertebrae_chat_runtime::permissions::PermissionResolution;
-    use vertebrae_chat_runtime::store::{CatalogEntryRecord, LocalChatStore};
+    use vertebrae_chat_runtime::store::LocalChatStore;
     use vertebrae_chat_runtime::{
         ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeSnapshot, ChatRuntimeSnapshotQuery,
         CreateLocalChatSessionInput, HarnessCreateSessionInput, LocalChatHarness,
@@ -461,7 +741,10 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
     let data_dir = tempdir().unwrap();
     let project_dir = data_dir.path().join("workflow-project");
     std::fs::create_dir_all(&project_dir).unwrap();
-    let project_id = "11111111-1111-1111-1111-111111111111".to_string();
+    let project_id = gate
+        .as_ref()
+        .and_then(|g| g.project_id.clone())
+        .unwrap_or_else(|| "11111111-1111-1111-1111-111111111111".to_string());
     let execution_id = "22222222-2222-2222-2222-222222222222".to_string();
     let task_id = "33333333-3333-3333-3333-333333333333".to_string();
 
@@ -484,6 +767,14 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let endpoint = format!("http://{addr}");
+    let loopback = Arc::new(Loopback::default());
+    let fixture = loopback.clone();
+    if gate.is_none() {
+        let path = vertebrae_sacrum_client::config_path().unwrap();
+        assert!(path.starts_with(std::env::var_os("VTB_LOOPBACK_CHAT_CHILD").unwrap()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("[sacrum]\nurl='{endpoint}'\ntoken='test'\n[projects.chat]\nid='{project_id}'\npath='{}'\n",project_dir.display())).unwrap();
+    }
     let graphql_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let graphql_requests_srv = Arc::clone(&graphql_requests);
     let project_id_srv = project_id.clone();
@@ -491,6 +782,7 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
     let task_id_srv = task_id.clone();
     let server_handle = tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
+            let fixture = fixture.clone();
             let graphql_requests = Arc::clone(&graphql_requests_srv);
             let project_id = project_id_srv.clone();
             let execution_id = execution_id_srv.clone();
@@ -549,13 +841,27 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
                         }
                     }
                 } else {
-                    let mut buf = vec![0u8; 8192];
-                    let Ok(read) = stream.read(&mut buf).await else {
-                        return;
-                    };
-                    let body = String::from_utf8_lossy(&buf[..read]).into_owned();
+                    let mut buf = Vec::new();
+                    loop {
+                        if stream.read_buf(&mut buf).await.unwrap() == 0 {
+                            return;
+                        }
+                        let text = String::from_utf8_lossy(&buf);
+                        if let Some((headers, payload)) = text.split_once("\r\n\r\n") {
+                            let len = headers
+                                .lines()
+                                .filter_map(|line| line.split_once(':'))
+                                .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                                .map_or(0, |(_, n)| n.trim().parse::<usize>().unwrap());
+                            if payload.len() >= len {
+                                break;
+                            }
+                        }
+                    }
+                    let body = String::from_utf8(buf).unwrap();
+                    let data = fixture.respond(&body, &project_id, &task_id).await;
                     graphql_requests.lock().unwrap().push(body);
-                    let resp_body = r#"{"data":{}}"#;
+                    let resp_body = serde_json::json!({"data":data}).to_string();
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         resp_body.len(),
@@ -590,14 +896,26 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
     };
 
     // 1. Start WorkflowHost while zero GUI clients are connected.
-    let wf_handle = tokio::spawn(run_workflow_host(Arc::clone(&host), hooks, shutdown_rx));
-    let connected =
-        wait_for_workflow_state(&host, |s| matches!(s, WorkflowHostState::Connected { .. })).await;
-    assert!(
-        connected.can_execute_workflows(),
-        "WorkflowHost must be ready to execute Sacrum workflow steps with GUI closed"
-    );
+    // The disposable fixture has its own connected WorkflowHost. Only the
+    // hermetic test needs the scripted Phoenix peer.
+    let wf_handle = if gate.is_none() {
+        let handle = tokio::spawn(run_workflow_host(Arc::clone(&host), hooks, shutdown_rx));
+        let connected =
+            wait_for_workflow_state(&host, |s| matches!(s, WorkflowHostState::Connected { .. }))
+                .await;
+        assert!(connected.can_execute_workflows());
+        Some(handle)
+    } else {
+        None
+    };
 
+    let binding = gate.clone().unwrap_or_else(|| {
+        serde_json::from_value(serde_json::json!({
+            "project_id":project_id,"task_run_id":RUN,"step_id":STEP,"step_name":"approve",
+            "execution_id":GATE_EXEC,"artifact":"approval"
+        }))
+        .unwrap()
+    });
     // 2. Concurrently create a live interactive chat session on LocalHost and send a message.
     let client = host.local_host().client();
     let backend_session_id = "closed-gui-backend-1".to_string();
@@ -620,7 +938,7 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
                 permission_mode: None,
                 personality: None,
                 initial_prompt: None,
-                gate: None,
+                gate: Some(binding.clone()),
                 discussion: false,
             },
         ))
@@ -643,7 +961,50 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
         )]
     );
 
-    // 3. Exercise a human-input / permission gate that stays pending while GUI is closed
+    {
+        wait_for_gate_status(&store, &chat_session_id, "active").await;
+        verify_automatic_delivery(&host, &store, &project_id, &chat_session_id).await;
+        if gate.is_none() {
+            loopback.completed.store(true, Ordering::SeqCst);
+        } else {
+            let result = tokio::process::Command::new("vtb")
+                .args([
+                    "artifact",
+                    "add",
+                    "response.json",
+                    "--body",
+                    r#"{"approved":true}"#,
+                    "--subject-type",
+                    "step_execution",
+                    "--subject-id",
+                    &binding.execution_id,
+                    "--logical-name",
+                    &binding.artifact,
+                ])
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "fixture submission failed: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        wait_for_gate_status(&store, &chat_session_id, "blocked").await;
+        let service = vertebrae_sacrum_client::GraphqlClient::new(
+            vertebrae_sacrum_client::SacrumConfig::load_account().unwrap(),
+        );
+        let run_id = binding.task_run_id.parse().unwrap();
+        let trace = service.task_run_trace(run_id).await.unwrap();
+        assert!(
+            trace
+                .task_runs
+                .iter()
+                .any(|r| r.id == run_id && r.status == vertebrae_core::TaskRunStatus::Completed)
+        );
+    }
+
+    // 3. Exercise a provider permission that stays pending while GUI is closed
     //    and resolves once when a client reconnects and submits a decision.
     let request_id = "human-input-gate-1".to_string();
     let provider_rx = manager.permission_bridge().queue_harness_control_for_tests(
@@ -716,55 +1077,54 @@ async fn concurrent_sacrum_workflow_and_interactive_chat_with_gui_closed() {
     ));
 
     // 4. Verify catalog sync update in SQLite WAL and Catalog snapshot while GUI is closed.
-    let now_rfc = chrono::Utc::now().to_rfc3339();
-    store
-        .upsert_catalog_entry(&CatalogEntryRecord {
-            entity_key: chat_session_id.clone(),
-            scope: "local-chat".to_string(),
-            project_id: project_id.clone(),
-            tombstone: false,
-            updated_at: now_rfc,
-            payload_json: serde_json::json!({
-                "id": chat_session_id,
-                "title": "Closed GUI Interactive Chat",
-                "harness": "claude"
-            }),
-        })
-        .expect("upsert catalog entry with GUI closed");
-    let synced_entries = store
-        .list_catalog_entries("local-chat")
-        .expect("list synced catalog entries");
-    assert!(
-        synced_entries
-            .iter()
-            .any(|e| e.entity_key == chat_session_id),
-        "catalog sync entry must be persisted while GUI is closed"
-    );
+    let reopened = vertebrae_chat_runtime::CatalogSyncEngine::new(Arc::new(store.clone()));
+    let record = reopened
+        .get_record(&chat_session_id)
+        .expect("automatic catalog projection");
+    assert_eq!(record.project_id, project_id);
+    assert!(!record.deleted);
+    assert_eq!(store.list_turn_attempts(&chat_session_id).unwrap().len(), 1);
     assert_local_host_serves_chats(&host).await;
 
-    // 5. Verify WorkflowHost dispatched and reported the Sacrum `run_step` execution while GUI was closed.
-    let wf_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while tokio::time::Instant::now() < wf_deadline {
-        if !graphql_requests.lock().unwrap().is_empty() {
-            break;
+    if let Some(wf_handle) = wf_handle {
+        reconnect_and_race(
+            &host,
+            &store,
+            &loopback,
+            &backend_session_id,
+            &chat_session_id,
+            &project_id,
+        )
+        .await;
+        // 5. Verify WorkflowHost dispatched and reported the Sacrum `run_step` execution while GUI was closed.
+        let wf_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < wf_deadline {
+            if graphql_requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|req| req.contains(&execution_id))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    let recorded_graphql = graphql_requests.lock().unwrap().clone();
-    assert!(
-        !recorded_graphql.is_empty(),
-        "WorkflowHost must dispatch and report the Sacrum run_step execution while GUI is closed"
-    );
-    assert!(
-        recorded_graphql
-            .iter()
-            .any(|req| req.contains(&execution_id)),
-        "GraphQL callback must reference the dispatched execution_id ({execution_id})"
-    );
-    assert!(host.workflow_state().can_execute_workflows());
+        let recorded_graphql = graphql_requests.lock().unwrap().clone();
+        assert!(
+            !recorded_graphql.is_empty(),
+            "WorkflowHost must dispatch and report the Sacrum run_step execution while GUI is closed"
+        );
+        assert!(
+            recorded_graphql
+                .iter()
+                .any(|req| req.contains(&execution_id)),
+            "GraphQL callback must reference the dispatched execution_id ({execution_id})"
+        );
+        assert!(host.workflow_state().can_execute_workflows());
 
-    let _ = shutdown_tx.send(true);
-    wf_handle.await.unwrap().unwrap();
+        let _ = shutdown_tx.send(true);
+        wf_handle.await.unwrap().unwrap();
+    }
     server_handle.abort();
     Arc::try_unwrap(host).ok().unwrap().shutdown().await;
 }

@@ -163,9 +163,11 @@ async function flushCatalog() {
       indexSaveQueued = false;
       const changes = new Map(pendingChangedIds);
       const deletedIds = [...pendingDeletedIds];
+      if (!changes.size && !deletedIds.length) continue;
       await unwrapCommand(
         save({
-          sessions: Object.values(readSessions()).map(toIndexEntry),
+          // A stale window cannot replace other conversations on the daemon.
+          sessions: Array.from(changes.values(), toIndexEntry),
           deletedIds,
           changedIds: [...changes.keys()],
         })

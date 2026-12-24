@@ -153,9 +153,9 @@ impl CommandError {
 pub(crate) mod acp_transcript;
 mod artifact;
 mod backend;
+pub(crate) mod catalog_adapter;
 mod chat_association;
 mod chat_attention;
-pub(crate) mod chat_catalog;
 mod daemon;
 mod execution;
 mod external_editor;

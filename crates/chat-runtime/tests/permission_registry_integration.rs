@@ -79,6 +79,7 @@ fn seed_conversation(store: &LocalChatStore, id: &str, harness: &str) {
             has_user_message: false,
             thread_total_tokens: None,
             parent_chat_id: None,
+            catalog_metadata_json: None,
             association_json: None,
             discussion_binding_json: None,
             gate_json: None,

@@ -1,5 +1,5 @@
 use super::{placement::map_threads, placement::MAX_MAPPED_THREADS, *};
-use crate::commands::chat_catalog::ReviewThreadSide;
+use crate::commands::catalog_adapter::ReviewThreadSide;
 use git2::{Oid, Repository};
 use std::path::Path;
 

@@ -785,7 +785,7 @@ fn discussion_cdc_persists_transport_state_without_hydrating_regular_chat() {
     assert!(!discussion.to_string().contains("/checkout"));
     catalog.sidecars.insert(
         key("project", "discussion"),
-        migration::Sidecar::from_session(&original),
+        migration::from_session(&original),
     );
     save(&path, &catalog).unwrap();
     let mut store = DurableCatalog::load(path.clone()).unwrap();

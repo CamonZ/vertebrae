@@ -328,7 +328,7 @@ pub async fn classify_chat_turn_attention(
     // The durable record is optional: without a catalog the answer still counts.
     let persisted = match &input.project_path {
         Some(project_path) => {
-            super::chat_catalog::load_classifications(&state, project_path, &input.session_id)
+            super::catalog_adapter::load_classifications(&state, project_path, &input.session_id)
                 .await
                 .ok()
         }

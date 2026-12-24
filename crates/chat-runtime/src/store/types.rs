@@ -41,6 +41,9 @@ pub struct ConversationRecord {
     pub has_user_message: bool,
     pub thread_total_tokens: Option<u32>,
     pub parent_chat_id: Option<String>,
+    /// Catalog-only preferences and title details, excluding runtime-owned fields.
+    #[serde(default)]
+    pub catalog_metadata_json: Option<Value>,
     pub association_json: Option<Value>,
     pub discussion_binding_json: Option<Value>,
     pub gate_json: Option<Value>,
@@ -71,6 +74,7 @@ impl ConversationRecord {
             has_user_message: false,
             thread_total_tokens: None,
             parent_chat_id: None,
+            catalog_metadata_json: None,
             association_json: None,
             discussion_binding_json: None,
             gate_json: None,
@@ -209,6 +213,7 @@ pub struct QuarantinedRecord {
 pub enum ImportStage {
     Snapshot,
     ImportSessionIndex,
+    BackfillCatalogMetadata,
     ImportCatalog,
     ImportQueues,
     ImportAcpTranscripts,
@@ -219,9 +224,10 @@ pub enum ImportStage {
 
 impl ImportStage {
     /// All stages in execution order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Snapshot,
         Self::ImportSessionIndex,
+        Self::BackfillCatalogMetadata,
         Self::ImportCatalog,
         Self::ImportQueues,
         Self::ImportAcpTranscripts,
@@ -234,6 +240,7 @@ impl ImportStage {
         match self {
             Self::Snapshot => "snapshot",
             Self::ImportSessionIndex => "import_session_index",
+            Self::BackfillCatalogMetadata => "backfill_catalog_metadata",
             Self::ImportCatalog => "import_catalog",
             Self::ImportQueues => "import_queues",
             Self::ImportAcpTranscripts => "import_acp_transcripts",

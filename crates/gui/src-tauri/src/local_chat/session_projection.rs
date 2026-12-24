@@ -3,7 +3,7 @@ use super::LocalChatSessionManager;
 use super::{
     DaemonChatRuntimeClient, LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind,
 };
-use crate::commands::{chat_catalog, command_error, AppState, CommandError};
+use crate::commands::{catalog_adapter, command_error, AppState, CommandError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -27,13 +27,7 @@ pub enum LocalChatActivityStatus {
     Working,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalChatDiscussionBinding {
-    pub worktree_path: Option<String>,
-    pub review_thread_id: uuid::Uuid,
-    pub parent_chat_id: String,
-}
+pub use vertebrae_chat_runtime::account_catalog::LocalChatDiscussionBinding;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -168,11 +162,11 @@ pub(crate) enum IndexFile {
 
 impl IndexFile {
     pub(crate) fn read(path: &Path) -> Result<Self, CommandError> {
-        match fs::read_to_string(path) {
-            Ok(raw) if raw.trim().is_empty() => Ok(Self::Legacy(Vec::new())),
-            Ok(raw) => serde_json::from_str(&raw).map_err(|_| invalid_session_index()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::Legacy(Vec::new())),
-            Err(e) => Err(command_error(e)),
+        match super::catalog_transport::read(path)? {
+            Some(raw) if !raw.iter().all(u8::is_ascii_whitespace) => {
+                serde_json::from_slice(&raw).map_err(|_| invalid_session_index())
+            }
+            _ => Ok(Self::Legacy(Vec::new())),
         }
     }
 
@@ -189,7 +183,7 @@ impl IndexFile {
 
     pub(crate) fn write(&self, path: &Path) -> Result<(), CommandError> {
         let bytes = serde_json::to_vec(self).map_err(command_error)?;
-        crate::private_file::replace(path, &bytes).map_err(command_error)
+        super::catalog_transport::write(path, &bytes)
     }
 }
 
@@ -201,7 +195,7 @@ async fn open_index() -> Result<(PathBuf, fs::File, LocalChatSessionIndex), Comm
     let dir = vertebrae_installer::data_dir().map_err(command_error)?;
     fs::create_dir_all(&dir).map_err(command_error)?;
     let path = dir.join("local-chat-session-index.json");
-    let lock = chat_catalog::lock_index(&path).await?;
+    let lock = catalog_adapter::lock_index(&path).await?;
     let index = read_session_index(&path)?;
     Ok((path, lock, index))
 }
@@ -229,6 +223,11 @@ fn decode_sessions(rows: Vec<Value>) -> Result<LocalChatSessionIndex, CommandErr
 }
 
 pub(crate) fn remove_index(path: &Path) -> Result<(), CommandError> {
+    #[cfg(not(test))]
+    {
+        super::catalog_transport::write(path, b"[]")
+    }
+    #[cfg(test)]
     match fs::remove_file(path) {
         Ok(()) => fs::File::open(path.parent().ok_or_else(invalid_session_index)?)
             .and_then(|dir| dir.sync_all())
@@ -264,7 +263,7 @@ pub(crate) async fn load_sessions(
     annotations: &LocalChatAnnotationStore,
     recovery: Option<&tauri::AppHandle>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    use chat_catalog::SyncRequest;
+    use catalog_adapter::SyncRequest;
 
     let _index_guard = INDEX_SERIAL.lock().await;
     let (path, _index_file, index) = open_index().await?;
@@ -276,18 +275,18 @@ pub(crate) async fn load_sessions(
     let mut sessions = index.sessions;
     match recovery {
         Some(app) => {
-            chat_catalog::synchronize(state, app, &mut sessions, SyncRequest::Recover).await?
+            catalog_adapter::synchronize(state, app, &mut sessions, SyncRequest::Recover).await?
         }
-        None => chat_catalog::hydrate_cached(state, &mut sessions).await?,
+        None => catalog_adapter::hydrate_cached(state, &mut sessions).await?,
     }
 
-    let changed = chat_catalog::reset_inactive_activity(&mut sessions, &live);
+    let changed = catalog_adapter::reset_inactive_activity(&mut sessions, &live);
     if let Some(app) = recovery.filter(|_| !changed.is_empty()) {
         let edit = SyncRequest::Edit {
             deleted_ids: &[],
             changed_ids: Some(&changed),
         };
-        chat_catalog::synchronize(state, app, &mut sessions, edit).await?;
+        catalog_adapter::synchronize(state, app, &mut sessions, edit).await?;
     }
 
     with_codex_lineage(sessions).await
@@ -347,7 +346,7 @@ pub(crate) async fn save_sessions(
 ) -> Result<(), CommandError> {
     let _index_guard = INDEX_SERIAL.lock().await;
     let (path, _index_file, mut index) = open_index().await?;
-    if chat_catalog::save_pending(state, app, &path, &mut index, input).await? {
+    if catalog_adapter::save_pending(state, app, &path, &mut index, input).await? {
         return Ok(());
     }
 
@@ -380,7 +379,7 @@ async fn sweep_orphaned_annotations(
     // Once any account has catalog state, the legacy index no longer lists
     // every session. This also applies when the backend is temporarily unconfigured.
     let ownership = index_path.with_file_name("chat-catalog-ownership.json");
-    if ownership.try_exists().unwrap_or(true) {
+    if !matches!(super::catalog_transport::read(&ownership), Ok(None)) {
         return;
     }
 

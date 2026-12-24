@@ -1,5 +1,5 @@
 use super::*;
-use crate::local_chat::session_index::LocalChatSessionIndexEntry;
+use crate::local_chat::session_projection::LocalChatSessionIndexEntry;
 
 const MOVE: &str = r#"
 mutation MoveChat($machine: Uuid4!, $chat: String!, $source: Uuid4!, $destination: Uuid4!,

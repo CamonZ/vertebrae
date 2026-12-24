@@ -152,7 +152,8 @@ impl TitleInferenceSubscriber {
     ) -> Result<Option<String>, String> {
         self.register_backend_session(ctx.backend_session_id, ctx.conversation_id);
         let trimmed = ctx.prompt.trim();
-        if trimmed.is_empty() {
+        // Gate kickoff and refresh instructions are not user prompts.
+        if trimmed.is_empty() || trimmed.starts_with("<vertebrae-hidden-turn>") {
             return Ok(None);
         }
 

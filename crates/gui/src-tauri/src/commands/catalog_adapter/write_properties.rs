@@ -22,7 +22,7 @@ fn make_session(project_path: &str, id: &str, label: &str) -> LocalChatSessionIn
     LocalChatSessionIndexEntry {
         id: id.into(),
         project_path: Some(project_path.into()),
-        metadata: crate::local_chat::session_index::CatalogMetadata {
+        metadata: crate::local_chat::session_projection::CatalogMetadata {
             permission_mode: None,
             label: label.into(),
             title: Some(format!("Title {label}")),
@@ -602,7 +602,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
                 let _ = super::update(
                     &mut catalog.sidecars,
                     key(&project_id, &chat_id),
-                    super::migration::Sidecar::from_session(&session),
+                    super::migration::from_session(&session),
                 );
                 let _ = super::update(
                     &mut catalog.annotations,

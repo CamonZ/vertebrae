@@ -19,7 +19,7 @@ import { useGateChatSync } from "../hooks/useGateChatSync";
 import { useAccountReconnect } from "../hooks/useAccountReconnect";
 import { useLocalChatEventRouter } from "../hooks/useLocalChatEventRouter";
 import { ChatAssociationDrivers } from "./ChatAssociationDrivers";
-import { useChatCatalogSync } from "../hooks/useChatCatalogSync";
+import { useCatalogProjection } from "../hooks/useCatalogProjection";
 
 /**
  * Invisible component that activates app-level realtime listeners at the root.
@@ -31,7 +31,7 @@ import { useChatCatalogSync } from "../hooks/useChatCatalogSync";
  * subscription lives here.
  */
 export function GlobalListeners() {
-  useChatCatalogSync();
+  useCatalogProjection();
   useArtifactChangeListener();
   useDaemonChangeListener();
   useTaskChangeListener();

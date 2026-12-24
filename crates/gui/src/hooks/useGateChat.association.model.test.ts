@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { AssociationEntity, Level, LocalChatSessionIndexEntry, StepExecution, TaskRun } from "../bindings";
+import type { AssociationEntity, Level, LocalChatSessionIndexEntry, SaveLocalChatSessionIndexInput, StepExecution, TaskRun } from "../bindings";
 import { clearPersistedLocalChatSessions, persistLocalChatSession, retryCatalogSave } from "../query/localChatPersistence";
 import { queryClient } from "../query/queryClient";
 import { queryKeys } from "../query/queryKeys";
@@ -52,13 +52,14 @@ const association = (id: string) => readRecord(lookupChat(id)?.association);
 const resolve = async () => required(await resolveGateInChat(gate));
 
 function fakeChatIndexOnDisk() {
-  let disk: LocalChatSessionIndexEntry[] = [];
+  const disk = new Map<string, LocalChatSessionIndexEntry>();
 
-  mocks.saveLocalChatSessionIndex.mockImplementation(({ sessions }: { sessions: LocalChatSessionIndexEntry[] }) => {
-    disk = structuredClone(sessions);
+  mocks.saveLocalChatSessionIndex.mockImplementation(({ sessions, deletedIds }: SaveLocalChatSessionIndexInput) => {
+    for (const session of sessions) disk.set(session.id, structuredClone(session));
+    for (const id of deletedIds ?? []) disk.delete(id);
     return Promise.resolve({ status: "ok", data: null });
   });
-  mocks.loadLocalChatSessionIndex.mockImplementation(() => Promise.resolve({ status: "ok", data: structuredClone(disk) }));
+  mocks.loadLocalChatSessionIndex.mockImplementation(() => Promise.resolve({ status: "ok", data: structuredClone([...disk.values()]) }));
   mocks.loadLocalChatQueues.mockResolvedValue({ status: "ok", data: [] });
 }
 

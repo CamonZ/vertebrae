@@ -15,7 +15,7 @@ use tungstenite::Message;
 use uuid::Uuid;
 use vertebrae_sacrum_client::client::connection_identity;
 
-use crate::commands::chat_catalog::{self, CatalogChange, ReviewThreadChange};
+use crate::commands::catalog_adapter::{self, CatalogChange, ReviewThreadChange};
 use crate::events::{
     ArtifactChangeType, ArtifactChangedEvent, DaemonChangeType, DaemonChangedEvent,
     DaemonMetricsEvent, NotificationChangeType, NotificationChangedEvent, PermissionRequestEvent,
@@ -925,7 +925,7 @@ impl SacrumSocket {
 
             match event {
                 CatalogEvent::Chat(change) => {
-                    match chat_catalog::apply_change(&state, &app_handle, &connection_id, change)
+                    match catalog_adapter::apply_change(&state, &app_handle, &connection_id, change)
                         .await
                     {
                         Ok(Some(update)) => {
@@ -939,7 +939,7 @@ impl SacrumSocket {
                 }
                 CatalogEvent::ReviewThread { change, deleted } => {
                     let project_id = change.project_id.clone();
-                    if chat_catalog::apply_review_thread_change(
+                    if catalog_adapter::apply_review_thread_change(
                         &state,
                         &app_handle,
                         &connection_id,
@@ -951,7 +951,7 @@ impl SacrumSocket {
                     {
                         let _ = app_handle.emit(
                             "review-thread-catalog-recovery-needed",
-                            chat_catalog::ReviewThreadCatalogRecoveryNeeded { project_id },
+                            catalog_adapter::ReviewThreadCatalogRecoveryNeeded { project_id },
                         );
                     }
                 }

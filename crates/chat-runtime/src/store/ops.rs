@@ -46,7 +46,7 @@ INSERT INTO conversations (
     has_user_message, thread_total_tokens, parent_chat_id,
     association_json, discussion_binding_json, gate_json,
     steering_turn_ids_json, queue_paused, deleted,
-    created_at, updated_at
+    created_at, updated_at, catalog_metadata_json
 ) VALUES (
     ?1, ?2, ?3, ?4, ?5,
     ?6, ?7, ?8,
@@ -54,9 +54,10 @@ INSERT INTO conversations (
     ?13, ?14, ?15,
     ?16, ?17, ?18,
     ?19, ?20, ?21,
-    ?22, ?23
+    ?22, ?23, ?24
 )
 ON CONFLICT(id) DO UPDATE SET
+    catalog_metadata_json = COALESCE(excluded.catalog_metadata_json, conversations.catalog_metadata_json),
     harness = excluded.harness,
     model = COALESCE(excluded.model, conversations.model),
     working_dir = COALESCE(excluded.working_dir, conversations.working_dir),
@@ -133,6 +134,7 @@ impl LocalChatStore {
                     i64::from(record.deleted),
                     record.created_at,
                     record.updated_at,
+                    encode_opt_json(&record.catalog_metadata_json)?,
                 ],
             )?;
             Ok(())
@@ -149,7 +151,7 @@ impl LocalChatStore {
                         has_user_message, thread_total_tokens, parent_chat_id,
                         association_json, discussion_binding_json, gate_json,
                         steering_turn_ids_json, queue_paused, deleted,
-                        created_at, updated_at
+                        created_at, updated_at, catalog_metadata_json
                  FROM conversations WHERE id = ?1",
                 params![id],
                 row_to_conversation,
@@ -169,7 +171,7 @@ impl LocalChatStore {
                         has_user_message, thread_total_tokens, parent_chat_id,
                         association_json, discussion_binding_json, gate_json,
                         steering_turn_ids_json, queue_paused, deleted,
-                        created_at, updated_at
+                        created_at, updated_at, catalog_metadata_json
                  FROM conversations ORDER BY id ASC",
             )?;
             let rows = stmt.query_map([], row_to_conversation)?;
@@ -923,6 +925,7 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<ConversationRecord> {
         deleted: row.get::<_, i64>(20)? != 0,
         created_at: row.get(21)?,
         updated_at: row.get(22)?,
+        catalog_metadata_json: decode_opt_json(row.get(23)?)?,
     })
 }
 

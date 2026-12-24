@@ -38,6 +38,22 @@ pub enum ChatRuntimeEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "command", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeCommand {
+    MergeCatalog {
+        key: String,
+        project: String,
+        entry: crate::account_catalog::entity::Entry,
+    },
+    DeliverCatalog {
+        key: String,
+        project: String,
+    },
+    ReadCatalog {
+        key: String,
+    },
+    SaveCatalog {
+        key: String,
+        value: serde_json::Value,
+    },
     CreateSession(CreateLocalChatSessionInput),
     PrewarmSession(CreateLocalChatSessionInput),
     ReleaseStandby {
@@ -173,6 +189,7 @@ pub trait ChatRuntimeClient: Send + Sync {
 /// In-process `ChatRuntimeClient` backed directly by `LocalChatSessionManager`.
 #[derive(Clone)]
 pub struct InProcessChatRuntimeClient {
+    live: Option<Arc<crate::subscribers::live::LiveCatalog>>,
     manager: Arc<LocalChatSessionManager>,
     events_tx: broadcast::Sender<ChatRuntimeEvent>,
     ordered: broadcast::Sender<(Option<StreamCursor>, ChatRuntimeEvent)>,
@@ -201,11 +218,41 @@ impl InProcessChatRuntimeClient {
                 let _ = dismissal_tx.send(runtime_event);
             }));
         Self {
+            live: None,
             manager,
             events_tx,
             ordered,
             stream_hub,
         }
+    }
+
+    pub fn with_live_catalog(mut self) -> Self {
+        if let Some(store) = self.manager.local_store() {
+            self.live = Some(Arc::new(crate::subscribers::live::LiveCatalog::new(
+                &self, store,
+            )));
+        }
+        self
+    }
+
+    pub fn spawn_catalog_worker(&self) -> tokio::task::JoinHandle<()> {
+        let live = self.weak_catalog();
+        tokio::spawn(async move {
+            loop {
+                let Some(owner) = live.upgrade() else { return };
+                owner.engine.background_pass().await;
+                drop(owner);
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            }
+        })
+    }
+
+    pub(crate) fn weak_catalog(&self) -> std::sync::Weak<crate::subscribers::live::LiveCatalog> {
+        self.live.as_ref().map(Arc::downgrade).unwrap_or_default()
+    }
+
+    pub(crate) fn detach_catalog(&mut self) {
+        self.live = None;
     }
 
     pub(crate) fn ordered_events(
@@ -257,6 +304,7 @@ impl InProcessChatRuntimeClient {
     }
 
     pub fn event_sink(&self) -> LocalChatEventSink {
+        let live = self.weak_catalog();
         let tx = self.events_tx.clone();
         let ordered = self.ordered.clone();
         let hub = Arc::clone(&self.stream_hub);
@@ -265,6 +313,9 @@ impl InProcessChatRuntimeClient {
             let runtime_event = ChatRuntimeEvent::LocalChat(event);
             let cursor = hub.publish(&conv_id, runtime_event.clone());
             let _ = ordered.send((Some(cursor), runtime_event.clone()));
+            if let Some(live) = live.upgrade() {
+                live.subscribers.dispatch_event(&runtime_event);
+            }
             let _ = tx.send(runtime_event);
             Ok(())
         }))
@@ -295,14 +346,61 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
         command: ChatRuntimeCommand,
     ) -> Result<ChatRuntimeCommandOutput, LocalChatSessionError> {
         match command {
+            ChatRuntimeCommand::MergeCatalog {
+                key,
+                project,
+                entry,
+            } => {
+                let unavailable =
+                    || LocalChatSessionError::StartFailed("account merge unavailable".into());
+                let live = self.live.as_ref().ok_or_else(unavailable)?;
+                live.engine
+                    .merge_account_entry(&key, &project, entry)
+                    .map(ChatRuntimeCommandOutput::Bool)
+                    .map_err(|_| unavailable())
+            }
+            ChatRuntimeCommand::DeliverCatalog { key, project } => {
+                let unavailable =
+                    || LocalChatSessionError::StartFailed("account delivery unavailable".into());
+                let live = self.live.as_ref().ok_or_else(unavailable)?;
+                let count = live
+                    .engine
+                    .sync_account(Some((&key, &project)))
+                    .await
+                    .map_err(|_| unavailable())?;
+                Ok(ChatRuntimeCommandOutput::String(count.to_string()))
+            }
+            ChatRuntimeCommand::ReadCatalog { key } => {
+                let store = self.manager.local_store().ok_or_else(|| {
+                    LocalChatSessionError::StartFailed("catalog unavailable".into())
+                })?;
+                let value = store
+                    .catalog_document(&key)
+                    .map_err(|e| LocalChatSessionError::StartFailed(e.to_string()))?;
+                Ok(ChatRuntimeCommandOutput::String(
+                    value.map(|v| v.to_string()).unwrap_or_default(),
+                ))
+            }
+            ChatRuntimeCommand::SaveCatalog { key, value } => {
+                let store = self.manager.local_store().ok_or_else(|| {
+                    LocalChatSessionError::StartFailed("catalog unavailable".into())
+                })?;
+                store
+                    .save_catalog_document(&key, &value)
+                    .map_err(|e| LocalChatSessionError::StartFailed(e.to_string()))?;
+                Ok(ChatRuntimeCommandOutput::Unit)
+            }
             ChatRuntimeCommand::CreateSession(input) => {
                 self.manager
                     .create_session_with_runtime_sinks(
-                        input,
+                        input.clone(),
                         self.event_sink(),
                         self.permission_emitter(),
                     )
                     .await?;
+                if let Some(live) = &self.live {
+                    live.register(input, self).await;
+                }
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
             ChatRuntimeCommand::PrewarmSession(input) => {
@@ -328,12 +426,15 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                 if self.manager.has_store() {
                     let request_id = uuid::Uuid::new_v4().to_string();
                     self.manager
-                        .submit_turn(&backend_session_id, request_id, content, settings)
+                        .submit_turn(&backend_session_id, request_id, content.clone(), settings)
                         .await?;
                 } else {
                     self.manager
                         .send_message(&backend_session_id, &content, settings)
                         .await?;
+                }
+                if let Some(live) = &self.live {
+                    live.prompt(backend_session_id, content);
                 }
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
@@ -345,8 +446,13 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
             } => {
                 let accepted = self
                     .manager
-                    .submit_turn(&backend_session_id, request_id, content, settings)
+                    .submit_turn(&backend_session_id, request_id, content.clone(), settings)
                     .await?;
+                if !accepted.deduplicated {
+                    if let Some(live) = &self.live {
+                        live.prompt(backend_session_id, content);
+                    }
+                }
                 Ok(ChatRuntimeCommandOutput::Accepted(accepted))
             }
             ChatRuntimeCommand::DiscardQueued {
@@ -395,12 +501,23 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                 intended_branch,
             } => {
                 self.manager
-                    .set_recording_worktree(&backend_session_id, worktree_path, intended_branch)
+                    .set_recording_worktree(
+                        &backend_session_id,
+                        worktree_path.clone(),
+                        intended_branch.clone(),
+                    )
                     .await?;
+                if let Some(live) = &self.live {
+                    live.update_checkout(&backend_session_id, worktree_path, intended_branch)
+                        .await;
+                }
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
             ChatRuntimeCommand::CloseSession { backend_session_id } => {
                 self.manager.close_session(&backend_session_id).await?;
+                if let Some(live) = &self.live {
+                    live.close(&backend_session_id);
+                }
                 self.stream_hub.forget(&backend_session_id);
                 Ok(ChatRuntimeCommandOutput::Unit)
             }

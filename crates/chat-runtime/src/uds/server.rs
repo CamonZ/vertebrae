@@ -464,7 +464,11 @@ fn validate_command_paths(
             .authorize_path(Path::new(path))
             .map(|_| ())
             .map_err(LocalChatSessionError::StartFailed),
-        ChatRuntimeCommand::ReleaseStandby { .. }
+        ChatRuntimeCommand::MergeCatalog { .. }
+        | ChatRuntimeCommand::DeliverCatalog { .. }
+        | ChatRuntimeCommand::ReadCatalog { .. }
+        | ChatRuntimeCommand::SaveCatalog { .. }
+        | ChatRuntimeCommand::ReleaseStandby { .. }
         | ChatRuntimeCommand::SendMessage { .. }
         | ChatRuntimeCommand::SubmitTurn { .. }
         | ChatRuntimeCommand::DiscardQueued { .. }

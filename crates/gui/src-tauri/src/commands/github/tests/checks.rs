@@ -354,7 +354,9 @@ mod poll_oracle;
 /// polling, answered from the cache until a refresh, per PR.
 #[tokio::test]
 async fn review_threads_are_read_for_the_named_pr_and_cached_until_refresh() {
-    use crate::commands::{chat_catalog::ReviewThreadSide, github::review_threads::review_threads};
+    use crate::commands::{
+        catalog_adapter::ReviewThreadSide, github::review_threads::review_threads,
+    };
     use vertebrae_github::{DiffSide, ReviewAuthor, ReviewComment, ReviewThread};
 
     let thread = ReviewThread {
@@ -477,7 +479,7 @@ async fn thread_writes_reach_github_once_and_invalidate_only_their_pr() {
         GithubThreadWrite::Start {
             pull_request_id: "PR_kwDOsynthetic7".into(),
             path: "src/retry.rs".into(),
-            side: crate::commands::chat_catalog::ReviewThreadSide::Right,
+            side: crate::commands::catalog_adapter::ReviewThreadSide::Right,
             start_line: Some(3),
             line: 4,
             body: "Why?".into(),
@@ -561,7 +563,7 @@ async fn a_new_thread_for_another_pull_request_is_never_sent() {
     let start = |pull_request_id: &str| GithubThreadWrite::Start {
         pull_request_id: pull_request_id.into(),
         path: "src/retry.rs".into(),
-        side: crate::commands::chat_catalog::ReviewThreadSide::Right,
+        side: crate::commands::catalog_adapter::ReviewThreadSide::Right,
         start_line: None,
         line: 4,
         body: "Why?".into(),

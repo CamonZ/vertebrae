@@ -289,11 +289,10 @@ define_command_groups! {
         commands::recover_local_chat_session_index,
     ],
     handle_chat_catalog_and_transcript_commands => [
-        commands::chat_catalog::load_local_chat_project_history,
-        commands::chat_catalog::load_cached_local_chat_project_exclusions,
-        commands::chat_catalog::deliver_local_chat_catalog_outbox,
-        commands::chat_catalog::move_local_chat,
-        commands::chat_catalog::export_local_chat_catalog_diagnostic,
+        commands::catalog_adapter::load_local_chat_project_history,
+        commands::catalog_adapter::load_cached_local_chat_project_exclusions,
+        commands::catalog_adapter::move_local_chat,
+        commands::catalog_adapter::export_local_chat_catalog_diagnostic,
         commands::save_local_chat_session_index,
         commands::save_local_chat_queue,
         commands::load_local_chat_queues,
@@ -301,15 +300,15 @@ define_command_groups! {
         commands::acp_transcript::recover_acp_transcript,
     ],
     handle_review_anchor_and_thread_commands => [
-        commands::chat_catalog::check_review_anchor_worktree,
-        commands::chat_catalog::capture_review_anchor,
-        commands::chat_catalog::map_review_threads,
-        commands::chat_catalog::follow_discussion_edit,
-        commands::chat_catalog::map_review_selection,
-        commands::chat_catalog::read_review_anchor,
-        commands::chat_catalog::list_review_threads,
-        commands::chat_catalog::put_review_thread,
-        commands::chat_catalog::tombstone_review_thread,
+        commands::catalog_adapter::check_review_anchor_worktree,
+        commands::catalog_adapter::capture_review_anchor,
+        commands::catalog_adapter::map_review_threads,
+        commands::catalog_adapter::follow_discussion_edit,
+        commands::catalog_adapter::map_review_selection,
+        commands::catalog_adapter::read_review_anchor,
+        commands::catalog_adapter::list_review_threads,
+        commands::catalog_adapter::put_review_thread,
+        commands::catalog_adapter::tombstone_review_thread,
         commands::load_local_chat_session_replay,
         commands::discover_local_chat_child_sessions,
         commands::load_local_chat_annotations,
@@ -393,10 +392,10 @@ define_command_groups! {
 macro_rules! registered_events {
     () => {
         collect_events![
-            commands::chat_catalog::ReviewThreadChanged,
+            commands::catalog_adapter::ReviewThreadChanged,
             commands::ReviewStoryProgress,
-            commands::chat_catalog::ReviewThreadCatalogRecovered,
-            commands::chat_catalog::ReviewThreadCatalogRecoveryNeeded,
+            commands::catalog_adapter::ReviewThreadCatalogRecovered,
+            commands::catalog_adapter::ReviewThreadCatalogRecoveryNeeded,
             worktree_watch::WorktreeChangedEvent,
             ArtifactChangedEvent,
             NotificationChangedEvent,
@@ -458,7 +457,7 @@ pub fn run() {
     let app = match application
         .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
-        .manage(commands::chat_catalog::ReviewThreadObservations::default())
+        .manage(commands::catalog_adapter::ReviewThreadObservations::default())
         .manage(commands::ReviewThreadsCache::default())
         .on_window_event(|window, event| {
             #[cfg(target_os = "macos")]

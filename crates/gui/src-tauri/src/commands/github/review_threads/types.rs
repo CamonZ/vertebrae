@@ -1,7 +1,7 @@
 //! The review-thread contract with the frontend: mirrors of the adapter's
 //! plain types, writes, and the placement request and answer.
 
-use crate::commands::chat_catalog::ReviewThreadSide;
+use crate::commands::catalog_adapter::ReviewThreadSide;
 use serde::{Deserialize, Serialize};
 use vertebrae_github::{
     DiffSide, NewReviewThread, ReviewComment, ReviewThread, ReviewThreadWrite, WrittenReviewThread,

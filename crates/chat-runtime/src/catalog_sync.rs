@@ -71,8 +71,9 @@ const CATALOG_PROJECTION_KIND: &str = "catalog_projection";
 
 /// Single-writer catalog sync engine backed by SQLite WAL (`LocalChatStore`).
 pub struct CatalogSyncEngine {
-    store: Arc<LocalChatStore>,
+    pub(crate) store: Arc<LocalChatStore>,
     records: Mutex<BTreeMap<String, CatalogRecord>>,
+    pub(crate) subscriber_edits: Mutex<()>,
 }
 
 impl CatalogSyncEngine {
@@ -90,6 +91,7 @@ impl CatalogSyncEngine {
         Self {
             store,
             records: Mutex::new(records),
+            subscriber_edits: Mutex::new(()),
         }
     }
 
