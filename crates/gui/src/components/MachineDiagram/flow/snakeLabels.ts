@@ -56,6 +56,8 @@ export function placedRailLabels(
 
   const placed = new Map<string, Point>();
   const taken: Box[] = [
+    // The canvas can grow downwards, but its top edge is fixed at zero.
+    { x0: -Infinity, x1: Infinity, y0: -Infinity, y1: 0 },
     ...extents.map((e) => ({ ...e, y1: e.y1 + CAPTION })),
     ...names,
   ];

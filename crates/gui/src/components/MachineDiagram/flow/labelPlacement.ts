@@ -105,6 +105,23 @@ export function labelOnRoute(
 /** Farthest a fallback label may sit from its rail. */
 const LABEL_REACH = 160;
 
+/** Let a long label extend past a short run while clearing a page or obstacle edge. */
+function overhangs(
+  obstacles: readonly Box[],
+  horizontal: boolean,
+  lo: number,
+  hi: number,
+  half: number
+): number[] {
+  const positions: number[] = [];
+  for (const e of obstacles) {
+    const [start, end] = horizontal ? [e.x0, e.x1] : [e.y0, e.y1];
+    if (end >= lo && end <= hi) positions.push(end + half + 5);
+    if (start >= lo && start <= hi) positions.push(start - half - 5);
+  }
+  return positions;
+}
+
 /**
  * Fallback when no spot right beside the route is free: slide along each run
  * and step away from it past whatever is in the way, and
@@ -135,6 +152,10 @@ function clearSpotNear(
       { length: steps + 1 },
       (_, i) => lo + ((hi - lo) * i) / steps
     );
+    if (reach === Infinity) {
+      const half = (horizontal ? width : height) / 2;
+      along.push(...overhangs(obstacles, horizontal, lo, hi, half));
+    }
     const near = solid.filter((e) => {
       const [e0, e1] = j === 0 ? [e.x0, e.x1] : [e.y0, e.y1];
       return e1 >= line - reach && e0 <= line + reach;
@@ -147,7 +168,7 @@ function clearSpotNear(
           ? [e.x0 - acrossHalf - 5, e.x1 + acrossHalf + 5]
           : [e.y0 - acrossHalf - 5, e.y1 + acrossHalf + 5]
       ),
-    ].filter((c) => Math.abs(c - line) - acrossHalf <= reach);
+    ].filter((c) => Number.isFinite(c) && Math.abs(c - line) - acrossHalf <= reach);
     for (const u of along)
       for (const v of across) {
         const distance = Math.max(0, Math.abs(v - line) - acrossHalf);
