@@ -162,6 +162,18 @@ pub async fn get_task_run_history(
     Ok(page)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn get_run_log_page(
+    state: State<'_, AppState>,
+    run: vertebrae_core::TaskRunId,
+    before: Option<String>,
+    scope: Option<crate::events::ProjectScope>,
+) -> Result<vertebrae_core::execution_service::RunLogPage, CommandError> {
+    let service = state.read_services(scope.as_ref()).await?;
+    Ok(service.run_log_page(run, before).await?)
+}
+
 /// Get the trace for a single TaskRun.
 ///
 /// `root_task_run_id` is a legacy parameter name; Sacrum accepts any TaskRun

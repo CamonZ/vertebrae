@@ -4,7 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import type { Task, TaskRun } from "../../bindings";
 import { taskDetailQueryOptions } from "../../hooks/useTask";
-import { queryClient, taskRunsQueryOptions } from "../../query";
+import { queryClient, queryKeys } from "../../query";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import { chatAttentionRecord } from "../../stores/uiStore";
 import {
@@ -88,6 +88,11 @@ function dataOf<T>(results: readonly { data: T | undefined }[]) {
   return results.map((result) => result.data);
 }
 
+function newestRun(cached?: TaskRun, snapshot?: TaskRun) {
+  if (!cached || !snapshot) return cached ?? snapshot;
+  return (cached.updated_at ?? "") >= (snapshot.updated_at ?? "") ? cached : snapshot;
+}
+
 /** Each run entry's task and run, from the shared query cache. */
 function useRunEntries(order: readonly ChatPane[]) {
   const generation = useSelectedProjectScope();
@@ -103,9 +108,24 @@ function useRunEntries(order: readonly ChatPane[]) {
   );
   const runs = useQueries(
     {
-      queries: runPanes.map((pane) =>
-        taskRunsQueryOptions(pane.scope ?? generation, pane.taskId)
-      ),
+      // The pane and realtime listener supply snapshots. A tab must never
+      // upgrade an absent snapshot to a full history read.
+      queries: runPanes.map((pane) => ({
+        queryKey: queryKeys.taskRuns.byTask(pane.scope ?? generation, pane.taskId),
+        enabled: false,
+        select: (data: TaskRun[]) => data,
+      })),
+      combine: dataOf,
+    },
+    queryClient
+  );
+  const snapshots = useQueries(
+    {
+      queries: runPanes.map((pane) => ({
+        queryKey: queryKeys.runSnapshot(pane.scope ?? generation, pane.runId),
+        enabled: false,
+        select: (data: TaskRun) => data,
+      })),
       combine: dataOf,
     },
     queryClient
@@ -117,11 +137,14 @@ function useRunEntries(order: readonly ChatPane[]) {
           pane.id,
           {
             task: tasks[index],
-            run: runs[index]?.find((run) => run.id === pane.runId),
+            run: newestRun(
+              runs[index]?.find((run) => run.id === pane.runId),
+              snapshots[index]
+            ),
           },
         ])
       ),
-    [runPanes, tasks, runs]
+    [runPanes, tasks, runs, snapshots]
   );
 }
 

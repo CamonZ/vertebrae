@@ -177,6 +177,8 @@ export const queryKeys = {
         updatedAt,
       ] as const,
   },
+  runSnapshot: (scope: ProjectScope | null, runId: string) =>
+    [...queryKeys.project(scope), "runSnapshot", runId] as const,
   taskRuns: {
     all: (scope: ProjectScope | null) =>
       [...queryKeys.project(scope), "taskRuns"] as const,

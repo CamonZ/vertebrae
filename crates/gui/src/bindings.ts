@@ -821,6 +821,14 @@ async getTaskRunHistory(includeCompleted: boolean, search: string | null, after:
     else return { status: "error", error: e  as any };
 }
 },
+async getRunLogPage(run: string, before: string | null, scope: ProjectScope | null) : Promise<Result<RunLogPage, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_run_log_page", { run, before, scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Get the trace for a single TaskRun.
  *
@@ -3926,6 +3934,9 @@ export type RouteConfig = { version?: number;
  */
 route_config?: JsonValue | null }
 export type RunActivity = { kind: "starting" } | { kind: "tool"; summary: string } | { kind: "thinking" } | { kind: "writing" }
+export type RunHistoryLog = { id: string; step_execution_id: string; content: string | null; content_bytes: number; oversized: boolean; format: string; logical_key: string | null; item_started_at: string | null; inserted_at: string; updated_at: string }
+export type RunLogEntry = { step_execution: StepExecution; session_log: RunHistoryLog }
+export type RunLogPage = { task_run: TaskRun; entries: RunLogEntry[]; has_more: boolean; next_cursor: string | null }
 /**
  * What a structured run is doing, for whoever waits on it.
  */

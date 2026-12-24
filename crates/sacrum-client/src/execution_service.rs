@@ -1,4 +1,5 @@
 use serde_json::json;
+use std::collections::{BTreeSet, HashMap};
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::execution_service::{
     StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage, TaskRunHistoryQuery,
@@ -238,6 +239,67 @@ impl GraphqlClient {
         let variables = json!({ "id": task_run_id });
 
         Ok(self.execute(&query, variables, "task_run").await?)
+    }
+
+    pub async fn run_log_page(
+        &self,
+        run: TaskRunId,
+        before: Option<String>,
+    ) -> ServiceResult<vertebrae_core::execution_service::RunLogPage> {
+        let mut page: vertebrae_core::execution_service::RunLogPage = self
+            .execute(
+                crate::queries::executions::RUN_LOG_PAGE,
+                json!({ "run": run, "before": before }),
+                "task_run_log_history",
+            )
+            .await?;
+        let ids: BTreeSet<_> = page
+            .entries
+            .iter()
+            .map(|row| &row.step_execution)
+            .filter(|exec| {
+                matches!(
+                    exec.step_type.as_deref(),
+                    Some("llm_inference" | "structured_inference")
+                )
+            })
+            .filter_map(|exec| exec.id)
+            .collect();
+        if ids.is_empty() {
+            return Ok(page);
+        }
+
+        // Aliases are local indices. UUIDs stay in variables, and no scripts,
+        // associations or log bodies are fetched by the usage query.
+        let mut params = Vec::new();
+        let mut selections = Vec::new();
+        let mut variables = json!({});
+        let mut aliases = HashMap::new();
+        for (index, id) in ids.into_iter().enumerate() {
+            let key = format!("e{index}");
+            params.push(format!("${key}: Uuid4!"));
+            selections.push(format!(
+                "{key}: step_execution(id: ${key}) {{ ...RunLogUsage }}"
+            ));
+            variables[&key] = json!(id);
+            aliases.insert(id, key);
+        }
+        let query = format!(
+            "query RunLogMetrics({}) {{ {} }} {}",
+            params.join(", "),
+            selections.join(" "),
+            crate::queries::executions::RUN_LOG_USAGE
+        );
+        let usage: HashMap<String, Option<vertebrae_core::models::ExecutionUsage>> =
+            self.execute_compound(&query, variables).await?;
+        for entry in &mut page.entries {
+            if let Some(key) = aliases.get(&entry.session_log.step_execution_id)
+                && let Some(Some(metrics)) = usage.get(key)
+            {
+                metrics.apply_to(&mut entry.step_execution);
+            }
+        }
+        Ok(page)
     }
 
     pub async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace> {
@@ -735,6 +797,137 @@ mod tests {
                 .await;
             assert!(matches!(missing, Err(ServiceError::TaskNotFound { .. })));
         }
+    }
+
+    #[tokio::test]
+    async fn run_log_page_decodes_scalar_execute_and_batches_inference_usage() {
+        let server = MockServer::start().await;
+        let time = "2026-11-15T06:00:00.123456Z";
+        let row = |id: &str, kind: &str, log: &str| {
+            json!({
+                "step_execution": {
+                    "id": fid(id), "task_id": fid("task"), "task_run_id": fid("run"),
+                    "workflow_id": fid("wf"), "step_name": "Review", "step_type": kind,
+                    "status": "completed", "inserted_at": time
+                },
+                "session_log": {
+                    "id": fid(log), "step_execution_id": fid(id),
+                    "content": "execute-info", "content_bytes": 12, "oversized": false,
+                    "format": "harness", "inserted_at": time, "updated_at": time
+                }
+            })
+        };
+        let script = row("script", "execute", "progress");
+        // Only a history projection may omit the script.
+        assert!(serde_json::from_value::<StepExecution>(script["step_execution"].clone()).is_err());
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains("RunLogPage"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"task_run_log_history": {
+                    "task_run": {
+                        "id": fid("run"), "task_id": fid("task"), "project_id": fid("proj"),
+                        "status": "executing"
+                    },
+                    "entries": [script, row("agent", "llm_inference", "first"),
+                                row("agent", "llm_inference", "second")],
+                    "has_more": false
+                }}
+            })))
+            .mount(&server)
+            .await;
+        let metrics = json!({
+            "input_tokens": 400, "output_tokens": 10, "cost": "0.025",
+            "session_input_tokens": 420, "session_output_tokens": 20,
+            "session_cache_read_input_tokens": 300, "session_total_tokens": 440,
+            "context_window_input_tokens": 120, "context_window_cache_read_input_tokens": 160,
+            "context_window_total_tokens": 280
+        });
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains("RunLogMetrics"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": {"e0": metrics}})),
+            )
+            .mount(&server)
+            .await;
+        let page = create_wiremock_service(&server.uri())
+            .run_log_page(Id::fixture("run"), None)
+            .await
+            .unwrap();
+        assert_eq!(page.entries.len(), 3);
+        assert_eq!(
+            page.entries[0].step_execution.step_type.as_deref(),
+            Some("execute")
+        );
+        assert_eq!(
+            page.entries[0].session_log.content.as_deref(),
+            Some("execute-info")
+        );
+        for entry in &page.entries[1..] {
+            let usage = entry.step_execution.token_usage.as_ref().unwrap();
+            assert_eq!((usage.input_tokens, usage.output_tokens), (400, 10));
+            assert_eq!(usage.cache_read_input_tokens, Some(300));
+            assert_eq!(entry.step_execution.cost_usd, Some(0.025));
+        }
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        let body: serde_json::Value = requests[1].body_json().unwrap();
+        assert_eq!(body["variables"], json!({"e0": fid("agent")}));
+        for field in metrics.as_object().unwrap().keys() {
+            assert!(
+                body["query"]
+                    .as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .any(|key| key == field)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn run_log_page_preserves_oversized_rows_and_opaque_cursor() {
+        let server = MockServer::start().await;
+        let time = "2026-11-15T06:00:00.123456Z";
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"task_run_log_history": {
+                    "task_run": {
+                        "id": fid("run"), "task_id": fid("task"), "project_id": fid("proj"),
+                        "status": "executing"
+                    },
+                    "entries": [{
+                        "step_execution": {
+                            "id": fid("exec"), "task_id": fid("task"), "task_run_id": fid("run"),
+                            "workflow_id": fid("wf"), "step_name": "Review",
+                            "status": "completed", "inserted_at": time
+                        },
+                        "session_log": {
+                            "id": fid("log"), "step_execution_id": fid("exec"),
+                            "content": null, "content_bytes": 800000, "oversized": true,
+                            "format": "text", "inserted_at": time, "updated_at": time
+                        }
+                    }],
+                    "has_more": true, "next_cursor": "older"
+                }}
+            })))
+            .mount(&server)
+            .await;
+        let client = GraphqlClient::new(crate::config::SacrumConfig::new(
+            server.uri(),
+            "test-token".to_string(),
+            "11111111-1111-4111-8111-111111111111".to_string(),
+        ));
+        let page = client
+            .run_log_page(Id::fixture("run"), Some("opaque".into()))
+            .await
+            .unwrap();
+        assert_eq!(page.next_cursor.as_deref(), Some("older"));
+        assert!(page.entries[0].session_log.oversized);
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body: serde_json::Value = requests[0].body_json().unwrap();
+        assert_eq!(body["variables"]["before"], "opaque");
+        assert!(body["query"].as_str().unwrap().contains("limit: 50"));
     }
 
     #[tokio::test]

@@ -5,10 +5,11 @@ interface Props {
   viewport: RefObject<HTMLDivElement | null>;
   pinned: RefObject<boolean>;
   threads: readonly Thread[];
+  oldestLogId?: string | undefined;
   children: ReactNode;
 }
 
-type Anchor = { row: Element; offset: number };
+type Anchor = { row: Element; offset: number } | { bottom: number };
 
 function visibleRow(container: HTMLElement, bounds: DOMRect) {
   const selected = container.querySelector(".tool-activity-call.sel");
@@ -32,6 +33,11 @@ export class RunScrollAnchor extends Component<Props> {
     if (!container || pinned.current || previous.threads === threads)
       return null;
 
+    // Prepending inside an execution can recycle index-based event keys.
+    // Preserve the distance to the tail even if the visible node is replaced.
+    if (previous.oldestLogId && previous.oldestLogId !== this.props.oldestLogId)
+      return { bottom: container.scrollHeight - container.scrollTop };
+
     const bounds = container.getBoundingClientRect();
     if (!bounds.height) return null;
 
@@ -42,7 +48,12 @@ export class RunScrollAnchor extends Component<Props> {
 
   componentDidUpdate(_previous: Props, _state: unknown, anchor: Anchor | null) {
     const container = this.props.viewport.current;
-    if (!container || !anchor || !container.contains(anchor.row)) return;
+    if (!container || !anchor) return;
+    if ("bottom" in anchor) {
+      container.scrollTop = container.scrollHeight - anchor.bottom;
+      return;
+    }
+    if (!container.contains(anchor.row)) return;
 
     const offset =
       anchor.row.getBoundingClientRect().top -
