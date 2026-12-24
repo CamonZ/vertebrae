@@ -65,6 +65,8 @@ const renderPane = (overrides: Partial<RunChatPane> = {}) => {
 
 describe("RunPaneWindow", () => {
   beforeEach(() => {
+    mocks.older.mockClear();
+    mocks.oldest = "latest";
     mocks.task = createMockTask({ id: "task-1", title: "Ship the thing" });
     mocks.runs = [createMockTaskRun({ id: "run-1", task_id: "task-1" })];
     mocks.executions = []; mocks.threads = null; mocks.traceError = null; mocks.gate = null;
@@ -89,6 +91,35 @@ describe("RunPaneWindow", () => {
     mocks.traceError = "boom";
     renderPane();
     expect(screen.getByTestId("run-pane-error")).toHaveTextContent("boom");
+  });
+
+  it("pages to a linked attempt and keeps retries in one chronological transcript", () => {
+    const retry = createMockStepExecution({
+      id: "retry", step_name: "build", started_at: "2026-01-01T00:02:00Z",
+    });
+    mocks.executions = [retry];
+    const { props, container, rerender } = renderPane({
+      scrollRequest: { threadId: "first", nonce: 2 },
+    });
+    expect(mocks.older).toHaveBeenCalledOnce();
+    mocks.executions = [retry, createMockStepExecution({
+      id: "first", step_name: "build", status: "failed", started_at: "2026-01-01T00:01:00Z",
+    })];
+    rerender(<RunPaneWindow {...props} pane={{ ...props.pane }} />);
+    expect(container.querySelectorAll(".thread")).toHaveLength(1);
+    expect([...container.querySelectorAll(".thread-body .th-name")].map(n => n.textContent))
+      .toEqual(["build", "build · Retry"]);
+    expect(container.querySelector('[data-thread-id="first"] .thread-head.sel')).toBeInTheDocument();
+    expect(mocks.older).toHaveBeenCalledOnce();
+  });
+
+  it("shows an empty run until its first execution arrives", () => {
+    const { props, rerender } = renderPane();
+    expect(screen.getByTestId("run-pane-empty")).toBeInTheDocument();
+    mocks.executions = [createMockStepExecution({ step_name: "prepare" })];
+    rerender(<RunPaneWindow {...props} pane={{ ...props.pane }} />);
+    expect(screen.getByText("prepare")).toBeInTheDocument();
+    expect(screen.queryByTestId("run-pane-empty")).toBeNull();
   });
 
   it("focuses subagents in split panes, handles scroll requests, and expands matches in find", async () => {

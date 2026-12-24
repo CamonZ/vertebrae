@@ -1,8 +1,8 @@
 /**
  * RunChatPane — a durable TaskRun rendered read-only inside a chat pane.
  *
- * Data comes from bounded run log pages and renders through the shared <Thread>
- * primitive with step heads. There is no composer and no ChatSession: a
+ * Data comes from bounded run log pages and renders as a single transcript
+ * with inline execution markers. There is no composer and no ChatSession: a
  * waiting human_input gate shows its gate card instead.
  */
 
@@ -30,14 +30,14 @@ import { resolveHumanInputGate } from "../../../utils/humanInputGate";
 import type { HumanInputGateContext } from "../../../utils/humanInputGate";
 import { isActiveRunStatus, runStatusLabel } from "../../../utils/runState";
 import { IdentityBadge } from "../../shared/EntityId";
-import { EventLog, Thread, runToThreads } from "../../thread";
+import { EventLog, RunConversation, runToThreads } from "../../thread";
 import type { Thread as ThreadModel } from "../../thread/types";
 import { PaneControls, SvgIcon, useWorkspaceActions, type HeaderAction } from "../ChatHeader";
 import { HumanInputGate } from "./HumanInputGate";
 import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
 import { ThreadFindContext } from "../../thread/find";
-import { findThread } from "./runThreads";
+import { findThread, markRepeatedSteps } from "./runThreads";
 
 export interface RunPaneWindowProps {
   pane: RunChatPane;
@@ -99,7 +99,7 @@ function RunContent({
   const threads = useMemo<ThreadModel[]>(
     () =>
       run
-        ? runToThreads({ taskRun: run, stepExecutions, logsByExecutionId })
+        ? markRepeatedSteps(runToThreads({ taskRun: run, stepExecutions, logsByExecutionId }), stepExecutions)
         : [],
     [run, stepExecutions, logsByExecutionId]
   );
@@ -191,7 +191,7 @@ function RunContent({
     return () => { observer.disconnect(); };
   }, [shownThreads]);
 
-  // Scroll requests (history step rows, deep links) wait for their thread.
+  // Deep links can point outside the initial bounded page.
   const handledScrollNonce = useRef<number | null>(null);
   useEffect(() => {
     if (!scrollRequest || handledScrollNonce.current === scrollRequest.nonce)
@@ -200,13 +200,17 @@ function RunContent({
     const target = el?.querySelector<HTMLElement>(
       `[data-thread-id="${CSS.escape(scrollRequest.threadId)}"]`
     );
-    if (!el || !target) return;
+    if (!el) return;
+    if (!target) {
+      if (history.hasMore && !history.busy && !history.failure) history.older();
+      return;
+    }
     handledScrollNonce.current = scrollRequest.nonce;
     pinnedRef.current = false;
     setSelectedEvt(scrollRequest.threadId);
     el.scrollTop +=
       target.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
-  }, [scrollRequest, shownThreads]);
+  }, [scrollRequest, shownThreads, history]);
 
   const title = focusThreadId
     ? `${focused?.label ?? "Subagent"} · ${task?.title ?? taskId.slice(0, 8)}`
@@ -268,20 +272,16 @@ function RunContent({
     body = (
       <ThreadFindContext.Provider value={find.findQuery}>
         <EventLog mode={mode}>
-          {shownThreads.map((thread) => (
-            <Thread
-              key={thread.id}
-              thread={thread}
-              depth={0}
-              mode={mode}
-              reveal="deep"
-              readOnly
-              selectedEvt={selectedEvt}
-              onSelect={setSelectedEvt}
-              registerRef={registerRef}
-              onFocus={openSubagent}
-            />
-          ))}
+          <RunConversation
+            runId={runId}
+            executions={shownThreads}
+            mode={mode}
+            reveal="deep"
+            selectedEvt={selectedEvt}
+            onSelect={setSelectedEvt}
+            registerRef={registerRef}
+            onFocus={openSubagent}
+          />
         </EventLog>
       </ThreadFindContext.Provider>
     );

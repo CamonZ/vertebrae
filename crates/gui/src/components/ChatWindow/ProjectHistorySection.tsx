@@ -38,7 +38,6 @@ interface ProjectHistorySectionProps extends SessionHistoryRowContext {
   onExpandTickets: (keys: readonly string[]) => void;
   onStatusChange: (projectId: string, status: ProjectHistoryStatus | null) => void;
   onSelectRun?: ((run: LocalChatRunRow) => void) | undefined;
-  onSelectRunStep?: ((run: LocalChatRunRow, executionId: string) => void) | undefined;
 }
 
 function ProjectTitle({ label, path }: { label: string; path: string | null }) {
@@ -96,7 +95,6 @@ export function ProjectHistorySection({
   onExpandTickets,
   onStatusChange,
   onSelectRun,
-  onSelectRunStep,
   ...rowContext
 }: ProjectHistorySectionProps) {
   const runs = useHistoryRuns({ enabled: !!onSelectRun && scope !== null, showCompleted, searchQuery, scope });
@@ -141,7 +139,7 @@ export function ProjectHistorySection({
         )}
         renderRunRow={
           onSelectRun
-            ? (run) => <RunHistoryRow row={run} isActive={run.id === activeRunId} onSelect={onSelectRun} onSelectStep={(row, executionId) => onSelectRunStep?.(row, executionId)} />
+            ? (run) => <RunHistoryRow row={run} isActive={run.id === activeRunId} onSelect={onSelectRun} />
             : undefined
         }
         renderRow={(session, { isActive }) => (
