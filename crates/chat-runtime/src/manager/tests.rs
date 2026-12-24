@@ -33,6 +33,7 @@ enum MockCall {
 
 #[derive(Clone)]
 struct MockHarness {
+    sink: Arc<Mutex<Option<crate::events::LocalChatEventSink>>>,
     kind: LocalChatHarnessKind,
     available: bool,
     unavailable_reason: Option<String>,
@@ -45,6 +46,7 @@ impl MockHarness {
     fn new(kind: LocalChatHarnessKind) -> Self {
         Self {
             kind,
+            sink: Default::default(),
             available: true,
             unavailable_reason: None,
             fail_create: None,
@@ -76,6 +78,10 @@ impl MockHarness {
 
 #[async_trait]
 impl LocalChatHarness for MockHarness {
+    fn starts_sessions_ahead(&self) -> bool {
+        self.kind == LocalChatHarnessKind::Claude
+    }
+
     fn kind(&self) -> LocalChatHarnessKind {
         self.kind
     }
@@ -106,8 +112,9 @@ impl LocalChatHarness for MockHarness {
     async fn create_session(
         &self,
         input: HarnessCreateSessionInput,
-        _runtime: LocalChatRuntime,
+        runtime: LocalChatRuntime,
     ) -> Result<(), LocalChatSessionError> {
+        *self.sink.lock().unwrap() = Some(runtime.event_sink().clone());
         self.calls
             .lock()
             .expect("mock calls lock poisoned")
@@ -1466,3 +1473,5 @@ async fn spontaneous_exit_cleans_registry_gate_bindings_and_recordings() {
         .await
         .expect("immediate restart after spontaneous exit must succeed");
 }
+
+mod lifecycle;

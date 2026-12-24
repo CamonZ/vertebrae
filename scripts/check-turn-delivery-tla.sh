@@ -24,3 +24,4 @@ if failure["status"] != "invariant" or failure["name"] != "DispatchedAtMostOnce"
     sys.exit(f"Unexpected counterexample: {failure}")
 print("Broken TurnDelivery model violated DispatchedAtMostOnce as expected")
 ' <<< "$result"
+python3 ../../scripts/check-lifecycle.py

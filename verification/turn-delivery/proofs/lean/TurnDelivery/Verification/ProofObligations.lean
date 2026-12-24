@@ -310,4 +310,21 @@ theorem crash_never_auto_retries
   unfold core_step
   simp [hactive, hunconfirmed, hup]
 
+theorem live_owner_prevents_recovery (owner : Std.U64) :
+    can_open_delivery (.Some owner) = ok false := by
+  simp [can_open_delivery, core.option.Option.is_none, core.option.Option.is_some]
+
+theorem completed_survives_recovery :
+    recover_status .Completed = ok .Completed := by rfl
+
+theorem exclusive_owner (current : core.option.Option Std.U64) (a b : Std.U64)
+    (ha : owns_delivery current a = ok true)
+    (hb : owns_delivery current b = ok true) : a = b := by
+  cases current <;> simp [owns_delivery] at ha hb
+  exact ha.symm.trans hb
+
+theorem stale_owner_denied (owner stale : Std.U64) (h : owner ≠ stale) :
+    owns_delivery (.Some owner) stale = ok false := by
+  simp [owns_delivery, h]
+
 end turn_delivery

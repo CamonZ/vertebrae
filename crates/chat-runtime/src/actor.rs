@@ -280,13 +280,74 @@ pub(crate) enum ConversationActorMessage {
         reply: oneshot::Sender<ConversationSnapshot>,
     },
     Close {
+        replacement: bool,
         reply: oneshot::Sender<Result<(), LocalChatSessionError>>,
     },
     RuntimeExited,
 }
 
+pub(crate) enum Lifecycle {
+    Started,
+    Ended(TurnCompletionOutcome),
+    Crashed(String),
+}
+
+// One dispatch can produce at most one start and one terminal notification.
+// Reserve a separate FIFO for these and exit so synchronous provider callbacks
+// never block behind commands while the actor awaits a harness write.
+#[derive(Default)]
+struct Routing {
+    #[cfg(test)]
+    observations: Vec<&'static str>,
+    active: bool,
+    pending_commit: bool,
+    expected: Option<String>,
+    released: Option<oneshot::Receiver<()>>,
+    started: Option<String>,
+    retired: std::collections::HashSet<String>,
+    exited: bool,
+}
+
+impl Routing {
+    fn accept(&mut self, id: Option<&str>, event: Lifecycle) -> Option<ConversationActorMessage> {
+        if !self.active || self.exited || id.is_some_and(|id| self.retired.contains(id)) {
+            return None;
+        }
+        if let (Some(expected), Some(actual)) =
+            (self.expected.as_ref().or(self.started.as_ref()), id)
+        {
+            if expected != actual {
+                return None;
+            }
+        }
+        let message = match event {
+            Lifecycle::Started => {
+                if self.started.is_some() {
+                    return None;
+                }
+                let provider_turn_id = id?.to_owned();
+                self.started = Some(provider_turn_id.clone());
+                return Some(ConversationActorMessage::ProviderConfirmed { provider_turn_id });
+            }
+            Lifecycle::Ended(outcome) => ConversationActorMessage::ProviderTurnEnded { outcome },
+            Lifecycle::Crashed(reason) => ConversationActorMessage::ProviderCrashed { reason },
+        };
+        self.active = false;
+        self.pending_commit = true;
+        self.expected = None;
+        if let Some(turn) = self.started.take().or_else(|| id.map(str::to_owned)) {
+            self.retired.insert(turn);
+        }
+        Some(message)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ConversationHandle {
+    pub(crate) epoch: u64,
+    pub(crate) conversation_id: String,
+    routing: Arc<std::sync::Mutex<Routing>>,
+    lifecycle: mpsc::Sender<ConversationActorMessage>,
     harness_kind: LocalChatHarnessKind,
     tx: mpsc::Sender<ConversationActorMessage>,
 }
@@ -296,6 +357,7 @@ impl ConversationHandle {
     pub(crate) fn spawn(
         session_id: String,
         conversation_id: String,
+        lease: Arc<std::sync::atomic::AtomicU64>,
         harness: Arc<dyn LocalChatHarness>,
         gate: Option<LocalChatGateBinding>,
         recording_worktree: Option<PathBuf>,
@@ -306,16 +368,44 @@ impl ConversationHandle {
         let harness_kind = harness.kind();
         let state = ConversationState::new(session_id, harness_kind, gate, recording_worktree);
         let (tx, rx) = mpsc::channel(64);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let epoch = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let routing = Arc::new(std::sync::Mutex::new(Routing::default()));
+        let (lifecycle, events) = mpsc::channel(3);
+        lease.store(epoch, std::sync::atomic::Ordering::Release);
         tokio::spawn(run_conversation_actor(
+            epoch,
+            lease,
+            routing.clone(),
+            events,
             state,
-            conversation_id,
+            conversation_id.clone(),
             harness,
             permission_bridge,
             store,
             on_cleanup,
             rx,
         ));
-        Self { harness_kind, tx }
+        Self {
+            conversation_id,
+            harness_kind,
+            tx,
+            epoch,
+            routing,
+            lifecycle,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observations(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.routing.lock().unwrap().observations)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn saturate(&self) {
+        while self.tx.capacity() > 0 {
+            self.notify_permission_resolved("finished".into());
+        }
     }
 
     pub(crate) fn harness_kind(&self) -> LocalChatHarnessKind {
@@ -355,25 +445,53 @@ impl ConversationHandle {
     }
 
     pub(crate) fn notify_runtime_exited(&self) {
-        let _ = self.tx.try_send(ConversationActorMessage::RuntimeExited);
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !routing.exited {
+            routing.exited = true;
+            self.enqueue_lifecycle(ConversationActorMessage::RuntimeExited);
+        }
     }
 
-    pub(crate) fn notify_turn_ended(&self, outcome: TurnCompletionOutcome) {
-        let _ = self
-            .tx
-            .try_send(ConversationActorMessage::ProviderTurnEnded { outcome });
+    fn enqueue_lifecycle(&self, message: ConversationActorMessage) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.lifecycle.try_send(message) {
+            unreachable!("one start, one terminal, one exit per dispatch");
+        }
     }
 
-    pub(crate) fn notify_provider_confirmed(&self, provider_turn_id: String) {
-        let _ = self
-            .tx
-            .try_send(ConversationActorMessage::ProviderConfirmed { provider_turn_id });
+    // Claude allocates the turn ID before writing, so even an End that
+    // overtakes TurnStarted must identify the dispatched turn.
+    pub(crate) fn bind_turn(&self, id: &str) -> Option<oneshot::Sender<()>> {
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !routing.active {
+            return None;
+        }
+        let (release, released) = oneshot::channel();
+        routing.expected = Some(id.to_owned());
+        routing.released = Some(released);
+        Some(release)
     }
 
-    pub(crate) fn notify_provider_crashed(&self, reason: String) {
-        let _ = self
-            .tx
-            .try_send(ConversationActorMessage::ProviderCrashed { reason });
+    pub(crate) fn route(&self, epoch: u64, id: Option<&str>, event: Lifecycle) {
+        if !crate::turn_delivery_core::owns_delivery(Some(self.epoch), epoch) {
+            return;
+        }
+        let mut routing = self
+            .routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(message) = routing.accept(id, event) {
+            #[cfg(test)]
+            routing.observations.push("Route");
+            self.enqueue_lifecycle(message);
+            #[cfg(test)]
+            routing.observations.push("Mailbox");
+        }
     }
 
     pub(crate) async fn submit_turn(
@@ -534,10 +652,28 @@ impl ConversationHandle {
     }
 
     pub(crate) async fn close(&self) -> Result<(), LocalChatSessionError> {
+        self.close_for_replacement(false).await
+    }
+
+    pub(crate) async fn close_for_replacement(
+        &self,
+        replacement: bool,
+    ) -> Result<(), LocalChatSessionError> {
+        if replacement {
+            let routing = self
+                .routing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if routing.active || routing.pending_commit {
+                return Err(LocalChatSessionError::SessionExists(
+                    self.conversation_id.clone(),
+                ));
+            }
+        }
         let (reply, rx) = oneshot::channel();
         if self
             .tx
-            .send(ConversationActorMessage::Close { reply })
+            .send(ConversationActorMessage::Close { reply, replacement })
             .await
             .is_err()
         {
@@ -631,12 +767,33 @@ fn actor_now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+// A provider may emit End before its send worker vacates the flight slot.
+// Wait for that worker before writing the already-ledgered successor.
+async fn begin_dispatch(routing: &std::sync::Mutex<Routing>) {
+    let previous = routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .released
+        .take();
+    if let Some(released) = previous {
+        let _ = released.await;
+    }
+    routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .active = true;
+}
+
 #[allow(
     clippy::too_many_lines,
     clippy::cognitive_complexity,
     clippy::too_many_arguments
 )]
 async fn run_conversation_actor(
+    epoch: u64,
+    lease: Arc<std::sync::atomic::AtomicU64>,
+    routing: Arc<std::sync::Mutex<Routing>>,
+    mut events: mpsc::Receiver<ConversationActorMessage>,
     mut state: ConversationState,
     conversation_id: String,
     harness: Arc<dyn LocalChatHarness>,
@@ -646,7 +803,23 @@ async fn run_conversation_actor(
     mut rx: mpsc::Receiver<ConversationActorMessage>,
 ) {
     let mut delivery = ActorDelivery::new(conversation_id.clone(), store.clone(), &actor_now_iso());
-    while let Some(msg) = rx.recv().await {
+    loop {
+        let msg = tokio::select! {
+            biased;
+            Some(event) = events.recv() => event,
+            command = rx.recv() => match command {
+                Some(command) => command,
+                None => break,
+            }
+        };
+        // The manager can transfer this reservation only after terminal
+        // cleanup. Fence every command and provider mutation on that epoch.
+        if !crate::turn_delivery_core::owns_delivery(
+            Some(lease.load(std::sync::atomic::Ordering::Acquire)),
+            epoch,
+        ) {
+            break;
+        }
         match msg {
             ConversationActorMessage::MarkStarted => {
                 let _ = conversation_step(&mut state, ConversationEvent::Started);
@@ -727,10 +900,15 @@ async fn run_conversation_actor(
                                         );
                                     }
                                 }
+                                begin_dispatch(&routing).await;
                                 if let Err(error) = harness
                                     .send_message(&state.session_id, &prompt, settings.clone())
                                     .await
                                 {
+                                    routing
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .active = false;
                                     let gen = delivery.state().generation;
                                     let _ = delivery.handle_event(
                                         TurnDeliveryEvent::ProviderCrashed {
@@ -754,6 +932,8 @@ async fn run_conversation_actor(
                 }
             }
             ConversationActorMessage::ProviderTurnEnded { outcome } => {
+                #[cfg(test)]
+                routing.lock().unwrap().observations.push("Process");
                 let _ = conversation_step(&mut state, ConversationEvent::TurnSettled);
                 if let Some(req_id) = delivery.state().active_request_id().map(str::to_string) {
                     let gen = delivery.state().generation;
@@ -765,6 +945,10 @@ async fn run_conversation_actor(
                         },
                         &actor_now_iso(),
                     ) {
+                        routing
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .pending_commit = false;
                         for effect in effects {
                             if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
                                 let _ = conversation_step(&mut state, ConversationEvent::SendTurn);
@@ -779,6 +963,7 @@ async fn run_conversation_actor(
                                         );
                                     }
                                 }
+                                begin_dispatch(&routing).await;
                                 if let Err(error) = harness
                                     .send_message(
                                         &state.session_id,
@@ -787,6 +972,10 @@ async fn run_conversation_actor(
                                     )
                                     .await
                                 {
+                                    routing
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .active = false;
                                     let gen = delivery.state().generation;
                                     let _ = delivery.handle_event(
                                         TurnDeliveryEvent::ProviderCrashed {
@@ -821,13 +1010,21 @@ async fn run_conversation_actor(
             ConversationActorMessage::ProviderCrashed { reason } => {
                 let _ = conversation_step(&mut state, ConversationEvent::TurnSettled);
                 let gen = delivery.state().generation;
-                let _ = delivery.handle_event(
-                    TurnDeliveryEvent::ProviderCrashed {
-                        generation: gen,
-                        reason,
-                    },
-                    &actor_now_iso(),
-                );
+                if delivery
+                    .handle_event(
+                        TurnDeliveryEvent::ProviderCrashed {
+                            generation: gen,
+                            reason,
+                        },
+                        &actor_now_iso(),
+                    )
+                    .is_ok()
+                {
+                    routing
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .pending_commit = false;
+                }
             }
             ConversationActorMessage::DiscardQueued { request_id, reply } => {
                 let res = delivery
@@ -936,7 +1133,22 @@ async fn run_conversation_actor(
             ConversationActorMessage::Snapshot { reply } => {
                 let _ = reply.send(ConversationSnapshot::from(&state));
             }
-            ConversationActorMessage::Close { reply } => {
+            ConversationActorMessage::Close { reply, replacement } => {
+                if replacement {
+                    if state.phase != ConversationPhase::Active
+                        || delivery.state().active_request_id().is_some()
+                    {
+                        let _ = reply.send(Err(LocalChatSessionError::SessionExists(
+                            conversation_id.clone(),
+                        )));
+                        continue;
+                    }
+                    permission_bridge.fail_pending_permissions_for_session_with_cause(
+                        &state.session_id,
+                        crate::permissions::FailClosedCause::SessionReplaced,
+                        "Session generation was replaced",
+                    );
+                }
                 let effects = conversation_step(&mut state, ConversationEvent::CloseRequested);
                 let result = execute_terminal_effects(
                     &state.session_id,
@@ -947,6 +1159,7 @@ async fn run_conversation_actor(
                     "Local chat session closed",
                 )
                 .await;
+                drop(lease);
                 let _ = reply.send(result);
                 break;
             }

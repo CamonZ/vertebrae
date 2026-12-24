@@ -687,11 +687,18 @@ impl TurnDeliveryCoordinator {
         for attempt in attempts {
             let attempt_gen = attempt.generation.max(1);
             max_gen = max_gen.max(attempt_gen);
-            let mapped = match attempt.state {
-                StoreAttemptState::Queued => TurnAttemptState::Queued {
+            let status = match attempt.state {
+                StoreAttemptState::Queued => CoreAttemptStatus::Queued,
+                StoreAttemptState::Dispatched => CoreAttemptStatus::Dispatched,
+                StoreAttemptState::Confirmed => CoreAttemptStatus::Confirmed,
+                StoreAttemptState::Completed => CoreAttemptStatus::Completed,
+                StoreAttemptState::Uncertain => CoreAttemptStatus::Uncertain,
+            };
+            let mapped = match crate::turn_delivery_core::recover_status(status) {
+                CoreAttemptStatus::Queued => TurnAttemptState::Queued {
                     request_id: attempt.request_id.clone(),
                 },
-                StoreAttemptState::Dispatched => {
+                CoreAttemptStatus::Uncertain if matches!(status, CoreAttemptStatus::Dispatched) => {
                     crash_recovered = true;
                     state.dispatched_order.push(attempt.request_id.clone());
                     TurnAttemptState::Uncertain {
@@ -700,7 +707,7 @@ impl TurnDeliveryCoordinator {
                         reason: "process restarted while turn was dispatched".to_string(),
                     }
                 }
-                StoreAttemptState::Confirmed => {
+                CoreAttemptStatus::Confirmed => {
                     state.dispatched_order.push(attempt.request_id.clone());
                     let confirmed = TurnAttemptState::Confirmed {
                         request_id: attempt.request_id.clone(),
@@ -710,7 +717,7 @@ impl TurnDeliveryCoordinator {
                     state.active = Some(confirmed.clone());
                     confirmed
                 }
-                StoreAttemptState::Completed => {
+                CoreAttemptStatus::Completed => {
                     if attempt.generation > 0 {
                         state.dispatched_order.push(attempt.request_id.clone());
                     }
@@ -724,7 +731,7 @@ impl TurnDeliveryCoordinator {
                         outcome,
                     }
                 }
-                StoreAttemptState::Uncertain => {
+                CoreAttemptStatus::Dispatched | CoreAttemptStatus::Uncertain => {
                     state.dispatched_order.push(attempt.request_id.clone());
                     TurnAttemptState::Uncertain {
                         request_id: attempt.request_id.clone(),

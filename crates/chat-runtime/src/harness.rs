@@ -470,6 +470,8 @@ pub struct LocalChatRuntime {
     event_sink: LocalChatEventSink,
     permission_bridge: PermissionBridge,
     recording: RecordingTap,
+    pub(crate) delivery_owner:
+        std::sync::Arc<std::sync::OnceLock<crate::actor::ConversationHandle>>,
     on_exit: ExitCallback,
 }
 
@@ -484,6 +486,7 @@ impl LocalChatRuntime {
             event_sink,
             permission_bridge,
             recording: RecordingTap::default(),
+            delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -502,6 +505,7 @@ impl LocalChatRuntime {
             event_sink,
             permission_bridge: PermissionBridge::new(),
             recording,
+            delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -513,6 +517,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::inert_for_tests(),
             permission_bridge: PermissionBridge::new(),
             recording: RecordingTap::default(),
+            delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -526,6 +531,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::inert_for_tests(),
             permission_bridge,
             recording: RecordingTap::default(),
+            delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -550,6 +556,7 @@ impl LocalChatRuntime {
                 event_sink,
                 permission_bridge: PermissionBridge::new(),
                 recording: RecordingTap::default(),
+                delivery_owner: Default::default(),
                 on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
             },
             events,

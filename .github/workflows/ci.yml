@@ -285,6 +285,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/validate.sh tla
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: delivery-counterexamples
+          path: target/verification/lifecycle/*.json
+          if-no-files-found: error
 
   ci:
     name: Check & Test
