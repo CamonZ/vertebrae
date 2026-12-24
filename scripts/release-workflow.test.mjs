@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -188,4 +188,24 @@ test("release routing uses local runners only for protected pushes", async () =>
   await assert.rejects(route({ ...manual, REQUESTED_REF: "feature" }), /must match/);
   await assert.rejects(route({ GITHUB_REF: "refs/heads/v1.2.3" }), /Select master/);
   await assert.rejects(route({ GITHUB_EVENT_NAME: "pull_request" }));
+});
+
+test("macOS release rejects external GUI libraries before upload", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/release-build.yml", import.meta.url), "utf8");
+  const check = "bash ../../scripts/check-macos-gui-links.sh";
+  const build = workflow.indexOf("bun run --bun tauri:build");
+  assert.ok(build >= 0 && workflow.indexOf(check) > build);
+  assert.ok(workflow.indexOf(check) < workflow.indexOf("actions/upload-artifact", build));
+
+  const dir = await mkdtemp(join(tmpdir(), "gui-links-"));
+  try {
+    await writeFile(join(dir, "otool"), '#!/bin/sh\nprintf "gui:\\n\\t/usr/lib/libSystem.B.dylib\\n\\t%s\\n" "$2"\n', { mode: 0o755 });
+    const run = (lib) => execFileSync("bash", [
+      new URL("./check-macos-gui-links.sh", import.meta.url).pathname, lib,
+    ], { env: { ...process.env, PATH: dir + ":" + process.env.PATH }, stdio: "pipe" });
+    run("@rpath/bundled.dylib");
+    assert.throws(() => run("/opt/homebrew/opt/libgit2/lib/libgit2.1.9.dylib"), /Unexpected GUI dependency/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

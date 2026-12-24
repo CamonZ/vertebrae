@@ -154,6 +154,7 @@ jobs:
           export APPLE_API_KEY_PATH="$key_path"
 
           bun run --bun tauri:build --target "$TARGET"
+          bash ../../scripts/check-macos-gui-links.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app/Contents/MacOS/gui"
         working-directory: crates/gui
       - name: Build GUI bundle (Linux)
         if: endsWith(inputs.target, '-linux-gnu')
