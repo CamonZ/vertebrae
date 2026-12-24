@@ -48,8 +48,9 @@ export function conversationSourceError(graph: StepGraph, sourceId: string, dest
 }
 
 export function sessionError(graph: StepGraph, session: SessionDirective | null | undefined, destinationId: string | null): string | null {
-  if (!session || session.mode === "new") return null;
-  if (destinationId !== null && !holdsConversation(graph, destinationId)) return "Only an LLM inference step can continue a conversation";
+  if (!session) return null;
+  if (destinationId !== null && !holdsConversation(graph, destinationId)) return "Only an LLM inference step can receive a session directive";
+  if (session.mode === "new") return null;
   if (session.step_id) return conversationSourceError(graph, session.step_id, destinationId);
 
   return destinationId === null ? "Pick the step whose conversation to continue" : null;

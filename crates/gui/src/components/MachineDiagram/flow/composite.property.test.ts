@@ -726,6 +726,51 @@ test(
   240_000
 );
 
+test("entry markers and dense handoffs leave room for gaps between workflows", async () => {
+  const infer = "llm_inference";
+  const chains = [
+    ["route", "route", infer, "finish"],
+    ["finish"],
+    [infer, infer, infer, infer, "finish"],
+    [infer, infer, infer, "route", infer, infer, "finish"],
+    ["finish"],
+  ];
+  const workflows = chains.map((chain, index) => {
+    const id = `w${String(index)}`;
+    const steps = chain.map((type, order) => {
+      const item = step(id + String(order), type, order);
+      if (order + 1 < chain.length) item.transitions_to = [id + String(order + 1)];
+      return item;
+    });
+    return workflow(id, steps);
+  });
+  const handoff = (id: string, from: string, to: string, target: string | null = null) => ({
+    id, from_workflow_id: from, to_workflow_id: to, target_step_id: target, label: "ready",
+  });
+  nth(workflows, 0).transitions.push(handoff("h0", "w0", "w1"), handoff("h2", "w0", "w2"));
+  nth(workflows, 1).transitions.push(handoff("h3", "w1", "w0", "w01"));
+
+  const decision = (workflow_id: string) => ({ transition: { type: "inter_workflow", workflow_id } });
+  const route = (...targets: string[]) => ({
+    rules: targets.map((target, i) => ({ id: `rule_${String(i)}`, ...decision(target) })),
+    default: decision("w1"),
+  });
+  const configs = new Map([
+    ["w00", route("w0", "w0", "w1", "w1", "w1")],
+    ["w01", route("w1")],
+    ["w33", route("w0", "w0", "w0")],
+  ]);
+  const inside = workflows.slice(0, 4);
+  const { spec } = buildMachineFlow(
+    { workflows: inside }, configs, "", { workflows }, factoryEntries(inside, workflows)
+  );
+  const { d } = await laidOut(spec);
+  geometry(d);
+  readsAsSnake(d);
+  facesPrevious(d);
+  centresOnFrame(d);
+});
+
 test(
   "factories with entry markers and outside stubs keep every layout promise",
   () =>

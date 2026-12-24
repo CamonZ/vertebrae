@@ -35,13 +35,13 @@ import {
 } from "./layout";
 import { Measures } from "./snakeMeasures";
 import { snakeColumns, type RowDirection, type SnakeItem } from "./snake";
-import { LANE_CLEAR, LANE_PITCH } from "./snakeGeometry";
+import { LANE_CLEAR, LANE_PITCH, MARKER_GAP, WORKFLOW_GAP } from "./snakeGeometry";
 import { placedRailLabels, type RailLabel } from "./snakeLabels";
 import { pagedBlocks, type Section, type SnakeBlock } from "./snakePages";
 import { routeSnake, type SnakeRail } from "./snakeRoutes";
 
 /** Bump when the composition below changes its output. */
-const COMPOSITE_VERSION = 10;
+const COMPOSITE_VERSION = 11;
 
 export const MAX_ROW_WIDTH = 1250;
 
@@ -198,7 +198,10 @@ function sectionsOf(d: DiagramTimeline, measures: Measures): Section[] {
     leading = leads;
   }
 
-  return sections;
+  return sections.map((section) => ({
+    ...section,
+    gapBefore: section.follows ? MARKER_GAP : WORKFLOW_GAP,
+  }));
 }
 
 function seatingOf(blocks: readonly SnakeBlock[]) {

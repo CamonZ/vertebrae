@@ -243,6 +243,22 @@ function drawEdited(tc: hegel.TestCase): { draft: RouteDraft; transitions: strin
   return { draft, transitions };
 }
 
+test("adding a new session to a human input rule reports the session field", () => {
+  const draft = routeDraft({
+    version: 1,
+    match_policy: "exactly_one",
+    rules: [{
+      id: "retry",
+      when: { ref: "task.level", op: "eq", value: "epic" },
+      transition: { type: "intra_workflow", step_id: "gate" },
+    }],
+    default: { transition: { type: "intra_workflow", step_id: "build" } },
+  });
+  const rules = draft.rules.map((rule) => ({ ...rule, session: { mode: "new" as const } }));
+  const built = submitted({ ...draft, rules }, ["gate", "build"]);
+  check("errors" in built && Boolean(built.errors["route.rules.0.session"]), "expected a session error on retry");
+});
+
 test("any sequence of edits submits either field errors or a config the contract accepts", () => {
   hegel.test((tc) => {
     const { draft, transitions } = drawEdited(tc);

@@ -36,8 +36,8 @@ const MARGIN_CLEAR = 12;
 export const MARGIN_SPREAD = 160;
 
 const ROW_GAP = 80;
-const WORKFLOW_GAP = 48;
-const MARKER_GAP = 24;
+export const WORKFLOW_GAP = 48;
+export const MARKER_GAP = 24;
 const PAGE_GAP = 80;
 
 const countIn = (lanes: LanesByChannel, channel: Upright | Level) =>
