@@ -80,7 +80,7 @@ async fn exercise_providers(home: &Path) -> TestResult {
     let mut expected = Vec::new();
 
     for prompt in ["first", "follow-up"] {
-        let host = LocalHost::in_data_dir(home);
+        let host = LocalHost::in_data_dir(home).expect("boot local host");
         let roots = PathAuthorizer::with_roots(vec![home.to_owned()]);
         let server = host.bind_uds(home, roots)?;
         let client = UdsChatRuntimeClient::connect(server.socket_path()).await?;

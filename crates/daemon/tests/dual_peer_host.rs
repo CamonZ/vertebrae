@@ -170,7 +170,7 @@ async fn workflow_host_unenrolled_keeps_local_host_serving_chats() {
     let host = Arc::new(
         DaemonHost::boot_in(
             data_dir.path(),
-            Arc::new(LocalHost::in_data_dir(data_dir.path())),
+            Arc::new(LocalHost::in_data_dir(data_dir.path()).expect("boot local host")),
         )
         .unwrap(),
     );
@@ -203,7 +203,7 @@ async fn workflow_host_unreachable_sacrum_retries_while_local_host_serves_chats(
     let host = Arc::new(
         DaemonHost::boot_in(
             data_dir.path(),
-            Arc::new(LocalHost::in_data_dir(data_dir.path())),
+            Arc::new(LocalHost::in_data_dir(data_dir.path()).expect("boot local host")),
         )
         .unwrap(),
     );
@@ -253,7 +253,7 @@ async fn workflow_host_connects_refreshes_credentials_and_retires_while_local_ho
     let host = Arc::new(
         DaemonHost::boot_in(
             data_dir.path(),
-            Arc::new(LocalHost::in_data_dir(data_dir.path())),
+            Arc::new(LocalHost::in_data_dir(data_dir.path()).expect("boot local host")),
         )
         .unwrap(),
     );
@@ -335,12 +335,12 @@ async fn second_daemon_against_same_data_dir_fails_cleanly_on_lock() {
 
     let first = DaemonHost::boot_in(
         data_dir.path(),
-        Arc::new(LocalHost::in_data_dir(data_dir.path())),
+        Arc::new(LocalHost::in_data_dir(data_dir.path()).expect("boot local host")),
     )
     .unwrap();
     let second = DaemonHost::boot_in(
         data_dir.path(),
-        Arc::new(LocalHost::in_data_dir(data_dir.path())),
+        Arc::new(LocalHost::in_data_dir(data_dir.path()).expect("boot local host")),
     );
     assert!(matches!(second, Err(HostLockError::AlreadyRunning { .. })));
 

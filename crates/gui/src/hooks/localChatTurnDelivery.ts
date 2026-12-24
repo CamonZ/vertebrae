@@ -72,9 +72,22 @@ function launchAttempt(s: ChatSession, id: string, text: string | null, echo: bo
 
 const isPendingAttempt = (id: string, attempt: Attempt) => lookupChat(id)?.phase?.command === attempt.localId;
 
+// Wait for the backend to exist before sending a follow-up during launch.
+const launches = new Map<string, Promise<boolean>>();
+
 async function launch(s: ChatSession, id: string, text: string | null, echo: boolean) {
   const attempt = launchAttempt(s, id, text, echo);
   if (!attempt) return false;
+  const pending = finishLaunch(s, id, text, echo, attempt);
+  launches.set(attempt.backend, pending);
+  try {
+    return await pending;
+  } finally {
+    launches.delete(attempt.backend);
+  }
+}
+
+async function finishLaunch(s: ChatSession, id: string, text: string | null, echo: boolean, attempt: Attempt) {
   const generation = getProjectScopeGeneration();
   try {
     const dir = knownWorkingDir(s) ?? (await currentProjectPath());
@@ -97,6 +110,23 @@ export function localChatTurnSettings(s: ChatSession) {
     reasoning_effort: s.selectedReasoningEffort ?? null,
     permission_mode: sessionPermissionMode(s),
   };
+}
+
+// The daemon commits the follow-up before acknowledging it. Echo only the
+// accepted message, without creating a second, replayable desktop queue.
+export async function queueFollowup(session: ChatSession, backend: string, content: string) {
+  const { id } = session;
+  const pending = launches.get(backend);
+  if (pending && !(await pending)) return;
+  if (currentBackendSessionId(id) !== backend) return;
+  try {
+    if (!canSendChatCommandsNow()) throw new Error("Cannot queue a message while disconnected");
+    const result = await commands.sendLocalChatMessage(backend, content, localChatTurnSettings(session));
+    if (result.status === "error") throw new Error(commandErrorMessage(result.error));
+    if (currentBackendSessionId(id) === backend) store().addMessage(id, { kind: "user", text: content, timestamp: now() });
+  } catch (error) {
+    if (currentBackendSessionId(id) === backend) store().addMessage(id, { kind: "error", message: commandErrorMessage(error), timestamp: now() });
+  }
 }
 
 export async function doSendMessage(backend: string, id: string, content: string, options: Options = {}) {
@@ -143,8 +173,7 @@ export async function flushNextQueuedMessage(id: string, resume = false): Promis
     delivered = await deliverLocalChatTurn(id, content);
     return delivered;
   } finally {
-    const released = send(id, { domain: "session", kind: "queueSettled", request, revision: s.queueRevision, content, delivered });
-    if (released && delivered) void flushNextQueuedMessage(id);
+    send(id, { domain: "session", kind: "queueSettled", request, revision: s.queueRevision, content, delivered });
   }
 }
 
@@ -163,7 +192,8 @@ export async function steerLocalChatTurn(id: string, backend: string, turnId: st
   } finally {
     const current = generation === getConnectionGeneration();
     const released = send(id, { domain: "session", kind: "steeringSettled", request, turnId: current ? delivered : null });
-    if (current && released) void flushNextQueuedMessage(id);
+    // Only legacy, unsent drafts can be waiting on this reservation.
+    if (current && released && lookupChat(id)?.queuedMessages?.length) void flushNextQueuedMessage(id);
   }
 }
 

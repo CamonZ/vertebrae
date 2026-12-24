@@ -162,10 +162,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Acquire the daemon-lifetime lock and boot LocalHost unconditionally,
     // even when unenrolled, offline, or retired.
     let data_dir = vertebrae_daemon::resolve_daemon_data_dir()?;
-    let daemon_host = Arc::new(DaemonHost::boot_in(
-        &data_dir,
-        Arc::new(LocalHost::in_data_dir(&data_dir)),
-    )?);
+    let daemon_host = Arc::new(DaemonHost::start_in(&data_dir)?);
     tracing::info!(
         lock_path = %daemon_host.lock_path().display(),
         "vtb-daemon LocalHost booted"
