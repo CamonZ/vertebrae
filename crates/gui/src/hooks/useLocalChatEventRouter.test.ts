@@ -3,8 +3,8 @@ import { commands } from "../bindings";
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import { beforeEach, expect, it, vi, afterEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import { listen } from "@tauri-apps/api/event";
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+import { emit, listen } from "@tauri-apps/api/event";
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn().mockResolvedValue(undefined) }));
 import * as route from "./useLocalChatEventRouter";
 
 const root = { backend_session_id: "backend", harness: "codex", turn_id: "turn", is_root: true } as const;
@@ -95,6 +95,7 @@ it("shares listener registrations, unwinds partial failures, and recovers with a
   const listener = vi.mocked(listen).mockImplementation((name) => Promise.resolve(name === "local-chat-text-event" ? stop : () => {}));
   const a = renderHook(route.useLocalChatEventRouter);
   const b = renderHook(route.useLocalChatEventRouter);
+  await waitFor(() => { expect(emit).toHaveBeenCalledWith("local-chat-owners", [id]); });
   expect(listener.mock.calls.filter(([name]) => name === "local-chat-text-event")).toHaveLength(1);
   a.unmount();
   expect(stop).not.toHaveBeenCalled();
@@ -163,4 +164,16 @@ it("manages steering queue reservation, failure release, stale/newer turns, and 
   await expect(first).resolves.toBe("newer");
   expect(steer).toHaveBeenCalledTimes(1);
   expect(lookupChat(id)?.phase?.steering).toBeUndefined();
+});
+
+it("attaches a hydrated chat to its daemon owner and retires only the answered request", () => {
+  store().setBackendSessionId(id, null);
+  route.routeChatOwner([id, "backend", false]);
+  route.routeChatOwner([id, "competing", false]);
+  expect(route.routeLocalChatTurnStartedEvent(root)).toBe(true);
+  expect(route.routePermissionRequestEvent(permission)).toBe(true);
+  route.retireChatRequest(["competing", "question"]);
+  expect(lookupChat(id)?.messages.at(-1)).toMatchObject({ status: "pending" });
+  route.retireChatRequest(["backend", "question"]);
+  expect(lookupChat(id)?.messages.at(-1)).toMatchObject({ status: "resolved" });
 });

@@ -7,6 +7,8 @@
 //! - Overflow, host epoch changes, or sequence gaps produce
 //!   `StreamFrame::ResnapshotRequired` so clients resnapshot cleanly.
 
+mod replay;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -171,12 +173,14 @@ impl<E> StreamSubscription<E> {
 struct HubInner<E> {
     epoch: u64,
     streams: HashMap<String, ConversationStreamState<E>>,
+    replay: replay::ReplayLog,
 }
 
 /// Hub owning host `epoch`, per-conversation monotonic `seq`, and bounded
 /// per-subscriber channels.
 pub struct ConversationStreamHub<E = ChatRuntimeEvent> {
     next_subscriber_id: AtomicU64,
+    encode: fn(&E) -> Option<Vec<u8>>,
     inner: Mutex<HubInner<E>>,
 }
 
@@ -191,9 +195,11 @@ impl<E> ConversationStreamHub<E> {
     pub fn new(initial_epoch: u64) -> Self {
         Self {
             next_subscriber_id: AtomicU64::new(1),
+            encode: |_| None,
             inner: Mutex::new(HubInner {
                 epoch: initial_epoch.max(1),
                 streams: HashMap::new(),
+                replay: replay::ReplayLog::default(),
             }),
         }
     }
@@ -218,6 +224,7 @@ impl<E> ConversationStreamHub<E> {
         for state in inner.streams.values_mut() {
             state.seq = 0;
         }
+        inner.replay = replay::ReplayLog::default();
         inner.epoch
     }
 
@@ -232,6 +239,12 @@ impl<E> ConversationStreamHub<E> {
             epoch: inner.epoch,
             seq,
         }
+    }
+
+    pub(crate) fn forget(&self, id: &str) {
+        let mut inner = self.lock_inner();
+        inner.streams.remove(id);
+        inner.replay.forget(id);
     }
 
     /// Build a `StreamFrame::Snapshot` stamped with the conversation's current `(epoch, seq)`.
@@ -280,6 +293,7 @@ impl<E> ConversationStreamHub<E> {
     where
         E: Clone,
     {
+        let record = (self.encode)(&event);
         let mut inner = self.lock_inner();
         let epoch = inner.epoch;
         let state = inner.streams.entry(conversation_id.to_owned()).or_default();
@@ -310,7 +324,67 @@ impl<E> ConversationStreamHub<E> {
                 .retain(|sub| !closed_ids.contains(&sub.id));
         }
 
+        if let Some(data) = record {
+            if let Err(error) = inner.replay.append(conversation_id, seq, &data) {
+                log::error!("Failed to retain daemon event: {error}");
+            }
+        }
         StreamCursor { epoch, seq }
+    }
+}
+
+impl ConversationStreamHub<ChatRuntimeEvent> {
+    /// Every publisher on the daemon hub records the same sequence, including
+    /// events that never reach a particular subscriber.
+    pub(crate) fn recording(epoch: u64) -> Self {
+        Self {
+            encode: |event| match event {
+                ChatRuntimeEvent::LocalChat(chat) => serde_json::to_vec(chat)
+                    .map_err(|error| log::error!("Failed to encode chat event: {error}"))
+                    .ok(),
+                // Never replay permission contents. Keep only a sequence marker.
+                ChatRuntimeEvent::PermissionRequest(_)
+                | ChatRuntimeEvent::PermissionDismissed(_) => Some(Vec::new()),
+            },
+            ..Self::new(epoch)
+        }
+    }
+
+    pub(crate) fn replay(
+        &self,
+        id: &str,
+        after: StreamCursor,
+    ) -> Result<
+        (StreamCursor, Vec<Option<crate::events::LocalChatEvent>>),
+        crate::LocalChatSessionError,
+    > {
+        let failure =
+            || crate::LocalChatSessionError::StartFailed("Chat replay unavailable".into());
+        let (cursor, records) = {
+            let inner = self.lock_inner();
+            let start = if after.epoch == inner.epoch {
+                after
+            } else {
+                StreamCursor {
+                    epoch: inner.epoch,
+                    seq: 0,
+                }
+            };
+            inner.replay.page(id, start).map_err(|_| failure())?
+        };
+        let events = records
+            .into_iter()
+            .map(|data| {
+                if data.is_empty() {
+                    Ok(None)
+                } else {
+                    serde_json::from_slice(&data)
+                        .map(Some)
+                        .map_err(|_| failure())
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((cursor, events))
     }
 }
 

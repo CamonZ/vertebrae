@@ -9,6 +9,7 @@ const handlers = vi.hoisted(
 );
 
 vi.mock("@tauri-apps/api/event", () => ({
+  emit: vi.fn().mockResolvedValue(undefined),
   listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
     handlers.set(name, handler);
     return Promise.resolve(() => { handlers.delete(name); });

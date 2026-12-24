@@ -234,6 +234,8 @@ export interface ChatSession {
   providerId?: string | null;
   /** Runtime backend session ID for the active local harness process. */
   backendSessionId: string | null;
+  /** Idle at reattachment, until the first local send. Never persisted. */
+  restoredGateOwner?: boolean;
   /** Provider-specific durable resume ID for this conversation. */
   providerResumeId: string | null;
   providerParentResumeId?: string | null;

@@ -196,6 +196,7 @@ fn drain_permissions(state: &mut ConversationState, effects: &mut Vec<Conversati
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConversationSnapshot {
+    pub conversation_id: String,
     pub session_id: String,
     pub harness_kind: LocalChatHarnessKind,
     pub phase: ConversationPhase,
@@ -206,9 +207,10 @@ pub struct ConversationSnapshot {
     pub pending_permission_count: usize,
 }
 
-impl From<&ConversationState> for ConversationSnapshot {
-    fn from(state: &ConversationState) -> Self {
+impl ConversationSnapshot {
+    fn capture(state: &ConversationState, conversation_id: &str) -> Self {
         Self {
+            conversation_id: conversation_id.to_owned(),
             session_id: state.session_id.clone(),
             harness_kind: state.harness_kind,
             phase: state.phase,
@@ -1131,7 +1133,7 @@ async fn run_conversation_actor(
                 );
             }
             ConversationActorMessage::Snapshot { reply } => {
-                let _ = reply.send(ConversationSnapshot::from(&state));
+                let _ = reply.send(ConversationSnapshot::capture(&state, &conversation_id));
             }
             ConversationActorMessage::Close { reply, replacement } => {
                 if replacement {

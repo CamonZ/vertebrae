@@ -1,3 +1,5 @@
+import { emit, listen as listenNative } from "@tauri-apps/api/event";
+import { useChatStore } from "../stores/chatStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useEffect } from "react";
 import { events } from "../bindings";
@@ -19,6 +21,7 @@ function subscribe() {
   const subscription = { close, owners: 0 };
   active = subscription;
   const stops: Unlisten[] = [];
+  const registrations: Promise<void>[] = [];
   const textBatch = createLocalChatTextBatch(bridge.routeLocalChatTextEvent);
   let retired = false;
   function close() {
@@ -34,7 +37,7 @@ function subscribe() {
     flush = true
   ) {
     if (retired) return;
-    void register();
+    registrations.push(register());
     async function register() {
       if (!source) return;
       try {
@@ -82,6 +85,25 @@ function subscribe() {
   listen(events.localChatBackgroundRosterEvent, bridge.routeLocalChatBackgroundRosterEvent);
   listen(events.localChatAnnotationEvent, bridge.routeLocalChatAnnotationEvent);
 
+  listen<[string, string, boolean]>({ listen: cb => listenNative("local-chat-owner", cb) }, bridge.routeChatOwner);
+  listen<[string, string]>({ listen: cb => listenNative("local-chat-request-retired", cb) }, bridge.retireChatRequest);
+  // Hydration can finish after the daemon connected. Announce owners only
+  // after all handlers are installed, and again as sessions open or close.
+  void Promise.all(registrations).then(() => {
+    if (retired) return;
+    let previous: string[] | undefined;
+    function announce() {
+      const ids = Object.keys(useChatStore.getState().sessions);
+      if (previous?.length === ids.length && ids.every((id, i) => previous?.[i] === id)) return;
+      previous = ids;
+      void Promise.resolve(emit("local-chat-owners", ids)).catch(() => {
+        previous = undefined;
+        console.error("Could not register local chat sessions");
+      });
+    }
+    stops.push(useChatStore.subscribe(announce));
+    announce();
+  });
   return subscription;
 }
 export function useLocalChatEventRouter() {

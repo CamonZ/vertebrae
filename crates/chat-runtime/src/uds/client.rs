@@ -49,7 +49,11 @@ struct StreamSubEntry {
     overflowed: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// None signals a gap in the server broadcast. Unscoped events have no cursor.
+pub type OrderedEvent = Option<(Option<crate::stream::StreamCursor>, ChatRuntimeEvent)>;
+
 struct ReaderShared {
+    ordered: broadcast::Sender<OrderedEvent>,
     pending: Mutex<HashMap<u64, oneshot::Sender<ResponsePayload>>>,
     stream_subs: Mutex<HashMap<u64, StreamSubEntry>>,
     events_tx: broadcast::Sender<ChatRuntimeEvent>,
@@ -149,6 +153,7 @@ impl UdsChatRuntimeClient {
         let disconnected_tx = Arc::new(disconnected_tx);
 
         let shared = Arc::new(ReaderShared {
+            ordered: broadcast::channel(256).0,
             pending: Mutex::new(HashMap::new()),
             stream_subs: Mutex::new(HashMap::new()),
             events_tx,
@@ -193,7 +198,11 @@ impl UdsChatRuntimeClient {
                             let _ = tx.send(payload);
                         }
                     }
-                    ServerMessage::RuntimeEvent { event } => {
+                    ServerMessage::EventsLagged => {
+                        let _ = shared.ordered.send(None);
+                    }
+                    ServerMessage::RuntimeEvent { cursor, event } => {
+                        let _ = shared.ordered.send(Some((cursor, (*event).clone())));
                         let _ = shared.events_tx.send(*event);
                     }
                     ServerMessage::ConversationStreamFrame {
@@ -236,6 +245,11 @@ impl UdsChatRuntimeClient {
     /// The `HandshakeResult::Accepted` returned by the daemon.
     pub fn handshake(&self) -> &HandshakeResult {
         &self.inner.handshake
+    }
+
+    /// Subscribe to cursor-stamped events and server overflow notifications.
+    pub fn ordered_events(&self) -> broadcast::Receiver<OrderedEvent> {
+        self.inner.shared.ordered.subscribe()
     }
 
     /// Returns `true` once the underlying UDS reader or writer task has exited.

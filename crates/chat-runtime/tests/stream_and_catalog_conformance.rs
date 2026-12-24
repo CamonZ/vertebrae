@@ -35,6 +35,7 @@ fn write_trace(env_var: &str, lines: &[serde_json::Value]) {
 
 fn dummy_snapshot() -> ConversationSnapshot {
     ConversationSnapshot {
+        conversation_id: "conv-1".into(),
         session_id: "conv-1".into(),
         harness_kind: LocalChatHarnessKind::Claude,
         phase: ConversationPhase::Active,

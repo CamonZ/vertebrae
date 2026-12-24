@@ -88,8 +88,11 @@ function steeringAllowed(
     (supports() ?? !localChatCapabilities(session.harness).nativeSettings);
   return canSteer;
 }
-function labels(lifecycle: Lifecycle, isActive: boolean, canQueueMessage: boolean, hasResume: boolean, canSendMessage: boolean) {
+function labels(lifecycle: Lifecycle, isActive: boolean, canQueueMessage: boolean, hasResume: boolean, canSendMessage: boolean, session: ChatSession | null) {
   const isBusy = isLocalChatLifecycleBusy(lifecycle);
+  if (session?.gate && session.restoredGateOwner && !isBusy) {
+    return { submitLabel: "Resume session", composerPlaceholder: "Type a message to resume..." };
+  }
   const resume = hasResume || lifecycle === "closed" || lifecycle === "error";
   function submit() {
     if (lifecycle === "starting") return "Start session";
@@ -128,7 +131,7 @@ export function chatView(session: ChatSession | null, isActive: boolean, options
     !blockingPrompt && eligible(session, isActive, options) && selectedHarnessAvailable && (!isBusy || canQueueMessage);
   const canSendMessage = (isActive || canQueueMessage) && canUseComposer;
   const shouldStartOrResume = !isActive && canUseComposer;
-  const label = labels(lifecycle, isActive, canQueueMessage, hasResume, canSendMessage);
+  const label = labels(lifecycle, isActive, canQueueMessage, hasResume, canSendMessage, session);
   return {
     ...label,
     composerPlaceholder: blockingPrompt ?? label.composerPlaceholder,

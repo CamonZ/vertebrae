@@ -20,7 +20,7 @@ export type RuntimeEvent = { domain: "runtime" } & (
   | { kind: "shift" }
   | { kind: "discard" }
   | { kind: "pause"; paused: boolean }
-  | { kind: "backend"; id: string | null }
+  | { kind: "backend"; id: string | null; restoredGateOwner?: boolean }
   | { kind: "resumeId"; id: string | null }
   | { kind: "close" }
   | { kind: "reset"; timestamp: string }
@@ -33,8 +33,10 @@ function discard(session: ChatSession, force = false): ChatSession {
   return next;
 }
 
-function withBackend(session: ChatSession, backendSessionId: string | null): ChatSession {
+function withBackend(session: ChatSession, backendSessionId: string | null, restoredGateOwner = false): ChatSession {
   const next = { ...session };
+  if (restoredGateOwner) next.restoredGateOwner = true;
+  else delete next.restoredGateOwner;
   if (next.backgroundWork) next.backgroundWork = markBackgroundWorkStale(next.backgroundWork);
   if (backendSessionId && next.harness === "acp") delete next.tokenUsage;
   return next;
@@ -103,7 +105,7 @@ export function reduceRuntime(session: ChatSession, event: RuntimeEvent): ChatSe
   if (event.kind === "pause") return pause(session, event.paused);
 
   if (event.kind === "backend")
-    return phaseOf(session).backend === event.id ? session : withBackend(session, event.id);
+    return phaseOf(session).backend === event.id ? session : withBackend(session, event.id, event.restoredGateOwner);
   if (event.kind === "resumeId") return resume(session, event.id);
   if (event.kind === "close") return close(session);
   if (event.kind === "reset") return reset(session, event.timestamp);

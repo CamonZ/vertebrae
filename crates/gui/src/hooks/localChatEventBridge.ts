@@ -16,6 +16,21 @@ function owner(backend: string | null) {
   const id = chat.findSessionIdByBackendSessionId(store().sessions, backend);
   return id ? chat.lookupChat(id) : undefined;
 }
+export function routeChatOwner([id, backend, active]: [string, string, boolean]) {
+  const session = chat.lookupChat(id);
+  if (!session || phaseOf(session).backend || phaseOf(session).kind === "closed") return;
+  // Keep the owner for routing, even when Resolve must continue an idle gate from its draft.
+  store().dispatch(id, { domain: "runtime", kind: "backend", id: backend, restoredGateOwner: !!session.gate && !active });
+}
+
+export function retireChatRequest([backend, requestId]: [string, string]) {
+  const session = owner(backend);
+  if (!session) return;
+  for (const kind of ["permission_request", "user_question"] as const) {
+    store().dispatch(session.id, { domain: "request", kind, requestId, status: "resolved" });
+  }
+}
+
 function routeToOwner(p: Scope, event: SessionEvent) {
   const s = owner(p.backend_session_id);
   if (!s) return false;
