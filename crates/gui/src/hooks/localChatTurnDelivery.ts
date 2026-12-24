@@ -1,3 +1,4 @@
+import { readRecord } from "../utils/chatAssociation/state";
 import { optionalPhase } from "../chat/chatSession";
 import { commands, type LocalChatSessionError, type Result } from "../bindings";
 import { canSendChatCommandsNow } from "./useDaemonConnectionState";
@@ -40,7 +41,7 @@ function failed(id: string, attempt: Attempt, error: unknown, launch: boolean) {
 }
 
 function missingHistory(s: ChatSession) {
-  return s.harness === "acp" && !s.providerResumeId && (s.messages.some((m) => m.kind === "assistant") || (s.messageCount ?? 0) > s.messages.length);
+  return s.harness === "acp" && !readRecord(s.association).freshProvider && !s.providerResumeId && (s.messages.some((m) => m.kind === "assistant") || (s.messageCount ?? 0) > s.messages.length);
 }
 
 export async function doStartSession(session: ChatSession, id: string, prompt?: string, options: Options = {}) {

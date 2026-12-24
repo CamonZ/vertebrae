@@ -302,6 +302,11 @@ fn forget_moved_checkout(
     if previous_path.is_none_or(|path| path == project_path) {
         return;
     }
+    if let Some(fields) = association.as_object_mut() {
+        fields.remove("selectedWorktree");
+        fields.remove("repositoryRoot");
+        fields.remove("freshProvider");
+    }
     association["worktreePath"] = Value::Null;
     association["branch"] = Value::Null;
     association["defaultWorktree"] = json!(false);

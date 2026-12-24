@@ -53,6 +53,7 @@ export function createLocalSession(
     ...(mainWorktree && {
       association: {
         ...emptyChatAssociation,
+        repositoryRoot: mainWorktree.path,
         worktreePath: mainWorktree.path,
         branch: mainWorktree.branch,
         defaultWorktree: true

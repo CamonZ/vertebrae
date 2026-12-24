@@ -33,6 +33,41 @@ pub struct AssociationWorktree {
     pub branch: Option<String>,
 }
 
+#[derive(Serialize, Type)]
+pub struct CheckoutInventory {
+    pub choices: Vec<AssociationWorktree>,
+    pub missing: bool,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn chat_worktree_choices(
+    project_root: String,
+    anchor: Option<String>,
+    execution: Option<String>,
+    recording: Option<String>,
+) -> Option<CheckoutInventory> {
+    tokio::task::spawn_blocking(move || {
+        // A live container or symlink need not appear in Git's canonical checkout list.
+        let missing = [execution, recording]
+            .into_iter()
+            .flatten()
+            .any(|path| !std::path::Path::new(&path).is_dir());
+        let config = vertebrae_sacrum_client::load_config_file().ok();
+        let rows = inventory::choices(&project_root, anchor.as_deref(), config.as_ref());
+        if rows.is_none() && !missing {
+            return None;
+        }
+        Some(CheckoutInventory {
+            choices: rows.unwrap_or_default(),
+            missing,
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Resolve a new conversation's default checkout from its captured project path.
 #[tauri::command]
 #[specta::specta]

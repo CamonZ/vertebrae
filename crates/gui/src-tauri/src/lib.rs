@@ -265,6 +265,7 @@ define_command_groups! {
         commands::worktree_file_exists,
         commands::resolve_chat_association,
         commands::resolve_chat_association_entity,
+        commands::chat_worktree_choices,
         commands::get_main_chat_worktree,
         commands::analyze_tool_activities,
         commands::classify_tool_operations,
