@@ -925,3 +925,37 @@ test("removing spikes keeps the ends, never turns back, and changes nothing else
     },
     { testCases: 500 }
   ));
+
+const handoffFactory = (counts: number[], ids: string[]): PipelineSummary => {
+  const workflows = counts.map((count, w) => {
+    const name = `w${String(w)}`;
+    return workflow(
+      name,
+      Array.from({ length: count }, (_, i) => ({
+        ...step(`${name}${String(i)}`, i === count - 1 ? "finish" : "llm_inference", i),
+        transitions_to: i === count - 1 ? [] : [`${name}${String(i + 1)}`],
+      }))
+    );
+  });
+  for (const id of ids)
+    nth(workflows, 0).transitions.push({
+      id,
+      from_workflow_id: "w0",
+      to_workflow_id: "w1",
+      target_step_id: null,
+      label: "review units complete, export the findings",
+    });
+  return { workflows };
+};
+
+test("a long handoff across the top row stays entirely on the canvas", async () => {
+  const summary = handoffFactory([1, 1, 1, 17, 1], ["h0"]);
+  const { d } = await laidOut(specOf(summary), false);
+  geometry(d);
+});
+
+test("parallel handoffs fit beside a short run after editing the source", async () => {
+  const summary = handoffFactory([3, 2], ["h0", "h3"]);
+  const { d } = await laidOut(specOf(withAddedStep(summary, 0)), false);
+  geometry(d);
+});
