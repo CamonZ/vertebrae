@@ -1,33 +1,25 @@
-import { required } from "../../test/required";
+import userEvent from "@testing-library/user-event";
 import { StatefulMiniPanel } from "../../test/miniPanel";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createMockStepExecution, createMockTask, createMockTaskRun } from "../../test/test-utils";
+import { createMockTask, createMockTaskRun } from "../../test/test-utils";
 import type { Task } from "../../bindings";
 import type { LocalChatRunRow, LocalChatSessionGroup } from "../../utils/localChatSessionGroups";
 import type { LocalChatMiniPanel } from "./LocalChatMiniPanel";
 
 const mocks = vi.hoisted(() => ({
-  rows: [] as LocalChatRunRow[], hidden: 0, tasksById: new Map<string, Task>(), enabled: [] as boolean[],
+  trace: vi.fn(), rows: [] as LocalChatRunRow[], hidden: 0, tasksById: new Map<string, Task>(), enabled: [] as boolean[],
   hasMore: false, loadingMore: false, loadMore: vi.fn(), isError: false, isLoading: false, isFetching: false, retry: vi.fn(),
 }));
 vi.mock("../../hooks/useHistoryRuns", () => ({
   useHistoryRuns: ({ enabled }: { enabled: boolean }) => { mocks.enabled.push(enabled); return { ...mocks, rows: enabled ? mocks.rows : [], hiddenCompletedCount: mocks.hidden }; },
 }));
-vi.mock("../../hooks", () => ({
-  useRunTrace: () => ({
-    stepExecutions: [
-      createMockStepExecution({ id: "exec-2", step_name: "review", step_type: "llm_inference", started_at: "2026-01-01T00:02:00Z" }),
-      createMockStepExecution({ id: "exec-1", step_name: "implement", started_at: "2026-01-01T00:01:00Z" }),
-    ],
-    isLoading: false, error: null,
-  }),
-}));
+vi.mock("../../hooks", () => ({ useRunTrace: mocks.trace }));
 
 const project: LocalChatSessionGroup = { id: "current", label: "Current", projectId: "project-current", projectPath: "/repo", isCurrentProject: true, isFallback: false, sessions: [] };
 const row = (id: string, taskId: string): LocalChatRunRow => ({ id, taskId, run: createMockTaskRun({ id, task_id: taskId, status: "waiting" }), label: "Delivery run", updatedAt: "2026-01-02T00:00:00Z", completed: false });
 const renderPanel = (overrides: Partial<Parameters<typeof LocalChatMiniPanel>[0]> = {}) => {
-  const props = { width: 272, activeSessionId: "", searchQuery: "", onSearchQueryChange: vi.fn(), projects: [project], deleteError: null, projectWarning: null, spawnOutlineBySessionId: new Map(), onSelect: vi.fn(), onDelete: vi.fn(), onSelectRun: vi.fn(), onSelectRunStep: vi.fn(), ...overrides };
+  const props = { width: 272, activeSessionId: "", searchQuery: "", onSearchQueryChange: vi.fn(), projects: [project], deleteError: null, projectWarning: null, spawnOutlineBySessionId: new Map(), onSelect: vi.fn(), onDelete: vi.fn(), onSelectRun: vi.fn(), ...overrides };
   return { props, view: render(<StatefulMiniPanel {...props} />) };
 };
 
@@ -39,7 +31,7 @@ describe("LocalChatMiniPanel run rows", () => {
     });
   });
 
-  it("lists runs under ticket -> task groups, opens runs, and jumps to steps", () => {
+  it("lists runs under ticket -> task groups, opens directly by click and keyboard without fetching steps", async () => {
     const { props } = renderPanel({ activeRunId: "run-12345678" });
     expect(screen.getByRole("button", { name: "Ticket" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "Parser task" })).toHaveAttribute("aria-expanded", "true");
@@ -50,10 +42,11 @@ describe("LocalChatMiniPanel run rows", () => {
     expect(open).toHaveAttribute("aria-current", "true");
     fireEvent.click(open); expect(props.onSelectRun).toHaveBeenCalledWith(mocks.rows[0]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Steps for Delivery run run-1234" }));
-    const steps = screen.getAllByRole("button", { name: /Jump to step/ });
-    expect(steps.map((s) => s.textContent)).toEqual(["implement", "reviewllm_inference"]);
-    fireEvent.click(required(steps[1])); expect(props.onSelectRunStep).toHaveBeenCalledWith(mocks.rows[0], "exec-2");
+    expect(screen.queryByRole("button", { name: /Steps for|Jump to step/ })).toBeNull();
+    open.focus();
+    await userEvent.keyboard("{Enter} ");
+    expect(props.onSelectRun).toHaveBeenCalledTimes(3);
+    expect(mocks.trace).not.toHaveBeenCalled();
   });
 
   it("handles pagination, enablement gating, hidden-completed, loading, and error/retry states", () => {

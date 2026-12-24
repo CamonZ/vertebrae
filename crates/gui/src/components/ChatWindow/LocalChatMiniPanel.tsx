@@ -45,7 +45,6 @@ export interface LocalChatMiniPanelProps {
   onSelectAgent?: ((parentSessionId: string, agent: SpawnOutlineItem) => void | Promise<void>) | undefined;
   onDelete: (sessionId: string) => void | Promise<void>;
   onSelectRun?: (run: LocalChatRunRow) => void;
-  onSelectRunStep?: (run: LocalChatRunRow, executionId: string) => void;
 }
 
 const NO_STATUSES: ReadonlyMap<string, ProjectHistoryStatus> = new Map();
@@ -110,7 +109,6 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   onSelectAgent,
   onDelete,
   onSelectRun,
-  onSelectRunStep,
 }: LocalChatMiniPanelProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -275,7 +273,6 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
                 onSelectAgent={onSelectAgent}
                 onDelete={onDelete}
                 onSelectRun={onSelectRun}
-                onSelectRunStep={onSelectRunStep}
               />
             ))}
           </div>

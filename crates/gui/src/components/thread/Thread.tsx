@@ -198,6 +198,36 @@ function RootThreadHead({
 const matchesLabel = (thread: ThreadModel, q: string): boolean =>
   Boolean(q) && [thread.label, thread.spawnLabel, thread.step?.to].some((v) => v?.toLowerCase().includes(q));
 
+/** One transcript, with execution boundaries that remain deep-link targets. */
+export function RunConversation({
+  runId, executions, ...shared
+}: SharedProps & { runId: string; executions: readonly ThreadModel[] }) {
+  const query = useThreadFindQuery();
+  return (
+    <div className="thread" data-run-conversation={runId}>
+      <div className="thread-body">
+        {executions.map((execution) => (
+          <Fragment key={execution.id}>
+            <div data-thread-id={execution.id}>
+              <RootThreadHead
+                thread={execution}
+                kind={execution.step?.kind ?? execution.kind ?? "llm"}
+                mode={shared.mode}
+                selected={shared.selectedEvt === execution.id}
+                labelMatch={matchesLabel(execution, query)}
+                onSelect={shared.onSelect}
+              />
+            </div>
+            {execution.turns.map((turn, index) => (
+              <Turn key={turn.id} turn={turn} tindex={index} showSep={false} depth={0} {...shared} />
+            ))}
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function Thread({
   thread, depth = 0, mode = "timed", reveal = "deep", showHead = true,
   selectedEvt, onSelect, registerRef, onFocus, onChildRun,

@@ -442,7 +442,6 @@ export function ChatWindowManager({
               onSelect={(sessionId) => { void selectHistorySessionForActivePane(sessionId); }}
               onSelectAgent={(sessionId, agent) => { void selectAgentThreadForActivePane(sessionId, agent); }}
               onSelectRun={(row) => { chatActions.openRunPane({ taskId: row.taskId, runId: row.id, ...(row.scope !== undefined ? { scope: row.scope } : {}) }); }}
-              onSelectRunStep={(row, executionId) => { chatActions.openRunPane({ taskId: row.taskId, runId: row.id, ...(row.scope !== undefined ? { scope: row.scope } : {}) }, { scrollToThreadId: executionId }); }}
               deleteError={deleteError}
               onDelete={handleDeleteSession}
             />

@@ -12,7 +12,7 @@
 import "./thread.css";
 
 // ── Recursive thread primitive ──
-export { Thread, flattenThreads } from "./Thread";
+export { RunConversation, Thread, flattenThreads } from "./Thread";
 export type { ThreadProps } from "./Thread";
 
 // ── Event-log atom family ──
