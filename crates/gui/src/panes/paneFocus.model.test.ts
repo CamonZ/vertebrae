@@ -175,16 +175,18 @@ const machine: hegel.stateful.StateMachine<Desk> = {
   invariants: {
     oneVisiblePaneIsActiveAndHoldsFocus: {
       alwaysCheck: true,
-      check: () => {
-        const active = activeElements();
-
-        expect(active).toHaveLength(1);
-        expect(visibleIds()).toContain(active[0]?.dataset.pane);
-        expect(active[0]?.contains(document.activeElement)).toBe(true);
-      },
+      check: expectVisibleFocus,
     },
   },
 };
+
+function expectVisibleFocus() {
+  const active = activeElements();
+
+  expect(active).toHaveLength(1);
+  expect(visibleIds()).toContain(active[0]?.dataset.pane);
+  expect(active[0]?.contains(document.activeElement)).toBe(true);
+}
 
 function visibleIds(): string[] {
   const isOpen = (id: string) => paneElement(id) !== null;
@@ -214,6 +216,43 @@ afterEach(() => {
   stopLayout();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+});
+
+test("revealing covered notifications preserves the original page opener and control", async () => {
+  addPane("page", "/");
+  stopFocus = startPaneFocus();
+  await settled();
+  const opener = document.activeElement;
+  expect(opener).toBe(controlsOf("page")[0]);
+
+  async function step(action: () => void) {
+    action();
+    await settled();
+    expectVisibleFocus();
+  }
+
+  const open = (id: PaneId) => step(() => {
+    addPane(id, "");
+  });
+  const right = () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", metaKey: true, altKey: true, bubbles: true, cancelable: true })
+    );
+  };
+
+  for (const id of PANELS) await open(id);
+  await step(() => paneElement("task-detail")?.remove());
+  await open("task-detail");
+  expect(visibleIds()).not.toContain("notifications");
+  await step(right);
+  expect(activeId()).toBe("artifact-inspector");
+  await step(() => paneElement("task-detail")?.remove());
+  expect(visibleIds()).toContain("notifications");
+  await step(right);
+  expect(activeId()).toBe("notifications");
+  await step(() => paneElement("notifications")?.remove());
+  expect(activeId()).toBe("page");
+  expect(document.activeElement).toBe(opener);
 });
 
 test("over opening, closing, moving, clicking and changing page, one visible pane is active and focus returns to its place", async () => {

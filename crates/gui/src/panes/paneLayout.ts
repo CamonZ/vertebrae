@@ -32,10 +32,13 @@ function isAbove(other: Element, surface: Element, overlap: Box): boolean {
   return topmost === other;
 }
 
-export function visiblePanes(): VisiblePane[] {
-  const elements = Array.from(document.querySelectorAll<HTMLElement>(PANE_SELECTOR)).filter(
+export function openPaneElements(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(PANE_SELECTOR)).filter(
     (element) => !element.closest(PANE_LEAVING_SELECTOR)
   );
+}
+
+export function visiblePanes(elements = openPaneElements()): VisiblePane[] {
   const surfaces = Array.from(new Set(elements.map((element) => surfaceOf(element) ?? element)));
   const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
 

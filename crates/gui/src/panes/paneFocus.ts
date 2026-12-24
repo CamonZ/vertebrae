@@ -1,6 +1,6 @@
 import { ACTIVE_PANE_ATTRIBUTE, PAGE_PANE_ID, PANE_CHANGE_ATTRIBUTES, PANE_ENTRY_SELECTOR, PANE_SELECTOR, PANE_STOPS_SELECTOR, PANE_STOP_SELECTOR, PANE_SURFACE_SELECTOR } from "./paneAttributes";
 import { paneInDirection, type Direction } from "./paneGeometry";
-import { boxOf, paneOf, visiblePanes, type VisiblePane } from "./paneLayout";
+import { boxOf, openPaneElements, paneOf, visiblePanes, type VisiblePane } from "./paneLayout";
 import { PANE_SHORTCUT, matchesExactChatShortcut } from "../components/ChatWindow/chatShortcuts";
 import { openRow, rowOf, rowTarget, rowsOf } from "./rows";
 
@@ -36,7 +36,8 @@ const OPEN_CHOICE_SELECTOR = "[role='listbox'], :is([aria-haspopup], [role='comb
 let activeId: string | null = null;
 let lastFocused: Element | null = null;
 let recentIds: string[] = [];
-let shownViews = new Map<string, string>();
+const openViews = new Map<string, string>();
+let shownIds = new Set<string>();
 let isUnsettled = false;
 let awaitingRows: HTMLElement | null = null;
 
@@ -169,16 +170,22 @@ export function movePane(direction: Direction) {
   if (target) enterPane(target.element, SHOW_FOCUS);
 }
 
-function recordOpenings(panes: readonly VisiblePane[]) {
-  const opened = panes.filter(({ id, view }) => shownViews.get(id) !== view).map(({ id }) => id);
-  const opener = recentIds.find((id) => shownViews.has(id) && !opened.includes(id));
+function recordOpenings(elements: readonly HTMLElement[], panes: readonly VisiblePane[]) {
+  // A covered pane keeps its opener, but only a previously visible pane can be an opener.
+  const opened = panes.filter(({ id, view }) => openViews.get(id) !== view).map(({ id }) => id);
+  const opener = recentIds.find((id) => shownIds.has(id) && !opened.includes(id));
 
   opened
-    .filter((id) => !shownViews.has(id) || opener === activeId)
+    .filter((id) => !shownIds.has(id) || opener === activeId)
     .forEach((id) => {
       if (opener) openers.set(id, opener);
     });
-  shownViews = new Map(panes.map(({ id, view }) => [id, view]));
+  const openIds = new Set(elements.map(({ dataset }) => dataset.pane));
+  for (const id of openViews.keys()) {
+    if (!openIds.has(id)) openViews.delete(id);
+  }
+  for (const { id, view } of panes) openViews.set(id, view);
+  shownIds = new Set(panes.map(({ id }) => id));
 
   return opened;
 }
@@ -194,8 +201,9 @@ function settle() {
   isUnsettled = isLayerOpen();
   if (isUnsettled) return;
 
-  const panes = visiblePanes();
-  const hasNewPage = recordOpenings(panes).includes(PAGE_PANE_ID);
+  const elements = openPaneElements();
+  const panes = visiblePanes(elements);
+  const hasNewPage = recordOpenings(elements, panes).includes(PAGE_PANE_ID);
   const focusedPane = panes.find(({ element }) => element === paneOf(document.activeElement));
   if (focusedPane) {
     if (haveRowsArrived() && awaitingRows === focusedPane.element) enterPane(focusedPane.element);
@@ -296,7 +304,8 @@ export function startPaneFocus(): () => void {
     activeId = null;
     lastFocused = null;
     recentIds = [];
-    shownViews = new Map();
+    openViews.clear();
+    shownIds.clear();
     isUnsettled = false;
     awaitingRows = null;
     remembered.clear();
