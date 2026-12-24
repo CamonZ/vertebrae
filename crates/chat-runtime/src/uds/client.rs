@@ -70,6 +70,57 @@ pub struct UdsChatRuntimeClient {
     inner: Arc<ClientInner>,
 }
 
+async fn exchange_hello(
+    stream: &mut UnixStream,
+    hello: Hello,
+    write_timeout: Duration,
+) -> Result<HandshakeResult, UdsClientError> {
+    write_frame(&mut *stream, &hello, write_timeout).await?;
+
+    let Some(handshake) = read_frame::<_, HandshakeResult>(&mut *stream).await? else {
+        return Err(UdsClientError::Protocol(
+            "daemon closed connection before completing handshake".to_owned(),
+        ));
+    };
+
+    match &handshake {
+        HandshakeResult::Accepted { .. } => {}
+        HandshakeResult::IncompatibleVersion {
+            expected_protocol,
+            actual_protocol,
+            storage_schema_version,
+        } => {
+            return Err(UdsClientError::IncompatibleVersion {
+                expected_protocol: *expected_protocol,
+                actual_protocol: *actual_protocol,
+                storage_schema_version: *storage_schema_version,
+            });
+        }
+        HandshakeResult::Rejected { reason } => {
+            return Err(UdsClientError::Rejected {
+                reason: reason.clone(),
+            });
+        }
+    }
+
+    Ok(handshake)
+}
+
+pub async fn probe_daemon(socket_path: &Path, expected_pid: u32) -> Result<(), UdsClientError> {
+    validate_socket_path(socket_path)?;
+    let mut stream = UnixStream::connect(socket_path).await?;
+    let peer = crate::uds::security::peer_credentials(&stream)?;
+    if peer.pid != expected_pid {
+        return Err(UdsClientError::Protocol(format!(
+            "chat socket belongs to PID {}, expected PID {expected_pid}",
+            peer.pid
+        )));
+    }
+
+    exchange_hello(&mut stream, Hello::current(), DEFAULT_WRITE_TIMEOUT).await?;
+    Ok(())
+}
+
 impl UdsChatRuntimeClient {
     /// Connect to the UDS at `socket_path` using the current build's [`Hello`] versions.
     pub async fn connect(socket_path: &Path) -> Result<Self, UdsClientError> {
@@ -84,36 +135,9 @@ impl UdsChatRuntimeClient {
         write_timeout: Duration,
     ) -> Result<Self, UdsClientError> {
         validate_socket_path(socket_path)?;
-        let stream = UnixStream::connect(socket_path).await?;
+        let mut stream = UnixStream::connect(socket_path).await?;
+        let handshake = exchange_hello(&mut stream, hello, write_timeout).await?;
         let (mut reader, mut writer) = stream.into_split();
-
-        write_frame(&mut writer, &hello, write_timeout).await?;
-
-        let Some(handshake) = read_frame::<_, HandshakeResult>(&mut reader).await? else {
-            return Err(UdsClientError::Protocol(
-                "daemon closed connection before completing handshake".to_owned(),
-            ));
-        };
-
-        match &handshake {
-            HandshakeResult::Accepted { .. } => {}
-            HandshakeResult::IncompatibleVersion {
-                expected_protocol,
-                actual_protocol,
-                storage_schema_version,
-            } => {
-                return Err(UdsClientError::IncompatibleVersion {
-                    expected_protocol: *expected_protocol,
-                    actual_protocol: *actual_protocol,
-                    storage_schema_version: *storage_schema_version,
-                });
-            }
-            HandshakeResult::Rejected { reason } => {
-                return Err(UdsClientError::Rejected {
-                    reason: reason.clone(),
-                });
-            }
-        }
 
         // Automatically subscribe to global runtime events so `subscribe_events()`
         // works identically to `InProcessChatRuntimeClient`.

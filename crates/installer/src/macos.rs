@@ -201,7 +201,7 @@ pub(crate) fn relaunch_service_if_registered() -> Result<ServiceRelaunch, Instal
 }
 
 #[cfg(target_os = "macos")]
-fn kickstart_service() -> Result<(), InstallerError> {
+fn user_id() -> Result<String, InstallerError> {
     use std::process::Command;
 
     let uid_output =
@@ -221,8 +221,18 @@ fn kickstart_service() -> Result<(), InstallerError> {
         });
     }
     let uid_output = String::from_utf8_lossy(&uid_output.stdout);
-    let uid = parse_user_id(&uid_output)?;
-    run_kickstart_with(uid, |arguments| {
+    parse_user_id(&uid_output).map(str::to_owned)
+}
+
+mod replacement;
+#[cfg(target_os = "macos")]
+pub use replacement::{Registration, service_disabled};
+
+#[cfg(target_os = "macos")]
+fn kickstart_service() -> Result<(), InstallerError> {
+    use std::process::Command;
+
+    run_kickstart_with(&user_id()?, |arguments| {
         Command::new("launchctl").args(arguments).output()
     })
 }

@@ -265,17 +265,15 @@ pub(crate) fn refresh_stale_managed_components() -> Result<bool, CommandError> {
         .iter()
         .map(|(name, path)| (*name, path.as_path()))
         .collect();
-    BinaryTransaction::activate(&pairs)
-        .map_err(installer_error)?
-        .commit();
+    let _guard = crate::local_daemon::lock_service_change();
+    let registered = crate::update::inspect_daemon_registration(daemon_refreshed)?;
+    let transaction = BinaryTransaction::activate(&pairs).map_err(installer_error)?;
+    crate::update::finish_startup_refresh(
+        transaction,
+        registered,
+        crate::local_daemon::replacement_reloader(),
+    )?;
 
-    if daemon_refreshed {
-        if let Err(error) = vertebrae_installer::relaunch_service_if_registered() {
-            log::warn!(
-                "[INSTALL] Refreshed vtb-daemon binary, but could not relaunch service: {error}"
-            );
-        }
-    }
     Ok(true)
 }
 

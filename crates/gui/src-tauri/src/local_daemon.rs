@@ -197,6 +197,51 @@ fn resolve_daemon_binary_for_autostart() -> Result<PathBuf, CommandError> {
         .ok_or_else(|| failure("vtb-daemon is not installed"))
 }
 
+static SERVICE_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn lock_service_change() -> std::sync::MutexGuard<'static, ()> {
+    SERVICE_CHANGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn replacement_reloader(
+) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
+    vertebrae_installer::relaunch_service_if_registered
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn replacement_reloader(
+) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
+    use vertebrae_installer::InstallerError;
+
+    let mut registration = vertebrae_installer::macos::Registration::default();
+    move || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    registration.reload(|pid| tauri::async_runtime::block_on(probe_chat(pid)))
+                })
+                .join()
+                .map_err(|_| InstallerError::ServiceHealth {
+                    reason: "Daemon health check interrupted".into(),
+                })?
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn probe_chat(pid: u32) -> Result<(), String> {
+    use vertebrae_chat_runtime::uds::client::probe_daemon;
+
+    let path = crate::local_chat::uds_bridge::resolve_daemon_socket_path()?;
+    tokio::time::timeout(Duration::from_millis(500), probe_daemon(&path, pid))
+        .await
+        .map_err(|_| format!("Chat handshake timed out at {}", path.display()))?
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// Ensure a local `vtb-daemon` process is running for local chat UDS IPC.
 ///
 /// Respects `VTB_WORKTREE_DAEMON_DIR` in worktree dev mode, relaunches an
@@ -209,6 +254,14 @@ pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
     let binary = resolve_daemon_binary_for_autostart().map_err(|error| error.message)?;
     if worktree_directory().is_some() {
         return start_service(&binary).map_err(|error| error.message);
+    }
+
+    let _guard = SERVICE_CHANGE
+        .try_lock()
+        .map_err(|_| "Daemon replacement in progress")?;
+    #[cfg(target_os = "macos")]
+    if vertebrae_installer::macos::service_disabled().map_err(|error| error.to_string())? {
+        return Err("Daemon login service is disabled".into());
     }
 
     ensure_non_worktree_daemon_running(
@@ -242,6 +295,9 @@ where
             log::info!("[LOCAL_DAEMON] Service relaunched: {relaunch:?}");
             Ok(())
         }
+        #[cfg(target_os = "macos")]
+        Err(service_error) => Err(service_error),
+        #[cfg(not(target_os = "macos"))]
         Err(service_error) => {
             log::warn!(
                 "[LOCAL_DAEMON] Registered OS service relaunch failed ({service_error}); spawning {} directly",
@@ -353,6 +409,7 @@ fn start_service(binary: &Path) -> Result<(), CommandError> {
         return Ok(());
     }
 
+    let _guard = lock_service_change();
     let relaunch = vertebrae_installer::relaunch_service_if_registered()
         .map_err(|error| failure(format!("Could not restart the daemon service: {error}")))?;
     if relaunch != ServiceRelaunch::NotRegistered {
@@ -639,6 +696,18 @@ mod tests {
         assert_eq!(spawned.as_deref(), Some(binary.as_path()));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn registered_launch_failure_cannot_spawn_a_detached_daemon() {
+        let result = ensure_non_worktree_daemon_running(
+            Path::new("vtb-daemon"),
+            || Err("launch constraint violation".into()),
+            |_| panic!("unexpected detached daemon"),
+        );
+        assert_eq!(result.unwrap_err(), "launch constraint violation");
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn autostart_falls_back_to_detached_spawn_when_service_relaunch_errors() {
         let binary = PathBuf::from("/tmp/vtb-daemon");
