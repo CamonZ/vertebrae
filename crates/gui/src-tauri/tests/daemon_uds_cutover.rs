@@ -1025,7 +1025,7 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
                     .expect("prewarm Claude")
             );
         }
-        gui_lib::commands::create_local_chat_session(desktop.state(), input)
+        gui_lib::commands::create_local_chat_session(desktop.state(), input.clone())
             .await
             .expect("create session with initial prompt");
         harness.emit_text(&backend_session_id, "turn-1", "turn-1 partial", true);
@@ -1054,6 +1054,26 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
             "{kind:?}: expected 1 queued follow-up persisted in SQLite WAL before quit"
         );
 
+        if kind == LocalChatHarnessKind::Claude {
+            let mut competing = input.clone();
+            competing.backend_session_id.push_str("-other");
+            competing.initial_prompt = None;
+            assert!(gui_lib::commands::create_local_chat_session(
+                desktop.state(),
+                competing.clone()
+            )
+            .await
+            .is_err());
+            assert!(!harness.has_session(&competing.backend_session_id).await);
+            assert!(
+                !store
+                    .get_conversation(&chat_session_id)
+                    .unwrap()
+                    .unwrap()
+                    .queue_paused
+            );
+        }
+
         // 2. Quit desktop process #1 mid-stream.
         drop(desktop);
 
@@ -1077,6 +1097,20 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
         assert_eq!(delivered[0].2, "turn-1 prompt");
         assert_eq!(delivered[1].1.as_deref(), Some(worktree_dir.as_path()));
         assert_eq!(delivered[1].2, "queued-followup prompt");
+
+        // A delayed duplicate from the previous turn must not settle its successor.
+        harness.emit_end(&backend_session_id, "turn-1");
+        manager.active_conversations().await;
+        assert_eq!(
+            store
+                .list_turn_attempts(&chat_session_id)
+                .unwrap()
+                .iter()
+                .filter(|attempt| attempt.state
+                    == vertebrae_chat_runtime::store::TurnAttemptState::Completed)
+                .count(),
+            1
+        );
 
         // Follow-up emits file-change + text deltas and completes while desktop is still quit.
         harness.emit_file_change(&backend_session_id, "turn-2", "src/lib.rs");
@@ -1126,6 +1160,18 @@ async fn desktop_quit_mid_turn_with_queued_followup_completes_across_claude_code
             harness.delivered().len(),
             2,
             "reopening must not replay a turn"
+        );
+
+        assert!(turn_attempts
+            .iter()
+            .all(|attempt| attempt.state
+                == vertebrae_chat_runtime::store::TurnAttemptState::Completed));
+        assert!(
+            !store
+                .get_conversation(&chat_session_id)
+                .unwrap()
+                .unwrap()
+                .queue_paused
         );
 
         // For ACP, verify persisted transcript entries (including file-change delta) are readable on reopen.

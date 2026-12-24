@@ -73,6 +73,13 @@ run_gui() {
 }
 
 run_tla_conform() {
+  local traces="$repo_root/target/verification/traces"
+  mkdir -p "$traces"
+  VTB_LIFECYCLE_TRACES="$traces" "$rust_driver" test --locked -p vertebrae-chat-runtime --lib lifecycle_conformance
+  for scenario in cold adopted interrupted; do
+    npx --yes everystate@0.4.13 conform -config verification/turn-delivery/Lifecycle.cfg \
+      -trace "$traces/$scenario.jsonl" verification/turn-delivery/Lifecycle.tla
+  done
   bash scripts/check-stream-cursor-tla.sh --conform
   bash scripts/check-catalog-sync-tla.sh --conform
 }

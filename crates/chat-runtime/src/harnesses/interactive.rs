@@ -126,6 +126,7 @@ enum SessionSlot {
 /// session may interrupt it, including during cancellation of its caller.
 struct Flight {
     task: JoinHandle<()>,
+    _release: Option<oneshot::Sender<()>>,
     handle: Option<Arc<dyn TurnHandle>>,
 }
 
@@ -531,10 +532,20 @@ impl InteractiveSession {
                 settings,
                 output_schema: None,
             };
+            let release = self
+                .runtime
+                .delivery_owner
+                .get()
+                .filter(|owner| owner.harness_kind() == crate::LocalChatHarnessKind::Claude)
+                .and_then(|owner| owner.bind_turn(request.turn_id.as_str()));
             let accepted = (!self.policy.background_send).then_some(tx);
             let job = self.clone().submit(handle.clone(), request, accepted);
             let task = tokio::spawn(job);
-            *turn = Some(Flight { task, handle: None });
+            *turn = Some(Flight {
+                task,
+                handle: None,
+                _release: release,
+            });
         }
 
         if self.policy.background_send {

@@ -300,3 +300,27 @@ pub fn core_step(mut state: CoreState, event: CoreEvent) -> CoreStepResult {
         }
     }
 }
+
+/// Only the registered actor epoch can accept a provider mutation.
+pub fn owns_delivery(current: Option<u64>, candidate: u64) -> bool {
+    match current {
+        Some(owner) => owner == candidate,
+        None => false,
+    }
+}
+
+/// Recovery can only rewrite an ambiguous dispatch.
+pub fn recover_status(status: CoreAttemptStatus) -> CoreAttemptStatus {
+    match status {
+        CoreAttemptStatus::Dispatched => CoreAttemptStatus::Uncertain,
+        CoreAttemptStatus::Queued
+        | CoreAttemptStatus::Confirmed
+        | CoreAttemptStatus::Completed
+        | CoreAttemptStatus::Uncertain => status,
+    }
+}
+
+/// Consulted under the manager's registry lock before opening recovery.
+pub fn can_open_delivery(current: Option<u64>) -> bool {
+    current.is_none()
+}

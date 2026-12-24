@@ -1,7 +1,7 @@
 use crate::harnesses::acp::AcpLocalChatHarness;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
 use std::time::Duration;
@@ -39,6 +39,9 @@ pub struct LocalChatSessionManager {
     binaries: Arc<ProviderBinaries>,
     /// The task getting harnesses ready for their first session.
     prewarming: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    // The actor retains its lease through terminal cleanup, even after its
+    // backend disappears from the routing table.
+    owners: std::sync::Mutex<HashMap<String, std::sync::Weak<AtomicU64>>>,
     /// Single-owner per-conversation Tokio actors, keyed by backend session id.
     actors: Arc<std::sync::RwLock<HashMap<String, crate::actor::ConversationHandle>>>,
     /// Optional SQLite WAL store for Turn Attempt Ledger, queue draining, and
@@ -279,6 +282,7 @@ impl LocalChatSessionManager {
             standbys: Arc::default(),
             binaries,
             prewarming: std::sync::Mutex::new(None),
+            owners: Default::default(),
             actors: Arc::new(std::sync::RwLock::new(HashMap::new())),
             store: None,
         }
@@ -422,6 +426,9 @@ impl LocalChatSessionManager {
                 permission_emitter(event)
             });
 
+        let delivery_owner =
+            Arc::new(std::sync::OnceLock::<crate::actor::ConversationHandle>::new());
+        let binding = delivery_owner.clone();
         let actors_for_events = Arc::clone(&self.actors);
         let store_for_events = self.store.clone();
         let chat_session_id = input.chat_session_id.clone();
@@ -445,16 +452,27 @@ impl LocalChatSessionManager {
                 }
                 // Route turn lifecycle events into the owning ConversationActor so
                 // Rust drains the next queued turn automatically without React.
-                route_delivery_event_to_actor(&actors_for_events, &event);
+                if let Some(owner) = binding.get() {
+                    let handle = actors_for_events
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .get(event.session_id())
+                        .cloned();
+                    if let Some(handle) = handle {
+                        route_delivery_event_to_actor(&handle, owner.epoch, &event);
+                    }
+                }
                 downstream_sink.emit(event);
                 Ok(())
             }));
 
-        LocalChatRuntime::new(
+        let mut runtime = LocalChatRuntime::new(
             wrapped_event_sink,
             wrapped_permission_emitter,
             self.permission_bridge.clone(),
-        )
+        );
+        runtime.delivery_owner = delivery_owner;
+        runtime
     }
 
     pub fn load_acp_transcript(
@@ -504,6 +522,7 @@ impl LocalChatSessionManager {
         &self,
         backend_session_id: &str,
         conversation_id: &str,
+        lease: Arc<AtomicU64>,
         harness: Arc<dyn LocalChatHarness>,
         gate: Option<crate::LocalChatGateBinding>,
         recording_worktree: Option<std::path::PathBuf>,
@@ -524,6 +543,7 @@ impl LocalChatSessionManager {
         crate::actor::ConversationHandle::spawn(
             backend_session_id.to_string(),
             conversation_id.to_string(),
+            lease,
             harness,
             gate,
             recording_worktree,
@@ -583,14 +603,48 @@ impl LocalChatSessionManager {
                     (text, settings)
                 })
         });
+        if self.store.is_some() {
+            if self.read_actors().contains_key(&backend_session_id) {
+                return Err(LocalChatSessionError::SessionExists(backend_session_id));
+            }
+            let previous = self
+                .read_actors()
+                .iter()
+                .find(|(backend, actor)| {
+                    **backend != backend_session_id
+                        && actor.conversation_id == input.chat_session_id
+                })
+                .map(|(backend, actor)| (backend.clone(), actor.clone()));
+            if let Some((backend, actor)) = previous {
+                actor.close_for_replacement(true).await?;
+                self.remove_actor_entry(&backend, &actor);
+            }
+        }
+        let lease = Arc::new(AtomicU64::new(0));
         let mut handle = {
             let mut actors = self.write_actors();
             if actors.contains_key(&backend_session_id) {
                 return Err(LocalChatSessionError::SessionExists(backend_session_id));
             }
+            if self.store.is_some() {
+                let mut owners = self
+                    .owners
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                owners.retain(|_, owner| owner.strong_count() > 0);
+                let current = owners
+                    .get(&input.chat_session_id)
+                    .and_then(std::sync::Weak::upgrade)
+                    .map(|lease| lease.load(Ordering::Acquire));
+                if !crate::turn_delivery_core::can_open_delivery(current) {
+                    return Err(LocalChatSessionError::SessionExists(input.chat_session_id));
+                }
+                owners.insert(input.chat_session_id.clone(), Arc::downgrade(&lease));
+            }
             let handle = self.spawn_conversation_handle(
                 &backend_session_id,
                 &input.chat_session_id,
+                lease.clone(),
                 Arc::clone(&harness),
                 gate_for_actor.clone(),
                 recording_worktree_for_actor.clone(),
@@ -607,17 +661,17 @@ impl LocalChatSessionManager {
                     log::warn!(
                         "[LOCAL_CHAT] standby {backend_session_id} was gone when its chat came; starting anew: {error}"
                     );
-                    let old_handle = handle;
+                    handle.mark_start_failed().await;
                     handle = self.spawn_conversation_handle(
                         &backend_session_id,
                         &input.chat_session_id,
+                        lease.clone(),
                         Arc::clone(&harness),
                         gate_for_actor,
                         recording_worktree_for_actor,
                     );
                     self.write_actors()
                         .insert(backend_session_id.clone(), handle.clone());
-                    old_handle.mark_start_failed().await;
                     self.start_session(input, harness, provider, runtime, &handle)
                         .await
                 }
@@ -679,7 +733,18 @@ impl LocalChatSessionManager {
         }
         let target = self.resolve_launch(&input).await?;
         let backend_session_id = input.backend_session_id.clone();
-        let is_live = self.is_registered(&backend_session_id);
+        let conversation_id = input.chat_session_id.clone();
+        // Recheck ownership under the standby slot lock after resolving launch.
+        let is_live = async {
+            self.is_registered(&backend_session_id).await
+                || self
+                    .owners
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&conversation_id)
+                    .and_then(std::sync::Weak::upgrade)
+                    .is_some()
+        };
         self.standbys
             .stand_by(input, target, runtime, is_live)
             .await
@@ -821,6 +886,7 @@ impl LocalChatSessionManager {
         handle: &crate::actor::ConversationHandle,
     ) {
         let backend_session_id = &input.backend_session_id;
+        let _ = runtime.delivery_owner.set(handle.clone());
         let permission_bridge = runtime.permission_bridge();
         if let Some(gate) = &input.gate {
             permission_bridge.bind_gate(backend_session_id, gate.clone());
@@ -1324,7 +1390,8 @@ impl Default for LocalChatSessionManager {
 }
 
 fn route_delivery_event_to_actor(
-    actors: &Arc<std::sync::RwLock<HashMap<String, crate::actor::ConversationHandle>>>,
+    handle: &crate::actor::ConversationHandle,
+    epoch: u64,
     event: &crate::events::LocalChatEvent,
 ) {
     use crate::events::LocalChatEvent;
@@ -1332,14 +1399,7 @@ fn route_delivery_event_to_actor(
 
     match event {
         LocalChatEvent::TurnStarted(e) if e.is_root => {
-            if let Some(handle) = actors
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&e.backend_session_id)
-                .cloned()
-            {
-                handle.notify_provider_confirmed(e.turn_id.clone());
-            }
+            handle.route(epoch, Some(&e.turn_id), crate::actor::Lifecycle::Started);
         }
         LocalChatEvent::End(e) if e.is_root => {
             let outcome = if e.is_error {
@@ -1352,24 +1412,18 @@ fn route_delivery_event_to_actor(
             } else {
                 TurnCompletionOutcome::Succeeded
             };
-            if let Some(handle) = actors
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&e.backend_session_id)
-                .cloned()
-            {
-                handle.notify_turn_ended(outcome);
-            }
+            handle.route(
+                epoch,
+                Some(&e.turn_id),
+                crate::actor::Lifecycle::Ended(outcome),
+            );
         }
         LocalChatEvent::Error(e) if e.is_root => {
-            if let Some(handle) = actors
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&e.backend_session_id)
-                .cloned()
-            {
-                handle.notify_provider_crashed(e.error.clone());
-            }
+            handle.route(
+                epoch,
+                e.turn_id.as_deref(),
+                crate::actor::Lifecycle::Crashed(e.error.clone()),
+            );
         }
         LocalChatEvent::Init(_)
         | LocalChatEvent::Title(_)
