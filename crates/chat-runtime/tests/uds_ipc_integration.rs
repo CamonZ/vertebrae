@@ -1245,3 +1245,30 @@ fn prepare_socket_dir_rejects_symlink_directory() {
     let err = uds::prepare_socket_dir(&link_dir).expect_err("symlink dir must fail");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
+
+#[tokio::test]
+async fn readiness_requires_the_service_peer_and_compatible_chat_versions() {
+    for mismatch in ["none", "protocol", "schema"] {
+        let tmp = short_tempdir();
+        let socket = uds::socket_path(tmp.path());
+        let client = InProcessChatRuntimeClient::new(build_mock_manager());
+        let mut config = UdsServerConfig::new(socket.clone());
+        config.protocol_version += u32::from(mismatch == "protocol");
+        config.storage_schema_version += u32::from(mismatch == "schema");
+        let _server = UdsChatRuntimeServer::bind(client, config).expect("bind UDS server");
+
+        for expected in [std::process::id(), u32::MAX] {
+            let result = uds::client::probe_daemon(&socket, expected).await;
+            if expected != std::process::id() {
+                assert!(matches!(result, Err(UdsClientError::Protocol(_))));
+            } else if mismatch == "none" {
+                result.expect("compatible service");
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(UdsClientError::IncompatibleVersion { .. })
+                ));
+            }
+        }
+    }
+}

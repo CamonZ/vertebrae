@@ -15,8 +15,8 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 use vertebrae_installer::{
-    data_bin_dir, data_dir, relaunch_service_if_registered, service_status, symlink_path,
-    BinaryTransaction, InstallerError, ServiceRelaunch, ServiceStatus,
+    data_bin_dir, data_dir, service_status, symlink_path, BinaryTransaction, InstallerError,
+    ServiceRelaunch, ServiceStatus,
 };
 
 use crate::commands::CommandError;
@@ -252,6 +252,7 @@ async fn activate_and_reconcile_update(
         .zip(sources.iter())
         .map(|(spec, path)| (spec.binary_name, path.as_path()))
         .collect();
+    let _guard = crate::local_daemon::lock_service_change();
     let daemon_changed = managed_daemon_artifact_changed(&sources[1]).map_err(|error| {
         remove_staging_dir(&staging_dir);
         (error, true)
@@ -295,41 +296,33 @@ fn finalize_activated_update(
     (gui_update, gui_bytes): (tauri_plugin_updater::Update, Vec<u8>),
     result: &mut UpdateTransactionResult,
 ) -> Result<(), (CommandError, bool)> {
+    let reload = crate::local_daemon::replacement_reloader();
     if let Err(error) = verify_managed_component_links() {
-        return Err((rollback_failure(&transaction, error, false), false));
+        return Err((rollback_failure(&transaction, error, false, reload), false));
     }
 
-    let daemon_lifecycle = reconcile_daemon_service(
+    finish_activation(
+        transaction,
         daemon_changed,
         daemon_was_registered,
-        relaunch_service_if_registered,
-        service_status,
-    )
-    .map_err(|error| {
-        (
-            rollback_failure(&transaction, error, daemon_changed && daemon_was_registered),
-            false,
-        )
-    })?;
-    result.daemon_service = daemon_lifecycle.message.clone();
-    result.state = UpdateTransactionState::HealthChecked;
-    mark_components(
-        result,
-        UpdateComponentState::HealthChecked,
-        "Managed symlink verified",
-    );
-    result.progress[DAEMON_PROGRESS].message = daemon_lifecycle.message;
-    emit_progress(app_handle, result);
+        reload,
+        |daemon_lifecycle| {
+            result.daemon_service = daemon_lifecycle.message.clone();
+            result.state = UpdateTransactionState::HealthChecked;
+            mark_components(
+                result,
+                UpdateComponentState::HealthChecked,
+                "Managed symlink verified",
+            );
+            result.progress[DAEMON_PROGRESS].message = daemon_lifecycle.message;
+            emit_progress(app_handle, result);
 
-    if let Err(error) = gui_update.install(gui_bytes) {
-        let error = rollback_failure(
-            &transaction,
-            update_error(error.to_string()),
-            daemon_lifecycle.restarted,
-        );
-        return Err((error, false));
-    }
-    transaction.commit();
+            gui_update
+                .install(gui_bytes)
+                .map_err(|error| update_error(error.to_string()))
+        },
+    )
+    .map_err(|error| (error, false))?;
 
     result.progress[GUI_PROGRESS].state = UpdateComponentState::PendingRelaunch;
     result.progress[GUI_PROGRESS].message = "Installed; GUI relaunch remains deferred".to_string();
@@ -346,10 +339,51 @@ fn finalize_activated_update(
     Ok(())
 }
 
-fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, CommandError> {
+pub(crate) fn finish_startup_refresh(
+    transaction: BinaryTransaction,
+    registered: bool,
+    reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
+) -> Result<(), CommandError> {
+    if !registered {
+        transaction.commit();
+        return Ok(());
+    }
+
+    finish_activation(transaction, true, registered, reload, |_| Ok(()))
+}
+
+fn finish_activation(
+    transaction: BinaryTransaction,
+    changed: bool,
+    registered: bool,
+    mut reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
+    finish: impl FnOnce(DaemonLifecycleOutcome) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
+    let lifecycle = reconcile_daemon_service(changed, registered, &mut reload, service_status)
+        .map_err(|error| {
+            rollback_failure(&transaction, error, changed && registered, &mut reload)
+        })?;
+    let restarted = lifecycle.restarted;
+    if let Err(error) = finish(lifecycle) {
+        return Err(rollback_failure(&transaction, error, restarted, reload));
+    }
+
+    transaction.commit();
+    Ok(())
+}
+
+pub(crate) fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, CommandError> {
     if !daemon_changed {
         return Ok(false);
     }
+
+    #[cfg(target_os = "macos")]
+    if vertebrae_installer::macos::service_disabled()
+        .map_err(|error| update_error(error.to_string()))?
+    {
+        return Ok(false);
+    }
+
     match service_status() {
         Ok(ServiceStatus::NotLoaded) => Ok(false),
         Ok(ServiceStatus::Running { .. } | ServiceStatus::Loaded { .. }) => Ok(true),
@@ -802,7 +836,7 @@ where
 
     if daemon_changed {
         return Ok(DaemonLifecycleOutcome {
-            message: "Managed daemon changed; service is not registered, so no service was started"
+            message: "Managed daemon changed; service is unregistered or disabled, so no service was started"
                 .to_string(),
             restarted: false,
         });
@@ -858,6 +892,7 @@ fn rollback_failure(
     transaction: &BinaryTransaction,
     original: CommandError,
     restore_registered_daemon: bool,
+    reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
 ) -> CommandError {
     if let Err(error) = transaction.rollback() {
         return update_error(format!(
@@ -867,7 +902,7 @@ fn rollback_failure(
     }
 
     if restore_registered_daemon {
-        if let Err(error) = restore_daemon_after_rollback(relaunch_service_if_registered) {
+        if let Err(error) = restore_daemon_after_rollback(reload) {
             return update_error(format!(
                 "{}; previous binaries were restored, but the daemon service could not be restored: {}",
                 original.message, error.message
@@ -1315,7 +1350,7 @@ mod tests {
         assert_eq!(status_calls.get(), 0);
         assert_eq!(
             outcome.message,
-            "Managed daemon changed; service is not registered, so no service was started"
+            "Managed daemon changed; service is unregistered or disabled, so no service was started"
         );
         assert!(!outcome.restarted);
     }
@@ -1394,5 +1429,71 @@ mod tests {
             error.message,
             "the previously registered daemon service is no longer registered"
         );
+    }
+    #[test]
+    fn startup_and_updater_restore_the_service_after_replacement_rejection() {
+        for startup in [true, false] {
+            for rollback_healthy in [true, false] {
+                let transaction = BinaryTransaction::activate(&[]).unwrap();
+                let mut attempts = 0;
+                let reload = || {
+                    attempts += 1;
+                    match attempts {
+                        1 => Err(InstallerError::ServiceHealth {
+                            reason: "launch constraint violation".into(),
+                        }),
+                        2 if rollback_healthy => Ok(ServiceRelaunch::Restarted { pid: 73 }),
+                        2 => Err(InstallerError::ServiceHealth {
+                            reason: "rollback handshake failed".into(),
+                        }),
+                        _ => panic!("unexpected retry"),
+                    }
+                };
+
+                let result = if startup {
+                    finish_startup_refresh(transaction, true, reload)
+                } else {
+                    finish_activation(transaction, true, true, reload, |_| {
+                        panic!("GUI install before readiness")
+                    })
+                };
+
+                let error = result.unwrap_err();
+                assert_eq!(attempts, 2);
+                assert!(error.message.contains("launch constraint violation"));
+                assert_eq!(
+                    error.message.contains("rollback handshake failed"),
+                    !rollback_healthy
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn startup_without_registered_replacement_leaves_the_service_alone() {
+        let transaction = BinaryTransaction::activate(&[]).unwrap();
+        finish_startup_refresh(transaction, false, || panic!("unexpected reload")).unwrap();
+    }
+    #[test]
+    fn gui_install_failure_reloads_the_restored_daemon_after_successful_activation() {
+        let transaction = BinaryTransaction::activate(&[]).unwrap();
+        let mut pids = [73, 91].into_iter();
+        let result = finish_activation(
+            transaction,
+            true,
+            true,
+            || {
+                Ok(ServiceRelaunch::Restarted {
+                    pid: pids.next().unwrap(),
+                })
+            },
+            |lifecycle| {
+                assert!(lifecycle.restarted);
+                Err(update_error("GUI install failed"))
+            },
+        );
+
+        assert_eq!(result.unwrap_err().message, "GUI install failed");
+        assert_eq!(pids.len(), 0);
     }
 }
