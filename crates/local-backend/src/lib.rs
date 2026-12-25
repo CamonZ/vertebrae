@@ -1,35 +1,72 @@
-//! Runtime selection and saved installation identity are resolved at the GUI's
+//! Tauri-free local Sacrum container/VM orchestration with a pure functional
+//! lifecycle core (`lifecycle::step`).
+//!
+//! Runtime selection and saved installation identity are resolved at the
 //! composition boundary. Shared provisioning, readiness, volume preservation and
-//! update commits run through LocalBackendManager and ContainerRuntime. Docker
-//! and Podman adapters own their connection validation and container commands.
-//! Version-1 Docker state remains readable; new Podman stacks use version 2.
+//! update commits run through `LocalBackendManager` and `ContainerRuntime`.
+//! Docker and Podman adapters own their connection validation and container
+//! commands. Version-1 Docker state remains readable; new Podman stacks use
+//! version 2.
 
 pub(crate) mod command;
 pub(crate) mod compose;
-mod health;
-mod manager;
+pub(crate) mod health;
+pub mod lifecycle;
+pub(crate) mod manager;
 pub(crate) mod manifest;
 pub(crate) mod podman;
 pub(crate) mod provisioning;
-mod runtime;
+pub(crate) mod runtime;
 pub(crate) mod selection;
-pub(crate) mod state;
+pub mod service;
+pub mod state;
 
 use health::HealthProbe;
+use lifecycle::{global_coordinator, LifecycleEvent};
 use manager::LocalBackendManager;
 use runtime::ContainerRuntime;
+use service::StartOpGuard;
 use state::{ApiToken, LocalBackendError, ManagedStackPaths, ManagedStackState, ProvisioningState};
 
-pub(crate) async fn ensure_for_startup() -> Result<bool, LocalBackendError> {
+pub async fn ensure_for_startup() -> Result<bool, LocalBackendError> {
     let paths = ManagedStackPaths::new()?;
     let Some(state) = paths.load_state()? else {
         return Ok(false);
     };
-    let compose = selection::SystemBackend::for_state(&state)?;
-    ensure_for_startup_with(&paths, &compose, |backend_url, api_token| {
+    let mut guard = StartOpGuard::begin(global_coordinator(), LifecycleEvent::BootStart)?;
+    let compose = match selection::SystemBackend::for_state(&state) {
+        Ok(compose) => {
+            if let Some(active) = guard.as_mut() {
+                active.vm_ready(false);
+            }
+            compose
+        }
+        Err(error) => {
+            if let Some(active) = guard {
+                active.fail(error.to_string());
+            }
+            return Err(error);
+        }
+    };
+    let result = ensure_for_startup_with(&paths, &compose, |backend_url, api_token| {
         provisioning::persist_local_client_config(backend_url, api_token)
     })
-    .await
+    .await;
+    match result {
+        Ok(ensured) => {
+            if let Some(mut active) = guard {
+                active.compose_started();
+                active.health_passed();
+            }
+            Ok(ensured)
+        }
+        Err(error) => {
+            if let Some(active) = guard {
+                active.fail(error.to_string());
+            }
+            Err(error)
+        }
+    }
 }
 
 async fn ensure_for_startup_with<T, H, F>(

@@ -64,6 +64,7 @@ futures = "0.3"
 
 # Workspace dependencies
 vertebrae-chat-runtime = { path = "../../chat-runtime", features = ["specta"] }
+vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] }
 vertebrae-core = { path = "../../core", features = ["specta"] }
 vertebrae-github = { path = "../../github" }
 vertebrae-harness = { path = "../../harness" }

@@ -1,6 +1,6 @@
 use super::*;
-use crate::local_backend::compose::test_support::{MockRunner, DIGEST_IMAGE};
-use crate::local_backend::state::{BackendImageChannel, ProvisioningState};
+use crate::compose::test_support::{MockRunner, DIGEST_IMAGE};
+use crate::state::{BackendImageChannel, ProvisioningState};
 use serde_json::json;
 
 fn target() -> PodmanTarget {
@@ -265,9 +265,9 @@ async fn shared_manager_refuses_missing_saved_podman_volume_without_reseeding() 
         CommandOutput::success("2.24.0"),
         CommandOutput::success(""),
     ]);
-    let manager = crate::local_backend::manager::LocalBackendManager::with_runtime(
+    let manager = crate::manager::LocalBackendManager::with_runtime(
         runtime(runner.clone()),
-        crate::local_backend::compose::test_support::MockHealth::default(),
+        crate::compose::test_support::MockHealth::default(),
     );
     assert!(matches!(
         manager.up_detached(&paths, &mut state).await,
@@ -597,9 +597,9 @@ async fn saved_podman_compose_installation_never_recreates_a_missing_volume() {
     state.podman_target = Some(adapter.target.clone());
     state.postgres_volume_initialized = true;
     state.provisioning_state = ProvisioningState::Ready;
-    let manager = crate::local_backend::manager::LocalBackendManager::with_runtime(
+    let manager = crate::manager::LocalBackendManager::with_runtime(
         adapter,
-        crate::local_backend::compose::test_support::MockHealth::default(),
+        crate::compose::test_support::MockHealth::default(),
     );
     assert!(matches!(
         manager.up_detached(&paths, &mut state).await,
