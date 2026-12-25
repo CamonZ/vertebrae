@@ -1,36 +1,19 @@
 //! Shared installer logic for staging Vertebrae binaries (`vtb`, `vtb-daemon`,
-//! `vtb-gate`, the GUI shell) into a per-OS data directory, exposing them under
-//! `~/.local/bin`, and registering the daemon with the OS service manager
-//! (launchd on macOS, systemd `--user` on Linux).
-//!
-//! Both the CLI (`vtb daemon install/uninstall/status`) and the Tauri GUI
-//! installer flow call into this crate. The public API is **sync** on purpose
-//! so it can run from a Tauri command handler without dragging tokio into the
-//! installer.
-//!
-//! ## High-level flow
-//!
-//! ```text
-//! install_binary("vtb-daemon", &my_path)
-//!   -> ~/Library/Application Support/Vertebrae/bin/vtb-daemon   (copy)
-//!   -> ~/.local/bin/vtb-daemon                                  (symlink)
-//!
-//! install_service(symlink_path)
-//!   -> ~/Library/LaunchAgents/com.vertebrae.daemon.plist
-//!   -> launchctl load
-//! ```
-//!
-//! macOS service identity (label `com.vertebrae.daemon`, logs under
-//! `~/Library/Logs/vertebrae/`) is unchanged from the previous CLI-only
-//! implementation so that re-installing over an existing CLI install is
-//! idempotent.
+//! `vtb-gate`, `vtb-scorer`) into a per-OS data directory, exposing them under
+//! `~/.local/bin`, registering the daemon with the OS service manager
+//! (launchd on macOS, systemd `--user` on Linux), and driving the Tauri-free
+//! signed update transaction and daemon handover state machine.
 
 mod binary;
 mod claude_plugin_dir;
+pub mod components;
+pub mod disk;
 mod error;
 mod installation;
+pub mod manifest;
 mod paths;
 mod service;
+pub mod update_machine;
 
 #[cfg(any(target_os = "linux", test))]
 pub mod linux;
@@ -39,8 +22,29 @@ pub mod macos;
 
 pub use binary::{BinaryTransaction, install_binary, uninstall_binary};
 pub use claude_plugin_dir::{ClaudePluginDirResolution, resolve_claude_plugin_dir};
+pub use components::{
+    CLI_BIN, COMPONENTS_ADDED_ON_UPGRADE, ComponentStatus, DAEMON_BIN, GATE_BIN, InstallSelection,
+    InstallationStatus, LEGACY_MANAGED_COMPONENTS, SCORER_BIN, ServiceState,
+    component_status_from_paths, find_on_path, has_managed_legacy_components,
+    install_added_upgrade_components_with, installed_at_symlink_path, is_on_path,
+    managed_install_needs_refresh, path_is_missing, record_upgrade_component_handled,
+    resolve_component, resolve_sidecar_path_for, sidecar_path_in, stale_components_for_refresh,
+    symlink_points_to_staged, upgrade_component_marker,
+};
+pub use disk::{available_space, sha256_file, sha256_hex};
 pub use error::InstallerError;
 pub use installation::{installation_id, installation_id_in};
+pub use manifest::{
+    ArtifactManifest, COMPONENT_ORDER, ComponentSpec, DAEMON_PROGRESS, GUI_COMPONENT_KEY,
+    GUI_PROGRESS, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES, MIN_FREE_SPACE, ReleaseManifest,
+    UPDATE_CHANNEL_BASE, UpdateComponentResult, UpdateComponentState, UpdateTransactionResult,
+    UpdateTransactionState, artifact_bytes_changed, decode_public_key, empty_result, failed_result,
+    gui_manifest_url, is_managed_component_active, is_managed_or_absent, make_staging_dir,
+    managed_daemon_artifact_changed, manifest_signature_payload, manifest_url, mark_components,
+    remove_staging_dir, require_explicit_approval, signature_payload, validate_artifact_metadata,
+    validate_manifest, validate_preflight, verify_artifact, verify_managed_component_links,
+    verify_manifest_signature, verify_signature,
+};
 pub use paths::{
     bin_dir, bin_dir_in, data_bin_dir, data_dir, installed_agent_context_dir, installed_skills_dir,
     log_dir, provision_installed_skills_dir, symlink_path,
@@ -49,4 +53,12 @@ pub use service::{
     LAUNCHD_LABEL, SYSTEMD_UNIT_NAME, ServiceInstallReport, ServiceRelaunch, ServiceStatus,
     install_service, relaunch_service_if_registered, service_status,
     service_status_for_installation, uninstall_service,
+};
+pub use update_machine::{
+    ApprovedUpdateCallbacks, ApprovedUpdateContext, DaemonLifecycleOutcome, DaemonOwner,
+    DurableJournalRecord, MAX_REPAIR_TRIES, RecoveryTraceWriter, UpdateJournalStore,
+    UpdateMachineState, UpdatePhase, UpdatePreconditions, UpdateTransactionMachine, WorkspaceItem,
+    default_update_journal_dir, execute_approved_update_transaction, finish_activation,
+    finish_startup_refresh, inspect_daemon_registration, reconcile_daemon_service,
+    restore_daemon_after_rollback, rollback_failure,
 };

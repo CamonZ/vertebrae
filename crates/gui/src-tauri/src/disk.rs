@@ -1,41 +1,7 @@
-//! Checksums and free space for files the app downloads and verifies.
+//! Thin delegation to [`vertebrae_installer::disk`].
 
-use std::io;
-use std::path::Path;
-
-use sha2::{Digest, Sha256};
-
-/// Lowercase hex sha256 of `bytes`.
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-/// Lowercase hex sha256 of the file at `path`, read in 1 MB pieces so a
-/// gigabyte file is never held in memory.
 #[cfg(test)]
-pub(crate) fn sha256_file(path: &Path) -> io::Result<String> {
-    use std::fs::File;
-    use std::io::Read;
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        match file.read(&mut buffer)? {
-            0 => return Ok(format!("{:x}", hasher.finalize())),
-            read => hasher.update(&buffer[..read]),
-        }
-    }
-}
-
-/// Free space on the volume that holds or will hold `path`, measured at its
-/// nearest existing ancestor so nothing has to be created first.
-pub(crate) fn available_space(path: &Path) -> io::Result<u64> {
-    let existing = path
-        .ancestors()
-        .find(|ancestor| ancestor.exists())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no existing ancestor"))?;
-    fs2::available_space(existing)
-}
+pub(crate) use vertebrae_installer::{available_space, sha256_file, sha256_hex};
 
 #[cfg(test)]
 mod tests {

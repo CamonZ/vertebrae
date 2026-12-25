@@ -1,0 +1,727 @@
+//! Signed update manifest parsing, Ed25519 signature verification, SHA-256
+//! artifact checks, preflight validation, and progress result types.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::Engine;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::disk::{available_space, sha256_hex};
+use crate::error::InstallerError;
+use crate::paths::{data_bin_dir, data_dir, symlink_path};
+
+pub const UPDATE_CHANNEL_BASE: &str =
+    "https://github.com/CamonZ/vertebrae/releases/download/channel-";
+
+pub const COMPONENT_ORDER: [ComponentSpec; 4] = [
+    ComponentSpec {
+        manifest_key: "cli",
+        binary_name: "vtb",
+    },
+    ComponentSpec {
+        manifest_key: "daemon",
+        binary_name: "vtb-daemon",
+    },
+    ComponentSpec {
+        manifest_key: "gate",
+        binary_name: "vtb-gate",
+    },
+    ComponentSpec {
+        manifest_key: "scorer",
+        binary_name: "vtb-scorer",
+    },
+];
+
+pub const MANIFEST_SCHEMA: u32 = 2;
+pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+pub const GUI_COMPONENT_KEY: &str = "gui";
+/// The GUI's progress entry follows every managed component's.
+pub const GUI_PROGRESS: usize = COMPONENT_ORDER.len();
+pub const DAEMON_PROGRESS: usize = 1;
+pub const MIN_FREE_SPACE: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComponentSpec {
+    pub manifest_key: &'static str,
+    pub binary_name: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateComponentState {
+    Pending,
+    Downloaded,
+    Verified,
+    Staged,
+    Activated,
+    HealthChecked,
+    PendingRelaunch,
+    RolledBack,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UpdateComponentResult {
+    pub component: String,
+    pub state: UpdateComponentState,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateTransactionState {
+    Preflight,
+    Downloading,
+    Verifying,
+    Activating,
+    HealthChecked,
+    DeferredRelaunch,
+    Success,
+    PartialFailure,
+    RetryableFailure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UpdateTransactionResult {
+    pub transaction_id: Option<String>,
+    pub state: UpdateTransactionState,
+    pub channel: String,
+    pub version: String,
+    pub build: String,
+    pub progress: Vec<UpdateComponentResult>,
+    pub compatibility: String,
+    pub signature: String,
+    pub hash: String,
+    pub disk: String,
+    pub component_readiness: String,
+    pub daemon_service: String,
+    pub recovery_action: Option<String>,
+    pub restart_forced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseManifest {
+    pub schema: u32,
+    pub channel: String,
+    pub generated_at: String,
+    pub components: BTreeMap<String, ArtifactManifest>,
+    pub signature: String,
+    pub public_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtifactManifest {
+    pub version: String,
+    pub build: String,
+    pub target: String,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+    pub signature: String,
+    pub public_key: String,
+}
+
+pub fn manifest_url(channel: &str, target_triple: &str) -> Result<String, InstallerError> {
+    if !matches!(channel, "master" | "release") {
+        return Err(InstallerError::Update {
+            reason: "Unsupported update channel".to_string(),
+        });
+    }
+    Ok(format!(
+        "{UPDATE_CHANNEL_BASE}{channel}/latest-v2-{target_triple}.json"
+    ))
+}
+
+pub fn gui_manifest_url(channel: &str) -> Result<String, InstallerError> {
+    if !matches!(channel, "master" | "release") {
+        return Err(InstallerError::Update {
+            reason: "Unsupported update channel".to_string(),
+        });
+    }
+    Ok(format!("{UPDATE_CHANNEL_BASE}{channel}/gui-latest-v2.json"))
+}
+
+pub fn require_explicit_approval(approved: bool) -> Result<(), InstallerError> {
+    if approved {
+        Ok(())
+    } else {
+        Err(InstallerError::Update {
+            reason: "Explicit GUI approval is required before applying an update.".to_string(),
+        })
+    }
+}
+
+pub fn empty_result(channel: &str, version: &str, build: Option<&str>) -> UpdateTransactionResult {
+    UpdateTransactionResult {
+        transaction_id: None,
+        state: UpdateTransactionState::Preflight,
+        channel: channel.to_string(),
+        version: version.to_string(),
+        build: build.unwrap_or_default().to_string(),
+        progress: COMPONENT_ORDER
+            .iter()
+            .map(|spec| spec.manifest_key)
+            .chain(std::iter::once(GUI_COMPONENT_KEY))
+            .map(|component| UpdateComponentResult {
+                component: component.to_string(),
+                state: UpdateComponentState::Pending,
+                message: "Waiting for preflight".to_string(),
+            })
+            .collect(),
+        compatibility: "Pending".to_string(),
+        signature: "Pending".to_string(),
+        hash: "Pending".to_string(),
+        disk: "Pending".to_string(),
+        component_readiness: "Pending".to_string(),
+        daemon_service: "Not checked".to_string(),
+        recovery_action: None,
+        restart_forced: false,
+    }
+}
+
+pub fn failed_result(
+    mut result: UpdateTransactionResult,
+    error_message: &str,
+    retryable: bool,
+) -> UpdateTransactionResult {
+    result.state = if retryable {
+        UpdateTransactionState::RetryableFailure
+    } else {
+        UpdateTransactionState::PartialFailure
+    };
+    result.recovery_action = Some(if retryable {
+        format!(
+            "No components were activated; correct the release or network issue and retry: {error_message}"
+        )
+    } else {
+        format!(
+            "Previous active components were preserved or restored; retry the approved release: {error_message}"
+        )
+    });
+    for component in &mut result.progress {
+        if !retryable && component.component != GUI_COMPONENT_KEY {
+            component.state = UpdateComponentState::RolledBack;
+            component.message = "Previous active component preserved".to_string();
+        } else if !matches!(
+            component.state,
+            UpdateComponentState::Activated
+                | UpdateComponentState::HealthChecked
+                | UpdateComponentState::RolledBack
+        ) {
+            component.state = UpdateComponentState::Failed;
+            component.message = error_message.to_string();
+        }
+    }
+    result
+}
+
+pub fn mark_components(
+    result: &mut UpdateTransactionResult,
+    state: UpdateComponentState,
+    message: &str,
+) {
+    for index in 0..COMPONENT_ORDER.len() {
+        result.progress[index].state = state.clone();
+        result.progress[index].message = message.to_string();
+    }
+}
+
+pub fn validate_preflight(
+    channel: &str,
+    version: &str,
+    expected_build: Option<&str>,
+    target_triple: &str,
+    manifest: &ReleaseManifest,
+) -> Result<(), InstallerError> {
+    let required_space =
+        validate_manifest(channel, version, expected_build, target_triple, manifest)?;
+    for spec in COMPONENT_ORDER {
+        if !is_managed_or_absent(spec.binary_name)? {
+            return Err(InstallerError::Update {
+                reason: format!("Component '{}' is not GUI-managed", spec.manifest_key),
+            });
+        }
+    }
+    let root = data_dir()?;
+    fs::create_dir_all(&root).map_err(|error| InstallerError::CreateDir {
+        path: root.clone(),
+        reason: error.to_string(),
+    })?;
+    if available_space(&root).map_err(|error| InstallerError::Update {
+        reason: error.to_string(),
+    })? < required_space
+    {
+        return Err(InstallerError::Update {
+            reason: "Not enough disk space for the verified release".to_string(),
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_manifest(
+    channel: &str,
+    version: &str,
+    expected_build: Option<&str>,
+    target_triple: &str,
+    manifest: &ReleaseManifest,
+) -> Result<u64, InstallerError> {
+    if manifest.schema != MANIFEST_SCHEMA {
+        return Err(InstallerError::Update {
+            reason: format!("Unsupported component manifest schema {}", manifest.schema),
+        });
+    }
+    if !matches!(channel, "master" | "release") || manifest.channel != channel {
+        return Err(InstallerError::Update {
+            reason: "Selected update channel does not match the signed manifest".to_string(),
+        });
+    }
+    verify_manifest_signature(manifest)?;
+    let names = COMPONENT_ORDER
+        .iter()
+        .map(|spec| spec.manifest_key)
+        .chain(std::iter::once(GUI_COMPONENT_KEY));
+    let mut required_space = MIN_FREE_SPACE;
+    for name in names {
+        let artifact = manifest
+            .components
+            .get(name)
+            .ok_or_else(|| InstallerError::Update {
+                reason: format!("Signed manifest is missing required component '{name}'"),
+            })?;
+        if version.is_empty() || artifact.version != version {
+            return Err(InstallerError::Update {
+                reason: "Selected release version does not match the signed artifacts".to_string(),
+            });
+        }
+        if expected_build.is_some_and(|build| artifact.build != build) {
+            return Err(InstallerError::Update {
+                reason: "Selected release build does not match the signed artifacts".to_string(),
+            });
+        }
+        validate_artifact_metadata(name, artifact, &manifest.public_key, target_triple)?;
+        required_space =
+            required_space
+                .checked_add(artifact.size)
+                .ok_or_else(|| InstallerError::Update {
+                    reason: "Signed release size exceeds supported limits".to_string(),
+                })?;
+    }
+    Ok(required_space)
+}
+
+pub fn validate_artifact_metadata(
+    name: &str,
+    artifact: &ArtifactManifest,
+    public_key: &str,
+    target_triple: &str,
+) -> Result<(), InstallerError> {
+    if artifact.target != target_triple {
+        return Err(InstallerError::Update {
+            reason: format!(
+                "Component '{name}' targets {}, expected {target_triple}",
+                artifact.target
+            ),
+        });
+    }
+    if artifact.url.parse::<Url>().is_err() || !artifact.url.starts_with("https://") {
+        return Err(InstallerError::Update {
+            reason: format!("Component '{name}' has an unsafe artifact URL"),
+        });
+    }
+    if artifact.sha256.len() != 64 || !artifact.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(InstallerError::Update {
+            reason: format!("Component '{name}' has an invalid SHA-256"),
+        });
+    }
+    if artifact.public_key != public_key {
+        return Err(InstallerError::Update {
+            reason: format!("Component '{name}' has a different signing identity"),
+        });
+    }
+    Ok(())
+}
+
+pub fn verify_manifest_signature(manifest: &ReleaseManifest) -> Result<(), InstallerError> {
+    verify_signature(
+        &manifest.public_key,
+        &manifest_signature_payload(manifest),
+        &manifest.signature,
+    )
+}
+
+pub fn manifest_signature_payload(manifest: &ReleaseManifest) -> String {
+    let entries: Vec<_> = manifest
+        .components
+        .iter()
+        .map(|(name, artifact)| {
+            (
+                name,
+                &artifact.version,
+                &artifact.build,
+                &artifact.target,
+                &artifact.url,
+                &artifact.sha256,
+                artifact.size,
+                &artifact.signature,
+                &artifact.public_key,
+            )
+        })
+        .collect();
+    serde_json::json!([
+        "vertebrae-manifest-v2",
+        manifest.schema,
+        manifest.channel,
+        manifest.generated_at,
+        manifest.public_key,
+        entries,
+    ])
+    .to_string()
+}
+
+pub fn verify_artifact(
+    component: &str,
+    artifact: &ArtifactManifest,
+    bytes: &[u8],
+) -> Result<(), InstallerError> {
+    if bytes.len() as u64 != artifact.size {
+        return Err(InstallerError::Update {
+            reason: format!("Artifact '{component}' size does not match the signed manifest"),
+        });
+    }
+    let digest = sha256_hex(bytes);
+    if digest != artifact.sha256.to_ascii_lowercase() {
+        return Err(InstallerError::Update {
+            reason: format!("Artifact '{component}' SHA-256 verification failed"),
+        });
+    }
+    verify_signature(
+        &artifact.public_key,
+        &signature_payload(component, artifact),
+        &artifact.signature,
+    )
+}
+
+pub fn signature_payload(component: &str, artifact: &ArtifactManifest) -> String {
+    format!(
+        "vertebrae-artifact-v1\ncomponent={component}\nversion={}\nbuild={}\ntarget={}\nurl={}\nsha256={}\nsize={}\n",
+        artifact.version,
+        artifact.build,
+        artifact.target,
+        artifact.url,
+        artifact.sha256,
+        artifact.size
+    )
+}
+
+pub fn verify_signature(
+    public_key: &str,
+    payload: &str,
+    encoded_signature: &str,
+) -> Result<(), InstallerError> {
+    let key_bytes = decode_public_key(public_key)?;
+    let key = VerifyingKey::from_bytes(&key_bytes).map_err(|error| InstallerError::Update {
+        reason: format!("Invalid component signing key: {error}"),
+    })?;
+    let signature_bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded_signature)
+        .map_err(|error| InstallerError::Update {
+            reason: format!("Invalid component signature encoding: {error}"),
+        })?;
+    let signature =
+        Signature::from_slice(&signature_bytes).map_err(|error| InstallerError::Update {
+            reason: format!("Invalid component signature: {error}"),
+        })?;
+    key.verify(payload.as_bytes(), &signature)
+        .map_err(|error| InstallerError::Update {
+            reason: format!("Component signature verification failed: {error}"),
+        })
+}
+
+pub fn decode_public_key(value: &str) -> Result<[u8; 32], InstallerError> {
+    let trimmed = value.trim();
+    let decoded = if trimmed.contains("BEGIN PUBLIC KEY") {
+        let body = trimmed
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .collect::<String>();
+        base64::engine::general_purpose::STANDARD.decode(body)
+    } else {
+        base64::engine::general_purpose::STANDARD.decode(trimmed)
+    }
+    .map_err(|error| InstallerError::Update {
+        reason: format!("Invalid component public key encoding: {error}"),
+    })?;
+
+    let key = if decoded.len() == 32 {
+        decoded.as_slice()
+    } else if decoded.len() >= 32 {
+        &decoded[decoded.len() - 32..]
+    } else {
+        return Err(InstallerError::Update {
+            reason: "Component public key must contain 32 Ed25519 bytes".to_string(),
+        });
+    };
+    key.try_into().map_err(|_| InstallerError::Update {
+        reason: "Component public key must contain 32 Ed25519 bytes".to_string(),
+    })
+}
+
+pub fn is_managed_or_absent(component: &str) -> Result<bool, InstallerError> {
+    let link = symlink_path(component)?;
+    let staged = data_bin_dir()?.join(component);
+    match fs::symlink_metadata(&link) {
+        Err(_) => Ok(true),
+        Ok(meta) if meta.file_type().is_symlink() => Ok(fs::read_link(&link)
+            .map(|target| {
+                let target = if target.is_absolute() {
+                    target
+                } else {
+                    link.parent().unwrap_or_else(|| Path::new(".")).join(target)
+                };
+                target == staged
+            })
+            .unwrap_or(false)),
+        Ok(_) => Ok(false),
+    }
+}
+
+pub fn verify_managed_component_links() -> Result<(), InstallerError> {
+    for spec in COMPONENT_ORDER {
+        if !is_managed_component_active(spec.binary_name)? {
+            return Err(InstallerError::Update {
+                reason: format!("Managed symlink check failed for {}", spec.manifest_key),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub fn is_managed_component_active(component: &str) -> Result<bool, InstallerError> {
+    let link = symlink_path(component)?;
+    let staged = data_bin_dir()?.join(component);
+    let metadata = match fs::symlink_metadata(&link) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(InstallerError::Update {
+                reason: error.to_string(),
+            });
+        }
+    };
+    if !metadata.file_type().is_symlink() || !staged.is_file() {
+        return Ok(false);
+    }
+    let target = fs::read_link(&link).map_err(|error| InstallerError::Update {
+        reason: error.to_string(),
+    })?;
+    let target = if target.is_absolute() {
+        target
+    } else {
+        link.parent().unwrap_or_else(|| Path::new(".")).join(target)
+    };
+    Ok(target == staged)
+}
+
+pub fn managed_daemon_artifact_changed(candidate: &Path) -> Result<bool, InstallerError> {
+    let managed = data_bin_dir()?.join("vtb-daemon");
+    let candidate_bytes = fs::read(candidate).map_err(|error| InstallerError::Update {
+        reason: format!("Could not read staged daemon artifact before activation: {error}"),
+    })?;
+    let managed_bytes = match fs::read(&managed) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(InstallerError::Update {
+                reason: format!(
+                    "Could not read managed daemon artifact before activation: {error}"
+                ),
+            });
+        }
+    };
+    Ok(artifact_bytes_changed(
+        managed_bytes.as_deref(),
+        &candidate_bytes,
+    ))
+}
+
+pub fn artifact_bytes_changed(previous: Option<&[u8]>, candidate: &[u8]) -> bool {
+    previous != Some(candidate)
+}
+
+pub fn make_staging_dir(version: &str, build: Option<&str>) -> Result<PathBuf, InstallerError> {
+    let root = data_dir()?;
+    let suffix = build.unwrap_or("unknown").replace(['/', '\\'], "_");
+    let path = root.join(format!(
+        ".update-staging-{version}-{suffix}-{}",
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&path).map_err(|error| InstallerError::CreateDir {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    Ok(path)
+}
+
+pub fn remove_staging_dir(path: &Path) {
+    let _ = fs::remove_dir_all(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    const TEST_TARGET: &str = "aarch64-apple-darwin";
+
+    fn fixture_manifest(signing_key: &SigningKey) -> ReleaseManifest {
+        let public_key = base64::engine::general_purpose::STANDARD
+            .encode(signing_key.verifying_key().as_bytes());
+        let mut components = BTreeMap::new();
+        for spec in COMPONENT_ORDER
+            .iter()
+            .copied()
+            .chain(std::iter::once(ComponentSpec {
+                manifest_key: GUI_COMPONENT_KEY,
+                binary_name: "gui",
+            }))
+        {
+            let bytes = spec.manifest_key.as_bytes();
+            let mut artifact = ArtifactManifest {
+                version: "1.2.3".to_string(),
+                build: "build-7".to_string(),
+                target: TEST_TARGET.to_string(),
+                url: format!("https://example.test/{}", spec.manifest_key),
+                sha256: sha256_hex(bytes),
+                size: bytes.len() as u64,
+                signature: String::new(),
+                public_key: public_key.clone(),
+            };
+            artifact.signature = base64::engine::general_purpose::STANDARD.encode(
+                signing_key
+                    .sign(signature_payload(spec.manifest_key, &artifact).as_bytes())
+                    .to_bytes(),
+            );
+            components.insert(spec.manifest_key.to_string(), artifact);
+        }
+        let mut manifest = ReleaseManifest {
+            schema: MANIFEST_SCHEMA,
+            channel: "release".to_string(),
+            generated_at: "2026-08-10T00:00:00Z".to_string(),
+            components,
+            signature: String::new(),
+            public_key,
+        };
+        manifest.signature = base64::engine::general_purpose::STANDARD.encode(
+            signing_key
+                .sign(manifest_signature_payload(&manifest).as_bytes())
+                .to_bytes(),
+        );
+        manifest
+    }
+
+    #[test]
+    fn signed_manifest_and_artifacts_verify_and_reject_tampering() {
+        let signing_key = SigningKey::from_bytes(&[7; 32]);
+        let manifest = fixture_manifest(&signing_key);
+        let space = validate_manifest("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest)
+            .expect("valid manifest");
+        assert!(space > MIN_FREE_SPACE);
+        verify_artifact("cli", &manifest.components["cli"], b"cli").expect("valid cli");
+        assert!(verify_artifact("cli", &manifest.components["cli"], b"tampered").is_err());
+
+        let mut bad_sig = manifest.clone();
+        bad_sig.signature = base64::engine::general_purpose::STANDARD.encode([0; 64]);
+        assert!(
+            validate_manifest("release", "1.2.3", Some("build-7"), TEST_TARGET, &bad_sig).is_err()
+        );
+    }
+
+    #[test]
+    fn signed_fixture_validates_without_release_notes() {
+        let signing_key = SigningKey::from_bytes(&[7; 32]);
+        let manifest = fixture_manifest(&signing_key);
+        assert!(
+            validate_preflight("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest).is_ok()
+        );
+        for (component, bytes) in [
+            ("cli", b"cli".as_slice()),
+            ("daemon", b"daemon".as_slice()),
+            ("gate", b"gate".as_slice()),
+            ("scorer", b"scorer".as_slice()),
+            ("gui", b"gui".as_slice()),
+        ] {
+            verify_artifact(component, &manifest.components[component], bytes).unwrap();
+        }
+    }
+
+    #[test]
+    fn wrong_target_and_hash_stop_before_activation() {
+        let signing_key = SigningKey::from_bytes(&[8; 32]);
+        let mut manifest = fixture_manifest(&signing_key);
+        manifest.components.get_mut("daemon").unwrap().target = "wrong-target".to_string();
+        assert!(
+            validate_preflight("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest)
+                .is_err()
+        );
+
+        let mut manifest = fixture_manifest(&signing_key);
+        manifest.components.get_mut("cli").unwrap().sha256 = "0".repeat(64);
+        assert!(verify_artifact("cli", &manifest.components["cli"], b"cli").is_err());
+    }
+
+    #[test]
+    fn declined_approval_is_gated_before_network_or_filesystem_work() {
+        let error = require_explicit_approval(false).expect_err("declined update must be gated");
+        assert_eq!(
+            error.to_string(),
+            "Explicit GUI approval is required before applying an update."
+        );
+        assert!(require_explicit_approval(true).is_ok());
+        assert!(manifest_url("beta", TEST_TARGET).is_err());
+        assert!(gui_manifest_url("beta").is_err());
+    }
+
+    #[test]
+    fn invalid_manifest_signature_stops_preflight() {
+        let signing_key = SigningKey::from_bytes(&[9; 32]);
+        let mut manifest = fixture_manifest(&signing_key);
+        manifest.signature = base64::engine::general_purpose::STANDARD.encode([0; 64]);
+
+        assert!(
+            validate_preflight("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn component_order_maps_manifest_keys_to_managed_binary_names() {
+        assert_eq!(
+            COMPONENT_ORDER
+                .iter()
+                .map(|spec| (spec.manifest_key, spec.binary_name))
+                .collect::<Vec<_>>(),
+            vec![
+                ("cli", "vtb"),
+                ("daemon", "vtb-daemon"),
+                ("gate", "vtb-gate"),
+                ("scorer", "vtb-scorer"),
+            ]
+        );
+    }
+
+    #[test]
+    fn daemon_change_detection_compares_actual_artifact_bytes() {
+        assert!(!artifact_bytes_changed(Some(b"same"), b"same"));
+        assert!(artifact_bytes_changed(Some(b"old"), b"new"));
+        assert!(artifact_bytes_changed(None, b"first-managed-install"));
+    }
+}
