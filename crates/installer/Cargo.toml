@@ -9,10 +9,22 @@ license = "Apache-2.0"
 name = "vertebrae_installer"
 path = "src/lib.rs"
 
+[features]
+default = []
+specta = ["dep:specta"]
+
 [dependencies]
-thiserror = "2"
+base64 = "0.22"
 dirs = "6"
+ed25519-dalek = "2"
+fs2 = "0.4"
 semver = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+specta = { version = "=2.0.0-rc.22", features = ["derive"], optional = true }
+thiserror = "2"
+url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

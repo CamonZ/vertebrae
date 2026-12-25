@@ -72,7 +72,7 @@ vertebrae-github = { path = "../../github" }
 vertebrae-harness = { path = "../../harness" }
 vertebrae-sacrum-client = { path = "../../sacrum-client" }
 vertebrae-sacrum-realtime = { path = "../../sacrum-realtime", features = ["specta"] }
-vertebrae-installer = { path = "../../installer" }
+vertebrae-installer = { path = "../../installer", features = ["specta"] }
 vertebrae-skills-assets = { path = "../../skills-assets" }
 vertebrae-agent-context = { path = "../../agent-context" }
 slug = "0.1"

@@ -71,6 +71,10 @@ pub enum InstallerError {
     #[error("Daemon service did not become healthy after relaunch: {reason}")]
     ServiceHealth { reason: String },
 
+    /// An update preflight, verification, journal, or handover error.
+    #[error("{reason}")]
+    Update { reason: String },
+
     /// The operation is not supported on this OS (e.g. Windows).
     #[error("Installer is not supported on this platform")]
     UnsupportedPlatform,
