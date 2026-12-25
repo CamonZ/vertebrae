@@ -10,8 +10,9 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::watch;
+use vertebrae_chat_intelligence::subscriber::ChatIntelligenceSubscriber;
 use vertebrae_chat_runtime::{
-    InProcessChatRuntimeClient, LocalChatAnnotationStore, LocalChatEventSink,
+    ChatRuntimeClient, InProcessChatRuntimeClient, LocalChatAnnotationStore, LocalChatEventSink,
     LocalChatSessionManager,
     store::{
         LOCAL_CHAT_DB_FILENAME, LegacyImportOptions, LocalChatStore, StoreError,
@@ -149,9 +150,12 @@ pub fn workflow_host_step(state: WorkflowHostState, event: WorkflowHostEvent) ->
     }
 }
 
-/// Always-on local peer hosting `crates/chat-runtime`.
+/// Always-on local peer hosting `crates/chat-runtime` and
+/// `crates/chat-intelligence` subscribers.
 pub struct LocalHost {
     catalog_worker: OnceLock<tokio::task::JoinHandle<()>>,
+    intelligence_worker: OnceLock<tokio::task::JoinHandle<()>>,
+    intelligence: Option<Arc<ChatIntelligenceSubscriber>>,
     manager: Arc<LocalChatSessionManager>,
     client: InProcessChatRuntimeClient,
     #[cfg(unix)]
@@ -185,9 +189,17 @@ impl LocalHost {
         );
         let manager = LocalChatSessionManager::new()
             .with_annotation_store(annotation_store)
-            .with_store(store);
-        let host = Self::with_manager(Arc::new(manager));
+            .with_store(store.clone());
+        let mut host = Self::with_manager(Arc::new(manager));
         let _ = deferred_sink.set(host.client.event_sink());
+        let intelligence = Arc::new(ChatIntelligenceSubscriber::with_defaults(Arc::new(store)));
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let rx = host.client.subscribe_events();
+            let _ = host
+                .intelligence_worker
+                .set(intelligence.spawn_event_loop(rx));
+        }
+        host.intelligence = Some(intelligence);
         Ok(host)
     }
 
@@ -213,11 +225,19 @@ impl LocalHost {
             InProcessChatRuntimeClient::with_epoch(Arc::clone(&manager), epoch).with_live_catalog();
         Self {
             catalog_worker: OnceLock::new(),
+            intelligence_worker: OnceLock::new(),
+            intelligence: None,
             manager,
             client,
             #[cfg(unix)]
             ancestry_guard: ProcessAncestryGuard::new(),
         }
+    }
+
+    /// Background chat-intelligence subscriber attached to `LocalHost`, if
+    /// booted with a local SQLite store.
+    pub fn intelligence(&self) -> Option<&Arc<ChatIntelligenceSubscriber>> {
+        self.intelligence.as_ref()
     }
 
     /// Transport-agnostic client for local interactive conversations.
@@ -252,6 +272,10 @@ impl LocalHost {
         let server = UdsChatRuntimeServer::bind(self.client.clone(), config)?;
         self.catalog_worker
             .get_or_init(|| self.client.spawn_catalog_worker());
+        if let Some(intelligence) = &self.intelligence {
+            self.intelligence_worker
+                .get_or_init(|| intelligence.spawn_event_loop(self.client.subscribe_events()));
+        }
         Ok(server)
     }
 
@@ -260,6 +284,12 @@ impl LocalHost {
     pub async fn shutdown(&self) {
         if let Some(worker) = self.catalog_worker.get() {
             worker.abort();
+        }
+        if let Some(worker) = self.intelligence_worker.get() {
+            worker.abort();
+        }
+        if let Some(intelligence) = &self.intelligence {
+            intelligence.shutdown();
         }
         self.manager.shutdown().await;
     }
@@ -431,6 +461,10 @@ mod tests {
         assert!(
             host.manager().has_store(),
             "LocalHost::in_data_dir() must attach LocalChatStore so daemon-hosted sessions persist state"
+        );
+        assert!(
+            host.intelligence().is_some(),
+            "LocalHost::in_data_dir() must attach ChatIntelligenceSubscriber onto the daemon event stream"
         );
         assert!(
             temp_dir.path().join(LOCAL_CHAT_DB_FILENAME).exists(),

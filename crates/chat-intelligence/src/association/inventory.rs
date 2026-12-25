@@ -1,4 +1,4 @@
-use super::{invalid, AssociationWorktree, CommandError};
+use super::{invalid, AssociationWorktree, IntelligenceError};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ impl Scope {
 
 /// Bounded `git worktree list`: output is capped while reading and a stuck
 /// process is killed and reaped at the deadline. Blocking; call from a blocking context.
-fn git_worktree_list(root: &Path, deadline: Instant) -> Result<Vec<u8>, CommandError> {
+fn git_worktree_list(root: &Path, deadline: Instant) -> Result<Vec<u8>, IntelligenceError> {
     let unavailable = || invalid("Git worktree inventory is unavailable.");
     if Instant::now() >= deadline {
         return Err(unavailable());
@@ -86,7 +86,10 @@ fn git_worktree_list(root: &Path, deadline: Instant) -> Result<Vec<u8>, CommandE
     }
 }
 
-fn worktrees(root: &Path, deadline: Instant) -> Result<Vec<AssociationWorktree>, CommandError> {
+fn worktrees(
+    root: &Path,
+    deadline: Instant,
+) -> Result<Vec<AssociationWorktree>, IntelligenceError> {
     let stdout = git_worktree_list(root, deadline)?;
     let text = String::from_utf8_lossy(&stdout);
     let mut entries: Vec<AssociationWorktree> = vec![];
@@ -117,7 +120,7 @@ fn project_worktrees(
     project_root: &Path,
     registered: &[(String, PathBuf)],
     deadline: Instant,
-) -> Result<Vec<AssociationWorktree>, CommandError> {
+) -> Result<Vec<AssociationWorktree>, IntelligenceError> {
     if project_root.join(".git").exists() {
         return worktrees(project_root, deadline);
     }
@@ -250,7 +253,7 @@ pub(super) fn choices(
 
 /// Resolve the conversation against registered project containers and their
 /// actual Git worktrees. More-specific registrations own their own repositories.
-pub(super) fn scope(root: &str) -> Result<Scope, CommandError> {
+pub(super) fn scope(root: &str) -> Result<Scope, IntelligenceError> {
     let root = std::fs::canonicalize(root)
         .map_err(|_| invalid("Conversation workspace is unavailable."))?;
     let config = vertebrae_sacrum_client::load_config_file()
@@ -258,7 +261,10 @@ pub(super) fn scope(root: &str) -> Result<Scope, CommandError> {
     scope_with_config(root, config)
 }
 
-fn scope_with_config(root: PathBuf, config: VertebraeConfigFile) -> Result<Scope, CommandError> {
+fn scope_with_config(
+    root: PathBuf,
+    config: VertebraeConfigFile,
+) -> Result<Scope, IntelligenceError> {
     let mut registered: Vec<_> = config
         .projects
         .iter()

@@ -1,42 +1,18 @@
-//! Associates a local chat with an entity and Git worktree. The decision model
-//! reads only new user messages; tool events only yield worktrees. Explicit
-//! entity IDs and worktree names resolve only within the conversation's project.
-mod inference;
-mod inventory;
-mod references;
+//! Thin Tauri command wrappers delegating chat association inference and
+//! worktree inventory to the Tauri-free `vertebrae-chat-intelligence` crate.
 
 use super::CommandError;
-use serde::{Deserialize, Serialize};
-use specta::Type;
-use vertebrae_core::Level;
+pub use vertebrae_chat_intelligence::association::{
+    AssociationEntity, AssociationEventKind, AssociationInput, AssociationResult,
+    AssociationSelection, AssociationWorktree, CheckoutInventory,
+};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
-pub struct AssociationEntity {
-    pub id: String,
-    pub title: String,
-    pub level: Level,
-}
-
-impl AssociationEntity {
-    fn level_label(&self) -> &'static str {
-        match self.level {
-            Level::Epic => "epic",
-            Level::Ticket => "ticket",
-            Level::Task => "task",
+impl From<vertebrae_chat_intelligence::IntelligenceError> for CommandError {
+    fn from(error: vertebrae_chat_intelligence::IntelligenceError) -> Self {
+        Self {
+            message: error.message,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
-pub struct AssociationWorktree {
-    pub path: String,
-    pub branch: Option<String>,
-}
-
-#[derive(Serialize, Type)]
-pub struct CheckoutInventory {
-    pub choices: Vec<AssociationWorktree>,
-    pub missing: bool,
 }
 
 #[tauri::command]
@@ -47,91 +23,20 @@ pub async fn chat_worktree_choices(
     execution: Option<String>,
     recording: Option<String>,
 ) -> Option<CheckoutInventory> {
-    tokio::task::spawn_blocking(move || {
-        // A live container or symlink need not appear in Git's canonical checkout list.
-        let missing = [execution, recording]
-            .into_iter()
-            .flatten()
-            .any(|path| !std::path::Path::new(&path).is_dir());
-        let config = vertebrae_sacrum_client::load_config_file().ok();
-        let rows = inventory::choices(&project_root, anchor.as_deref(), config.as_ref());
-        if rows.is_none() && !missing {
-            return None;
-        }
-        Some(CheckoutInventory {
-            choices: rows.unwrap_or_default(),
-            missing,
-        })
-    })
+    vertebrae_chat_intelligence::association::chat_worktree_choices(
+        project_root,
+        anchor,
+        execution,
+        recording,
+    )
     .await
-    .ok()
-    .flatten()
 }
 
 /// Resolve a new conversation's default checkout from its captured project path.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_main_chat_worktree(project_root: String) -> Option<AssociationWorktree> {
-    tokio::task::spawn_blocking(move || inventory::main_chat_worktree(&project_root))
-        .await
-        .ok()
-        .flatten()
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum AssociationEventKind {
-    User,
-    Tool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct AssociationInput {
-    pub attempt_id: Option<String>,
-    pub project_root: String,
-    pub event_kind: AssociationEventKind,
-    pub text: String,
-    /// Eligible entities read from the React Query cache (user events only).
-    pub candidates: Vec<AssociationEntity>,
-    pub candidate_project_root: Option<String>,
-    /// Current association; only its missing parts are asked about.
-    pub entity: Option<AssociationEntity>,
-    pub worktree_path: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AssociationSelection {
-    Keep,
-    Unknown,
-    Entity {
-        id: String,
-        title: String,
-        level: Level,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct AssociationResult {
-    pub selection: AssociationSelection,
-    /// An existing project worktree the user explicitly tied to the conversation.
-    pub worktree: Option<AssociationWorktree>,
-    /// User events: the inventory now, before any requested worktree exists.
-    /// Tool events: the worktrees the event touched.
-    pub worktrees: Vec<AssociationWorktree>,
-    /// The user asked to create a worktree; a later tool event will reveal it.
-    pub create_worktree: bool,
-    /// Creation intent only; a correlated successful command must confirm the ticket.
-    pub create_ticket: bool,
-    /// Set when the decision could not run or an explicit reference did not
-    /// resolve; nothing is guessed and the rest of the result still applies.
-    pub diagnostic: Option<String>,
-}
-
-pub(super) fn invalid(message: &str) -> CommandError {
-    CommandError {
-        message: message.into(),
-    }
+    vertebrae_chat_intelligence::association::get_main_chat_worktree(project_root).await
 }
 
 #[tauri::command]
@@ -139,201 +44,9 @@ pub(super) fn invalid(message: &str) -> CommandError {
 pub async fn resolve_chat_association(
     input: AssociationInput,
 ) -> Result<AssociationResult, CommandError> {
-    let attempt = input
-        .attempt_id
-        .as_deref()
-        .and_then(|id| uuid::Uuid::parse_str(id).ok())
-        .unwrap_or_else(uuid::Uuid::new_v4)
-        .to_string();
-    let started = std::time::Instant::now();
-    log::info!(target: "chat_association", "attempt={} phase=start event={:?} text_bytes={} candidates={} has_entity={} has_worktree={}",
-        attempt, input.event_kind, input.text.len(), input.candidates.len(), input.entity.is_some(), input.worktree_path.is_some());
-    let outcome = resolve(input, &attempt).await;
-    match &outcome {
-        Ok(result) => {
-            log::info!(target: "chat_association", "attempt={} phase=finish elapsed_ms={} selection={} worktree={} worktrees={} create_worktree={} diagnostic={}",
-            attempt, started.elapsed().as_millis(), match result.selection { AssociationSelection::Keep => "keep", AssociationSelection::Unknown => "unknown", AssociationSelection::Entity { .. } => "entity" },
-            result.worktree.is_some(), result.worktrees.len(), result.create_worktree, result.diagnostic.is_some())
-        }
-        Err(error) => {
-            log::info!(target: "chat_association", "attempt={} phase=finish elapsed_ms={} status=error reason={}", attempt, started.elapsed().as_millis(), error.message)
-        }
-    }
-    outcome
-}
-
-fn empty_result() -> AssociationResult {
-    AssociationResult {
-        selection: AssociationSelection::Keep,
-        worktree: None,
-        worktrees: vec![],
-        create_worktree: false,
-        create_ticket: false,
-        diagnostic: None,
-    }
-}
-
-async fn resolve_with_scope(
-    input: &AssociationInput,
-    scope: inventory::Scope,
-    state: inference::State<'_>,
-    attempt: &str,
-) -> AssociationResult {
-    let mut result = empty_result();
-    if !scope.config.decision_model.enabled {
-        result.diagnostic = Some("Decision model disabled in Settings.".into());
-        return result;
-    }
-
-    let own_cache = input
-        .candidate_project_root
-        .as_deref()
-        .and_then(|root| std::fs::canonicalize(root).ok())
-        .is_some_and(|root| scope.owns_cache_root(&root));
-    let candidates = if own_cache {
-        &input.candidates[..]
-    } else {
-        &[]
-    };
-    let lookup = ProjectEntities {
-        project: scope.project.clone(),
-    };
-
-    let decision = inference::decide(
-        &scope.config,
-        &input.text,
-        inference::Scope {
-            candidates,
-            lookup: &lookup,
-            worktrees: &scope.worktrees,
-        },
-        state,
-        attempt,
-    )
-    .await;
-
-    result.worktrees = scope.worktrees;
-    match decision {
-        Ok(decision) => {
-            result.diagnostic = decision.diagnostic.or_else(|| {
-                (!own_cache && decision.selection == AssociationSelection::Unknown)
-                    .then(|| "Entity cache does not belong to this project.".into())
-            });
-            result.selection = decision.selection;
-            result.worktree = decision.worktree;
-            result.create_worktree = decision.create_worktree;
-            result.create_ticket = decision.create_ticket;
-        }
-        Err(error) => result.diagnostic = Some(inference::diagnostic(&error)),
-    }
-    result
-}
-
-async fn resolve(
-    input: AssociationInput,
-    attempt: &str,
-) -> Result<AssociationResult, CommandError> {
-    if input.text.chars().count() > 24_000 {
-        return Err(invalid("The association message is too large."));
-    }
-    if input.candidates.len() > 1_024 {
-        return Err(invalid(
-            "Too many cached entities for a single decision (maximum 1024).",
-        ));
-    }
-
-    log::info!(target: "chat_association", "attempt={} phase=context project={} worktree={} cache={}", attempt, fingerprint(&input.project_root), input.worktree_path.as_deref().map(fingerprint).unwrap_or_default(), input.candidate_project_root.as_deref().map(fingerprint).unwrap_or_default());
-
-    let state = inference::State {
-        current_entity: input.entity.as_ref(),
-        worktree_path: input.worktree_path.as_deref(),
-    };
-    if input.event_kind == AssociationEventKind::User
-        && inference::questions(&input.text, state, None).is_empty()
-    {
-        return Ok(empty_result());
-    }
-
-    let project_root = input.project_root.clone();
-    let scope = tokio::task::spawn_blocking(move || inventory::scope(&project_root))
+    vertebrae_chat_intelligence::association::resolve_chat_association(input)
         .await
-        .map_err(|_| invalid("Could not inspect the conversation workspace."))??;
-    log::info!(target: "chat_association", "attempt={} phase=inventory worktrees={} path_fingerprints={:?}", attempt, scope.worktrees.len(), scope.worktrees.iter().take(8).map(|w| fingerprint(&w.path)).collect::<Vec<_>>());
-
-    if input.event_kind == AssociationEventKind::Tool {
-        let mut result = empty_result();
-        result.worktrees =
-            inventory::observed_worktrees(&input.text, &scope.root, &scope.worktrees);
-        return Ok(result);
-    }
-
-    Ok(resolve_with_scope(&input, scope, state, attempt).await)
-}
-
-/// Entities of the conversation's registered project, independent of the
-/// project currently selected in the window.
-struct ProjectEntities {
-    project: String,
-}
-
-#[async_trait::async_trait]
-impl references::EntityLookup for ProjectEntities {
-    async fn by_prefix(&self, prefix: &str) -> Result<Option<AssociationEntity>, ()> {
-        let config = vertebrae_sacrum_client::SacrumConfig::load_for_project(&self.project)
-            .map_err(|_| ())?;
-        lookup_project_entity(config, prefix).await
-    }
-}
-
-async fn lookup_project_entity(
-    config: vertebrae_sacrum_client::SacrumConfig,
-    reference: &str,
-) -> Result<Option<AssociationEntity>, ()> {
-    let project_id = config.project_id.clone();
-    let services = std::sync::Arc::new(vertebrae_sacrum_client::GraphqlClient::new(config));
-    // Sacrum accepts only 1-8 hex characters in resolveShortId. Full UUIDs
-    // use the direct read, then verify ownership before exposing any metadata.
-    let id = if let Ok(id) = reference.parse() {
-        id
-    } else {
-        match services.resolve_task_id(&reference[..8]).await {
-            Ok(id) => id,
-            Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
-            Err(_) => return Err(()),
-        }
-    };
-
-    let task = match services.get_task_summary(id).await {
-        Ok(task) => task,
-        Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
-        Err(_) => return Err(()),
-    };
-
-    Ok((task
-        .project_id
-        .is_some_and(|id| id.to_string() == *project_id)
-        && task.id.to_string().starts_with(reference)
-        && eligible_entity(&task))
-    .then(|| AssociationEntity {
-        id: task.id.to_string(),
-        title: task.title.chars().take(160).collect(),
-        level: task.level,
-    }))
-}
-
-/// Stable only within this binary's hash implementation; paths never enter logs.
-fn fingerprint(value: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Selection eligibility is identical for epic, ticket and task entities.
-fn eligible_entity(task: &vertebrae_core::Task) -> bool {
-    !task.archived
-        && task.completed_at.is_none()
-        && task.step_type != Some(vertebrae_core::StepType::Finish)
+        .map_err(Into::into)
 }
 
 /// Manual correction uses the same project-scoped eligible-entity lookup,
@@ -344,137 +57,7 @@ pub async fn resolve_chat_association_entity(
     project_root: String,
     id: String,
 ) -> Result<AssociationEntity, CommandError> {
-    use references::Named;
-    let id = id.trim().to_lowercase();
-    if references::entity_tokens(&id) != [id.clone()] {
-        return Err(invalid(
-            "Enter a full UUID or a unique short ID (8+ characters).",
-        ));
-    }
-
-    let scope = tokio::task::spawn_blocking(move || inventory::scope(&project_root))
+    vertebrae_chat_intelligence::association::resolve_chat_association_entity(project_root, id)
         .await
-        .map_err(|_| invalid("Could not inspect the conversation workspace."))??;
-    let lookup = ProjectEntities {
-        project: scope.project,
-    };
-
-    match references::named_entity(&id, &lookup).await {
-        Named::One(entity) => Ok(entity),
-        Named::Unresolved(reason) => Err(invalid(&reason)),
-        Named::Nothing => Err(invalid(
-            "No eligible entity in this project matches that ID.",
-        )),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn eligibility_excludes_archived_completed_and_finish_at_every_level() {
-        for level in [
-            vertebrae_core::Level::Epic,
-            vertebrae_core::Level::Ticket,
-            vertebrae_core::Level::Task,
-        ] {
-            let mut task = vertebrae_core::Task::new(
-                vertebrae_core::Id::fixture("association"),
-                "Association",
-                level,
-            );
-
-            assert!(eligible_entity(&task));
-            task.archived = true;
-
-            assert!(!eligible_entity(&task));
-            task.archived = false;
-            task.completed_at = Some(chrono::Utc::now());
-
-            assert!(!eligible_entity(&task));
-            task.completed_at = None;
-            task.step_type = Some(vertebrae_core::StepType::Finish);
-
-            assert!(!eligible_entity(&task));
-        }
-    }
-
-    #[tokio::test]
-    async fn backend_full_and_short_ids_obey_the_real_wire_contract_and_project_scope() {
-        use serde_json::{json, Value};
-        use wiremock::{matchers::body_string_contains, Mock, MockServer, ResponseTemplate};
-        const ID: &str = "f17de40f-4496-4d22-8edf-9c2192f4e860";
-        for level in ["epic", "ticket", "task"] {
-            for owner in [
-                vertebrae_core::fixture_id("own-project"),
-                vertebrae_core::fixture_id("foreign-project"),
-            ] {
-                let server = MockServer::start().await;
-                Mock::given(body_string_contains("GetTaskSummary"))
-                    .respond_with(ResponseTemplate::new(200).set_body_json(
-                        json!({"data": {"task": {
-                            "id": ID, "project_id": owner, "title": "Entity title", "level": level,
-                            "archived": false, "tags": [], "completed_at": null,
-                        }}}),
-                    ))
-                    .mount(&server)
-                    .await;
-                Mock::given(body_string_contains("ListWorkflows"))
-                    .respond_with(
-                        ResponseTemplate::new(200)
-                            .set_body_json(json!({"data": {"workflows": []}})),
-                    )
-                    .mount(&server)
-                    .await;
-                Mock::given(body_string_contains("ResolveShortId"))
-                    .respond_with(
-                        ResponseTemplate::new(200)
-                            .set_body_json(json!({"data": {"resolveShortId": {"id": ID}}})),
-                    )
-                    .mount(&server)
-                    .await;
-                for reference in [ID, &ID[..8]] {
-                    let config = vertebrae_sacrum_client::SacrumConfig::new(
-                        server.uri(),
-                        "fixture-token".into(),
-                        vertebrae_core::fixture_id("own-project"),
-                    );
-                    let result = lookup_project_entity(config, reference).await.unwrap();
-                    if owner == vertebrae_core::fixture_id("own-project") {
-                        let entity = result.unwrap();
-
-                        assert_eq!(entity.id, ID);
-                        assert_eq!(entity.level_label(), level);
-                    } else {
-                        assert_eq!(result, None);
-                    }
-                }
-
-                let bodies = server
-                    .received_requests()
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
-                    .collect::<Vec<_>>();
-                let prefix_reads = bodies
-                    .iter()
-                    .filter(|body| body["query"].as_str().unwrap().contains("ResolveShortId"))
-                    .collect::<Vec<_>>();
-
-                assert_eq!(
-                    prefix_reads.len(),
-                    1,
-                    "full UUID must bypass prefix resolver"
-                );
-
-                assert_eq!(prefix_reads[0]["variables"]["prefix"], &ID[..8]);
-                assert_eq!(
-                    prefix_reads[0]["variables"]["project_id"],
-                    vertebrae_core::fixture_id("own-project")
-                );
-            }
-        }
-    }
+        .map_err(Into::into)
 }
