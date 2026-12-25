@@ -560,3 +560,64 @@ pub fn commit_sides(
 }
 
 pub const DEFAULT_MODE: u32 = REGULAR_MODE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex_digest(bytes: &[u8; 32]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn read_side_digests_known_vectors_empty_and_streamed_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        let empty_hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let abc_hex = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let million_a_hex = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
+
+        fs::write(root.join("empty"), b"").unwrap();
+        fs::write(root.join("abc"), b"abc").unwrap();
+        fs::write(root.join("million_a"), vec![b'a'; 1_000_000]).unwrap();
+
+        let limits = Limits::default();
+        let mut budget = CacheBudget::new(&limits);
+        let empty_side = read_side(root, "empty", &limits, &mut budget);
+        let (_, size, digest) = empty_side.fingerprint().unwrap();
+        assert_eq!(size, 0);
+        assert_eq!(hex_digest(&digest.unwrap()), empty_hex);
+
+        let abc_side = read_side(root, "abc", &limits, &mut budget);
+        let (_, size, digest) = abc_side.fingerprint().unwrap();
+        assert_eq!(size, 3);
+        assert_eq!(hex_digest(&digest.unwrap()), abc_hex);
+
+        // Force streaming through `hash_remaining` (64 KiB chunks) by lowering `side_bytes`.
+        let small_limits = Limits {
+            side_bytes: 1_024,
+            ..Limits::default()
+        };
+        let mut stream_budget = CacheBudget::new(&small_limits);
+        let streamed = read_side(root, "million_a", &small_limits, &mut stream_budget);
+        let Side::Opaque {
+            size,
+            digest: Some(streamed_digest),
+            reason: MarkerReason::TooLarge,
+            ..
+        } = &streamed
+        else {
+            panic!("expected streamed opaque side, got {streamed:?}");
+        };
+        assert_eq!(*size, 1_000_000);
+        assert_eq!(hex_digest(streamed_digest), million_a_hex);
+
+        // Verify streamed `Side::Opaque` matches in-memory `Side::Content` via `same_as`.
+        let mut full_budget = CacheBudget::new(&limits);
+        let in_memory = read_side(root, "million_a", &limits, &mut full_budget);
+        assert!(matches!(in_memory, Side::Content { .. }));
+        assert!(streamed.same_as(&in_memory));
+        assert!(in_memory.same_as(&streamed));
+    }
+}
