@@ -1,0 +1,41 @@
+"""Run from any directory with Python 3 and npx."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+CONFIG = (ROOT / "Recovery.cfg").read_text()
+
+
+def check(label, config, violation=None, module="Recovery"):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Check.cfg"
+        path.write_text(config)
+        run = subprocess.run(
+            ["npx", "--yes", "everystate@0.4.13", "-json", "-config", str(path),
+             module + ".tla"], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    data = json.loads(run.stdout.splitlines()[-1])
+    expected = (12, "invariant", violation) if violation else (0, "ok", None)
+    if violation == "Progress":
+        expected = (13, "liveness", violation)
+    if (run.returncode, data["status"], data.get("name")) != expected:
+        raise RuntimeError(f"{label}: {run.returncode} {run.stdout[:800]}")
+    print(label, data["distinct"], data.get("name", "ok"))
+    if label == "volatile":
+        for step in data["trace"]:
+            print(step["state"]["s"])
+    if label == "incident":
+        print(" -> ".join(step["action"] or "Init" for step in data["trace"]))
+
+
+check("incident", (ROOT / "Incident.cfg").read_text(), "ManagedAfterRepair", "Incident")
+for stop in ("install", "daemon", "none"):
+    check(stop, CONFIG.replace('Stop = "none"', f'Stop = "{stop}"'))
+check("gui", CONFIG.replace(next(line for line in CONFIG.splitlines() if "Cases =" in line), ' Cases = {"ok","stale"}'))
+for bug, invariant in {
+    "trust": "Trusted", "race": "Single", "discard": "Recoverable",
+    "force": "Ownership", "early": "HealthyFirst", "volatile": "Once",
+    "skip": "Success", "unfair": "Progress",
+}.items():
+    check(bug, CONFIG.replace('Bug = "none"', f'Bug = "{bug}"'), invariant)
