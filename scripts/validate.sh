@@ -4,6 +4,22 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
+# Isolate validation subprocesses from inherited repository-local Git variables
+# (such as GIT_DIR and GIT_INDEX_FILE when invoked from a Git hook).
+unset_local_git_env() {
+  local local_vars
+  if local_vars=$(git rev-parse --local-env-vars 2>/dev/null); then
+    # shellcheck disable=SC2086
+    unset $local_vars
+  fi
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR \
+    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    GIT_PREFIX GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE \
+    GIT_SHALLOW_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE \
+    GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+}
+unset_local_git_env
+
 rust_driver=${VTB_RUST_DRIVER:-forge}
 
 usage() {

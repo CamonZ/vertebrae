@@ -499,6 +499,30 @@ async fn path_authorization_rejects_symlink_traversal_outside_registered_roots()
     server.shutdown().await;
 }
 
+fn isolated_git() -> Command {
+    let mut command = Command::new("git");
+    for var in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    ] {
+        command.env_remove(var);
+    }
+    command
+}
+
 #[tokio::test]
 async fn path_authorization_accepts_valid_sibling_git_worktree() {
     let tmp = short_tempdir();
@@ -507,14 +531,14 @@ async fn path_authorization_accepts_valid_sibling_git_worktree() {
     std::fs::create_dir_all(&repo_root).unwrap();
 
     // Initialize a real git repository with one commit and add a sibling worktree.
-    let git_init = Command::new("git")
+    let git_init = isolated_git()
         .args(["init", "-q"])
         .current_dir(&repo_root)
         .status()
         .expect("git init");
     assert!(git_init.success(), "git init failed");
 
-    let git_commit = Command::new("git")
+    let git_commit = isolated_git()
         .args([
             "-c",
             "user.name=Test",
@@ -531,7 +555,7 @@ async fn path_authorization_accepts_valid_sibling_git_worktree() {
         .expect("git commit");
     assert!(git_commit.success(), "git commit failed");
 
-    let git_wt = Command::new("git")
+    let git_wt = isolated_git()
         .args([
             "worktree",
             "add",
@@ -544,6 +568,10 @@ async fn path_authorization_accepts_valid_sibling_git_worktree() {
         .status()
         .expect("git worktree add");
     assert!(git_wt.success(), "git worktree add failed");
+    assert!(
+        repo_root.join(".git").is_dir(),
+        "fixture git init must create its own repository"
+    );
 
     let sock_path = uds::socket_path(tmp.path());
     let manager = build_mock_manager();
@@ -566,6 +594,104 @@ async fn path_authorization_accepts_valid_sibling_git_worktree() {
         .expect("sibling git worktree should be authorized");
 
     server.shutdown().await;
+}
+
+fn git_stdout(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = isolated_git()
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn sibling_worktree_fixture_isolates_inherited_linked_worktree_git_env() {
+    let tmp = short_tempdir();
+    let main_repo = tmp.path().join("disposable-main");
+    let linked_wt = tmp.path().join("disposable-wt");
+    std::fs::create_dir_all(&main_repo).unwrap();
+
+    git_stdout(&main_repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(main_repo.join("base.txt"), "base\n").unwrap();
+    git_stdout(&main_repo, &["add", "base.txt"]);
+    git_stdout(&main_repo, &["commit", "-q", "-m", "initial"]);
+    git_stdout(
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            linked_wt.to_str().unwrap(),
+        ],
+    );
+
+    std::fs::write(main_repo.join("main-staged.txt"), "main\n").unwrap();
+    git_stdout(&main_repo, &["add", "main-staged.txt"]);
+    std::fs::write(linked_wt.join("wt-staged.txt"), "wt\n").unwrap();
+    git_stdout(&linked_wt, &["add", "wt-staged.txt"]);
+
+    let wt_git_dir =
+        std::path::PathBuf::from(git_stdout(&linked_wt, &["rev-parse", "--absolute-git-dir"]));
+    let config_path = main_repo.join(".git").join("config");
+    let config_before = std::fs::read_to_string(&config_path).unwrap();
+    let main_head_before = git_stdout(&main_repo, &["rev-parse", "HEAD"]);
+    let wt_head_before = git_stdout(&linked_wt, &["rev-parse", "HEAD"]);
+    let main_tree_before = git_stdout(&main_repo, &["write-tree"]);
+    let wt_tree_before = git_stdout(&linked_wt, &["write-tree"]);
+
+    let child = Command::new(std::env::current_exe().expect("current test binary"))
+        .args([
+            "path_authorization_accepts_valid_sibling_git_worktree",
+            "--exact",
+        ])
+        .env("GIT_DIR", &wt_git_dir)
+        .env("GIT_INDEX_FILE", wt_git_dir.join("index"))
+        .env("GIT_PREFIX", "")
+        .output()
+        .expect("run fixture test under inherited hook env");
+    assert!(
+        child.status.success(),
+        "fixture test failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(&config_path).unwrap(),
+        config_before
+    );
+    assert_eq!(
+        git_stdout(&main_repo, &["config", "--get", "core.bare"]),
+        "false"
+    );
+    assert_eq!(
+        std::fs::canonicalize(git_stdout(&main_repo, &["rev-parse", "--show-toplevel"])).unwrap(),
+        std::fs::canonicalize(&main_repo).unwrap()
+    );
+    assert_eq!(
+        std::fs::canonicalize(git_stdout(&linked_wt, &["rev-parse", "--show-toplevel"])).unwrap(),
+        std::fs::canonicalize(&linked_wt).unwrap()
+    );
+    assert_eq!(
+        git_stdout(&main_repo, &["rev-parse", "HEAD"]),
+        main_head_before
+    );
+    assert_eq!(
+        git_stdout(&linked_wt, &["rev-parse", "HEAD"]),
+        wt_head_before
+    );
+    assert_eq!(git_stdout(&main_repo, &["write-tree"]), main_tree_before);
+    assert_eq!(git_stdout(&linked_wt, &["write-tree"]), wt_tree_before);
 }
 
 #[tokio::test]

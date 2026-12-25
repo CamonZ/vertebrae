@@ -153,7 +153,8 @@ fn copy_dir(from: &Path, to: &Path) {
 
 fn git_apply(root: &Path, patch: &str) -> Result<(), String> {
     use std::io::Write;
-    let mut child = Command::new("git")
+    let mut command = isolated_git();
+    let mut child = command
         .arg("-C")
         .arg(root)
         .args(["apply", "--whitespace=nowarn", "-"])

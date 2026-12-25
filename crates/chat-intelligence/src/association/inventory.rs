@@ -497,7 +497,7 @@ mod tests {
         let other = dir.path().join("other");
         std::fs::create_dir(&repo).unwrap();
         let git = |args: &[&str]| {
-            let out = Command::new("git")
+            let out = isolated_fixture_git()
                 .arg("-C")
                 .arg(&repo)
                 .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
@@ -531,8 +531,32 @@ mod tests {
         );
     }
 
+    fn isolated_fixture_git() -> Command {
+        let mut command = Command::new("git");
+        for var in [
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_GRAFT_FILE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PREFIX",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_SHALLOW_FILE",
+            "GIT_WORK_TREE",
+        ] {
+            command.env_remove(var);
+        }
+        command
+    }
+
     fn fixture_git(repo: &Path, args: &[&str]) {
-        let output = Command::new("git")
+        let output = isolated_fixture_git()
             .arg("-C")
             .arg(repo)
             .args([

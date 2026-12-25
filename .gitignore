@@ -26,6 +26,7 @@ Thumbs.db
 /.claude/settings.json
 /.env
 .mcp.json
+/.codex/config.toml
 /mutants.out
 /tmp
 

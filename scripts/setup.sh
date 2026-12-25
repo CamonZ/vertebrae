@@ -31,7 +31,7 @@ echo "==> Installing GUI dependencies..."
 (cd crates/gui && bun install --frozen-lockfile)
 
 echo "==> Configuring git hooks..."
-git config core.hooksPath .githooks
+git config --local core.hooksPath .githooks
 
 # Check for cargo-llvm-cov (optional but needed for coverage)
 echo "==> Checking for cargo-llvm-cov..."

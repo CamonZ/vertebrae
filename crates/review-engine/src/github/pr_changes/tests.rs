@@ -1,8 +1,32 @@
 use super::*;
 use std::{fs, process::Command};
 
+fn isolated_git() -> Command {
+    let mut command = Command::new("git");
+    for var in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    ] {
+        command.env_remove(var);
+    }
+    command
+}
+
 fn git_out(root: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = isolated_git()
         .arg("-C")
         .arg(root)
         .args(["-c", "user.email=test@example.com", "-c", "user.name=Test"])
@@ -76,7 +100,7 @@ fn shown(changes: &PrChanges) -> (Vec<String>, u32, u32) {
 const FILES: [&str; 4] = ["f0", "f1", "f2", "untracked"];
 
 fn lines_at(root: &Path, commit: &str, path: &str) -> Vec<String> {
-    let output = Command::new("git")
+    let output = isolated_git()
         .arg("-C")
         .arg(root)
         .args(["show", &format!("{commit}:{path}")])
@@ -351,4 +375,82 @@ fn the_pr_remote_is_found_by_its_github_repository() {
     let other =
         vertebrae_github::parse_github_remote_url("https://github.com/bob/demo-repo").unwrap();
     assert_eq!(remote_name(&repo, &other), None);
+    assert!(
+        root.join(".git").is_dir(),
+        "fixture git init must create its own repository"
+    );
+}
+
+#[test]
+fn fixture_git_out_isolates_inherited_linked_worktree_git_env() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main_repo = tmp.path().join("disposable-main");
+    let linked_wt = tmp.path().join("disposable-wt");
+    fs::create_dir_all(&main_repo).unwrap();
+
+    git_out(&main_repo, &["init", "-q", "-b", "main"]);
+    commit(&main_repo, "base.txt", "base\n");
+    git_out(
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            linked_wt.to_str().unwrap(),
+        ],
+    );
+
+    fs::write(main_repo.join("main-staged.txt"), "main\n").unwrap();
+    git_out(&main_repo, &["add", "main-staged.txt"]);
+    fs::write(linked_wt.join("wt-staged.txt"), "wt\n").unwrap();
+    git_out(&linked_wt, &["add", "wt-staged.txt"]);
+
+    let wt_git_dir =
+        PathBuf::from(git_out(&linked_wt, &["rev-parse", "--absolute-git-dir"]).trim());
+    let config_path = main_repo.join(".git").join("config");
+    let config_before = fs::read_to_string(&config_path).unwrap();
+    let main_head_before = rev(&main_repo, "HEAD");
+    let wt_head_before = rev(&linked_wt, "HEAD");
+    let main_tree_before = git_out(&main_repo, &["write-tree"]).trim().to_owned();
+    let wt_tree_before = git_out(&linked_wt, &["write-tree"]).trim().to_owned();
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "github::pr_changes::tests::the_pr_remote_is_found_by_its_github_repository",
+            "--exact",
+        ])
+        .env("GIT_DIR", &wt_git_dir)
+        .env("GIT_INDEX_FILE", wt_git_dir.join("index"))
+        .env("GIT_PREFIX", "")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "fixture test failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), config_before);
+    assert_eq!(
+        git_out(&main_repo, &["config", "--get", "core.bare"]).trim(),
+        "false"
+    );
+    assert_eq!(
+        fs::canonicalize(git_out(&main_repo, &["rev-parse", "--show-toplevel"]).trim()).unwrap(),
+        fs::canonicalize(&main_repo).unwrap()
+    );
+    assert_eq!(
+        fs::canonicalize(git_out(&linked_wt, &["rev-parse", "--show-toplevel"]).trim()).unwrap(),
+        fs::canonicalize(&linked_wt).unwrap()
+    );
+    assert_eq!(rev(&main_repo, "HEAD"), main_head_before);
+    assert_eq!(rev(&linked_wt, "HEAD"), wt_head_before);
+    assert_eq!(
+        git_out(&main_repo, &["write-tree"]).trim(),
+        main_tree_before
+    );
+    assert_eq!(git_out(&linked_wt, &["write-tree"]).trim(), wt_tree_before);
 }
