@@ -80,7 +80,13 @@ C/C++ objects    44 (18.2 MB), reused 12 times, 3.5 s of compilation skipped
             self.assertEqual(list(iso_store.iterdir()), [])
 
             env = bench.build_isolated_env(
-                {"PATH": "/usr/bin", "CARGO_INCREMENTAL": "1"},
+                {
+                    "PATH": "/usr/bin",
+                    "CARGO_INCREMENTAL": "1",
+                    "CARGO_BUILD_JOBS": "8",
+                    "FORGE_POWER": "max",
+                    "FORGE_SCHEDULER": "0",
+                },
                 isolated_forge_home=iso_home,
                 target_dir=root / "iso-target",
                 cargo_incremental="unset",
@@ -90,8 +96,52 @@ C/C++ objects    44 (18.2 MB), reused 12 times, 3.5 s of compilation skipped
             self.assertEqual(env["FORGE_STORE"], str(iso_store))
             self.assertEqual(env["CARGO_TARGET_DIR"], str(root / "iso-target"))
             self.assertNotIn("CARGO_INCREMENTAL", env)
+            self.assertNotIn("CARGO_BUILD_JOBS", env)
+            self.assertNotIn("FORGE_POWER", env)
+            self.assertNotIn("FORGE_SCHEDULER", env)
             self.assertEqual(env["FORGE_JOBS"], "4")
             self.assertEqual((dev_home / "store" / "sentinel").read_text(encoding="utf-8"), "do-not-touch")
+
+            env_power = bench.build_isolated_env(
+                {"PATH": "/usr/bin", "FORGE_JOBS": "8"},
+                isolated_forge_home=iso_home,
+                target_dir=root / "iso-target",
+                forge_power="eco",
+                forge_scheduler="0",
+            )
+            self.assertNotIn("FORGE_JOBS", env_power)
+            self.assertEqual(env_power["FORGE_POWER"], "eco")
+            self.assertEqual(env_power["FORGE_SCHEDULER"], "0")
+
+    def test_apply_cargo_config_jobs_creates_and_removes_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = pathlib.Path(tmp) / "checkout"
+            checkout.mkdir()
+            cfg = checkout / ".cargo" / "config.toml"
+
+            bench.apply_cargo_config_jobs(checkout, 8)
+            self.assertTrue(cfg.is_file())
+            self.assertEqual(cfg.read_text(encoding="utf-8"), "[build]\njobs = 8\n")
+
+            bench.apply_cargo_config_jobs(checkout, None)
+            self.assertFalse(cfg.exists())
+
+    def test_parse_ps_tree_snapshot_sums_descendant_rss_and_rustc_procs(self) -> None:
+        ps_output = "\n".join(
+            [
+                "100 1 51200 python3",
+                "101 100 10240 forge",
+                "102 101 20480 cargo",
+                "103 102 102400 /usr/bin/rustc",
+                "104 102 204800 rustc",
+                "105 100 2048 ps",
+                "200 1 999999 rustc",
+            ]
+        )
+        rss_mb, rustc_count = bench.parse_ps_tree_snapshot(ps_output, 100)
+        # Descendants of 100 excluding `ps`: 10240 + 20480 + 102400 + 204800 = 337920 KB = 330.0 MB
+        self.assertEqual(rss_mb, 330.0)
+        self.assertEqual(rustc_count, 2)
 
     def test_apply_and_strip_bench_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

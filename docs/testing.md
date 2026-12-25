@@ -754,7 +754,11 @@ benchmark demonstrates that aligning them improves total build-plus-test time.
 Use `scripts/bench-forge-build.py` and the baseline report in
 [Forge Build Benchmarks](forge-build-benchmarks.md) to measure cold, no-op,
 leaf-edit, shared-edit, concurrent-checkout, and CI stage timings without
-mutating developer caches.
+mutating developer caches. Leave `.cargo/config.toml` without a static
+`build.jobs` cap so Forge's automatic parallelism (`FORGE_POWER=auto`) and
+cross-build scheduler coordinate worktrees locally and match 4-vCPU CI runners;
+override on memory-constrained hosts with `-j N`, `FORGE_JOBS=N`, or
+`FORGE_POWER=eco`.
 
 ## Formal verification
 

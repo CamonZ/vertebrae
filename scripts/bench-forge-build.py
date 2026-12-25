@@ -31,6 +31,15 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO = "CamonZ/vertebrae"
 DEFAULT_SCENARIOS = ("cold", "noop", "leaf-edit", "shared-edit", "concurrent")
+ALL_SCENARIOS = (*DEFAULT_SCENARIOS, "concurrent-compiling")
+CONCURRENCY_ENV_KEYS = (
+    "FORGE_JOBS",
+    "CARGO_BUILD_JOBS",
+    "FORGE_POWER",
+    "FORGE_SCHEDULER",
+    "FORGE_THREADS",
+    "FORGE_CODEGEN_THREADS",
+)
 DEFAULT_BUILD_ARGS = ("-p", "vertebrae-cli", "--bin", "vtb")
 DEFAULT_LEAF_FILE = "crates/cli/src/lib.rs"
 DEFAULT_SHARED_FILE = "crates/core/src/lib.rs"
@@ -205,8 +214,12 @@ def build_isolated_env(
     target_dir: Path,
     cargo_incremental: str | None = None,
     forge_jobs: int | None = None,
+    forge_power: str | None = None,
+    forge_scheduler: str | None = None,
 ) -> dict[str, str]:
     env = dict(base_env)
+    for key in CONCURRENCY_ENV_KEYS:
+        env.pop(key, None)
     store_dir = isolated_forge_home / "store"
     env["FORGE_HOME"] = str(isolated_forge_home)
     env["FORGE_STORE"] = str(store_dir)
@@ -220,7 +233,98 @@ def build_isolated_env(
             env["CARGO_INCREMENTAL"] = cargo_incremental
     if forge_jobs is not None:
         env["FORGE_JOBS"] = str(forge_jobs)
+    if forge_power is not None:
+        env["FORGE_POWER"] = forge_power
+    if forge_scheduler is not None:
+        env["FORGE_SCHEDULER"] = forge_scheduler
     return env
+
+
+def apply_cargo_config_jobs(checkout: Path, jobs: int | None) -> None:
+    """Write or remove an isolated `.cargo/config.toml` `[build] jobs` override."""
+    cfg_dir = checkout / ".cargo"
+    cfg_file = cfg_dir / "config.toml"
+    if jobs is None:
+        if cfg_file.exists():
+            cfg_file.unlink()
+        return
+    cfg_dir.mkdir(exist_ok=True)
+    cfg_file.write_text(f"[build]\njobs = {jobs}\n", encoding="utf-8")
+
+
+def parse_ps_tree_snapshot(ps_output: str, root_pid: int) -> tuple[float, int]:
+    """Sum RSS (MB) and count `rustc` processes across all descendants of `root_pid`."""
+    children: dict[int, list[int]] = {}
+    info: dict[int, tuple[int, str]] = {}
+    for line in ps_output.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4:
+            continue
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+            rss_kb = int(parts[2])
+        except ValueError:
+            continue
+        children.setdefault(ppid, []).append(pid)
+        info[pid] = (rss_kb, parts[3])
+
+    stack = list(children.get(root_pid, []))
+    visited: set[int] = set()
+    rss_kb_sum = 0
+    rustc_count = 0
+    while stack:
+        cur = stack.pop()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        rss_kb, comm = info.get(cur, (0, ""))
+        base = os.path.basename(comm)
+        if base != "ps":
+            rss_kb_sum += rss_kb
+            if "rustc" in base:
+                rustc_count += 1
+        stack.extend(children.get(cur, []))
+    return round(rss_kb_sum / 1024.0, 1), rustc_count
+
+
+class ProcessTreeSampler:
+    """Periodically samples aggregate descendant RSS (MB) and concurrent `rustc` count."""
+
+    def __init__(self, root_pid: int, interval_s: float = 0.15) -> None:
+        self.root_pid = root_pid
+        self.interval_s = interval_s
+        self._stop_event = threading.Event()
+        self.peak_tree_rss_mb = 0.0
+        self.peak_rustc_procs = 0
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> dict[str, Any]:
+        self._stop_event.set()
+        self._thread.join(timeout=2.0)
+        return {
+            "peak_tree_rss_mb": round(self.peak_tree_rss_mb, 1),
+            "peak_rustc_procs": self.peak_rustc_procs,
+        }
+
+    def _run(self) -> None:
+        while not self._stop_event.is_set():
+            proc = subprocess.run(
+                ["ps", "-axo", "pid=,ppid=,rss=,comm="],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if proc.returncode == 0:
+                rss_mb, rustc_count = parse_ps_tree_snapshot(proc.stdout, self.root_pid)
+                if rss_mb > self.peak_tree_rss_mb:
+                    self.peak_tree_rss_mb = rss_mb
+                if rustc_count > self.peak_rustc_procs:
+                    self.peak_rustc_procs = rustc_count
+            self._stop_event.wait(self.interval_s)
 
 
 def apply_bench_marker(file_path: Path, iteration: int, label: str) -> str:
@@ -534,8 +638,8 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
 
     scenarios_requested = [s.strip() for s in args.scenarios.split(",") if s.strip()]
     for s in scenarios_requested:
-        if s not in DEFAULT_SCENARIOS:
-            raise ValueError(f"unknown scenario: {s} (expected subset of {DEFAULT_SCENARIOS})")
+        if s not in ALL_SCENARIOS:
+            raise ValueError(f"unknown scenario: {s} (expected subset of {ALL_SCENARIOS})")
 
     results: dict[str, Any] = {}
     with tempfile.TemporaryDirectory(prefix="forge-bench-") as tmp:
@@ -551,6 +655,7 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
             if warm_ready and warm_env is not None:
                 return warm_checkout, warm_env
             extract_fixture(repo_root, revision, warm_checkout)
+            apply_cargo_config_jobs(warm_checkout, args.cargo_config_jobs)
             create_isolated_forge_home(source_forge_home, warm_forge_home)
             warm_env = build_isolated_env(
                 dict(os.environ),
@@ -558,6 +663,8 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                 target_dir=warm_target,
                 cargo_incremental=args.cargo_incremental,
                 forge_jobs=args.jobs,
+                forge_power=args.power,
+                forge_scheduler=args.scheduler,
             )
             run_timed_forge_build(
                 forge_bin,
@@ -572,6 +679,8 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
         if "cold" in scenarios_requested:
             cold_samples: list[float] = []
             cold_rss: list[float] = []
+            cold_tree_rss: list[float] = []
+            cold_rustc_procs: list[int] = []
             cold_iters = args.cold_iterations
             last_store_before: StoreStatus | None = None
             last_store_after: StoreStatus | None = None
@@ -583,6 +692,7 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                 iter_forge_home = iter_root / "forge-home"
                 iter_target = iter_root / "target"
                 extract_fixture(repo_root, revision, iter_checkout)
+                apply_cargo_config_jobs(iter_checkout, args.cargo_config_jobs)
                 create_isolated_forge_home(source_forge_home, iter_forge_home)
                 iter_env = build_isolated_env(
                     dict(os.environ),
@@ -590,8 +700,12 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                     target_dir=iter_target,
                     cargo_incremental=args.cargo_incremental,
                     forge_jobs=args.jobs,
+                    forge_power=args.power,
+                    forge_scheduler=args.scheduler,
                 )
                 last_store_before = query_store_status(forge_bin, iter_env)
+                sampler = ProcessTreeSampler(os.getpid())
+                sampler.start()
                 run_res = run_timed_forge_build(
                     forge_bin,
                     build_args,
@@ -599,11 +713,15 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                     env=iter_env,
                     offline=not args.online,
                 )
+                tree_mem = sampler.stop()
+                run_res.update(tree_mem)
                 last_store_after = query_store_status(forge_bin, iter_env)
                 cold_samples.append(run_res["elapsed_s"])
                 cold_cmd = run_res["command"]
                 if run_res["peak_rss_mb"] is not None:
                     cold_rss.append(run_res["peak_rss_mb"])
+                cold_tree_rss.append(run_res["peak_tree_rss_mb"])
+                cold_rustc_procs.append(run_res["peak_rustc_procs"])
 
                 if i == cold_iters:
                     # Reuse the final cold fixture as the warm fixture for subsequent scenarios.
@@ -620,6 +738,8 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                 "command": cold_cmd,
                 "stats": dataclasses.asdict(compute_stats(cold_samples)),
                 "peak_rss_mb_max": max(cold_rss) if cold_rss else None,
+                "peak_tree_rss_mb_max": max(cold_tree_rss) if cold_tree_rss else None,
+                "peak_rustc_procs_max": max(cold_rustc_procs) if cold_rustc_procs else None,
                 "cache_before": dataclasses.asdict(last_store_before) if last_store_before else None,
                 "cache_after": dataclasses.asdict(last_store_after) if last_store_after else None,
             }
@@ -732,6 +852,7 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
             for w in range(1, concurrency + 1):
                 w_checkout = tmp_root / f"concurrent-checkout-{w}"
                 extract_fixture(repo_root, revision, w_checkout)
+                apply_cargo_config_jobs(w_checkout, args.cargo_config_jobs)
                 worker_checkouts.append(w_checkout)
 
             store_before = query_store_status(forge_bin, shared_env)
@@ -755,6 +876,8 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                         target_dir=worker_targets[idx],
                         cargo_incremental=args.cargo_incremental,
                         forge_jobs=args.jobs,
+                        forge_power=args.power,
+                        forge_scheduler=args.scheduler,
                     )
                     barrier.wait()
                     return run_timed_forge_build(
@@ -810,6 +933,100 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
                 "cache_after": dataclasses.asdict(store_after),
             }
 
+        if "concurrent-compiling" in scenarios_requested:
+            # Warm the isolated shared dependency store once, then edit `shared_file`
+            # with a unique marker per checkout/iteration so every worker actively
+            # compiles workspace crates in parallel under the shared Forge scheduler.
+            _, shared_env = ensure_warm_fixture()
+            shared_forge_home = Path(shared_env["FORGE_HOME"])
+            concurrency = args.concurrency
+            worker_checkouts = []
+            for w in range(1, concurrency + 1):
+                w_checkout = tmp_root / f"concurrent-compiling-checkout-{w}"
+                extract_fixture(repo_root, revision, w_checkout)
+                apply_cargo_config_jobs(w_checkout, args.cargo_config_jobs)
+                worker_checkouts.append(w_checkout)
+
+            store_before = query_store_status(forge_bin, shared_env)
+            wall_samples = []
+            worker_samples = []
+            tree_rss_peaks: list[float] = []
+            rustc_peaks: list[int] = []
+            cmd_str = ""
+
+            for i in range(1, args.concurrent_iterations + 1):
+                barrier = threading.Barrier(concurrency)
+                worker_targets = []
+                for w in range(1, concurrency + 1):
+                    wt = tmp_root / f"concurrent-compiling-target-{i}-{w}"
+                    wt.mkdir(parents=True, exist_ok=True)
+                    worker_targets.append(wt)
+                    apply_bench_marker(
+                        worker_checkouts[w - 1] / args.shared_file,
+                        i * 100 + w,
+                        f"concurrent_{w}",
+                    )
+
+                def _compiling_worker(idx: int) -> dict[str, Any]:
+                    w_env = build_isolated_env(
+                        dict(os.environ),
+                        isolated_forge_home=shared_forge_home,
+                        target_dir=worker_targets[idx],
+                        cargo_incremental=args.cargo_incremental,
+                        forge_jobs=args.jobs,
+                        forge_power=args.power,
+                        forge_scheduler=args.scheduler,
+                    )
+                    barrier.wait()
+                    return run_timed_forge_build(
+                        forge_bin,
+                        build_args,
+                        cwd=worker_checkouts[idx],
+                        env=w_env,
+                        offline=not args.online,
+                    )
+
+                sampler = ProcessTreeSampler(os.getpid())
+                sampler.start()
+                wall_start = time.perf_counter()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+                    futs = [pool.submit(_compiling_worker, idx) for idx in range(concurrency)]
+                    worker_res = [f.result() for f in futs]
+                wall_elapsed = round(time.perf_counter() - wall_start, 3)
+                tree_mem = sampler.stop()
+                wall_samples.append(wall_elapsed)
+                tree_rss_peaks.append(tree_mem["peak_tree_rss_mb"])
+                rustc_peaks.append(tree_mem["peak_rustc_procs"])
+                for r in worker_res:
+                    worker_samples.append(r["elapsed_s"])
+                    cmd_str = r["command"]
+
+                for wt in worker_targets:
+                    shutil.rmtree(wt, ignore_errors=True)
+
+            store_after = query_store_status(forge_bin, shared_env)
+            wall_stats = compute_stats(wall_samples)
+            results["concurrent-compiling"] = {
+                "description": (
+                    f"{concurrency} parallel worktrees with distinct {args.shared_file} edits "
+                    "compiling concurrently against a shared warm FORGE_STORE"
+                ),
+                "concurrency": concurrency,
+                "edited_file": args.shared_file,
+                "command": cmd_str,
+                "stats": dataclasses.asdict(wall_stats),
+                "worker_stats": dataclasses.asdict(compute_stats(worker_samples)),
+                "throughput_builds_per_min": round(
+                    (concurrency / wall_stats.median_s) * 60.0, 2
+                )
+                if wall_stats.median_s > 0
+                else None,
+                "peak_tree_rss_mb_max": max(tree_rss_peaks) if tree_rss_peaks else None,
+                "peak_rustc_procs_max": max(rustc_peaks) if rustc_peaks else None,
+                "cache_before": dataclasses.asdict(store_before),
+                "cache_after": dataclasses.asdict(store_after),
+            }
+
     developer_store_after = query_store_status(forge_bin, dict(os.environ))
     ci_results: list[dict[str, Any]] = []
     if args.ci_run_id:
@@ -826,6 +1043,9 @@ def run_scenarios(args: argparse.Namespace) -> dict[str, Any]:
         "build_args": build_args,
         "cargo_incremental": args.cargo_incremental or "inherited",
         "forge_jobs": args.jobs,
+        "forge_power": args.power,
+        "forge_scheduler": args.scheduler,
+        "cargo_config_jobs": args.cargo_config_jobs,
         "machine": machine,
         "isolation": {
             "source_fixture": "git archive (disposable temp directory)",
@@ -871,7 +1091,11 @@ def render_markdown(report: dict[str, Any]) -> str:
     for name, data in report.get("scenarios", {}).items():
         st = data["stats"]
         samples_str = ", ".join(f"{s:.3f}" for s in st["samples_s"])
-        rss = data.get("peak_rss_mb_max") or data.get("combined_peak_rss_mb_max")
+        rss = (
+            data.get("peak_tree_rss_mb_max")
+            or data.get("peak_rss_mb_max")
+            or data.get("combined_peak_rss_mb_max")
+        )
         rss_str = f"{rss:.1f}" if isinstance(rss, (int, float)) else "n/a"
         lines.append(
             f"| `{name}` | {st['count']} | {samples_str} | {st['median_s']:.3f} | "
@@ -935,7 +1159,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--scenarios",
         default=",".join(DEFAULT_SCENARIOS),
-        help=f"Comma-separated scenarios from {','.join(DEFAULT_SCENARIOS)}",
+        help=f"Comma-separated scenarios from {','.join(ALL_SCENARIOS)}",
     )
     parser.add_argument(
         "--cold-iterations",
@@ -992,6 +1216,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=None,
         help="Optional FORGE_JOBS override",
+    )
+    parser.add_argument(
+        "--power",
+        choices=("auto", "eco", "max"),
+        default=None,
+        help="Optional FORGE_POWER override (auto, eco, or max)",
+    )
+    parser.add_argument(
+        "--scheduler",
+        choices=("0", "1"),
+        default=None,
+        help="Optional FORGE_SCHEDULER override (0 disables cross-build CPU/memory sharing)",
+    )
+    parser.add_argument(
+        "--cargo-config-jobs",
+        type=int,
+        default=None,
+        help="Optional [build] jobs = N written into the isolated fixture's .cargo/config.toml",
     )
     parser.add_argument(
         "--online",

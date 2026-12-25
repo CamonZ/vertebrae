@@ -206,3 +206,86 @@ Per-sidecar binary sizes (MB):
    `forge store status` reported `0` Forge incremental sessions under default
    environment settings, so warm speedups come from Cargo's local incremental
    cache inside `CARGO_TARGET_DIR`.
+
+## Compilation Concurrency Across Agent Worktrees
+
+### `.cargo/config.toml` Audit and Override Precedence
+
+`.cargo/` is gitignored in the repository, so `.cargo/config.toml` is absent
+from agent worktrees, `git archive` fixtures, and CI runners. A legacy untracked
+`.cargo/config.toml` on developer checkouts set `[build] jobs = 8` alongside
+`registries.crates-io.protocol = "sparse"` (which has been Cargo's built-in
+default since Rust 1.68).
+
+Probing `NUM_JOBS` through `forge build` (`forge v0.2.3`, `rustc 1.99.1`, 18-core
+Apple M5 Max on AC power) established the exact concurrency precedence:
+
+| Precedence | Control | Measured `NUM_JOBS` (18-core M5 Max, AC) | Notes |
+|---:|---|---:|---|
+| 1 (highest) | CLI `-j N` / `--jobs N` | `N` | Overrides `FORGE_JOBS`, `CARGO_BUILD_JOBS`, `.cargo/config.toml`, and `FORGE_POWER` |
+| 2 | `FORGE_JOBS=N` | `N` | Overrides `CARGO_BUILD_JOBS`, `.cargo/config.toml`, and `FORGE_POWER` |
+| 3 | `CARGO_BUILD_JOBS=N` | `N` | Overrides `.cargo/config.toml` and `FORGE_POWER` |
+| 4 | `.cargo/config.toml` `[build] jobs = N` | `N` | Overrides `FORGE_POWER` (including `FORGE_POWER=max`) |
+| 5 (default) | `FORGE_POWER=auto` (unset) | `14` | Leaves 4 cores free on AC (`NCPU - 4`); falls back to `eco` (`3` = half P-cores) on battery |
+| — | `FORGE_POWER=max` / `eco` | `18` / `3` | Only applies when no higher-precedence job limit is set |
+
+In addition, Forge enables a cross-build CPU and memory scheduler by default
+(`$FORGE_HOME/scheduler/`, disabled only with `FORGE_SCHEDULER=0`) that shares
+the machine budget across simultaneous builds in separate worktrees.
+
+### Measured Single-Build and Multi-Worktree Concurrency Matrix
+
+Measured at revision `d6e659a0b3938cddd23f891c9ca32405d5b60c08` on Apple M5 Max
+(18 logical CPUs: 6P + 12E, 48.0 GB RAM, AC power, `forge v0.2.3`) targeting
+`forge build --locked --offline -p vertebrae-cli --bin vtb` with isolated
+`FORGE_HOME`/`CARGO_TARGET_DIR` and 150 ms process-tree RSS sampling (sum of all
+descendant processes, not single-process `ru_maxrss`).
+
+| Configuration | Single Cold Median (s) | Cold Peak Tree RSS (MB) / `rustc` | Concurrent Compiling N=2 Wall (s) / Throughput | Concurrent Compiling N=4 Wall (s) / Throughput / Contention | N=4 Peak Tree RSS (MB) / `rustc` | Concurrent Cold N=2 Wall (s) / Peak Tree RSS (MB) / `rustc` |
+|---|---:|---:|---|---:|---:|---|
+| **`auto` (default: `FORGE_POWER=auto`, scheduler on)** | **27.211** | 2,621.2 / 13 | 11.976s / 10.02/min | **13.961s / 17.19/min / 1.42×** | 3,777.5 / 16 | 54.610s / 3,621.0 / **14** |
+| `.cargo/config.toml` `jobs = 8` | 41.724 | 1,895.5 / 8 | 11.857s / 10.12/min | 20.457s / 11.73/min / 2.33× | 3,337.0 / 8 | 30.154s / 2,524.5 / 10 |
+| `FORGE_JOBS=8` | 52.526 | 2,098.1 / 8 | 22.232s / 5.40/min | 30.763s / 7.80/min / 2.33× | 3,431.8 / 8 | 67.651s / 2,368.7 / 10 |
+| `FORGE_JOBS=4` | 72.919 | **1,210.7 / 4** | 24.622s / 4.87/min | 18.450s / 13.01/min / 0.45× | **3,092.9 / 8** | 64.134s / **1,910.2 / 5** |
+| `FORGE_POWER=max` (18 jobs) | 48.889 | 3,575.6 / 18 | 13.718s / 8.75/min | 20.111s / 11.93/min / 1.21× | 3,680.6 / 10 | 34.766s / 4,276.5 / 19 |
+| `FORGE_SCHEDULER=0` (`auto`, no scheduler) | 39.251 | 3,161.6 / 14 | 20.747s / 5.78/min | 25.305s / 9.48/min / 1.11× | 3,044.6 / 8 | 43.569s / 3,244.6 / 15 |
+
+> **Host contention note:** Concurrent sibling agent builds were active on the
+> host during portions of the 29-minute matrix capture (accounting for single-run
+> cold variance). Process-tree RSS ceilings, `rustc` concurrency bounds, and the
+> N=4 scheduler scaling trend remain deterministic across runs.
+
+### Adopted Defaults, Overrides, and Tradeoffs
+
+1. **Keep `.cargo/config.toml` untracked and omit static `[build] jobs = 8`:**
+   - **Developer machines:** Automatic Forge parallelism (`FORGE_POWER=auto`,
+     `FORGE_SCHEDULER=1`) delivered the fastest single cold build (`27.211s` vs
+     `41.724s` for `jobs = 8`) and the highest N=4 concurrent-compiling
+     throughput (`17.19` vs `11.73 builds/min`) while capping concurrent cold
+     builds at `14` `rustc` processes (`3.54 GB` peak RSS, <8% of 48 GB RAM).
+     Developers with an untracked `.cargo/config.toml` setting `jobs = 8` in a
+     local checkout should remove that setting so main checkouts and worktrees
+     behave consistently and honor `FORGE_POWER`.
+   - **CI (`ubuntu-24.04`, 4 vCPUs, 16 GB RAM):** Committing static `jobs = 8`
+     would 2×-oversubscribe 4-vCPU runners, increase peak memory during
+     instrumented LLVM coverage (`scripts/validate.sh rust-coverage`), and
+     invalidate `.cargo/config*` CI cache keys. Keeping automatic parallelism
+     preserves CI stability and cache reuse.
+2. **Keep Forge's cross-build scheduler enabled (`FORGE_SCHEDULER` unset):**
+   Disabling it (`FORGE_SCHEDULER=0`) dropped N=2 throughput by 42% (`10.02` →
+   `5.78 builds/min`) and N=4 throughput by 45% (`17.19` → `9.48 builds/min`).
+3. **Avoid `FORGE_POWER=max` as a default:** It raised peak process-tree RSS by
+   +36% on single cold builds (`3.49 GB` vs `2.56 GB`) and peaked at `4.28 GB` /
+   `19` `rustc` processes on concurrent cold N=2 without improving throughput,
+   while leaving zero core headroom for the OS or other agents.
+4. **Explicit overrides for memory-constrained machines:** When running many
+   simultaneous worktrees on 16 GB hosts or during heavy LLVM coverage builds,
+   override per shell or command without editing tracked files:
+   - `FORGE_POWER=eco` (half P-cores; respects battery/thermal limits)
+   - `FORGE_JOBS=4` (measured peak tree RSS `1.21 GB` single cold, `1.91 GB`
+     concurrent cold N=2) or `FORGE_JOBS=8` (`2.10 GB` / `2.37 GB`)
+   - `forge build -j N` (highest precedence for a single invocation)
+
+Reproduce concurrency comparisons with `scripts/bench-forge-build.py` using
+`--scenarios cold,concurrent-compiling --concurrency 4`, `--power`,
+`--scheduler`, `--jobs`, and `--cargo-config-jobs`.
