@@ -90,6 +90,15 @@ fn tree<'repo>(
     Ok(repo.find_tree(index.write_tree_to(repo)?)?)
 }
 
+/// Raw line/binary statistics from the rendered `git2::Patch`, valid when
+/// neither side carries a `.gitattributes` `diff` override or a typechange.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PatchStats {
+    pub(crate) additions: usize,
+    pub(crate) deletions: usize,
+    pub(crate) binary: bool,
+}
+
 /// Shared recorder/Changes renderer. Libgit2 owns rename matching, modes,
 /// symlinks, path quoting, binary classification and patch/hunk formatting.
 pub fn compare(
@@ -97,6 +106,17 @@ pub fn compare(
     after: &BTreeMap<String, Side>,
     limits: &Limits,
 ) -> Result<Vec<(FileEntry, String)>, GitError> {
+    Ok(compare_with_stats(before, after, limits)?
+        .into_iter()
+        .map(|(entry, patch, _)| (entry, patch))
+        .collect())
+}
+
+pub(crate) fn compare_with_stats(
+    before: &BTreeMap<String, Side>,
+    after: &BTreeMap<String, Side>,
+    limits: &Limits,
+) -> Result<Vec<(FileEntry, String, Option<PatchStats>)>, GitError> {
     let repo = memory_repository()?;
     let (old, new, mut markers) = partition_sides(before, after);
 
@@ -127,14 +147,14 @@ pub fn compare(
         }
     }
 
-    markers.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+    markers.sort_by(|(a, _, _), (b, _, _)| a.path.cmp(&b.path));
     result.extend(markers);
 
     Ok(result)
 }
 
 type SideMap = BTreeMap<String, Side>;
-type RenderedEntries = Vec<(FileEntry, String)>;
+type RenderedEntries = Vec<(FileEntry, String, Option<PatchStats>)>;
 
 fn partition_sides(before: &SideMap, after: &SideMap) -> (SideMap, SideMap, RenderedEntries) {
     let mut old = BTreeMap::new();
@@ -165,6 +185,7 @@ fn partition_sides(before: &SideMap, after: &SideMap) -> (SideMap, SideMap, Rend
                     marker: Some(FileMarker { reason }),
                 },
                 String::new(),
+                None,
             ));
         } else {
             old.insert(path.clone(), a.clone());
@@ -191,12 +212,31 @@ fn delta_status(status: git2::Delta) -> FileStatus {
     }
 }
 
+fn patch_stats(patch: &git2::Patch<'_>, is_binary: bool) -> Result<Option<PatchStats>, GitError> {
+    if patch.delta().status() == git2::Delta::Typechange {
+        return Ok(None);
+    }
+    if is_binary {
+        return Ok(Some(PatchStats {
+            additions: 0,
+            deletions: 0,
+            binary: true,
+        }));
+    }
+    let (_, additions, deletions) = patch.line_stats()?;
+    Ok(Some(PatchStats {
+        additions,
+        deletions,
+        binary: false,
+    }))
+}
+
 fn render_patch(
     patch: &mut git2::Patch<'_>,
     (old, new): (&BTreeMap<String, Side>, &BTreeMap<String, Side>),
     limits: &Limits,
     remaining: &mut usize,
-) -> Result<(FileEntry, String), GitError> {
+) -> Result<(FileEntry, String, Option<PatchStats>), GitError> {
     let delta = patch.delta();
     let path_bytes = if delta.status() == git2::Delta::Deleted {
         delta.old_file().path_bytes()
@@ -220,6 +260,9 @@ fn render_patch(
             matches!(side, Side::Content { bytes, .. } if std::str::from_utf8(bytes).is_err())
         });
 
+    let is_binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+    let stats = patch_stats(patch, is_binary)?;
+
     let mut entry = FileEntry {
         path,
         old_path,
@@ -227,11 +270,11 @@ fn render_patch(
         marker: None,
     };
 
-    if delta.old_file().is_binary() || delta.new_file().is_binary() || invalid_text {
+    if is_binary || invalid_text {
         entry.marker = Some(FileMarker {
             reason: MarkerReason::Binary,
         });
-        return Ok((entry, String::new()));
+        return Ok((entry, String::new(), stats));
     }
 
     let buffer = patch.to_buf()?;
@@ -246,11 +289,11 @@ fn render_patch(
             MarkerReason::PatchLimit
         };
         entry.marker = Some(FileMarker { reason });
-        return Ok((entry, String::new()));
+        return Ok((entry, String::new(), stats));
     }
 
     let text = String::from_utf8(buffer.to_vec())
         .map_err(|_| GitError::Malformed("non-UTF-8 patch".into()))?;
     *remaining -= text.len();
-    Ok((entry, text))
+    Ok((entry, text, stats))
 }

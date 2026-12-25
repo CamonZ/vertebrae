@@ -87,29 +87,33 @@ pub fn choices(root: &Path) -> Result<Vec<ComparisonChoice>, GitError> {
 }
 
 pub fn resolve_commit(root: &Path, reference: &str) -> Result<String, GitError> {
-    let repo = git::repository(root)?;
+    resolve_commit_in(&git::repository(root)?, reference)
+}
+
+fn resolve_commit_in(repo: &git2::Repository, reference: &str) -> Result<String, GitError> {
     let object = repo.revparse_single(reference)?;
     let commit = object.peel_to_commit()?;
 
     Ok(commit.id().to_string())
 }
 
-fn resolve_endpoint(root: &Path, endpoint: &ComparisonEndpoint) -> Result<String, GitError> {
+fn resolve_endpoint_in(
+    repo: &git2::Repository,
+    endpoint: &ComparisonEndpoint,
+) -> Result<String, GitError> {
     match endpoint {
-        ComparisonEndpoint::Head | ComparisonEndpoint::WorkingTree => resolve_commit(root, "HEAD"),
-        ComparisonEndpoint::Ref(name) => resolve_commit(root, name),
+        ComparisonEndpoint::Head | ComparisonEndpoint::WorkingTree => {
+            resolve_commit_in(repo, "HEAD")
+        }
+        ComparisonEndpoint::Ref(name) => resolve_commit_in(repo, name),
         ComparisonEndpoint::Worktree(path) => {
             // Refuse removed/pruned/foreign paths rather than using a different repository.
             let canonical = Path::new(path)
                 .canonicalize()
                 .map_err(|error| GitError::Failed(error.to_string()))?;
-            let known = choices(root)?.into_iter().any(|choice| {
-                matches!(
-                    choice.endpoint,
-                    ComparisonEndpoint::Worktree(candidate)
-                        if Path::new(&candidate).canonicalize().ok().as_ref() == Some(&canonical)
-                )
-            });
+            let known = git::worktree_roots(repo)?
+                .into_iter()
+                .any(|candidate| candidate.canonicalize().ok().as_ref() == Some(&canonical));
 
             if !known || !Path::new(path).is_dir() {
                 return Err(GitError::Failed("Linked worktree is unavailable".into()));
@@ -183,15 +187,17 @@ pub fn default_branch_name(repo: &git2::Repository) -> Result<Option<String>, Gi
     Ok(None)
 }
 
-fn branch_base(repo: &git2::Repository) -> Result<Option<(String, String)>, GitError> {
+fn branch_base(repo: &git2::Repository) -> Result<Option<(String, String, String)>, GitError> {
     let head = repo.head()?.peel_to_commit()?.id();
     for candidate in default_base_candidates(repo)? {
         match repo
             .revparse_single(&candidate)
             .and_then(|object| object.peel_to_commit())
-            .and_then(|commit| repo.merge_base(head, commit.id()))
+            .and_then(|commit| Ok((commit.id(), repo.merge_base(head, commit.id())?)))
         {
-            Ok(base) => return Ok(Some((candidate, base.to_string()))),
+            Ok((commit, base)) => {
+                return Ok(Some((candidate, commit.to_string(), base.to_string())))
+            }
             Err(error)
                 if matches!(
                     error.code(),
@@ -214,7 +220,7 @@ pub fn baseline(
 ) -> Result<(Option<(String, String)>, String), GitError> {
     let repo = git::repository(root)?;
     let head = repo.head()?.peel_to_commit()?.id().to_string();
-    let base = branch_base(&repo)?;
+    let base = branch_base(&repo)?.map(|(name, _, merge_base)| (name, merge_base));
 
     let selected = if whole_branch {
         base.as_ref()
@@ -251,7 +257,7 @@ pub fn load_comparison(
     request: ComparisonRequest,
 ) -> Result<WorktreeChanges, GitError> {
     let repo = git::repository(root)?;
-    let resolved = resolve_comparison(root, &repo, &request)?;
+    let resolved = resolve_comparison(&repo, &request)?;
     let limits = Limits {
         side_bytes: FILE_LIMIT as u64,
         cache_paths: 2_000,
@@ -261,8 +267,8 @@ pub fn load_comparison(
         ..Limits::default()
     };
 
-    let (before, after) = load_sides(root, &resolved.comparison, &limits)?;
-    let rendered = patch::compare(&before, &after, &limits)?;
+    let (before, after) = load_sides(root, &repo, &resolved.comparison, &limits)?;
+    let rendered = patch::compare_with_stats(&before, &after, &limits)?;
     let counter = totals::Counter {
         repo: &repo,
         root,
@@ -272,8 +278,8 @@ pub fn load_comparison(
     };
 
     let mut files = Vec::with_capacity(rendered.len());
-    for (entry, patch) in rendered {
-        let totals = counter.count(&entry.path, entry.old_path.as_deref())?;
+    for (entry, patch, stats) in rendered {
+        let totals = counter.count(&entry.path, entry.old_path.as_deref(), stats)?;
         files.push(WorktreeChange {
             path: entry.path,
             old_path: entry.old_path,
@@ -290,7 +296,7 @@ pub fn load_comparison(
         }),
         base_branch: resolved
             .base_branch
-            .or_else(|| resolved.default_base.map(|(name, _)| name)),
+            .or_else(|| resolved.default_base.map(|(name, _, _)| name)),
         comparison: resolved.comparison,
         totals: sum_totals(&files)?,
         files,
@@ -302,11 +308,10 @@ type SideMap = BTreeMap<String, Side>;
 struct ResolvedComparison {
     comparison: ComparisonSnapshot,
     base_branch: Option<String>,
-    default_base: Option<(String, String)>,
+    default_base: Option<(String, String, String)>,
 }
 
 fn resolve_comparison(
-    root: &Path,
     repo: &git2::Repository,
     request: &ComparisonRequest,
 ) -> Result<ResolvedComparison, GitError> {
@@ -316,11 +321,11 @@ fn resolve_comparison(
         ));
     }
 
-    let target_commit = resolve_endpoint(root, &request.target)?;
+    let target_commit = resolve_endpoint_in(repo, &request.target)?;
     let working_tree = matches!(request.target, ComparisonEndpoint::WorkingTree);
     let default_base = branch_base(repo)?;
 
-    let (base_branch, base_commit) = match request.base {
+    let (base_branch, base_commit, default_merge_base) = match request.base {
         Some(ref endpoint) => (
             None,
             if endpoint == &request.target
@@ -328,32 +333,29 @@ fn resolve_comparison(
             {
                 target_commit.clone()
             } else {
-                resolve_endpoint(root, endpoint)?
+                resolve_endpoint_in(repo, endpoint)?
             },
+            None,
         ),
         None => {
-            let name = default_base
-                .as_ref()
-                .ok_or_else(|| {
-                    GitError::Failed(
-                        "Default base is unavailable; choose another base or HEAD for uncommitted changes."
-                            .into(),
-                    )
-                })?
-                .0
-                .clone();
-            let commit = resolve_commit(root, &name)?;
-            (Some(name), commit)
+            let (name, commit, merge_base) = default_base.as_ref().ok_or_else(|| {
+                GitError::Failed(
+                    "Default base is unavailable; choose another base or HEAD for uncommitted changes."
+                        .into(),
+                )
+            })?;
+            let reused = matches!(
+                request.target,
+                ComparisonEndpoint::Head | ComparisonEndpoint::WorkingTree
+            )
+            .then(|| merge_base.clone());
+            (Some(name.clone()), commit.clone(), reused)
         }
     };
 
     let selected_base_commit = base_commit.clone();
     let base_commit = if request.merge_base {
-        repo.merge_base(
-            git2::Oid::from_str(&base_commit)?,
-            git2::Oid::from_str(&target_commit)?,
-        )?
-        .to_string()
+        resolve_merge_base(repo, default_merge_base, base_commit, &target_commit)?
     } else {
         base_commit
     };
@@ -371,18 +373,39 @@ fn resolve_comparison(
     })
 }
 
+fn resolve_merge_base(
+    repo: &git2::Repository,
+    reused: Option<String>,
+    base_commit: String,
+    target_commit: &str,
+) -> Result<String, GitError> {
+    if let Some(merge_base) = reused {
+        return Ok(merge_base);
+    }
+    if base_commit == target_commit {
+        return Ok(base_commit);
+    }
+    Ok(repo
+        .merge_base(
+            git2::Oid::from_str(&base_commit)?,
+            git2::Oid::from_str(target_commit)?,
+        )?
+        .to_string())
+}
+
 fn load_sides(
     root: &Path,
+    repo: &git2::Repository,
     comparison: &ComparisonSnapshot,
     limits: &Limits,
 ) -> Result<(SideMap, SideMap), GitError> {
-    let mut paths = git::changed_between(
-        root,
+    let mut paths = git::changed_between_in(
+        repo,
         Some(&comparison.base_commit),
         &comparison.target_commit,
     )?;
     if comparison.working_tree {
-        paths.extend(git::status(root, limits)?);
+        paths.extend(git::status_in(repo, limits)?);
     }
     if paths.len() > limits.status_entries {
         return Err(GitError::TooManyEntries(paths.len()));
@@ -392,7 +415,7 @@ fn load_sides(
         .iter()
         .map(|path| (path.clone(), git::DEFAULT_MODE))
         .collect();
-    let before = git::commit_sides(root, &comparison.base_commit, &requested, limits)?;
+    let before = git::commit_sides_in(repo, &comparison.base_commit, &requested, limits)?;
     let after = if comparison.working_tree {
         let mut budget = git::CacheBudget::new(limits);
         paths
@@ -400,12 +423,12 @@ fn load_sides(
             .map(|path| {
                 (
                     path.clone(),
-                    git::read_side(root, path, limits, &mut budget),
+                    git::read_side_for_comparison(root, path, limits, &mut budget),
                 )
             })
             .collect()
     } else {
-        git::commit_sides(root, &comparison.target_commit, &requested, limits)?
+        git::commit_sides_in(repo, &comparison.target_commit, &requested, limits)?
     };
     Ok((before, after))
 }
