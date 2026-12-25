@@ -1,7 +1,7 @@
 use super::{DockerRuntime, ServiceStatus};
-use crate::local_backend::command::ProcessRunner;
-use crate::local_backend::runtime::{ContainerRuntime, DatabaseVolumeStatus, StartMode};
-use crate::local_backend::state::{
+use crate::command::ProcessRunner;
+use crate::runtime::{ContainerRuntime, DatabaseVolumeStatus, StartMode};
+use crate::state::{
     ApiToken, LocalBackendError, ManagedStackPaths, ManagedStackState, RuntimeSecrets, SeedAccount,
 };
 use async_trait::async_trait;

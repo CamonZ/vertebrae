@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use serde::Deserialize;
 
 use super::DockerCompose;
-use crate::local_backend::command::ProcessRunner;
-use crate::local_backend::state::{
+use crate::command::ProcessRunner;
+use crate::state::{
     is_valid_legacy_backend_image_ref, BackendImageChannel, LocalBackendError, ManagedStackPaths,
     ManagedStackState, RuntimeSecrets, StackKind, LEGACY_POSTGRES_IMAGE, LEGACY_PROJECT,
     LEGACY_VOLUME,
@@ -419,8 +419,8 @@ fn validate_sacrum_container(
 mod tests {
     use super::super::test_support::*;
     use super::*;
-    use crate::local_backend::command::CommandOutput;
-    use crate::local_backend::state::ProvisioningState;
+    use crate::command::CommandOutput;
+    use crate::state::ProvisioningState;
     #[tokio::test]
     async fn truncated_legacy_metadata_is_rejected() {
         let mut inspect =

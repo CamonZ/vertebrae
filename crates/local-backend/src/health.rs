@@ -2,10 +2,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::local_backend::state::{
-    ApiToken, LocalBackendError, ManagedStackPaths, ManagedStackState,
-};
-use crate::local_backend::{manager::LocalBackendManager, runtime::ContainerRuntime};
+use crate::state::{ApiToken, LocalBackendError, ManagedStackPaths, ManagedStackState};
+use crate::{manager::LocalBackendManager, runtime::ContainerRuntime};
 
 #[async_trait]
 pub trait HealthProbe: Send + Sync {
@@ -143,8 +141,8 @@ where
 mod tests {
     use super::super::compose::test_support::*;
     use super::*;
-    use crate::local_backend::command::CommandOutput;
-    use crate::local_backend::state::StackKind;
+    use crate::command::CommandOutput;
+    use crate::state::StackKind;
     #[tokio::test]
     async fn health_timeout_returns_bounded_service_logs() {
         let (_temp, paths, state) = stack_fixture(StackKind::Managed);

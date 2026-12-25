@@ -4,11 +4,11 @@ use serde::Deserialize;
 
 use super::legacy::LegacyVolumeStatus;
 use super::ServiceStatus;
-use crate::local_backend::command::ProcessRunner;
-use crate::local_backend::runtime::{DatabaseVolumeStatus, StartMode};
+use crate::command::ProcessRunner;
+use crate::runtime::{DatabaseVolumeStatus, StartMode};
 #[cfg(test)]
-use crate::local_backend::state::ProvisioningStage;
-use crate::local_backend::state::{
+use crate::state::ProvisioningStage;
+use crate::state::{
     LocalBackendError, ManagedStackPaths, ManagedStackState, RuntimeSecrets, StackKind,
 };
 
@@ -263,8 +263,8 @@ mod tests {
     use super::super::test_support::*;
     use super::super::transport::{DOCKER_ENV_REMOVE, QUICK_COMMAND_TIMEOUT};
     use super::*;
-    use crate::local_backend::command::CommandOutput;
-    use crate::local_backend::state::ProvisioningState;
+    use crate::command::CommandOutput;
+    use crate::state::ProvisioningState;
 
     #[tokio::test]
     async fn start_and_wait_records_in_progress_and_keeps_it_until_seeding_finishes() {

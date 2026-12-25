@@ -1,7 +1,7 @@
 //! Opt-in only: creates a unique project and cleans up only its own resources.
 use super::*;
-use crate::local_backend::state::{select_host_port, BackendImageChannel, ProvisioningState};
-use crate::local_backend::{compose::ReqwestHealthProbe, manager::LocalBackendManager};
+use crate::state::{select_host_port, BackendImageChannel, ProvisioningState};
+use crate::{compose::ReqwestHealthProbe, manager::LocalBackendManager};
 
 #[tokio::test]
 #[ignore = "requires an isolated, running Podman 5.6+ rootless engine and two official Sacrum image digests"]
@@ -11,7 +11,7 @@ async fn podman_smoke_provision_reopen_update_and_volume_preservation() {
         Ok("1"),
         "set VERTEBRAE_TEST_PODMAN=1 only for an isolated test runtime"
     );
-    let image = crate::local_backend::compose::test_support::smoke_image_ref().await;
+    let image = crate::compose::test_support::smoke_image_ref().await;
     let update = std::env::var("VERTEBRAE_TEST_SACRUM_UPDATE_IMAGE_REF")
         .expect("second official Sacrum digest");
     assert_ne!(image, update);

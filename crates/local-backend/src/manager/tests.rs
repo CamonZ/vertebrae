@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use std::sync::Mutex;
 
 use super::*;
-use crate::local_backend::compose::test_support::{stack_fixture, MockHealth};
-use crate::local_backend::state::{ApiToken, ProvisioningState, RuntimeSecrets, SeedAccount};
+use crate::compose::test_support::{stack_fixture, MockHealth};
+use crate::state::{ApiToken, ProvisioningState, RuntimeSecrets, SeedAccount};
 
 #[derive(Default)]
 struct FakeRuntime {
@@ -260,14 +260,13 @@ async fn ready_startup_reuses_credentials_without_seeding() {
     paths.ensure_api_token(&token).unwrap();
     let manager =
         LocalBackendManager::with_runtime(FakeRuntime::default(), MockHealth::with_results([true]));
-    let saved =
-        crate::local_backend::ensure_ready_stack(&manager, &paths, state.clone(), |url, saved| {
-            assert_eq!(url, state.backend_url());
-            assert_eq!(saved.as_str(), token.as_str());
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let saved = crate::ensure_ready_stack(&manager, &paths, state.clone(), |url, saved| {
+        assert_eq!(url, state.backend_url());
+        assert_eq!(saved.as_str(), token.as_str());
+        Ok(())
+    })
+    .await
+    .unwrap();
     assert_eq!(saved, state);
     assert_eq!(
         manager.runtime.calls(),
@@ -388,8 +387,8 @@ async fn schema_one_saved_installation_resumes_without_new_runtime_metadata() {
         "schema_version": 1,
         "kind": "managed",
         "installation_id": "01234567-89ab-4cde-8fab-0123456789ab",
-        "docker_target": crate::local_backend::compose::test_support::docker_target(),
-        "sacrum_image_ref": crate::local_backend::compose::test_support::DIGEST_IMAGE,
+        "docker_target": crate::compose::test_support::docker_target(),
+        "sacrum_image_ref": crate::compose::test_support::DIGEST_IMAGE,
         "image_channel": "backend-release",
         "provisioning_state": "ready",
         "postgres_volume_initialized": true,
@@ -403,7 +402,7 @@ async fn schema_one_saved_installation_resumes_without_new_runtime_metadata() {
     let manager =
         LocalBackendManager::with_runtime(FakeRuntime::default(), MockHealth::with_results([true]));
     assert!(
-        crate::local_backend::ensure_for_startup_with(&paths, &manager, |_, _| Ok(()))
+        crate::ensure_for_startup_with(&paths, &manager, |_, _| Ok(()))
             .await
             .unwrap()
     );

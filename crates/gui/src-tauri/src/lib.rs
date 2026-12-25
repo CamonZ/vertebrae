@@ -9,7 +9,6 @@ pub mod events;
 pub mod helpers;
 pub mod install;
 #[allow(dead_code)]
-pub(crate) mod local_backend;
 pub(crate) mod local_chat;
 pub use local_chat::{DaemonChatRuntimeClient, DaemonConnectionState};
 pub mod local_daemon;
@@ -626,7 +625,9 @@ fn resolve_claude_capabilities() -> ClaudeStartupCapabilities {
 }
 
 fn load_startup_sacrum_config(current_slug: Option<&str>) -> Option<SacrumConfig> {
-    if let Err(error) = tauri::async_runtime::block_on(local_backend::ensure_for_startup()) {
+    if let Err(error) =
+        tauri::async_runtime::block_on(vertebrae_local_backend::ensure_for_startup())
+    {
         log::warn!("[STARTUP] Failed to ensure the configured local backend: {error}");
         return None;
     }

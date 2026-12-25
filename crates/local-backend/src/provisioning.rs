@@ -20,6 +20,7 @@ where
     H: HealthProbe,
 {
     /// Persist secrets and the API token before starting containers so retries reuse them.
+    #[cfg(test)]
     pub async fn provision_fresh(
         &self,
         paths: &ManagedStackPaths,
@@ -220,7 +221,7 @@ fn update_connection_config(
 mod tests {
     use super::super::compose::test_support::*;
     use super::*;
-    use crate::local_backend::command::CommandOutput;
+    use crate::command::CommandOutput;
 
     #[test]
     fn failed_state_recording_does_not_include_runtime_secrets() {

@@ -214,9 +214,9 @@ impl ContainerRuntime for SelectedRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::local_backend::compose::test_support::{stack_fixture, DIGEST_IMAGE};
-    use crate::local_backend::podman::PodmanTarget;
-    use crate::local_backend::state::StackKind;
+    use crate::compose::test_support::{stack_fixture, DIGEST_IMAGE};
+    use crate::podman::PodmanTarget;
+    use crate::state::StackKind;
 
     #[test]
     fn selection_defaults_only_for_fresh_installations_and_rejects_cross_runtime_reuse() {
@@ -234,7 +234,7 @@ mod tests {
                 endpoint: "unix:///run/user/1000/podman/podman.sock".into(),
                 storage_root: "/storage".into(),
                 provider: std::env::current_exe().unwrap(),
-                provider_kind: crate::local_backend::podman::ComposeProviderKind::DockerCompose,
+                provider_kind: crate::podman::ComposeProviderKind::DockerCompose,
                 machine: None,
             },
         )

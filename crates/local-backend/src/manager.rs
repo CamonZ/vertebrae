@@ -25,6 +25,7 @@ impl<T, H> LocalBackendManager<T, H> {
 }
 
 impl<T: ContainerRuntime, H: HealthProbe> LocalBackendManager<T, H> {
+    #[cfg(test)]
     pub async fn start_and_wait_until_healthy(
         &self,
         paths: &ManagedStackPaths,
@@ -49,7 +50,7 @@ impl<T: ContainerRuntime, H: HealthProbe> LocalBackendManager<T, H> {
             ));
         }
 
-        state.provisioning_state = crate::local_backend::state::ProvisioningState::InProgress;
+        state.provisioning_state = crate::state::ProvisioningState::InProgress;
         paths.save_state(state)?;
 
         let result = async {
@@ -68,7 +69,7 @@ impl<T: ContainerRuntime, H: HealthProbe> LocalBackendManager<T, H> {
         match result {
             Ok(status) => Ok(status),
             Err(error) => {
-                state.provisioning_state = crate::local_backend::state::ProvisioningState::Failed;
+                state.provisioning_state = crate::state::ProvisioningState::Failed;
                 if let Err(save_error) = paths.save_state(state) {
                     return Err(LocalBackendError::InvalidState(format!(
                         "{error}; additionally could not record failed provisioning state: {save_error}"

@@ -2637,6 +2637,7 @@ dependencies = [
  "vertebrae-github",
  "vertebrae-harness",
  "vertebrae-installer",
+ "vertebrae-local-backend",
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",
  "vertebrae-syntax",
@@ -8553,6 +8554,30 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "uuid",
+]
+
+[[package]]
+name = "vertebrae-local-backend"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dirs",
+ "getrandom 0.2.17",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "url",
+ "uuid",
+ "vertebrae-harness",
+ "vertebrae-installer",
+ "vertebrae-sacrum-client",
+ "wiremock",
+ "zeroize",
 ]
 
 [[package]]

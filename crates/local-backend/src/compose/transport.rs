@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::DockerCompose;
-use crate::local_backend::command::{
-    path_for_docker_process, CommandOutput, CommandRequest, ProcessRunner,
-};
-use crate::local_backend::state::{
+use crate::command::{path_for_docker_process, CommandOutput, CommandRequest, ProcessRunner};
+use crate::state::{
     ApiToken, DockerTarget, LocalBackendError, ManagedStackPaths, ManagedStackState,
     RuntimeSecrets, SeedAccount,
 };
@@ -428,7 +426,7 @@ mod tests {
 
     use super::super::test_support::*;
     use super::*;
-    use crate::local_backend::state::{ApiToken, SeedAccount, StackKind};
+    use crate::state::{ApiToken, SeedAccount, StackKind};
 
     #[test]
     fn docker_request_sets_cli_path_and_preserves_existing_path() {

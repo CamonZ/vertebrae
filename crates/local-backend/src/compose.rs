@@ -11,6 +11,7 @@ pub(crate) mod transport;
 #[allow(unused_imports)]
 pub use super::health::HealthProbe;
 pub use super::health::ReqwestHealthProbe;
+#[cfg(test)]
 pub type LegacyStackCandidate = legacy::LegacyStackCandidate;
 pub type LegacyStackDetection = legacy::LegacyStackDetection;
 pub use super::runtime::ServiceStatus;
@@ -44,6 +45,7 @@ impl<R, H> DockerCompose<R, H> {
         )
     }
 
+    #[cfg(test)]
     pub fn with_timeouts(
         mut self,
         quick_timeout: Duration,
@@ -58,6 +60,7 @@ impl<R, H> DockerCompose<R, H> {
         self
     }
 
+    #[cfg(test)]
     pub fn target(&self) -> &DockerTarget {
         &self.runtime.target
     }
