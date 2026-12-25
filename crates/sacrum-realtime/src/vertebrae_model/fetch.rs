@@ -14,10 +14,10 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use super::files::{self, final_path, part_path};
 use super::ModelError;
-use crate::disk::sha256_file;
-use vertebrae_code_scoring::pinned::{total_size, ModelFile, COMMIT, REPOSITORY};
+use super::disk::sha256_file;
+use super::files::{self, final_path, part_path};
+use vertebrae_code_scoring::pinned::{COMMIT, ModelFile, REPOSITORY, total_size};
 
 /// The download client. Hugging Face redirects file downloads to its CDN;
 /// a redirect that leaves https fails the attempt.
@@ -193,7 +193,7 @@ async fn open(
         status => {
             return Err(ModelError::Interrupted(format!(
                 "Hugging Face answered HTTP {status}"
-            )))
+            )));
         }
     };
     Ok((start, response))
@@ -215,7 +215,7 @@ pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use hegel::{generators as gs, TestCase};
+    use hegel::{TestCase, generators as gs};
     use tokio::io::AsyncReadExt;
     use tokio::net::{TcpListener, TcpStream};
 

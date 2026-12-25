@@ -308,7 +308,6 @@ pub async fn remove_project(
 
         let mut socket = socket_state.lock().await;
         socket.shutdown().await;
-        *socket = crate::websocket_client::SacrumSocket::disconnected();
     }
 
     Ok(())
@@ -354,15 +353,6 @@ pub struct ProjectSelection {
     same_connection: bool,
 }
 
-impl crate::events::ProjectScope {
-    fn from_client(client: &vertebrae_sacrum_client::GraphqlClient) -> Self {
-        Self {
-            project_id: client.project_id().into(),
-            connection_id: client.connection_identity().into(),
-        }
-    }
-}
-
 /// Read the authenticated selection atomically from the configured client.
 #[tauri::command]
 #[specta::specta]
@@ -399,17 +389,17 @@ async fn sync_realtime_socket(
     let mut socket = socket_state.lock().await;
     if let Some(config) = sacrum_config {
         if !socket.has_backend(&config.base_url, &config.api_token) || !socket.is_running() {
-            socket.shutdown().await;
-            *socket = crate::websocket_client::SacrumSocket::new(
-                config.base_url.clone(),
-                config.api_token.clone(),
-            );
-            socket.connect(app_handle);
+            socket
+                .switch_backend(
+                    config.base_url.clone(),
+                    config.api_token.clone(),
+                    app_handle,
+                )
+                .await;
         }
     } else {
         log::info!("[WebSocket] No authenticated account, shutting down realtime socket");
         socket.shutdown().await;
-        *socket = crate::websocket_client::SacrumSocket::disconnected();
     }
 }
 

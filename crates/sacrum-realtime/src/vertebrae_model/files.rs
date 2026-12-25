@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::ModelError;
-use crate::disk::sha256_file;
+use super::disk::sha256_file;
 use vertebrae_code_scoring::pinned::ModelFile;
 
 /// Check each file's size, then its sha256, in download order, naming the
@@ -28,7 +28,7 @@ pub(crate) fn verify_directory(directory: &Path, files: &[ModelFile]) -> Result<
             Ok(metadata) if metadata.is_file() => metadata,
             Ok(_) => return Err(ModelError::Missing(file.name)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(ModelError::Missing(file.name))
+                return Err(ModelError::Missing(file.name));
             }
             Err(error) => return Err(unreadable(error)),
         };
@@ -72,10 +72,10 @@ pub(crate) fn part_path(cache: &Path, file: &ModelFile) -> PathBuf {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use hegel::{generators as gs, TestCase};
+    use hegel::{TestCase, generators as gs};
 
+    use super::super::disk::sha256_hex;
     use super::*;
-    use crate::disk::sha256_hex;
 
     /// Three small files with real checksums, standing in for the model.
     pub(crate) fn fixture_files() -> &'static [ModelFile] {

@@ -1,28 +1,11 @@
-//! The vertebrae model on this machine: an opt-in download from Hugging Face
-//! or a folder the user points at, and the directory the scoring service
-//! loads it from. Nothing here loads the model.
-//!
-//! One mutex guards the state, the chosen folder and the running job, and
-//! every operation holds it from start to finish, so a Cancel has stopped
-//! its download and removed the cache before another operation starts.
-//!
-//! | State          | Operation        | Next                             |
-//! |----------------|------------------|----------------------------------|
-//! | not downloaded, failed (no folder) | download | downloading      |
-//! | downloading    | download         | unchanged (duplicate click)      |
-//! | downloading    | job ends         | ready (download) or failed       |
-//! | downloading    | cancel           | not downloaded, cache removed    |
-//! | ready (download), failed (no folder) | delete | not downloaded, cache removed |
-//! | any but downloading | use folder / use download | checking         |
-//! | checking       | job ends         | ready, failed or not downloaded  |
-//!
-//! Cancel and Delete with nothing to remove succeed and change nothing; any
-//! other operation outside the table is refused. Jobs report through
-//! `Inner::update`, which drops a report once its job has been cancelled.
-//! Every change is published as an event.
+//! Tauri-free manager for the local Vertebrae model files: opt-in download from
+//! Hugging Face or a user-chosen local folder, checksum verification, and
+//! reactive snapshot publishing.
 
+pub(crate) mod disk;
 mod fetch;
 mod files;
+pub(crate) mod private_file;
 
 use std::future::Future;
 use std::io;
@@ -30,19 +13,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, State as TauriState};
-use tauri_specta::Event;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::commands::CommandError;
 use vertebrae_code_scoring::pinned::{self, Location, ModelFile};
 
 /// Everything that can go wrong with the model, worded for the section.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ModelError {
+pub enum ModelError {
     #[error("{0} is missing")]
     Missing(&'static str),
     #[error("{0} does not match the expected checksum")]
@@ -74,20 +54,13 @@ pub(crate) enum ModelError {
     Refused(&'static str),
 }
 
-impl From<ModelError> for CommandError {
-    fn from(error: ModelError) -> Self {
-        CommandError {
-            message: error.to_string(),
-        }
-    }
-}
-
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 
 /// Where a ready model's files are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum VertebraeModelSource {
     Download,
@@ -95,7 +68,8 @@ pub enum VertebraeModelSource {
 }
 
 /// What the user can do now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum VertebraeModelAction {
     Download,
@@ -104,7 +78,8 @@ pub enum VertebraeModelAction {
     ChoosePath,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum VertebraeModelStatus {
     NotDownloaded,
@@ -124,7 +99,8 @@ pub enum VertebraeModelStatus {
 }
 
 /// The model section's state, emitted whenever it changes.
-#[derive(Debug, Clone, PartialEq, Serialize, specta::Type, tauri_specta::Event)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct VertebraeModelSnapshot {
     pub status: VertebraeModelStatus,
     pub local_path: Option<String>,
@@ -147,7 +123,6 @@ struct Model {
     job: Option<Job>,
 }
 
-/// A running download or check.
 struct Job {
     cancel: CancellationToken,
     handle: JoinHandle<()>,
@@ -177,10 +152,10 @@ impl Model {
     }
 }
 
-type Publish = Box<dyn Fn(VertebraeModelSnapshot) + Send + Sync>;
-type FreeSpace = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
+pub type Publish = Box<dyn Fn(VertebraeModelSnapshot) + Send + Sync>;
+pub type FreeSpace = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
 
-pub(crate) struct Config {
+pub struct Config {
     /// `<data dir>/models/vertebrae`; the cache is `<root>/<commit>`.
     pub root: PathBuf,
     pub files: &'static [ModelFile],
@@ -191,7 +166,8 @@ pub(crate) struct Config {
     pub runtime: tokio::runtime::Handle,
 }
 
-/// Tauri-managed owner of the model's state and files.
+/// Tauri-free owner of the model's state and files.
+#[derive(Clone)]
 pub struct VertebraeModel {
     inner: Arc<Inner>,
 }
@@ -204,7 +180,12 @@ struct Inner {
 }
 
 impl VertebraeModel {
-    pub fn for_app(app: AppHandle) -> Result<Self, String> {
+    /// Build a model manager using the default data directory, pinned files,
+    /// Hugging Face origin, and system disk-space probe.
+    pub fn with_publisher(
+        runtime: tokio::runtime::Handle,
+        publish: Publish,
+    ) -> Result<Self, String> {
         let root = pinned::models_root(
             &vertebrae_installer::data_dir().map_err(|error| error.to_string())?,
         );
@@ -213,19 +194,15 @@ impl VertebraeModel {
             root,
             files: pinned::FILES,
             origin,
-            free_space: Box::new(crate::disk::available_space),
-            publish: Box::new(move |snapshot| {
-                if let Err(error) = snapshot.emit(&app) {
-                    tracing::warn!(%error, "vertebrae model state was not delivered");
-                }
-            }),
-            runtime: tauri::async_runtime::handle().inner().clone(),
+            free_space: Box::new(disk::available_space),
+            publish,
+            runtime,
         })
         .map_err(|error| error.to_string())
     }
 
     /// Starts by checking what is already on disk.
-    pub(crate) fn new(config: Config) -> Result<Self, ModelError> {
+    pub fn new(config: Config) -> Result<Self, ModelError> {
         let location = pinned::read_location(&config.root);
         let inner = Arc::new(Inner {
             cache: pinned::download_cache(&config.root),
@@ -257,7 +234,7 @@ impl VertebraeModel {
     }
 
     /// Download the missing files, resuming any partial ones.
-    pub(crate) async fn download(&self) -> Result<(), ModelError> {
+    pub async fn download(&self) -> Result<(), ModelError> {
         let mut model = self.inner.model.lock().await;
         if model.local_path.is_some() {
             return Err(ModelError::Refused(
@@ -268,7 +245,7 @@ impl VertebraeModel {
             State::Downloading { .. } => return Ok(()),
             State::NotDownloaded | State::Failed(_) => {}
             State::Checking | State::Ready(_) => {
-                return Err(ModelError::Refused("The model is not ready to download"))
+                return Err(ModelError::Refused("The model is not ready to download"));
             }
         }
         model.state = State::Downloading { downloaded: 0 };
@@ -278,21 +255,20 @@ impl VertebraeModel {
     }
 
     /// Stop the download and remove what it wrote.
-    pub(crate) async fn cancel(&self) -> Result<(), ModelError> {
+    pub async fn cancel(&self) -> Result<(), ModelError> {
         let mut model = self.inner.model.lock().await;
         if !matches!(model.state, State::Downloading { .. }) {
             return Ok(());
         }
         if let Some(job) = model.job.take() {
             job.cancel.cancel();
-            // Resolves once the download has stopped writing.
             let _ = job.handle.await;
         }
         self.inner.remove_cache(&mut model).await
     }
 
     /// Remove the downloaded files.
-    pub(crate) async fn delete(&self) -> Result<(), ModelError> {
+    pub async fn delete(&self) -> Result<(), ModelError> {
         let mut model = self.inner.model.lock().await;
         if model.local_path.is_some() {
             return Err(ModelError::Refused(
@@ -307,15 +283,14 @@ impl VertebraeModel {
             | State::Ready(VertebraeModelSource::LocalPath) => {
                 return Err(ModelError::Refused(
                     "Wait for the model to finish before deleting it",
-                ))
+                ));
             }
         }
         self.inner.remove_cache(&mut model).await
     }
 
-    /// Use the files in `path`, or the download when `path` is `None`, and
-    /// check them. Choosing the same folder again checks it again.
-    pub(crate) async fn use_path(&self, path: Option<PathBuf>) -> Result<(), ModelError> {
+    /// Use the files in `path`, or the download when `path` is `None`, and check them.
+    pub async fn use_path(&self, path: Option<PathBuf>) -> Result<(), ModelError> {
         let mut model = self.inner.model.lock().await;
         if matches!(model.state, State::Downloading { .. }) {
             return Err(ModelError::Refused(
@@ -331,9 +306,6 @@ impl VertebraeModel {
 }
 
 impl Inner {
-    /// Run `job` in the background as the model's job. A job it replaces
-    /// is only ever a check, which writes nothing, so it is cancelled
-    /// without waiting for it.
     fn start_job<F>(
         self: &Arc<Self>,
         model: &mut Model,
@@ -368,9 +340,6 @@ impl Inner {
         removed
     }
 
-    /// Apply a job's report unless the job has been cancelled. Operations
-    /// cancel a job while holding the lock, so a report that gets the lock
-    /// afterwards sees the cancellation.
     async fn update(&self, cancel: &CancellationToken, change: impl FnOnce(&mut Model)) {
         let mut model = tokio::select! {
             biased;
@@ -392,8 +361,6 @@ impl Inner {
         .await;
     }
 
-    /// Download, forwarding progress from a channel so the transfer never
-    /// waits on the lock to report it.
     async fn run_download(self: Arc<Self>, cancel: CancellationToken) {
         let files = self.config.files;
         let (sender, mut progress) = tokio::sync::watch::channel(0);
@@ -419,7 +386,6 @@ impl Inner {
             let mut shown = u64::MAX;
             while progress.changed().await.is_ok() {
                 let downloaded = *progress.borrow_and_update();
-                // One update per tenth of a percent is smooth enough to watch.
                 let step = downloaded.saturating_mul(1000) / total;
                 if step != shown {
                     shown = step;
@@ -430,7 +396,6 @@ impl Inner {
                 }
             }
         };
-        // The sender lives in the download, so forwarding ends with it.
         let (result, ()) = tokio::join!(download, forward);
         let state = match result {
             Ok(()) => State::Ready(VertebraeModelSource::Download),
@@ -494,64 +459,13 @@ impl Inner {
 fn write_location(root: &Path, local_path: Option<&Path>) -> io::Result<()> {
     let file = pinned::location_file(root);
     let Some(local_path) = local_path else {
-        return crate::private_file::remove(&file);
+        return private_file::remove(&file);
     };
     std::fs::create_dir_all(root)?;
     let location = Location {
         local_path: Some(local_path.to_path_buf()),
     };
-    crate::private_file::replace(&file, &serde_json::to_vec(&location)?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_vertebrae_model(
-    model: TauriState<'_, VertebraeModel>,
-) -> Result<VertebraeModelSnapshot, CommandError> {
-    Ok(model.snapshot().await)
-}
-
-/// Starts only from an explicit click in Settings.
-#[tauri::command]
-#[specta::specta]
-pub async fn download_vertebrae_model(
-    model: TauriState<'_, VertebraeModel>,
-) -> Result<(), CommandError> {
-    Ok(model.download().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn cancel_vertebrae_model_download(
-    model: TauriState<'_, VertebraeModel>,
-) -> Result<(), CommandError> {
-    Ok(model.cancel().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn delete_vertebrae_model(
-    model: TauriState<'_, VertebraeModel>,
-) -> Result<(), CommandError> {
-    Ok(model.delete().await?)
-}
-
-/// Use the model files in `path`, or the download when `path` is empty.
-/// Choosing the same folder again checks it again.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_vertebrae_model_path(
-    model: TauriState<'_, VertebraeModel>,
-    path: Option<String>,
-) -> Result<(), CommandError> {
-    let path = path
-        .map(|path| path.trim().to_string())
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from);
-    if path.as_ref().is_some_and(|path| !path.is_absolute()) {
-        return Err(ModelError::Refused("Enter the full path of a folder").into());
-    }
-    Ok(model.use_path(path).await?)
+    private_file::replace(&file, &serde_json::to_vec(&location)?)
 }
 
 #[cfg(test)]
@@ -559,7 +473,7 @@ mod tests {
     use std::sync::Mutex as StdMutex;
     use std::time::Duration;
 
-    use hegel::{generators as gs, TestCase};
+    use hegel::{TestCase, generators as gs};
 
     use super::fetch::tests::{Answer, Server};
     use super::files::tests::{fixture_bytes, fixture_files};
@@ -607,7 +521,6 @@ mod tests {
             self.model.inner.cache.clone()
         }
 
-        /// Wait until no job runs; returns what the section shows then.
         async fn settle(&self) -> VertebraeModelStatus {
             self.until(|status| {
                 !matches!(
@@ -655,7 +568,6 @@ mod tests {
         }
     }
 
-    /// Ticket criteria 1–3 and 6, through the operations the commands call.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn downloads_resume_reject_bad_files_and_refuse_without_space() {
         let total = pinned::total_size(fixture_files());
@@ -668,7 +580,6 @@ mod tests {
 
         let h = harness(total).await;
         h.settle().await;
-        // The second file drops mid-way, then arrives corrupted.
         h.server.script(&[Answer::Resume, Answer::Drop(120)]);
         h.model.download().await.unwrap();
         assert!(failed(&h.settle().await).contains("interrupted"));
@@ -695,7 +606,6 @@ mod tests {
         assert_eq!(published.last(), Some(&h.model.snapshot().await));
     }
 
-    /// Ticket criteria 4 and 5.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancel_delete_and_local_folders() {
         let h = harness(u64::MAX).await;
@@ -761,7 +671,6 @@ mod tests {
             "c.gguf does not match the expected checksum"
         );
 
-        // The folder is remembered on this machine.
         h.model.use_path(Some(good.clone())).await.unwrap();
         h.settle().await;
         let reopened = Harness {
@@ -778,17 +687,6 @@ mod tests {
         );
     }
 
-    /**
-     * Generated sequences of user operations, each followed by settling,
-     * with the server's answers drawn too. After every step:
-     * - an offered action is accepted, and one not offered changes nothing;
-     * - ready from the download ⇒ the cache verifies;
-     * - not downloaded or failed without a folder ⇒ the cache is incomplete;
-     * - after Cancel or Delete ⇒ no cache directory;
-     * - with a folder set ⇒ no request reaches the server, and the folder's
-     *   own state (complete or not) decides ready/failed;
-     * - the last published snapshot is what the section shows.
-     */
     #[hegel::test(test_cases = 60)]
     fn the_section_shows_what_is_on_disk(tc: TestCase) {
         let runtime = tokio::runtime::Builder::new_multi_thread()

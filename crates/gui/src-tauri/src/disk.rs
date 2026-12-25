@@ -1,7 +1,6 @@
 //! Checksums and free space for files the app downloads and verifies.
 
-use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -13,7 +12,10 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Lowercase hex sha256 of the file at `path`, read in 1 MB pieces so a
 /// gigabyte file is never held in memory.
+#[cfg(test)]
 pub(crate) fn sha256_file(path: &Path) -> io::Result<String> {
+    use std::fs::File;
+    use std::io::Read;
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 20];

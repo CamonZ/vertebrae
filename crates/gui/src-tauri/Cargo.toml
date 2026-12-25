@@ -71,6 +71,7 @@ vertebrae-core = { path = "../../core", features = ["specta"] }
 vertebrae-github = { path = "../../github" }
 vertebrae-harness = { path = "../../harness" }
 vertebrae-sacrum-client = { path = "../../sacrum-client" }
+vertebrae-sacrum-realtime = { path = "../../sacrum-realtime", features = ["specta"] }
 vertebrae-installer = { path = "../../installer" }
 vertebrae-skills-assets = { path = "../../skills-assets" }
 vertebrae-agent-context = { path = "../../agent-context" }
@@ -93,9 +94,6 @@ getrandom = "0.2"
 sha2 = "0.10"
 zeroize = "1"
 
-# WebSocket support for Phoenix channels
-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 url = "2.5"
 uuid = { version = "1.0", features = ["v4", "serde"] }
 
@@ -110,6 +108,7 @@ vertebrae-sacrum-client = { path = "../../sacrum-client", features = ["test-supp
 vertebrae-core = { path = "../../core", features = ["specta", "test-support"] }
 tauri = { version = "2.11.5", features = ["test"] }
 tokio = { version = "1", features = ["test-util"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 tempfile = "3"
 serial_test = "3"
 wiremock = "0.6"
