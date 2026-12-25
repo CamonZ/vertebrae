@@ -23,9 +23,11 @@ import {
   needsRebuild,
   profileFromArgs,
   profileMarkerPath,
+  sourcePath,
   stagedProfileMatches,
   stagedPath,
   staleSidecarPaths,
+  targetRoot,
 } from "./prepare-sidecars.mjs";
 
 test("profileFromArgs defaults to release and honors env/flags", () => {
@@ -252,7 +254,7 @@ test("prebuilt staging rejects non-release profiles and incomplete sets", (t) =>
   assert.throws(() => stagePrebuiltBinaries("release", target, root, staging), /missing prebuilt/);
 });
 
-test("profile switching stages binaries from target/<profile>/ and skips up-to-date reruns", (t) => {
+test("profile switching stages binaries from target/<profile>/ and skips redundant copies", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "vertebrae-profile-switch-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -281,7 +283,8 @@ if (profileIdx !== -1 && args[profileIdx + 1]) profile = args[profileIdx + 1];
 const outDir = path.join(process.cwd(), "target", profile);
 fs.mkdirSync(outDir, { recursive: true });
 for (const bin of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
-  fs.writeFileSync(path.join(outDir, bin), profile + ":" + bin);
+  const file = path.join(outDir, bin);
+  if (!fs.existsSync(file)) fs.writeFileSync(file, profile + ":" + bin);
 }
 `,
   );
@@ -290,6 +293,7 @@ for (const bin of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
   const target = "aarch64-apple-darwin";
   const baseEnv = {
     ...process.env,
+    CARGO_TARGET_DIR: join(root, "target"),
     PATH: `${binDir}:${process.env.PATH ?? ""}`,
     TAURI_ENV_TARGET_TRIPLE: target,
     VTB_RUST_DRIVER: "forge",
@@ -324,9 +328,9 @@ for (const bin of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
   runPrepare(["--profile", "fast-release"]);
   assertStagedProfile("fast-release");
 
-  // 3. Re-running fast-release when up-to-date skips rebuild
+  // 3. Re-running fast-release runs Forge but skips restaging unchanged binaries
   const skipped = runPrepare(["--fast-release"]);
-  assert.match(skipped.stdout, /fast-release sidecars for .* are up to date; skipping rebuild/);
+  assert.match(skipped.stdout, /fast-release sidecars for .* are up to date; skipping restage/);
   assertStagedProfile("fast-release");
 
   // 4. Switch fast-release -> release forces rebuild and restage
@@ -334,8 +338,106 @@ for (const bin of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
   assertStagedProfile("release");
 
   const invocations = readFileSync(invocationsPath, "utf8").trim().split("\n");
-  assert.equal(invocations.length, 3);
+  assert.equal(invocations.length, 4);
   assert.match(invocations[0], /^build -p vertebrae-cli/);
   assert.match(invocations[1], /^build --profile fast-release -p vertebrae-cli/);
-  assert.match(invocations[2], /^build --release -p vertebrae-cli/);
+  assert.equal(invocations[2], invocations[1]);
+  assert.match(invocations[3], /^build --release -p vertebrae-cli/);
+});
+
+test("targetRoot and sourcePath honor CARGO_TARGET_DIR overrides", () => {
+  assert.equal(targetRoot("/workspace", {}), "/workspace/target");
+  assert.equal(targetRoot("/workspace", { CARGO_TARGET_DIR: "/custom/target" }), "/custom/target");
+  assert.equal(
+    targetRoot("/workspace", { CARGO_TARGET_DIR: "alt-target" }),
+    "/workspace/alt-target",
+  );
+  assert.equal(
+    sourcePath("debug", "vtb", "", "/workspace", { CARGO_TARGET_DIR: "/custom/target" }),
+    "/custom/target/debug/vtb",
+  );
+});
+
+test("prepare-sidecars always runs Forge, restages changed binaries, and preserves CARGO_INCREMENTAL overrides", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "vertebrae-sidecar-fresh-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const scriptDir = join(root, "crates/gui/scripts");
+  const stagingDir = join(root, "crates/gui/src-tauri/binaries");
+  const binDir = join(root, "fake-bin");
+  const targetDir = join(root, "custom-target");
+  const profileDir = join(targetDir, "debug");
+  mkdirSync(scriptDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(profileDir, { recursive: true });
+
+  const script = join(scriptDir, "prepare-sidecars.mjs");
+  copyFileSync(new URL("./prepare-sidecars.mjs", import.meta.url), script);
+  copyFileSync(new URL("./local-tools.mjs", import.meta.url), join(scriptDir, "local-tools.mjs"));
+
+  const logPath = join(root, "forge-calls.log");
+  const fakeForge = join(binDir, "forge");
+  writeFileSync(
+    fakeForge,
+    `#!/bin/sh
+set -eu
+printf 'ARGV=%s INCREMENTAL=%s\\n' "$*" "\${CARGO_INCREMENTAL-<unset>}" >> "${logPath}"
+if [ "\${FAKE_FORGE_REWRITE:-0}" = "1" ]; then
+  for name in vtb vtb-daemon vtb-gate vtb-scorer; do
+    printf '%s:%s' "$name" "$FAKE_FORGE_PAYLOAD" > "${profileDir}/$name"
+  done
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  const target = "aarch64-apple-darwin";
+  const baseEnv = {
+    PATH: `${binDir}:${process.env.PATH ?? ""}`,
+    TAURI_ENV_TARGET_TRIPLE: target,
+    SIDECAR_PROFILE: "debug",
+    CARGO_TARGET_DIR: targetDir,
+    npm_config_user_agent: "bun/1.4.2",
+  };
+
+  // Initial build stages v1 binaries with CARGO_INCREMENTAL unset.
+  const first = spawnSync(process.execPath, [script], {
+    env: { ...baseEnv, FAKE_FORGE_REWRITE: "1", FAKE_FORGE_PAYLOAD: "v1" },
+    encoding: "utf8",
+  });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(readFileSync(join(stagingDir, `vtb-${target}`), "utf8"), "vtb:v1");
+
+  // Push staged mtimes into the future so an mtime-only pre-check would skip the build.
+  const future = new Date(Date.now() + 60_000);
+  for (const name of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
+    utimesSync(join(stagingDir, `${name}-${target}`), future, future);
+  }
+
+  // No-op build still runs Forge (passing explicit CARGO_INCREMENTAL=0), skips restage.
+  const noop = spawnSync(process.execPath, [script], {
+    env: { ...baseEnv, CARGO_INCREMENTAL: "0", FAKE_FORGE_REWRITE: "0" },
+    encoding: "utf8",
+  });
+  assert.equal(noop.status, 0, noop.stderr);
+  assert.match(noop.stdout, /skipping restage/);
+  assert.equal(readFileSync(join(stagingDir, `vtb-${target}`), "utf8"), "vtb:v1");
+
+  // Changed Rust input causes Forge to emit v2 binaries; prepare-sidecars must restage them.
+  const past = new Date(Date.now() - 60_000);
+  for (const name of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
+    utimesSync(join(stagingDir, `${name}-${target}`), past, past);
+  }
+  const updated = spawnSync(process.execPath, [script], {
+    env: { ...baseEnv, CARGO_INCREMENTAL: "1", FAKE_FORGE_REWRITE: "1", FAKE_FORGE_PAYLOAD: "v2" },
+    encoding: "utf8",
+  });
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.equal(readFileSync(join(stagingDir, `vtb-${target}`), "utf8"), "vtb:v2");
+
+  const calls = readFileSync(logPath, "utf8").trim().split("\n");
+  assert.equal(calls.length, 3);
+  assert.match(calls[0], /^ARGV=build -p vertebrae-cli .* INCREMENTAL=<unset>$/);
+  assert.match(calls[1], /^ARGV=build -p vertebrae-cli .* INCREMENTAL=0$/);
+  assert.match(calls[2], /^ARGV=build -p vertebrae-cli .* INCREMENTAL=1$/);
 });

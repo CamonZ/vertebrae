@@ -14,10 +14,10 @@
 // while `fast-release` uses the local optimized Cargo profile for faster
 // rebuilds than full `release`.
 //
-// Idempotency: if the staged profile and Rust driver match and the copies are
-// at least as new as the source binaries in `target/<profile>/`, the script
-// skips the rebuild and copy. That keeps `tauri:dev` fast for engineers who
-// run it manually while still forcing a restage when switching profiles or drivers.
+// Idempotency: the script always invokes the configured Rust driver so changed
+// Rust inputs or Cargo/Forge env overrides are never masked by stale binaries.
+// When the build is a no-op and the staged copies already match the profile,
+// driver, and binary mtimes, the script skips copying them again.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -119,8 +119,15 @@ function exeSuffix(target) {
   return target.includes("windows") ? ".exe" : "";
 }
 
-function sourcePath(profile, binName, suffix, root = workspaceRoot) {
-  return join(root, "target", profile, `${binName}${suffix}`);
+function targetRoot(root = workspaceRoot, env = process.env) {
+  if (env.CARGO_TARGET_DIR && env.CARGO_TARGET_DIR.length > 0) {
+    return resolve(root, env.CARGO_TARGET_DIR);
+  }
+  return join(root, "target");
+}
+
+function sourcePath(profile, binName, suffix, root = workspaceRoot, env = process.env) {
+  return join(targetRoot(root, env), profile, `${binName}${suffix}`);
 }
 
 function stagedPath(binName, target, suffix, dir = stagingDir) {
@@ -141,6 +148,7 @@ function stagedProfileMatches(profile, target, dir = stagingDir, driver = "cargo
 
 function needsRebuild(profile, target, suffix, dirs = {}) {
   const sourceRoot = dirs.workspaceRoot ?? workspaceRoot;
+  const sourceEnv = dirs.env ?? (dirs.workspaceRoot ? {} : process.env);
   const stagedDir = dirs.stagingDir ?? stagingDir;
 
   if (!stagedProfileMatches(profile, target, stagedDir, dirs.driver)) {
@@ -148,7 +156,7 @@ function needsRebuild(profile, target, suffix, dirs = {}) {
   }
 
   for (const { binName } of BINARIES) {
-    const src = sourcePath(profile, binName, suffix, sourceRoot);
+    const src = sourcePath(profile, binName, suffix, sourceRoot, sourceEnv);
     const dst = stagedPath(binName, target, suffix, stagedDir);
     if (!existsSync(dst)) {
       return true;
@@ -299,17 +307,17 @@ function main() {
   }
 
   const driver = rustDriver();
+  buildSidecars(profile, driver);
   if (
     stagedBinariesPresent(target, suffix) &&
     !needsRebuild(profile, target, suffix, { driver })
   ) {
     console.log(
-      `[prepare-sidecars] ${profile} sidecars for ${target} are up to date; skipping rebuild`,
+      `[prepare-sidecars] ${profile} sidecars for ${target} are up to date; skipping restage`,
     );
     return;
   }
 
-  buildSidecars(profile, driver);
   stageBinaries(profile, target, suffix, driver);
   console.log(`[prepare-sidecars] done for ${target} (${profile})`);
 }
@@ -330,7 +338,9 @@ export {
   needsRebuild,
   profileFromArgs,
   profileMarkerPath,
+  sourcePath,
   stagedProfileMatches,
   stagedPath,
   staleSidecarPaths,
+  targetRoot,
 };
