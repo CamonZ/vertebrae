@@ -228,3 +228,25 @@ it("never consumes a replacement with the same text after an in-flight acknowled
     },
     { testCases: 12 }
   ), 15_000);
+
+it.each(["clear", "discard"] as const)("%s removes a replacement queued after resuming from a locked restart", async (actionToTest) => {
+  localStorage.clear();
+  io.catalog = io.queue = null;
+  io.locked = false;
+  io.send.mockReset().mockResolvedValue({ status: "ok", data: null });
+  const app = await boot();
+  app.useChatStore.setState({ sessions: { [id]: baseSession } });
+  await app.storage.persistLocalChatSession(baseSession);
+
+  const state: ModelState = { app, queue: [], paused: false, deleted: false };
+  const actions = ["enqueue", "restart-locked", "resume", "enqueue", actionToTest] as const;
+  for (const [index, action] of actions.entries()) {
+    await stepAction(state, action, index);
+    await vi.waitFor(() => {
+      expect(io.queue?.queuedMessages ?? [], action).toEqual(state.queue);
+    });
+    expect(sessionOf(state.app)?.queuedMessages ?? [], action).toEqual(state.queue);
+    expect(Boolean(sessionOf(state.app)?.queuePaused), action).toBe(state.paused);
+  }
+  expect(io.queue).toBeNull();
+});

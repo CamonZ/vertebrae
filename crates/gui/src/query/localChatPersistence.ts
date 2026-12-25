@@ -116,7 +116,7 @@ function restoreLocalContent(session: ChatSession, local?: ChatSession) {
 }
 
 function clearSessionFiles(session: ChatSession) {
-  if (session.queuedMessages?.length) void writeQueue(session.id, null);
+  if (localQueues.has(session.id) || session.queuedMessages?.length) void writeQueue(session.id, null);
 }
 
 function writeSessions(sessions: Record<string, ChatSession>): Promise<boolean> {
@@ -186,7 +186,13 @@ async function flushCatalog() {
   }
 }
 
+// Catalog hydration can publish an older snapshot after a local queue write.
+// Keep the latest nonempty queue until its ordered deletion is scheduled.
+const localQueues = new Map<string, readonly string[]>();
+
 function writeQueue(id: string, session: ChatSession | null) {
+  if (session?.queuedMessages?.length) localQueues.set(id, session.queuedMessages);
+  else localQueues.delete(id);
   return writeLocalChatQueue(
     id,
     session && {
@@ -251,12 +257,13 @@ export function persistLocalChatSession(session: ChatSession): Promise<boolean> 
   const sessions = readSessions();
   const previous = catalogSession(session.id);
   if (isDisposableClosedLocalChatSession(session)) {
-    return removeSession(session.id, previous);
+    return removeSession(session.id);
   }
 
   const next = serializeSession(session, previous);
+  const previousQueue = localQueues.get(next.id) ?? previous?.queuedMessages;
   const queue =
-    previous?.queuedMessages === next.queuedMessages
+    previousQueue === next.queuedMessages
       ? true
       : writeQueue(next.id, next.queuedMessages?.length ? next : null);
   sessions[next.id] = next;
@@ -275,23 +282,25 @@ function saveSession(sessions: Sessions, next: ChatSession, previous?: ChatSessi
   return writeSessions(pruneDuplicateDrafts(sessions));
 }
 
-function removeSession(id: string, previous?: ChatSession) {
+function removeSession(id: string) {
   const sessions = readSessions();
   Reflect.deleteProperty(sessions, id);
   pendingChangedIds.delete(id);
   pendingDeletedIds.add(id);
   return Promise.all([
     writeSessions(sessions),
-    previous?.queuedMessages?.length ? writeQueue(id, null) : true,
+    // A locked index can leave the catalog behind the independent queue writes.
+    writeQueue(id, null),
   ]).then((results) => results.every(Boolean));
 }
 
 export function removePersistedLocalChatSession(id: string) {
-  void removeSession(id, catalogSession(id));
+  void removeSession(id);
 }
 
 export function clearPersistedLocalChatSessions(): void {
   pendingChangedIds.clear();
+  localQueues.clear();
   for (const session of Object.values(readSessions())) {
     pendingDeletedIds.add(session.id);
   }
