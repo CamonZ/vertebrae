@@ -748,6 +748,10 @@ Colima retains its existing independent required check.
 
 The existing dev/test optimization profiles are retained until a controlled
 benchmark demonstrates that aligning them improves total build-plus-test time.
+Use `scripts/bench-forge-build.py` and the baseline report in
+[Forge Build Benchmarks](forge-build-benchmarks.md) to measure cold, no-op,
+leaf-edit, shared-edit, concurrent-checkout, and CI stage timings without
+mutating developer caches.
 
 ## Formal verification
 
