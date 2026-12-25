@@ -596,7 +596,27 @@ fn git_blocks(old: &str, new: &str) -> Vec<Block> {
     let (a, b) = (dir.path().join("a"), dir.path().join("b"));
     std::fs::write(&a, old).unwrap();
     std::fs::write(&b, new).unwrap();
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    for var in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    ] {
+        command.env_remove(var);
+    }
+    let output = command
         .args([
             "diff",
             "--no-index",

@@ -94,27 +94,70 @@ command palette are available on Linux.
 
 ### Verify a GUI change on macOS
 
-1. Start the launcher from the assigned worktree and keep its terminal open.
-   In another terminal, run `scripts/gui-macos.sh status` with the same
-   `DOCKER_CONTEXT`. Wait for Sacrum and Postgres to report healthy and for the
-   foreground log to show the worktree's `target/debug/gui` running.
-2. On first launch the app shows **Add your first project** when the launcher
-   preconfigured the backend, or the **Set up this machine** checklist when
-   tools or the backend are missing; finish its rows first. Choose the worktree
-   or a disposable fixture folder, create the project, and enter it. Confirm
-   the active project in the sidebar before testing. A new project starts with
-   an empty task list. Create any needed fixtures in this test backend.
-3. Open the native window and reproduce the ticket's acceptance criteria.
-   For a bug fix, exercise the original failure path and its expected result.
-   Use computer use when it can target the worktree window. The unbundled
-   `tauri dev` process may be missing from its app picker. If so, run the
-   interaction manually or report the UI check as pending. Use the process and
-   logs to verify startup and backend connectivity.
-4. Record the checkout, macOS version, relevant fixture state, steps, expected
-   and observed results, and any skipped checks. Keep screenshots or logs
-   under `test-output/` when they help demonstrate the result. If a test
-   requires a provider, sign in through the launcher's shell and verify a
-   completed turn before reporting it as passed.
+Use the standalone Cua Driver CLI (`cua-driver`) to drive the native Tauri
+window from a shell. This works across agents without an MCP registration.
+Check `command -v cua-driver`, `cua-driver permissions status` and
+`cua-driver status`. The driver needs Accessibility for input and Screen
+Recording for captures. If the daemon is stopped, run `cua-driver serve` in
+a separate terminal. Leave an existing daemon running for other sessions.
+
+#### Select the worktree window
+
+1. Start the launcher from the assigned worktree. In a separate terminal,
+   run `DOCKER_CONTEXT=colima scripts/gui-macos.sh status`. Wait for healthy
+   services and the launcher's foreground log to show the GUI running.
+2. Run the wrapper from that checkout. It matches the `gui` process by its
+   working directory (`crates/gui/src-tauri`) and uses a separate Cua Driver
+   session per checkout. The launcher status PID belongs to the daemon.
+
+   ```bash
+   scripts/gui_cua.py windows
+   scripts/gui_cua.py state
+   scripts/gui_cua.py screenshot test-output/before.png
+   ```
+
+3. Confirm the visible project before sending input. If several windows are
+   listed, pass the desired ID before each command, for example
+   `scripts/gui_cua.py --window 123 state`. The wrapper checks the ID against
+   the current process each time. If no unique process matches, inspect
+   `lsof -nP -a -c '/^gui$/' -d cwd` and the launcher log.
+
+Use `click` with an exact accessibility label or automation ID. The wrapper
+looks up a fresh element token and refuses ambiguous matches. For example,
+in an isolated project, check that a draft survives focus changes.
+
+```bash
+scripts/gui_cua.py key cmd n
+scripts/gui_cua.py state
+# After confirming the composer has focus
+scripts/gui_cua.py type "Draft for focus check"
+scripts/gui_cua.py key tab
+scripts/gui_cua.py screenshot test-output/after.png
+scripts/gui_cua.py end
+```
+
+Inspect the result before repeating any input. Run `scripts/gui_cua.py end`
+when finished, even if the GUI has exited. Leave other sessions' windows
+alone. If the driver is unavailable or the target is ambiguous, verify
+manually or report the interaction as pending.
+
+#### Exercise the change
+
+1. On first launch, complete **Set up this machine** if it appears. At
+   **Add your first project**, choose the worktree or a disposable fixture
+   folder. Confirm the project in the sidebar and create any needed test
+   data in the isolated backend.
+2. Inspect the initial window, reproduce the ticket's steps, and check the
+   visible result after each action. For example, to test tab handling,
+   press ⌘N, confirm a new conversation opens, then press ⌘W and check
+   which tab regains focus.
+3. After a frontend reload, inspect the updated view before acting again.
+   A Rust rebuild can replace the GUI process. Repeat window selection if
+   the PID or window changes, then retry the original failure path.
+4. Record the checkout, macOS version, fixture state, steps, expected and
+   observed results, and any skipped checks. Keep useful screenshots or logs
+   under `test-output/`. For provider-dependent checks, sign in through the
+   launcher's shell and verify a completed turn before reporting success.
 
 Run `scripts/validate.sh gui` for the GUI checks and use the existing Linux
 acceptance lane for changes that affect its scenarios.

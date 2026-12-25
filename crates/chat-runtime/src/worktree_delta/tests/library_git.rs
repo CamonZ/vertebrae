@@ -43,10 +43,7 @@ fn unborn_detached_conflicts_and_literal_paths_have_explicit_outcomes() {
     git(&root, &["checkout", "main"]);
     write(&root, "edit.txt", "ours\n");
     git(&root, &["commit", "-am", "ours"]);
-    assert!(!Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+    assert!(!isolated_git()
         .arg("-C")
         .arg(&root)
         .args(["merge", "conflict"])

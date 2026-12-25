@@ -293,11 +293,27 @@ async fn checkout_context_follows_git_head_and_tracks_the_remote_branch_across_r
     let dir = tempfile::tempdir().unwrap();
     let repo = init_repo(dir.path(), "topic/original", &[ORIGIN]);
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
-            .current_dir(dir.path())
-            .args(args)
-            .output()
-            .unwrap();
+        let mut command = std::process::Command::new("git");
+        for var in [
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_GRAFT_FILE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PREFIX",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_SHALLOW_FILE",
+            "GIT_WORK_TREE",
+        ] {
+            command.env_remove(var);
+        }
+        let output = command.current_dir(dir.path()).args(args).output().unwrap();
         assert!(
             output.status.success(),
             "{}",

@@ -16,9 +16,14 @@ This script:
 ### Manual Setup
 
 ```bash
-git config core.hooksPath .githooks
+git config --local core.hooksPath .githooks
 cd crates/gui && bun install --frozen-lockfile
 ```
+
+Linked worktrees share this setting. Keep `.githooks` relative so each commit
+runs the hook from its own checkout. To repair an old absolute setting, rerun
+the Git command above. From the worktree root, `git rev-parse --git-path hooks/pre-commit`
+should print `.githooks/pre-commit`.
 
 ## Pre-commit Hook
 

@@ -17,7 +17,7 @@ workflow guidance stays curated.
 - Project artifact operations: `skills/artifact/SKILL.md` and
   `docs/vtb-guide/artifacts.md`.
 - GUI visual-feedback procedure: `.claude/skills/gui-dev/SKILL.md` and the
-  Hammerspoon helpers under `hammerspoon/`.
+  CUA instructions in `docs/gui-development.md`.
 
 ## Generation policy
 
@@ -76,7 +76,7 @@ Vertebrae-only or renamed skills:
 | Vertebrae skill | Source of truth | Notes |
 |---|---|---|
 | `run-workflow` | Live help for `start-taskrun` and `stop-taskrun` | File name remains for compatibility with installed skill naming, but the CLI exposes only `start-taskrun` and `stop-taskrun`. |
-| `gui-dev` | `.claude/skills/gui-dev/SKILL.md`; `hammerspoon/` helpers and GUI docs | Curated repo-internal workflow guidance with no Sacrum counterpart. |
+| `gui-dev` | `.claude/skills/gui-dev/SKILL.md`; CUA instructions in `docs/gui-development.md` | Curated repo-internal workflow guidance with no Sacrum counterpart. |
 
 The parity target is structural: keep the split guide pages and installed skill
 shape that worked in Sacrum, but reject stale Sacrum command semantics unless
@@ -115,7 +115,7 @@ and is audited separately from the embedded CLI command skills.
 | `skills/delete/SKILL.md` | `vtb delete` | Command reference | Live `vtb delete --help`; `docs/vtb-guide/tasks.md` | keep-generated | Destructive warning may remain curated. |
 | `skills/depend/SKILL.md` | `vtb depend` | Command reference | Live `vtb depend --help`; `docs/vtb-guide/dependencies.md` | keep-generated | Dependency semantics may stay as short curated context. |
 | `skills/execution/SKILL.md` | Removed from embedded skills | Command family reference | Removed CLI command family; `docs/vtb-guide/execution.md` now covers `run` and TaskRuns only | delete | Execution logs are intentionally invisible to the CLI/agent surface for now. |
-| `.claude/skills/gui-dev/SKILL.md` | GUI visual-feedback workflow | Repo-internal workflow guidance | `hammerspoon/`; `docs/gui-development.md`; local GUI workflow | keep-internal | Not a CLI command. Keep hand-authored, tracked for this repo, and excluded from embedded consumer installs. |
+| `.claude/skills/gui-dev/SKILL.md` | GUI visual-feedback workflow | Repo-internal workflow guidance | `docs/gui-development.md` and local CUA workflow | keep-internal | Not a CLI command. Keep hand-authored, tracked for this repo, and excluded from embedded consumer installs. |
 | `skills/init/SKILL.md` | `vtb init` | Command reference | Live `vtb init --help`; `docs/vtb-guide/project-setup.md` | keep-generated | Keep embedded-skills behavior aligned with docs. |
 | `skills/list/SKILL.md` | `vtb list` | Command reference | Live `vtb list --help`; `docs/vtb-guide/tasks.md` | keep-generated | Verify examples against live help. |
 | `skills/path/SKILL.md` | `vtb path` | Command reference | Live `vtb path --help`; `docs/vtb-guide/dependencies.md` | keep-generated | Verify examples against live help. |

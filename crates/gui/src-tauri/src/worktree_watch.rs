@@ -270,11 +270,35 @@ fn error(error: impl std::fmt::Display) -> CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn isolated_git() -> std::process::Command {
+        let mut command = std::process::Command::new("git");
+        for var in [
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_GRAFT_FILE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PREFIX",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_SHALLOW_FILE",
+            "GIT_WORK_TREE",
+        ] {
+            command.env_remove(var);
+        }
+        command
+    }
+
     #[tokio::test]
     async fn native_writes_rename_and_delete_invalidate_but_ignored_paths_do_not() {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
-        assert!(std::process::Command::new("git")
+        assert!(isolated_git()
             .args(["init", "-q"])
             .current_dir(&root)
             .status()
@@ -334,7 +358,7 @@ mod tests {
     #[tokio::test]
     async fn bursts_coalesce_and_closed_channel_terminates_worker() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(std::process::Command::new("git")
+        assert!(isolated_git()
             .args(["init", "-q"])
             .current_dir(dir.path())
             .status()
@@ -374,7 +398,7 @@ mod tests {
     async fn filters_git_and_ignored_paths_including_deleted_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert!(std::process::Command::new("git")
+        assert!(isolated_git()
             .args(["init", "-q"])
             .current_dir(root)
             .status()
@@ -395,7 +419,7 @@ mod tests {
                 .unwrap()
         );
         std::fs::write(root.join("tracked.log"), "tracked").unwrap();
-        assert!(std::process::Command::new("git")
+        assert!(isolated_git()
             .args(["add", "-f", "tracked.log"])
             .current_dir(root)
             .status()

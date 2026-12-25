@@ -1,0 +1,1 @@
+../../../.claude/skills/gui-dev/SKILL.md
