@@ -3,6 +3,7 @@
 
 use super::{ComparisonSnapshot, DiffTotals};
 use crate::git::{self, GitError, Limits, Side};
+use crate::patch::PatchStats;
 use std::{collections::BTreeMap, path::Path};
 
 const DIFFABLE_BYTES: u64 = 512 * 1024 * 1024;
@@ -31,9 +32,41 @@ pub(super) struct Counter<'a> {
 }
 
 impl Counter<'_> {
-    pub(super) fn count(&self, path: &str, old_path: Option<&str>) -> Result<DiffTotals, GitError> {
+    pub(super) fn count(
+        &self,
+        path: &str,
+        old_path: Option<&str>,
+        precomputed: Option<PatchStats>,
+    ) -> Result<DiffTotals, GitError> {
+        let old = old_path.unwrap_or(path);
+        let old_attr = self.diff_attribute(old)?;
+        let path_attr = if old_path.is_some() {
+            self.diff_attribute(path)?
+        } else {
+            old_attr
+        };
+        let attributes = [old_attr, path_attr];
+
+        if attributes.contains(&git2::AttrValue::False) {
+            return Ok(BINARY);
+        }
+
+        if !attributes.contains(&git2::AttrValue::True) {
+            if let Some(stats) = precomputed {
+                return if stats.binary {
+                    Ok(BINARY)
+                } else {
+                    Ok(DiffTotals {
+                        additions: line_count(stats.additions)?,
+                        deletions: line_count(stats.deletions)?,
+                        binary_files: 0,
+                    })
+                };
+            }
+        }
+
         if self.comparison.working_tree {
-            self.between_captured_sides(path, old_path.unwrap_or(path))
+            self.between_captured_sides(path, old, &attributes)
         } else {
             self.between_commits(path, old_path)
         }
@@ -79,13 +112,12 @@ impl Counter<'_> {
         })
     }
 
-    fn between_captured_sides(&self, path: &str, old_path: &str) -> Result<DiffTotals, GitError> {
-        let attributes = [self.diff_attribute(old_path)?, self.diff_attribute(path)?];
-
-        if attributes.contains(&git2::AttrValue::False) {
-            return Ok(BINARY);
-        }
-
+    fn between_captured_sides(
+        &self,
+        path: &str,
+        old_path: &str,
+        attributes: &[git2::AttrValue<'_>; 2],
+    ) -> Result<DiffTotals, GitError> {
         let old = whole(self.before.get(old_path), || self.committed(old_path))?;
         let new = whole(self.after.get(path), || Ok(self.on_disk(path)))?;
 
@@ -133,8 +165,8 @@ impl Counter<'_> {
 
     fn committed(&self, path: &str) -> Result<Side, GitError> {
         let requested = [(path.to_owned(), git::DEFAULT_MODE)];
-        let mut sides = git::commit_sides(
-            self.root,
+        let mut sides = git::commit_sides_in(
+            self.repo,
             &self.comparison.base_commit,
             &requested,
             &WHOLE_FILE,

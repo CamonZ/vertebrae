@@ -95,17 +95,58 @@ pub enum Side {
 }
 
 impl Side {
-    fn fingerprint(&self) -> Option<(u32, u64, Option<[u8; 32]>)> {
-        match self {
-            Self::Content { mode, bytes } => Some((
-                *mode,
-                bytes.len() as u64,
-                Some(Sha256::digest(bytes).into()),
-            )),
-            Self::Opaque {
-                mode, size, digest, ..
-            } => Some((*mode, *size, *digest)),
-            Self::Absent | Self::Unreadable => None,
+    fn agrees_with_side(&self, other: &Side) -> bool {
+        match (self, other) {
+            (Self::Absent | Self::Unreadable, Self::Absent | Self::Unreadable) => true,
+            (Self::Content { mode: a, bytes: x }, Self::Content { mode: b, bytes: y }) => {
+                a == b && x == y
+            }
+            (
+                Self::Opaque {
+                    mode: a,
+                    size: x,
+                    digest: p,
+                    ..
+                },
+                Self::Opaque {
+                    mode: b,
+                    size: y,
+                    digest: q,
+                    ..
+                },
+            ) => a == b && x == y && p == q,
+            (
+                Self::Content { mode: a, bytes },
+                Self::Opaque {
+                    mode: b,
+                    size,
+                    digest: Some(q),
+                    ..
+                },
+            )
+            | (
+                Self::Opaque {
+                    mode: b,
+                    size,
+                    digest: Some(q),
+                    ..
+                },
+                Self::Content { mode: a, bytes },
+            ) => {
+                a == b
+                    && bytes.len() as u64 == *size
+                    && <[u8; 32]>::from(Sha256::digest(bytes)) == *q
+            }
+            (
+                Self::Content { .. },
+                Self::Absent | Self::Unreadable | Self::Opaque { digest: None, .. },
+            )
+            | (
+                Self::Absent | Self::Unreadable | Self::Opaque { digest: None, .. },
+                Self::Content { .. },
+            )
+            | (Self::Opaque { .. }, Self::Absent | Self::Unreadable)
+            | (Self::Absent | Self::Unreadable, Self::Opaque { .. }) => false,
         }
     }
 
@@ -117,12 +158,48 @@ impl Side {
             (Self::Content { mode: a, bytes: x }, Self::Content { mode: b, bytes: y }) => {
                 a == b && x == y
             }
-            (Self::Unreadable, _) | (_, Self::Unreadable) => false,
-            (Self::Absent, _) | (_, Self::Absent) => false,
-            _ => match (self.fingerprint(), other.fingerprint()) {
-                (Some((a, x, Some(p))), Some((b, y, Some(q)))) => a == b && x == y && p == q,
-                _ => false,
-            },
+            (
+                Self::Opaque {
+                    mode: a,
+                    size: x,
+                    digest: Some(p),
+                    ..
+                },
+                Self::Opaque {
+                    mode: b,
+                    size: y,
+                    digest: Some(q),
+                    ..
+                },
+            ) => a == b && x == y && p == q,
+            (
+                Self::Content { mode: a, bytes },
+                Self::Opaque {
+                    mode: b,
+                    size,
+                    digest: Some(q),
+                    ..
+                },
+            )
+            | (
+                Self::Opaque {
+                    mode: b,
+                    size,
+                    digest: Some(q),
+                    ..
+                },
+                Self::Content { mode: a, bytes },
+            ) => {
+                a == b
+                    && bytes.len() as u64 == *size
+                    && <[u8; 32]>::from(Sha256::digest(bytes)) == *q
+            }
+            (Self::Unreadable, _)
+            | (_, Self::Unreadable)
+            | (Self::Absent, _)
+            | (_, Self::Absent)
+            | (Self::Opaque { .. }, _)
+            | (_, Self::Opaque { .. }) => false,
         }
     }
 }
@@ -147,7 +224,7 @@ impl Snapshot {
                 .files
                 .iter()
                 .zip(&other.files)
-                .all(|((a, x), (b, y))| a == b && x.fingerprint() == y.fingerprint())
+                .all(|((a, x), (b, y))| a == b && x.agrees_with_side(y))
     }
 }
 
@@ -207,7 +284,10 @@ pub fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitError> {
 }
 
 pub fn branch(worktree: &Path) -> Result<Option<String>, GitError> {
-    let repo = repository(worktree)?;
+    branch_in(&repository(worktree)?)
+}
+
+pub(crate) fn branch_in(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     let head = repo.find_reference("HEAD")?;
 
     Ok(head
@@ -224,7 +304,13 @@ pub fn utf8_path(path: &[u8]) -> Result<String, GitError> {
 }
 
 pub fn status(worktree: &Path, limits: &Limits) -> Result<BTreeSet<String>, GitError> {
-    let repo = repository(worktree)?;
+    status_in(&repository(worktree)?, limits)
+}
+
+pub(crate) fn status_in(
+    repo: &git2::Repository,
+    limits: &Limits,
+) -> Result<BTreeSet<String>, GitError> {
     let mut options = git2::StatusOptions::new();
     options
         .include_untracked(true)
@@ -251,11 +337,22 @@ pub fn changed_between(
     from: Option<&str>,
     to: &str,
 ) -> Result<BTreeSet<String>, GitError> {
-    let repo = repository(worktree)?;
+    changed_between_in(&repository(worktree)?, from, to)
+}
+
+pub(crate) fn changed_between_in(
+    repo: &git2::Repository,
+    from: Option<&str>,
+    to: &str,
+) -> Result<BTreeSet<String>, GitError> {
     let old = from
         .map(|from| repo.revparse_single(from)?.peel_to_tree())
         .transpose()?;
     let new = repo.revparse_single(to)?.peel_to_tree()?;
+
+    if old.as_ref().is_some_and(|old| old.id() == new.id()) {
+        return Ok(BTreeSet::new());
+    }
 
     let mut options = git2::DiffOptions::new();
     options.update_index(false);
@@ -306,6 +403,28 @@ impl CacheBudget {
 /// Read a path from disk. Content is kept when the side cap and the budget
 /// allow it; otherwise only size and digest are recorded.
 pub fn read_side(worktree: &Path, path: &str, limits: &Limits, budget: &mut CacheBudget) -> Side {
+    read_side_with_options(worktree, path, limits, budget, true)
+}
+
+/// Read a path from disk for on-demand comparison. Oversized files (`> side_bytes`)
+/// skip full-file SHA-256 hashing because commit-side oversized blobs do not carry
+/// digests and totals recount oversized files directly.
+pub(crate) fn read_side_for_comparison(
+    worktree: &Path,
+    path: &str,
+    limits: &Limits,
+    budget: &mut CacheBudget,
+) -> Side {
+    read_side_with_options(worktree, path, limits, budget, false)
+}
+
+fn read_side_with_options(
+    worktree: &Path,
+    path: &str,
+    limits: &Limits,
+    budget: &mut CacheBudget,
+    hash_oversized: bool,
+) -> Side {
     let full = worktree.join(path);
     let metadata = match fs::symlink_metadata(&full) {
         Ok(metadata) => metadata,
@@ -328,6 +447,15 @@ pub fn read_side(worktree: &Path, path: &str, limits: &Limits, budget: &mut Cach
     }
 
     let mode = file_mode(&metadata);
+    if !hash_oversized && metadata.len() > limits.side_bytes {
+        return Side::Opaque {
+            mode,
+            size: metadata.len(),
+            digest: None,
+            reason: MarkerReason::TooLarge,
+        };
+    }
+
     let Ok(mut file) = File::open(&full) else {
         return Side::Unreadable;
     };
@@ -347,6 +475,14 @@ pub fn read_side(worktree: &Path, path: &str, limits: &Limits, budget: &mut Cach
         }
         if bytes.len() as u64 <= limits.side_bytes {
             return keep_or_digest(mode, bytes, limits, budget);
+        }
+        if !hash_oversized {
+            return Side::Opaque {
+                mode,
+                size: bytes.len() as u64,
+                digest: None,
+                reason: MarkerReason::TooLarge,
+            };
         }
         hasher.update(&bytes);
         size = bytes.len() as u64;
@@ -432,14 +568,24 @@ pub fn snapshot(
     limits: &Limits,
     intended_branch: &str,
 ) -> Result<Snapshot, GitError> {
-    if branch(worktree)?.as_deref() != Some(intended_branch) {
+    let repo = repository(worktree)?;
+    snapshot_in(worktree, &repo, limits, intended_branch)
+}
+
+fn snapshot_in(
+    worktree: &Path,
+    repo: &git2::Repository,
+    limits: &Limits,
+    intended_branch: &str,
+) -> Result<Snapshot, GitError> {
+    if branch_in(repo)?.as_deref() != Some(intended_branch) {
         return Err(GitError::Failed(
             "worktree is not on the intended branch".into(),
         ));
     }
 
-    let head = head_id(&repository(worktree)?)?;
-    let dirty = status(worktree, limits)?;
+    let head = head_id(repo)?;
+    let dirty = status_in(repo, limits)?;
 
     let mut budget = CacheBudget::new(limits);
     let files = dirty
@@ -447,7 +593,7 @@ pub fn snapshot(
         .map(|path| (path.clone(), read_side(worktree, path, limits, &mut budget)))
         .collect();
 
-    if branch(worktree)?.as_deref() != Some(intended_branch) {
+    if branch_in(repo)?.as_deref() != Some(intended_branch) {
         return Err(GitError::Failed("branch changed during checkpoint".into()));
     }
 
@@ -468,7 +614,8 @@ pub fn snapshot_since(
     intended_branch: &str,
     start: Option<&Snapshot>,
 ) -> Result<Snapshot, GitError> {
-    let mut end = snapshot(worktree, limits, intended_branch)?;
+    let repo = repository(worktree)?;
+    let mut end = snapshot_in(worktree, &repo, limits, intended_branch)?;
 
     if let Some(start) = start {
         let mut paths: BTreeSet<_> = start
@@ -480,7 +627,7 @@ pub fn snapshot_since(
 
         if let Some(to) = &end.head {
             if start.head != end.head {
-                paths.extend(changed_between(worktree, start.head.as_deref(), to)?);
+                paths.extend(changed_between_in(&repo, start.head.as_deref(), to)?);
             }
         }
 
@@ -502,7 +649,7 @@ pub fn snapshot_since(
                 .or_insert_with(|| read_side(worktree, &path, limits, &mut budget));
         }
 
-        if branch(worktree)?.as_deref() != Some(intended_branch) {
+        if branch_in(&repo)?.as_deref() != Some(intended_branch) {
             return Err(GitError::Failed(
                 "branch changed during end checkpoint".into(),
             ));
@@ -521,8 +668,19 @@ pub fn commit_sides(
     paths: &[(String, u32)],
     limits: &Limits,
 ) -> Result<BTreeMap<String, Side>, GitError> {
-    let repo = repository(worktree)?;
+    commit_sides_in(&repository(worktree)?, commit, paths, limits)
+}
+
+pub(crate) fn commit_sides_in(
+    repo: &git2::Repository,
+    commit: &str,
+    paths: &[(String, u32)],
+    limits: &Limits,
+) -> Result<BTreeMap<String, Side>, GitError> {
     let tree = repo.revparse_single(commit)?.peel_to_tree()?;
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let odb = repo.odb()?;
     let mut sides = BTreeMap::new();
     let mut budget = CacheBudget::new(limits);

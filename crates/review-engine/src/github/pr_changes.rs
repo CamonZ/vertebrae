@@ -159,7 +159,8 @@ pub async fn fetch(root: &Path, remote: &str, commits: &[String]) -> Result<(), 
 pub fn load_published(root: &Path, branch: &str, pr: &PublishedPr) -> Result<PrChanges, GitError> {
     let head = oid(&pr.head_oid)?;
     let base = oid(&pr.base_oid)?;
-    let merge_base = git::repository(root)?.merge_base(base, head)?.to_string();
+    let repo = git::repository(root)?;
+    let merge_base = repo.merge_base(base, head)?.to_string();
     let compare = |base: &str, target: ComparisonEndpoint| {
         changes::load_comparison(
             root,
@@ -171,7 +172,7 @@ pub fn load_published(root: &Path, branch: &str, pr: &PublishedPr) -> Result<PrC
         )
     };
     let published = compare(&merge_base, ComparisonEndpoint::Ref(pr.head_oid.clone()))?;
-    let Some(local_head) = checked_out(root, branch)? else {
+    let Some(local_head) = checked_out(&repo, branch)? else {
         return Ok(PrChanges {
             changes: as_github(published, pr),
             local_work: LocalWork::default(),
@@ -183,7 +184,7 @@ pub fn load_published(root: &Path, branch: &str, pr: &PublishedPr) -> Result<PrC
     let local_lines = local_lines::local_lines(&shown, &published, &local);
     Ok(PrChanges {
         changes: as_github(shown, pr),
-        local_work: local_work(root, local_head, head)?,
+        local_work: local_work(&repo, root, local_head, head)?,
         local_lines,
     })
 }
@@ -196,8 +197,7 @@ fn as_github(mut changes: WorktreeChanges, pr: &PublishedPr) -> WorktreeChanges 
 }
 
 /// The checked-out commit while the worktree is on the PR's branch.
-fn checked_out(root: &Path, branch: &str) -> Result<Option<git2::Oid>, GitError> {
-    let repo = git::repository(root)?;
+fn checked_out(repo: &git2::Repository, branch: &str) -> Result<Option<git2::Oid>, GitError> {
     let head = match repo.head() {
         Ok(head) => head,
         Err(error) if error.code() == git2::ErrorCode::UnbornBranch => return Ok(None),
@@ -211,11 +211,11 @@ fn checked_out(root: &Path, branch: &str) -> Result<Option<git2::Oid>, GitError>
 }
 
 fn local_work(
+    repo: &git2::Repository,
     root: &Path,
     local_head: git2::Oid,
     pr_head: git2::Oid,
 ) -> Result<LocalWork, GitError> {
-    let repo = git::repository(root)?;
     let (ahead, _) = repo.graph_ahead_behind(local_head, pr_head)?;
     let limits = Limits {
         status_entries: 2_000,
