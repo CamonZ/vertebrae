@@ -135,3 +135,74 @@ fixed `master` commits:
 4. **Harness isolation tradeoff:** Using `git archive` plus a fresh
    `FORGE_HOME` guarantees zero developer cache mutation and deterministic cold
    measurements, at the cost of ~43s per cold iteration.
+
+## Local `fast-release` Profile Comparison
+
+`Cargo.toml` defines `[profile.fast-release]` (`inherits = "release"`,
+`opt-level = 2`, `codegen-units = 256`, `lto = false`, `incremental = true`) as
+an opt-in local optimized profile. Existing `dev`, `test`, and shipping
+`release` profiles, release signing, and prebuilt sidecar staging remain
+unchanged.
+
+Usage:
+
+```bash
+# CLI / daemon local optimized build
+forge build --profile fast-release -p vertebrae-cli --bin vtb
+forge build --profile fast-release -p vertebrae-daemon --bin vtb-daemon
+
+# GUI sidecars (or via SIDECAR_PROFILE=fast-release / --fast-release)
+(cd crates/gui && bun run tauri:prepare-sidecars --profile fast-release)
+```
+
+### Measured Rebuild, Size, and Runtime Comparison
+
+Measured on Apple M5 Max (`forge v0.2.3`, `rustc 1.99.1`, isolated
+`CARGO_TARGET_DIR`, `FORGE_HOME`, `FORGE_STORE`, and `FORGE_NATIVE_CACHE` per
+target and profile, `--locked --offline`, on `d6e659a0` with `[profile.fast-release]`):
+
+| Target | Profile | Cold (s) | No-op (s) | Leaf-edit samples / median (s) | Shared-edit samples / median (s) | Binary size (MB) | `--help` median (ms) |
+|---|---|---:|---:|---|---|---:|---:|
+| CLI (`vtb`) | `dev` | 26.192 | 0.261 | 2.882, 1.508, 1.501 / **1.508** | 20.105, 2.698, 2.673 / **2.698** | 54.34 | 6.38 |
+| CLI (`vtb`) | `fast-release` | 100.387 | 0.639 | 19.632, 1.845, 3.827 / **3.827** | 23.474, 7.380, 4.329 / **7.380** | 15.69 | 6.51 |
+| CLI (`vtb`) | `release` | 132.273 | 0.614 | 23.380, 24.665, 33.822 / **24.665** | 50.220, 53.939, 43.726 / **50.220** | 15.69 | 5.44 |
+| Daemon (`vtb-daemon`) | `dev` | 51.165 | 1.030 | 6.742, 3.048, 5.254 / **5.254** | — | 132.06 | 9.96 |
+| Daemon (`vtb-daemon`) | `fast-release` | 137.642 | 1.976 | 23.783, 2.689, 2.185 / **2.689** | — | 38.15 | 6.46 |
+| Daemon (`vtb-daemon`) | `release` | 179.837 | 1.819 | 36.787, 52.850, 49.626 / **49.626** | — | 37.40 | 8.29 |
+| GUI sidecars (4 bins) | `dev` | 108.391 | 0.605 | 8.499, 2.805 / **5.652** | — | 210.83 total | — |
+| GUI sidecars (4 bins) | `fast-release` | 150.521 | 1.610 | 54.504, 6.102 / **30.303** (warm: **6.102**) | — | 67.49 total | — |
+| GUI sidecars (4 bins) | `release` | 136.496 | 0.541 | 16.100, 12.920 / **14.510** | — | 65.14 total | — |
+
+Per-sidecar binary sizes (MB):
+- `dev`: `vtb` 54.29, `vtb-daemon` 131.76, `vtb-gate` 3.69, `vtb-scorer` 21.09 (`210.83 MB` total)
+- `fast-release`: `vtb` 15.76, `vtb-daemon` 39.62, `vtb-gate` 0.92, `vtb-scorer` 11.19 (`67.49 MB` total)
+- `release`: `vtb` 15.75, `vtb-daemon` 37.40, `vtb-gate` 0.86, `vtb-scorer` 11.13 (`65.14 MB` total)
+
+### Rebuild and Runtime Tradeoffs
+
+1. **Warm optimized rebuilds are 6×–18× faster than `release`:** Disabling LTO
+   (`lto = false`), raising `codegen-units` to `256`, and enabling
+   `incremental = true` cuts CLI leaf-edit median from `24.665s` to `3.827s`
+   (6.4×), CLI shared-edit median from `50.220s` to `7.380s` (6.8×), and daemon
+   leaf-edit median from `49.626s` to `2.689s` (18.5×). Once Cargo's local
+   incremental directory is primed on the first edit, subsequent `fast-release`
+   rebuilds (`1.8s–6.1s`) approach `dev` latency.
+2. **Cold builds remain much slower than `dev`:** Cold `fast-release` builds
+   save ~24% vs `release` on CLI (`100.4s` vs `132.3s`) and daemon (`137.6s` vs
+   `179.8s`), but are still 2.7×–3.8× slower than `dev` (`26.2s` CLI, `51.2s`
+   daemon). Use `dev` for routine compile/test loops and `fast-release` when
+   iterating locally with optimized binaries.
+3. **Runtime and binary size are close to `release`:** `fast-release` inherits
+   `strip = true` and `panic = "unwind"` from `release`, shrinking binaries by
+   ~68–71% compared to `dev` (`67.49 MB` vs `210.83 MB` across all 4 sidecars,
+   within 3.6% of `release`'s `65.14 MB`) and improving daemon CLI startup from
+   `9.96 ms` (`dev`) to `6.46 ms`. Because `opt-level = 2` and `lto = false`
+   forgo cross-crate inlining and `opt-level = 3` optimizations, shipping
+   releases must keep using `release`.
+4. **First-edit incremental priming and Forge store note:** The first edit after
+   a cold `fast-release` build pays a one-time incremental priming cost
+   (`19.6s–54.5s`, exacerbated by concurrent host load on the sidecars run),
+   after which warm edits drop to `1.8s–6.1s`. Across all three profiles,
+   `forge store status` reported `0` Forge incremental sessions under default
+   environment settings, so warm speedups come from Cargo's local incremental
+   cache inside `CARGO_TARGET_DIR`.

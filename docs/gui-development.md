@@ -987,7 +987,10 @@ create signed updater artifacts.
 2. Removes staged sidecars for the other supported target triples so stale
    non-host binaries cannot be bundled accidentally.
 3. Runs `forge build --release -p vertebrae-cli -p vertebrae-daemon -p vtb-gate
-   -p vertebrae-code-scoring-runtime` with Bun (Cargo is available through the fallback), or a debug build when
+   -p vertebrae-code-scoring-runtime` with Bun (Cargo is available through the
+   fallback), a `fast-release` build (`--profile fast-release`) when
+   `SIDECAR_PROFILE=fast-release`, `--fast-release`, or
+   `--profile fast-release` is used, or a debug build when
    `SIDECAR_PROFILE=debug`, `--debug`, or `--profile debug` is used.
 4. Copies the profile's binaries to
    `src-tauri/binaries/<bin>-<target-triple>` — the naming Tauri's
@@ -996,7 +999,9 @@ create signed updater artifacts.
 It is idempotent per profile and Rust driver. If the marker matches both
 settings and the staged copies are at least as new as the source
 binaries in `target/<profile>/`, the rebuild and copy are skipped. Switching
-between debug and release, or between Forge and Cargo, forces a restage.
+between `debug`, `fast-release`, and `release`, or between Forge and Cargo,
+forces a restage. Prebuilt CI staging (`SIDECAR_PREBUILT_DIR`) continues to
+require the `release` profile so shipping and signing behavior stay unchanged.
 
 At bundle time `tauri-build` copies each staged sidecar next to the GUI
 executable, stripping the `-<triple>` suffix. At runtime

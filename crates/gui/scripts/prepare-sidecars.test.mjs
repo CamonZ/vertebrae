@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   readFileSync,
   realpathSync,
@@ -16,6 +17,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  buildSidecarArgs,
   stagePrebuiltBinaries,
   cleanStaleSidecars,
   needsRebuild,
@@ -29,10 +31,52 @@ import {
 test("profileFromArgs defaults to release and honors env/flags", () => {
   assert.equal(profileFromArgs([], {}), "release");
   assert.equal(profileFromArgs([], { SIDECAR_PROFILE: "debug" }), "debug");
+  assert.equal(
+    profileFromArgs([], { SIDECAR_PROFILE: "fast-release" }),
+    "fast-release",
+  );
   assert.equal(profileFromArgs(["--release"], { SIDECAR_PROFILE: "debug" }), "release");
   assert.equal(profileFromArgs(["--debug"], {}), "debug");
+  assert.equal(profileFromArgs(["--fast-release"], {}), "fast-release");
+  assert.equal(
+    profileFromArgs(["--fast-release"], { SIDECAR_PROFILE: "release" }),
+    "fast-release",
+  );
   assert.equal(profileFromArgs(["--profile", "debug"], {}), "debug");
+  assert.equal(
+    profileFromArgs(["--profile", "fast-release"], {}),
+    "fast-release",
+  );
   assert.equal(profileFromArgs(["--profile=release"], {}), "release");
+  assert.equal(
+    profileFromArgs(["--profile=fast-release"], { SIDECAR_PROFILE: "debug" }),
+    "fast-release",
+  );
+});
+
+test("buildSidecarArgs emits the expected Forge/Cargo profile flags", () => {
+  const pkgArgs = [
+    "-p",
+    "vertebrae-cli",
+    "-p",
+    "vertebrae-daemon",
+    "-p",
+    "vtb-gate",
+    "-p",
+    "vertebrae-code-scoring-runtime",
+  ];
+  assert.deepEqual(buildSidecarArgs("debug"), ["build", ...pkgArgs]);
+  assert.deepEqual(buildSidecarArgs("fast-release"), [
+    "build",
+    "--profile",
+    "fast-release",
+    ...pkgArgs,
+  ]);
+  assert.deepEqual(buildSidecarArgs("release"), [
+    "build",
+    "--release",
+    ...pkgArgs,
+  ]);
 });
 
 test("profileFromArgs rejects unsupported profiles", () => {
@@ -91,7 +135,22 @@ test("stagedProfileMatches requires an exact profile marker", (t) => {
 
   writeFileSync(profileMarkerPath(target, stagingDir), "release\n");
   assert.equal(stagedProfileMatches("release", target, stagingDir), true);
+  assert.equal(stagedProfileMatches("fast-release", target, stagingDir), false);
   assert.equal(stagedProfileMatches("debug", target, stagingDir), false);
+
+  writeFileSync(profileMarkerPath(target, stagingDir), "fast-release\nforge\n");
+  assert.equal(
+    stagedProfileMatches("fast-release", target, stagingDir, "forge"),
+    true,
+  );
+  assert.equal(
+    stagedProfileMatches("release", target, stagingDir, "forge"),
+    false,
+  );
+  assert.equal(
+    stagedProfileMatches("debug", target, stagingDir, "forge"),
+    false,
+  );
 });
 
 test("needsRebuild compares source and staged sidecar mtimes", (t) => {
@@ -139,6 +198,8 @@ test("needsRebuild compares source and staged sidecar mtimes", (t) => {
   }
   writeFileSync(profileMarkerPath(target, stagingDir), "release\n");
   assert.equal(needsRebuild(profile, target, suffix, dirs), true);
+  writeFileSync(profileMarkerPath(target, stagingDir), "fast-release\n");
+  assert.equal(needsRebuild(profile, target, suffix, dirs), true);
 });
 
 test("prebuilt hook stages identical executable bytes without invoking Cargo", (t) => {
@@ -178,11 +239,103 @@ test("prebuilt hook stages identical executable bytes without invoking Cargo", (
   }
 });
 
-test("prebuilt staging rejects debug profile and incomplete sets", (t) => {
+test("prebuilt staging rejects non-release profiles and incomplete sets", (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "vertebrae-prebuilt-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const target = "aarch64-apple-darwin";
   const staging = join(root, "staging");
   assert.throws(() => stagePrebuiltBinaries("debug", target, root, staging), /release profile/);
+  assert.throws(
+    () => stagePrebuiltBinaries("fast-release", target, root, staging),
+    /release profile/,
+  );
   assert.throws(() => stagePrebuiltBinaries("release", target, root, staging), /missing prebuilt/);
+});
+
+test("profile switching stages binaries from target/<profile>/ and skips up-to-date reruns", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "vertebrae-profile-switch-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const scriptDir = join(root, "crates/gui/scripts");
+  const binDir = join(root, "fake-bin");
+  mkdirSync(scriptDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+
+  const script = join(scriptDir, "prepare-sidecars.mjs");
+  copyFileSync(new URL("./prepare-sidecars.mjs", import.meta.url), script);
+  copyFileSync(new URL("./local-tools.mjs", import.meta.url), join(scriptDir, "local-tools.mjs"));
+
+  const invocationsPath = join(root, "forge-invocations.log");
+  const fakeForge = join(binDir, "forge");
+  writeFileSync(
+    fakeForge,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(invocationsPath)}, args.join(" ") + "\\n");
+let profile = "debug";
+if (args.includes("--release")) profile = "release";
+const profileIdx = args.indexOf("--profile");
+if (profileIdx !== -1 && args[profileIdx + 1]) profile = args[profileIdx + 1];
+const outDir = path.join(process.cwd(), "target", profile);
+fs.mkdirSync(outDir, { recursive: true });
+for (const bin of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
+  fs.writeFileSync(path.join(outDir, bin), profile + ":" + bin);
+}
+`,
+  );
+  chmodSync(fakeForge, 0o755);
+
+  const target = "aarch64-apple-darwin";
+  const baseEnv = {
+    ...process.env,
+    PATH: `${binDir}:${process.env.PATH ?? ""}`,
+    TAURI_ENV_TARGET_TRIPLE: target,
+    VTB_RUST_DRIVER: "forge",
+  };
+
+  const runPrepare = (args, extraEnv = {}) => {
+    const result = spawnSync(process.execPath, [script, ...args], {
+      env: { ...baseEnv, ...extraEnv },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
+
+  const assertStagedProfile = (expectedProfile) => {
+    const marker = readFileSync(
+      join(root, "crates/gui/src-tauri/binaries", `.sidecar-profile-${target}`),
+      "utf8",
+    );
+    assert.equal(marker, `${expectedProfile}\nforge\n`);
+    for (const bin of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
+      const staged = join(root, "crates/gui/src-tauri/binaries", `${bin}-${target}`);
+      assert.equal(readFileSync(staged, "utf8"), `${expectedProfile}:${bin}`);
+    }
+  };
+
+  // 1. Initial debug staging
+  runPrepare([], { SIDECAR_PROFILE: "debug" });
+  assertStagedProfile("debug");
+
+  // 2. Switch debug -> fast-release forces rebuild and restage
+  runPrepare(["--profile", "fast-release"]);
+  assertStagedProfile("fast-release");
+
+  // 3. Re-running fast-release when up-to-date skips rebuild
+  const skipped = runPrepare(["--fast-release"]);
+  assert.match(skipped.stdout, /fast-release sidecars for .* are up to date; skipping rebuild/);
+  assertStagedProfile("fast-release");
+
+  // 4. Switch fast-release -> release forces rebuild and restage
+  runPrepare(["--release"]);
+  assertStagedProfile("release");
+
+  const invocations = readFileSync(invocationsPath, "utf8").trim().split("\n");
+  assert.equal(invocations.length, 3);
+  assert.match(invocations[0], /^build -p vertebrae-cli/);
+  assert.match(invocations[1], /^build --profile fast-release -p vertebrae-cli/);
+  assert.match(invocations[2], /^build --release -p vertebrae-cli/);
 });
