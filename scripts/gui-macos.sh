@@ -115,7 +115,10 @@ PYTHON
         short_home="/tmp/vtb-home-$key"
         ln -sfn "$app_home" "$short_home"
         export HOME="$short_home" VTB_URL="http://$address" VTB_TOKEN="$SEED_TOKEN"
-        export SIDECAR_PROFILE=debug CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+        # Leave CARGO_INCREMENTAL and CARGO_PROFILE_DEV_DEBUG unset by default
+        # so Forge keeps local incremental compilation fast while reusing
+        # [profile.dev] store units across worktrees; explicit overrides pass through.
+        export SIDECAR_PROFILE="${SIDECAR_PROFILE:-debug}"
         export GUI_DEV_PORT="$port"
         export PATH="$root/target/debug:$HOME/.local/bin:$PATH"
         exec bun run tauri:dev

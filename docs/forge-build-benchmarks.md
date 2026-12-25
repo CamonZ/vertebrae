@@ -227,3 +227,53 @@ compilation/linking, test execution, and `llvm-cov report`:
 - **Tradeoffs:**
   - Disabling DWARF debuginfo (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`) during coverage preserves exact LLVM source-based coverage (`__llvm_covmap`/`__llvm_covfun`), halves `llvm-cov report` time and target disk usage, and shrinks the Forge store by ~20%, at the cost of omitting line numbers in panic backtraces during coverage runs.
   - Retaining compiled third-party dependencies in `target/llvm-cov` keeps ~4.9 GB under `target/` locally while purging all `.profraw`/`.profdata` files and test executables on every run (falling back to a disposable `coverage.XXXXXXXX` temp directory if a concurrent coverage run holds `target/llvm-cov.lock`).
+
+## `CARGO_INCREMENTAL` and Cross-Worktree Cache Reuse (`forge v0.2.3`)
+
+Measured at fixed revision `d6e659a0b3938cddd23f891c9ca32405d5b60c08` on the
+same Apple M5 Max host using `forge v0.2.3 (1a743bd24ca2, stable channel)` and
+`rustc 1.99.1`, with isolated `FORGE_HOME`/`FORGE_STORE`/`CARGO_TARGET_DIR`
+and `--locked --offline` targeting `forge build -p vertebrae-cli --bin vtb`.
+
+| Metric | `CARGO_INCREMENTAL` unset (adopted default) | `CARGO_INCREMENTAL=0` | `CARGO_INCREMENTAL=1` |
+|---|---:|---:|---:|
+| Cold build (s) | **16.111** | 22.521 | 38.263 |
+| No-op median, 3 runs (s) | **0.337** | 0.320 | 0.709 |
+| Leaf edit median, 5 runs (s) | **2.048** | 2.306 | 2.321 |
+| Shared edit median, 5 runs (s) | **2.476** | 8.660 | 4.074 |
+| Cross-worktree clean build (s) | **5.395** | 7.397 | 12.430 |
+| Cross-worktree store reuses | **247 / 247 (100%)** | 247 / 247 (100%) | 242 / 247 (98%) |
+| Clean target disk / `incremental/` (MB) | 804.9 / **0.0** | 796.2 / 0.0 | 961.8 / 210.7 |
+| Target disk after 10 edits / `incremental/` (MB) | 961.9 / 374.1 | 796.2 / 0.0 | 962.1 / 374.1 |
+| `FORGE_STORE` cold → after 10 edits (MB) | **699.9 → 699.9** (`+0` units) | 694.9 → **1,062.2** (`+30` units, `+367.3 MB`) | 556.6 → 556.6 (omits 5 workspace crates) |
+| Cross-worktree w/ `CARGO_PROFILE_DEV_DEBUG=0` (s / reuses) | 22.192 / **0 / 247 (0%)** | 32.194 / **0 / 247 (0%)** | 21.097 / **0 / 247 (0%)** |
+
+### Adopted Default and Tradeoffs
+
+- **Adopted default: leave `CARGO_INCREMENTAL` unset** (Forge's default) and
+  leave `CARGO_PROFILE_DEV_DEBUG` unset (using `Cargo.toml`'s `[profile.dev]`
+  `debug = "line-tables-only"` and `split-debuginfo = "unpacked"`).
+- **Why `unset` beats `0`:** `CARGO_INCREMENTAL=0` slows shared-crate edits by
+  `3.5×` (`8.660s` vs `2.476s`) and stores every transient local edit variant
+  in `FORGE_STORE` (`+367.3 MB` / `+30` units across 10 edits). Leaving it
+  unset keeps local incremental compilation fast while still caching all `247`
+  clean units for `100%` cross-worktree reuse (`5.395s`, `0.0 MB` incremental
+  dir on clean targets). Tradeoff: a checkout with local edits keeps up to
+  `~374 MB` under `target/debug/incremental`.
+- **Why `unset` beats `1`:** Explicit `CARGO_INCREMENTAL=1` prevents Forge from
+  caching the 5 workspace crates (`242` vs `247` stored units), causing every
+  separate worktree to recompile them (`12.430s` vs `5.395s`) and write
+  `210.7 MB` of incremental state on a clean target.
+- **Why `CARGO_PROFILE_DEV_DEBUG=0` was removed from `scripts/gui-macos.sh`:**
+  Overriding `debug` from `[profile.dev]`'s `line-tables-only` to `0` broke
+  Forge store key matching (`0 / 247` reuses, `22.2s–32.2s` full recompile and
+  `2×` store size). Removing the hardcoded override restores `100%` reuse with
+  normal `forge build` / `forge test` / `forge clippy` builds.
+- **Explicit overrides:** `scripts/gui-macos.sh` preserves caller-supplied
+  `CARGO_INCREMENTAL`, `CARGO_PROFILE_DEV_DEBUG`, and `SIDECAR_PROFILE`
+  (defaulting only `SIDECAR_PROFILE` to `debug`).
+- **Stale-binary verification:** Repeated edits to `crates/cli/src/cli_args.rs`
+  verified that `vtb --help` reflects every source change under `unset`, `0`,
+  and `1`. `crates/gui/scripts/prepare-sidecars.mjs` now always invokes Forge
+  before checking whether staged binaries need recopying and honors
+  `CARGO_TARGET_DIR`, so changed Rust inputs never reuse stale staged sidecars.

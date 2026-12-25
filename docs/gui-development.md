@@ -71,8 +71,11 @@ that environment. To reuse your own Claude and Codex logins instead, start with
 `scripts/gui-macos.sh start --use-host-logins`. This links your login
 Keychain, `~/.claude` and `~/.claude.json` into the app home
 and uses `~/.codex`, so the app's Claude and Codex chats also land in your own
-history. The next start without the flag removes those links. The host
-development port defaults to 1420. Set `GUI_DEV_PORT` to use another port.
+history. The next start without the flag removes those links. The launcher leaves `CARGO_INCREMENTAL` and `CARGO_PROFILE_DEV_DEBUG` unset by
+default so Forge keeps local incremental compilation fast while reusing
+`[profile.dev]` store entries across worktrees; explicit caller overrides pass
+through to both Tauri and sidecar builds. The host development port defaults to
+1420. Set `GUI_DEV_PORT` to use another port.
 
 ### Verify daemon isolation on macOS
 
@@ -1012,9 +1015,10 @@ create signed updater artifacts.
    `src-tauri/binaries/<bin>-<target-triple>` — the naming Tauri's
    `externalBin` expects.
 
-It is idempotent per profile and Rust driver. If the marker matches both
-settings and the staged copies are at least as new as the source
-binaries in `target/<profile>/`, the rebuild and copy are skipped. Switching
+For local builds, it always invokes the configured Rust driver first so changed Rust sources or
+environment overrides cannot reuse stale staged binaries. When the build is a
+no-op and the staged copies already match the profile, driver, and binary
+mtimes (honoring `CARGO_TARGET_DIR`), the copy step is skipped. Switching
 between `debug`, `fast-release`, and `release`, or between Forge and Cargo,
 forces a restage. Prebuilt CI staging (`SIDECAR_PREBUILT_DIR`) continues to
 require the `release` profile so shipping and signing behavior stay unchanged.
