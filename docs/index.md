@@ -13,6 +13,7 @@ This index is the source of truth for project documentation entrypoints.
 | [Sacrum Config](SACRUM_CONFIG.md) | Global config file, project matching, and environment overrides |
 | [GUI Development](gui-development.md) | Tauri + React development, scripts, frontend state, real-time sync |
 | [Testing](testing.md) | Local test commands, coverage, linting, and acceptance-test constraints |
+| [Forge Build Benchmarks](forge-build-benchmarks.md) | Reproducible macOS Forge edit-to-run benchmarks and Ubuntu 24.04 CI critical-path timings |
 | [Git Hooks](git-hooks.md) | Pre-commit hook setup and checks |
 | [Skills Audit](skills-audit.md) | Installed skill inventory, live-help validation policy, and Sacrum parity findings |
 | [Agent Session Contract](agent-session-contract.md) | Assignment scope, authorization, verification, and handoff |
