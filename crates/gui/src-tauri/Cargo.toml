@@ -63,6 +63,7 @@ opentelemetry-appender-tracing = "0.32"
 futures = "0.3"
 
 # Workspace dependencies
+vertebrae-chat-intelligence = { path = "../../chat-intelligence", features = ["specta"] }
 vertebrae-chat-runtime = { path = "../../chat-runtime", features = ["specta"] }
 vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] }
 vertebrae-core = { path = "../../core", features = ["specta"] }
