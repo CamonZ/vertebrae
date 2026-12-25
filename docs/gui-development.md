@@ -18,16 +18,32 @@ bun run tauri:dev
 
 Install Rust through rustup, Node.js for the GUI's Node-based tooling, and
 [Bun 1.4.2](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.2). Run
-`scripts/setup.sh` at the repository root. It installs Forge v0.1.8 using a
-pinned installer revision and verifies that Forge can load the workspace's
-Rust 1.99.1 backend. Add `${FORGE_HOME:-$HOME/.forge}/bin` to your shell's
-`PATH`.
+`scripts/setup.sh` at the repository root (or `scripts/install-forge.sh`
+directly). It installs Forge v0.2.3 using the pinned installer revision
+`1a743bd24ca2e8a974fd0e7007f985ef19d27873`, skips re-downloading when
+`forge --forge-version` already matches, and runs `forge doctor` to verify that
+Forge can load the workspace's Rust 1.99.1 backend. Add
+`${FORGE_HOME:-$HOME/.forge}/bin` to your shell's `PATH`.
 
 The Forge release supports Apple Silicon macOS and glibc Linux on x86-64 and
 ARM64. Use `forge` for every Rust command: `forge build`, `forge run`,
 `forge test`, `forge fmt`, `forge clippy` and `forge llvm-cov`. Only on other
 hosts, or to troubleshoot a local build, export `VTB_RUST_DRIVER=cargo` before
 setup and the local scripts, and run the same subcommands with `cargo`.
+
+**Cache compatibility and rollback:** Locally, Forge keys compiled units and
+native C/C++ objects in `${FORGE_HOME:-$HOME/.forge}/{store,native-cache}` by
+toolchain and backend identity, so upgrading or downgrading Forge in place
+preserves the store without corrupting existing entries; inspect reuse with
+`forge store status` and prune stale entries with
+`forge store gc --older-than 7d`. In CI (`.github/workflows/ci.yml`,
+`release-build.yml`, and `acceptance-build.yml`), cache keys and restore-keys
+hash `scripts/install-forge.sh`, so changing the pin starts a clean cache
+namespace for the new version on `master` and avoids cross-version cache
+clobbering. To roll back to the previous pin (`v0.1.8` /
+`971009de17c8291a6086274a6cd971573eedddd0`), revert `scripts/install-forge.sh`
+and `docker/gui-test-runner.Dockerfile` (which restores the prior CI cache key
+namespace) and re-run `scripts/install-forge.sh` locally.
 
 Use `bun install --frozen-lockfile` for local installs and `bun run <script>`
 for GUI commands. Keep Node available for scripts that invoke it explicitly.

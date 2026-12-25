@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-forge_version=v0.1.8
-forge_revision=971009de17c8291a6086274a6cd971573eedddd0
+forge_version=v0.2.3
+forge_revision=1a743bd24ca2e8a974fd0e7007f985ef19d27873
 export FORGE_HOME="${FORGE_HOME:-$HOME/.forge}"
 export PATH="$FORGE_HOME/bin:$PATH"
 
