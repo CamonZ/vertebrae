@@ -136,23 +136,27 @@ jobs:
           fi
           {
             echo "CCACHE_DIR=$RUNNER_TEMP/llvm-cov-ccache"
-            echo 'CCACHE_MAXSIZE=500M'
+            echo 'CCACHE_MAXSIZE=1G'
             echo 'CCACHE_COMPILERCHECK=content'
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo 'CCACHE_NOHASHDIR=1'
             echo 'CMAKE_C_COMPILER_LAUNCHER=ccache'
             echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache'
           } >> "$GITHUB_ENV"
 
-      - name: Restore Forge and native coverage caches
+      - name: Restore Cargo, Forge, and native coverage caches
         id: coverage-cache
         uses: actions/cache/restore@v4
         with:
           path: |
+            ~/.cargo/registry
+            ~/.cargo/git
             ~/.forge/store
             ${{ runner.temp }}/llvm-cov-ccache
-          key: coverage-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: coverage-forge-v2-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            coverage-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
-            coverage-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', 'scripts/install-forge.sh') }}-${{ runner.arch }}-
+            coverage-forge-v2-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
+            coverage-forge-v2-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-
 
       - name: Run instrumented tests and require 75% line coverage
         run: |
@@ -170,11 +174,17 @@ jobs:
             ccache --show-stats
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save Forge and native coverage caches
+      - name: Prune Forge cache on master
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.coverage-cache.outputs.cache-hit != 'true'
+        run: forge store gc --older-than 7d
+
+      - name: Save Cargo, Forge, and native coverage caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.coverage-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
+            ~/.cargo/registry
+            ~/.cargo/git
             ~/.forge/store
             ${{ runner.temp }}/llvm-cov-ccache
           key: ${{ steps.coverage-cache.outputs.cache-primary-key }}

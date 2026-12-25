@@ -206,3 +206,24 @@ Per-sidecar binary sizes (MB):
    `forge store status` reported `0` Forge incremental sessions under default
    environment settings, so warm speedups come from Cargo's local incremental
    cache inside `CARGO_TARGET_DIR`.
+
+## Instrumented Rust Coverage Profiling (`edaf8990`)
+
+Profiled `scripts/validate.sh rust-coverage` and `.github/workflows/ci.yml`
+(`Rust coverage`) across cold and warm runs, separating cache transfer,
+compilation/linking, test execution, and `llvm-cov report`:
+
+- **CI baseline (`master` cold `51824258630` vs warm PR `51825931072`):**
+  - Cold: `0.3s` restore, `365.6s` compile+link (`0/536` Forge hits; `llama-cpp-sys-2` `226.7s`), `131.6s` test exec, `20.8s` report (`518.1s` coverage step; `6.8s` save).
+  - Warm PR (no Rust changes): `14.1s` restore (`835 MB`), `484.1s` compile+link (`204/536` Forge hits, `332` compiled; `llama-cpp-sys-2` `336.0s` due to `ccache` hashing random `coverage.XXXXXXXX` paths), `160.5s` test exec, `27.8s` report (`672.4s` coverage step).
+- **Local macOS before vs after (isolated `FORGE_STORE`, Apple M5 Max):**
+  - **Baseline (`coverage.XXXXXXXX`, default flags):**
+    - Cold: `121.56s` compile+link, `237.54s` test exec, `86.49s` report (`445.60s` total; `858.4 MB` store; `11,038.4 MB` target).
+    - Warm: `123.38s` compile+link (`181/329` Forge hits, `90.1s` skipped; `359/700` C/C++ hits; `91` incremental misses + `148` path-key misses), `237.79s` test exec, `82.82s` report (`443.99s` total; `884.1 MB` store).
+  - **After (`target/llvm-cov` with stale executable/profraw purge + `CARGO_INCREMENTAL=0` + `CARGO_PROFILE_{DEV,TEST}_DEBUG=0`):**
+    - Cold: `93.52s` compile+link (**-23.1%**; `702.1 MB` store **-18.2%**; `4,876.7 MB` target **-55.8%**).
+    - Warm fresh target (simulating CI): `332/332` storable Forge hits (**100%**, `279.4s` skipped — **3.1x** baseline) and `679/679` C/C++ hits (**100%**).
+    - Local warm (reusing `target/llvm-cov` after deleting stale test executables and `.profraw`): `28.20s` compile+link (**-77.1%** / **4.4x faster**), `198.11s` test exec, `44.55s` report (**-46.2%**), `270.86s` total (**-39.0%**), preserving exact workspace counts (`126,387` lines, `87.22%` >= 75%).
+- **Tradeoffs:**
+  - Disabling DWARF debuginfo (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`) during coverage preserves exact LLVM source-based coverage (`__llvm_covmap`/`__llvm_covfun`), halves `llvm-cov report` time and target disk usage, and shrinks the Forge store by ~20%, at the cost of omitting line numbers in panic backtraces during coverage runs.
+  - Retaining compiled third-party dependencies in `target/llvm-cov` keeps ~4.9 GB under `target/` locally while purging all `.profraw`/`.profdata` files and test executables on every run (falling back to a disposable `coverage.XXXXXXXX` temp directory if a concurrent coverage run holds `target/llvm-cov.lock`).

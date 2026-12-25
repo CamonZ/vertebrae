@@ -49,6 +49,45 @@ run_rust_checks() {
   time "$rust_driver" test --locked -p gui --lib
 }
 
+clean_coverage_outputs() {
+  local cov_dir=$1
+  if [[ -d "$cov_dir" ]]; then
+    find "$cov_dir" -maxdepth 2 \( -name '*.profraw' -o -name '*.profdata' \) -delete
+  fi
+  local dir
+  for dir in "$cov_dir/debug" "$cov_dir/debug/deps" "$cov_dir/debug/examples"; do
+    if [[ -d "$dir" ]]; then
+      # Remove stale binaries and test executables so deleted/renamed tests or
+      # excluded crates cannot contribute to llvm-cov report while keeping
+      # third-party rlibs and build-script outputs warm across runs.
+      find "$dir" -maxdepth 1 -type f -perm -u+x \
+        ! -name '*.a' ! -name '*.d' ! -name '*.dylib' \
+        ! -name '*.rlib' ! -name '*.rmeta' ! -name '*.so' \
+        -delete
+    fi
+  done
+}
+
+acquire_coverage_lock() {
+  local lock_dir=$1
+  if mkdir "$lock_dir" 2>/dev/null; then
+    printf '%s\n' "$$" > "$lock_dir/pid"
+    return 0
+  fi
+  if [[ -f "$lock_dir/pid" ]]; then
+    local holder
+    holder=$(cat "$lock_dir/pid" 2>/dev/null || true)
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+      rm -rf "$lock_dir"
+      if mkdir "$lock_dir" 2>/dev/null; then
+        printf '%s\n' "$$" > "$lock_dir/pid"
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
 run_rust_coverage() (
   local packages=(--workspace --exclude gui --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance)
   if [[ $rust_driver == cargo ]]; then
@@ -56,12 +95,35 @@ run_rust_coverage() (
     return
   fi
 
-  # Isolate test executables and profiles so stale binaries cannot affect the gate.
+  # Use a stable, isolated coverage target directory so Forge store keys and
+  # native compiler caches hit across runs, while purging stale profiles and
+  # test executables before every invocation. Fall back to a disposable temp
+  # directory if another coverage run holds the lock in the same checkout.
   local target_parent=${CARGO_TARGET_DIR:-"$repo_root/target"}
   mkdir -p "$target_parent"
-  CARGO_TARGET_DIR=$(mktemp -d "$(cd "$target_parent" && pwd)/coverage.XXXXXXXX")
+  local target_parent_abs
+  target_parent_abs=$(cd "$target_parent" && pwd)
+  local stable_dir="$target_parent_abs/llvm-cov"
+  local lock_dir="$stable_dir.lock"
+
+  if [[ "${VTB_COVERAGE_ISOLATED_TEMP:-0}" != "1" ]] && acquire_coverage_lock "$lock_dir"; then
+    CARGO_TARGET_DIR="$stable_dir"
+    mkdir -p "$CARGO_TARGET_DIR"
+    trap 'rm -rf "$lock_dir"' EXIT
+    clean_coverage_outputs "$CARGO_TARGET_DIR"
+  else
+    CARGO_TARGET_DIR=$(mktemp -d "$target_parent_abs/coverage.XXXXXXXX")
+    trap 'rm -rf "$CARGO_TARGET_DIR"' EXIT
+  fi
   export CARGO_TARGET_DIR
-  trap 'rm -rf "$CARGO_TARGET_DIR"' EXIT
+
+  # Disable incremental compilation (enables Forge store reuse of workspace
+  # units) and DWARF debuginfo (LLVM source-based coverage uses covmap/covfun
+  # sections directly, cutting link time, report time, and cache size).
+  export CARGO_INCREMENTAL=0
+  export CARGO_PROFILE_DEV_DEBUG=0
+  export CARGO_PROFILE_TEST_DEBUG=0
+
   local coverage_env
   coverage_env=$("$rust_driver" llvm-cov show-env --sh --no-rustc-wrapper)
   eval "$coverage_env"
