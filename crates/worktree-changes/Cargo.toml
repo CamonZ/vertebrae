@@ -18,6 +18,9 @@ specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
 tracing = "0.1"
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
 [dev-dependencies]
 vertebrae-core = { path = "../core", features = ["test-support"] }
 async-trait = "0.1"
