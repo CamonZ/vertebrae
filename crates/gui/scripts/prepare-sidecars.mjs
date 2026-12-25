@@ -8,9 +8,11 @@
 // CI: SIDECAR_PREBUILT_DIR stages outputs from the current release matrix job
 // without running Cargo. Missing prebuilt outputs fail rather than rebuilding.
 //
-// Profile: defaults to `release`. Set SIDECAR_PROFILE=debug to build and
-// stage debug binaries instead — used by the GUI acceptance Docker build,
-// which compiles everything in debug for speed.
+// Profile: defaults to `release`. Set SIDECAR_PROFILE=debug or
+// SIDECAR_PROFILE=fast-release to build and stage those profiles instead —
+// `debug` is used by the GUI acceptance Docker build and local `tauri:dev`,
+// while `fast-release` uses the local optimized Cargo profile for faster
+// rebuilds than full `release`.
 //
 // Idempotency: if the staged profile and Rust driver match and the copies are
 // at least as new as the source binaries in `target/<profile>/`, the script
@@ -53,6 +55,8 @@ const tauriDir = join(guiDir, "src-tauri");
 const workspaceRoot = resolve(guiDir, "..", "..");
 const stagingDir = join(tauriDir, "binaries");
 
+const SUPPORTED_PROFILES = new Set(["debug", "fast-release", "release"]);
+
 function profileFromArgs(argv = process.argv.slice(2), env = process.env) {
   let profile = env.SIDECAR_PROFILE || "release";
 
@@ -60,12 +64,16 @@ function profileFromArgs(argv = process.argv.slice(2), env = process.env) {
     const arg = argv[index];
     if (arg === "--debug") {
       profile = "debug";
+    } else if (arg === "--fast-release") {
+      profile = "fast-release";
     } else if (arg === "--release") {
       profile = "release";
     } else if (arg === "--profile") {
       const value = argv[index + 1];
       if (!value) {
-        throw new Error("--profile requires `debug` or `release`");
+        throw new Error(
+          "--profile requires `debug`, `fast-release`, or `release`",
+        );
       }
       profile = value;
       index += 1;
@@ -76,7 +84,7 @@ function profileFromArgs(argv = process.argv.slice(2), env = process.env) {
     }
   }
 
-  if (profile !== "debug" && profile !== "release") {
+  if (!SUPPORTED_PROFILES.has(profile)) {
     throw new Error(`unsupported sidecar profile: ${profile}`);
   }
 
@@ -194,7 +202,7 @@ function cleanStaleSidecars(target, dir = stagingDir) {
   }
 }
 
-function buildSidecars(profile, driver) {
+function buildSidecarArgs(profile) {
   const args = [
     "build",
     "-p",
@@ -208,7 +216,14 @@ function buildSidecars(profile, driver) {
   ];
   if (profile === "release") {
     args.splice(1, 0, "--release");
+  } else if (profile === "fast-release") {
+    args.splice(1, 0, "--profile", "fast-release");
   }
+  return args;
+}
+
+function buildSidecars(profile, driver) {
+  const args = buildSidecarArgs(profile);
   console.log(`[prepare-sidecars] ${driver} ${args.join(" ")}`);
   const result = spawnSync(driver, args, {
     cwd: workspaceRoot,
@@ -309,6 +324,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 }
 
 export {
+  buildSidecarArgs,
   stagePrebuiltBinaries,
   cleanStaleSidecars,
   needsRebuild,
