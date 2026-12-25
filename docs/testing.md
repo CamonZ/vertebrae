@@ -13,8 +13,8 @@ scripts/validate.sh formal # both formal checks
 scripts/validate.sh       # full completion profile
 ```
 
-CI runs `scripts/validate.sh rust-checks` and `scripts/validate.sh rust-coverage`
-in parallel. The checks job uses a digest-pinned Linux GUI runner for its Tauri
+CI runs `scripts/validate.sh rust-checks`, `scripts/validate.sh rust-coverage`,
+and `scripts/validate.sh tla-conform` in parallel. The checks job uses a digest-pinned Linux GUI runner for its Tauri
 system dependencies. It restores Cargo downloads and Forge's Rust and native
 object stores. It reuses compatible entries across lockfile changes and saves
 updated caches on `master`. The job summary records the restored key and store
@@ -24,8 +24,11 @@ driver for compilation. Formatting runs through the selected driver and its
 rustfmt component. Coverage runs the tests with Forge's LLVM backend. CI caches
 instrumented Rust units in the Forge store and native objects with ccache.
 cargo-llvm-cov supplies the instrumentation flags and generates the report.
-It keeps the workspace-wide 75% line threshold. Both jobs
-must pass `Check & Test`. The local `rust` profile runs both Rust jobs' checks.
+It keeps the workspace-wide 75% line threshold. Rust trace conformance
+(`TLA+ trace conformance`) runs independently on Ubuntu 24.04 with Forge and its
+own Cargo and Forge object caches without waiting for coverage completion. All
+three jobs must pass `Check & Test`. The local `rust`, `tla-conform`, `formal`,
+and `full` profiles remain unchanged.
 
 The script resolves paths from the repository root, fails on the first failed
 profile command, and does not run acceptance tests or mutate the local Sacrum
@@ -695,10 +698,10 @@ python3 scripts/acceptance.py gui --prebuilt "$PWD/test-output/gui-runtime/runti
 
 Acceptance producers restore Cargo and Bun downloads, the Forge store, and the
 native object cache. Each producer builds in a job-private target directory.
-Pushes to `master` can save a new cache. CI Rust checks, acceptance producers
-and release builds expire Forge store entries older than seven days before
-saving. The previous 2 GB limit removed recently compiled units from larger
-stores even when it freed very few bytes.
+Pushes to `master` can save a new cache. CI Rust checks, TLA+ trace conformance,
+acceptance producers and release builds expire Forge store entries older than
+seven days before saving. The previous 2 GB limit removed recently compiled units
+from larger stores even when it freed very few bytes.
 
 For a warm-run comparison, check the matched restore key, the Forge reuse count
 at the start and end of the job, and the units and bytes removed by GC. Compare

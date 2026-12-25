@@ -159,9 +159,6 @@ jobs:
           ccache --zero-stats
           scripts/validate.sh rust-coverage
 
-      - name: Run TLA+ Rust trace conformance checks
-        run: scripts/validate.sh tla-conform
-
       - name: Record coverage cache use
         if: always() && steps.coverage-cache.outcome == 'success'
         env:
@@ -181,6 +178,71 @@ jobs:
             ~/.forge/store
             ${{ runner.temp }}/llvm-cov-ccache
           key: ${{ steps.coverage-cache.outputs.cache-primary-key }}
+
+  rust-tla-conform:
+    name: TLA+ trace conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FORGE_NATIVE_CACHE: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - name: Install Forge
+        run: |
+          scripts/install-forge.sh
+          echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Cargo downloads and Forge objects
+        id: tla-conform-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.forge/store
+            ~/.forge/native-cache
+          key: tla-conform-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            tla-conform-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
+            tla-conform-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-
+
+      - name: Run TLA+ Rust trace conformance checks
+        run: scripts/validate.sh tla-conform
+
+      - name: Record conformance cache use
+        if: always() && steps.tla-conform-cache.outcome == 'success'
+        env:
+          RESTORED_KEY: ${{ steps.tla-conform-cache.outputs.cache-matched-key }}
+        run: |
+          {
+            echo '### TLA+ trace conformance cache'
+            printf 'Restored key: %s\n' "${RESTORED_KEY:-none}"
+            if command -v forge >/dev/null; then
+              echo
+              echo '```text'
+              forge store status
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prune Forge cache on master
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tla-conform-cache.outputs.cache-hit != 'true'
+        run: forge store gc --older-than 7d
+
+      - name: Save Cargo downloads and Forge objects on master
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tla-conform-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.forge/store
+            ~/.forge/native-cache
+          key: ${{ steps.tla-conform-cache.outputs.cache-primary-key }}
 
   gui-static:
     name: GUI static checks
@@ -203,8 +265,8 @@ jobs:
           bun run --bun typecheck
           bun run --bun typecheck:strict
         working-directory: crates/gui
-      - name: Test acceptance orchestration contracts
-        run: python3 -m unittest discover -s scripts/tests -p 'test_acceptance*.py'
+      - name: Test CI and acceptance orchestration contracts
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
   gui-tests:
     name: GUI tests (${{ matrix.shard }}/4)
@@ -295,7 +357,7 @@ jobs:
   ci:
     name: Check & Test
     if: always()
-    needs: [rust, rust-coverage, gui-static, gui-tests, lean-build, formal-lean, formal-tla]
+    needs: [rust, rust-coverage, rust-tla-conform, gui-static, gui-tests, lean-build, formal-lean, formal-tla]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every validation job
