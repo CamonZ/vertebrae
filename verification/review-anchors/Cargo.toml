@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "review_anchors"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../crates/review-engine/src/anchor_math.rs"

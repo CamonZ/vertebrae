@@ -66,6 +66,7 @@ futures = "0.3"
 vertebrae-chat-intelligence = { path = "../../chat-intelligence", features = ["specta"] }
 vertebrae-chat-runtime = { path = "../../chat-runtime", features = ["specta"] }
 vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] }
+vertebrae-review-engine = { path = "../../review-engine", features = ["specta"] }
 vertebrae-core = { path = "../../core", features = ["specta"] }
 vertebrae-github = { path = "../../github" }
 vertebrae-harness = { path = "../../harness" }

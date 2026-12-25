@@ -1,188 +1,30 @@
-//! GitHub reads and writes for chat worktree branches. Nothing here keeps
-//! PR state: the frontend owns each chat's linked PR and asks, per remote,
-//! for the open PRs of the branches it watches and for the linked PRs with
-//! their checks. Checkout discovery reads HEAD. Subsequent reads and writes
-//! use the caller's explicit branch and PR identity.
+//! Thin Tauri command wrappers over `vertebrae_review_engine::github` and
+//! `vertebrae_review_engine::review_story`.
 
 use crate::{
     helpers::find_gh_binary_with_shell_environment, shell_environment::user_shell_environment,
 };
-use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::OnceLock};
-use vertebrae_github::{
-    GhCliAuth, GitHubClient, GitHubError, GitHubToken, PullRequestState, PullRequestSummary,
+use std::{path::PathBuf, sync::Arc};
+use tauri::State;
+use vertebrae_github::GhCliAuth;
+use vertebrae_review_engine::github::{
+    checks, fetch_review_threads, load_pr_changes_for_worktree, map_worktree_threads,
+    require_git_context, resolve_checkout_github, write_review_thread, GitHubLookup, PrLookup,
 };
 
-mod checks;
-mod git_context;
-use checks::PrLookup;
-pub use checks::{
-    GithubBranchPrs, GithubCheckCancel, GithubCheckOutcome, GithubCheckRerun, GithubCheckStatus,
-    GithubOpenPrsPoll, GithubPolledPr, GithubPolledPrResult, GithubPrCheck, GithubPrChecks,
-    GithubPrPollBatch, GithubPrPollRequest, GithubRemotePoll,
+pub use vertebrae_review_engine::github::{
+    GithubAnchoredThread, GithubBranchPrs, GithubCheckCancel, GithubCheckOutcome, GithubCheckRerun,
+    GithubCheckStatus, GithubErrorKind, GithubFailure, GithubOpenPrsPoll, GithubPolledPr,
+    GithubPolledPrResult, GithubPrCheck, GithubPrChecks, GithubPrPollBatch, GithubPrPollRequest,
+    GithubPrReviewThreads, GithubPrState, GithubPullRequest, GithubRemotePoll, GithubReviewAuthor,
+    GithubReviewComment, GithubReviewThread, GithubSnippetLine, GithubThreadAnchor,
+    GithubThreadMappingRequest, GithubThreadPlacement, GithubThreadPosition, GithubThreadWrite,
+    GithubThreadWritten, GithubUnplaceableReason, LineRange, LocalLines, LocalWork, PrChanges,
+    PublishedPr, ReviewThreadsCache, WorktreeGithub,
 };
-pub use git_context::WorktreeGithub;
-use git_context::{push_remote_candidates, require_git_context};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum GithubPrState {
-    Open,
-    Draft,
-    Merged,
-    Closed,
-}
-
-impl From<PullRequestState> for GithubPrState {
-    fn from(state: PullRequestState) -> Self {
-        match state {
-            PullRequestState::Open => Self::Open,
-            PullRequestState::Draft => Self::Draft,
-            PullRequestState::Merged => Self::Merged,
-            PullRequestState::Closed => Self::Closed,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GithubPullRequest {
-    pub owner: String,
-    pub repo: String,
-    pub number: u32,
-    pub title: String,
-    pub state: GithubPrState,
-    pub head_ref: String,
-    pub head_repo: Option<String>,
-    pub base_ref: String,
-    pub url: String,
-    pub author: Option<String>,
-    pub updated_at: Option<String>,
-}
-
-impl GithubPullRequest {
-    pub(super) fn from_summary(
-        owner: &str,
-        repo: &str,
-        pr: &PullRequestSummary,
-    ) -> Result<Self, GithubFailure> {
-        let number = u32::try_from(pr.number).map_err(|_| {
-            GithubFailure::other(format!(
-                "Pull request number {} exceeds supported range",
-                pr.number
-            ))
-        })?;
-        Ok(Self {
-            owner: owner.to_string(),
-            repo: repo.to_string(),
-            number,
-            title: pr.title.clone(),
-            state: pr.state.into(),
-            head_ref: pr.head_ref.clone(),
-            head_repo: pr.head_repo.clone(),
-            base_ref: pr.base_ref.clone(),
-            url: pr.url.clone(),
-            author: pr.author.clone(),
-            updated_at: pr.updated_at.clone(),
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum GithubErrorKind {
-    GhMissing,
-    AuthExpired,
-    RateLimited,
-    NotFound,
-    /// GitHub refused: retrying cannot help.
-    Forbidden,
-    /// The request is invalid and was refused before it was sent:
-    /// resending it unchanged cannot help.
-    Rejected,
-    /// The request went out but its outcome is unknown (no answer in time,
-    /// a dropped connection, a server error, or an answer that does not
-    /// confirm the write): a write may have been applied, so check before
-    /// resending.
-    Ambiguous,
-    /// A transient failure the request never got past: retrying may help.
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GithubFailure {
-    pub kind: GithubErrorKind,
-    pub message: String,
-    pub retry_after_secs: Option<u32>,
-}
-
-impl GithubFailure {
-    pub(super) fn other(message: impl Into<String>) -> Self {
-        Self {
-            kind: GithubErrorKind::Other,
-            message: message.into(),
-            retry_after_secs: None,
-        }
-    }
-}
-
-impl From<&GitHubError> for GithubFailure {
-    fn from(err: &GitHubError) -> Self {
-        let (kind, retry_after_secs) = match err {
-            GitHubError::GhMissing => (GithubErrorKind::GhMissing, None),
-            GitHubError::AuthExpired { .. } => (GithubErrorKind::AuthExpired, None),
-            GitHubError::RateLimited {
-                retry_after_secs, ..
-            } => (
-                GithubErrorKind::RateLimited,
-                retry_after_secs.map(|secs| u32::try_from(secs).unwrap_or(u32::MAX)),
-            ),
-            GitHubError::NotFound { .. } => (GithubErrorKind::NotFound, None),
-            GitHubError::Forbidden { .. } => (GithubErrorKind::Forbidden, None),
-            // Each may have been applied: the caller checks before resending.
-            GitHubError::Timeout { .. }
-            | GitHubError::Interrupted { .. }
-            | GitHubError::Unconfirmed { .. } => (GithubErrorKind::Ambiguous, None),
-            // Refused before anything was sent: resending it unchanged
-            // cannot help.
-            GitHubError::InvalidInput { .. } => (GithubErrorKind::Rejected, None),
-            // A write classifies its own post-send failures as unconfirmed;
-            // these remain for reads and writes GitHub did not apply.
-            GitHubError::GhFailed { .. }
-            | GitHubError::Network { .. }
-            | GitHubError::Http { .. }
-            | GitHubError::GraphQl { .. }
-            | GitHubError::Decode { .. } => (GithubErrorKind::Other, None),
-        };
-        Self {
-            kind,
-            message: err.to_string(),
-            retry_after_secs,
-        }
-    }
-}
-
-impl From<GitHubError> for GithubFailure {
-    fn from(err: GitHubError) -> Self {
-        Self::from(&err)
-    }
-}
-
-/// Production lookups: one shared HTTP client; the token is resolved lazily,
-/// at most once per command, and only if GitHub is actually queried.
-#[derive(Default)]
-struct GitHubLookup {
-    token: tokio::sync::OnceCell<Result<GitHubToken, GitHubError>>,
-}
-
-fn shared_client() -> Result<&'static GitHubClient, GitHubError> {
-    static CLIENT: OnceLock<Result<GitHubClient, GitHubError>> = OnceLock::new();
-    CLIENT
-        .get_or_init(GitHubClient::new)
-        .as_ref()
-        .map_err(Clone::clone)
-}
+mod review_story;
+pub use review_story::*;
 
 fn user_gh_auth() -> GhCliAuth {
     let shell = user_shell_environment();
@@ -194,48 +36,27 @@ fn user_gh_auth() -> GhCliAuth {
     }
 }
 
-async fn resolve_user_token() -> Result<GitHubToken, GitHubError> {
-    let auth = tokio::task::spawn_blocking(user_gh_auth)
-        .await
-        .map_err(|err| GitHubError::GhFailed {
-            message: format!("Could not prepare GitHub CLI lookup: {err}"),
-        })?;
-    auth.resolve().await
+fn github_lookup() -> GitHubLookup {
+    GitHubLookup::with_auth_factory(Arc::new(user_gh_auth))
 }
 
-impl GitHubLookup {
-    async fn session(&self) -> Result<(&'static GitHubClient, GitHubToken), GitHubError> {
-        let client = shared_client()?;
-        let token = self.token.get_or_init(resolve_user_token).await.clone()?;
-        Ok((client, token))
-    }
-}
-
-/// The checked-out branch and where its PRs live on GitHub, from local Git.
-/// Uses the supplied branch if HEAD has no branch. The repository's default
-/// branch and non-GitHub worktrees are `not_applicable`.
 #[tauri::command]
 #[specta::specta]
 pub async fn resolve_worktree_github(
     worktree_path: String,
     branch: String,
 ) -> Result<WorktreeGithub, GithubFailure> {
-    git_context::resolve_checkout_github(worktree_path, branch).await
+    resolve_checkout_github(worktree_path, branch).await
 }
 
-/// One round of PR polling: per remote, the open PRs of the given branches
-/// and the given PRs with their checks. Remotes are read concurrently.
 #[tauri::command]
 #[specta::specta]
 pub async fn poll_github_prs(
     requests: Vec<GithubPrPollRequest>,
 ) -> Result<GithubPrPollBatch, GithubFailure> {
-    Ok(checks::poll(requests, &GitHubLookup::default()).await)
+    Ok(checks::poll(requests, &github_lookup()).await)
 }
 
-/// Open pull requests in `repo` (one of the worktree's GitHub remotes;
-/// defaults to the base repository), most recently updated first, for
-/// linking `branch` by hand.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_github_open_prs(
@@ -245,7 +66,7 @@ pub async fn list_github_open_prs(
 ) -> Result<Vec<GithubPullRequest>, GithubFailure> {
     let ctx = require_git_context(worktree_path, branch).await?;
     let repo = ctx.remote(repo.as_deref())?;
-    GitHubLookup::default()
+    github_lookup()
         .open_prs(repo, checks::OPEN_PR_PAGES)
         .await?
         .prs
@@ -254,8 +75,6 @@ pub async fn list_github_open_prs(
         .collect()
 }
 
-/// PR `pr_number` in `repo` (one of the worktree's GitHub remotes; defaults
-/// to the base repository), read before the frontend links it.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_github_pr(
@@ -271,15 +90,12 @@ pub async fn get_github_pr(
     }
     let ctx = require_git_context(worktree_path, branch).await?;
     let repo = ctx.remote(repo.as_deref())?;
-    let pr = GitHubLookup::default()
+    let pr = github_lookup()
         .pull_request(repo, u64::from(pr_number))
         .await?;
     GithubPullRequest::from_summary(&repo.owner, &repo.repo, &pr)
 }
 
-/// Re-run one failed GitHub Actions job (`checkId` from [`poll_github_prs`])
-/// of PR `pr_number` in `repo`, which must be a GitHub remote of the
-/// worktree. Posts to GitHub.
 #[tauri::command]
 #[specta::specta]
 pub async fn rerun_github_pr_check(
@@ -291,12 +107,9 @@ pub async fn rerun_github_pr_check(
 ) -> Result<(), GithubFailure> {
     let ctx = require_git_context(worktree_path, branch).await?;
     let repo = ctx.remote(Some(&repo))?;
-    checks::rerun_check(repo, pr_number, &check_id, &GitHubLookup::default()).await
+    checks::rerun_check(repo, pr_number, &check_id, &github_lookup()).await
 }
 
-/// Cancel the GitHub Actions workflow run of a queued or running job
-/// (`checkId` from [`poll_github_prs`]); every job in that run stops.
-/// Posts to GitHub.
 #[tauri::command]
 #[specta::specta]
 pub async fn cancel_github_pr_check(
@@ -308,10 +121,9 @@ pub async fn cancel_github_pr_check(
 ) -> Result<(), GithubFailure> {
     let ctx = require_git_context(worktree_path, branch).await?;
     let repo = ctx.remote(Some(&repo))?;
-    checks::cancel_check(repo, pr_number, &check_id, &GitHubLookup::default()).await
+    checks::cancel_check(repo, pr_number, &check_id, &github_lookup()).await
 }
 
-/// The local remote-tracking commit `branch` is pushed to; never queries GitHub.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_worktree_published_head(
@@ -325,12 +137,76 @@ pub async fn get_worktree_published_head(
     .map_err(|err| GithubFailure::other(format!("Git lookup task failed: {err}")))
 }
 
-mod pr_changes;
-mod review_story;
-mod review_threads;
-pub use pr_changes::*;
-pub use review_story::*;
-pub use review_threads::*;
+#[tauri::command]
+#[specta::specta]
+pub async fn load_pr_changes(
+    worktree_path: String,
+    branch: String,
+    pr: PublishedPr,
+) -> Result<PrChanges, GithubFailure> {
+    load_pr_changes_for_worktree(worktree_path, branch, pr).await
+}
 
-#[cfg(test)]
-mod tests;
+#[tauri::command]
+#[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
+pub async fn get_github_pr_review_threads(
+    cache: State<'_, ReviewThreadsCache>,
+    worktree_path: String,
+    branch: String,
+    repo: String,
+    pr_number: u32,
+    refresh: Option<bool>,
+) -> Result<GithubPrReviewThreads, GithubFailure> {
+    if pr_number == 0 {
+        return Err(GithubFailure::other(
+            "Pull request number must be greater than zero",
+        ));
+    }
+    let ctx = require_git_context(worktree_path, branch).await?;
+    let repo = ctx.remote(Some(&repo))?;
+    fetch_review_threads(
+        &cache,
+        repo,
+        pr_number,
+        refresh.unwrap_or(false),
+        &github_lookup(),
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
+pub async fn write_github_pr_review_thread(
+    cache: State<'_, ReviewThreadsCache>,
+    worktree_path: String,
+    branch: String,
+    repo: String,
+    pr_number: u32,
+    write: GithubThreadWrite,
+) -> Result<GithubThreadWritten, GithubFailure> {
+    if pr_number == 0 {
+        return Err(GithubFailure::other(
+            "Pull request number must be greater than zero",
+        ));
+    }
+    let ctx = require_git_context(worktree_path, branch).await?;
+    let repo = ctx.remote(Some(&repo))?;
+    write_review_thread(&cache, repo, pr_number, write, &github_lookup()).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn map_worktree_pr_review_threads(
+    worktree_path: String,
+    request: GithubThreadMappingRequest,
+) -> Result<Vec<GithubThreadPosition>, GithubFailure> {
+    map_worktree_threads(worktree_path, request).await
+}

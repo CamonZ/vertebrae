@@ -1,7 +1,6 @@
 //! Local Git storage and line mapping for review threads.
 
 use git2::{ErrorCode, Oid, Repository};
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 use vertebrae_worktree_changes::files as worktree_files;
@@ -11,279 +10,28 @@ use crate::{
         annotations::{LocalChatAnnotation, LocalChatAnnotationStore},
         file_history::{self, HistoryRead},
     },
-    review_anchors::{self as anchors, AnchorError},
+    review_anchors::{
+        self as anchors, capture_blob_ref, ref_name, release_ref, restore_blob_ref, update_blob_ref,
+    },
 };
 
 pub use crate::review_anchors::ReviewLineRange;
+pub use vertebrae_review_engine::review_threads::{
+    catalog_home, subject_matches, CapturedReviewAnchor, DiscussionEditRequest, MappedReviewRange,
+    MappedReviewThread, ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest,
+    ReviewAnchorSource, ReviewAnchorSubject, ReviewMappingRequest, ReviewMappingStatus,
+};
+#[cfg(test)]
+use vertebrae_review_engine::{
+    review_anchors::selected_text_matches,
+    review_threads::{CatalogHome, ReviewCodeEntity, ReviewThreadHome, ReviewThreadLink},
+};
 
 use super::review_threads::{
-    merged_links, rebase_anchor, write_thread, AnchorRebase, ReviewThreadHome, ReviewThreadInput,
-    ReviewThreadLink, ReviewThreadOrigin, ReviewThreadSide, ReviewThreadStatus, ThreadWrite,
+    rebase_anchor, write_thread, AnchorRebase, ReviewThreadInput, ReviewThreadOrigin,
+    ReviewThreadSide, ReviewThreadStatus, ThreadWrite,
 };
 use super::AppState;
-
-#[derive(Debug, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewAnchorError {
-    NotRepository,
-    UnbornHead,
-    InvalidPath,
-    InvalidRange,
-    ContentUnavailable,
-    CatalogUnavailable,
-    ParentUnavailable,
-    Git,
-}
-
-impl From<git2::Error> for ReviewAnchorError {
-    fn from(error: git2::Error) -> Self {
-        tracing::warn!(code = ?error.code(), class = ?error.class(), "review_anchor_git_failed");
-        Self::Git
-    }
-}
-
-/// Core reads keep their own detail; the wire keeps its coarse kinds.
-impl From<AnchorError> for ReviewAnchorError {
-    fn from(error: AnchorError) -> Self {
-        match error {
-            AnchorError::NotRepository => Self::NotRepository,
-            AnchorError::UnbornHead => Self::UnbornHead,
-            AnchorError::InvalidPath => Self::InvalidPath,
-            AnchorError::InvalidRange => Self::InvalidRange,
-            AnchorError::Unreadable => Self::ContentUnavailable,
-            AnchorError::MissingCommit | AnchorError::Git => Self::Git,
-        }
-    }
-}
-
-#[derive(Deserialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ReviewAnchorSource {
-    Worktree {
-        commit: Option<String>,
-    },
-    FullFile {
-        turn: Option<ReviewAnchorTurn>,
-    },
-    ToolCall {
-        #[serde(rename = "chatId")]
-        chat_id: String,
-        #[serde(rename = "toolUseId")]
-        tool_use_id: String,
-    },
-}
-
-#[derive(Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewAnchorTurn {
-    session_id: String,
-    turn_id: String,
-}
-
-#[derive(Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewAnchorLocation {
-    path: String,
-    side: ReviewThreadSide,
-    source: ReviewAnchorSource,
-}
-
-#[derive(Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CapturedReviewAnchor {
-    original_commit_id: String,
-    original_blob_id: String,
-    /// The captured lines, as the retained blob has them.
-    code: String,
-}
-
-#[derive(Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewAnchorParent {
-    chat_id: String,
-    project_path: Option<String>,
-}
-
-/// What a discussion is about: code the user selected (checked against what
-/// is captured), a scored code entity anchored on the lines of it the diff
-/// shows (checked the same way), or the lines a GitHub review thread is on,
-/// whose anchor GitHub owns, so the captured lines are read here rather than
-/// sent.
-#[derive(Deserialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ReviewAnchorSubject {
-    Selection {
-        #[serde(rename = "selectedText")]
-        selected_text: String,
-    },
-    CodeEntity {
-        #[serde(rename = "selectedText")]
-        selected_text: String,
-        entity: ReviewCodeEntity,
-    },
-    GithubThread {
-        #[serde(rename = "githubThreadId")]
-        github_thread_id: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ReviewCodeEntity {
-    Function {
-        path: String,
-        name: Option<String>,
-        start: u32,
-        end: u32,
-    },
-    Block {
-        path: String,
-        start: u32,
-        end: u32,
-    },
-    File {
-        path: String,
-    },
-    Diff {
-        path: String,
-    },
-}
-
-const ENTITY_ORIGIN: &str = "entity:";
-
-/// A link's thread and comment are GitHub node IDs, checked as the adapter
-/// checks the threads it writes to.
-pub(super) use vertebrae_github::is_valid_node_id as valid_github_node_id;
-
-#[derive(Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewAnchorRequest {
-    worktree: String,
-    thread_id: Uuid,
-    location: ReviewAnchorLocation,
-    range: ReviewLineRange,
-    subject: ReviewAnchorSubject,
-    parent: Option<ReviewAnchorParent>,
-    /// GitHub threads the new discussion reads from its first turn (the
-    /// selection box's "Include thread" chips).
-    #[serde(default)]
-    links: Vec<ReviewThreadLink>,
-}
-
-/// Where a new thread lives in the catalog: its home kind, tool call, local
-/// origin identity and links. The origin identity and the links are apart:
-/// a full-file discussion keeps its `full-file:` key in `origin_ref`, and a
-/// GitHub thread is only ever a link.
-#[derive(Debug, PartialEq)]
-struct CatalogHome {
-    home_kind: ReviewThreadHome,
-    tool_use_id: Option<String>,
-    origin_ref: Option<String>,
-    links: Vec<ReviewThreadLink>,
-}
-
-/// The catalog home of a new thread. A GitHub thread's discussion is
-/// anchored only on worktree content and reads that thread; every link
-/// names GitHub nodes.
-fn catalog_home(
-    source: &ReviewAnchorSource,
-    subject: &ReviewAnchorSubject,
-    requested: Vec<ReviewThreadLink>,
-) -> Result<CatalogHome, ReviewAnchorError> {
-    let home = |home_kind, tool_use_id, origin_ref| CatalogHome {
-        home_kind,
-        tool_use_id,
-        origin_ref,
-        links: Vec::new(),
-    };
-    let mut catalog = match source {
-        ReviewAnchorSource::ToolCall { tool_use_id, .. } => {
-            home(ReviewThreadHome::ToolCall, Some(tool_use_id.clone()), None)
-        }
-        ReviewAnchorSource::Worktree { .. } => home(ReviewThreadHome::Worktree, None, None),
-        // The catalog's worktree home supports local origin references. Keep
-        // the full-file identity alongside its retained blob and checkout.
-        ReviewAnchorSource::FullFile { turn } => {
-            let identity = match turn {
-                Some(turn) => serde_json::json!([turn.session_id, turn.turn_id]).to_string(),
-                None => "null".into(),
-            };
-            home(
-                ReviewThreadHome::Worktree,
-                None,
-                Some(format!("full-file:{identity}")),
-            )
-        }
-    };
-    let worktree = matches!(source, ReviewAnchorSource::Worktree { .. });
-    let own = match subject {
-        ReviewAnchorSubject::GithubThread { github_thread_id } => {
-            if !worktree || !valid_github_node_id(github_thread_id) {
-                return Err(ReviewAnchorError::ContentUnavailable);
-            }
-            Some(ReviewThreadLink::context(github_thread_id.clone()))
-        }
-        ReviewAnchorSubject::CodeEntity { entity, .. } => {
-            if !worktree {
-                return Err(ReviewAnchorError::ContentUnavailable);
-            }
-            let entity =
-                serde_json::to_string(entity).map_err(|_| ReviewAnchorError::ContentUnavailable)?;
-            catalog.origin_ref = Some(format!("{ENTITY_ORIGIN}{entity}"));
-            None
-        }
-        ReviewAnchorSubject::Selection { .. } => None,
-    };
-    catalog.links = merged_links(&[], own.into_iter().chain(requested))
-        .map_err(|_| ReviewAnchorError::ContentUnavailable)?;
-    Ok(catalog)
-}
-
-/// Whether the captured lines are what the discussion is about.
-fn subject_matches(snippet: &str, subject: &ReviewAnchorSubject) -> bool {
-    match subject {
-        ReviewAnchorSubject::Selection { selected_text }
-        | ReviewAnchorSubject::CodeEntity { selected_text, .. } => {
-            selected_text_matches(snippet, selected_text)
-        }
-        ReviewAnchorSubject::GithubThread { .. } => true,
-    }
-}
-
-#[derive(Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewMappingRequest {
-    thread_id: Uuid,
-    original_blob_id: String,
-    range: ReviewLineRange,
-    location: ReviewAnchorLocation,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewMappingStatus {
-    Open,
-    Outdated,
-    Unavailable,
-}
-
-#[derive(Debug, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MappedReviewThread {
-    thread_id: Uuid,
-    start_line: Option<u32>,
-    line: Option<u32>,
-    status: ReviewMappingStatus,
-}
-
-/// Where a selection's lines are in another version of the file.
-#[derive(Debug, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MappedReviewRange {
-    start_line: Option<u32>,
-    line: Option<u32>,
-    status: ReviewMappingStatus,
-}
 
 fn repository(folder: &str) -> Result<Repository, ReviewAnchorError> {
     let repo = Repository::discover(folder).map_err(|_| ReviewAnchorError::NotRepository)?;
@@ -299,16 +47,8 @@ fn open(worktree: &str) -> Result<(Repository, Oid), ReviewAnchorError> {
     Ok((repo, head))
 }
 
-fn ref_name(thread: Uuid) -> String {
-    format!("refs/vertebrae/threads/{thread}")
-}
-
 pub(super) fn release(repo: &Repository, thread: Uuid) -> Result<(), git2::Error> {
-    match repo.find_reference(&ref_name(thread)) {
-        Ok(mut reference) => reference.delete(),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
+    release_ref(repo, thread)
 }
 
 fn content(
@@ -397,21 +137,7 @@ fn worktree_content(
 }
 
 fn capture(repo: &Repository, thread: Uuid, bytes: &[u8]) -> Result<Oid, ReviewAnchorError> {
-    let blob = repo.blob(bytes)?;
-    repo.reference(
-        &ref_name(thread),
-        blob,
-        false,
-        "retain review thread anchor",
-    )?;
-    Ok(blob)
-}
-
-fn selected_text_matches(actual: &str, selected: &str) -> bool {
-    let snippet = actual.strip_suffix('\n').unwrap_or(actual);
-    // The renderer may normalize CRLF, but the Git blob preserves exact bytes.
-    let normalized = actual.replace("\r\n", "\n");
-    snippet == selected || normalized.strip_suffix('\n').unwrap_or(&normalized) == selected
+    Ok(capture_blob_ref(repo, thread, bytes)?)
 }
 
 async fn git_job<T: Send + 'static>(
@@ -768,16 +494,6 @@ fn followed_edit(
     }))
 }
 
-/// A discussion (chat session `session_id`) on `thread`, in `worktree`.
-#[derive(Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscussionEditRequest {
-    project_id: String,
-    worktree: String,
-    session_id: String,
-    thread: ReviewMappingRequest,
-}
-
 /// Moves a worktree discussion's anchor onto the lines its own latest edit
 /// left, when that edit changed the anchored lines. Its thread then stays
 /// on the code it changed rather than turning outdated. Whether it moved.
@@ -806,8 +522,7 @@ pub async fn follow_discussion_edit(
         let Some(edit) = followed_edit(&repo, head, &thread, &entries)? else {
             return Ok(None);
         };
-        let blob = repo.blob(&edit.post_image)?;
-        repo.reference(&ref_name(thread_id), blob, true, "follow discussion edit")?;
+        let blob = update_blob_ref(&repo, thread_id, &edit.post_image)?;
         Ok(Some(AnchorRebase {
             from_blob,
             commit: head.to_string(),
@@ -843,12 +558,7 @@ pub async fn follow_discussion_edit(
 async fn restore_ref(worktree: String, thread_id: Uuid, blob: String) {
     let restored = git_job(move || {
         let repo = repository(&worktree)?;
-        repo.reference(
-            &ref_name(thread_id),
-            Oid::from_str(&blob)?,
-            true,
-            "restore review thread anchor",
-        )?;
+        restore_blob_ref(&repo, thread_id, Oid::from_str(&blob)?)?;
         Ok(())
     })
     .await;
