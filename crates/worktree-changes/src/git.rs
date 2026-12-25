@@ -94,6 +94,10 @@ pub enum Side {
     Unreadable,
 }
 
+fn content_digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 impl Side {
     fn agrees_with_side(&self, other: &Side) -> bool {
         match (self, other) {
@@ -132,11 +136,7 @@ impl Side {
                     ..
                 },
                 Self::Content { mode: a, bytes },
-            ) => {
-                a == b
-                    && bytes.len() as u64 == *size
-                    && <[u8; 32]>::from(Sha256::digest(bytes)) == *q
-            }
+            ) => a == b && bytes.len() as u64 == *size && content_digest(bytes) == *q,
             (
                 Self::Content { .. },
                 Self::Absent | Self::Unreadable | Self::Opaque { digest: None, .. },
@@ -189,11 +189,7 @@ impl Side {
                     ..
                 },
                 Self::Content { mode: a, bytes },
-            ) => {
-                a == b
-                    && bytes.len() as u64 == *size
-                    && <[u8; 32]>::from(Sha256::digest(bytes)) == *q
-            }
+            ) => a == b && bytes.len() as u64 == *size && content_digest(bytes) == *q,
             (Self::Unreadable, _)
             | (_, Self::Unreadable)
             | (Self::Absent, _)
@@ -429,7 +425,7 @@ fn read_side_with_options(
     let metadata = match fs::symlink_metadata(&full) {
         Ok(metadata) => metadata,
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Side::Absent
+            return Side::Absent;
         }
         Err(_) => return Side::Unreadable,
     };
@@ -526,7 +522,7 @@ fn keep_or_digest(mode: u32, bytes: Vec<u8>, limits: &Limits, budget: &mut Cache
         return Side::Opaque {
             mode,
             size,
-            digest: Some(Sha256::digest(&bytes).into()),
+            digest: Some(content_digest(&bytes)),
             reason: MarkerReason::TooLarge,
         };
     }
@@ -540,7 +536,7 @@ fn keep_or_digest(mode: u32, bytes: Vec<u8>, limits: &Limits, budget: &mut Cache
         Side::Opaque {
             mode,
             size,
-            digest: Some(Sha256::digest(&bytes).into()),
+            digest: Some(content_digest(&bytes)),
             reason: MarkerReason::BaselineUnavailable,
         }
     }
@@ -742,15 +738,14 @@ mod tests {
 
         let limits = Limits::default();
         let mut budget = CacheBudget::new(&limits);
-        let empty_side = read_side(root, "empty", &limits, &mut budget);
-        let (_, size, digest) = empty_side.fingerprint().unwrap();
-        assert_eq!(size, 0);
-        assert_eq!(hex_digest(&digest.unwrap()), empty_hex);
-
-        let abc_side = read_side(root, "abc", &limits, &mut budget);
-        let (_, size, digest) = abc_side.fingerprint().unwrap();
-        assert_eq!(size, 3);
-        assert_eq!(hex_digest(&digest.unwrap()), abc_hex);
+        for (path, size, expected) in [("empty", 0, empty_hex), ("abc", 3, abc_hex)] {
+            let side = read_side(root, path, &limits, &mut budget);
+            let Side::Content { bytes, .. } = &side else {
+                panic!("expected in-memory content, got {side:?}");
+            };
+            assert_eq!(bytes.len(), size);
+            assert_eq!(hex_digest(&content_digest(bytes)), expected);
+        }
 
         // Force streaming through `hash_remaining` (64 KiB chunks) by lowering `side_bytes`.
         let small_limits = Limits {

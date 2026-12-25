@@ -21,14 +21,19 @@ updated caches on `master`. The job summary records the restored key and store
 statistics. Compare the restore and Rust-check step durations together when
 evaluating the cache. GUI library tests and Clippy use the selected Rust
 driver for compilation. Formatting runs through the selected driver and its
-rustfmt component. Coverage runs the tests with Forge's LLVM backend. CI caches
-instrumented Rust units in the Forge store and native objects with ccache.
-cargo-llvm-cov supplies the instrumentation flags and generates the report.
-It keeps the workspace-wide 75% line threshold. Rust trace conformance
-(`TLA+ trace conformance`) runs independently on Ubuntu 24.04 with Forge and its
-own Cargo and Forge object caches without waiting for coverage completion. All
-three jobs must pass `Check & Test`. The local `rust`, `tla-conform`, `formal`,
-and `full` profiles remain unchanged.
+rustfmt component. Coverage runs the tests with Forge's LLVM backend into an isolated `target/llvm-cov`
+directory (`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`),
+purging stale `.profraw`/`.profdata` files and test/binary executables before each run
+while preserving compiled dependencies and falling back to a disposable temp
+directory if another local coverage run holds the lock. CI caches Cargo
+downloads, instrumented Rust units in the Forge store (pruned at 7 days on
+`master`), and native objects with `ccache` (`CCACHE_NOHASHDIR=1`,
+`CCACHE_BASEDIR=$GITHUB_WORKSPACE`). cargo-llvm-cov supplies the instrumentation
+flags and generates the report. It keeps the workspace-wide 75% line threshold.
+Rust trace conformance (`TLA+ trace conformance`) runs independently on Ubuntu
+24.04 with Forge and its own Cargo and Forge object caches without waiting for
+coverage completion. All three jobs must pass `Check & Test`. The local `rust`,
+`tla-conform`, `formal`, and `full` profiles remain unchanged.
 
 The script resolves paths from the repository root, fails on the first failed
 profile command, and does not run acceptance tests or mutate the local Sacrum
