@@ -85,6 +85,7 @@ run_tla_conform() {
   bash scripts/check-local-backend-tla.sh --conform
   bash scripts/check-chat-intelligence-tla.sh --conform
   bash scripts/check-review-engine-tla.sh --conform
+  bash scripts/check-sacrum-realtime-tla.sh --conform
   bash verification/updater/conform.sh
 }
 
@@ -98,6 +99,7 @@ run_formal() {
   bash scripts/check-local-backend-tla.sh
   bash scripts/check-chat-intelligence-tla.sh
   bash scripts/check-review-engine-tla.sh
+  bash scripts/check-sacrum-realtime-tla.sh
   run_tla_conform
   python3 scripts/check-lean.py
 }
@@ -119,6 +121,7 @@ case "$mode" in
     bash scripts/check-local-backend-tla.sh
     bash scripts/check-chat-intelligence-tla.sh
     bash scripts/check-review-engine-tla.sh
+    bash scripts/check-sacrum-realtime-tla.sh
     ;;
   tla-conform) run_tla_conform ;;
   formal) run_formal ;;

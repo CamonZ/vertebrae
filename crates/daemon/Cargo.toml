@@ -41,6 +41,7 @@ vertebrae-core = { path = "../core" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
+vertebrae-sacrum-realtime = { path = "../sacrum-realtime" }
 vertebrae-syntax = { path = "../syntax" }
 vertebrae-worktree-changes = { path = "../worktree-changes" }
 

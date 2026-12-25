@@ -2,21 +2,15 @@
 use crate::config::DaemonIdentity;
 use crate::phoenix::{PhoenixError, PhoenixSocket};
 use std::time::Duration;
-
-pub(crate) const INITIAL_RECONNECT_DELAY: Duration = Duration::from_millis(100);
-pub(crate) const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
+pub(crate) use vertebrae_sacrum_realtime::phoenix::{
+    INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff,
+};
 
 pub(crate) async fn connect_with_identity(
     base_url: &str,
     identity: &DaemonIdentity,
 ) -> Result<PhoenixSocket, crate::phoenix::PhoenixError> {
     PhoenixSocket::connect_daemon(base_url, &identity.daemon_id, &identity.access_token).await
-}
-
-/// Compute the next backoff delay by doubling `current`, capped at `max`.
-pub(crate) fn next_backoff(current: Duration, max: Duration) -> Duration {
-    // Saturating mul avoids overflow; min caps at the ceiling.
-    current.saturating_mul(2).min(max)
 }
 
 /// Transient outages have no attempt limit. Each connection attempt has its own
