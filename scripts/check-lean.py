@@ -14,6 +14,7 @@ PROOFS = {
     "turn-delivery": "TurnDelivery",
     "stream-cursor": "StreamCursor",
     "catalog-sync": "CatalogSync",
+    "review-anchors": "ReviewAnchors",
 }
 
 

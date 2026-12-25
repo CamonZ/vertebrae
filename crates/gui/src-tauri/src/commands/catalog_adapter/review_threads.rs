@@ -4,103 +4,12 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 mod links;
 pub use links::*;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum ReviewThreadSide {
-    Left,
-    Right,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewThreadHome {
-    Worktree,
-    ToolCall,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewThreadStatus {
-    Open,
-    Outdated,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewThreadOrigin {
-    Local,
-}
-
-/// Complete anchor and current position. Snake-case aliases decode Sacrum rows;
-/// the desktop IPC contract uses camelCase.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewThreadInput {
-    #[serde(alias = "parent_chat_id")]
-    pub parent_chat_id: String,
-    pub path: String,
-    pub side: ReviewThreadSide,
-    #[serde(alias = "home_kind")]
-    pub home_kind: ReviewThreadHome,
-    #[serde(alias = "tool_use_id")]
-    pub tool_use_id: Option<String>,
-    #[serde(alias = "original_commit_id")]
-    pub original_commit_id: String,
-    #[serde(alias = "original_blob_id")]
-    pub original_blob_id: String,
-    #[serde(alias = "original_start_line")]
-    pub original_start_line: u32,
-    #[serde(alias = "original_line")]
-    pub original_line: u32,
-    #[serde(alias = "start_line")]
-    pub start_line: Option<u32>,
-    pub line: Option<u32>,
-    pub status: ReviewThreadStatus,
-    #[serde(alias = "outdated_noted")]
-    pub outdated_noted: bool,
-    #[serde(alias = "origin_kind")]
-    pub origin_kind: ReviewThreadOrigin,
-    /// A local origin identity (a full-file discussion's `full-file:` key);
-    /// never a GitHub thread, which is a link.
-    #[serde(alias = "origin_ref")]
-    pub origin_ref: Option<String>,
-    #[serde(default)]
-    pub links: Vec<ReviewThreadLink>,
-}
-
-impl ReviewThreadInput {
-    pub(super) fn into_wire(self) -> Value {
-        json!({
-            "parent_chat_id": self.parent_chat_id,
-            "path": self.path,
-            "side": self.side,
-            "home_kind": self.home_kind,
-            "tool_use_id": self.tool_use_id,
-            "original_commit_id": self.original_commit_id,
-            "original_blob_id": self.original_blob_id,
-            "original_start_line": self.original_start_line,
-            "original_line": self.original_line,
-            "start_line": self.start_line,
-            "line": self.line,
-            "status": self.status,
-            "outdated_noted": self.outdated_noted,
-            "origin_kind": self.origin_kind,
-            "origin_ref": self.origin_ref,
-            "links": self.links.into_iter().map(ReviewThreadLink::into_wire).collect::<Vec<_>>(),
-            "deleted": false,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewThread {
-    pub thread_id: Uuid,
-    pub revision: u32,
-    pub checkout_path: Option<String>,
-    pub payload: ReviewThreadInput,
-}
+#[cfg(test)]
+pub use vertebrae_review_engine::review_threads::ReviewThreadHome;
+pub use vertebrae_review_engine::review_threads::{
+    ReviewThread, ReviewThreadChange, ReviewThreadInput, ReviewThreadOrigin, ReviewThreadSide,
+    ReviewThreadStatus,
+};
 
 #[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -120,15 +29,6 @@ pub struct ReviewThreadCatalogRecovered {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewThreadCatalogRecoveryNeeded {
     pub project_id: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct ReviewThreadChange {
-    pub project_id: String,
-    pub installation_id: String,
-    pub thread_id: Uuid,
-    pub revision: u64,
-    pub payload: Value,
 }
 
 fn visible_thread(

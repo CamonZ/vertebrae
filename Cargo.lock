@@ -2639,6 +2639,7 @@ dependencies = [
  "vertebrae-harness",
  "vertebrae-installer",
  "vertebrae-local-backend",
+ "vertebrae-review-engine",
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",
  "vertebrae-syntax",
@@ -8608,6 +8609,29 @@ dependencies = [
  "vertebrae-sacrum-client",
  "wiremock",
  "zeroize",
+]
+
+[[package]]
+name = "vertebrae-review-engine"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "git2",
+ "hegeltest",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "vertebrae-code-scoring",
+ "vertebrae-core",
+ "vertebrae-github",
+ "vertebrae-installer",
+ "vertebrae-sacrum-client",
+ "vertebrae-worktree-changes",
 ]
 
 [[package]]
