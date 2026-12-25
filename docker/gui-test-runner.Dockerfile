@@ -12,8 +12,8 @@ RUN git clone https://github.com/containers/podman.git /podman \
 # Build the WebDriver executable with the same pinned Forge as the CI jobs.
 FROM rust:1.99.1-slim-trixie AS driver-build
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-    && curl -fsSL https://raw.githubusercontent.com/0xtlt/forge/971009de17c8291a6086274a6cd971573eedddd0/install.sh -o /tmp/install-forge.sh \
-    && sh /tmp/install-forge.sh --version v0.1.8 \
+    && curl -fsSL https://raw.githubusercontent.com/0xtlt/forge/1a743bd24ca2e8a974fd0e7007f985ef19d27873/install.sh -o /tmp/install-forge.sh \
+    && sh /tmp/install-forge.sh --version v0.2.3 \
     && /root/.forge/bin/forge install --locked --root /opt/driver tauri-driver@2.2.0 \
     && /opt/driver/bin/tauri-driver --help
 
