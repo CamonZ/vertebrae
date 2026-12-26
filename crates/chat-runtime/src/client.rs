@@ -27,6 +27,7 @@ use crate::stream::{
 
 /// Unified runtime event stream delivered to subscribers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeEvent {
     LocalChat(LocalChatEvent),
@@ -36,6 +37,7 @@ pub enum ChatRuntimeEvent {
 
 /// Commands accepted by `ChatRuntimeClient::send_command`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "command", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeCommand {
     MergeCatalog {
@@ -116,6 +118,7 @@ pub enum ChatRuntimeCommand {
 
 /// Result returned by `ChatRuntimeClient::send_command`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeCommandOutput {
     Unit,
@@ -127,6 +130,7 @@ pub enum ChatRuntimeCommandOutput {
 
 /// Snapshot queries accepted by `ChatRuntimeClient::query_snapshot`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "query", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeSnapshotQuery {
     Catalog,
@@ -148,6 +152,7 @@ pub enum ChatRuntimeSnapshotQuery {
 
 /// Snapshot payloads returned by `ChatRuntimeClient::query_snapshot`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ChatRuntimeSnapshot {
     Catalog(LocalChatHarnessCatalog),

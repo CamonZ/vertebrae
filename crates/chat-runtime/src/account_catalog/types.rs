@@ -11,6 +11,7 @@ use crate::{LocalChatGateBinding, LocalChatHarnessKind};
 
 /// Configured project descriptor supplied by the host application.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogProject {
     pub project_id: String,
@@ -20,6 +21,7 @@ pub struct CatalogProject {
 
 /// Only hashes and successful per-invocation decisions cross the catalog boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct Classification {
     pub tool_id: String,

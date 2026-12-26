@@ -22,6 +22,7 @@ use crate::turn_delivery_core::{
 
 /// Terminal outcome of a completed turn attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnCompletionOutcome {
     Succeeded,
@@ -43,6 +44,7 @@ impl From<TurnCompletionOutcome> for CoreOutcome {
 ///
 /// Maps 1-to-1 to `TurnDelivery.tla` and the Lean 4 `core_step` proof.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TurnAttemptState {
     Queued {
@@ -104,6 +106,7 @@ impl TurnAttemptState {
 
 /// Typed acknowledgement returned after atomic SQLite WAL commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Accepted {
     pub request_id: String,
     pub state: TurnAttemptState,

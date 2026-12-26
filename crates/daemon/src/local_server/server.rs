@@ -527,6 +527,10 @@ async fn serve_websocket<S>(
     state.record_auth_event(AuthMachineEvent::CloseConnection { conn_id });
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "Flat tokio::select! multiplexer over shutdown, workflow, chat, realtime, review, and client frames."
+)]
 async fn run_ws_loop<S, K>(
     stream: &mut S,
     sink: &mut K,
@@ -540,6 +544,7 @@ async fn run_ws_loop<S, K>(
     let mut topics: HashSet<WsTopic> = HashSet::new();
     let mut chat_rx = state.local_host.client().subscribe_events();
     let mut realtime_rx = state.subscribe_realtime();
+    let mut review_rx = state.subscribe_review_events();
     let mut workflow_rx = state.workflow_state_rx.clone();
 
     while !*shutdown_rx.borrow() {
@@ -557,6 +562,9 @@ async fn run_ws_loop<S, K>(
             }
             rt_evt = realtime_rx.recv(), if topics.contains(&WsTopic::Realtime) => {
                 forward_realtime_event(state, conn_id, rt_evt, sink).await
+            }
+            rv_evt = review_rx.recv(), if topics.contains(&WsTopic::Realtime) => {
+                forward_review_event(state, conn_id, rv_evt, sink).await
             }
             incoming = stream.next() => {
                 handle_ws_incoming(incoming, state, conn_id, &mut topics, sink).await
@@ -635,80 +643,16 @@ where
             state.record_auth_event(AuthMachineEvent::ServeRequest {
                 conn_id: conn_id.to_string(),
             });
-            if let Ok(payload) = serde_json::to_value(event) {
-                let frame = WsServerFrame::Event {
-                    event: WsEventPayload::Chat(payload),
-                };
-                return send_ws_frame(sink, &frame).await.is_ok();
-            }
-            true
+            let frame = WsServerFrame::Event {
+                event: WsEventPayload::Chat(Box::new(event)),
+            };
+            send_ws_frame(sink, &frame).await.is_ok()
         }
         Err(broadcast::error::RecvError::Lagged(skipped)) => {
             tracing::debug!(skipped, "local-server WS chat subscriber lagged");
             true
         }
         Err(broadcast::error::RecvError::Closed) => false,
-    }
-}
-
-fn realtime_update_to_json(update: RealtimeUpdate) -> serde_json::Value {
-    match update {
-        RealtimeUpdate::StateChanged { generation, state } => serde_json::json!({
-            "kind": "state_changed",
-            "generation": generation,
-            "state": state.as_str(),
-        }),
-        RealtimeUpdate::ResyncRequired {
-            generation,
-            connection_id,
-        } => serde_json::json!({
-            "kind": "resync_required",
-            "generation": generation,
-            "connection_id": connection_id,
-        }),
-        RealtimeUpdate::Projected { generation, event } => serde_json::json!({
-            "kind": "projected",
-            "generation": generation,
-            "event_name": event.event_name,
-            "body": serde_json::from_str::<serde_json::Value>(&event.body)
-                .unwrap_or(serde_json::Value::String(event.body)),
-        }),
-        RealtimeUpdate::Catalog {
-            generation,
-            connection_id,
-            event,
-        } => {
-            let catalog = match event {
-                vertebrae_sacrum_realtime::types::CatalogEvent::Chat(change) => serde_json::json!({
-                    "kind": "chat",
-                    "project_id": change.project_id,
-                    "installation_id": change.installation_id,
-                    "chat_id": change.chat_id,
-                    "revision": change.revision,
-                    "payload": change.payload,
-                }),
-                vertebrae_sacrum_realtime::types::CatalogEvent::ReviewThread {
-                    change,
-                    deleted,
-                } => {
-                    serde_json::json!({
-                        "kind": "review_thread",
-                        "project_id": change.project_id,
-                        "installation_id": change.installation_id,
-                        "thread_id": change.thread_id,
-                        "revision": change.revision,
-                        "payload": change.payload,
-                        "deleted": deleted,
-                    })
-                }
-            };
-            serde_json::json!({
-                "kind": "catalog",
-                "generation": generation,
-                "connection_id": connection_id,
-                "event": catalog,
-            })
-        }
     }
 }
 
@@ -726,14 +670,38 @@ where
             state.record_auth_event(AuthMachineEvent::ServeRequest {
                 conn_id: conn_id.to_string(),
             });
-            let payload = realtime_update_to_json(update);
             let frame = WsServerFrame::Event {
-                event: WsEventPayload::Realtime(payload),
+                event: WsEventPayload::Realtime(update),
             };
             send_ws_frame(sink, &frame).await.is_ok()
         }
         Err(broadcast::error::RecvError::Lagged(skipped)) => {
             tracing::debug!(skipped, "local-server WS realtime subscriber lagged");
+            true
+        }
+        Err(broadcast::error::RecvError::Closed) => true,
+    }
+}
+
+async fn forward_review_event<K>(
+    state: &LocalServerState,
+    conn_id: &str,
+    result: Result<WsEventPayload, broadcast::error::RecvError>,
+    sink: &mut K,
+) -> bool
+where
+    K: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    match result {
+        Ok(event) => {
+            state.record_auth_event(AuthMachineEvent::ServeRequest {
+                conn_id: conn_id.to_string(),
+            });
+            let frame = WsServerFrame::Event { event };
+            send_ws_frame(sink, &frame).await.is_ok()
+        }
+        Err(broadcast::error::RecvError::Lagged(skipped)) => {
+            tracing::debug!(skipped, "local-server WS review subscriber lagged");
             true
         }
         Err(broadcast::error::RecvError::Closed) => true,

@@ -676,8 +676,7 @@ async fn chat_rpc_and_ws_realtime_and_chat_delivery() {
         &http,
         &server,
         &LocalServerRequest::ChatQuerySnapshot {
-            payload: serde_json::to_value(ChatRuntimeSnapshotQuery::ActiveConversations)
-                .expect("serialize query"),
+            query: ChatRuntimeSnapshotQuery::ActiveConversations,
         },
     )
     .await
@@ -693,10 +692,9 @@ async fn chat_rpc_and_ws_realtime_and_chat_delivery() {
         &http,
         &server,
         &LocalServerRequest::ChatCommand {
-            payload: serde_json::to_value(ChatRuntimeCommand::ReadCatalog {
+            command: Box::new(ChatRuntimeCommand::ReadCatalog {
                 key: "missing".to_string(),
-            })
-            .expect("serialize command"),
+            }),
         },
     )
     .await
@@ -744,10 +742,14 @@ async fn chat_rpc_and_ws_realtime_and_chat_delivery() {
         serde_json::from_str(rt_msg.to_text().expect("text")).expect("parse rt frame");
     match rt_frame {
         WsServerFrame::Event {
-            event: WsEventPayload::Realtime(payload),
-        } => {
-            assert_eq!(payload["generation"], 7);
-        }
+            event: WsEventPayload::Realtime(update),
+        } => match update {
+            RealtimeUpdate::StateChanged { generation, state } => {
+                assert_eq!(generation, 7);
+                assert_eq!(state, ConnectionState::Connected);
+            }
+            other => panic!("expected StateChanged, got {other:?}"),
+        },
         other => panic!("expected Realtime event, got {other:?}"),
     }
 

@@ -486,7 +486,7 @@ impl HistoryRecorder {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryFailureKind {
@@ -497,7 +497,7 @@ pub enum HistoryFailureKind {
     Storage,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct HistoryFailure {
     pub kind: HistoryFailureKind,
@@ -538,7 +538,7 @@ impl From<&str> for HistoryFailure {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(untagged)]
 pub enum HistoryRead {

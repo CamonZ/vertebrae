@@ -6,7 +6,37 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use vertebrae_chat_runtime::gate::GateDraft;
+use uuid::Uuid;
+use vertebrae_chat_intelligence::attention::{TurnAttention, TurnAttentionInput};
+use vertebrae_chat_runtime::account_catalog::{
+    LocalChatProjectHistory, LocalChatSessionIndexEntry, ReviewLineRange, ReviewThread,
+    ReviewThreadUpdate, SaveLocalChatSessionIndexInput,
+};
+use vertebrae_chat_runtime::annotations::{LocalChatAnnotation, LocalChatAnnotationEvent};
+use vertebrae_chat_runtime::events::{
+    LocalChatBackgroundRosterEvent, LocalChatBackgroundWorkEvent, LocalChatCompactionEvent,
+    LocalChatEvent, LocalChatFileChangeEvent, LocalChatSessionEndEvent, LocalChatSessionErrorEvent,
+    LocalChatSessionInitEvent, LocalChatSessionTitleEvent, LocalChatSessionUsageEvent,
+    LocalChatSessionWarningEvent, LocalChatSteeringInputEvent, LocalChatTextEvent,
+    LocalChatToolCallEvent, LocalChatToolResultEvent, LocalChatTurnStartedEvent,
+    PermissionDismissedEvent, PermissionRequestEvent,
+};
+use vertebrae_chat_runtime::file_history::HistoryRead;
+use vertebrae_chat_runtime::gate::{GateDraft, LocalChatGateBinding};
+use vertebrae_chat_runtime::harnesses::acp::RecoveredAcpMessage;
+use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
+use vertebrae_chat_runtime::replay::{
+    LoadLocalChatSessionReplayInput, LoadLocalChatSessionReplayOutput, LocalChatChildSession,
+};
+use vertebrae_chat_runtime::title_inference::{
+    InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
+};
+use vertebrae_chat_runtime::turn_delivery::{QueueAction, QueueView};
+use vertebrae_chat_runtime::{
+    ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent, ChatRuntimeSnapshot,
+    ChatRuntimeSnapshotQuery, CreateLocalChatSessionInput, LocalChatHarnessCatalog,
+    LocalChatTurnSettings,
+};
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
     Priority, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution, StepHarness,
@@ -14,7 +44,15 @@ use vertebrae_core::{
     TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
     service::TaskLevel,
 };
-use vertebrae_sacrum_realtime::types::Daemon;
+use vertebrae_review_engine::review_threads::{
+    CapturedReviewAnchor, DiscussionEditRequest, MappedReviewRange, MappedReviewThread,
+    ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
+};
+use vertebrae_sacrum_realtime::RealtimeUpdate;
+use vertebrae_sacrum_realtime::client::ConnectionState;
+use vertebrae_sacrum_realtime::projections::ProjectedEvent;
+use vertebrae_sacrum_realtime::types::{CatalogChange, CatalogEvent, Daemon, ReviewThreadChange};
+use vertebrae_syntax::{ActivityAnalysis, ActivityInput};
 
 use crate::host::WorkflowHostState;
 
@@ -643,6 +681,29 @@ pub struct RealtimeStatusPayload {
     pub daemon_id: Option<String>,
 }
 
+/// Review thread change notification pushed over WebSocket.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThreadChangedDto {
+    pub project_id: String,
+    pub thread_id: Uuid,
+    pub thread: Option<ReviewThread>,
+}
+
+/// Review thread catalog recovery completion event pushed over WebSocket.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThreadCatalogRecoveredDto {
+    pub project_id: String,
+}
+
+/// Review thread catalog recovery request event pushed over WebSocket.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThreadCatalogRecoveryNeededDto {
+    pub project_id: String,
+}
+
 /// Status of the local chat catalog subsystem.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct CatalogStatusPayload {
@@ -992,12 +1053,171 @@ pub enum LocalServerRequest {
         ids: Vec<NotificationId>,
     },
 
-    // --- Chat runtime (typed JSON command/snapshot envelopes) ---
+    // --- Chat runtime (concrete specta-derived command/snapshot envelopes) ---
     ChatCommand {
-        payload: serde_json::Value,
+        command: Box<ChatRuntimeCommand>,
     },
     ChatQuerySnapshot {
-        payload: serde_json::Value,
+        query: ChatRuntimeSnapshotQuery,
+    },
+
+    // --- Typed local_chat session / queue / index / transcript / annotation / permission RPCs ---
+    GetSupportedLocalChatHarnesses,
+    PrewarmLocalChatSession {
+        input: Box<CreateLocalChatSessionInput>,
+    },
+    ReleaseLocalChatStandby {
+        chat_session_id: String,
+    },
+    CreateLocalChatSession {
+        input: Box<CreateLocalChatSessionInput>,
+    },
+    RefreshLocalChatSessionGate {
+        backend_session_id: String,
+        gate: Box<LocalChatGateBinding>,
+    },
+    SendLocalChatMessage {
+        backend_session_id: String,
+        content: String,
+        #[serde(default)]
+        settings: Option<LocalChatTurnSettings>,
+    },
+    LocalChatDeliveryQueue {
+        backend_session_id: String,
+        action: QueueAction,
+    },
+    CompactLocalChatSession {
+        backend_session_id: String,
+    },
+    SteerLocalChatTurn {
+        backend_session_id: String,
+        expected_turn_id: String,
+        content: String,
+    },
+    InterruptLocalChatTurn {
+        backend_session_id: String,
+        #[serde(default)]
+        expected_turn_id: Option<String>,
+    },
+    CloseLocalChatSession {
+        backend_session_id: String,
+    },
+    SetLocalChatRecordingWorktree {
+        backend_session_id: String,
+        #[serde(default)]
+        worktree_path: Option<String>,
+        #[serde(default)]
+        intended_branch: Option<String>,
+    },
+    InferLocalChatSessionTitle {
+        input: InferLocalChatSessionTitleInput,
+    },
+    ReadChatHistoryFile {
+        session_id: String,
+        turn_id: String,
+        path: String,
+    },
+    LoadLocalChatSessionIndex,
+    RecoverLocalChatSessionIndex,
+    SaveLocalChatSessionIndex {
+        input: SaveLocalChatSessionIndexInput,
+    },
+    LoadLocalChatQueues,
+    SaveLocalChatQueue {
+        session_id: String,
+        #[serde(default)]
+        session: Option<Box<LocalChatSessionIndexEntry>>,
+    },
+    LoadLocalChatAnnotations {
+        session_id: String,
+    },
+    DeleteLocalChatAnnotations {
+        session_id: String,
+    },
+    DiscoverLocalChatChildSessions {
+        input: LoadLocalChatSessionReplayInput,
+    },
+    LoadLocalChatSessionReplay {
+        input: LoadLocalChatSessionReplayInput,
+    },
+    ResolvePermissionRequest {
+        request_id: String,
+        decision: LocalPermissionDecision,
+    },
+    LoadAcpTranscript {
+        session_id: String,
+    },
+    RecoverAcpTranscript {
+        provider_id: String,
+        provider_resume_id: String,
+        working_dir: String,
+    },
+
+    // --- Chat intelligence (attention & tool activity) ---
+    ClassifyChatTurnAttention {
+        input: TurnAttentionInput,
+    },
+    AnalyzeToolActivities {
+        calls: Vec<ActivityInput>,
+    },
+    ClassifyToolOperations {
+        commands: Vec<String>,
+        #[serde(default)]
+        project_path: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+    },
+
+    // --- Chat catalog & review catalog ---
+    ExportLocalChatCatalogDiagnostic,
+    LoadLocalChatProjectHistory {
+        project_id: String,
+        include_completed: bool,
+    },
+    LoadCachedLocalChatProjectExclusions {
+        project_id: String,
+    },
+    MoveLocalChat {
+        chat_id: String,
+        source_path: String,
+        destination_id: String,
+        mutation_id: String,
+    },
+    ListReviewThreads {
+        project_id: String,
+    },
+    PutReviewThread {
+        project_id: String,
+        thread_id: Uuid,
+        payload: ReviewThreadUpdate,
+    },
+    TombstoneReviewThread {
+        project_id: String,
+        thread_id: Uuid,
+    },
+    CheckReviewAnchorWorktree {
+        worktree: String,
+    },
+    CaptureReviewAnchor {
+        request: ReviewAnchorRequest,
+    },
+    MapReviewThreads {
+        worktree: String,
+        threads: Vec<ReviewMappingRequest>,
+    },
+    MapReviewSelection {
+        worktree: String,
+        from: ReviewAnchorLocation,
+        range: ReviewLineRange,
+        onto: ReviewAnchorLocation,
+    },
+    FollowDiscussionEdit {
+        request: DiscussionEditRequest,
+    },
+    ReadReviewAnchor {
+        worktree: String,
+        thread_id: Uuid,
+        range: ReviewLineRange,
     },
 
     // --- Catalog ---
@@ -1021,6 +1241,8 @@ pub enum LocalServerRequest {
 pub enum LocalServerResult {
     Unit,
     Bool(bool),
+    String(String),
+    StringList(Vec<String>),
     OptionalString(Option<String>),
     Health(HealthResponse),
     SessionInfo(SessionInfo),
@@ -1070,8 +1292,27 @@ pub enum LocalServerResult {
     DaemonBootstrap(DaemonBootstrapResultDto),
     NotificationPage(NotificationPage),
     Notifications(Vec<Notification>),
-    ChatOutput(serde_json::Value),
-    ChatSnapshot(serde_json::Value),
+    ChatOutput(ChatRuntimeCommandOutput),
+    ChatSnapshot(ChatRuntimeSnapshot),
+    LocalChatHarnessCatalog(LocalChatHarnessCatalog),
+    OptionalQueueView(Option<QueueView>),
+    QueueView(QueueView),
+    InferredSessionTitle(InferLocalChatSessionTitleOutput),
+    HistoryRead(HistoryRead),
+    LocalChatSessionIndex(Vec<LocalChatSessionIndexEntry>),
+    LocalChatAnnotations(Vec<LocalChatAnnotation>),
+    LocalChatChildSessions(Vec<LocalChatChildSession>),
+    LocalChatSessionReplay(LoadLocalChatSessionReplayOutput),
+    LocalPermissionDecision(LocalPermissionDecision),
+    RecoveredAcpMessages(Vec<RecoveredAcpMessage>),
+    TurnAttention(TurnAttention),
+    ToolActivityAnalyses(Vec<Option<ActivityAnalysis>>),
+    ToolOperationClassifications(Vec<Vec<String>>),
+    LocalChatProjectHistory(LocalChatProjectHistory),
+    ReviewThreads(Vec<ReviewThread>),
+    CapturedReviewAnchor(CapturedReviewAnchor),
+    MappedReviewThreads(Vec<MappedReviewThread>),
+    MappedReviewRange(MappedReviewRange),
     CatalogStatus(CatalogStatusPayload),
     WorkspaceEntries(Vec<WorkspaceEntry>),
     WorkspaceFile(WorkspaceFileContent),
@@ -1131,8 +1372,11 @@ pub enum WsClientFrame {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "topic", content = "payload", rename_all = "snake_case")]
 pub enum WsEventPayload {
-    Chat(serde_json::Value),
-    Realtime(serde_json::Value),
+    Chat(Box<ChatRuntimeEvent>),
+    Realtime(RealtimeUpdate),
+    ReviewThreadChanged(ReviewThreadChangedDto),
+    ReviewThreadCatalogRecovered(ReviewThreadCatalogRecoveredDto),
+    ReviewThreadCatalogRecoveryNeeded(ReviewThreadCatalogRecoveryNeededDto),
     WorkflowHost {
         phase: String,
         daemon_id: Option<String>,
@@ -1142,6 +1386,10 @@ pub enum WsEventPayload {
 /// Server-to-client WebSocket message frame.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Wire frame embeds WsEventPayload directly for flat match and serde ergonomics."
+)]
 pub enum WsServerFrame {
     AuthOk {
         boot_epoch: u64,
@@ -1219,6 +1467,78 @@ fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
     types.register::<NotificationPage>();
 }
 
+fn register_chat_event_types(types: &mut specta::TypeCollection) {
+    types.register::<ChatRuntimeEvent>();
+    types.register::<LocalChatEvent>();
+    types.register::<LocalChatSessionInitEvent>();
+    types.register::<LocalChatSessionTitleEvent>();
+    types.register::<LocalChatSteeringInputEvent>();
+    types.register::<LocalChatTurnStartedEvent>();
+    types.register::<LocalChatTextEvent>();
+    types.register::<LocalChatToolCallEvent>();
+    types.register::<LocalChatToolResultEvent>();
+    types.register::<LocalChatFileChangeEvent>();
+    types.register::<LocalChatSessionUsageEvent>();
+    types.register::<LocalChatSessionEndEvent>();
+    types.register::<LocalChatSessionErrorEvent>();
+    types.register::<LocalChatSessionWarningEvent>();
+    types.register::<LocalChatCompactionEvent>();
+    types.register::<LocalChatBackgroundWorkEvent>();
+    types.register::<LocalChatBackgroundRosterEvent>();
+    types.register::<LocalChatAnnotationEvent>();
+    types.register::<PermissionRequestEvent>();
+    types.register::<PermissionDismissedEvent>();
+    types.register::<RealtimeUpdate>();
+    types.register::<ConnectionState>();
+    types.register::<ProjectedEvent>();
+    types.register::<CatalogEvent>();
+    types.register::<CatalogChange>();
+    types.register::<ReviewThreadChange>();
+    types.register::<ReviewThreadChangedDto>();
+    types.register::<ReviewThreadCatalogRecoveredDto>();
+    types.register::<ReviewThreadCatalogRecoveryNeededDto>();
+}
+
+fn register_chat_rpc_types(types: &mut specta::TypeCollection) {
+    types.register::<ChatRuntimeCommand>();
+    types.register::<ChatRuntimeSnapshotQuery>();
+    types.register::<ChatRuntimeCommandOutput>();
+    types.register::<ChatRuntimeSnapshot>();
+    types.register::<LocalChatHarnessCatalog>();
+    types.register::<CreateLocalChatSessionInput>();
+    types.register::<LocalChatTurnSettings>();
+    types.register::<LocalChatGateBinding>();
+    types.register::<QueueAction>();
+    types.register::<QueueView>();
+    types.register::<InferLocalChatSessionTitleInput>();
+    types.register::<InferLocalChatSessionTitleOutput>();
+    types.register::<HistoryRead>();
+    types.register::<LocalChatSessionIndexEntry>();
+    types.register::<SaveLocalChatSessionIndexInput>();
+    types.register::<LocalChatAnnotation>();
+    types.register::<LoadLocalChatSessionReplayInput>();
+    types.register::<LoadLocalChatSessionReplayOutput>();
+    types.register::<LocalChatChildSession>();
+    types.register::<LocalPermissionDecision>();
+    types.register::<RecoveredAcpMessage>();
+    types.register::<TurnAttentionInput>();
+    types.register::<TurnAttention>();
+    types.register::<ActivityInput>();
+    types.register::<ActivityAnalysis>();
+    types.register::<LocalChatProjectHistory>();
+    types.register::<ReviewThread>();
+    types.register::<ReviewThreadUpdate>();
+    types.register::<ReviewAnchorError>();
+    types.register::<ReviewAnchorRequest>();
+    types.register::<CapturedReviewAnchor>();
+    types.register::<ReviewMappingRequest>();
+    types.register::<MappedReviewThread>();
+    types.register::<ReviewAnchorLocation>();
+    types.register::<ReviewLineRange>();
+    types.register::<MappedReviewRange>();
+    types.register::<DiscussionEditRequest>();
+}
+
 /// Export TypeScript definitions for all `local-server` wire types using `specta`.
 pub fn export_typescript_bindings() -> Result<String, specta_typescript::ExportError> {
     let mut types = specta::TypeCollection::default();
@@ -1228,6 +1548,8 @@ pub fn export_typescript_bindings() -> Result<String, specta_typescript::ExportE
     types.register::<ApiError>();
     register_settings_and_project_types(&mut types);
     register_workflow_and_daemon_types(&mut types);
+    register_chat_event_types(&mut types);
+    register_chat_rpc_types(&mut types);
     types.register::<WorkspaceEntry>();
     types.register::<WorkspaceFileContent>();
     types.register::<Notification>();

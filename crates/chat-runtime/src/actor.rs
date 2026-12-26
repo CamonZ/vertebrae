@@ -29,6 +29,7 @@ use crate::turn_delivery::{
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ConversationPhase {
     Starting,
     Active,
@@ -195,6 +196,7 @@ fn drain_permissions(state: &mut ConversationState, effects: &mut Vec<Conversati
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConversationSnapshot {
     pub conversation_id: String,
     pub session_id: String,

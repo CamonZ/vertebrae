@@ -335,6 +335,7 @@ pub struct LocalChatBackgroundRosterEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "event_kind", content = "data", rename_all = "snake_case")]
 pub enum LocalChatEvent {
     Init(LocalChatSessionInitEvent),

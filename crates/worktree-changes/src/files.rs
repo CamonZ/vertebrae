@@ -78,7 +78,7 @@ pub struct DirectoryListing {
 }
 
 /// One side of a document. `revision` is the SHA-256 of the bytes read.
-#[derive(Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileBody {
     Text { contents: String, revision: String },

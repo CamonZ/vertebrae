@@ -116,7 +116,7 @@ fn forward_update<R: Runtime>(app: &tauri::AppHandle<R>, update: RealtimeUpdate)
             );
         }
         RealtimeUpdate::Projected { event, .. } => {
-            if let Err(error) = app.emit_str(event.event_name, event.body) {
+            if let Err(error) = app.emit_str(&event.event_name, event.body) {
                 log::warn!("[WebSocket] {error}");
             }
         }

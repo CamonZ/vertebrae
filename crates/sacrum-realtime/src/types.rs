@@ -461,7 +461,8 @@ pub struct PermissionRequestPayload {
     pub input_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CatalogChange {
     pub project_id: String,
     pub installation_id: String,
@@ -470,7 +471,8 @@ pub struct CatalogChange {
     pub payload: Value,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReviewThreadChange {
     pub project_id: String,
     pub installation_id: String,
@@ -479,7 +481,9 @@ pub struct ReviewThreadChange {
     pub payload: Value,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CatalogEvent {
     Chat(CatalogChange),
     ReviewThread {
