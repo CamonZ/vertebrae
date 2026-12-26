@@ -165,6 +165,7 @@ mod notification;
 mod project;
 mod project_name;
 mod project_numbering;
+pub(crate) mod review_catalog;
 mod runs;
 mod runtime;
 mod settings;

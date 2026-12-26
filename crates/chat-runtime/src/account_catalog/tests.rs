@@ -827,7 +827,7 @@ fn discussion_cdc_persists_transport_state_without_hydrating_regular_chat() {
 #[test]
 fn cdc_for_other_installations_or_unconfigured_projects_is_out_of_scope() {
     let projects = || {
-        vec![crate::project_config::SavedProject {
+        vec![CatalogProject {
             slug: "slug".into(),
             project_id: "project".into(),
             path: "/repo".into(),
@@ -838,4 +838,286 @@ fn cdc_for_other_installations_or_unconfigured_projects_is_out_of_scope() {
     let mut foreign = change("chat", 1, payload(1));
     foreign.project_id = "elsewhere".into();
     assert!(change_scope(&foreign, "machine", projects()).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deliver_over_uds_fails_promptly_when_socket_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog_path = dir.path().join("chat-catalog-scope.json");
+    let mut store = DurableCatalog::load(catalog_path).unwrap();
+    let _ = store.apply(|catalog| enqueue(catalog, "project", "chat-1", payload(1)));
+
+    let missing_socket = dir.path().join("missing-daemon.sock");
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        deliver_over_uds(&missing_socket, "project", &mut store),
+    )
+    .await
+    .expect("deliver_over_uds must not hang when the daemon socket is unavailable");
+
+    assert!(result.is_err());
+    assert!(store
+        .catalog()
+        .chat("project", "chat-1")
+        .unwrap()
+        .is_pending());
+}
+
+#[tokio::test]
+async fn mid_flight_client_change_aborts_sync_save_move_and_history() {
+    use wiremock::{matchers::method, Mock, MockServer, Request, Respond, ResponseTemplate};
+
+    struct ClearClientOnTrigger {
+        lock: Arc<tokio::sync::RwLock<Option<Arc<GraphqlClient>>>>,
+        trigger: &'static str,
+        body: Value,
+    }
+
+    impl Respond for ClearClientOnTrigger {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let text = std::str::from_utf8(&request.body).unwrap_or("");
+            if text.contains(self.trigger) {
+                let mut guard = self
+                    .lock
+                    .try_write()
+                    .expect("network calls must not hold the live client lock");
+                *guard = None;
+            }
+            ResponseTemplate::new(200).set_body_json(self.body.clone())
+        }
+    }
+
+    let make_client = |uri: &str, token: &str| {
+        Arc::new(GraphqlClient::new(vertebrae_sacrum_client::SacrumConfig {
+            base_url: uri.into(),
+            api_token: token.into(),
+            project_id: "source".into(),
+        }))
+    };
+
+    let seed_account = |root: &Path, client: &GraphqlClient, catalog: &Catalog| -> PathBuf {
+        let machine = installation(root).unwrap();
+        let owner = format!("{}/user-a", client.backend_identity());
+        let scope = format!("{:x}", Sha256::digest(owner.as_bytes()));
+        let mut aliases = BTreeMap::new();
+        aliases.insert(client.connection_identity().to_owned(), scope.clone());
+        durable_write(
+            &root.join("chat-catalog-accounts.json"),
+            &serde_json::to_vec(&aliases).unwrap(),
+        )
+        .unwrap();
+        let path = state_path(root, &scope);
+        save(&path, catalog).unwrap();
+        let _ = machine;
+        path
+    };
+
+    let projects = vec![
+        CatalogProject {
+            project_id: "source".into(),
+            slug: "source".into(),
+            path: "/source".into(),
+        },
+        CatalogProject {
+            project_id: "dest".into(),
+            slug: "dest".into(),
+            path: "/dest".into(),
+        },
+    ];
+
+    // 1. load_local_chat_project_history aborts when client is cleared during fetch_pages.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let client_a = make_client(&server.uri(), "token-a");
+        let lock = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&client_a))));
+        let catalog_path = seed_account(dir.path(), &client_a, &Catalog::default());
+
+        Mock::given(method("POST"))
+            .respond_with(ClearClientOnTrigger {
+                lock: Arc::clone(&lock),
+                trigger: "chatCatalogEntries",
+                body: json!({
+                    "data": {
+                        "chatCatalogEntries": {
+                            "entries": [{"chatId": "stale", "revision": 1, "payload": payload(1)}],
+                            "nextCursor": null
+                        }
+                    }
+                }),
+            })
+            .mount(&server)
+            .await;
+
+        let ctx = CatalogContext {
+            client: &lock,
+            projects: projects.clone(),
+            root: Some(dir.path().to_path_buf()),
+        };
+        assert!(ctx.load_history("source".into(), true).await.is_err());
+        assert!(load(&catalog_path)
+            .unwrap()
+            .chat("source", "stale")
+            .is_none());
+    }
+
+    // 2. move_local_chat aborts when client is cleared during moveChatCatalog.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let client_a = make_client(&server.uri(), "token-a");
+        let lock = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&client_a))));
+        let mut initial = Catalog::default();
+        let _ = merge(
+            &mut initial,
+            "source",
+            Entry {
+                id: EntityKey::chat("chat-move"),
+                revision: 1,
+                payload: payload(1),
+            },
+        );
+        let catalog_path = seed_account(dir.path(), &client_a, &initial);
+
+        Mock::given(method("POST"))
+            .respond_with(ClearClientOnTrigger {
+                lock: Arc::clone(&lock),
+                trigger: "moveChatCatalog",
+                body: json!({
+                    "data": {
+                        "moveChatCatalog": {
+                            "status": "accepted",
+                            "entries": [{
+                                "projectId": "dest",
+                                "chatId": "chat-move",
+                                "revision": 2,
+                                "payload": payload(1)
+                            }]
+                        }
+                    }
+                }),
+            })
+            .mount(&server)
+            .await;
+
+        let ctx = CatalogContext {
+            client: &lock,
+            projects: projects.clone(),
+            root: Some(dir.path().to_path_buf()),
+        };
+        let res = ctx
+            .move_chat(
+                "chat-move".into(),
+                "/source".into(),
+                "dest".into(),
+                Uuid::new_v4().to_string(),
+            )
+            .await;
+        assert!(res.is_err());
+        let after = load(&catalog_path).unwrap();
+        assert!(after.chat("source", "chat-move").is_some());
+        assert!(after.chat("dest", "chat-move").is_none());
+    }
+
+    // 3. synchronize (and save_pending, which calls access.sync) abort on mid-flight client change.
+    for is_save in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let client_a = make_client(&server.uri(), "token-a");
+        let lock = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&client_a))));
+        let mut initial = Catalog::default();
+        if is_save {
+            let _ = enqueue(&mut initial, "source", "chat-sync", payload(1));
+        }
+        let _catalog_path = seed_account(dir.path(), &client_a, &initial);
+
+        Mock::given(method("POST"))
+            .respond_with(ClearClientOnTrigger {
+                lock: Arc::clone(&lock),
+                trigger: "GraphQL",
+                body: json!({
+                    "data": {
+                        "chatCatalogEntries": {
+                            "entries": [],
+                            "nextCursor": null
+                        }
+                    }
+                }),
+            })
+            .mount(&server)
+            .await;
+
+        let client_b = make_client(&server.uri(), "token-b");
+        let lock_swap = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&client_a))));
+        let swap_server = MockServer::start().await;
+        struct SwapClient {
+            lock: Arc<tokio::sync::RwLock<Option<Arc<GraphqlClient>>>>,
+            replacement: Arc<GraphqlClient>,
+        }
+        impl Respond for SwapClient {
+            fn respond(&self, _request: &Request) -> ResponseTemplate {
+                let mut guard = self.lock.try_write().unwrap();
+                *guard = Some(Arc::clone(&self.replacement));
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {
+                        "chatCatalogEntries": {
+                            "entries": [],
+                            "nextCursor": null
+                        },
+                        "upsertChatCatalogBatch": {
+                            "results": [{
+                                "status": "accepted",
+                                "entry": {
+                                    "chatId": "chat-sync",
+                                    "revision": 1,
+                                    "payload": payload(1)
+                                }
+                            }]
+                        }
+                    }
+                }))
+            }
+        }
+        let client_a_swap = make_client(&swap_server.uri(), "token-a");
+        *lock_swap.write().await = Some(Arc::clone(&client_a_swap));
+        let _ = seed_account(dir.path(), &client_a_swap, &initial);
+        Mock::given(method("POST"))
+            .respond_with(SwapClient {
+                lock: Arc::clone(&lock_swap),
+                replacement: client_b,
+            })
+            .mount(&swap_server)
+            .await;
+
+        let ctx = CatalogContext {
+            client: &lock_swap,
+            projects: projects.clone(),
+            root: Some(dir.path().to_path_buf()),
+        };
+        let mut sessions = Vec::new();
+        let res = if is_save {
+            save_pending(
+                &ctx,
+                &dir.path().join("local-chat-session-index.json"),
+                &mut sessions,
+                &[],
+                SaveLocalChatSessionIndexInput {
+                    sessions: Vec::new(),
+                    deleted_ids: Vec::new(),
+                    changed_ids: Some(Vec::new()),
+                },
+            )
+            .await
+            .map(|_| ())
+        } else {
+            synchronize(&ctx, &mut sessions, SyncRequest::Recover)
+                .await
+                .map(|_| ())
+        };
+        assert!(
+            res.is_err(),
+            "expected mid-flight account switch to abort (is_save={is_save})"
+        );
+    }
 }

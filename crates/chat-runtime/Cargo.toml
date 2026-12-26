@@ -8,7 +8,7 @@ license = "Apache-2.0"
 
 [features]
 default = []
-specta = ["dep:specta", "vertebrae-core/specta"]
+specta = ["dep:specta", "vertebrae-core/specta", "vertebrae-review-engine/specta"]
 otel = [
     "dep:opentelemetry",
     "dep:opentelemetry-appender-tracing",
@@ -51,6 +51,7 @@ vertebrae-agent-context = { path = "../agent-context" }
 vertebrae-core = { path = "../core" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
+vertebrae-review-engine = { path = "../review-engine" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
 vertebrae-worktree-changes = { path = "../worktree-changes" }
 
@@ -60,6 +61,7 @@ serial_test = "3"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 vertebrae-core = { path = "../core", features = ["test-support"] }
+vertebrae-github = { path = "../github" }
 wiremock = "0.6"
 
 [lints]

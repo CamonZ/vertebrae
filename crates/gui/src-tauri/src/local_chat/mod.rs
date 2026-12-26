@@ -29,6 +29,8 @@ impl StructuredRunRuntime {
     }
 }
 
+#[cfg(test)]
+pub use vertebrae_chat_runtime::LocalChatHarnessInfo;
 pub use vertebrae_chat_runtime::{
     annotations, file_history, gate, harnesses, infer_session_title, permissions, replay,
     ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent,
@@ -39,8 +41,6 @@ pub use vertebrae_chat_runtime::{
     LocalChatHarnessKind, LocalChatSessionError, LocalChatSessionManager, LocalChatTurnSettings,
     RunActivity, RunProgress, RunProgressSink, RunStop, StructuredRunInput,
 };
-#[cfg(test)]
-pub use vertebrae_chat_runtime::{events, LocalChatHarnessInfo};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;

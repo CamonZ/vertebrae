@@ -1,5 +1,4 @@
 use super::*;
-use crate::local_chat::session_projection::LocalChatSessionIndexEntry;
 
 const MOVE: &str = r#"
 mutation MoveChat($machine: Uuid4!, $chat: String!, $source: Uuid4!, $destination: Uuid4!,
@@ -43,21 +42,19 @@ fn failed(message: &str) -> CommandError {
     }
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn move_local_chat(
-    state: tauri::State<'_, AppState>,
+    ctx: &CatalogContext<'_>,
     chat_id: String,
     source_path: String,
     destination_id: String,
     mutation_id: String,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    let source = project_id_for_path(&state, &source_path)?;
-    let destination = configured_project(state.project_config.get_projects(), &destination_id)
+    let source = project_id_for_path(&ctx.projects, &source_path)?;
+    let destination = configured_project(ctx.projects.clone(), &destination_id)
         .filter(|p| p.project_id != source)
         .ok_or_else(|| failed("Choose another saved project."))?;
     let mutation = Uuid::parse_str(&mutation_id).map_err(|_| error())?;
-    let access = CatalogAccess::open(&state).await?.ok_or_else(error)?;
+    let access = CatalogAccess::open(ctx).await?.ok_or_else(error)?;
     let mut store = DurableCatalog::load(access.path(true).await?)?;
     let root = store
         .catalog()
@@ -75,14 +72,14 @@ pub async fn move_local_chat(
         )
         .await
         .map_err(move_error)?;
-    access.check_connection(&state).await?;
+    access.check_connection(ctx.client).await?;
 
     apply_move(&mut store, &destination, &chat_id, result)
 }
 
 fn apply_move(
     store: &mut DurableCatalog,
-    destination: &crate::project_config::SavedProject,
+    destination: &CatalogProject,
     chat: &str,
     result: MoveResult,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
@@ -132,7 +129,7 @@ mod tests {
     fn move_reply_and_realtime_echo_converge(tc: TestCase) {
         let dir = tempfile::tempdir().unwrap();
         let mut store = DurableCatalog::load(dir.path().join("catalog.json")).unwrap();
-        let destination = crate::project_config::SavedProject {
+        let destination = CatalogProject {
             project_id: "new".into(),
             slug: "new".into(),
             path: "/new".into(),

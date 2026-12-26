@@ -1,7 +1,7 @@
 # Matches rust-toolchain.toml so the image toolchain is the one Cargo uses.
 FROM rust:1.99.1-slim-trixie
 LABEL org.opencontainers.image.source=https://github.com/CamonZ/vertebrae
-RUN apt-get update && apt-get install -y build-essential curl git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y build-essential curl git pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 # Prebuilt release binary; compiling jj-cli from source took ~2 minutes.
 ARG JJ_VERSION=0.45.1
 RUN set -eu; \

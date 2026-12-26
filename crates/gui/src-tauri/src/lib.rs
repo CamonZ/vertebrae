@@ -15,7 +15,6 @@ pub mod local_daemon;
 pub mod machine_assets;
 mod private_file;
 pub mod project_config;
-pub(crate) mod review_anchors;
 pub mod types;
 pub mod update;
 pub mod vertebrae_model;
@@ -397,15 +396,15 @@ define_command_groups! {
         commands::recover_acp_transcript,
     ],
     handle_review_anchor_and_thread_commands => [
-        commands::catalog_adapter::check_review_anchor_worktree,
-        commands::catalog_adapter::capture_review_anchor,
-        commands::catalog_adapter::map_review_threads,
-        commands::catalog_adapter::follow_discussion_edit,
-        commands::catalog_adapter::map_review_selection,
-        commands::catalog_adapter::read_review_anchor,
-        commands::catalog_adapter::list_review_threads,
-        commands::catalog_adapter::put_review_thread,
-        commands::catalog_adapter::tombstone_review_thread,
+        commands::review_catalog::check_review_anchor_worktree,
+        commands::review_catalog::capture_review_anchor,
+        commands::review_catalog::map_review_threads,
+        commands::review_catalog::follow_discussion_edit,
+        commands::review_catalog::map_review_selection,
+        commands::review_catalog::read_review_anchor,
+        commands::review_catalog::list_review_threads,
+        commands::review_catalog::put_review_thread,
+        commands::review_catalog::tombstone_review_thread,
         commands::load_local_chat_session_replay,
         commands::discover_local_chat_child_sessions,
         commands::load_local_chat_annotations,
@@ -544,6 +543,7 @@ fn create_builder() -> Builder {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    commands::catalog_adapter::init_transport();
     let builder = create_builder();
     let application = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -554,7 +554,7 @@ pub fn run() {
     let app = match application
         .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
-        .manage(commands::catalog_adapter::ReviewThreadObservations::default())
+        .manage(vertebrae_chat_runtime::account_catalog::ReviewThreadObservations::default())
         .manage(commands::ReviewThreadsCache::default())
         .on_window_event(|window, event| {
             #[cfg(target_os = "macos")]

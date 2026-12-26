@@ -5,18 +5,19 @@
 
 use super::*;
 
-pub(super) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 1;
 
-pub(super) use vertebrae_chat_runtime::account_catalog::{AnnotationInventory, Sidecar};
+pub(crate) use super::{AnnotationInventory, Sidecar};
+
 /// Inventory records without discarding damaged lines or inventing historical
 /// classifier provenance. The only current producer is the local Git recorder.
-pub(super) fn inventory_annotations(
+pub(crate) fn inventory_annotations(
     root: &Path,
     chat: &str,
 ) -> Result<AnnotationInventory, CommandError> {
     use std::io::{BufRead, BufReader, Read};
 
-    crate::local_chat::annotations::validate_session_id(chat).map_err(|_| error())?;
+    crate::annotations::validate_session_id(chat).map_err(|_| error())?;
     let path = root
         .join("local-chat-annotations")
         .join(format!("{chat}.jsonl"));
@@ -31,7 +32,7 @@ pub(super) fn inventory_annotations(
     let mut inventory = AnnotationInventory::default();
     loop {
         let mut line = Vec::new();
-        let limit = crate::local_chat::annotations::MAX_ANNOTATION_LINE_BYTES;
+        let limit = crate::annotations::MAX_ANNOTATION_LINE_BYTES;
         let length = reader
             .by_ref()
             .take((limit + 1) as u64)
@@ -42,13 +43,12 @@ pub(super) fn inventory_annotations(
         }
         if length > limit {
             inventory.malformed += 1;
-            // Preserve the entire source; there is no safe cleanup for this record.
             break;
         }
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        match serde_json::from_slice::<crate::local_chat::LocalChatAnnotation>(&line) {
+        match serde_json::from_slice::<crate::LocalChatAnnotation>(&line) {
             Ok(entry) if entry.session_id == chat && !entry.tool_id.is_empty() => {
                 if entry.kind == "worktree_delta" {
                     inventory.local_only += 1;
@@ -62,7 +62,7 @@ pub(super) fn inventory_annotations(
     Ok(inventory)
 }
 
-pub(super) fn from_session(session: &LocalChatSessionIndexEntry) -> Sidecar {
+pub(crate) fn from_session(session: &LocalChatSessionIndexEntry) -> Sidecar {
     let mut association = session.association.clone();
     if let Some(fields) = association.as_mut().and_then(Value::as_object_mut) {
         for field in ["ticketId", "ticketTitle", "entityLevel"] {
@@ -79,7 +79,7 @@ pub(super) fn from_session(session: &LocalChatSessionIndexEntry) -> Sidecar {
     }
 }
 
-pub(super) fn queue(catalog: &mut Catalog, id: &str, payload: Value) -> Mutation {
+pub(crate) fn queue(catalog: &mut Catalog, id: &str, payload: Value) -> Mutation {
     if catalog.migration.verified.contains(id)
         || catalog.migration.pending.get(id) == Some(&payload)
     {
@@ -91,7 +91,7 @@ pub(super) fn queue(catalog: &mut Catalog, id: &str, payload: Value) -> Mutation
 
 /// A mutation acknowledgement alone cannot retire a source file. Compare it
 /// with an independently fetched, complete backend snapshot before checkpointing.
-pub(super) fn reconcile(
+pub(crate) fn reconcile(
     catalog: &mut Catalog,
     project: &str,
     snapshot: &BTreeMap<EntityKey, Entry>,
@@ -113,7 +113,6 @@ pub(super) fn reconcile(
             {
                 return None;
             }
-            // A terminal backend tombstone must win over any legacy import.
             if remote.payload["deleted"] == true || remote.payload == *expected {
                 Some(id.clone())
             } else {
@@ -138,7 +137,7 @@ pub(super) fn reconcile(
     changed
 }
 
-pub(super) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry) -> bool {
+pub(crate) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry) -> bool {
     catalog.migration.version == VERSION
         && catalog.sidecars.iter().any(|(id, sidecar)| {
             id.split_once('/').is_some_and(|(project, chat)| {
@@ -150,7 +149,7 @@ pub(super) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry
         })
 }
 
-pub(super) async fn finish(
+pub(crate) async fn finish(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
@@ -175,17 +174,14 @@ pub(super) async fn finish(
             }
         };
         let _ = store.apply(|catalog| reconcile(catalog, project, snapshot));
-        // Commit local-only sidecars and the verified checkpoint before cleanup.
         store.commit(SaveTrigger::MigrationCheckpoint)?;
     }
 
-    // Also retry cleanup after a crash between checkpointing and file removal.
     store.cleanup_index()
 }
 
-pub(super) fn cleanup_index(root: &Path, catalog: &Catalog) -> Result<(), CommandError> {
+pub(crate) fn cleanup_index(root: &Path, catalog: &Catalog) -> Result<(), CommandError> {
     let path = root.join("local-chat-session-index.json");
-    use crate::local_chat::session_projection::{remove_index, IndexFile};
     let mut document = IndexFile::read(&path)?;
     let rows = document.rows()?;
     let before = rows.len();

@@ -11,7 +11,10 @@ use vertebrae_sacrum_realtime::{AccountRealtimeClient, RealtimeUpdate};
 
 pub use vertebrae_sacrum_realtime::ConnectionState;
 
-use crate::commands::catalog_adapter::{self, CatalogChange, ReviewThreadChange};
+use crate::commands::catalog_adapter;
+use vertebrae_chat_runtime::account_catalog::{
+    CatalogChange, ReviewThreadChange, ReviewThreadObservations,
+};
 
 pub struct SacrumSocket {
     client: AccountRealtimeClient,
@@ -139,52 +142,76 @@ fn handle_catalog_event<R: Runtime>(
 
         match event {
             CatalogEvent::Chat(change) => {
-                let change = CatalogChange {
-                    project_id: change.project_id,
-                    installation_id: change.installation_id,
-                    chat_id: change.chat_id,
-                    revision: change.revision,
-                    payload: change.payload,
-                };
-                match catalog_adapter::apply_change(&state, &app_handle, &connection_id, change)
-                    .await
-                {
-                    Ok(Some(update)) => {
-                        let _ = app_handle.emit("chat-catalog-entry-changed", update);
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        let _ = app_handle.emit("chat-catalog-changed", ());
-                    }
-                }
+                handle_chat_catalog_change(&state, &app_handle, &connection_id, change).await;
             }
             CatalogEvent::ReviewThread { change, deleted } => {
-                let project_id = change.project_id.clone();
-                let change = ReviewThreadChange {
-                    project_id: change.project_id,
-                    installation_id: change.installation_id,
-                    thread_id: change.thread_id,
-                    revision: change.revision,
-                    payload: change.payload,
-                };
-                if catalog_adapter::apply_review_thread_change(
-                    &state,
-                    &app_handle,
-                    &connection_id,
-                    change,
-                    deleted,
-                )
-                .await
-                .is_err()
-                {
-                    let _ = app_handle.emit(
-                        "review-thread-catalog-recovery-needed",
-                        catalog_adapter::ReviewThreadCatalogRecoveryNeeded { project_id },
-                    );
-                }
+                handle_review_thread_change(&state, &app_handle, &connection_id, change, deleted)
+                    .await;
             }
         }
     });
+}
+
+async fn handle_chat_catalog_change<R: Runtime>(
+    state: &crate::commands::AppState,
+    app_handle: &tauri::AppHandle<R>,
+    connection_id: &str,
+    change: vertebrae_sacrum_realtime::types::CatalogChange,
+) {
+    let change = CatalogChange {
+        project_id: change.project_id,
+        installation_id: change.installation_id,
+        chat_id: change.chat_id,
+        revision: change.revision,
+        payload: change.payload,
+    };
+    let ctx = catalog_adapter::ctx(state);
+    match vertebrae_chat_runtime::account_catalog::apply_change(&ctx, connection_id, change).await {
+        Ok((Some(update), fx)) => {
+            catalog_adapter::emit(app_handle, fx);
+            let _ = app_handle.emit("chat-catalog-entry-changed", update);
+        }
+        Ok((None, fx)) => catalog_adapter::emit(app_handle, fx),
+        Err(_) => {
+            let _ = app_handle.emit("chat-catalog-changed", ());
+        }
+    }
+}
+
+async fn handle_review_thread_change<R: Runtime>(
+    state: &crate::commands::AppState,
+    app_handle: &tauri::AppHandle<R>,
+    connection_id: &str,
+    change: vertebrae_sacrum_realtime::types::ReviewThreadChange,
+    deleted: bool,
+) {
+    let project_id = change.project_id.clone();
+    let change = ReviewThreadChange {
+        project_id: change.project_id,
+        installation_id: change.installation_id,
+        thread_id: change.thread_id,
+        revision: change.revision,
+        payload: change.payload,
+    };
+    let ctx = catalog_adapter::ctx(state);
+    let observations = app_handle.state::<ReviewThreadObservations>();
+    match vertebrae_chat_runtime::account_catalog::apply_review_thread_change(
+        &ctx,
+        &observations,
+        connection_id,
+        change,
+        deleted,
+    )
+    .await
+    {
+        Ok(fx) => catalog_adapter::emit(app_handle, fx),
+        Err(_) => {
+            let _ = app_handle.emit(
+                "review-thread-catalog-recovery-needed",
+                catalog_adapter::ReviewThreadCatalogRecoveryNeeded { project_id },
+            );
+        }
+    }
 }
 
 #[cfg(test)]

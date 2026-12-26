@@ -1,14 +1,9 @@
 //! Strictly typed on-demand reconciliation diagnostic projection for the local
 //! chat catalog.
-//!
-//! Routine synchronization never rewrites `chat-catalog-<scope>.expected.json`.
-//! Callers and operators that need a reconciliation fixture for
-//! `scripts/verify_chat_catalog.py` generate it on demand from the authoritative
-//! account-scoped catalog file.
 
 use super::{
     entity::{EntityKey, RejectionCode},
-    error, installation, migration, Catalog, CommandError,
+    error, installation, AnnotationInventory, Catalog, CommandError,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -58,7 +53,7 @@ struct ReconciliationDiagnostic<'a> {
     migration_version: u32,
     migration_pending: Vec<&'a str>,
     migration_verified: &'a BTreeSet<String>,
-    annotations_retained: &'a BTreeMap<String, migration::AnnotationInventory>,
+    annotations_retained: &'a BTreeMap<String, AnnotationInventory>,
 }
 
 fn record_chat_entry<'a>(
@@ -169,12 +164,12 @@ fn build_diagnostic<'a>(
 }
 
 #[cfg(test)]
-pub(super) fn expected_diagnostic(root: &Path, state: &Catalog) -> Result<Value, CommandError> {
+pub(crate) fn expected_diagnostic(root: &Path, state: &Catalog) -> Result<Value, CommandError> {
     serde_json::to_value(build_diagnostic(root, state)?).map_err(|_| error())
 }
 
 /// Write `chat-catalog-<scope>.expected.json` beside `catalog_path` on demand.
-pub(super) fn write_expected_diagnostic(
+pub(crate) fn write_expected_diagnostic(
     catalog_path: &Path,
     state: &Catalog,
 ) -> Result<PathBuf, CommandError> {

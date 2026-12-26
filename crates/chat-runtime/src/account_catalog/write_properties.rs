@@ -6,7 +6,7 @@ use super::{
     project_session, tests::payload, write_expected_diagnostic, DurableCatalog, EntityKey, Entry,
     HistoryQuery, Mutation, SaveTrigger, SyncRequest,
 };
-use crate::commands::local_chat::{LocalChatActivityStatus, LocalChatSessionIndexEntry};
+use super::{CatalogMetadata, LocalChatActivityStatus, LocalChatSessionIndexEntry};
 use hegel::{generators as gs, TestCase};
 use serde_json::{json, Value};
 use std::{
@@ -22,14 +22,14 @@ fn make_session(project_path: &str, id: &str, label: &str) -> LocalChatSessionIn
     LocalChatSessionIndexEntry {
         id: id.into(),
         project_path: Some(project_path.into()),
-        metadata: crate::local_chat::session_projection::CatalogMetadata {
+        metadata: CatalogMetadata {
             permission_mode: None,
             label: label.into(),
             title: Some(format!("Title {label}")),
             title_status: None,
             title_confidence: None,
             title_user_message_count: 1,
-            harness: crate::local_chat::LocalChatHarnessKind::Claude,
+            harness: crate::LocalChatHarnessKind::Claude,
             provider_id: None,
             model: Some("claude-sonnet".into()),
             selected_model_id: None,
