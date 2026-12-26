@@ -50,7 +50,7 @@ const QUESTION: &str = "needs_user";
 pub const NEEDS_USER_LABEL: &str = "needs_user";
 
 /// One completed root turn to judge or look up.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TurnAttentionInput {
     pub project_path: Option<String>,

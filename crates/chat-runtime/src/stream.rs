@@ -58,6 +58,7 @@ pub enum StreamFrame<S = ConversationSnapshot, E = ChatRuntimeEvent> {
 
 /// Monotonic `(epoch, seq)` cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StreamCursor {
     pub epoch: u64,
     pub seq: u64,

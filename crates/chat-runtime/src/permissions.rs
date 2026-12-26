@@ -193,6 +193,7 @@ const MAX_UNIX_SOCKET_PATH_BYTES: usize = 100;
 const PERMISSION_SOCKET_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LocalPermissionDecision {
     pub behavior: String,

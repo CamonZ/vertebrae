@@ -32,10 +32,12 @@ pub use protocol::{
     LocalServerResponse, LocalServerResult, ObservabilitySettingsDto, PipelineStepDto,
     PipelineStepTransitionDto, PipelineSummaryDto, PipelineTaskCountsDto, PipelineWorkflowDto,
     PipelineWorkflowTransitionDto, ProjectNameCheckDto, ProjectNumberingDto, ProjectScopeDto,
-    ProviderSettingsDto, RealtimeStatusPayload, RedactedSharedSettings, SacrumConfigSummary,
-    SecretEditDto, SessionInfo, SettingsEditDto, SharedSettingsDto, StopRunTargetDto,
-    TicketNumberingDto, UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest,
-    WorkflowTransitionDetailsDto, WorkflowWithTasksDto, WorkspaceEntry, WorkspaceFileContent,
-    WsClientFrame, WsEventPayload, WsServerFrame, WsTopic, export_typescript_bindings,
+    ProviderSettingsDto, RealtimeStatusPayload, RedactedSharedSettings,
+    ReviewThreadCatalogRecoveredDto, ReviewThreadCatalogRecoveryNeededDto, ReviewThreadChangedDto,
+    SacrumConfigSummary, SecretEditDto, SessionInfo, SettingsEditDto, SharedSettingsDto,
+    StopRunTargetDto, TicketNumberingDto, UpdateStepRequest, UpdateTaskRequest,
+    UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto, WorkspaceEntry,
+    WorkspaceFileContent, WsClientFrame, WsEventPayload, WsServerFrame, WsTopic,
+    export_typescript_bindings,
 };
 pub use server::LocalServer;

@@ -2,6 +2,7 @@
 
 mod catalog_workspace;
 mod chat;
+mod chat_catalog;
 mod projects;
 mod sacrum;
 mod settings;
@@ -21,7 +22,7 @@ use crate::local_server::auth_state::{
 };
 use crate::local_server::protocol::{
     ApiError, HealthResponse, LOCAL_SERVER_PROTOCOL_VERSION, LocalServerRequest,
-    LocalServerResponse, LocalServerResult, RealtimeStatusPayload, SessionInfo,
+    LocalServerResponse, LocalServerResult, RealtimeStatusPayload, SessionInfo, WsEventPayload,
 };
 
 const REALTIME_BROADCAST_CAPACITY: usize = 128;
@@ -36,6 +37,7 @@ pub struct LocalServerState {
     pub active_project_path: RwLock<Option<String>>,
     pub path_authorizer: PathAuthorizer,
     pub realtime_tx: broadcast::Sender<RealtimeUpdate>,
+    pub review_event_tx: broadcast::Sender<WsEventPayload>,
     auth_machine: Mutex<LocalServerAuthMachine>,
     auth_trace: Mutex<Option<Vec<TraceObservation>>>,
     next_conn_seq: AtomicU64,
@@ -49,6 +51,7 @@ impl LocalServerState {
         path_authorizer: PathAuthorizer,
     ) -> Self {
         let (realtime_tx, _) = broadcast::channel(REALTIME_BROADCAST_CAPACITY);
+        let (review_event_tx, _) = broadcast::channel(REALTIME_BROADCAST_CAPACITY);
         Self {
             config,
             local_host,
@@ -58,6 +61,7 @@ impl LocalServerState {
             active_project_path: RwLock::new(None),
             path_authorizer,
             realtime_tx,
+            review_event_tx,
             auth_machine: Mutex::new(LocalServerAuthMachine::new()),
             auth_trace: Mutex::new(None),
             next_conn_seq: AtomicU64::new(1),
@@ -80,6 +84,14 @@ impl LocalServerState {
 
     pub fn subscribe_realtime(&self) -> broadcast::Receiver<RealtimeUpdate> {
         self.realtime_tx.subscribe()
+    }
+
+    pub fn publish_review_event(&self, event: WsEventPayload) {
+        let _ = self.review_event_tx.send(event);
+    }
+
+    pub fn subscribe_review_events(&self) -> broadcast::Receiver<WsEventPayload> {
+        self.review_event_tx.subscribe()
     }
 
     /// Reload the Sacrum `GraphqlClient` from `load_config_file()`.
@@ -242,10 +254,171 @@ pub async fn dispatch(
         LocalServerRequest::WorkspaceReadFile { path } => {
             catalog_workspace::read_file(state, &path)
         }
-        LocalServerRequest::ChatCommand { payload } => chat::handle_command(state, payload).await,
-        LocalServerRequest::ChatQuerySnapshot { payload } => {
-            chat::handle_query_snapshot(state, payload).await
+        LocalServerRequest::ChatCommand { command } => chat::handle_command(state, *command).await,
+        LocalServerRequest::ChatQuerySnapshot { query } => {
+            chat::handle_query_snapshot(state, query).await
         }
+        LocalServerRequest::GetSupportedLocalChatHarnesses => {
+            chat::get_supported_harnesses(state).await
+        }
+        LocalServerRequest::PrewarmLocalChatSession { input } => {
+            chat::prewarm_session(state, *input).await
+        }
+        LocalServerRequest::ReleaseLocalChatStandby { chat_session_id } => {
+            chat::release_standby(state, chat_session_id).await
+        }
+        LocalServerRequest::CreateLocalChatSession { input } => {
+            chat::create_session(state, *input).await
+        }
+        LocalServerRequest::RefreshLocalChatSessionGate {
+            backend_session_id,
+            gate,
+        } => chat::refresh_gate(state, backend_session_id, *gate).await,
+        LocalServerRequest::SendLocalChatMessage {
+            backend_session_id,
+            content,
+            settings,
+        } => chat::send_message(state, backend_session_id, content, settings).await,
+        LocalServerRequest::LocalChatDeliveryQueue {
+            backend_session_id,
+            action,
+        } => chat::delivery_queue(state, backend_session_id, action).await,
+        LocalServerRequest::CompactLocalChatSession { backend_session_id } => {
+            chat::compact_session(state, backend_session_id).await
+        }
+        LocalServerRequest::SteerLocalChatTurn {
+            backend_session_id,
+            expected_turn_id,
+            content,
+        } => chat::steer_turn(state, backend_session_id, expected_turn_id, content).await,
+        LocalServerRequest::InterruptLocalChatTurn {
+            backend_session_id,
+            expected_turn_id,
+        } => chat::interrupt_turn(state, backend_session_id, expected_turn_id).await,
+        LocalServerRequest::CloseLocalChatSession { backend_session_id } => {
+            chat::close_session(state, backend_session_id).await
+        }
+        LocalServerRequest::SetLocalChatRecordingWorktree {
+            backend_session_id,
+            worktree_path,
+            intended_branch,
+        } => {
+            chat::set_recording_worktree(state, backend_session_id, worktree_path, intended_branch)
+                .await
+        }
+        LocalServerRequest::InferLocalChatSessionTitle { input } => {
+            chat::infer_title(state, input).await
+        }
+        LocalServerRequest::ReadChatHistoryFile {
+            session_id,
+            turn_id,
+            path,
+        } => chat::read_history_file(state, session_id, turn_id, path).await,
+        LocalServerRequest::LoadLocalChatSessionIndex => chat::load_session_index(state).await,
+        LocalServerRequest::RecoverLocalChatSessionIndex => {
+            chat::recover_session_index(state).await
+        }
+        LocalServerRequest::SaveLocalChatSessionIndex { input } => {
+            chat::save_session_index(state, input).await
+        }
+        LocalServerRequest::LoadLocalChatQueues => chat::load_queues(state).await,
+        LocalServerRequest::SaveLocalChatQueue {
+            session_id,
+            session,
+        } => chat::save_queue(state, session_id, session.map(|s| *s)).await,
+        LocalServerRequest::LoadLocalChatAnnotations { session_id } => {
+            chat::load_annotations(state, session_id).await
+        }
+        LocalServerRequest::DeleteLocalChatAnnotations { session_id } => {
+            chat::delete_annotations(state, session_id).await
+        }
+        LocalServerRequest::DiscoverLocalChatChildSessions { input } => {
+            chat::discover_child_sessions(input).await
+        }
+        LocalServerRequest::LoadLocalChatSessionReplay { input } => {
+            chat::load_session_replay(state, input).await
+        }
+        LocalServerRequest::ResolvePermissionRequest {
+            request_id,
+            decision,
+        } => chat::resolve_permission(state, request_id, decision).await,
+        LocalServerRequest::LoadAcpTranscript { session_id } => {
+            chat::load_acp_transcript(state, session_id).await
+        }
+        LocalServerRequest::RecoverAcpTranscript {
+            provider_id,
+            provider_resume_id,
+            working_dir,
+        } => {
+            chat::recover_acp_transcript(state, provider_id, provider_resume_id, working_dir).await
+        }
+        LocalServerRequest::ClassifyChatTurnAttention { input } => {
+            chat_catalog::classify_chat_turn_attention(state, input).await
+        }
+        LocalServerRequest::AnalyzeToolActivities { calls } => {
+            chat_catalog::analyze_tool_activities(calls).await
+        }
+        LocalServerRequest::ClassifyToolOperations {
+            commands,
+            project_path,
+            session_id,
+        } => {
+            chat_catalog::classify_tool_operations(state, commands, project_path, session_id).await
+        }
+        LocalServerRequest::ExportLocalChatCatalogDiagnostic => {
+            chat_catalog::export_catalog_diagnostic(state).await
+        }
+        LocalServerRequest::LoadLocalChatProjectHistory {
+            project_id,
+            include_completed,
+        } => chat_catalog::load_project_history(state, project_id, include_completed).await,
+        LocalServerRequest::LoadCachedLocalChatProjectExclusions { project_id } => {
+            chat_catalog::load_cached_exclusions(state, project_id).await
+        }
+        LocalServerRequest::MoveLocalChat {
+            chat_id,
+            source_path,
+            destination_id,
+            mutation_id,
+        } => {
+            chat_catalog::move_local_chat(state, chat_id, source_path, destination_id, mutation_id)
+                .await
+        }
+        LocalServerRequest::ListReviewThreads { project_id } => {
+            chat_catalog::list_review_threads(state, project_id).await
+        }
+        LocalServerRequest::PutReviewThread {
+            project_id,
+            thread_id,
+            payload,
+        } => chat_catalog::put_review_thread(state, project_id, thread_id, payload).await,
+        LocalServerRequest::TombstoneReviewThread {
+            project_id,
+            thread_id,
+        } => chat_catalog::tombstone_review_thread(state, project_id, thread_id).await,
+        LocalServerRequest::CheckReviewAnchorWorktree { worktree } => {
+            chat_catalog::check_review_anchor_worktree(worktree).await
+        }
+        LocalServerRequest::CaptureReviewAnchor { request } => {
+            chat_catalog::capture_review_anchor(state, request).await
+        }
+        LocalServerRequest::MapReviewThreads { worktree, threads } => {
+            chat_catalog::map_review_threads(worktree, threads).await
+        }
+        LocalServerRequest::MapReviewSelection {
+            worktree,
+            from,
+            range,
+            onto,
+        } => chat_catalog::map_review_selection(worktree, from, range, onto).await,
+        LocalServerRequest::FollowDiscussionEdit { request } => {
+            chat_catalog::follow_discussion_edit(state, request).await
+        }
+        LocalServerRequest::ReadReviewAnchor {
+            worktree,
+            thread_id,
+            range,
+        } => chat_catalog::read_review_anchor(worktree, thread_id, range).await,
         LocalServerRequest::ListProjects => projects::list_projects(state).await,
         LocalServerRequest::GetCurrentProject => projects::get_current_project(state).await,
         LocalServerRequest::SetCurrentProject { project_id } => {

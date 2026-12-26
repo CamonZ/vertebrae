@@ -19,7 +19,7 @@ pub(crate) struct AcpLocalChatHarness {
     sessions: Sessions,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RecoveredAcpMessage {
     user: bool,

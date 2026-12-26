@@ -60,9 +60,10 @@ pub struct AccountFrame(
 );
 
 /// A typed, Tauri-free projected event with its canonical frontend/client event name.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectedEvent {
-    pub event_name: &'static str,
+    pub event_name: std::borrow::Cow<'static, str>,
     pub body: String,
 }
 
@@ -79,7 +80,12 @@ pub enum ChannelEffect {
 
 fn emit<T: Serialize>(event_name: &'static str, event: &T) -> Result<ChannelEffect, String> {
     serde_json::to_string(event)
-        .map(|body| ChannelEffect::Emit(ProjectedEvent { event_name, body }))
+        .map(|body| {
+            ChannelEffect::Emit(ProjectedEvent {
+                event_name: std::borrow::Cow::Borrowed(event_name),
+                body,
+            })
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -660,13 +666,16 @@ mod tests {
         serde_json::from_value(json!(["ref", "1", topic, event, payload])).unwrap()
     }
 
-    fn projected(name: &str, payload: Value) -> (&'static str, Value) {
+    fn projected(name: &str, payload: Value) -> (String, Value) {
         let ChannelEffect::Emit(ProjectedEvent { event_name, body }) =
             project_account_frame(frame("accounts:me", name, payload), "backend").unwrap()
         else {
             panic!("{name}");
         };
-        (event_name, serde_json::from_str(&body).unwrap())
+        (
+            event_name.into_owned(),
+            serde_json::from_str(&body).unwrap(),
+        )
     }
 
     #[test]

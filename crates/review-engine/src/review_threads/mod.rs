@@ -103,7 +103,7 @@ impl ReviewThreadInput {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewThread {
@@ -157,7 +157,7 @@ impl From<AnchorError> for ReviewAnchorError {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewAnchorSource {
@@ -175,7 +175,7 @@ pub enum ReviewAnchorSource {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewAnchorTurn {
@@ -183,7 +183,7 @@ pub struct ReviewAnchorTurn {
     pub turn_id: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewAnchorLocation {
@@ -192,7 +192,7 @@ pub struct ReviewAnchorLocation {
     pub source: ReviewAnchorSource,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CapturedReviewAnchor {
@@ -202,7 +202,7 @@ pub struct CapturedReviewAnchor {
     pub code: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewAnchorParent {
@@ -215,7 +215,7 @@ pub struct ReviewAnchorParent {
 /// shows (checked the same way), or the lines a GitHub review thread is on,
 /// whose anchor GitHub owns, so the captured lines are read here rather than
 /// sent.
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewAnchorSubject {
@@ -259,7 +259,7 @@ pub enum ReviewCodeEntity {
 
 const ENTITY_ORIGIN: &str = "entity:";
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewAnchorRequest {
@@ -355,7 +355,7 @@ pub fn subject_matches(snippet: &str, subject: &ReviewAnchorSubject) -> bool {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewMappingRequest {
@@ -365,7 +365,7 @@ pub struct ReviewMappingRequest {
     pub location: ReviewAnchorLocation,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewMappingStatus {
@@ -374,7 +374,7 @@ pub enum ReviewMappingStatus {
     Unavailable,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MappedReviewThread {
@@ -385,7 +385,7 @@ pub struct MappedReviewThread {
 }
 
 /// Where a selection's lines are in another version of the file.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MappedReviewRange {
@@ -395,7 +395,7 @@ pub struct MappedReviewRange {
 }
 
 /// A discussion (chat session `session_id`) on `thread`, in `worktree`.
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DiscussionEditRequest {

@@ -26,6 +26,7 @@ pub struct LocalServerConfig {
     bearer_token: String,
     boot_epoch: u64,
     allowed_origins: BTreeSet<String>,
+    data_dir: Option<PathBuf>,
     discovery_path: Option<PathBuf>,
 }
 
@@ -53,6 +54,7 @@ impl LocalServerConfig {
             bearer_token: token,
             boot_epoch,
             allowed_origins,
+            data_dir: None,
             discovery_path: None,
         }
     }
@@ -84,8 +86,13 @@ impl LocalServerConfig {
 
     /// Write a `0o600` discovery descriptor to `<data_dir>/ipc/local-server.json`.
     pub fn with_data_dir(mut self, data_dir: &Path) -> Self {
+        self.data_dir = Some(data_dir.to_path_buf());
         self.discovery_path = Some(resolve_discovery_path(data_dir));
         self
+    }
+
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
     }
 
     pub fn bind_addr(&self) -> SocketAddr {

@@ -27,7 +27,9 @@ const BROADCAST_CAPACITY: usize = 512;
 const DEFAULT_MAX_BACKOFF_STEPS: u64 = 9;
 
 /// WebSocket connection state exposed to local clients and GUI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
     Disconnected,
     Connecting,
@@ -47,7 +49,9 @@ impl ConnectionState {
 }
 
 /// Multiplexed realtime updates emitted by [`AccountRealtimeClient`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RealtimeUpdate {
     StateChanged {
         generation: u64,

@@ -6,7 +6,7 @@ use serde_json::Number;
 use std::time::{Duration, Instant};
 use tree_sitter::Node;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ActivityInput {
     pub name: String,
@@ -15,7 +15,7 @@ pub struct ActivityInput {
 }
 
 /// JSON arguments retain insertion order for stable decision sources.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ActivityValue {
     Null,
@@ -36,7 +36,7 @@ impl ActivityValue {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LiteralCommand {
@@ -44,7 +44,7 @@ pub struct LiteralCommand {
     pub args: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Operation {
@@ -63,7 +63,7 @@ pub struct Operation {
     pub inferred_activities: Option<Vec<String>>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ActivityAnalysis {
     pub operations: Vec<Operation>,
