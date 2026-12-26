@@ -9,6 +9,15 @@ license = "Apache-2.0"
 [features]
 default = []
 specta = ["dep:specta", "vertebrae-core/specta"]
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry-appender-tracing",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry_sdk",
+    "dep:tracing-opentelemetry",
+    "dep:tracing-subscriber",
+    "dep:url",
+]
 
 [dependencies]
 async-trait = "0.1"
@@ -21,6 +30,10 @@ git2 = { version = "0.21", default-features = false, features = ["vendored-libgi
 libc = "0.2"
 log = "0.4"
 notify = "8"
+opentelemetry = { version = "0.32", features = ["trace", "metrics", "logs"], optional = true }
+opentelemetry-appender-tracing = { version = "0.32", optional = true }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["http-proto", "grpc-tonic", "reqwest-blocking-client", "trace", "metrics", "logs"], optional = true }
+opentelemetry_sdk = { version = "0.32", features = ["trace", "metrics", "logs"], optional = true }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
@@ -30,6 +43,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
+tracing-opentelemetry = { version = "0.33", optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+url = { version = "2.5", optional = true }
 uuid = { version = "1.0", features = ["v4", "serde"] }
 vertebrae-agent-context = { path = "../agent-context" }
 vertebrae-core = { path = "../core" }

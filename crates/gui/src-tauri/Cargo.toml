@@ -52,19 +52,13 @@ tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-opentelemetry = "0.33"
-opentelemetry = { version = "0.32", features = ["trace", "metrics", "logs"] }
-opentelemetry_sdk = { version = "0.32", features = ["trace", "metrics", "logs"] }
-opentelemetry-otlp = { version = "0.32", default-features = false, features = ["http-proto", "grpc-tonic", "reqwest-blocking-client", "trace", "metrics", "logs"] }
-opentelemetry-appender-tracing = "0.32"
 
 # Async stream processing
 futures = "0.3"
 
 # Workspace dependencies
 vertebrae-chat-intelligence = { path = "../../chat-intelligence", features = ["specta"] }
-vertebrae-chat-runtime = { path = "../../chat-runtime", features = ["specta"] }
+vertebrae-chat-runtime = { path = "../../chat-runtime", features = ["specta", "otel"] }
 vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] }
 vertebrae-review-engine = { path = "../../review-engine", features = ["specta"] }
 vertebrae-core = { path = "../../core", features = ["specta"] }

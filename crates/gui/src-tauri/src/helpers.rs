@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, ffi::OsStr, path::PathBuf};
 
-use crate::shell_environment::{user_shell_environment, ShellEnvironment};
+use vertebrae_chat_runtime::shell_environment::{user_shell_environment, ShellEnvironment};
 
 struct BinarySpec {
     display_name: &'static str,

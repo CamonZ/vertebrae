@@ -1,11 +1,10 @@
 //! Thin Tauri command wrappers over `vertebrae_review_engine::github` and
 //! `vertebrae_review_engine::review_story`.
 
-use crate::{
-    helpers::find_gh_binary_with_shell_environment, shell_environment::user_shell_environment,
-};
+use crate::helpers::find_gh_binary_with_shell_environment;
 use std::{path::PathBuf, sync::Arc};
 use tauri::State;
+use vertebrae_chat_runtime::shell_environment::user_shell_environment;
 use vertebrae_github::GhCliAuth;
 use vertebrae_review_engine::github::{
     checks, fetch_review_threads, load_pr_changes_for_worktree, map_worktree_threads,
