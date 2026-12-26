@@ -28,6 +28,7 @@ rhai = { version = "1.26", features = ["serde", "no_time", "no_custom_syntax"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+slug = "0.1"
 specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json", "uuid"] }
 specta-typescript = "0.0.9"
 subtle = "2"
@@ -45,6 +46,7 @@ vertebrae-chat-intelligence = { path = "../chat-intelligence" }
 vertebrae-chat-runtime = { path = "../chat-runtime", features = ["specta"] }
 vertebrae-code-scoring = { path = "../code-scoring" }
 vertebrae-core = { path = "../core", features = ["specta"] }
+vertebrae-credentials = { path = "../credentials" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }

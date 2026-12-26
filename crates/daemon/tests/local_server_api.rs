@@ -20,9 +20,9 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use vertebrae_chat_runtime::{LocalChatSessionManager, PathAuthorizer};
 use vertebrae_daemon::host::{LocalHost, WorkflowHostState};
 use vertebrae_daemon::local_server::{
-    AuthPolicyError, CreateTaskRequest, CreateWorkflowRequest, LocalServer, LocalServerConfig,
-    LocalServerRequest, LocalServerResponse, LocalServerResult, LocalServerState,
-    UpdateTaskRequest, WsClientFrame, WsEventPayload, WsServerFrame, WsTopic,
+    ArtifactAttachmentDto, AuthPolicyError, CreateTaskRequest, CreateWorkflowRequest, LocalServer,
+    LocalServerConfig, LocalServerRequest, LocalServerResponse, LocalServerResult,
+    LocalServerState, UpdateTaskRequest, WsClientFrame, WsEventPayload, WsServerFrame, WsTopic,
     export_typescript_bindings, resolve_discovery_path,
 };
 use vertebrae_sacrum_client::test_support::mock_services;
@@ -308,6 +308,7 @@ async fn sacrum_crud_workspace_catalog_and_settings_parity() {
             request: CreateWorkflowRequest {
                 name: "Test workflow".to_string(),
                 description: None,
+                ..Default::default()
             },
         },
     )
@@ -327,7 +328,10 @@ async fn sacrum_crud_workspace_catalog_and_settings_parity() {
         &LocalServerRequest::CreateArtifact {
             filename: "note.md".to_string(),
             body: "hello artifact".to_string(),
-            task_id: Some(task_id.clone()),
+            attachment: ArtifactAttachmentDto::Task {
+                task_id: task_id.clone(),
+            },
+            metadata: None,
             logical_name: Some("note".to_string()),
         },
     )
@@ -477,7 +481,7 @@ async fn websocket_first_frame_auth_multiplex_rpc_and_events() {
     // Multiplexed RPC over WS
     let rpc = serde_json::to_string(&WsClientFrame::Rpc {
         id: "req-1".to_string(),
-        request: LocalServerRequest::Health,
+        request: Box::new(LocalServerRequest::Health),
     })
     .expect("serialize rpc");
     ws.send(Message::Text(rpc.into())).await.expect("send rpc");
@@ -602,11 +606,12 @@ async fn initializes_and_reloads_sacrum_client_from_settings_and_project_selecti
     // Redacted shared settings reflect configured URL without leaking token.
     match post_rpc(&http, &server, &LocalServerRequest::GetSharedSettings).await {
         LocalServerResponse::Ok { data } => match *data {
-            LocalServerResult::SharedSettings(settings) => {
-                assert!(settings.has_sacrum_token);
-                assert_eq!(settings.sacrum_url, mock_sacrum.uri());
+            LocalServerResult::SharedSettingsDetail(settings) => {
+                assert!(settings.has_connection_token);
+                assert_eq!(settings.connection_url, mock_sacrum.uri());
+                assert!(!settings.revision.is_empty());
             }
-            other => panic!("expected SharedSettings, got {other:?}"),
+            other => panic!("expected SharedSettingsDetail, got {other:?}"),
         },
         other => panic!("expected Ok, got {other:?}"),
     }

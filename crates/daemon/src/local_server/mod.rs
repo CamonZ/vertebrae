@@ -22,12 +22,20 @@ pub use auth_state::{
 };
 pub use handlers::{LocalServerState, dispatch};
 pub use protocol::{
-    ApiError, BackendProjectSummary, CatalogStatusPayload, CreateTaskRequest,
-    CreateWorkflowRequest, DaemonRecordSummary, HealthResponse, LOCAL_SERVER_PROTOCOL_VERSION,
-    LocalProjectSummary, LocalServerDescriptor, LocalServerRequest, LocalServerResponse,
-    LocalServerResult, RealtimeStatusPayload, RedactedSharedSettings, SacrumConfigSummary,
-    SessionInfo, StopRunTargetDto, UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest,
-    WorkspaceEntry, WorkspaceFileContent, WsClientFrame, WsEventPayload, WsServerFrame, WsTopic,
-    export_typescript_bindings,
+    AcpAgentSettingsDto, ApiError, ArtifactAttachmentDto, BackendProjectSummary,
+    CatalogStatusPayload, CreateStepRequest, CreateTaskRequest, CreateWorkflowRequest,
+    DaemonBootstrapDto, DaemonBootstrapResultDto, DaemonCredentialMetadataDto,
+    DaemonDetailSnapshotDto, DaemonEnrollmentMetadataDto, DaemonEnrollmentSnapshotDto,
+    DaemonFleetSnapshotDto, DaemonMutationResultDto, DaemonNameUpdateDto, DaemonRecordSummary,
+    DecisionModelSettingsDto, EnvironmentEditDto, HealthResponse, InitializeProjectResultDto,
+    LOCAL_SERVER_PROTOCOL_VERSION, LocalProjectSummary, LocalServerDescriptor, LocalServerRequest,
+    LocalServerResponse, LocalServerResult, ObservabilitySettingsDto, PipelineStepDto,
+    PipelineStepTransitionDto, PipelineSummaryDto, PipelineTaskCountsDto, PipelineWorkflowDto,
+    PipelineWorkflowTransitionDto, ProjectNameCheckDto, ProjectNumberingDto, ProjectScopeDto,
+    ProviderSettingsDto, RealtimeStatusPayload, RedactedSharedSettings, SacrumConfigSummary,
+    SecretEditDto, SessionInfo, SettingsEditDto, SharedSettingsDto, StopRunTargetDto,
+    TicketNumberingDto, UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest,
+    WorkflowTransitionDetailsDto, WorkflowWithTasksDto, WorkspaceEntry, WorkspaceFileContent,
+    WsClientFrame, WsEventPayload, WsServerFrame, WsTopic, export_typescript_bindings,
 };
 pub use server::LocalServer;
