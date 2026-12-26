@@ -12,8 +12,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// List all sections for a task
 #[derive(Debug, Args)]
 pub struct SectionsCommand {
-    /// Task ID to list sections for (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to list sections for (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Filter by section type (optional)

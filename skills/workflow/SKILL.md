@@ -305,7 +305,7 @@ vtb workflow assign <task-id> <workflow-id> --json
 
 | Argument/Option | Alias | Required | Notes |
 | --- | --- | --- | --- |
-| `<task-id>` | | Yes | Task ID to assign; accepts a case-insensitive full UUID or 8-character short ID. |
+| `<task-id>` | | Yes | Task ID to assign; accepts a case-insensitive full UUID, 8-character short ID, or project-scoped task key (e.g. `VTB-12`). |
 | `<workflow-id>` | | Yes | Workflow ID to assign; accepts a case-insensitive full UUID or 8-character short ID. |
 | `--json` | | No | Global flag; returns an operation envelope with `command: "workflow assign"`, `status: "updated"`, `task_id`, and `workflow_id`. |
 | `--help` | `-h` | No | Print help. |
@@ -332,7 +332,7 @@ vtb workflow unassign <task-id> --json
 
 | Argument/Option | Alias | Required | Notes |
 | --- | --- | --- | --- |
-| `<task-id>` | | Yes | Task ID to unassign; accepts a case-insensitive full UUID or 8-character short ID. |
+| `<task-id>` | | Yes | Task ID to unassign; accepts a case-insensitive full UUID, 8-character short ID, or project-scoped task key (e.g. `VTB-12`). |
 | `--json` | | No | Global flag; returns an operation envelope with `command: "workflow unassign"`, `status: "updated"`, `task_id`, and `workflow_id: null`. |
 | `--help` | `-h` | No | Print help. |
 

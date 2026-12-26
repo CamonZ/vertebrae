@@ -13,8 +13,8 @@ use std::str::FromStr;
 /// Update an existing task
 #[derive(Debug, Default, Args)]
 pub struct UpdateCommand {
-    /// Task ID to update (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to update (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// New title for the task
@@ -37,8 +37,8 @@ pub struct UpdateCommand {
     #[arg(long = "remove-tag")]
     pub remove_tags: Vec<String>,
 
-    /// Parent task ID (use empty string "" to remove parent)
-    #[arg(long, value_parser = crate::commands::parse_uuid_or_empty("parent ID"))]
+    /// Parent task ID, short ID, or task key (use empty string "" to remove parent)
+    #[arg(long, value_parser = crate::commands::parse_task_id_or_empty("parent ID"))]
     pub parent: Option<String>,
 
     /// Worktree path for this task (use empty string "" to clear)

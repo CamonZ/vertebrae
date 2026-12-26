@@ -11,8 +11,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Show all tasks blocking a given task
 #[derive(Debug, Args)]
 pub struct BlockersCommand {
-    /// Task ID to show blockers for (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to show blockers for (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Maximum depth to traverse (default: unlimited)

@@ -13,12 +13,12 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Find the dependency path between two tasks
 #[derive(Debug, Args)]
 pub struct PathCommand {
-    /// Source task ID (case-insensitive full UUID or 8-character short ID)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("from task ID"))]
+    /// Source task ID (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("from task ID"))]
     pub from_id: String,
 
-    /// Target task ID (case-insensitive full UUID or 8-character short ID)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("to task ID"))]
+    /// Target task ID (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("to task ID"))]
     pub to_id: String,
 }
 

@@ -16,12 +16,15 @@ List artifacts attached directly to an epic, ticket, or task:
 ```bash
 vtb artifact list --task-id <task-uuid>
 vtb artifact list --task-id <8-character-short-id>
+vtb artifact list --task-id VTB-12
 vtb --json artifact list --task-id <task-uuid>
 ```
 
-Epics, tickets, and tasks use the same task ID namespace. Full UUIDs and
-8-character task short IDs are accepted; short IDs are resolved before the
-artifact query runs.
+Epics, tickets, and tasks use the same task ID namespace. Full UUIDs,
+8-character task short IDs, and project-scoped task keys (e.g. `VTB-12`) are
+accepted for `--task-id` and for `--subject-type task --subject-id`; short IDs
+and task keys are resolved before the artifact query or mutation runs. Non-task
+subject types and artifact IDs require full UUIDs.
 
 Task-scoped listing returns artifacts linked directly to the requested task
 subject. It does not recursively include artifacts attached to child tasks,
