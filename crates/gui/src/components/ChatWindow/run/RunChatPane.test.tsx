@@ -186,4 +186,27 @@ describe("RunPaneWindow", () => {
     await act(async () => { fireEvent.click(screen.getByText("Resolve")); });
     expect(beside).toHaveBeenCalledWith(sessionId, expect.objectContaining({ id: "pane-run", runId: "run-1" }));
   });
+
+  it("shows readable task keys on the run pane task chip while keeping run IDs as UUID prefixes", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const fullTaskId = "12345678-90ab-cdef-1234-567890abcdef";
+    const fullRunId = "fedcba98-7654-3210-fedc-ba9876543210";
+    mocks.task = createMockTask({ id: fullTaskId, number: 33, key: "VTB-33", title: "Keyed run", level: "ticket" });
+    mocks.runs = [createMockTaskRun({ id: fullRunId, task_id: fullTaskId })];
+
+    const { props, rerender } = renderPane({ taskId: fullTaskId, runId: fullRunId });
+    const taskChip = screen.getByTestId("run-pane-task-id");
+    expect(taskChip).toHaveTextContent("VTB-33");
+    expect(screen.getByTestId("run-pane-run-id")).toHaveTextContent("fedcba98");
+
+    await act(async () => { fireEvent.click(taskChip); await Promise.resolve(); });
+    expect(writeText).toHaveBeenLastCalledWith("VTB-33");
+
+    mocks.task = createMockTask({ id: fullTaskId, number: null, key: null, title: "Unkeyed run", level: "ticket" });
+    rerender(<RunPaneWindow {...props} pane={{ ...props.pane, taskId: fullTaskId, runId: fullRunId }} />);
+    expect(screen.getByTestId("run-pane-task-id")).toHaveTextContent("12345678");
+    await act(async () => { fireEvent.click(screen.getByTestId("run-pane-task-id")); await Promise.resolve(); });
+    expect(writeText).toHaveBeenLastCalledWith(fullTaskId);
+  });
 });

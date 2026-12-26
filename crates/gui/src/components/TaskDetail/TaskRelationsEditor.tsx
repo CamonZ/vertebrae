@@ -63,7 +63,7 @@ function RelatedTask({
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2 py-1 text-left hover:bg-[var(--color-bg-2)]"
         data-testid={`relation-task-${id}`}
       >
-        <IdentityBadge id={id} kind="task" level={related?.level ?? null} copyable={false} />
+        <IdentityBadge id={id} taskKey={related?.key} kind="task" level={related?.level ?? null} copyable={false} />
         <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">{related?.title ?? "Unknown task"}</span>
       </button>
       <button
@@ -82,7 +82,10 @@ function RelatedTask({
 export function TaskRelationsEditor({ task, scope, allTasks, dependentIds, picking, onPickingChange, onTaskSelect, onChanged }: TaskRelationsEditorProps) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const byId = new Map(allTasks.map((candidate) => [candidate.id, candidate]));
+  const byId = new Map<string, Task>();
+  for (const candidate of task.blockers ?? []) byId.set(candidate.id, candidate);
+  for (const candidate of task.dependents ?? []) byId.set(candidate.id, candidate);
+  for (const candidate of allTasks) byId.set(candidate.id, candidate);
   const specs = relationSpecs(task, dependentIds).filter((spec) => spec.ids.length > 0 || spec.kind === picking);
 
   const run = async (work: Promise<Result<null, CommandError>>) => {

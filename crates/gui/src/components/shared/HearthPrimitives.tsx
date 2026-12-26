@@ -19,7 +19,7 @@ import {
   type HearthStepKind,
 } from "../WorkflowPipeline/stepTypeStyling";
 import { Card } from "../molecules/Card";
-import { formatEntityId, type EntityIdKind } from "./EntityId";
+import { resolveEntityId, type EntityIdKind } from "./EntityId";
 import { LevelMark } from "./LevelMark";
 
 type StepDotVariant = "done" | "running" | "waiting" | "queued";
@@ -35,6 +35,7 @@ interface RunChipProps extends HTMLAttributes<HTMLSpanElement> {
 
 interface IdChipProps {
   id: string | null | undefined;
+  taskKey?: string | null | undefined;
   kind?: EntityIdKind;
   level?: Level | null;
   className?: string;
@@ -74,6 +75,7 @@ interface DetailHeaderProps {
   title: string;
   mark?: string;
   id?: string | null;
+  taskKey?: string | null;
   crumbs?: Array<{ text: ReactNode; em?: boolean; onClick?: () => void }>;
   children?: ReactNode;
 }
@@ -95,6 +97,7 @@ interface CompactTaskCardProps extends Omit<
 > {
   title: ReactNode;
   id?: string | null;
+  taskKey?: string | null;
   level?: Level | null;
   stepType?: StepType | null;
   stepLabel?: ReactNode;
@@ -238,8 +241,13 @@ export function RunChip({
   );
 }
 
+function idChipAriaLabel(label: string, isKey: boolean): string {
+  return isKey ? `Copy ${label} key` : `Copy full ${label} ID`;
+}
+
 export function IdChip({
   id,
+  taskKey,
   kind = "task",
   level,
   className,
@@ -253,16 +261,19 @@ export function IdChip({
     return () => window.clearTimeout(timeout);
   }, [status]);
 
-  if (!id) {
+  const resolved = resolveEntityId(id, { taskKey, kind });
+
+  if (!resolved.copyValue) {
     return (
       <span data-testid={testId} className={classNames("c-id-chip", className)}>
-        -
+        {resolved.display}
       </span>
     );
   }
 
   // Lowercase noun for the copy affordance, e.g. "ticket" / "task run".
   const label = kind === "task" && level ? level : kind;
+  const copyValue = resolved.copyValue;
 
   const copy = async (
     event: MouseEvent<HTMLSpanElement> | KeyboardEvent<HTMLSpanElement>
@@ -270,7 +281,7 @@ export function IdChip({
     event.stopPropagation();
     setStatus("idle");
     try {
-      await navigator.clipboard.writeText(id);
+      await navigator.clipboard.writeText(copyValue);
       setStatus("copied");
     } catch {
       setStatus("failed");
@@ -290,14 +301,14 @@ export function IdChip({
       data-focus-halo
       tabIndex={0}
       data-testid={testId}
-      data-full-id={id}
-      aria-label={`Copy full ${label} ID`}
+      data-full-id={id ?? copyValue}
+      aria-label={idChipAriaLabel(label, resolved.isKey)}
       title={status === "failed" ? "Could not copy. Try again." : "Click to copy"}
       onClick={copy}
       onKeyDown={handleKeyDown}
       className={classNames("c-id-chip", status !== "idle" && status, className)}
     >
-      <span className="id-text">{formatEntityId(id)}</span>
+      <span className="id-text">{resolved.display}</span>
       <svg
         className="copy-mark"
         width="9"
@@ -503,6 +514,7 @@ export function DetailHeader({
   title,
   mark,
   id,
+  taskKey,
   crumbs = [],
   children,
 }: DetailHeaderProps): ReactNode {
@@ -529,7 +541,7 @@ export function DetailHeader({
         {markedTitle}
       </h2>
       <div className="dh-crumb mt-2 flex flex-wrap items-center gap-2 font-mono text-meta text-[var(--color-fg-mute)]">
-        {id && <IdChip id={id} kind="task" />}
+        {id && <IdChip id={id} taskKey={taskKey} kind="task" />}
         {crumbs.map((crumb, index) => (
           <span key={index} className="inline-flex items-center gap-2">
             <span aria-hidden className="text-[var(--color-fg-ghost)]">
@@ -651,6 +663,7 @@ function cardStyleForStep(
 export function CompactTaskCard({
   title,
   id,
+  taskKey,
   level = "ticket",
   stepType,
   stepLabel,
@@ -716,7 +729,7 @@ export function CompactTaskCard({
         )}
         <div className="bc-foot flex items-center gap-2">
           <RunChip status={runStatus} small />
-          {id && <IdChip id={id} kind="task" level={level} />}
+          {id && <IdChip id={id} taskKey={taskKey} kind="task" level={level} />}
           {when && (
             <span className="when ml-auto font-mono text-meta text-[var(--color-fg-faint)]">
               {when}

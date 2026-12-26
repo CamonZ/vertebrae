@@ -41,7 +41,7 @@ interface ChatHeaderProps {
   isTitleRegenerating?: boolean;
   titleError?: string | null;
   projectLabel?: string;
-  entity?: { id: string; level: Level } | null;
+  entity?: { id: string; key?: string | null; level: Level } | null;
   checkoutPicker?: React.ReactNode;
   worktree?: { slug: string; path: string } | null;
   linkedPr?: LinkedPr | null;
@@ -415,7 +415,7 @@ export function ChatHeader({
               {projectLabel}
             </span>
           )}
-          {entity && <IdChip id={entity.id} level={entity.level} className="hc-entity-id" testId="chat-header-entity-id" />}
+          {entity && <IdChip id={entity.id} taskKey={entity.key} level={entity.level} className="hc-entity-id" testId="chat-header-entity-id" />}
           {checkoutPicker ?? (worktree && (
             <span className="hc-worktree-slug" data-testid="local-chat-worktree-context" role="note" aria-label={`Worktree: ${worktree.slug}`} title={`Worktree: ${worktree.path}`}>
               {worktree.slug}

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { flattenLocalChatTicketGroups, type LocalChatTicketGroup } from "../../utils/localChatSessionGroups";
+import { formatEntityId } from "../shared/EntityId";
 import { ticketKey } from "./historyReveal";
 
 interface HistoryTicketGroupProps {
@@ -40,7 +41,7 @@ export function HistoryTicketGroup({ projectId, group, rows, expanded, onToggle 
           <svg className="hc-mini-history-chevron" data-expanded={expanded || undefined} aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor">
             <path d="m6 4 4 4-4 4" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="hc-mini-history-ticket-id">{group.ticketId.slice(0, 8)}</span>
+          <span className="hc-mini-history-ticket-id">{formatEntityId(group.ticketId, { taskKey: group.ticketKey })}</span>
           <span className="hc-mini-history-ticket-label">{group.label !== group.ticketId ? group.label : (group.entityLevel ?? "Ticket")}</span>
           <span className="hc-mini-history-ticket-count" aria-hidden="true">{count}</span>
         </button>

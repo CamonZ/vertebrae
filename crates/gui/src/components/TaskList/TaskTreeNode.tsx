@@ -264,6 +264,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
           </span>
           <IdChip
             id={task.id}
+            taskKey={task.key}
             kind="task"
             level={task.level}
             className="t-id"

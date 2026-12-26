@@ -211,7 +211,7 @@ function TaskBodySections({
                 className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-bg-2)]"
                 data-testid={`child-task-${child.id}`}
               >
-                <IdentityBadge id={child.id} kind="task" level={child.level} copyable={false} testId={`child-task-id-${child.id}`} />
+                <IdentityBadge id={child.id} taskKey={child.key} kind="task" level={child.level} copyable={false} testId={`child-task-id-${child.id}`} />
                 <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">{child.title}</span>
                 <span className="flex-shrink-0"><TaskLocationText task={child} target={target} /></span>
               </button>
