@@ -774,15 +774,42 @@ The [Lean driver](../scripts/check-lean.py) lists the proofs for both local
 validation and the CI matrix. It extracts each Rust crate into Lean and checks
 that the toolchain and Lake dependency pins agree. One Lake build compiles the
 imports of every proof obligation in a shared workspace under
-`target/verification/lean`. CI archives that workspace and the elan launchers.
-Each matrix job builds one proof and runs its `Check.lean` axiom check. All
-matrix jobs must pass, and a failure leaves the other jobs running.
+`target/verification/lean`.
 
-Use `python3 scripts/check-lean.py --list` to see the proof names. For an
-individual proof, run `python3 scripts/check-lean.py turn-delivery`. To reproduce
-the CI split locally, run `python3 scripts/check-lean.py --prepare` followed by
-`python3 scripts/check-lean.py --prepared turn-delivery`. Repeat preparation
-after changing Rust inputs, proofs, or dependencies.
+On a cold workspace or after a toolchain/dependency change, the driver
+materializes pinned Lake packages, runs targeted `lake exe cache get` for the
+Mathlib modules imported by `aeneas`, `hax`, and the proof projects, compiles
+shared dependencies (`aeneas`, `hax`/`CoreModels`, and extracted modules), and
+records a `.vtb-deps-key.json` stamp under `.lake/packages`. On a warm run whose
+stamp and manifest-resolved package build directories match, it skips package
+hydration and reuses the compiled `.lake/packages` outputs directly while still
+regenerating every Rust extraction and rebuilding project modules.
+
+In CI on Ubuntu 24.04 x64, `lean-build` and `formal-lean` share a keyed
+`actions/cache` entry (`lean-deps-v1-ubuntu24.04-<arch>-<deps-key>`) computed by
+`python3 scripts/check-lean.py --deps-key` from `scripts/install-lean.sh`, each
+project's `hax.toml`, `lake-manifest.json`, and proof Mathlib imports. The
+workflow caches `target/verification/bin`, `elan/bin`, `elan/settings.toml`, and
+`target/verification/lean/.lake/packages` (~570 MB zstd-compressed vs. ~2.24 GB
+for an unpruned workspace), and hands off a project-only `lean-project.tar.zst`
+archive (~3.3 MB, excluding `lean/.lake/packages`) between `lean-build` and each
+`formal-lean` matrix job. A keyed dependency cache was chosen over a custom
+Lean/Mathlib Docker image to avoid separate image-publish/maintenance workflows,
+and `elan/toolchains` is intentionally left uncached to stay well within GitHub
+Actions' 10 GB repository cache limit (`lean` downloads from the release CDN in
+~10-20s). If the dependency cache misses in `formal-lean`, `--prepared` falls
+back to cold hydration and rebuilds dependencies before verifying the proof and
+its `Check.lean` axiom check. All matrix jobs must pass, and a failure leaves
+the other jobs running.
+
+Use `python3 scripts/check-lean.py --list` to see the proof names and
+`python3 scripts/check-lean.py --deps-key` to inspect the dependency cache key.
+For an individual proof, run `python3 scripts/check-lean.py turn-delivery`. To
+reproduce the CI split locally, run `python3 scripts/check-lean.py --prepare`
+followed by `python3 scripts/check-lean.py --prepared turn-delivery`. Repeat
+preparation after changing Rust inputs, proofs, or dependencies.
+Unit tests in `scripts/tests/test_check_lean.py` cover key determinism,
+invalidation, warm reuse, cold fallback, and the CI workflow cache contract.
 
 ### Replay verification
 
