@@ -102,7 +102,7 @@ async fn set_key_prefix(
     prefix: &str,
 ) -> Result<ProjectResponse, CommandError> {
     client
-        .set_project_key_prefix(project_id, prefix)
+        .set_project_key_prefix(project_id, Some(prefix))
         .await
         .map_err(|error| CommandError {
             message: format!("Failed to set the ticket prefix: {error}"),
