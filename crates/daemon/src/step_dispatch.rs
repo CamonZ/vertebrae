@@ -462,7 +462,10 @@ pub(crate) fn classify_delivery_error(
         | ServiceError::CyclicDependency
         | ServiceError::InvalidInput(_)
         | ServiceError::ConfigError(_)
-        | ServiceError::HumanInputRejected(_) => DeliveryFailure::Rejected,
+        | ServiceError::HumanInputRejected(_)
+        | ServiceError::InvalidTaskKey { .. }
+        | ServiceError::InvalidKeyPrefix { .. }
+        | ServiceError::KeyPrefixImmutable { .. } => DeliveryFailure::Rejected,
     }
 }
 

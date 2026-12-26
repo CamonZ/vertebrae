@@ -74,6 +74,18 @@ pub enum ServiceError {
     /// nothing was stored.
     #[error("Human input rejected: {0}")]
     HumanInputRejected(HumanInputRejection),
+
+    /// A task key was malformed (e.g. does not match `PREFIX-NUMBER`).
+    #[error("{message}")]
+    InvalidTaskKey { key: String, message: String },
+
+    /// A project key prefix has an invalid format.
+    #[error("Invalid key prefix: {message}")]
+    InvalidKeyPrefix { message: String },
+
+    /// A project key prefix cannot be changed after task identifiers have been issued.
+    #[error("Key prefix is immutable: {message}")]
+    KeyPrefixImmutable { message: String },
 }
 
 /// Why Sacrum rejected an artifact attached to a waiting `human_input`
@@ -248,6 +260,28 @@ impl ServiceError {
         Self::ConfigError(message.into())
     }
 
+    /// Create an InvalidTaskKey error
+    pub fn invalid_task_key(key: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::InvalidTaskKey {
+            key: key.into(),
+            message: message.into(),
+        }
+    }
+
+    /// Create an InvalidKeyPrefix error
+    pub fn invalid_key_prefix(message: impl Into<String>) -> Self {
+        Self::InvalidKeyPrefix {
+            message: message.into(),
+        }
+    }
+
+    /// Create a KeyPrefixImmutable error
+    pub fn key_prefix_immutable(message: impl Into<String>) -> Self {
+        Self::KeyPrefixImmutable {
+            message: message.into(),
+        }
+    }
+
     /// Create an InvalidTransition error with valid transitions
     pub fn invalid_transition_with_valid(
         from: &str,
@@ -308,6 +342,18 @@ impl ServiceError {
                 Some("hint: Check your configuration settings.".to_string())
             }
             ServiceError::HumanInputRejected(rejection) => Some(rejection.hint().to_string()),
+            ServiceError::InvalidTaskKey { .. } => Some(
+                "hint: Task keys look like VTB-1 (1-10 letters or digits, starting with a letter, followed by a positive number)."
+                    .to_string(),
+            ),
+            ServiceError::InvalidKeyPrefix { .. } => Some(
+                "hint: Key prefixes must be 1-10 uppercase letters or digits starting with a letter (e.g. VTB)."
+                    .to_string(),
+            ),
+            ServiceError::KeyPrefixImmutable { .. } => Some(
+                "hint: Once a project has numbered tasks, its key prefix cannot be changed or cleared."
+                    .to_string(),
+            ),
             ServiceError::ValidationFailed { .. }
             | ServiceError::ParentNotFound { .. }
             | ServiceError::DependencyNotFound { .. }
@@ -319,6 +365,16 @@ impl ServiceError {
 impl From<crate::InvalidId> for ServiceError {
     fn from(error: crate::InvalidId) -> Self {
         Self::InvalidInput(error.to_string())
+    }
+}
+
+impl From<crate::InvalidTaskKey> for ServiceError {
+    fn from(error: crate::InvalidTaskKey) -> Self {
+        let message = error.to_string();
+        Self::InvalidTaskKey {
+            key: error.0,
+            message,
+        }
     }
 }
 
@@ -629,5 +685,33 @@ mod tests {
     fn test_config_error_display_format() {
         let err = ServiceError::config_error("Invalid configuration file");
         assert!(err.to_string().contains("Invalid configuration file"));
+    }
+
+    #[test]
+    fn test_key_and_prefix_service_errors_have_distinct_display_and_hints() {
+        let invalid_key: ServiceError = crate::InvalidTaskKey("bad".to_string()).into();
+        assert!(matches!(
+            invalid_key,
+            ServiceError::InvalidTaskKey { ref key, .. } if key == "bad"
+        ));
+        assert!(invalid_key.to_string().contains("bad"));
+        assert!(invalid_key.hint().unwrap().contains("VTB-1"));
+
+        let invalid_prefix = ServiceError::invalid_key_prefix(
+            "must be 1-10 uppercase letters or digits, starting with a letter",
+        );
+        assert!(matches!(
+            invalid_prefix,
+            ServiceError::InvalidKeyPrefix { .. }
+        ));
+        assert!(invalid_prefix.to_string().contains("Invalid key prefix"));
+        assert!(invalid_prefix.hint().unwrap().contains("1-10 uppercase"));
+
+        let immutable = ServiceError::key_prefix_immutable(
+            "cannot be changed after task identifiers have been issued",
+        );
+        assert!(matches!(immutable, ServiceError::KeyPrefixImmutable { .. }));
+        assert!(immutable.to_string().contains("immutable"));
+        assert!(immutable.hint().unwrap().contains("cannot be changed"));
     }
 }

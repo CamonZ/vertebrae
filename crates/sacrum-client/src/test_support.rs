@@ -168,6 +168,16 @@ impl Memory {
         }
     }
 
+    pub(crate) async fn resolve_key(&self, key: &str) -> ServiceResult<TaskId> {
+        let parsed: vertebrae_core::TaskKey = key.parse()?;
+        let s = self.state.lock().unwrap();
+        s.tasks
+            .values()
+            .find(|task| task.key.as_ref() == Some(&parsed))
+            .map(|task| task.id)
+            .ok_or_else(|| ServiceError::task_not_found(key))
+    }
+
     pub(crate) async fn update_task(
         &self,
         id: TaskId,

@@ -38,7 +38,9 @@ pub use daemon_service::{
 };
 pub use error::{SacrumClientError, SacrumClientResult};
 
-pub use project::{CreateProjectRequest, ProjectListResponse, ProjectResponse};
+pub use project::{
+    CreateProjectRequest, ProjectListResponse, ProjectResponse, UpdateProjectRequest,
+};
 
 pub use workflow_service::{
     PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,
