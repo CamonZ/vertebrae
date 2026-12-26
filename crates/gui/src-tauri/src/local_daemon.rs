@@ -211,12 +211,41 @@ pub(crate) fn replacement_reloader(
     vertebrae_installer::relaunch_service_if_registered
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn replacement_reloader_for(
+    _registration: vertebrae_installer::StartupDaemonRegistration,
+) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
+    vertebrae_installer::relaunch_service_if_registered
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn replacement_reloader(
 ) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
+    replacement_reloader_with(vertebrae_installer::macos::Registration::default())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn replacement_reloader_for(
+    registration: vertebrae_installer::StartupDaemonRegistration,
+) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
+    let handle = match registration {
+        vertebrae_installer::StartupDaemonRegistration::InstalledUnloaded => {
+            vertebrae_installer::macos::Registration::for_unloaded_plist()
+        }
+        vertebrae_installer::StartupDaemonRegistration::Loaded
+        | vertebrae_installer::StartupDaemonRegistration::NotRegistered => {
+            vertebrae_installer::macos::Registration::default()
+        }
+    };
+    replacement_reloader_with(handle)
+}
+
+#[cfg(target_os = "macos")]
+fn replacement_reloader_with(
+    mut registration: vertebrae_installer::macos::Registration,
+) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
     use vertebrae_installer::InstallerError;
 
-    let mut registration = vertebrae_installer::macos::Registration::default();
     move || {
         std::thread::scope(|scope| {
             scope
@@ -242,14 +271,195 @@ async fn probe_chat(pid: u32) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_installer::InstallerError>
+{
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_installer::InstallerError>
+{
+    let lock_path =
+        vertebrae_installer::data_dir()?.join(vertebrae_installer::DAEMON_HOST_LOCK_FILENAME);
+    vertebrae_installer::drain_detached_daemon_with(
+        || vertebrae_installer::host_lock_is_free(&lock_path),
+        identify_installation_detached_daemon,
+        send_sigterm_to_pid,
+        process_is_alive,
+        || std::thread::sleep(Duration::from_millis(250)),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn identify_installation_detached_daemon() -> Result<u32, vertebrae_installer::InstallerError> {
+    use vertebrae_installer::InstallerError;
+
+    let socket_path =
+        crate::local_chat::uds_bridge::resolve_daemon_socket_path().map_err(|reason| {
+            InstallerError::ServiceHealth {
+                reason: format!(
+                    "Could not resolve daemon socket to identify detached owner: {reason}"
+                ),
+            }
+        })?;
+
+    let peer = std::thread::scope(|scope| {
+        scope
+            .spawn(|| tauri::async_runtime::block_on(identify_detached_peer(&socket_path)))
+            .join()
+            .map_err(|_| InstallerError::ServiceHealth {
+                reason: "Detached daemon identification interrupted".into(),
+            })?
+    })?;
+
+    if peer.pid == std::process::id() {
+        return Err(InstallerError::ServiceHealth {
+            reason: "Refusing to stop the current GUI process while draining detached daemon"
+                .into(),
+        });
+    }
+
+    let expected_uid = current_user_uid()?;
+    if peer.uid != expected_uid {
+        return Err(InstallerError::ServiceHealth {
+            reason: format!(
+                "Refusing to stop process PID {} owned by UID {} (expected UID {expected_uid})",
+                peer.pid, peer.uid
+            ),
+        });
+    }
+
+    verify_vtb_daemon_executable(peer.pid)?;
+    Ok(peer.pid)
+}
+
+#[cfg(target_os = "macos")]
+async fn identify_detached_peer(
+    socket_path: &Path,
+) -> Result<
+    vertebrae_chat_runtime::uds::security::PeerCredentials,
+    vertebrae_installer::InstallerError,
+> {
+    use vertebrae_chat_runtime::uds::client::identify_daemon_peer;
+    use vertebrae_installer::InstallerError;
+
+    tokio::time::timeout(Duration::from_secs(1), identify_daemon_peer(socket_path))
+        .await
+        .map_err(|_| InstallerError::ServiceHealth {
+            reason: format!(
+                "Refusing to stop unidentified process holding daemon host lock: timed out probing {}",
+                socket_path.display()
+            ),
+        })?
+        .map_err(|error| InstallerError::ServiceHealth {
+            reason: format!(
+                "Refusing to stop unidentified process holding daemon host lock ({}): {error}",
+                socket_path.display()
+            ),
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn current_user_uid() -> Result<u32, vertebrae_installer::InstallerError> {
+    use vertebrae_installer::InstallerError;
+
+    let output =
+        Command::new("id")
+            .arg("-u")
+            .output()
+            .map_err(|error| InstallerError::ServiceHealth {
+                reason: format!("Could not determine current UID: {error}"),
+            })?;
+    if !output.status.success() {
+        return Err(InstallerError::ServiceHealth {
+            reason: format!(
+                "Could not determine current UID: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        });
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u32>()
+        .map_err(|error| InstallerError::ServiceHealth {
+            reason: format!("Unexpected current UID output: {error}"),
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn verify_vtb_daemon_executable(pid: u32) -> Result<(), vertebrae_installer::InstallerError> {
+    use vertebrae_installer::InstallerError;
+
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .map_err(|error| InstallerError::ServiceHealth {
+            reason: format!("Could not inspect process PID {pid}: {error}"),
+        })?;
+    if !output.status.success() {
+        return Err(InstallerError::ServiceHealth {
+            reason: format!("Refusing to stop PID {pid}: process inspection failed"),
+        });
+    }
+    let comm = String::from_utf8_lossy(&output.stdout);
+    let trimmed = comm.trim();
+    let is_daemon = Path::new(trimmed)
+        .file_name()
+        .and_then(|name| name.to_str())
+        == Some(DAEMON_BINARY);
+    if !is_daemon {
+        return Err(InstallerError::ServiceHealth {
+            reason: format!(
+                "Refusing to stop PID {pid}: executable '{trimmed}' is not {DAEMON_BINARY}"
+            ),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn send_sigterm_to_pid(pid: u32) -> Result<(), vertebrae_installer::InstallerError> {
+    use vertebrae_installer::InstallerError;
+
+    let output = Command::new("/bin/kill")
+        .args(["-TERM", &pid.to_string()])
+        .output()
+        .map_err(|error| InstallerError::ServiceHealth {
+            reason: format!("Could not signal detached vtb-daemon (PID {pid}): {error}"),
+        })?;
+    if !output.status.success() && process_is_alive(pid) {
+        return Err(InstallerError::ServiceHealth {
+            reason: format!(
+                "Failed to stop detached vtb-daemon (PID {pid}): {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        });
+    }
+    log::info!("[LOCAL_DAEMON] Sent SIGTERM to detached vtb-daemon (PID {pid})");
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn process_is_alive(pid: u32) -> bool {
+    Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// Ensure a local `vtb-daemon` process is running for local chat UDS IPC.
 ///
 /// Respects `VTB_WORKTREE_DAEMON_DIR` in worktree dev mode, relaunches an
-/// already-registered OS service (`launchd` / `systemd`) when present, and
-/// falls back directly to spawning `vtb-daemon` in its own process group
+/// already-registered OS service (`launchd` / `systemd`) when present,
+/// bootstraps an installed and enabled macOS LaunchAgent plist if unloaded,
+/// and falls back directly to spawning `vtb-daemon` in its own process group
 /// without installing a login service on unregistered machines. `vtb-daemon`
-/// itself holds an exclusive `DaemonHostLock` (`host.lock`), preventing dual
-/// daemons.
+/// itself holds an exclusive `DaemonHostLock` (`vtb-daemon.lock`), preventing
+/// dual daemons.
 pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
     let binary = resolve_daemon_binary_for_autostart().map_err(|error| error.message)?;
     if worktree_directory().is_some() {
@@ -260,30 +470,64 @@ pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
         .try_lock()
         .map_err(|_| "Daemon replacement in progress")?;
     #[cfg(target_os = "macos")]
-    if vertebrae_installer::macos::service_disabled().map_err(|error| error.to_string())? {
-        return Err("Daemon login service is disabled".into());
-    }
+    let plist_installed = {
+        if vertebrae_installer::macos::service_disabled().map_err(|error| error.to_string())? {
+            return Err("Daemon login service is disabled".into());
+        }
+        vertebrae_installer::macos::plist_installed().map_err(|error| error.to_string())?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let plist_installed = false;
 
     ensure_non_worktree_daemon_running(
         &binary,
+        plist_installed,
         || {
             vertebrae_installer::relaunch_service_if_registered()
                 .map_err(|error| format!("Could not restart the daemon service: {error}"))
+        },
+        || {
+            #[cfg(target_os = "macos")]
+            {
+                vertebrae_installer::macos::bootstrap_installed_service()
+                    .map_err(|error| format!("Could not bootstrap the daemon service: {error}"))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Ok(ServiceRelaunch::NotRegistered)
+            }
         },
         spawn_detached_daemon,
     )
 }
 
-fn ensure_non_worktree_daemon_running<R, S>(
+fn ensure_non_worktree_daemon_running<R, B, S>(
     binary: &Path,
+    plist_installed: bool,
     relaunch_registered: R,
+    bootstrap_installed: B,
     spawn_detached: S,
 ) -> Result<(), String>
 where
     R: FnOnce() -> Result<ServiceRelaunch, String>,
+    B: FnOnce() -> Result<ServiceRelaunch, String>,
     S: FnOnce(&Path) -> Result<(), String>,
 {
     match relaunch_registered() {
+        Ok(ServiceRelaunch::NotRegistered) if plist_installed => {
+            log::info!(
+                "[LOCAL_DAEMON] LaunchAgent plist is installed and enabled but not loaded; bootstrapping service"
+            );
+            match bootstrap_installed()? {
+                ServiceRelaunch::Restarted { pid } => {
+                    log::info!("[LOCAL_DAEMON] Bootstrapped daemon service (PID {pid})");
+                    Ok(())
+                }
+                ServiceRelaunch::NotRegistered => {
+                    Err("Daemon LaunchAgent plist disappeared before bootstrap".to_string())
+                }
+            }
+        }
         Ok(ServiceRelaunch::NotRegistered) => {
             log::info!(
                 "[LOCAL_DAEMON] OS service is not registered; spawning {} directly",
@@ -685,7 +929,9 @@ mod tests {
 
         ensure_non_worktree_daemon_running(
             &binary,
+            false,
             || Ok(ServiceRelaunch::NotRegistered),
+            || panic!("must not bootstrap when no plist is installed"),
             |path| {
                 spawned = Some(path.to_path_buf());
                 Ok(())
@@ -696,12 +942,44 @@ mod tests {
         assert_eq!(spawned.as_deref(), Some(binary.as_path()));
     }
 
+    #[test]
+    fn autostart_bootstraps_installed_unloaded_plist_and_never_spawns_detached() {
+        let binary = PathBuf::from("/tmp/vtb-daemon");
+        let mut bootstrapped = false;
+
+        ensure_non_worktree_daemon_running(
+            &binary,
+            true,
+            || Ok(ServiceRelaunch::NotRegistered),
+            || {
+                bootstrapped = true;
+                Ok(ServiceRelaunch::Restarted { pid: 55 })
+            },
+            |_| panic!("must never spawn detached when plist is installed"),
+        )
+        .expect("should bootstrap installed unloaded plist");
+
+        assert!(bootstrapped);
+
+        let err = ensure_non_worktree_daemon_running(
+            &binary,
+            true,
+            || Ok(ServiceRelaunch::NotRegistered),
+            || Err("bootstrap failed".into()),
+            |_| panic!("must never fall back to detached spawn when plist bootstrap fails"),
+        )
+        .expect_err("bootstrap error must propagate");
+        assert_eq!(err, "bootstrap failed");
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn registered_launch_failure_cannot_spawn_a_detached_daemon() {
         let result = ensure_non_worktree_daemon_running(
             Path::new("vtb-daemon"),
+            true,
             || Err("launch constraint violation".into()),
+            || panic!("must not bootstrap after relaunch error"),
             |_| panic!("unexpected detached daemon"),
         );
         assert_eq!(result.unwrap_err(), "launch constraint violation");
@@ -715,7 +993,9 @@ mod tests {
 
         ensure_non_worktree_daemon_running(
             &binary,
+            false,
             || Err("systemctl unavailable".to_owned()),
+            || panic!("must not bootstrap on non-macOS"),
             |path| {
                 spawned = Some(path.to_path_buf());
                 Ok(())
@@ -733,7 +1013,9 @@ mod tests {
 
         ensure_non_worktree_daemon_running(
             &binary,
+            true,
             || Ok(ServiceRelaunch::Restarted { pid: 42 }),
+            || panic!("must not bootstrap when relaunch succeeded"),
             |_| {
                 spawned = true;
                 Ok(())

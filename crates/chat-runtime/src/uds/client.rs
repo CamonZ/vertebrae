@@ -125,6 +125,22 @@ pub async fn probe_daemon(socket_path: &Path, expected_pid: u32) -> Result<(), U
     Ok(())
 }
 
+/// Connect to `socket_path`, extract kernel-verified peer credentials, and
+/// confirm the peer speaks the Vertebrae UDS handshake protocol (accepting
+/// both compatible and version-mismatched daemons so an older daemon can still
+/// be identified during upgrades).
+pub async fn identify_daemon_peer(
+    socket_path: &Path,
+) -> Result<crate::uds::security::PeerCredentials, UdsClientError> {
+    validate_socket_path(socket_path)?;
+    let mut stream = UnixStream::connect(socket_path).await?;
+    let peer = crate::uds::security::peer_credentials(&stream)?;
+    match exchange_hello(&mut stream, Hello::current(), DEFAULT_WRITE_TIMEOUT).await {
+        Ok(_) | Err(UdsClientError::IncompatibleVersion { .. }) => Ok(peer),
+        Err(error) => Err(error),
+    }
+}
+
 impl UdsChatRuntimeClient {
     /// Connect to the UDS at `socket_path` using the current build's [`Hello`] versions.
     pub async fn connect(socket_path: &Path) -> Result<Self, UdsClientError> {
