@@ -4,7 +4,7 @@
 use super::CommandError;
 pub use vertebrae_chat_intelligence::association::{
     AssociationEntity, AssociationEventKind, AssociationInput, AssociationResult,
-    AssociationSelection, AssociationWorktree, CheckoutInventory,
+    AssociationSelection, AssociationWorktree, ChatCheckoutStatus,
 };
 
 impl From<vertebrae_chat_intelligence::IntelligenceError> for CommandError {
@@ -17,19 +17,12 @@ impl From<vertebrae_chat_intelligence::IntelligenceError> for CommandError {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn chat_worktree_choices(
-    project_root: String,
-    anchor: Option<String>,
-    execution: Option<String>,
-    recording: Option<String>,
-) -> Option<CheckoutInventory> {
-    vertebrae_chat_intelligence::association::chat_worktree_choices(
-        project_root,
-        anchor,
-        execution,
-        recording,
-    )
-    .await
+pub async fn resolve_chat_checkout(
+    project_root: Option<String>,
+    worktree_path: Option<String>,
+) -> ChatCheckoutStatus {
+    vertebrae_chat_intelligence::association::resolve_chat_checkout(project_root, worktree_path)
+        .await
 }
 
 /// Resolve a new conversation's default checkout from its captured project path.

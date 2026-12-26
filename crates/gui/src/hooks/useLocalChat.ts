@@ -8,7 +8,7 @@ import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { loadMainChatWorktree } from "../utils/chatAssociation/defaultWorktree";
 import { commandErrorKind, commandErrorMessage } from "../utils/localChatCommandError";
 import { doRegenerateSessionTitle, inferSessionTitleInBackground } from "./localChatTitles";
-import { doCloseSession, doSendMessage, doStartSession, queueFollowup } from "./localChatTurnDelivery";
+import { doCloseSession, doStartSession, queueFollowup, sendOrRecoverTurn } from "./localChatTurnDelivery";
 
 export { doRegenerateSessionTitle, titleInferenceTranscript } from "./localChatTitles";
 export {
@@ -54,7 +54,7 @@ export function useLocalChat(sessionId: string | null) {
       await queueFollowup(live, phase.backend, content);
       return;
     }
-    await doSendMessage(phase.backend, sessionId, content);
+    await sendOrRecoverTurn(phase.backend, sessionId, content);
   }, [sessionId]);
 
   const closeLocalChatSession = useCallback(async (options?: { markClosed?: boolean }) => {

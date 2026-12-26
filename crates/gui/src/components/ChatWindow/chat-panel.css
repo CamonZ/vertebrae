@@ -1538,21 +1538,13 @@
   }
 }
 
-.checkout-picker {
-  max-width: min(42rem, 90vw);
-  color: var(--fg);
-  background: var(--bg-2);
-  border: 1px solid var(--bg-3);
+.hc-checkout-error {
+  margin: var(--s-2) var(--s-3) 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid color-mix(in oklch, var(--err) 35%, transparent);
   border-radius: var(--radius-md);
-  white-space: normal;
-}
-.checkout-picker button {
-  display: block;
-  width: 100%;
-  padding: 8px;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.checkout-picker button:hover:not(:disabled) {
-  background: var(--bg-3);
+  background: color-mix(in oklch, var(--err) 10%, var(--bg-2));
+  color: var(--err);
+  font-size: var(--text-meta);
+  line-height: 1.4;
 }

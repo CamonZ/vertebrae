@@ -42,7 +42,6 @@ interface ChatHeaderProps {
   titleError?: string | null;
   projectLabel?: string;
   entity?: { id: string; key?: string | null; level: Level } | null;
-  checkoutPicker?: React.ReactNode;
   worktree?: { slug: string; path: string } | null;
   linkedPr?: LinkedPr | null;
   linkedPrChecks?: PrCheckCounts | null;
@@ -219,7 +218,6 @@ export function ChatHeader({
   titleError,
   projectLabel = FALLBACK_CHAT_PROJECT_LABEL,
   entity = null,
-  checkoutPicker,
   worktree = null,
   linkedPr = null,
   linkedPrChecks = null,
@@ -416,11 +414,11 @@ export function ChatHeader({
             </span>
           )}
           {entity && <IdChip id={entity.id} taskKey={entity.key} level={entity.level} className="hc-entity-id" testId="chat-header-entity-id" />}
-          {checkoutPicker ?? (worktree && (
+          {worktree && (
             <span className="hc-worktree-slug" data-testid="local-chat-worktree-context" role="note" aria-label={`Worktree: ${worktree.slug}`} title={`Worktree: ${worktree.path}`}>
               {worktree.slug}
             </span>
-          ))}
+          )}
           {linkedPr && (
             <ChatHeaderPrChip pr={linkedPr} checks={linkedPrChecks} openThreads={linkedPrOpenThreads} onOpenChanges={onOpenPrInChanges} />
           )}
