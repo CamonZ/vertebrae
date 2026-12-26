@@ -70,7 +70,7 @@ pub fn generate_plist(binary_path: &str) -> String {
     <key>StandardErrorPath</key>
     <string>{stderr}</string>
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Interactive</string>
 </dict>
 </plist>
 "#
@@ -490,10 +490,10 @@ mod tests {
     }
 
     #[test]
-    fn plist_marks_process_as_background() {
+    fn plist_marks_process_as_interactive() {
         let plist = generate_plist(SAMPLE_BINARY);
         assert!(plist.contains("<key>ProcessType</key>"));
-        assert!(plist.contains("<string>Background</string>"));
+        assert!(plist.contains("<string>Interactive</string>"));
     }
 
     #[test]

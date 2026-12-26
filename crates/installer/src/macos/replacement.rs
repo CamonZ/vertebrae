@@ -45,6 +45,26 @@ fn disabled(output: &str) -> bool {
         })
 }
 
+#[cfg(target_os = "macos")]
+fn set_interactive_priority(path: &str) -> Result<(), InstallerError> {
+    let failure = |reason| InstallerError::ServiceHealth {
+        reason: format!("Could not set ProcessType in {path}: {reason}"),
+    };
+    let output = Command::new("/usr/bin/plutil")
+        .args(["-replace", "ProcessType", "-string", "Interactive", path])
+        .output()
+        .map_err(|error| failure(error.to_string()))?;
+    if !output.status.success() {
+        return Err(failure(format!(
+            "{}: {}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Registration {
     booted_out: bool,
@@ -74,7 +94,12 @@ impl Registration {
             service_status()?,
             disabled(&overrides),
             |operation| match operation {
-                Operation::Bootout => launchctl(&["bootout", &target]).map(drop),
+                Operation::Bootout => {
+                    // Updates bootstrap the existing plist. Preserve local settings and
+                    // leave the running daemon alone if migration fails.
+                    set_interactive_priority(path)?;
+                    launchctl(&["bootout", &target]).map(drop)
+                }
                 Operation::Bootstrap => launchctl(&["bootstrap", &domain, path]).map(drop),
             },
         )?;
@@ -151,6 +176,32 @@ fn wait_for_chat(
 mod tests {
     use super::*;
     use Operation::{Bootout, Bootstrap};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn upgrade_preserves_custom_daemon_path_and_accepts_repeated_updates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("daemon.plist");
+        let path = file.to_str().ok_or("invalid path")?;
+        let original = crate::macos::generate_plist("/custom path/vtb-daemon");
+        std::fs::write(&file, original.replace("Interactive", "Background"))?;
+        set_interactive_priority(path)?;
+        set_interactive_priority(path)?;
+        for (key, expected) in [
+            ("ProcessType", "Interactive"),
+            ("ProgramArguments.0", "/custom path/vtb-daemon"),
+        ] {
+            let output = Command::new("/usr/bin/plutil")
+                .args(["-extract", key, "raw", path])
+                .output()?;
+            assert!(output.status.success());
+            assert_eq!(String::from_utf8(output.stdout)?.trim(), expected);
+        }
+        std::fs::write(&file, "invalid plist")?;
+        assert!(set_interactive_priority(path).is_err());
+        Ok(())
+    }
 
     #[test]
     fn only_a_successful_bootout_authorizes_recovery_of_an_absent_service() {
