@@ -7,6 +7,7 @@ mod harness_sinks;
 pub mod helpers;
 pub mod host;
 pub mod host_lock;
+pub mod local_server;
 pub mod output_validator;
 pub mod phoenix;
 pub mod provider;

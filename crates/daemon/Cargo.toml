@@ -17,6 +17,10 @@ path = "src/main.rs"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 jsonschema = { version = "0.30", default-features = false }
 reqwest = { version = "0.13", features = ["json", "stream"] }
 ractor = "0.15"
@@ -24,6 +28,9 @@ rhai = { version = "1.26", features = ["serde", "no_time", "no_custom_syntax"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json", "uuid"] }
+specta-typescript = "0.0.9"
+subtle = "2"
 tempfile = "3"
 thiserror = "2"
 toml = "0.9"
@@ -35,18 +42,19 @@ url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 vertebrae-chat-intelligence = { path = "../chat-intelligence" }
-vertebrae-chat-runtime = { path = "../chat-runtime" }
+vertebrae-chat-runtime = { path = "../chat-runtime", features = ["specta"] }
 vertebrae-code-scoring = { path = "../code-scoring" }
-vertebrae-core = { path = "../core" }
+vertebrae-core = { path = "../core", features = ["specta"] }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
-vertebrae-sacrum-realtime = { path = "../sacrum-realtime" }
+vertebrae-sacrum-realtime = { path = "../sacrum-realtime", features = ["specta"] }
 vertebrae-syntax = { path = "../syntax" }
 vertebrae-worktree-changes = { path = "../worktree-changes" }
 
 [dev-dependencies]
-vertebrae-core = { path = "../core", features = ["test-support"] }
+vertebrae-core = { path = "../core", features = ["specta", "test-support"] }
+vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
