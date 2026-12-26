@@ -9,8 +9,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Archive a task (set archived=true).
 #[derive(Debug, Args)]
 pub struct ArchiveCommand {
-    /// Task ID to archive (full UUID or 8-character short ID, case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to archive (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 }
 
@@ -35,8 +35,8 @@ impl ArchiveCommand {
 /// Unarchive a task (set archived=false).
 #[derive(Debug, Args)]
 pub struct UnarchiveCommand {
-    /// Task ID to unarchive (full UUID or 8-character short ID, case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to unarchive (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 }
 

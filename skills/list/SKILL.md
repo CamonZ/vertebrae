@@ -31,7 +31,7 @@ vtb list -w <wf-id> --step <id>    # Combine workflow and step filters
 ## Filtering by parent
 
 ```bash
-vtb list --parent <ID>            # Show children of a specific task UUID or short ID
+vtb list --parent <ID>            # Show children of a specific task UUID, short ID, or task key (e.g. VTB-12)
 vtb list --root                   # Show only root items (no parent)
 ```
 
@@ -54,4 +54,4 @@ The `--status` flag filters by **workflow step names** (e.g., backlog, todo, in_
 
 ## Display modes
 - **Tree (default)** - Hierarchical view showing parent-child relationships
-- **Flat (`--flat`)** - Table view with columns: ID, Level, Workflow, Run, Priority, Title, Tags, and archived marker
+- **Flat (`--flat`)** - Table view with columns: ID, Key (when present), Level, Workflow, Run, Priority, Title, Tags, and archived marker

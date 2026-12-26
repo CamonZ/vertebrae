@@ -13,8 +13,8 @@ Remove a dependency relationship between tasks.
 # Task A no longer depends on task B
 vtb undepend <task-a> --on <task-b>
 
-# Short IDs are accepted anywhere a task ID is accepted
-vtb undepend <task-a-short-id> --on <task-b-short-id>
+# Task keys and short IDs are accepted anywhere a task ID is accepted
+vtb undepend VTB-12 --on VTB-5
 
 # Machine-readable output
 vtb undepend <task-a> --on <task-b> --json

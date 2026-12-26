@@ -12,9 +12,11 @@ Use this when: "show me", "what's next", "rename", "archive", "delete".
 - Retire: `vtb archive` / `vtb unarchive`; `vtb delete` (`--cascade` for children).
 
 ## How it works
-IDs accept a full UUID or an 8-character prefix. `--json` on any command gives
-machine-readable output. A task's status follows its workflow step; completion
-happens when it reaches a `finish` step.
+Task IDs accept a full UUID, an 8-character prefix, or a project-scoped task
+key (e.g. `VTB-12`, case-insensitive). Workflow and step IDs accept a full UUID
+or an 8-character prefix. `--json` on any command gives machine-readable output
+(including optional `key` and `number` on `show` and `list`). A task's status
+follows its workflow step; completion happens when it reaches a `finish` step.
 
 ## Needs approval
 `vtb delete` (especially `--cascade`) and moving tasks with `vtb transition-to`.

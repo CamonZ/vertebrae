@@ -11,8 +11,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Remove workflow assignment from a task.
 #[derive(Debug, Args)]
 pub struct WorkflowUnassignCommand {
-    /// Task ID to unassign workflow from (case-insensitive full UUID or 8-character short ID)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to unassign workflow from (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub task_id: String,
 }
 

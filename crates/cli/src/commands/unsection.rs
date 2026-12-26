@@ -12,8 +12,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Remove sections from a task
 #[derive(Debug, Args)]
 pub struct UnsectionCommand {
-    /// Task ID to remove section from (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to remove section from (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Section type to remove (goal, context, current_behavior, desired_behavior, checklist_item,

@@ -12,7 +12,9 @@ also carry a subject-local logical name and versioned provenance metadata.
 ## Before running commands
 
 - Use the active project from `VTB_PROJECT_ID` or the configured project.
-- Use full UUIDs for artifact IDs and attachment target IDs.
+- Use full UUIDs for artifact IDs and non-task attachment target IDs. For
+  `--task-id` and `--subject-type task --subject-id`, full UUIDs, 8-character
+  short IDs, and project-scoped task keys (e.g. `VTB-12`) are accepted.
 - Preserve the body exactly, including newlines, when passing it through a
   file or stdin.
 

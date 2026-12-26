@@ -1697,6 +1697,18 @@ impl MockSeeder {
             },
         );
     }
+
+    /// Assign a readable key (and its number) to a seeded task in the mock state.
+    pub fn set_task_key(&self, task_id: TaskId, key: &str) {
+        let parsed: vertebrae_core::TaskKey = key.parse().expect("valid task key");
+        let mut s = self.state.lock().unwrap();
+        let task = s
+            .tasks
+            .get_mut(&task_id)
+            .expect("task must exist before assigning a key");
+        task.number = Some(parsed.number());
+        task.key = Some(parsed);
+    }
 }
 
 impl Memory {

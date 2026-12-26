@@ -23,23 +23,30 @@ Steps can be referenced by name (e.g., `backlog`, `in_progress`), full UUID,
 or 8-character short ID. To move a task to a different workflow, use
 `vtb workflow assign`.
 
-### Short IDs
+### Task Keys and Short IDs
 
-Anywhere `vtb` accepts a UUID (task, workflow, or step), you can pass an
-**8-character short ID** — the first segment of the UUID. The CLI resolves it
-to the full UUID before calling the backend.
+Anywhere `vtb` accepts a task ID (including `--parent`, `--depends-on`,
+`vtb artifact list --task-id`, and `vtb artifact ... --subject-type task --subject-id`),
+you can pass a full UUID, an **8-character short ID**, or a project-scoped
+**readable task key** such as `VTB-12` (case-insensitive, matching
+`^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8}$`). Workflow and step arguments
+continue to accept full UUIDs or 8-character short IDs; artifact and execution
+IDs require full UUIDs.
 
 ```bash
+vtb show VTB-12                      # readable task key (case-insensitive: vtb-12 also works)
 vtb show c249947c                    # task short ID
 vtb workflow show 9c20eacc           # workflow short ID
 vtb step show ab12cd34               # step short ID (project-wide lookup)
-vtb workflow assign c249947c 9c20eacc  # mixed short IDs
+vtb workflow assign VTB-12 9c20eacc  # mixed task key and workflow short ID
 ```
 
-Resolution is entity-scoped: an unknown task prefix and an unknown workflow
-prefix surface different errors (e.g. `workflow with prefix 'deadbeef' not
-found`). Ambiguous prefixes list candidates; non-hex or over-length prefixes
-report `invalid short ID`. Full UUIDs continue to work everywhere.
+Resolution is entity-scoped and scoped to the active project: an unknown task
+key fails with `Task not found: <KEY>`, malformed keys fail validation before
+execution, and an unknown workflow prefix surfaces a workflow-scoped error
+(e.g. `workflow with prefix 'deadbeef' not found`). Ambiguous short-ID prefixes
+list candidates; full UUIDs remain the canonical task identity in output and
+continue to work everywhere.
 
 ### Priorities
 

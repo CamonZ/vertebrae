@@ -11,8 +11,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Remove code references from a task
 #[derive(Debug, Args)]
 pub struct UnrefCommand {
-    /// Task ID to remove reference from (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to remove reference from (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// File path to remove references for (removes all refs to that file)

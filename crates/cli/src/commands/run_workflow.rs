@@ -4,8 +4,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Debug, Args)]
 pub struct RunWorkflowCommand {
-    /// Task ID to start a TaskRun for
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to start a TaskRun for (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub task_id: String,
 
     /// Maximum number of concurrently executing step attempts for the root TaskRun

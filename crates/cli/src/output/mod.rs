@@ -54,41 +54,55 @@ fn format_run_state_display(task: &TaskSummary) -> String {
     task.run_state.as_deref().unwrap_or("idle").to_string()
 }
 
+fn task_table_row(task: &TaskSummary, show_keys: bool) -> Vec<String> {
+    let mut row = Vec::with_capacity(if show_keys { 9 } else { 8 });
+    row.push(task.id.clone());
+    if show_keys {
+        row.push(task.key.clone().unwrap_or_else(|| "-".to_string()));
+    }
+    row.push(task.level.clone());
+    row.push(format_workflow_position_display(task));
+    row.push(format_run_state_display(task));
+    row.push(task.priority.clone().unwrap_or_else(|| "-".to_string()));
+    row.push(truncate(&task.title, MAX_TITLE_WIDTH));
+    row.push(truncate(&format_tags(&task.tags), MAX_TAGS_WIDTH));
+    row.push(format_archived_status(task.archived).to_string());
+    row
+}
+
 pub fn format_task_table(tasks: &[TaskSummary]) -> String {
     if tasks.is_empty() {
         return "No tasks found.".to_string();
     }
 
-    let headers = [
-        "ID", "Level", "Workflow", "Run", "Priority", "Title", "Tags", "[A]",
-    ];
+    let show_keys = tasks.iter().any(|task| task.key.is_some());
+    let headers: &[&str] = if show_keys {
+        &[
+            "ID", "Key", "Level", "Workflow", "Run", "Priority", "Title", "Tags", "[A]",
+        ]
+    } else {
+        &[
+            "ID", "Level", "Workflow", "Run", "Priority", "Title", "Tags", "[A]",
+        ]
+    };
 
-    let rows: Vec<[String; 8]> = tasks
+    let rows: Vec<Vec<String>> = tasks
         .iter()
-        .map(|task| {
-            [
-                task.id.clone(),
-                task.level.clone(),
-                format_workflow_position_display(task),
-                format_run_state_display(task),
-                task.priority.clone().unwrap_or_else(|| "-".to_string()),
-                truncate(&task.title, MAX_TITLE_WIDTH),
-                truncate(&format_tags(&task.tags), MAX_TAGS_WIDTH),
-                format_archived_status(task.archived).to_string(),
-            ]
+        .map(|task| task_table_row(task, show_keys))
+        .collect();
+
+    let widths: Vec<usize> = (0..headers.len())
+        .map(|column| {
+            rows.iter()
+                .map(|row| display_width(&row[column]))
+                .max()
+                .unwrap_or(0)
+                .max(display_width(headers[column]))
         })
         .collect();
 
-    let widths: [usize; 8] = std::array::from_fn(|column| {
-        rows.iter()
-            .map(|row| display_width(&row[column]))
-            .max()
-            .unwrap_or(0)
-            .max(display_width(headers[column]))
-    });
-
     let mut output = String::new();
-    let mut write_row = |cells: [&str; 8]| {
+    let mut write_row = |cells: &[&str]| {
         for (column, cell) in cells.iter().enumerate() {
             if column > 0 {
                 output.push_str("  ");
@@ -100,10 +114,12 @@ pub fn format_task_table(tasks: &[TaskSummary]) -> String {
     };
 
     write_row(headers);
-    let separator: [String; 8] = widths.map(|width| "-".repeat(width));
-    write_row(separator.each_ref().map(String::as_str));
+    let separator: Vec<String> = widths.iter().map(|width| "-".repeat(*width)).collect();
+    let separator_refs: Vec<&str> = separator.iter().map(String::as_str).collect();
+    write_row(&separator_refs);
     for row in &rows {
-        write_row(row.each_ref().map(String::as_str));
+        let cell_refs: Vec<&str> = row.iter().map(String::as_str).collect();
+        write_row(&cell_refs);
     }
 
     output.pop();
@@ -113,6 +129,7 @@ pub fn format_task_table(tasks: &[TaskSummary]) -> String {
 struct TreeRenderer<'a> {
     tasks: HashMap<&'a str, &'a TaskSummary>,
     children: HashMap<&'a str, Vec<&'a str>>,
+    key_width: usize,
 }
 
 struct TreeNodePrefix<'a> {
@@ -141,9 +158,17 @@ impl<'a> TreeRenderer<'a> {
             sort_ids_by_level(list, &task_map);
         }
 
+        let key_width = tasks
+            .iter()
+            .filter_map(|t| t.key.as_deref())
+            .map(display_width)
+            .max()
+            .unwrap_or(0);
+
         Self {
             tasks: task_map,
             children,
+            key_width,
         }
     }
 
@@ -166,10 +191,19 @@ impl<'a> TreeRenderer<'a> {
         let title = truncate(&task.title, MAX_TITLE_WIDTH);
         let archived = if task.archived { " [A]" } else { "" };
 
-        output.push_str(&format!(
-            "{}{connector}{:<8} {level} {workflow} {run} {title}{archived}\n",
-            pos.prefix, task.id
-        ));
+        if self.key_width > 0 {
+            let key = task.key.as_deref().unwrap_or("-");
+            let key_pad = " ".repeat(self.key_width - display_width(key));
+            output.push_str(&format!(
+                "{}{connector}{:<8} {key}{key_pad} {level} {workflow} {run} {title}{archived}\n",
+                pos.prefix, task.id
+            ));
+        } else {
+            output.push_str(&format!(
+                "{}{connector}{:<8} {level} {workflow} {run} {title}{archived}\n",
+                pos.prefix, task.id
+            ));
+        }
 
         let child_prefix = if pos.is_root {
             String::new()
@@ -268,6 +302,8 @@ mod tests {
     fn summary(id: &str, level: &str, title: &str) -> TaskSummary {
         TaskSummary {
             id: id.to_string(),
+            number: None,
+            key: None,
             title: title.to_string(),
             level: level.to_string(),
             workflow_name: Some("default".to_string()),
@@ -395,6 +431,37 @@ mod tests {
             (format_archived_status(true), format_archived_status(false)),
             ("[A]", "")
         );
+    }
+
+    #[test]
+    fn format_task_table_and_tree_show_keys_when_present_and_omit_when_null() {
+        let mut keyed = summary("a1b2c3d4", "ticket", "Keyed task");
+        keyed.number = Some(12);
+        keyed.key = Some("VTB-12".to_string());
+        let unkeyed = summary("d4e5f600", "task", "Unkeyed task");
+
+        // All unkeyed omits the Key column completely.
+        let unkeyed_table = format_task_table(&[unkeyed.clone()]);
+        assert!(!unkeyed_table.lines().next().unwrap().contains("Key"));
+
+        // Keyed table includes Key column while keeping canonical ID column.
+        let keyed_table = format_task_table(&[keyed.clone(), unkeyed.clone()]);
+        let lines: Vec<&str> = keyed_table.lines().collect();
+        assert_eq!(
+            lines[0].split_whitespace().collect::<Vec<_>>(),
+            vec![
+                "ID", "Key", "Level", "Workflow", "Run", "Priority", "Title", "Tags", "[A]"
+            ]
+        );
+        assert!(lines[2].contains("a1b2c3d4") && lines[2].contains("VTB-12"));
+        assert!(lines[3].contains("d4e5f600"));
+
+        // Tree renders key alongside canonical UUID when present.
+        let parent_map = HashMap::from([("d4e5f600".to_string(), "a1b2c3d4".to_string())]);
+        let tree = format_task_tree(&[keyed, unkeyed], &parent_map);
+        let tree_lines: Vec<&str> = tree.lines().collect();
+        assert!(tree_lines[0].contains("a1b2c3d4") && tree_lines[0].contains("VTB-12"));
+        assert!(tree_lines[1].starts_with("`-- d4e5f600"));
     }
 }
 

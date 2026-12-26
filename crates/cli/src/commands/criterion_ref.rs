@@ -15,8 +15,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Add a code reference to a testing criterion
 #[derive(Debug, Args)]
 pub struct CriterionRefCommand {
-    /// Task ID containing the testing criterion (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID containing the testing criterion (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Testing criterion index (1-based) to add the reference to

@@ -34,14 +34,14 @@ pub struct AddCommand {
 
     /// Parent task ID (creates child_of relationship).
     ///
-    /// Accepts a full UUID or an 8-character short ID prefix.
-    #[arg(long, value_parser = crate::commands::parse_uuid("parent ID"))]
+    /// Accepts a full UUID, an 8-character short ID prefix, or a readable task key (e.g. VTB-12).
+    #[arg(long, value_parser = crate::commands::parse_task_id("parent ID"))]
     pub parent: Option<String>,
 
     /// Dependency task ID (can be specified multiple times).
     ///
-    /// Each value accepts a full UUID or an 8-character short ID prefix.
-    #[arg(long = "depends-on", value_parser = crate::commands::parse_uuid("dependency ID"))]
+    /// Each value accepts a full UUID, an 8-character short ID prefix, or a readable task key (e.g. VTB-12).
+    #[arg(long = "depends-on", value_parser = crate::commands::parse_task_id("dependency ID"))]
     pub depends_on: Vec<String>,
 
     /// Workflow ID to assign task to (omit to use the configured default workflow).
