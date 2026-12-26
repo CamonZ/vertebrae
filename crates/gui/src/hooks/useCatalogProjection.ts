@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { makeLocalServerEvent } from "../localServerClient";
 import { events } from "../bindings";
 import {
   applyCatalogEntries,
@@ -45,7 +45,7 @@ export function useCatalogProjection() {
         const hasPendingRequest = () => requested;
         do {
           requested = false;
-          await recoverCatalog(isCurrent);
+          await recoverCatalog(isCurrent, "loadLocalChatSessionIndex");
         } while (hasPendingRequest() && isCurrent());
       } catch {
         // Provider data and backend error bodies must never enter diagnostics.
@@ -56,30 +56,29 @@ export function useCatalogProjection() {
     };
 
     const subscriptions = [
-      listen<string>("websocket-state-changed", ({ payload }) => {
+      makeLocalServerEvent<{ kind: string }>("daemon-connection-state-event").listen(({ payload }) => {
         if (!isCurrent()) return;
 
-        if (payload === "reconnecting") {
+        if (payload.kind === "reconnecting") {
           needsRecovery.current = true;
-        } else if (payload === "connected") {
+        } else if (payload.kind === "connected") {
           if (needsRecovery.current) {
             needsRecovery.current = false;
             void recover();
           }
         }
       }),
-      listen<CatalogEntryChanged>("chat-catalog-entry-changed", (event) => {
+      makeLocalServerEvent<CatalogEntryChanged>("chat-catalog-entry-changed").listen((event) => {
         if (isCurrent()) {
           applyCatalogEntries([
             { id: event.payload.sessionId, session: event.payload.session },
           ]);
         }
       }),
-      // Emitted only when a genuine entry could not be merged locally.
-      listen("chat-catalog-changed", () => void recover()),
+      // The daemon has already reconciled with Sacrum. Reload its SQLite projection.
+      makeLocalServerEvent<null>("chat-catalog-changed").listen(() => void recover()),
       events.reviewThreadCatalogRecoveryNeeded.listen(() => void recover()),
     ];
-
 
     return () => {
       disposed = true;

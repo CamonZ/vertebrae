@@ -94,7 +94,7 @@ fn catalog_response(entries: Value) -> ResponseTemplate {
 
 fn catalog_file(catalog: &Catalog) -> (tempfile::TempDir, PathBuf, DurableCatalog) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     save(&path, catalog).unwrap();
     let store = DurableCatalog::load(path.clone()).unwrap();
     (dir, path, store)
@@ -1109,7 +1109,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
     .await;
 
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("catalog.json");
+    let path = directory.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut catalog = Catalog::default();
     let mut expected = Vec::new();
     for (chat, project, harness, revision, rejection, should_send) in [
@@ -1182,7 +1182,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
     }
     let mut legacy: Value = serde_json::from_slice(&encode(&catalog).unwrap()).unwrap();
     legacy["version"] = json!(2);
-    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    crate::account_catalog::transport_write(&path, &serde_json::to_vec(&legacy).unwrap()).unwrap();
 
     let mut store = DurableCatalog::load(path.clone()).unwrap();
     deliver_or_log(&client, "project", "machine", &mut store).await;
@@ -1265,7 +1265,8 @@ async fn stale_write_follows_the_authoritative_owner_without_retrying_the_source
     })
     .await;
     let dir = tempfile::tempdir().unwrap();
-    let mut store = DurableCatalog::load(dir.path().join("catalog.json")).unwrap();
+    let mut store =
+        DurableCatalog::load(dir.path().join(crate::account_catalog::TEST_DOCUMENT)).unwrap();
     store.apply(|catalog| enqueue(catalog, "old", "chat", payload(2)));
     deliver(&client, "old", "machine", &mut store)
         .await

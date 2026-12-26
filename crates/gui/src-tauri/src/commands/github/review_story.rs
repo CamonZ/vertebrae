@@ -1,10 +1,26 @@
 //! Thin Tauri command wrappers over `vertebrae_review_engine::review_story`.
 
-use crate::commands::{require_active_ticket, AppState, CommandError};
-use crate::local_chat::{
+use crate::commands::{current_sacrum_client, require_active_task, CommandError};
+use vertebrae_chat_runtime::{
     LocalChatHarnessKind, LocalChatSessionError, LocalChatSessionManager, RunActivity, RunProgress,
-    RunProgressSink, RunStop, StructuredRunInput, StructuredRunRuntime,
+    RunProgressSink, RunStop, StructuredRunInput,
 };
+
+/// Non-persistent runtime strictly for one-shot structured runs (review stories).
+#[derive(Clone)]
+pub struct StructuredRunRuntime {
+    manager: std::sync::Arc<LocalChatSessionManager>,
+}
+
+impl StructuredRunRuntime {
+    pub fn new(manager: std::sync::Arc<LocalChatSessionManager>) -> Self {
+        Self { manager }
+    }
+
+    pub fn manager(&self) -> &std::sync::Arc<LocalChatSessionManager> {
+        &self.manager
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -88,11 +104,10 @@ fn to_story_failure(error: LocalChatSessionError) -> StoryRunFailure {
     }
 }
 
-async fn ticket_context(state: &AppState, ticket_id: Option<&str>) -> Option<TicketContext> {
+async fn ticket_context(ticket_id: Option<&str>) -> Option<TicketContext> {
     let ticket_id = ticket_id?;
-    let services = state.services.read().await;
-    let task = services
-        .as_ref()?
+    let client = current_sacrum_client()?;
+    let task = client
         .get_task_without_lookups(ticket_id.parse().ok()?)
         .await
         .ok()?;
@@ -173,13 +188,12 @@ fn asking<'a>(
 }
 
 async fn story_scores(
-    state: &AppState,
     request: &ReviewStoryRequest,
 ) -> Option<vertebrae_worktree_changes::scores::Document> {
     let ticket = request.ticket_id.as_deref()?;
-    let services = state.services.read().await;
+    let client = current_sacrum_client()?;
     let document = vertebrae_worktree_changes::scores::Store {
-        artifacts: services.as_deref()?,
+        artifacts: &client,
         task: ticket,
     }
     .load()
@@ -198,15 +212,14 @@ async fn story_scores(
 }
 
 async fn context(
-    state: &AppState,
     request: &ReviewStoryRequest,
 ) -> (
     Option<vertebrae_worktree_changes::scores::Document>,
     Option<TicketContext>,
 ) {
     tokio::join!(
-        story_scores(state, request),
-        ticket_context(state, request.ticket_id.as_deref())
+        story_scores(request),
+        ticket_context(request.ticket_id.as_deref())
     )
 }
 
@@ -227,12 +240,11 @@ fn bridge_stop(run_stop: &RunStop) -> StoryStop {
 #[specta::specta]
 pub async fn generate_review_story(
     app: AppHandle,
-    state: State<'_, AppState>,
     chat_runtime: State<'_, StructuredRunRuntime>,
     request: ReviewStoryRequest,
 ) -> Result<ReviewStoryDraft, CommandError> {
     request.pr.validate().map_err(story_err)?;
-    let (scores, ticket) = context(&state, &request).await;
+    let (scores, ticket) = context(&request).await;
     let brief = Brief {
         pr: &request.pr,
         pr_title: request.pr_title.as_deref(),
@@ -263,13 +275,12 @@ pub async fn generate_review_story(
 #[specta::specta]
 pub async fn amend_review_story(
     app: AppHandle,
-    state: State<'_, AppState>,
     chat_runtime: State<'_, StructuredRunRuntime>,
     request: ReviewStoryRequest,
     story: StoryOutline,
 ) -> Result<ReviewStoryAmendment, CommandError> {
     request.pr.validate().map_err(story_err)?;
-    let (scores, ticket) = context(&state, &request).await;
+    let (scores, ticket) = context(&request).await;
     let brief = Brief {
         pr: &request.pr,
         pr_title: request.pr_title.as_deref(),
@@ -308,16 +319,12 @@ pub fn stop_review_story(
 #[tauri::command]
 #[specta::specta]
 pub async fn load_review_story(
-    state: State<'_, AppState>,
     ticket_id: String,
     pr: ReviewStoryPr,
 ) -> Result<Option<String>, CommandError> {
     pr.validate().map_err(story_err)?;
-    let services = state.services.read().await;
-    let service = services
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-    Ok(service
+    let client = current_sacrum_client().ok_or_else(CommandError::no_project_selected)?;
+    Ok(client
         .find_artifact_by_logical_name(address(ticket_id, &pr))
         .await?
         .map(|artifact| artifact.body))
@@ -368,7 +375,6 @@ pub async fn forget_local_review_stories(pr: ReviewStoryPr) -> Result<(), Comman
 #[tauri::command]
 #[specta::specta]
 pub async fn save_review_story(
-    state: State<'_, AppState>,
     ticket_id: String,
     pr: ReviewStoryPr,
     meta: ReviewStoryMeta,
@@ -376,16 +382,9 @@ pub async fn save_review_story(
 ) -> Result<Artifact, CommandError> {
     pr.validate().map_err(story_err)?;
     validate_story_body(&body).map_err(story_err)?;
-    let services = state.services.read().await;
-    let service = services
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-    let client = state.sacrum_client.read().await;
-    let client = client
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-    require_active_ticket(service, client.project_id(), &ticket_id, "Review stories").await?;
-    service
+    let client = current_sacrum_client().ok_or_else(CommandError::no_project_selected)?;
+    require_active_task(&client, &ticket_id, "Review stories").await?;
+    client
         .put_artifact_by_logical_name(
             address(ticket_id, &pr),
             pr.filename(),

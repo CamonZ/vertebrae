@@ -44,10 +44,10 @@ pub use review_threads::{
     ReviewThreadOrigin, ReviewThreadPosition, ReviewThreadSide, ReviewThreadStatus,
     ReviewThreadUpdate,
 };
-pub use transport::{
-    document_key, has_daemon_socket, register_socket_resolver, resolved_daemon_socket,
-    transport_merge, transport_read, transport_write,
-};
+#[cfg(test)]
+const TEST_DOCUMENT: &str =
+    "chat-catalog-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json";
+pub use transport::{document_key, transport_read, transport_write, with_catalog_store};
 pub use types::*;
 
 /// Host-supplied context bundling a live connection lock, projects, and optional data root.
@@ -518,55 +518,12 @@ pub fn reset_inactive_activity(
     changed
 }
 
-#[cfg(unix)]
-pub(crate) async fn deliver_over_uds(
-    socket: &Path,
-    project: &str,
-    store: &mut DurableCatalog,
-) -> Result<usize, CommandError> {
-    use crate::{ChatRuntimeClient, ChatRuntimeCommand, ChatRuntimeCommandOutput};
-    if !store
-        .catalog
-        .records(project)
-        .any(|(_, record)| record.is_pending())
-    {
-        return Ok(0);
-    }
-    store.commit(SaveTrigger::DeliveryBatch)?;
-    let key = store
-        .path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(|s| s.strip_prefix("chat-catalog-"))
-        .ok_or_else(error)?
-        .to_owned();
-    let uds = crate::uds::UdsChatRuntimeClient::connect(socket)
-        .await
-        .map_err(|_| error())?;
-    let result = uds
-        .send_command(ChatRuntimeCommand::DeliverCatalog {
-            key,
-            project: project.into(),
-        })
-        .await;
-    store.reload()?;
-    match result {
-        Ok(ChatRuntimeCommandOutput::String(count)) => count.parse().map_err(|_| error()),
-        _ => Err(error()),
-    }
-}
-
 pub(crate) async fn deliver_catalog(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
     store: &mut DurableCatalog,
 ) -> Result<usize, CommandError> {
-    #[cfg(unix)]
-    if let Some(socket) = resolved_daemon_socket() {
-        return deliver_over_uds(&socket, project, store).await;
-    }
-
     let before = storage::encode(&store.catalog)?;
     let result = delivery::deliver_entries(client, project, machine, &mut store.catalog)
         .await
@@ -1043,18 +1000,10 @@ pub(crate) fn apply_entry(
         .catalog()
         .record(project, &id)
         .map(|record| record.visible().clone());
-    if has_daemon_socket() {
-        store.commit(SaveTrigger::RealtimeCdc)?;
-        if !transport_merge(store.path(), project, entry)? {
-            return Ok(false);
-        }
-        store.reload()?;
-    } else {
-        if !store.observe(project, [entry]).is_changed() {
-            return Ok(false);
-        }
-        store.commit(SaveTrigger::RealtimeCdc)?;
+    if !store.observe(project, [entry]).is_changed() {
+        return Ok(false);
     }
+    store.commit(SaveTrigger::RealtimeCdc)?;
 
     let record = store.catalog().record(project, &id).ok_or_else(error)?;
     if previous.as_ref() == Some(record.visible()) {

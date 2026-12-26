@@ -47,7 +47,7 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     let unsupported =
         json!({"id": "preview", "harness": "future_test_harness", "providerDetails": ["opaque"]});
     let source = json!({"version": 1, "sessions": [chat, unsupported]}).to_string();
-    fs::write(&index, &source).unwrap();
+    transport_write(&index, source.as_bytes()).unwrap();
     let annotations = root.path().join("local-chat-annotations");
     fs::create_dir(&annotations).unwrap();
     let git_record = json!({
@@ -105,7 +105,7 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
         api_token: "fixture".into(),
         project_id: "project".into(),
     });
-    let path = root.path().join("catalog.json");
+    let path = root.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut catalog = Catalog::default();
     let expected = queue_session(&mut catalog, &chat);
     save(&path, &catalog).unwrap();
@@ -118,7 +118,10 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     assert!(finish(&client, "project", "machine", &mut store, None)
         .await
         .is_err());
-    assert_eq!(fs::read_to_string(&index).unwrap(), source);
+    assert_eq!(
+        String::from_utf8(transport_read(&index).unwrap().unwrap()).unwrap(),
+        source
+    );
     assert!(store.catalog().migration.verified.is_empty());
 
     let mut restarted = DurableCatalog::load(path.clone()).unwrap();
@@ -127,7 +130,12 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
         .await
         .unwrap();
 
-    let remaining: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    let remaining: Value = serde_json::from_slice(
+        &crate::account_catalog::transport_read(&index)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(remaining, json!({"version": 1, "sessions": [unsupported]}));
     assert_eq!(remote.lock().unwrap().writes, 1);
     assert_eq!(
@@ -186,12 +194,17 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     );
 
     // Crash after checkpointing but before cleanup: retry without a network connection.
-    fs::write(&index, &source).unwrap();
+    transport_write(&index, source.as_bytes()).unwrap();
     remote.lock().unwrap().offline = true;
     finish(&client, "project", "machine", &mut restarted, None)
         .await
         .unwrap();
-    let remaining: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    let remaining: Value = serde_json::from_slice(
+        &crate::account_catalog::transport_read(&index)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(remaining, json!({"version": 1, "sessions": [unsupported]}));
 }
 
@@ -267,10 +280,21 @@ fn cleanup_preserves_foreign_unmapped_unknown_and_malformed_sources() {
         unknown,
         unsupported_harness.clone(),
     ];
-    fs::write(&path, json!({"version": 1, "sessions": rows}).to_string()).unwrap();
+    transport_write(
+        &path,
+        json!({"version": 1, "sessions": rows})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
 
     cleanup_index(root.path(), &catalog).unwrap();
-    let remaining: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let remaining: Value = serde_json::from_slice(
+        &crate::account_catalog::transport_read(&path)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(remaining["sessions"].as_array().unwrap().len(), 4);
     assert_eq!(remaining["sessions"][0]["id"], "foreign");
     assert_eq!(remaining["sessions"][1]["id"], "unmapped");
@@ -278,9 +302,12 @@ fn cleanup_preserves_foreign_unmapped_unknown_and_malformed_sources() {
 
     assert_eq!(remaining["sessions"][3], unsupported_harness);
 
-    fs::write(&path, "{damaged").unwrap();
+    transport_write(&path, br#"{"version":2,"sessions":[]}"#).unwrap();
     assert!(cleanup_index(root.path(), &catalog).is_err());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "{damaged");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&transport_read(&path).unwrap().unwrap()).unwrap(),
+        json!({"version":2,"sessions":[]})
+    );
 }
 
 #[test]
@@ -317,8 +344,8 @@ async fn a_failed_later_page_cannot_verify_a_matching_earlier_page() {
     let index = root.path().join("local-chat-session-index.json");
     let chat = session("chat");
     let source = json!({"version": 1, "sessions": [&chat]}).to_string();
-    fs::write(&index, &source).unwrap();
-    let path = root.path().join("catalog.json");
+    transport_write(&index, source.as_bytes()).unwrap();
+    let path = root.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut catalog = Catalog::default();
     let payload = queue_session(&mut catalog, &chat);
     let record = catalog
@@ -359,7 +386,10 @@ async fn a_failed_later_page_cannot_verify_a_matching_earlier_page() {
         .await
         .is_err());
     assert!(load(&path).unwrap().migration.verified.is_empty());
-    assert_eq!(fs::read_to_string(index).unwrap(), source);
+    assert_eq!(
+        String::from_utf8(transport_read(&index).unwrap().unwrap()).unwrap(),
+        source
+    );
 }
 
 #[test]
@@ -418,14 +448,17 @@ async fn competing_process_locks_wait_for_the_current_writer_to_release() {
 #[test]
 fn a_newer_catalog_shape_is_preserved_instead_of_silently_downgraded() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("catalog.json");
+    let path = root.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut data = serde_json::to_value(Catalog::default()).unwrap();
     data["futureField"] = json!({"important": "retain"});
     let source = data.to_string();
-    fs::write(&path, &source).unwrap();
+    transport_write(&path, source.as_bytes()).unwrap();
 
     assert!(load(&path).is_err());
-    assert_eq!(fs::read_to_string(path).unwrap(), source);
+    assert_eq!(
+        String::from_utf8(transport_read(&path).unwrap().unwrap()).unwrap(),
+        source
+    );
 }
 
 #[test]

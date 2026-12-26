@@ -8,16 +8,38 @@ const handlers = vi.hoisted(
   () => new Map<string, (event: { payload: unknown }) => void>()
 );
 
-vi.mock("@tauri-apps/api/event", () => ({
-  emit: vi.fn().mockResolvedValue(undefined),
-  listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
-    handlers.set(name, handler);
-    return Promise.resolve(() => { handlers.delete(name); });
+vi.mock("../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../localServerClient")>()),
+  makeLocalServerEvent: (name: string) => ({
+    listen: (handler: (event: { payload: unknown }) => void) => {
+      handlers.set(name, handler);
+      return Promise.resolve(() => { handlers.delete(name); });
+    },
   }),
 }));
 
+const EVENT_KEYS: Record<string, string> = {
+  "turn-started": "chat:turn_started",
+  "text": "chat:text",
+  "tool-call": "chat:tool_call",
+  "tool-result": "chat:tool_result",
+  "session-end": "chat:session_end",
+  "session-error": "chat:session_error",
+  "session-init": "chat:session_init",
+  "session-usage": "chat:session_usage",
+  "session-warning": "chat:session_warning",
+  "session-title": "chat:session_title",
+  "steering-input": "chat:steering_input",
+  "file-change": "chat:file_change",
+  "compaction": "chat:compaction",
+  "background-work": "chat:background_work",
+  "background-roster": "chat:background_roster",
+  "annotation": "chat:annotation",
+};
+
 const emit = (name: string, payload: unknown) => {
-  handlers.get(`local-chat-${name}-event`)?.({ payload });
+  const key = EVENT_KEYS[name] ?? `chat:${name.replace(/-/g, "_")}`;
+  handlers.get(key)?.({ payload });
 };
 
 const sessionOf = (id: string): ChatSession => {

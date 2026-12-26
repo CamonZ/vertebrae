@@ -1,7 +1,7 @@
 import { useUIStore } from "../../stores/uiStore";
 import { testProjectScope } from "../../test/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
+import { localServerRpcResult } from "../../localServerClient";
 import {
   act,
   cleanup,
@@ -19,6 +19,10 @@ import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { MarkdownContent } from "../shared/MarkdownContent";
 import { ArtifactPanelHost } from "./ArtifactPanelHost";
 
+vi.mock("../../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../localServerClient")>()),
+  localServerRpcResult: vi.fn(),
+}));
 const first = "11111111-1111-4111-8111-111111111111";
 const second = "22222222-2222-4222-8222-222222222222";
 const missing = "33333333-3333-4333-8333-333333333333";
@@ -115,7 +119,7 @@ describe("artifact links in the shared inspector", () => {
     client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
-    vi.mocked(invoke).mockReset();
+    vi.mocked(localServerRpcResult).mockReset();
     useUIStore.getState().resetEntityPanel();
     useUIStore.getState().resetPanelFocus();
   });
@@ -125,7 +129,7 @@ describe("artifact links in the shared inspector", () => {
     client.clear();
     useUIStore.getState().resetEntityPanel();
     useUIStore.getState().resetPanelFocus();
-    vi.mocked(invoke).mockReset();
+    vi.mocked(localServerRpcResult).mockReset();
   });
 
   function renderChat() {
@@ -144,16 +148,18 @@ describe("artifact links in the shared inspector", () => {
     screen.getByRole("link", { name: `Open artifact ${id}` });
 
   it("shows attached Markdown and JSON and replaces the ticket for an unrelated project artifact", async () => {
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      if (command === "list_task_artifacts") return [report, payload];
+    vi.mocked(localServerRpcResult).mockImplementation(async (command, args) => {
+      if (command === "list_task_artifacts") return { status: "ok", data: [report, payload] };
       if (command === "find_artifact_presentation") {
-        return (
-          files.find(
-            (file) => file.id === (args as { artifactId: string }).artifactId
-          ) ?? null
-        );
+        return {
+          status: "ok",
+          data:
+            files.find(
+              (file) => file.id === (args as { artifact_id: string }).artifact_id
+            ) ?? null,
+        };
       }
-      return [];
+      return { status: "ok", data: [] };
     });
     useUIStore.getState().openTask("current-ticket");
     const user = renderChat();
@@ -275,10 +281,10 @@ describe("artifact links in the shared inspector", () => {
       const cachedReport = { ...report, body: "# Cached preview" };
       const serverReport = { ...report, body: "# Server preview" };
       client.setQueryData(key, [cachedReport]);
-      vi.mocked(invoke).mockImplementation(async (command) => {
-        if (command === "find_artifact_presentation") return serverReport;
-        if (command === "list_task_artifacts") return [cachedReport];
-        return [];
+      vi.mocked(localServerRpcResult).mockImplementation(async (command) => {
+        if (command === "find_artifact_presentation") return { status: "ok", data: serverReport };
+        if (command === "list_task_artifacts") return { status: "ok", data: [cachedReport] };
+        return { status: "ok", data: [] };
       });
 
       const user = renderChat();
@@ -300,7 +306,7 @@ describe("artifact links in the shared inspector", () => {
         })
       ).toBeInTheDocument();
       const lookups = vi
-        .mocked(invoke)
+        .mocked(localServerRpcResult)
         .mock.calls.filter(
           ([command]) => command === "find_artifact_presentation"
         );
@@ -311,18 +317,20 @@ describe("artifact links in the shared inspector", () => {
   it("refreshes the open preview after inspector invalidation", async () => {
     const keys = queryKeys.artifacts;
     client.setQueryData(keys.presentations(testProjectScope), [report]);
-    vi.mocked(invoke).mockImplementation(async (command) =>
-      command === "find_artifact_presentation"
-        ? { ...report, body: "# Updated preview" }
-        : [report]
-    );
+    vi.mocked(localServerRpcResult).mockImplementation(async (command) => ({
+      status: "ok",
+      data:
+        command === "find_artifact_presentation"
+          ? { ...report, body: "# Updated preview" }
+          : [report],
+    }));
 
     const user = renderChat();
     await user.click(link(first));
     expect(
       await screen.findByRole("heading", { name: "Markdown fixture" })
     ).toBeInTheDocument();
-    expect(invoke).not.toHaveBeenCalledWith(
+    expect(localServerRpcResult).not.toHaveBeenCalledWith(
       "find_artifact_presentation",
       expect.anything()
     );
@@ -335,16 +343,17 @@ describe("artifact links in the shared inspector", () => {
       await screen.findByRole("heading", { name: "Updated preview" })
     ).toBeInTheDocument();
     expect(
-      vi.mocked(invoke).mock.calls.filter(
+      vi.mocked(localServerRpcResult).mock.calls.filter(
         ([command]) => command === "find_artifact_presentation"
       )
-    ).toEqual([["find_artifact_presentation", { artifactId: first, scope: testProjectScope }]]);
+    ).toEqual([["find_artifact_presentation", { artifact_id: first }]]);
   });
 
   it("keeps the ticket and conversation accessible when an artifact is missing", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) =>
-      command === "find_artifact_presentation" ? null : []
-    );
+    vi.mocked(localServerRpcResult).mockImplementation(async (command) => ({
+      status: "ok",
+      data: command === "find_artifact_presentation" ? null : [],
+    }));
     useUIStore.getState().openTask("current-ticket");
     const user = renderChat();
 
@@ -370,24 +379,25 @@ describe("artifact links in the shared inspector", () => {
   it("keeps the newer preview when the prior artifact request finishes last", async () => {
     const a = deferredArtifact();
     const b = deferredArtifact();
-    vi.mocked(invoke).mockImplementation((command, args) => {
-      if (command !== "find_artifact_presentation") return Promise.resolve([]);
-      return (args as { artifactId: string }).artifactId === first
+    vi.mocked(localServerRpcResult).mockImplementation(async (command, args) => {
+      if (command !== "find_artifact_presentation") return { status: "ok", data: [] };
+      const data = await ((args as { artifact_id: string }).artifact_id === first
         ? a.promise
-        : b.promise;
+        : b.promise);
+      return { status: "ok", data };
     });
     const user = renderChat();
 
     await user.click(link(first));
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("find_artifact_presentation", {
-        artifactId: first, scope: testProjectScope,
+      expect(localServerRpcResult).toHaveBeenCalledWith("find_artifact_presentation", {
+        artifact_id: first,
       })
     );
     await user.click(link(second));
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("find_artifact_presentation", {
-        artifactId: second, scope: testProjectScope,
+      expect(localServerRpcResult).toHaveBeenCalledWith("find_artifact_presentation", {
+        artifact_id: second,
       })
     );
     b.resolve(payload);

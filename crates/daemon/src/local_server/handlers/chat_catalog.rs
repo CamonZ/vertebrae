@@ -349,3 +349,101 @@ pub(super) async fn read_review_anchor(
         .map_err(map_review_anchor_error)?;
     Ok(LocalServerResult::String(text))
 }
+
+impl LocalServerState {
+    /// Apply account changes in receive order, even while no GUI is attached.
+    pub async fn process_realtime(
+        &self,
+        update: vertebrae_sacrum_realtime::RealtimeUpdate,
+        observations: &ac::ReviewThreadObservations,
+    ) {
+        use vertebrae_sacrum_realtime::{ConnectionState, RealtimeUpdate};
+        match &update {
+            RealtimeUpdate::StateChanged { state, .. } => self.realtime_connected.store(
+                *state == ConnectionState::Connected,
+                std::sync::atomic::Ordering::Release,
+            ),
+            RealtimeUpdate::ResyncRequired { .. } => self.recover_catalog().await,
+            RealtimeUpdate::Catalog {
+                connection_id,
+                event,
+                ..
+            } => {
+                let merged = ac::with_catalog_store(
+                    self.local_host.manager().local_store(),
+                    self.merge_catalog_event(connection_id, event.clone(), observations),
+                )
+                .await;
+                if merged.is_err() {
+                    tracing::warn!("catalog realtime merge failed; recovering");
+                    self.recover_catalog().await;
+                }
+            }
+            RealtimeUpdate::Projected { .. } => {}
+        }
+        let _ = self.realtime_tx.send(update);
+    }
+
+    pub async fn recover_catalog(&self) {
+        if ac::with_catalog_store(
+            self.local_host.manager().local_store(),
+            super::chat::recover_session_index(self),
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("catalog recovery failed");
+        }
+        self.publish_review_event(WsEventPayload::ChatCatalogChanged);
+    }
+
+    async fn merge_catalog_event(
+        &self,
+        connection_id: &str,
+        event: vertebrae_sacrum_realtime::types::CatalogEvent,
+        observations: &ac::ReviewThreadObservations,
+    ) -> Result<(), ac::CommandError> {
+        use vertebrae_sacrum_realtime::types::CatalogEvent;
+        let ctx = catalog_ctx(self);
+        let effects = match event {
+            CatalogEvent::Chat(change) => {
+                let (entry, effects) = ac::apply_change(
+                    &ctx,
+                    connection_id,
+                    ac::CatalogChange {
+                        project_id: change.project_id,
+                        installation_id: change.installation_id,
+                        chat_id: change.chat_id,
+                        revision: change.revision,
+                        payload: change.payload,
+                    },
+                )
+                .await?;
+                if let Some(entry) = entry {
+                    self.publish_review_event(WsEventPayload::ChatCatalogEntryChanged(Box::new(
+                        entry,
+                    )));
+                }
+                effects
+            }
+            CatalogEvent::ReviewThread { change, deleted } => {
+                ac::apply_review_thread_change(
+                    &ctx,
+                    observations,
+                    connection_id,
+                    ac::ReviewThreadChange {
+                        project_id: change.project_id,
+                        installation_id: change.installation_id,
+                        thread_id: change.thread_id,
+                        revision: change.revision,
+                        payload: change.payload,
+                    },
+                    deleted,
+                )
+                .await?
+            }
+        };
+        emit_side_effects(self, effects);
+        Ok(())
+    }
+}

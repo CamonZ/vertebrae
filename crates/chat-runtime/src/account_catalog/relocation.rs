@@ -128,7 +128,8 @@ mod tests {
     #[hegel::test]
     fn move_reply_and_realtime_echo_converge(tc: TestCase) {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = DurableCatalog::load(dir.path().join("catalog.json")).unwrap();
+        let mut store =
+            DurableCatalog::load(dir.path().join(crate::account_catalog::TEST_DOCUMENT)).unwrap();
         let destination = CatalogProject {
             project_id: "new".into(),
             slug: "new".into(),

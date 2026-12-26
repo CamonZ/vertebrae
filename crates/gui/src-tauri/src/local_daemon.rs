@@ -264,7 +264,8 @@ fn replacement_reloader_with(
 async fn probe_chat(pid: u32) -> Result<(), String> {
     use vertebrae_chat_runtime::uds::client::probe_daemon;
 
-    let path = crate::local_chat::uds_bridge::resolve_daemon_socket_path()?;
+    let data_dir = vertebrae_installer::data_dir().map_err(|error| error.to_string())?;
+    let path = vertebrae_chat_runtime::uds::resolve_socket_path(&data_dir);
     tokio::time::timeout(Duration::from_millis(500), probe_daemon(&path, pid))
         .await
         .map_err(|_| format!("Chat handshake timed out at {}", path.display()))?
@@ -295,14 +296,8 @@ pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_insta
 fn identify_installation_detached_daemon() -> Result<u32, vertebrae_installer::InstallerError> {
     use vertebrae_installer::InstallerError;
 
-    let socket_path =
-        crate::local_chat::uds_bridge::resolve_daemon_socket_path().map_err(|reason| {
-            InstallerError::ServiceHealth {
-                reason: format!(
-                    "Could not resolve daemon socket to identify detached owner: {reason}"
-                ),
-            }
-        })?;
+    let data_dir = vertebrae_installer::data_dir()?;
+    let socket_path = vertebrae_chat_runtime::uds::resolve_socket_path(&data_dir);
 
     let peer = std::thread::scope(|scope| {
         scope
@@ -740,6 +735,65 @@ fn failure(message: impl Into<String>) -> CommandError {
     CommandError {
         message: message.into(),
     }
+}
+
+/// Connection descriptor for the local `vtb-daemon` loopback HTTP/WS server.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalServerConnection {
+    pub protocol_version: u32,
+    pub host: String,
+    pub port: u16,
+    pub http_url: String,
+    pub ws_url: String,
+    #[specta(type = f64)]
+    pub boot_epoch: u64,
+    pub pid: u32,
+    pub bearer_token: String,
+}
+
+#[derive(Deserialize)]
+struct RawLocalServerDescriptor {
+    protocol_version: u32,
+    host: String,
+    port: u16,
+    http_url: String,
+    ws_url: String,
+    boot_epoch: u64,
+    pid: u32,
+    bearer_token: String,
+}
+
+/// Read the loopback discovery descriptor written by `vtb-daemon` at
+/// `<data_dir>/ipc/local-server.json`.
+#[tauri::command]
+#[specta::specta]
+pub fn get_local_server_connection() -> Result<LocalServerConnection, CommandError> {
+    let data_dir = vertebrae_installer::data_dir()
+        .map_err(|error| failure(format!("Could not locate daemon data directory: {error}")))?;
+    let path = data_dir.join("ipc").join("local-server.json");
+    let raw = std::fs::read_to_string(&path).map_err(|error| {
+        failure(format!(
+            "Local server descriptor unavailable at {}: {error}",
+            path.display()
+        ))
+    })?;
+    let desc: RawLocalServerDescriptor = serde_json::from_str(&raw).map_err(|error| {
+        failure(format!(
+            "Invalid local server descriptor at {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(LocalServerConnection {
+        protocol_version: desc.protocol_version,
+        host: desc.host,
+        port: desc.port,
+        http_url: desc.http_url,
+        ws_url: desc.ws_url,
+        boot_epoch: desc.boot_epoch,
+        pid: desc.pid,
+        bearer_token: desc.bearer_token,
+    })
 }
 
 async fn run_blocking<T, F>(work: F) -> Result<T, CommandError>

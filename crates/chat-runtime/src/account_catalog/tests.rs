@@ -41,7 +41,7 @@ fn entry(chat: &str, revision: u64, payload: Value) -> Entry {
 }
 
 fn store(dir: &Path, catalog: &Catalog) -> DurableCatalog {
-    let path = dir.join("catalog.json");
+    let path = dir.join(crate::account_catalog::TEST_DOCUMENT);
     save(&path, catalog).unwrap();
     DurableCatalog::load(path).unwrap()
 }
@@ -139,7 +139,7 @@ async fn real_backend_catalog_roundtrip_restart_and_tombstone() {
         .await
         .unwrap();
     let chat = uuid::Uuid::new_v4().to_string();
-    let path = dir.path().join("catalog.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut catalog = Catalog::default();
     let mut data = payload(17);
     data["review_thread_id"] = Value::Null;
@@ -770,7 +770,7 @@ fn cdc_preserves_local_state_and_settles_echoes() {
 #[test]
 fn discussion_cdc_persists_transport_state_without_hydrating_regular_chat() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut catalog = Catalog::default();
     merge(&mut catalog, "project", entry("main", 1, payload(1)));
 
@@ -840,28 +840,24 @@ fn cdc_for_other_installations_or_unconfigured_projects_is_out_of_scope() {
     assert!(change_scope(&foreign, "machine", projects()).is_none());
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn deliver_over_uds_fails_promptly_when_socket_is_unavailable() {
+#[test]
+fn catalog_round_trip_uses_only_sqlite_and_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let catalog_path = dir.path().join("chat-catalog-scope.json");
-    let mut store = DurableCatalog::load(catalog_path).unwrap();
-    let _ = store.apply(|catalog| enqueue(catalog, "project", "chat-1", payload(1)));
-
-    let missing_socket = dir.path().join("missing-daemon.sock");
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        deliver_over_uds(&missing_socket, "project", &mut store),
-    )
-    .await
-    .expect("deliver_over_uds must not hang when the daemon socket is unavailable");
-
-    assert!(result.is_err());
-    assert!(store
-        .catalog()
+    let path = state_path(dir.path(), &"a".repeat(64));
+    let mut catalog = Catalog::default();
+    let _ = enqueue(&mut catalog, "project", "chat-1", payload(1));
+    save(&path, &catalog).unwrap();
+    assert!(!path.exists());
+    assert!(load(&path)
+        .unwrap()
         .chat("project", "chat-1")
         .unwrap()
         .is_pending());
+    let blocked = tempfile::tempdir().unwrap();
+    fs::create_dir(blocked.path().join("local-chat.db")).unwrap();
+    let path = state_path(blocked.path(), &"b".repeat(64));
+    assert!(save(&path, &catalog).is_err());
+    assert!(!path.exists());
 }
 
 #[tokio::test]

@@ -178,7 +178,8 @@ async fn entity_conversations(world: &mut GuiWorld, step: &cucumber::gherkin::St
         const done = arguments[arguments.length - 1];
         const input = { sessions: arguments[0] };
 
-        window.__TAURI_INTERNALS__.invoke('save_local_chat_session_index', { input })
+        import("/src/localServerClient.ts")
+          .then(({ localServerRpc }) => localServerRpc("save_local_chat_session_index", { input }))
           .then(() => done(null))
           .catch(error => done(String(error)));
     "#;

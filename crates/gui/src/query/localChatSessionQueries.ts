@@ -76,10 +76,13 @@ export function applyCatalogEntries(entries: { id: string; session: LocalChatSes
   updateRuntime(updates);
 }
 
-export async function recoverCatalog(current: () => boolean) {
+export async function recoverCatalog(
+  current: () => boolean,
+  command: "loadLocalChatSessionIndex" | "recoverLocalChatSessionIndex" = "recoverLocalChatSessionIndex",
+) {
   const before = useChatStore.getState().sessions;
   const persisted = readSessions();
-  const loaded = await refreshLocalChatSessionIndex(current);
+  const loaded = await refreshLocalChatSessionIndex(current, command);
   if (!loaded || !current()) return;
   const updates = new Map<string, ChatSession | null>(Object.entries(loaded));
   for (const id of Object.keys(persisted)) if (!(id in loaded)) updates.set(id, null);

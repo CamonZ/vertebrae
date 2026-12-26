@@ -1,4 +1,3 @@
-import { listen } from "@tauri-apps/api/event";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Notification, NotificationChangedEvent, NotificationPage } from "../bindings";
@@ -11,11 +10,17 @@ import { recoverAccountConnection, useAccountReconnect } from "./useAccountRecon
 import { NOTIFICATION_BATCH_SIZE, markDurableNotificationsRead, useNotificationChangeListener } from "./useNotificationChangeListener";
 
 const mocks = vi.hoisted(() => ({
+  listen: vi.fn<(handler: (event: { payload: string }) => void) => Promise<() => void>>(),
   listProjectNotifications: vi.fn(),
   markNotificationsRead: vi.fn(),
   getExecutionLogs: vi.fn(),
   getTaskRuns: vi.fn(),
   handler: null as ((event: { payload: NotificationChangedEvent }) => void) | null,
+}));
+
+vi.mock("../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../localServerClient")>()),
+  makeLocalServerEvent: () => ({ listen: mocks.listen }),
 }));
 
 vi.mock("../bindings", () => ({
@@ -90,10 +95,14 @@ describe("useNotificationChangeListener", () => {
     sessionLogs.setLogs("run", [], testProjectScope);
     selectProjectScope({ scope: bg, same_connection: true });
     sessionLogs.setLogs("run", [], bg);
+    mocks.listen.mockResolvedValue(() => {});
     const { unmount } = renderHook(() => { useAccountReconnect(); });
-    const socket = vi.mocked(listen).mock.calls.at(-1)?.[1];
+    // Retain the original callback to simulate a late event after the scope changes.
+    const socket = mocks.listen.mock.calls.at(-1)?.[0];
     if (!socket) throw new Error("Missing socket listener");
-    const emitWs = (payload: string) => { act(() => { socket({ event: "websocket-state-changed", id: 1, payload }); }); };
+    const emitWs = (payload: string) => {
+      act(() => { socket({ payload }); });
+    };
 
     emitWs("connected");
     await waitFor(() => { expect(queryClient.getQueryData(runsKey)).toEqual([completed]); });

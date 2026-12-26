@@ -11,13 +11,17 @@ use uuid::Uuid;
 
 /// Default browser origins allowed to talk to `local-server` (Tauri desktop shell).
 ///
-/// Ordinary `http://localhost:*` origins are intentionally excluded so untrusted
-/// local web pages cannot call or probe `local-server`.
+/// Ordinary `http://localhost:*` origins are intentionally excluded in release
+/// builds so untrusted local web pages cannot call or probe `local-server`.
 pub const DEFAULT_ALLOWED_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "http://tauri.localhost",
     "https://tauri.localhost",
 ];
+
+/// Vite dev server origins allowed in debug/development builds (`tauri dev` and
+/// GUI acceptance runs).
+pub const DEV_ALLOWED_ORIGINS: &[&str] = &["http://localhost:1420", "http://127.0.0.1:1420"];
 
 /// Loopback bind & authentication configuration for `local-server`.
 #[derive(Debug, Clone)]
@@ -45,10 +49,15 @@ impl LocalServerConfig {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_micros() as u64;
-        let allowed_origins = DEFAULT_ALLOWED_ORIGINS
+        let mut allowed_origins: BTreeSet<String> = DEFAULT_ALLOWED_ORIGINS
             .iter()
             .map(|origin| (*origin).to_string())
             .collect();
+        if cfg!(debug_assertions) {
+            for origin in DEV_ALLOWED_ORIGINS {
+                allowed_origins.insert((*origin).to_string());
+            }
+        }
         Self {
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
             bearer_token: token,
@@ -186,4 +195,35 @@ pub fn generate_bearer_token() -> String {
 /// Path to the `0o600` discovery descriptor inside `<data_dir>/ipc/`.
 pub fn resolve_discovery_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ipc").join("local-server.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_dev_server_origin_in_debug_builds_and_rejects_other_localhost_ports() {
+        let config = LocalServerConfig::new();
+        let mut dev_headers = HeaderMap::new();
+        dev_headers.insert(
+            http::header::ORIGIN,
+            "http://localhost:1420".parse().expect("valid origin"),
+        );
+        assert_eq!(
+            config.validate_origin(&dev_headers),
+            Ok(Some("http://localhost:1420".to_string()))
+        );
+
+        let mut other_headers = HeaderMap::new();
+        other_headers.insert(
+            http::header::ORIGIN,
+            "http://localhost:8080".parse().expect("valid origin"),
+        );
+        assert_eq!(
+            config.validate_origin(&other_headers),
+            Err(AuthPolicyError::DisallowedOrigin(
+                "http://localhost:8080".to_string()
+            ))
+        );
+    }
 }

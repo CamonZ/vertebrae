@@ -33,6 +33,7 @@ const question: ChatMessage = {
 beforeEach(() => {
   vi.spyOn(commands, "discoverLocalChatChildSessions").mockResolvedValue({ status: "ok", data: [] });
   vi.spyOn(commands, "deleteLocalChatAnnotations").mockResolvedValue({ status: "ok", data: null });
+  vi.spyOn(commands, "saveLocalChatSessionIndex").mockResolvedValue({ status: "ok", data: null });
   localStorage.clear();
   clearPersistedLocalChatSessions();
   useUIStore.getState().forget();

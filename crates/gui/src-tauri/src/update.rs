@@ -387,6 +387,290 @@ fn update_error(message: impl Into<String>) -> CommandError {
     }
 }
 
+const UPDATE_RESPONSE_PREVIEW_LIMIT: usize = 256;
+const GUI_UPDATE_CHANNELS: [&str; 2] = ["master", "release"];
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GuiUpdateChannelRelease {
+    pub current_version: String,
+    pub version: String,
+    pub date: Option<String>,
+    pub body: Option<String>,
+    pub raw_json: serde_json::Value,
+    pub is_update: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GuiUpdateChannelStatus {
+    pub channel: String,
+    pub endpoint: String,
+    pub available: bool,
+    pub release: Option<GuiUpdateChannelRelease>,
+    pub error: Option<String>,
+}
+
+/// Check the signed GUI release metadata for every supported channel.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_gui_update_channels(
+    app_handle: tauri::AppHandle,
+) -> Vec<GuiUpdateChannelStatus> {
+    let mut statuses = Vec::with_capacity(GUI_UPDATE_CHANNELS.len());
+    for channel in GUI_UPDATE_CHANNELS {
+        let status = match gui_manifest_url(channel) {
+            Ok(endpoint) => check_gui_update_channel(&app_handle, channel, &endpoint).await,
+            Err(error) => unavailable_channel_status(channel, "", error.message),
+        };
+        statuses.push(status);
+    }
+    statuses
+}
+
+async fn run_gui_updater_check(
+    app_handle: &tauri::AppHandle,
+    channel: &str,
+    endpoint: &str,
+) -> Result<(Option<tauri_plugin_updater::Update>, bool), tauri_plugin_updater::Error> {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use tauri_plugin_updater::UpdaterExt;
+
+    let is_update = Arc::new(AtomicBool::new(false));
+    let comparator_state = Arc::clone(&is_update);
+    let is_master = channel == "master";
+    let endpoint_url = url::Url::parse(endpoint)?;
+    let updater = app_handle
+        .updater_builder()
+        .endpoints(vec![endpoint_url])?
+        .version_comparator(move |current, release| {
+            let is_newer = if is_master {
+                is_newer_master_version(&current, &release.version)
+            } else {
+                release.version > current
+            };
+            comparator_state.store(is_newer, Ordering::Relaxed);
+            true
+        })
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?;
+    let update = updater.check().await?;
+    Ok((update, is_update.load(Ordering::Relaxed)))
+}
+
+async fn check_gui_update_channel(
+    app_handle: &tauri::AppHandle,
+    channel: &str,
+    endpoint: &str,
+) -> GuiUpdateChannelStatus {
+    if let Some(client) = diagnostic_client() {
+        if let Err(error) = preflight_gui_update_channel(&client, channel, endpoint).await {
+            return unavailable_channel_status(channel, endpoint, error);
+        }
+    }
+    match run_gui_updater_check(app_handle, channel, endpoint).await {
+        Ok((Some(update), is_update)) => GuiUpdateChannelStatus {
+            channel: channel.to_string(),
+            endpoint: endpoint.to_string(),
+            available: true,
+            release: Some(GuiUpdateChannelRelease {
+                current_version: update.current_version,
+                version: update.version,
+                date: update.date.map(|date| date.to_string()),
+                body: update.body,
+                raw_json: update.raw_json,
+                is_update,
+            }),
+            error: None,
+        },
+        Ok((None, _)) => unavailable_channel_status(
+            channel,
+            endpoint,
+            "The signed channel returned no release metadata.",
+        ),
+        Err(error) => {
+            log::warn!(
+                "[GUI updater] channel check failed; channel={channel} endpoint={endpoint} error={error}"
+            );
+            if let Some(client) = diagnostic_client() {
+                log_endpoint_diagnostic(
+                    &client,
+                    endpoint,
+                    &format!("channel endpoint diagnostic; channel={channel}"),
+                )
+                .await;
+            }
+            unavailable_channel_status(channel, endpoint, error.to_string())
+        }
+    }
+}
+
+fn is_newer_master_version(current: &semver::Version, release: &semver::Version) -> bool {
+    match (master_version_key(current), master_version_key(release)) {
+        (Some(current), Some(release)) => release > current,
+        _ => release > current,
+    }
+}
+
+fn master_version_key(version: &semver::Version) -> Option<(u64, u64, u64, u64)> {
+    if version.pre.is_empty() {
+        return Some((version.major, version.minor, 0, version.patch));
+    }
+    let mut identifiers = version.pre.as_str().split('.');
+    if identifiers.next()? != "build" {
+        return None;
+    }
+    let build = identifiers.next()?.parse().ok()?;
+    if identifiers.next().is_some() {
+        return None;
+    }
+    Some((version.major, version.minor, version.patch, build))
+}
+
+async fn preflight_gui_update_channel(
+    client: &reqwest::Client,
+    channel: &str,
+    endpoint: &str,
+) -> Result<(), String> {
+    let response = client
+        .get(endpoint)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unknown")
+        .to_owned();
+    let response_body = match response.text().await {
+        Ok(body) => compact_log_value(&body),
+        Err(error) => format!("<failed to read response body: {error}>"),
+    };
+    log::warn!(
+        "[GUI updater] channel unavailable; channel={channel} endpoint={endpoint} status={status} content_type={content_type} response_preview={response_body:?}"
+    );
+    Err(format!("Update endpoint returned HTTP status {status}"))
+}
+
+fn unavailable_channel_status(
+    channel: &str,
+    endpoint: &str,
+    error: impl Into<String>,
+) -> GuiUpdateChannelStatus {
+    GuiUpdateChannelStatus {
+        channel: channel.to_string(),
+        endpoint: endpoint.to_string(),
+        available: false,
+        release: None,
+        error: Some(error.into()),
+    }
+}
+
+/// Record native diagnostics after the updater plugin reports a failed check.
+#[tauri::command]
+#[specta::specta]
+pub async fn diagnose_gui_update_check(
+    app_handle: tauri::AppHandle,
+    reason: String,
+) -> Result<(), CommandError> {
+    log::error!(
+        "[GUI updater] update check failed; error={:?}",
+        compact_log_value(&reason)
+    );
+    let endpoints = configured_updater_endpoints(&app_handle);
+    if endpoints.is_empty() {
+        log::error!(
+            "[GUI updater] endpoint diagnostic skipped; no updater endpoints are configured"
+        );
+        return Ok(());
+    }
+    let Some(client) = diagnostic_client() else {
+        return Ok(());
+    };
+    for endpoint in endpoints {
+        log_endpoint_diagnostic(&client, &endpoint, "endpoint diagnostic").await;
+    }
+    Ok(())
+}
+
+fn diagnostic_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|error| {
+            log::error!(
+                "[GUI updater] endpoint diagnostic client could not be created; error={error}"
+            );
+        })
+        .ok()
+}
+
+async fn log_endpoint_diagnostic(client: &reqwest::Client, endpoint: &str, context: &str) {
+    match client
+        .get(endpoint)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await
+    {
+        Ok(response) => {
+            let status = response.status();
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("unknown")
+                .to_owned();
+            let response_body = match response.text().await {
+                Ok(body) => compact_log_value(&body),
+                Err(error) => format!("<failed to read response body: {error}>"),
+            };
+            log::error!(
+                "[GUI updater] {context}; endpoint={endpoint} status={status} content_type={content_type} response_preview={response_body:?}"
+            );
+        }
+        Err(error) => {
+            log::error!("[GUI updater] {context} failed; endpoint={endpoint} error={error}");
+        }
+    }
+}
+
+fn configured_updater_endpoints(app_handle: &tauri::AppHandle) -> Vec<String> {
+    app_handle
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|config| config.get("endpoints"))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn compact_log_value(value: &str) -> String {
+    let compacted = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compacted.chars();
+    let preview: String = chars.by_ref().take(UPDATE_RESPONSE_PREVIEW_LIMIT).collect();
+    if chars.next().is_some() {
+        format!("{preview}…")
+    } else if preview.is_empty() {
+        "<empty>".to_string()
+    } else {
+        preview
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

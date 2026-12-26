@@ -243,10 +243,10 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
     let persist_session_script = r#"
             const done = arguments[arguments.length - 1];
 
-            window.__TAURI_INTERNALS__
-              .invoke("save_local_chat_session_index", {
+            import("/src/localServerClient.ts")
+              .then(({ localServerRpc }) => localServerRpc("save_local_chat_session_index", {
                 input: { sessions: [arguments[0]] },
-              })
+              }))
               .then(() => done(true))
               .catch((error) => done(String(error)));
         "#;
@@ -336,9 +336,8 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
                 if (!id || !call) throw new Error("The fixture chat has no recorded tool call");
                 annotation.session_id = id;
                 annotation.tool_id = call.toolId;
-                return window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
-                    event: "local-chat-annotation-event",
-                    payload: {session_id: id, annotation},
+                return import("/src/localServerClient.ts").then(({ emitLocalServerEvent }) => {
+                    emitLocalServerEvent("chat:annotation", {session_id: id, annotation});
                 }).then(() => annotation);
             })
                 .then(done)
@@ -1066,7 +1065,8 @@ async fn persisted_discussion(
         .execute_async(
             r#"
             const [projectPath, done] = arguments;
-            window.__TAURI_INTERNALS__.invoke("load_local_chat_session_index")
+            import("/src/localServerClient.ts")
+              .then(({ localServerRpc }) => localServerRpc("load_local_chat_session_index"))
               .then((sessions) => {
                 const discussions = sessions.filter((session) =>
                   session.projectPath === projectPath && session.discussionBinding);
@@ -1105,9 +1105,11 @@ async fn persisted_before_restart(world: &mut GuiWorld) {
             r#"
         const done = arguments[arguments.length - 1];
         const session = arguments[0];
-        window.__TAURI_INTERNALS__.invoke("save_local_chat_session_index", {
+        import("/src/localServerClient.ts")
+          .then(({ localServerRpc }) => localServerRpc("save_local_chat_session_index", {
             input: { sessions: [session], changedIds: [session.id] },
-        }).then(() => done(true), error => done(String(error)));
+          }))
+          .then(() => done(true), error => done(String(error)));
     "#,
             vec![updated.clone()],
         )
@@ -1161,8 +1163,31 @@ async fn review_ipc(client: &fantoccini::Client, command: &str, args: Value) -> 
     let result = client
         .execute_async(
             r#"const [command, args, done] = arguments;
-           window.__TAURI_INTERNALS__.invoke(command, args)
-             .then(data => done({data}), error => done({error}));"#,
+           const localOps = {
+             list_review_threads: () =>
+               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                 localServerRpc("list_review_threads", { project_id: args.projectId })
+               ),
+             load_local_chat_session_index: () =>
+               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                 localServerRpc("load_local_chat_session_index")
+               ),
+             load_local_chat_annotations: () =>
+               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                 localServerRpc("load_local_chat_annotations", { session_id: args.sessionId })
+               ),
+             capture_review_anchor: () =>
+               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                 localServerRpc("capture_review_anchor", { request: args.request })
+               ),
+           };
+           const call = localOps[command]
+             ? localOps[command]()
+             : window.__TAURI_INTERNALS__.invoke(command, args);
+           call.then(
+             data => done({data}),
+             error => done({error: error instanceof Error ? error.message : String(error)})
+           );"#,
             vec![json!(command), args],
         )
         .await
@@ -1256,7 +1281,10 @@ async fn note_outdated_and_collapse(world: &mut GuiWorld) {
                 .execute_async(
                     r#"
             const [projectId, done] = arguments;
-            window.__TAURI_INTERNALS__.invoke("list_review_threads", { projectId })
+            import("/src/localServerClient.ts")
+              .then(({ localServerRpc }) =>
+                localServerRpc("list_review_threads", { project_id: projectId })
+              )
               .then((rows) => done(rows.length === 1 &&
                 rows[0].payload.status === "outdated" && rows[0].payload.outdatedNoted),
                 () => done(false));
@@ -2138,7 +2166,9 @@ async fn themed_layout(world: &mut GuiWorld) {
             const backend_session_id = turn.input.backend_session_id;
             const turn_id = `inline-turn-${window.__inlineTransport.turns.length}`;
             const emit = (event, payload) =>
-              window.__inlineTransport.original('plugin:event|emit', { event, payload });
+              import("/src/localServerClient.ts").then(({ emitLocalServerEvent }) => {
+                emitLocalServerEvent(event, payload);
+              });
             const payload = {
               backend_session_id,
               harness: 'claude',
@@ -2154,13 +2184,13 @@ async fn themed_layout(world: &mut GuiWorld) {
             window.__inlineTransport.turnId = turn_id;
             turn.resolve({ status: 'ok', data: null });
 
-            emit('local-chat-turn-started-event', {
+            emit('chat:turn_started', {
               backend_session_id,
               harness: 'claude',
               turn_id,
               is_root: true,
             })
-              .then(() => emit('local-chat-text-event', payload))
+              .then(() => emit('chat:text', payload))
               .then(() => done(true))
               .catch(error => {
                 const message = String(error);
@@ -2213,9 +2243,10 @@ async fn themed_layout(world: &mut GuiWorld) {
               context_window: 0,
               completion_status: 'interrupted',
             };
-            const event = { event: 'local-chat-session-end-event', payload };
-
-            state.original('plugin:event|emit', event)
+            import("/src/localServerClient.ts")
+              .then(({ emitLocalServerEvent }) => {
+                emitLocalServerEvent('chat:session_end', payload);
+              })
               .then(() => done(true))
               .catch(error => done(String(error)));
         "#;

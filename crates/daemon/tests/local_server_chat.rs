@@ -782,7 +782,7 @@ async fn session_index_resets_inactive_activity_sweeps_orphans_and_recovers_cata
 
     let data_dir = tempfile::tempdir().expect("data dir");
     let workspace = tempfile::tempdir().expect("workspace");
-    let (server, state, _host) = spawn_chat_server(data_dir.path(), workspace.path()).await;
+    let (server, state, host) = spawn_chat_server(data_dir.path(), workspace.path()).await;
     let http = reqwest::Client::new();
 
     // Seed an orphan annotation file and a persisted index row marked "working"
@@ -821,7 +821,10 @@ async fn session_index_resets_inactive_activity_sweeps_orphans_and_recovers_cata
             }
         ]
     });
-    std::fs::write(&index_path, seeded.to_string()).expect("seed session index");
+    let store = host.manager().local_store().expect("host SQLite store");
+    store
+        .save_catalog_document("sessions", &seeded)
+        .expect("seed session index");
 
     // 1. Offline LoadLocalChatSessionIndex resets inactive activityStatus and sweeps orphans.
     match post_rpc(
@@ -870,9 +873,11 @@ async fn session_index_resets_inactive_activity_sweeps_orphans_and_recovers_cata
     );
     assert!(kept_file_2.exists());
     assert!(future_file.exists());
-    let persisted: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&index_path).expect("read index"))
-            .expect("parse index");
+    assert!(!index_path.exists(), "session index must remain in SQLite");
+    let persisted = store
+        .catalog_document("sessions")
+        .expect("read index")
+        .expect("saved sessions");
     assert!(
         persisted["sessions"]
             .as_array()
@@ -919,5 +924,37 @@ async fn session_index_resets_inactive_activity_sweeps_orphans_and_recovers_cata
         "RecoverLocalChatSessionIndex must invoke Sacrum catalog recovery"
     );
 
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn account_realtime_status_is_independent_of_workflow_enrollment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, state, _host) = spawn_chat_server(dir.path(), dir.path()).await;
+    let http = reqwest::Client::new();
+    let observations = Default::default();
+    for (phase, expected) in [
+        (ConnectionState::Connected, true),
+        (ConnectionState::Reconnecting, false),
+    ] {
+        state
+            .process_realtime(
+                RealtimeUpdate::StateChanged {
+                    generation: 1,
+                    state: phase,
+                },
+                &observations,
+            )
+            .await;
+        let response = post_rpc(&http, &server, &LocalServerRequest::RealtimeStatus).await;
+        let LocalServerResponse::Ok { data } = response else {
+            panic!("status request failed")
+        };
+        let LocalServerResult::RealtimeStatus(status) = *data else {
+            panic!("wrong status response")
+        };
+        assert_eq!(status.connected, expected);
+        assert!(status.daemon_id.is_none());
+    }
     server.shutdown().await;
 }

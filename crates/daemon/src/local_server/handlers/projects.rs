@@ -36,12 +36,12 @@ pub(super) async fn list_projects(state: &LocalServerState) -> Result<LocalServe
     Ok(LocalServerResult::Projects(projects))
 }
 
-pub(super) async fn get_current_project(
+async fn sync_active_project_with_config(
     state: &LocalServerState,
-) -> Result<LocalServerResult, ApiError> {
+) -> Result<Option<LocalProjectSummary>, ApiError> {
     let active_id = state.active_project_id.read().await.clone();
     let Some(active_id) = active_id else {
-        return Ok(LocalServerResult::CurrentProject(None));
+        return Ok(None);
     };
     let config = load_config_file().map_err(|e| ApiError::internal(e.to_string()))?;
     let found = config
@@ -54,7 +54,38 @@ pub(super) async fn get_current_project(
             path: section.path.clone(),
             is_active: true,
         });
-    Ok(LocalServerResult::CurrentProject(found))
+    if found.is_none() {
+        let active_path = state.active_project_path.read().await.clone();
+        let path_removed = active_path
+            .as_deref()
+            .is_some_and(|p| !Path::new(p).exists());
+        if path_removed {
+            clear_active_project(state).await;
+            return Ok(None);
+        }
+        // Preserve in-memory test-injected clients that aren't backed by config.toml.
+        return Ok(Some(LocalProjectSummary {
+            slug: active_id.clone(),
+            project_id: active_id,
+            path: active_path.unwrap_or_default(),
+            is_active: true,
+        }));
+    }
+    Ok(found)
+}
+
+async fn clear_active_project(state: &LocalServerState) {
+    *state.active_project_id.write().await = None;
+    *state.active_project_path.write().await = None;
+    *state.sacrum_client.write().await = None;
+}
+
+pub(super) async fn get_current_project(
+    state: &LocalServerState,
+) -> Result<LocalServerResult, ApiError> {
+    Ok(LocalServerResult::CurrentProject(
+        sync_active_project_with_config(state).await?,
+    ))
 }
 
 pub(super) async fn set_current_project(
@@ -96,12 +127,20 @@ pub(super) async fn set_current_project(
     Ok(LocalServerResult::CurrentProject(summary))
 }
 
-pub(super) fn remove_project(slug: &str) -> Result<LocalServerResult, ApiError> {
+pub(super) async fn remove_project(
+    state: &LocalServerState,
+    slug: &str,
+) -> Result<LocalServerResult, ApiError> {
     let trimmed = slug.trim();
     if trimmed.is_empty() {
         return Err(ApiError::bad_request("slug must not be empty"));
     }
+    let config = load_config_file().unwrap_or_default();
+    let removed_id = config.projects.get(trimmed).map(|s| s.id.clone());
     unregister_project(trimmed).map_err(|e| ApiError::internal(e.to_string()))?;
+    if removed_id.is_some() && *state.active_project_id.read().await == removed_id {
+        clear_active_project(state).await;
+    }
     Ok(LocalServerResult::Unit)
 }
 
@@ -451,6 +490,9 @@ pub(super) async fn set_project_key_prefix(
 pub(super) async fn get_current_project_scope(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
+    if sync_active_project_with_config(state).await?.is_none() {
+        return Ok(LocalServerResult::ProjectScope(None));
+    }
     let scope = state
         .sacrum_client
         .read()
@@ -467,13 +509,16 @@ pub(super) async fn get_current_project_scope(
 pub(super) async fn get_current_project_path(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
-    let path = state.active_project_path.read().await.clone();
+    let path = sync_active_project_with_config(state)
+        .await?
+        .map(|project| project.path);
     Ok(LocalServerResult::OptionalString(path))
 }
 
 pub(super) async fn has_project_selected(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
-    let selected = state.sacrum_client.read().await.is_some();
+    let selected = sync_active_project_with_config(state).await?.is_some()
+        && state.sacrum_client.read().await.is_some();
     Ok(LocalServerResult::Bool(selected))
 }

@@ -1374,6 +1374,8 @@ pub enum WsClientFrame {
 pub enum WsEventPayload {
     Chat(Box<ChatRuntimeEvent>),
     Realtime(RealtimeUpdate),
+    ChatCatalogEntryChanged(Box<vertebrae_chat_runtime::account_catalog::CatalogEntryChanged>),
+    ChatCatalogChanged,
     ReviewThreadChanged(ReviewThreadChangedDto),
     ReviewThreadCatalogRecovered(ReviewThreadCatalogRecoveredDto),
     ReviewThreadCatalogRecoveryNeeded(ReviewThreadCatalogRecoveryNeededDto),
