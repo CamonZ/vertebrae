@@ -1,8 +1,6 @@
 #[cfg(test)]
 use super::LocalChatSessionManager;
-use super::{
-    DaemonChatRuntimeClient, LocalChatAnnotationStore, LocalChatGateBinding, LocalChatHarnessKind,
-};
+use super::{DaemonChatRuntimeClient, LocalChatAnnotationStore, LocalChatHarnessKind};
 use crate::commands::{catalog_adapter, command_error, AppState, CommandError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,105 +11,16 @@ use std::{
 };
 use vertebrae_core::{
     session::{ProviderResumeId, StreamId, TranscriptReplayRequest},
-    PermissionMode, StepHarness,
+    StepHarness,
 };
 use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
 
 static INDEX_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum LocalChatActivityStatus {
-    #[default]
-    Idle,
-    Working,
-}
-
-pub use vertebrae_chat_runtime::account_catalog::LocalChatDiscussionBinding;
-
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CatalogMetadata {
-    pub label: String,
-    pub title: Option<String>,
-    pub title_status: Option<String>,
-    pub title_confidence: Option<f64>,
-    pub title_user_message_count: u32,
-    pub harness: LocalChatHarnessKind,
-    /// Provider the session was started with; absent means the harness's
-    /// built-in provider.
-    #[serde(default)]
-    #[specta(optional)]
-    pub provider_id: Option<String>,
-    pub model: Option<String>,
-    pub selected_model_id: Option<String>,
-    pub selected_reasoning_effort: Option<String>,
-    #[serde(default)]
-    #[specta(optional)]
-    pub selected_speed_tier: Option<String>,
-    pub selected_personality: Option<String>,
-    pub permission_mode: Option<PermissionMode>,
-    pub created_at: String,
-    pub updated_at: String,
-    pub provider_resume_id: Option<String>,
-    /// Provider lineage used to group history without opening conversations.
-    #[serde(default)]
-    #[specta(optional)]
-    pub provider_parent_resume_id: Option<String>,
-    pub thread_total_tokens: Option<u32>,
-    pub message_count: u32,
-    #[serde(default)]
-    #[specta(optional)]
-    pub has_user_message: Option<bool>,
-    pub lifecycle: String,
-    pub status: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LocalChatSessionIndexEntry {
-    #[serde(default)]
-    #[specta(optional)]
-    pub activity_status: LocalChatActivityStatus,
-    /// Optional association metadata; no raw tool payloads.
-    #[serde(default)]
-    #[specta(optional)]
-    pub association: Option<Value>,
-    pub id: String,
-    #[serde(default)]
-    #[specta(optional)]
-    pub discussion_binding: Option<LocalChatDiscussionBinding>,
-    #[serde(flatten)]
-    pub metadata: CatalogMetadata,
-    pub project_path: Option<String>,
-    /// Local steering attribution for provider transcripts without turn boundaries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
-    pub steering_turn_ids: Option<std::collections::BTreeMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
-    pub queued_messages: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
-    pub parent_chat_id: Option<String>,
-    /// Waiting `human_input` gate the chat resolves; Resolve reopens the chat
-    /// bound to the same run and step.
-    #[serde(default)]
-    #[specta(optional)]
-    pub gate: Option<LocalChatGateBinding>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SaveLocalChatSessionIndexInput {
-    pub sessions: Vec<LocalChatSessionIndexEntry>,
-    #[serde(default)]
-    #[specta(optional)]
-    pub deleted_ids: Vec<String>,
-    #[serde(default)]
-    #[specta(optional)]
-    pub changed_ids: Option<Vec<String>>,
-}
+pub use vertebrae_chat_runtime::account_catalog::{
+    LocalChatActivityStatus, LocalChatDiscussionBinding, LocalChatSessionIndexEntry,
+    SaveLocalChatSessionIndexInput,
+};
 
 #[derive(Default)]
 pub(crate) struct LocalChatSessionIndex {
@@ -195,7 +104,9 @@ async fn open_index() -> Result<(PathBuf, fs::File, LocalChatSessionIndex), Comm
     let dir = vertebrae_installer::data_dir().map_err(command_error)?;
     fs::create_dir_all(&dir).map_err(command_error)?;
     let path = dir.join("local-chat-session-index.json");
-    let lock = catalog_adapter::lock_index(&path).await?;
+    let lock = vertebrae_chat_runtime::account_catalog::lock_index(&path)
+        .await
+        .map_err(|e| CommandError { message: e.message })?;
     let index = read_session_index(&path)?;
     Ok((path, lock, index))
 }
@@ -263,7 +174,7 @@ pub(crate) async fn load_sessions(
     annotations: &LocalChatAnnotationStore,
     recovery: Option<&tauri::AppHandle>,
 ) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
-    use catalog_adapter::SyncRequest;
+    use vertebrae_chat_runtime::account_catalog::SyncRequest;
 
     let _index_guard = INDEX_SERIAL.lock().await;
     let (path, _index_file, index) = open_index().await?;
@@ -273,20 +184,36 @@ pub(crate) async fn load_sessions(
     }
 
     let mut sessions = index.sessions;
+    let ctx = catalog_adapter::ctx(state);
     match recovery {
         Some(app) => {
-            catalog_adapter::synchronize(state, app, &mut sessions, SyncRequest::Recover).await?
+            let fx = vertebrae_chat_runtime::account_catalog::synchronize(
+                &ctx,
+                &mut sessions,
+                SyncRequest::Recover,
+            )
+            .await
+            .map_err(|e| CommandError { message: e.message })?;
+            catalog_adapter::emit(app, fx);
         }
-        None => catalog_adapter::hydrate_cached(state, &mut sessions).await?,
+        None => {
+            vertebrae_chat_runtime::account_catalog::hydrate_cached(&ctx, &mut sessions)
+                .await
+                .map_err(|e| CommandError { message: e.message })?;
+        }
     }
 
-    let changed = catalog_adapter::reset_inactive_activity(&mut sessions, &live);
+    let changed =
+        vertebrae_chat_runtime::account_catalog::reset_inactive_activity(&mut sessions, &live);
     if let Some(app) = recovery.filter(|_| !changed.is_empty()) {
         let edit = SyncRequest::Edit {
             deleted_ids: &[],
             changed_ids: Some(&changed),
         };
-        catalog_adapter::synchronize(state, app, &mut sessions, edit).await?;
+        let fx = vertebrae_chat_runtime::account_catalog::synchronize(&ctx, &mut sessions, edit)
+            .await
+            .map_err(|e| CommandError { message: e.message })?;
+        catalog_adapter::emit(app, fx);
     }
 
     with_codex_lineage(sessions).await
@@ -346,7 +273,18 @@ pub(crate) async fn save_sessions(
 ) -> Result<(), CommandError> {
     let _index_guard = INDEX_SERIAL.lock().await;
     let (path, _index_file, mut index) = open_index().await?;
-    if catalog_adapter::save_pending(state, app, &path, &mut index, input).await? {
+    let ctx = catalog_adapter::ctx(state);
+    if let Some(fx) = vertebrae_chat_runtime::account_catalog::save_pending(
+        &ctx,
+        &path,
+        &mut index.sessions,
+        &index.unsupported,
+        input,
+    )
+    .await
+    .map_err(|e| CommandError { message: e.message })?
+    {
+        catalog_adapter::emit(app, fx);
         return Ok(());
     }
 

@@ -508,7 +508,7 @@ fn worktree_content_rejects_a_symlinked_parent() {
 
 #[test]
 fn tool_anchor_uses_the_post_image_and_rejects_the_left_side() {
-    use crate::local_chat::{annotations::LocalChatAnnotation, events::LocalChatEventSink};
+    use crate::{annotations::LocalChatAnnotation, events::LocalChatEventSink};
     use serde_json::json;
 
     let worktree = tempfile::tempdir().unwrap();
@@ -645,7 +645,7 @@ fn numbered(lines: impl Iterator<Item = i64>, name: &str) -> String {
 /// edit decides only whether the moved anchor is still open there.
 #[hegel::test(test_cases = 40)]
 fn a_discussion_follows_only_its_own_edit_of_its_lines(tc: hegel::TestCase) {
-    use crate::local_chat::annotations::LocalChatAnnotation;
+    use crate::annotations::LocalChatAnnotation;
     use serde_json::json;
 
     let count = tc.draw(gs::integers::<i64>().min_value(2).max_value(12));
@@ -746,7 +746,7 @@ fn a_discussion_follows_only_its_own_edit_of_its_lines(tc: hegel::TestCase) {
 /// checkout, is followed: another checkout's or another file's edit is not.
 #[test]
 fn only_the_latest_edit_of_the_file_in_this_checkout_is_followed() {
-    use crate::local_chat::annotations::LocalChatAnnotation;
+    use crate::annotations::LocalChatAnnotation;
     use serde_json::json;
 
     let (dir, _repo) = committed_repository("one\n");
