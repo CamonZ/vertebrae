@@ -5,7 +5,7 @@ import { useHomeDirectory } from "../ProjectSwitcher/useHomeDirectory";
 import { Field, TextField } from "../StepPanel/fields";
 import { FolderPath } from "./FolderPath";
 import { nameHelp, nameProblem, projectName, projectPrefix, withName, withPrefix } from "./projectDraft";
-import { prefixHelp, prefixProblem } from "./ticketPrefix";
+import { backendPrefixError, prefixFieldError, prefixHelp } from "./ticketPrefix";
 import type { ProjectForm } from "./useProjectForm";
 
 interface ProjectFieldsProps {
@@ -48,9 +48,9 @@ function FolderField({ form, home, focusKey }: ProjectFieldsProps & { home: stri
 }
 
 function PrefixField({ form }: { form: ProjectForm }) {
-  const { draft, existing, edit } = form;
+  const { draft, existing, error, edit } = form;
   const prefix = projectPrefix(draft, existing);
-  const problem = prefixProblem(prefix);
+  const { error: problem, errorRole } = prefixFieldError(prefix, error);
 
   return (
     <TextField
@@ -60,6 +60,7 @@ function PrefixField({ form }: { form: ProjectForm }) {
       readOnly={Boolean(existing?.key_prefix)}
       help={problem ? undefined : prefixHelp(prefix, existing)}
       error={problem}
+      errorRole={errorRole}
       onChange={(typed) => { edit((current) => withPrefix(current, typed)); }}
     />
   );
@@ -69,6 +70,7 @@ export function ProjectFields({ form, focusKey }: ProjectFieldsProps) {
   const { draft, check, existing, adding, error, edit, submit } = form;
   const home = useHomeDirectory();
   const name = projectName(draft);
+  const prefixError = backendPrefixError(error);
 
   return (
     <fieldset disabled={adding} className="flex min-w-0 flex-col gap-5">
@@ -89,7 +91,7 @@ export function ProjectFields({ form, focusKey }: ProjectFieldsProps) {
         </>
       )}
 
-      {error && <FixError message={error} onRetry={submit} />}
+      {error && !prefixError && <FixError message={error} onRetry={submit} />}
     </fieldset>
   );
 }

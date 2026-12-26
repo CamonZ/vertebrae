@@ -127,7 +127,7 @@ async getProjectNumbering(projectId: string) : Promise<Result<ProjectNumbering, 
     else return { status: "error", error: e  as any };
 }
 },
-async setProjectKeyPrefix(projectId: string, keyPrefix: string) : Promise<Result<null, CommandError>> {
+async setProjectKeyPrefix(projectId: string, keyPrefix: string | null) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_project_key_prefix", { projectId, keyPrefix }) };
 } catch (e) {

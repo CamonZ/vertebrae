@@ -21,6 +21,10 @@ class FakeBackend {
 
   set(prefix: string) {
     if (this.prefix !== null && this.tickets > 0) throw new Error("cannot be changed");
+    if (prefix === "") {
+      this.prefix = null;
+      return;
+    }
     if (!/^[A-Z][A-Z0-9]{0,9}$/.test(prefix)) throw new Error("bad format");
     this.prefix = prefix;
   }
