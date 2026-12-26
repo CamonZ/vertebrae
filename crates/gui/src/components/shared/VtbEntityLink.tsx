@@ -15,9 +15,12 @@ import {
   type ProjectTarget,
 } from "../../query/projectTarget";
 import { ClipboardIconButton } from "./ClipboardIconButton";
+import { resolveEntityId } from "./EntityId";
 import { LevelMark } from "./LevelMark";
 import type { VtbEntityTarget } from "./vtbEntityLinkTarget";
 import { useVtbEntityTarget } from "./vtbEntityScope";
+import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
+import { useProjectQueryTarget } from "../../query/projectTarget";
 
 const EntityCopyContext = createContext(false);
 
@@ -48,20 +51,41 @@ function hasRenderableChildren(children: ReactNode): boolean {
   });
 }
 
+const TASK_ENTITY_TYPES = new Set<VtbEntityTarget["type"]>([
+  "task",
+  "epic",
+  "ticket",
+]);
+const COPYABLE_ENTITY_TYPES = new Set<VtbEntityTarget["type"]>([
+  "task",
+  "epic",
+  "ticket",
+  "workflow",
+  "step",
+  "artifact",
+]);
+
+function copyActionLabel(type: VtbEntityTarget["type"], isKey: boolean): string {
+  return isKey ? `Copy ${type} key` : `Copy full ${type} ID`;
+}
+
 export function VtbEntityLink({
   target,
   children,
   onOpen,
 }: VtbEntityLinkProps) {
   const copyEnabled = useContext(EntityCopyContext);
-  const copyable =
-    copyEnabled &&
-    (target.type === "task" ||
-      target.type === "epic" ||
-      target.type === "ticket" ||
-      target.type === "workflow" ||
-      target.type === "step" ||
-      target.type === "artifact");
+  const { scope } = useProjectQueryTarget(useVtbEntityTarget());
+  const isTaskEntity = TASK_ENTITY_TYPES.has(target.type);
+  const cachedTaskKey = useCachedTaskKey(
+    isTaskEntity ? target.id : null,
+    scope
+  );
+  const resolved = resolveEntityId(target.id, {
+    taskKey: cachedTaskKey,
+    kind: isTaskEntity ? "task" : "workflow",
+  });
+  const copyable = copyEnabled && COPYABLE_ENTITY_TYPES.has(target.type);
   const label = typeLabel(target.type);
   const hasLabel = hasRenderableChildren(children);
 
@@ -122,8 +146,8 @@ export function VtbEntityLink({
     <span className="inline-flex items-center gap-1 align-baseline">
       {link}
       <ClipboardIconButton
-        text={target.id}
-        label={`Copy full ${target.type} ID`}
+        text={resolved.copyValue ?? target.id}
+        label={copyActionLabel(target.type, resolved.isKey)}
         className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-[var(--radius-md)] text-fg-mute hover:bg-bg-hover hover:text-fg"
         iconSize="h-3 w-3"
         tooltipPlacement="top"

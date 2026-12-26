@@ -1,4 +1,5 @@
 import type { LocalChatDiscussionBinding } from "../../bindings";
+import { formatEntityId } from "../shared/EntityId";
 /**
  * Scopes of the focused area in the chat workspace (decision 49d12c2c §4.1):
  * ⌘K opens on the innermost one; the others follow on Tab.
@@ -166,7 +167,8 @@ function chatTicket(
  */
 export function paletteChatEntries(
   sources: Iterable<PaletteChatSource>,
-  taskTitles: ReadonlyMap<string, string>
+  taskTitles: ReadonlyMap<string, string>,
+  taskKeys?: ReadonlyMap<string, string>
 ): PaletteChatEntry[] {
   const byId = new Map<string, PaletteChatSource>();
   for (const source of sources) {
@@ -188,12 +190,15 @@ export function paletteChatEntries(
         ? ticket.title || taskTitles.get(ticket.id) || ""
         : "";
       const label = chat.title?.trim() || chat.label.trim() || "New Chat";
+      const ticketKey = ticket ? taskKeys?.get(ticket.id) ?? null : null;
       return {
         sessionId: chat.id,
         label,
         hint: ticketTitle || undefined,
-        detail: ticket ? ticket.id.slice(0, 8) : undefined,
-        keywords: [chat.label, ticket?.id ?? "", ticketTitle].join(" "),
+        detail: ticket
+          ? formatEntityId(ticket.id, { taskKey: ticketKey })
+          : undefined,
+        keywords: [chat.label, ticket?.id ?? "", ticketKey ?? "", ticketTitle].join(" "),
         open: chat.status === "open",
         projectPath: chat.projectPath ?? null,
         ticketId: ticket?.id ?? null,

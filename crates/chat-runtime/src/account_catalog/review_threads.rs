@@ -1,6 +1,5 @@
 use super::*;
-use crate::review_anchors::ReviewLineRange;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use vertebrae_review_engine::review_anchors::ReviewLineRange;
 
 mod links;
 pub use links::*;
@@ -10,26 +9,6 @@ pub use vertebrae_review_engine::review_threads::{
     ReviewThread, ReviewThreadChange, ReviewThreadInput, ReviewThreadOrigin, ReviewThreadSide,
     ReviewThreadStatus,
 };
-
-#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewThreadChanged {
-    pub project_id: String,
-    pub thread_id: Uuid,
-    pub thread: Option<ReviewThread>,
-}
-
-#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewThreadCatalogRecovered {
-    pub project_id: String,
-}
-
-#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewThreadCatalogRecoveryNeeded {
-    pub project_id: String,
-}
 
 fn visible_thread(
     catalog: &Catalog,
@@ -55,7 +34,7 @@ fn visible_thread(
     })
 }
 
-pub(super) fn thread_views(catalog: &Catalog, project: &str) -> BTreeMap<Uuid, ReviewThread> {
+pub(crate) fn thread_views(catalog: &Catalog, project: &str) -> BTreeMap<Uuid, ReviewThread> {
     catalog
         .records(project)
         .filter_map(|(id, record)| match id {
@@ -67,14 +46,12 @@ pub(super) fn thread_views(catalog: &Catalog, project: &str) -> BTreeMap<Uuid, R
         .collect()
 }
 
-pub(super) struct ThreadChanges {
+pub(crate) struct ThreadChanges {
     visible: BTreeMap<Uuid, ReviewThread>,
-    // Acknowledged tombstones and unsent local children discarded when
-    // their parent deletion was acknowledged.
     acknowledged: std::collections::BTreeSet<Uuid>,
 }
 
-pub(super) fn thread_changes(catalog: &Catalog, project: &str) -> ThreadChanges {
+pub(crate) fn thread_changes(catalog: &Catalog, project: &str) -> ThreadChanges {
     ThreadChanges {
         visible: thread_views(catalog, project),
         acknowledged: catalog
@@ -91,11 +68,11 @@ pub(super) fn thread_changes(catalog: &Catalog, project: &str) -> ThreadChanges 
     }
 }
 
-pub(super) async fn publish_thread_changes<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn collect_thread_changes(
     project: &str,
     before: ThreadChanges,
     store: &mut DurableCatalog,
+    effects: &mut CatalogSideEffects,
 ) {
     let after = thread_changes(store.catalog(), project);
     let released: Vec<_> = after
@@ -105,38 +82,30 @@ pub(super) async fn publish_thread_changes<R: Runtime>(
         .collect();
     release_anchors(store, project, released).await;
 
-    publish_thread_delta(app, project, before.visible, after.visible);
+    collect_thread_delta(project, before.visible, after.visible, effects);
 }
 
-fn publish_thread<R: Runtime>(
-    app: &AppHandle<R>,
-    project: &str,
-    thread_id: Uuid,
-    thread: Option<ReviewThread>,
-) {
-    let _ = app.emit(
-        "review-thread-changed",
-        ReviewThreadChanged {
-            project_id: project.into(),
-            thread_id,
-            thread,
-        },
-    );
-}
-
-fn publish_thread_delta<R: Runtime>(
-    app: &AppHandle<R>,
+fn collect_thread_delta(
     project: &str,
     mut visible: BTreeMap<Uuid, ReviewThread>,
     after: BTreeMap<Uuid, ReviewThread>,
+    effects: &mut CatalogSideEffects,
 ) {
     for (id, thread) in after {
         if visible.remove(&id).as_ref() != Some(&thread) {
-            publish_thread(app, project, id, Some(thread));
+            effects.thread_changes.push(ReviewThreadChangedPayload {
+                project_id: project.into(),
+                thread_id: id,
+                thread: Some(thread),
+            });
         }
     }
     for id in visible.into_keys() {
-        publish_thread(app, project, id, None);
+        effects.thread_changes.push(ReviewThreadChangedPayload {
+            project_id: project.into(),
+            thread_id: id,
+            thread: None,
+        });
     }
 }
 
@@ -153,7 +122,7 @@ async fn release_anchors(store: &mut DurableCatalog, project: &str, threads: Vec
     if by_repository.is_empty() {
         return;
     }
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let mut released = Vec::new();
         for (directory, ids) in by_repository {
             let repo = match git2::Repository::open(directory) {
@@ -203,7 +172,7 @@ async fn release_anchors(store: &mut DurableCatalog, project: &str, threads: Vec
 
 /// A crash after deleting a ref can leave its index entry; release is
 /// idempotent and the next recovery prunes it.
-pub(super) async fn recover_anchor_cleanup(store: &mut DurableCatalog, project: &str) {
+pub(crate) async fn recover_anchor_cleanup(store: &mut DurableCatalog, project: &str) {
     let threads = thread_changes(store.catalog(), project)
         .acknowledged
         .into_iter()
@@ -211,20 +180,11 @@ pub(super) async fn recover_anchor_cleanup(store: &mut DurableCatalog, project: 
     release_anchors(store, project, threads).await;
 }
 
-pub(super) fn publish_thread_recovered<R: Runtime>(app: &AppHandle<R>, project: &str) {
-    let _ = app.emit(
-        "review-thread-catalog-recovered",
-        ReviewThreadCatalogRecovered {
-            project_id: project.into(),
-        },
-    );
-}
-
 type ObservedThread = (std::path::PathBuf, String, Uuid);
 const RECENT_THREAD_REVISIONS: usize = 1024;
 
 #[derive(Default)]
-pub(crate) struct ReviewThreadObservations(std::sync::Mutex<RecentThreadRevisions>);
+pub struct ReviewThreadObservations(std::sync::Mutex<RecentThreadRevisions>);
 
 #[derive(Default)]
 struct RecentThreadRevisions(std::collections::VecDeque<(ObservedThread, u64)>);
@@ -256,16 +216,16 @@ impl RecentThreadRevisions {
 }
 
 async fn open_thread_change_store(
-    state: &AppState,
+    ctx: &CatalogContext<'_>,
     connection_id: &str,
     change: &ReviewThreadChange,
 ) -> Result<Option<(std::path::PathBuf, DurableCatalog)>, CommandError> {
-    let Some(access) = CatalogAccess::open(state).await? else {
+    let Some(access) = CatalogAccess::open(ctx).await? else {
         return Ok(None);
     };
     if access.client.connection_identity() != connection_id
         || change.installation_id != access.machine
-        || configured_project(state.project_config.get_projects(), &change.project_id).is_none()
+        || configured_project(ctx.projects.clone(), &change.project_id).is_none()
     {
         return Ok(None);
     }
@@ -276,16 +236,16 @@ async fn open_thread_change_store(
     Ok(Some((path, store)))
 }
 
-pub(crate) async fn apply_review_thread_change<R: Runtime>(
-    state: &AppState,
-    app: &AppHandle<R>,
+pub async fn apply_review_thread_change(
+    ctx: &CatalogContext<'_>,
+    observations: &ReviewThreadObservations,
     connection_id: &str,
     change: ReviewThreadChange,
     deleted: bool,
-) -> Result<(), CommandError> {
-    let Some((path, mut store)) = open_thread_change_store(state, connection_id, &change).await?
+) -> Result<CatalogSideEffects, CommandError> {
+    let Some((path, mut store)) = open_thread_change_store(ctx, connection_id, &change).await?
     else {
-        return Ok(());
+        return Ok(CatalogSideEffects::default());
     };
 
     let mut payload = change.payload;
@@ -303,7 +263,6 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
         .record(&change.project_id, &id)
         .map(|record| record.remote.revision);
     let before = thread_changes(store.catalog(), &change.project_id);
-    let observations = app.state::<ReviewThreadObservations>();
     let applied = observations
         .0
         .lock()
@@ -326,19 +285,24 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
             },
         )?;
     if !applied {
-        return Ok(());
+        return Ok(CatalogSideEffects::default());
     }
 
+    let mut effects = CatalogSideEffects::default();
     if let Some(thread) = shared_thread_notification(
         &before,
         store.catalog(),
         &change.project_id,
         change.thread_id,
     ) {
-        publish_thread(app, &change.project_id, change.thread_id, thread);
+        effects.thread_changes.push(ReviewThreadChangedPayload {
+            project_id: change.project_id.clone(),
+            thread_id: change.thread_id,
+            thread,
+        });
     }
-    publish_thread_changes(app, &change.project_id, before, &mut store).await;
-    Ok(())
+    collect_thread_changes(&change.project_id, before, &mut store, &mut effects).await;
+    Ok(effects)
 }
 
 fn shared_thread_notification(
@@ -353,16 +317,14 @@ fn shared_thread_notification(
     (before.visible.get(&id) == visible.as_ref()).then_some(visible)
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn list_review_threads(
-    state: State<'_, AppState>,
+    ctx: &CatalogContext<'_>,
     project_id: String,
 ) -> Result<Vec<ReviewThread>, CommandError> {
-    let Some(access) = CatalogAccess::open(&state).await? else {
+    let Some(access) = CatalogAccess::open(ctx).await? else {
         return Ok(Vec::new());
     };
-    if configured_project(state.project_config.get_projects(), &project_id).is_none() {
+    if configured_project(ctx.projects.clone(), &project_id).is_none() {
         return Ok(Vec::new());
     }
     let Ok(path) = access.path(false).await else {
@@ -373,7 +335,8 @@ pub async fn list_review_threads(
         .collect())
 }
 
-#[derive(Deserialize, specta::Type)]
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReviewThreadUpdate {
     Position {
@@ -394,12 +357,13 @@ pub enum ReviewThreadUpdate {
     },
 }
 
-#[derive(Deserialize, specta::Type)]
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewThreadPosition {
-    status: ReviewThreadStatus,
-    start_line: Option<u32>,
-    line: Option<u32>,
+    pub status: ReviewThreadStatus,
+    pub start_line: Option<u32>,
+    pub line: Option<u32>,
 }
 
 fn edit_review_thread(
@@ -438,10 +402,7 @@ fn edit_review_thread(
     Ok((stored != previous).then(|| stored.into_wire()))
 }
 
-/// A discussion's anchor moved onto the code its own edit left: the
-/// retained blob `blob` (replacing `from_blob`) at `range`, now at
-/// `position` in the worktree, or outdated there.
-pub(super) struct AnchorRebase {
+pub(crate) struct AnchorRebase {
     pub from_blob: String,
     pub commit: String,
     pub blob: String,
@@ -449,9 +410,7 @@ pub(super) struct AnchorRebase {
     pub position: Option<ReviewLineRange>,
 }
 
-/// The rebased thread, or no change when it is gone or its anchor is no
-/// longer `from_blob`.
-pub(super) fn rebase_anchor(current: Option<&Record>, rebase: &AnchorRebase) -> Option<Value> {
+pub(crate) fn rebase_anchor(current: Option<&Record>, rebase: &AnchorRebase) -> Option<Value> {
     let record = current.filter(|record| !record.tombstoned())?;
     let mut stored: ReviewThreadInput = serde_json::from_value(record.visible().clone()).ok()?;
     if stored.original_blob_id != rebase.from_blob {
@@ -472,31 +431,25 @@ pub(super) fn rebase_anchor(current: Option<&Record>, rebase: &AnchorRebase) -> 
     Some(stored.into_wire())
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn put_review_thread(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    ctx: &CatalogContext<'_>,
     project_id: String,
     thread_id: Uuid,
     payload: ReviewThreadUpdate,
-) -> Result<(), CommandError> {
-    write_thread(&app, &state, &project_id, thread_id, move |current| {
+) -> Result<CatalogSideEffects, CommandError> {
+    write_thread(ctx, &project_id, thread_id, move |current| {
         edit_review_thread(current, payload)
     })
     .await
 }
 
 /// A known tombstone makes deletion idempotent. An unknown ID is an error.
-#[tauri::command]
-#[specta::specta]
 pub async fn tombstone_review_thread(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    ctx: &CatalogContext<'_>,
     project_id: String,
     thread_id: Uuid,
-) -> Result<(), CommandError> {
-    write_thread(&app, &state, &project_id, thread_id, |current| {
+) -> Result<CatalogSideEffects, CommandError> {
+    write_thread(ctx, &project_id, thread_id, |current| {
         let current = current.ok_or_else(|| thread_error("Review thread was not found."))?;
         if current.tombstoned() {
             return Ok(None);
@@ -522,7 +475,7 @@ fn link_error(error: ReviewThreadLinkError) -> CommandError {
     thread_error(error.message())
 }
 
-pub(super) struct ThreadWrite {
+pub(crate) struct ThreadWrite {
     access: CatalogAccess,
     store: DurableCatalog,
     project: String,
@@ -531,13 +484,13 @@ pub(super) struct ThreadWrite {
 }
 
 impl ThreadWrite {
-    pub(super) async fn open(
-        state: &AppState,
+    pub(crate) async fn open(
+        ctx: &CatalogContext<'_>,
         project: &str,
         id: Uuid,
     ) -> Result<Self, CommandError> {
-        configured_project(state.project_config.get_projects(), project).ok_or_else(error)?;
-        let access = CatalogAccess::open(state).await?.ok_or_else(error)?;
+        configured_project(ctx.projects.clone(), project).ok_or_else(error)?;
+        let access = CatalogAccess::open(ctx).await?.ok_or_else(error)?;
         let path = access.path(false).await?;
         let store = DurableCatalog::load(path)?;
         Ok(Self {
@@ -549,7 +502,7 @@ impl ThreadWrite {
         })
     }
 
-    pub(super) fn can_create(&self, parent: &str) -> bool {
+    pub(crate) fn can_create(&self, parent: &str) -> bool {
         self.store
             .catalog()
             .record(&self.project, &self.id)
@@ -561,22 +514,19 @@ impl ThreadWrite {
                 .is_some_and(|record| !record.tombstoned())
     }
 
-    pub(super) fn retain_in(&mut self, common_dir: std::path::PathBuf, checkout: String) {
+    pub(crate) fn retain_in(&mut self, common_dir: std::path::PathBuf, checkout: String) {
         self.anchor_repository = Some((common_dir, checkout));
     }
 
-    /// A failed save can occur after activation. Release a staged ref only
-    /// after confirming that this exact catalog has no record for the thread.
-    pub(super) fn registration_absent(&self) -> bool {
+    pub(crate) fn registration_absent(&self) -> bool {
         load(self.store.path())
             .is_ok_and(|catalog| catalog.record(&self.project, &self.id).is_none())
     }
 
-    pub(super) async fn persist(
+    pub(crate) async fn persist(
         &mut self,
-        app: &AppHandle,
         payload: Value,
-    ) -> Result<(), CommandError> {
+    ) -> Result<CatalogSideEffects, CommandError> {
         let project = &self.project;
         if delivery::parent_deleted(self.store.catalog(), project, &self.id, &payload) {
             return Err(thread_error("The parent chat has been deleted."));
@@ -605,9 +555,9 @@ impl ThreadWrite {
         });
         self.store.commit(SaveTrigger::ReviewThreadEdit)?;
         let queued = thread_views(self.store.catalog(), project);
+        let mut effects = CatalogSideEffects::default();
 
-        // Reconnect replays transport failures with the same durable mutation ID.
-        if deliver(
+        if deliver_catalog(
             &self.access.client,
             project,
             &self.access.machine,
@@ -619,28 +569,27 @@ impl ThreadWrite {
             tracing::info!(project_id = project, "review_thread_catalog_offline");
             if self.store.reload().is_err() {
                 tracing::warn!(project_id = project, "review_thread_catalog_reload_failed");
-                publish_thread_delta(app, project, before.visible, queued);
-                return Ok(());
+                collect_thread_delta(project, before.visible, queued, &mut effects);
+                return Ok(effects);
             }
         }
 
-        publish_thread_changes(app, project, before, &mut self.store).await;
-        Ok(())
+        collect_thread_changes(project, before, &mut self.store, &mut effects).await;
+        Ok(effects)
     }
 }
 
-pub(super) async fn write_thread(
-    app: &AppHandle,
-    state: &AppState,
+pub(crate) async fn write_thread(
+    ctx: &CatalogContext<'_>,
     project: &str,
     id: Uuid,
     edit: impl FnOnce(Option<&Record>) -> Result<Option<Value>, CommandError>,
-) -> Result<(), CommandError> {
-    let mut write = ThreadWrite::open(state, project, id).await?;
+) -> Result<CatalogSideEffects, CommandError> {
+    let mut write = ThreadWrite::open(ctx, project, id).await?;
     if let Some(payload) = edit(write.store.catalog().record(project, &write.id))? {
-        write.persist(app, payload).await?;
+        return write.persist(payload).await;
     }
-    Ok(())
+    Ok(CatalogSideEffects::default())
 }
 
 #[cfg(test)]

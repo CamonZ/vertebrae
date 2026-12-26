@@ -1,14 +1,17 @@
 #![allow(unused_must_use)]
 
 use super::super::{
-    apply_entry, deliver_or_log, enqueue_entity,
+    apply_entry, deliver_catalog as deliver, deliver_or_log, enqueue, enqueue_entity,
     entity::fetch_pages,
+    exchange,
+    history::HistoryQuery,
+    load, merge, save,
     storage::{decode, encode, retry_rejections},
     tests::{accept, empty_thread_snapshot, payload},
-    write_expected_diagnostic, EntityKind, HistoryQuery, ReviewThreadInput, ThreadId,
+    write_expected_diagnostic, Catalog, DurableCatalog, EntityKey, EntityKind, Entry,
+    ReviewThreadInput, SaveTrigger, ThreadId,
 };
 use super::*;
-use crate::commands::catalog_adapter::{enqueue, exchange, load, merge, save};
 use hegel::{generators as gs, TestCase};
 use serde_json::Value;
 use std::collections::BTreeSet;

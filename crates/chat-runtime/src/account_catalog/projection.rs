@@ -1,5 +1,4 @@
 use super::*;
-use crate::local_chat::session_projection::{CatalogMetadata, LocalChatDiscussionBinding};
 
 #[derive(Serialize, Deserialize)]
 struct CatalogPayload {
@@ -30,7 +29,7 @@ struct Summary {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct PullRequest {
+pub(crate) struct PullRequest {
     pr_host: String,
     pr_owner: String,
     pr_repo: String,
@@ -144,7 +143,7 @@ impl PullRequest {
     }
 }
 
-pub(super) fn project_session(
+pub(crate) fn project_session(
     session: &LocalChatSessionIndexEntry,
     current: Option<&Record>,
 ) -> Value {
@@ -186,7 +185,7 @@ pub(super) fn project_session(
     })
 }
 
-pub(super) fn hydrate_snapshot(
+pub(crate) fn hydrate_snapshot(
     catalog: &Catalog,
     project_id: &str,
     project_path: &str,
@@ -210,7 +209,7 @@ pub(super) fn hydrate_snapshot(
     }
 }
 
-pub(super) enum Hydrated {
+pub(crate) enum Hydrated {
     Deleted,
     Session(Box<LocalChatSessionIndexEntry>),
     Invalid,
@@ -218,7 +217,7 @@ pub(super) enum Hydrated {
 
 /// Visible summary of one catalog record. Local-only association and gate
 /// details come from the previous visible session or the durable sidecar.
-pub(super) fn hydrate_record(
+pub(crate) fn hydrate_record(
     chat_id: &str,
     record: &Record,
     project_path: &str,
@@ -314,7 +313,7 @@ fn forget_moved_checkout(
     association["awaitingTicket"] = Value::Null;
 }
 
-pub(super) fn hydrate_association(
+pub(crate) fn hydrate_association(
     local: Option<&Value>,
     ticket_id: Option<String>,
     level: Option<String>,

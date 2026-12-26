@@ -36,36 +36,40 @@ pub struct AssociationWorktree {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct CheckoutInventory {
-    pub choices: Vec<AssociationWorktree>,
-    pub missing: bool,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatCheckoutStatus {
+    /// The associated worktree (or project root when none is associated) is a live directory.
+    Valid,
+    /// The associated worktree was confirmed removed and the configured project directory is live.
+    RecoveredToProjectRoot {
+        project_root: String,
+        worktree: Option<AssociationWorktree>,
+    },
+    /// Access was denied or an I/O error prevented confirming worktree removal.
+    Inconclusive { reason: String },
+    /// The configured project directory is unavailable; do not pick an unrelated directory.
+    ProjectUnavailable {
+        project_root: String,
+        reason: String,
+    },
 }
 
-pub async fn chat_worktree_choices(
-    project_root: String,
-    anchor: Option<String>,
-    execution: Option<String>,
-    recording: Option<String>,
-) -> Option<CheckoutInventory> {
+/// Verify a conversation's associated worktree and configured project directory.
+/// Leaves live directories alone, distinguishes confirmed removal from access
+/// or I/O errors, and automatically recovers to the configured project root
+/// (whether a Git root or a non-Git multi-repository folder) when the
+/// associated worktree is confirmed gone.
+pub async fn resolve_chat_checkout(
+    project_root: Option<String>,
+    worktree_path: Option<String>,
+) -> ChatCheckoutStatus {
     tokio::task::spawn_blocking(move || {
-        // A live container or symlink need not appear in Git's canonical checkout list.
-        let missing = [execution, recording]
-            .into_iter()
-            .flatten()
-            .any(|path| !std::path::Path::new(&path).is_dir());
-        let config = vertebrae_sacrum_client::load_config_file().ok();
-        let rows = inventory::choices(&project_root, anchor.as_deref(), config.as_ref());
-        if rows.is_none() && !missing {
-            return None;
-        }
-        Some(CheckoutInventory {
-            choices: rows.unwrap_or_default(),
-            missing,
-        })
+        inventory::resolve_checkout(project_root.as_deref(), worktree_path.as_deref())
     })
     .await
-    .ok()
-    .flatten()
+    .unwrap_or_else(|_| ChatCheckoutStatus::Inconclusive {
+        reason: "Could not inspect the conversation directory.".into(),
+    })
 }
 
 /// Resolve a new conversation's default checkout from its captured project path.

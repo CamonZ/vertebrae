@@ -95,6 +95,99 @@ fn human_input_rejection(items: &[GraphqlErrorItem]) -> Option<HumanInputRejecti
     (!violations.is_empty()).then_some(HumanInputRejection::SchemaViolations { violations })
 }
 
+fn strip_key_prefix_field(message: &str) -> String {
+    message
+        .strip_prefix("key_prefix: ")
+        .or_else(|| message.strip_prefix("keyPrefix: "))
+        .unwrap_or(message)
+        .to_string()
+}
+
+fn extract_quoted_key(message: &str) -> String {
+    let Some((_, tail)) = message.split_once('\'') else {
+        return String::new();
+    };
+    tail.split_once('\'')
+        .map(|(key, _)| key.to_string())
+        .unwrap_or_default()
+}
+
+fn classify_key_prefix_message(message: &str, lower: &str) -> ServiceError {
+    let clean = strip_key_prefix_field(message);
+    if lower.contains("cannot be changed") || lower.contains("immutable") {
+        ServiceError::key_prefix_immutable(clean)
+    } else {
+        ServiceError::invalid_key_prefix(clean)
+    }
+}
+
+fn classify_key_or_prefix_item(item: &GraphqlErrorItem) -> Option<ServiceError> {
+    let code = item.code.as_deref();
+    let field = item.field.as_deref();
+    let lower = item.message.to_ascii_lowercase();
+
+    if matches!(code, Some("prefix_immutable" | "key_prefix_immutable")) {
+        return Some(ServiceError::key_prefix_immutable(strip_key_prefix_field(
+            &item.message,
+        )));
+    }
+    if matches!(code, Some("invalid_key_prefix")) {
+        return Some(ServiceError::invalid_key_prefix(strip_key_prefix_field(
+            &item.message,
+        )));
+    }
+    if matches!(code, Some("invalid_key" | "invalid_task_key")) {
+        return Some(ServiceError::invalid_task_key(
+            extract_quoted_key(&item.message),
+            item.message.clone(),
+        ));
+    }
+
+    let is_key_prefix_field = matches!(field, Some("key_prefix" | "keyPrefix"))
+        || lower.starts_with("key_prefix:")
+        || lower.starts_with("keyprefix:");
+    if is_key_prefix_field {
+        return Some(classify_key_prefix_message(&item.message, &lower));
+    }
+    if lower.contains("invalid task key") || lower.contains("invalid_key") {
+        return Some(ServiceError::invalid_task_key(
+            extract_quoted_key(&item.message),
+            item.message.clone(),
+        ));
+    }
+    if code == Some("not_found") {
+        return Some(ServiceError::TaskNotFound {
+            task_id: item.message.clone(),
+        });
+    }
+    None
+}
+
+fn classify_key_or_prefix_error(
+    items: &[GraphqlErrorItem],
+    messages: &[String],
+) -> Option<ServiceError> {
+    if let Some(error) = items.iter().find_map(classify_key_or_prefix_item) {
+        return Some(error);
+    }
+
+    let joined = messages.join("; ");
+    let lower = joined.to_ascii_lowercase();
+    if lower.contains("key_prefix") || lower.contains("keyprefix") {
+        return Some(classify_key_prefix_message(&joined, &lower));
+    }
+    if lower.contains("invalid task key") || lower.contains("invalid_key") {
+        return Some(ServiceError::invalid_task_key(
+            extract_quoted_key(&joined),
+            joined,
+        ));
+    }
+    if lower.contains("not_found") || lower.contains("not found") {
+        return Some(ServiceError::TaskNotFound { task_id: joined });
+    }
+    None
+}
+
 /// Errors that can occur when communicating with the Sacrum API
 #[derive(Debug, Error)]
 pub enum SacrumClientError {
@@ -137,14 +230,10 @@ impl From<SacrumClientError> for ServiceError {
             {
                 ServiceError::HumanInputRejected(rejection)
             }
-            SacrumClientError::GraphqlError { messages, .. } => {
-                let msg = messages.join("; ");
-                if msg.contains("not_found") || msg.contains("Not Found") {
-                    ServiceError::TaskNotFound { task_id: msg }
-                } else {
-                    ServiceError::InvalidInput(msg)
-                }
-            }
+            SacrumClientError::GraphqlError {
+                items, messages, ..
+            } => classify_key_or_prefix_error(&items, &messages)
+                .unwrap_or_else(|| ServiceError::InvalidInput(messages.join("; "))),
             SacrumClientError::HttpError(error) => ServiceError::network_error(error.to_string()),
             SacrumClientError::ApiError { status, message } => {
                 ServiceError::api_error(status, message)
@@ -461,5 +550,63 @@ mod tests {
         };
         let service_error: ServiceError = error.into();
         assert!(matches!(service_error, ServiceError::TaskNotFound { .. }));
+    }
+
+    #[test]
+    fn test_key_and_prefix_graphql_errors_map_to_distinct_service_errors() {
+        let make_error = |value: serde_json::Value| -> ServiceError {
+            let item: GraphqlErrorItem = serde_json::from_value(value).unwrap();
+            SacrumClientError::GraphqlError {
+                messages: vec![item.message.clone()],
+                items: vec![item],
+                message: String::new(),
+            }
+            .into()
+        };
+
+        let not_found = make_error(serde_json::json!({
+            "message": "task with key 'VTB-99' not found",
+            "path": ["taskByKey"]
+        }));
+        assert!(matches!(not_found, ServiceError::TaskNotFound { .. }));
+
+        let invalid_key = make_error(serde_json::json!({
+            "message": "invalid task key 'VTB': expected PREFIX-NUMBER such as VTB-1",
+            "path": ["taskByKey"]
+        }));
+        assert!(matches!(
+            invalid_key,
+            ServiceError::InvalidTaskKey { ref key, ref message }
+                if key == "VTB" && message.contains("expected PREFIX-NUMBER")
+        ));
+
+        let invalid_prefix = make_error(serde_json::json!({
+            "message": "key_prefix: must be 1-10 uppercase letters or digits, starting with a letter",
+            "field": "key_prefix",
+            "path": ["updateProject"]
+        }));
+        assert!(matches!(
+            invalid_prefix,
+            ServiceError::InvalidKeyPrefix { ref message }
+                if message == "must be 1-10 uppercase letters or digits, starting with a letter"
+        ));
+
+        let immutable_prefix = make_error(serde_json::json!({
+            "message": "key_prefix: cannot be changed after task identifiers have been issued",
+            "field": "key_prefix",
+            "path": ["updateProject"]
+        }));
+        assert!(matches!(
+            immutable_prefix,
+            ServiceError::KeyPrefixImmutable { ref message }
+                if message == "cannot be changed after task identifiers have been issued"
+        ));
+
+        // Short-ID invalid hex prefix should not be misclassified as InvalidKeyPrefix.
+        let short_id_prefix = make_error(serde_json::json!({
+            "message": "invalid prefix 'xyz': must be 1-8 hexadecimal characters",
+            "path": ["resolveShortId"]
+        }));
+        assert!(matches!(short_id_prefix, ServiceError::InvalidInput(_)));
     }
 }

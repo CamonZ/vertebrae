@@ -100,7 +100,7 @@ function Row({
       <div className="rc-main">
         <div className="rc-top">
           <Glyph level={task.level} accent={isRunning} />
-          <IdChip id={task.id} kind="task" level={task.level} testId="rc-row-id" />
+          <IdChip id={task.id} taskKey={task.key} kind="task" level={task.level} testId="rc-row-id" />
           {meta && <span className="rc-meta">{meta}</span>}
         </div>
         <div className="rc-title">{task.title}</div>
@@ -161,7 +161,12 @@ export function RunConsole({ summary, factoryName = null }: RunConsoleProps) {
   const matches = useCallback((row: RunConsoleRow) => {
     if (!q) return true;
     const t = row.task;
-    return t.title.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || (t.tags ?? []).some((g) => g.toLowerCase().includes(q));
+    return (
+      t.title.toLowerCase().includes(q) ||
+      t.id.toLowerCase().includes(q) ||
+      (t.key?.toLowerCase().includes(q) ?? false) ||
+      (t.tags ?? []).some((g) => g.toLowerCase().includes(q))
+    );
   }, [q]);
 
   const runningRows = useMemo(() => running.filter(matches), [running, matches]);

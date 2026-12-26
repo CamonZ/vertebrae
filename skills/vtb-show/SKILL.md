@@ -16,10 +16,11 @@ vtb --json show <task-id>
 vtb show <task-id> --json
 ```
 
-`<task-id>` accepts a full UUID or an 8-character hex short ID and is resolved
-case-insensitively. Use `--json` for structured task-detail JSON instead of
-human-readable text; the global JSON flag may appear before or after the
-subcommand.
+`<task-id>` accepts a full UUID, an 8-character hex short ID, or a project-scoped
+readable task key (e.g. `VTB-12`, case-insensitive). Use `--json` for structured
+task-detail JSON (including optional `key` and `number` while keeping canonical
+UUIDs) instead of human-readable text; the global JSON flag may appear before or
+after the subcommand.
 
 ## Output includes
 

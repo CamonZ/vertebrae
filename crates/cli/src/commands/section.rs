@@ -17,8 +17,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Multi-instance section types append a new section with a zero-based index.
 #[derive(Debug, Args)]
 pub struct SectionCommand {
-    /// Task ID to add section to (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to add section to (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Section type (goal, context, current_behavior, desired_behavior, checklist_item,

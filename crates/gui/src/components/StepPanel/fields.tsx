@@ -18,11 +18,12 @@ interface FieldProps {
   label: string;
   help?: ReactNode;
   error?: string | undefined;
+  errorRole?: "alert" | undefined;
   action?: ReactNode;
   children: (control: ControlProps) => ReactNode;
 }
 
-export function Field({ label, help, error, action, children }: FieldProps) {
+export function Field({ label, help, error, errorRole, action, children }: FieldProps) {
   const id = useId();
   const helpId = help ? `${id}-help` : undefined;
   const errorId = error ? `${id}-error` : undefined;
@@ -35,7 +36,7 @@ export function Field({ label, help, error, action, children }: FieldProps) {
         {action}
       </div>
       {children({ id, invalid: Boolean(error), describedBy })}
-      {error && <ErrorText id={errorId}>{error}</ErrorText>}
+      {error && <ErrorText id={errorId} {...(errorRole !== undefined && { role: errorRole })}>{error}</ErrorText>}
       {help && <p id={helpId} className="text-meta text-[var(--color-fg-faint)]">{help}</p>}
     </div>
   );
@@ -47,6 +48,7 @@ interface TextFieldProps {
   onChange: (value: string) => void;
   help?: ReactNode;
   error?: string | undefined;
+  errorRole?: "alert" | undefined;
   placeholder?: string;
   multiline?: boolean;
   mono?: boolean;
@@ -55,9 +57,9 @@ interface TextFieldProps {
   readOnly?: boolean;
 }
 
-export function TextField({ label, value, onChange, help, error, placeholder, multiline, mono = false, inputMode, autoFocus, readOnly }: TextFieldProps) {
+export function TextField({ label, value, onChange, help, error, errorRole, placeholder, multiline, mono = false, inputMode, autoFocus, readOnly }: TextFieldProps) {
   return (
-    <Field label={label} help={help} error={error}>
+    <Field label={label} help={help} error={error} errorRole={errorRole}>
       {({ id, invalid, describedBy }) => {
         const shared = { id, invalid, mono, placeholder, value, autoFocus, readOnly, "aria-describedby": describedBy };
 

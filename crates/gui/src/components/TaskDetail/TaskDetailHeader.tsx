@@ -102,7 +102,7 @@ function HeaderMetadata({
 }) {
   return (
     <>
-      <IdChip id={taskData.id} kind="task" level={taskData.level} testId="task-detail-id" />
+      <IdChip id={taskData.id} taskKey={taskData.key} kind="task" level={taskData.level} testId="task-detail-id" />
       {crossProjectLabel && (
         <MetaItem>
           <span data-testid="cross-project-indicator" className="text-meta text-[var(--color-accent)]">

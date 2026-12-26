@@ -97,6 +97,7 @@ export function KanbanCard({
       </div>
       <IdChip
         id={task.id}
+        taskKey={task.key}
         kind="task"
         level={task.level}
         testId="kanban-card-id"

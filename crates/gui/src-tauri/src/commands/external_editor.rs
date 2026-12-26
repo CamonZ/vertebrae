@@ -266,6 +266,174 @@ fn macos_local_file_editors() -> Result<Vec<LocalFileEditor>, CommandError> {
     Ok(editors.into_values().collect())
 }
 
+#[derive(Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenLocalFileInput {
+    project_root: String,
+    path: String,
+    line: Option<u32>,
+    column: Option<u32>,
+    editor: Option<String>,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_local_file(
+    app_handle: tauri::AppHandle,
+    input: OpenLocalFileInput,
+) -> Result<(), CommandError> {
+    let file = vertebrae_chat_runtime::worktree_delta::resolve_local_file(
+        &input.project_root,
+        &input.path,
+    )
+    .map_err(|message| CommandError { message })?;
+    let editor = input.editor.as_deref().map(str::trim);
+    open_local_file_with_editor(&app_handle, &file, input.line, input.column, editor)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_local_file_roots(project_root: String) -> Result<Vec<String>, CommandError> {
+    vertebrae_chat_runtime::worktree_delta::local_file_roots(&project_root)
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn worktree_file_exists(
+    worktree_path: String,
+    path: String,
+) -> Result<bool, CommandError> {
+    vertebrae_worktree_changes::service::file_exists(worktree_path, path)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_worktree_changes(
+    worktree_path: String,
+    request: vertebrae_worktree_changes::comparison::ComparisonRequest,
+) -> Result<vertebrae_worktree_changes::comparison::WorktreeChanges, CommandError> {
+    vertebrae_worktree_changes::service::load_changes(worktree_path, request)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_change_sides(
+    worktree_path: String,
+    comparison: vertebrae_worktree_changes::comparison::ComparisonSnapshot,
+    path: String,
+    old_path: Option<String>,
+    semantic: bool,
+) -> Result<vertebrae_worktree_changes::sides::ChangeSides, CommandError> {
+    vertebrae_worktree_changes::service::load_change_sides(
+        worktree_path,
+        comparison,
+        path,
+        old_path,
+        semantic,
+    )
+    .await
+    .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn walk_pieces(
+    files: Vec<vertebrae_worktree_changes::service::NewFilePatch>,
+) -> Result<Vec<Option<Vec<vertebrae_syntax::semantic::LineSpan>>>, CommandError> {
+    vertebrae_worktree_changes::service::walk_pieces(files)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn compare_changed_symbols(
+    worktree_path: String,
+    comparison: vertebrae_worktree_changes::comparison::ComparisonSnapshot,
+    paths: Vec<vertebrae_worktree_changes::sides::ChangedPath>,
+) -> Result<
+    vertebrae_syntax::changed_symbols::ChangedSymbols,
+    vertebrae_worktree_changes::intelligence::CodeIntelligenceError,
+> {
+    vertebrae_worktree_changes::service::compare_changed_symbols(worktree_path, comparison, paths)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn code_intelligence(
+    worktree_path: String,
+    snapshot: vertebrae_worktree_changes::intelligence::IntelligenceSnapshot,
+    request: vertebrae_worktree_changes::intelligence::IntelligenceRequest,
+) -> Result<
+    vertebrae_worktree_changes::intelligence::IntelligenceAnswer,
+    vertebrae_worktree_changes::intelligence::CodeIntelligenceError,
+> {
+    vertebrae_worktree_changes::service::code_intelligence(worktree_path, snapshot, request).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_comparison_choices(
+    worktree_path: String,
+) -> Result<Vec<vertebrae_worktree_changes::comparison::ComparisonChoice>, CommandError> {
+    vertebrae_worktree_changes::service::list_comparison_choices(worktree_path)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_worktree_directory(
+    worktree_path: String,
+    path: String,
+) -> Result<vertebrae_worktree_changes::files::DirectoryListing, CommandError> {
+    vertebrae_worktree_changes::service::list_directory(worktree_path, path)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_worktree_file(
+    worktree_path: String,
+    path: String,
+) -> Result<vertebrae_worktree_changes::files::FileBody, CommandError> {
+    vertebrae_worktree_changes::service::read_file(worktree_path, path)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_worktree_baseline_file(
+    worktree_path: String,
+    path: String,
+    commit: String,
+) -> Result<vertebrae_worktree_changes::files::FileBody, CommandError> {
+    vertebrae_worktree_changes::service::read_baseline_file(worktree_path, path, commit)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_worktree_file(
+    worktree_path: String,
+    path: String,
+    contents: String,
+    expected_revision: String,
+) -> Result<vertebrae_worktree_changes::files::SaveOutcome, CommandError> {
+    vertebrae_worktree_changes::service::save_file(worktree_path, path, contents, expected_revision)
+        .await
+        .map_err(|message| CommandError { message })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

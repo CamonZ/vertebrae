@@ -6,18 +6,23 @@ import {
 } from "react";
 import type { Level } from "../../bindings";
 import { levelTextColor } from "./TaskLevelLabel";
+import {
+  entityShellMeta,
+  formatEntityId,
+  resolveEntityId,
+  type EntityIdKind,
+} from "./entityIdFormat";
 
-export type EntityIdKind =
-  | "task"
-  | "step"
-  | "workflow"
-  | "step execution"
-  | "task run"
-  | "chat session"
-  | "application";
+export {
+  formatEntityId,
+  resolveEntityId,
+  type EntityIdKind,
+  type EntityIdPresentation,
+} from "./entityIdFormat";
 
 interface BaseEntityIdProps {
   id: string | null | undefined;
+  taskKey?: string | null | undefined;
   kind?: EntityIdKind;
   className?: string;
   testId?: string;
@@ -34,25 +39,11 @@ function taskLevelColor(
   return levelTextColor(level);
 }
 
-interface FormattedEntityIdOptions {
-  length?: number;
-  full?: boolean;
-  emptyValue?: string;
-}
-
 interface CopyIdButtonProps {
   id: string;
   label: string;
+  isKey?: boolean | undefined;
   className?: string;
-}
-
-export function formatEntityId(
-  id: string | null | undefined,
-  options: FormattedEntityIdOptions = {}
-): string {
-  if (!id) return options.emptyValue ?? "-";
-  if (options.full) return id;
-  return id.slice(0, options.length ?? 8);
 }
 
 function capitalize(value: string): string {
@@ -86,6 +77,7 @@ export function CopyIcon({ className = "h-3 w-3" }: { className?: string } = {})
 export function CopyIdButton({
   id,
   label,
+  isKey = false,
   className,
 }: CopyIdButtonProps): ReactNode {
   const [copied, setCopied] = useState(false);
@@ -114,6 +106,9 @@ export function CopyIdButton({
     }
   };
 
+  const copyLabel = isKey ? `Copy ${label} key` : `Copy full ${label} ID`;
+  const copiedLabel = isKey ? `Copied ${label} key` : `Copied ${label} ID`;
+
   return (
     <span
       role="button"
@@ -126,8 +121,8 @@ export function CopyIdButton({
       ]
         .filter(Boolean)
         .join(" ")}
-      title={copied ? "Copied" : `Copy full ${label} ID`}
-      aria-label={copied ? `Copied ${label} ID` : `Copy full ${label} ID`}
+      title={copied ? "Copied" : copyLabel}
+      aria-label={copied ? copiedLabel : copyLabel}
     >
       <CopyIcon />
     </span>
@@ -136,6 +131,7 @@ export function CopyIdButton({
 
 function EntityIdShell({
   id,
+  taskKey,
   kind = "task",
   className,
   testId,
@@ -151,14 +147,22 @@ function EntityIdShell({
   children: ReactNode;
 }): ReactNode {
   const label = kind === "task" && level ? capitalize(level) : kindLabel(kind);
+  const resolved = resolveEntityId(id, { taskKey, kind, full, emptyValue });
 
-  if (!id) {
+  if (!resolved.copyValue) {
     return (
       <span data-testid={testId} className={className} title="-">
-        {emptyValue ?? "-"}
+        {resolved.display}
       </span>
     );
   }
+
+  const { fullId, title, displayMode } = entityShellMeta(
+    label,
+    id,
+    { ...resolved, copyValue: resolved.copyValue },
+    full
+  );
 
   return (
     <span
@@ -166,15 +170,16 @@ function EntityIdShell({
       className={["inline-flex items-center gap-1", className]
         .filter(Boolean)
         .join(" ")}
-      title={`${label} ID: ${id}`}
-      data-full-id={id}
-      data-id-display={full ? "full" : "short"}
+      title={title}
+      data-full-id={fullId}
+      data-id-display={displayMode}
     >
       {children}
       {copyable && (
         <CopyIdButton
-          id={id}
+          id={resolved.copyValue}
           label={label.toLowerCase()}
+          isKey={resolved.isKey}
           className={copyClassName}
         />
       )}
@@ -184,6 +189,7 @@ function EntityIdShell({
 
 export function ScanIdentifier({
   id,
+  taskKey,
   kind = "task",
   className,
   testId,
@@ -195,6 +201,7 @@ export function ScanIdentifier({
   return (
     <EntityIdShell
       id={id}
+      taskKey={taskKey}
       kind={kind}
       level={level}
       emptyValue={emptyValue}
@@ -204,13 +211,14 @@ export function ScanIdentifier({
         .join(" ")}
       testId={testId}
     >
-      <code>{formatEntityId(id)}</code>
+      <code>{formatEntityId(id, { taskKey, kind })}</code>
     </EntityIdShell>
   );
 }
 
 export function IdentityBadge({
   id,
+  taskKey,
   kind = "task",
   className,
   testId,
@@ -225,6 +233,7 @@ export function IdentityBadge({
   return (
     <EntityIdShell
       id={id}
+      taskKey={taskKey}
       kind={kind}
       level={level}
       emptyValue={emptyValue}
@@ -238,13 +247,14 @@ export function IdentityBadge({
         .join(" ")}
       testId={testId}
     >
-      <code>{formatEntityId(id)}</code>
+      <code>{formatEntityId(id, { taskKey, kind })}</code>
     </EntityIdShell>
   );
 }
 
 export function NavigableReference({
   id,
+  taskKey,
   kind = "task",
   className,
   testId,
@@ -256,6 +266,7 @@ export function NavigableReference({
   return (
     <EntityIdShell
       id={id}
+      taskKey={taskKey}
       kind={kind}
       level={level}
       emptyValue={emptyValue}
@@ -265,13 +276,14 @@ export function NavigableReference({
         .join(" ")}
       testId={testId}
     >
-      <code>{formatEntityId(id)}</code>
+      <code>{formatEntityId(id, { taskKey, kind })}</code>
     </EntityIdShell>
   );
 }
 
 export function DiagnosticId({
   id,
+  taskKey,
   kind = "task run",
   className,
   testId,
@@ -283,6 +295,7 @@ export function DiagnosticId({
   return (
     <EntityIdShell
       id={id}
+      taskKey={taskKey}
       kind={kind}
       level={level}
       full
@@ -294,7 +307,7 @@ export function DiagnosticId({
       testId={testId}
       copyClassName="self-start"
     >
-      <code className="break-all">{formatEntityId(id, { full: true })}</code>
+      <code className="break-all">{formatEntityId(id, { taskKey, kind, full: true })}</code>
     </EntityIdShell>
   );
 }

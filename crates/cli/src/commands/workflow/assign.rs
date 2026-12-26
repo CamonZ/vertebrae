@@ -7,8 +7,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Assign a task to a workflow
 #[derive(Debug, Args)]
 pub struct WorkflowAssignCommand {
-    /// Task ID to assign workflow to (case-insensitive full UUID or 8-character short ID)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to assign workflow to (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub task_id: String,
 
     /// Workflow ID to assign (case-insensitive full UUID or 8-character short ID)
@@ -141,6 +141,9 @@ mod tests {
         let result = TestCli::try_parse_from(["test", "task1", "workflow1"]);
         assert!(result.is_err());
         let message = result.unwrap_err().to_string();
-        assert!(message.contains("task ID 'task1' is not a valid UUID or short ID"));
+        assert!(
+            message.contains("task ID 'task1' is not a valid task UUID, short ID, or task key"),
+            "unexpected error: {message}"
+        );
     }
 }

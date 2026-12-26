@@ -14,8 +14,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Delete a task with optional cascade behavior.
 #[derive(Debug, Args)]
 pub struct DeleteCommand {
-    /// Task ID to delete (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to delete (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Also delete all children recursively

@@ -11,8 +11,14 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// A summary of a task for display in the list
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskSummary {
-    /// The task ID (extracted from SurrealDB Thing)
+    /// The canonical task UUID
     pub id: String,
+    /// Optional project-scoped task number
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// Optional readable task key (e.g. VTB-12)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     /// Task title
     pub title: String,
     /// Hierarchy level
@@ -68,8 +74,8 @@ pub struct ListCommand {
     #[arg(long)]
     pub root: bool,
 
-    /// Show children of a specific parent task ID or short ID
-    #[arg(long, value_parser = crate::commands::parse_uuid("parent ID"))]
+    /// Show children of a specific parent task ID, short ID, or task key (e.g. VTB-12)
+    #[arg(long, value_parser = crate::commands::parse_task_id("parent ID"))]
     pub parent: Option<String>,
 
     /// Include archived items (excluded by default)
@@ -129,6 +135,8 @@ impl From<&Task> for TaskSummary {
             .unwrap_or((None, None, None));
         TaskSummary {
             id: task.id.to_string(),
+            number: task.number,
+            key: task.key.as_ref().map(ToString::to_string),
             title: task.title.clone(),
             level: task.level.as_str().to_string(),
             workflow_name: task.workflow_name.clone(),
@@ -261,6 +269,8 @@ mod tests {
     fn test_task_summary_serializes_to_json() {
         let summary = TaskSummary {
             id: "abc12345-0000-4000-8000-000000000001".to_string(),
+            number: Some(12),
+            key: Some("VTB-12".to_string()),
             title: "Test task".to_string(),
             level: "ticket".to_string(),
             workflow_name: Some("Implementation".to_string()),
@@ -276,6 +286,8 @@ mod tests {
 
         let json = serde_json::to_value(&summary).unwrap();
         assert_eq!(json["id"], "abc12345-0000-4000-8000-000000000001");
+        assert_eq!(json["number"], 12);
+        assert_eq!(json["key"], "VTB-12");
         assert_eq!(json["title"], "Test task");
         assert_eq!(json["level"], "ticket");
         assert_eq!(json["workflow_name"], "Implementation");
@@ -294,6 +306,8 @@ mod tests {
         let tasks = vec![
             TaskSummary {
                 id: "task1".to_string(),
+                number: None,
+                key: None,
                 title: "First".to_string(),
                 level: "epic".to_string(),
                 workflow_name: None,
@@ -308,6 +322,8 @@ mod tests {
             },
             TaskSummary {
                 id: "task2".to_string(),
+                number: None,
+                key: None,
                 title: "Second".to_string(),
                 level: "task".to_string(),
                 workflow_name: None,
@@ -333,6 +349,8 @@ mod tests {
     fn test_task_summary_with_null_optional_fields() {
         let summary = TaskSummary {
             id: "task1".to_string(),
+            number: None,
+            key: None,
             title: "Minimal task".to_string(),
             level: "task".to_string(),
             workflow_name: None,
@@ -347,6 +365,8 @@ mod tests {
         };
 
         let json = serde_json::to_value(&summary).unwrap();
+        assert!(json.get("number").is_none());
+        assert!(json.get("key").is_none());
         assert!(json["workflow_name"].is_null());
         assert!(json["step_name"].is_null());
         assert!(json["run_state"].is_null());

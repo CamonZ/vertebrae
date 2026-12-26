@@ -29,7 +29,8 @@ import { formatDurationMs } from "../../../utils/formatDuration";
 import { resolveHumanInputGate } from "../../../utils/humanInputGate";
 import type { HumanInputGateContext } from "../../../utils/humanInputGate";
 import { isActiveRunStatus, runStatusLabel } from "../../../utils/runState";
-import { IdentityBadge } from "../../shared/EntityId";
+import { formatEntityId, IdentityBadge } from "../../shared/EntityId";
+import { IdChip } from "../../shared/HearthPrimitives";
 import { EventLog, RunConversation, runToThreads } from "../../thread";
 import type { Thread as ThreadModel } from "../../thread/types";
 import { PaneControls, SvgIcon, useWorkspaceActions, type HeaderAction } from "../ChatHeader";
@@ -212,9 +213,10 @@ function RunContent({
       target.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
   }, [scrollRequest, shownThreads, history]);
 
+  const taskDisplayId = formatEntityId(taskId, { taskKey: task?.key });
   const title = focusThreadId
-    ? `${focused?.label ?? "Subagent"} · ${task?.title ?? taskId.slice(0, 8)}`
-    : (task?.title ?? taskId.slice(0, 8));
+    ? `${focused?.label ?? "Subagent"} · ${task?.title ?? taskDisplayId}`
+    : (task?.title ?? taskDisplayId);
   const error = history.failure;
   const workspaceActions = useWorkspaceActions();
 
@@ -314,6 +316,14 @@ function RunContent({
               <span className="label" data-testid="run-pane-title">
                 {title}
               </span>
+              <IdChip
+                id={taskId}
+                taskKey={task?.key}
+                kind="task"
+                level={task?.level ?? null}
+                className="hc-entity-id"
+                testId="run-pane-task-id"
+              />
               <RunStatusDot run={run} />
             </div>
             <PaneControls leading={leading} onClosePanel={closeChatPanel} />

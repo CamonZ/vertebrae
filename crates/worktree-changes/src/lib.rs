@@ -15,6 +15,7 @@ pub mod git;
 pub mod intelligence;
 pub mod patch;
 pub mod scores;
+pub mod service;
 pub mod sides;
 pub mod units;
 pub mod walk;

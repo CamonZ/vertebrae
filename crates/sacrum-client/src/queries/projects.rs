@@ -45,7 +45,7 @@ pub const LIST_PROJECT_TASK_IDS: &str = r#"
 "#;
 
 pub const SET_PROJECT_KEY_PREFIX: &str = r#"
-    mutation SetProjectKeyPrefix($id: Uuid4!, $keyPrefix: String!) {
+    mutation SetProjectKeyPrefix($id: Uuid4!, $keyPrefix: String) {
         updateProject(id: $id, keyPrefix: $keyPrefix) {
             id
             name
@@ -55,3 +55,55 @@ pub const SET_PROJECT_KEY_PREFIX: &str = r#"
         }
     }
 "#;
+
+pub const UPDATE_PROJECT: &str = r#"
+    mutation UpdateProject(
+        $id: Uuid4!,
+        $name: String,
+        $slug: String,
+        $description: String,
+        $keyPrefix: String
+    ) {
+        updateProject(
+            id: $id,
+            name: $name,
+            slug: $slug,
+            description: $description,
+            keyPrefix: $keyPrefix
+        ) {
+            id
+            name
+            slug
+            description
+            keyPrefix
+        }
+    }
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compact_graphql(query: &str) -> String {
+        query.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn set_project_key_prefix_allows_nullable_prefix_for_clearing() {
+        let query = compact_graphql(SET_PROJECT_KEY_PREFIX);
+
+        assert!(query.contains("SetProjectKeyPrefix($id: Uuid4!, $keyPrefix: String)"));
+        assert!(!query.contains("$keyPrefix: String!"));
+        assert!(query.contains("updateProject(id: $id, keyPrefix: $keyPrefix)"));
+        assert!(query.contains("keyPrefix }"));
+    }
+
+    #[test]
+    fn update_project_allows_nullable_or_omitted_prefix() {
+        let query = compact_graphql(UPDATE_PROJECT);
+
+        assert!(query.contains("$keyPrefix: String"));
+        assert!(!query.contains("$keyPrefix: String!"));
+        assert!(query.contains("keyPrefix: $keyPrefix"));
+    }
+}

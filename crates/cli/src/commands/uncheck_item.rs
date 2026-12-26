@@ -11,8 +11,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Uncheck a previously checked checklist item within a task
 #[derive(Debug, Args)]
 pub struct UncheckItemCommand {
-    /// Task ID containing the checklist item (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID containing the checklist item (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// Checklist item index (1-based) to uncheck

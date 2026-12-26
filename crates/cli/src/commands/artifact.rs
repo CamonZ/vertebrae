@@ -59,12 +59,14 @@ impl ArtifactCommand {
         }
     }
 
-    /// Normalize full artifact UUIDs before execution.
+    /// Normalize artifact UUIDs and resolve task targets before execution.
     pub async fn resolve_ids(&mut self, services: &GraphqlClient) -> Result<(), ServiceError> {
         match self {
             Self::Add(command) => {
                 if let Some(subject_id) = &mut command.subject_id {
-                    *subject_id = resolve_artifact_id(subject_id)?;
+                    *subject_id =
+                        resolve_subject_id(command.subject_type.as_deref(), subject_id, services)
+                            .await?;
                 }
             }
             Self::List(command) => {
@@ -73,11 +75,17 @@ impl ArtifactCommand {
                 }
             }
             Self::Show(command) => command.id = resolve_artifact_id(&command.id)?,
-            Self::Lookup(command) => command.subject_id = resolve_artifact_id(&command.subject_id)?,
+            Self::Lookup(command) => {
+                command.subject_id =
+                    resolve_subject_id(Some(&command.subject_type), &command.subject_id, services)
+                        .await?;
+            }
             Self::Update(command) => {
                 command.id = resolve_artifact_id(&command.id)?;
                 if let Some(subject_id) = &mut command.subject_id {
-                    *subject_id = resolve_artifact_id(subject_id)?;
+                    *subject_id =
+                        resolve_subject_id(command.subject_type.as_deref(), subject_id, services)
+                            .await?;
                 }
             }
             Self::Delete(command) => command.id = resolve_artifact_id(&command.id)?,
@@ -207,6 +215,29 @@ fn artifact_operation(
     ))
 }
 
+/// Resolve a subject ID based on its subject type.
+///
+/// When `subject_type` is `"task"`, full UUIDs, 8-character short IDs, and
+/// case-insensitive task keys (e.g. `VTB-12`) are resolved to canonical UUIDs.
+/// Non-task subjects require a full UUID.
+async fn resolve_subject_id(
+    subject_type: Option<&str>,
+    subject_id: &str,
+    services: &GraphqlClient,
+) -> Result<String, ServiceError> {
+    if subject_type.is_some_and(|kind| kind.eq_ignore_ascii_case("task")) {
+        return super::resolve_id(subject_id, services).await;
+    }
+    Uuid::parse_str(subject_id)
+        .map(|uuid| uuid.to_string())
+        .map_err(|_| {
+            let label = subject_type.unwrap_or("subject");
+            ServiceError::validation_failed(format!(
+                "{label} subject ID '{subject_id}' is not a valid UUID (expected: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)"
+            ))
+        })
+}
+
 /// Normalize an artifact ID and provide a command-scoped error for manually
 /// constructed commands that bypass Clap parsing.
 fn resolve_artifact_id(id: &str) -> Result<String, ServiceError> {
@@ -236,8 +267,8 @@ pub struct ArtifactAddCommand {
     #[arg(long, value_parser = parse_subject_type)]
     pub subject_type: Option<String>,
 
-    /// ID of the direct attachment target.
-    #[arg(long, value_parser = crate::commands::parse_full_uuid("subject ID"))]
+    /// ID of the direct attachment target (full UUID; for --subject-type task, also accepts a short ID or task key like VTB-12).
+    #[arg(long, value_parser = crate::commands::parse_task_id("subject ID"))]
     pub subject_id: Option<String>,
 
     /// Stable logical name for the attachment within its subject.
@@ -330,8 +361,8 @@ impl ArtifactAddCommand {
 /// List artifacts in the active project.
 #[derive(Debug, Args)]
 pub struct ArtifactListCommand {
-    /// Task ID whose directly attached artifacts should be listed.
-    #[arg(long, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID, short ID, or task key (e.g. VTB-12) whose directly attached artifacts should be listed.
+    #[arg(long, value_parser = crate::commands::parse_task_id("task ID"))]
     pub task_id: Option<String>,
 }
 
@@ -392,8 +423,8 @@ pub struct ArtifactLookupCommand {
     #[arg(long, value_parser = parse_subject_type)]
     pub subject_type: String,
 
-    /// ID of the attachment target.
-    #[arg(long, value_parser = crate::commands::parse_full_uuid("subject ID"))]
+    /// ID of the attachment target (full UUID; for --subject-type task, also accepts a short ID or task key like VTB-12).
+    #[arg(long, value_parser = crate::commands::parse_task_id("subject ID"))]
     pub subject_id: String,
 }
 
@@ -444,8 +475,8 @@ pub struct ArtifactUpdateCommand {
     #[arg(long, value_parser = parse_subject_type)]
     pub subject_type: Option<String>,
 
-    /// ID of the replacement attachment target.
-    #[arg(long, value_parser = crate::commands::parse_full_uuid("subject ID"))]
+    /// ID of the replacement attachment target (full UUID; for --subject-type task, also accepts a short ID or task key like VTB-12).
+    #[arg(long, value_parser = crate::commands::parse_task_id("subject ID"))]
     pub subject_id: Option<String>,
 
     /// Updated stable logical name for the attachment.

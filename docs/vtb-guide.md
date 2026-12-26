@@ -11,7 +11,7 @@ This entrypoint is intentionally short. The maintained command guide is split by
 | Page | Use it for |
 |------|------------|
 | [Project Setup](vtb-guide/project-setup.md) | `vtb init`, project configuration, and live CLI help validation |
-| [Core Concepts and Workflow](vtb-guide/overview.md) | task hierarchy, workflow position, short IDs, JSON output, end-to-end usage |
+| [Core Concepts and Workflow](vtb-guide/overview.md) | task hierarchy, workflow position, task keys and short IDs, JSON output, end-to-end usage |
 | [Tasks](vtb-guide/tasks.md) | create, triage, list, show, update, delete, archive, and checklist commands |
 | [Artifacts](vtb-guide/artifacts.md) | create, list, inspect, update, look up, and delete artifact files; validate flow specs with `vtb flow validate` |
 | [Sections](vtb-guide/sections.md) | task documentation sections, section types, checklist criteria, edit/remove behavior |

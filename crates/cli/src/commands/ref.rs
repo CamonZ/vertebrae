@@ -13,8 +13,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Add a code reference to a task
 #[derive(Debug, Args)]
 pub struct RefCommand {
-    /// Task ID to add code reference to (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to add code reference to (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 
     /// File specification (file:Lstart-end, file:Lstart, or file)

@@ -293,5 +293,68 @@ pub(crate) fn resolve_recording_worktree(
     }
 }
 
+/// Return the canonical project root directory.
+pub fn captured_project_root(project_root: &str) -> Result<PathBuf, String> {
+    let root = fs::canonicalize(project_root)
+        .map_err(|error| format!("Could not resolve project root: {error}"))?;
+    if !root.is_dir() {
+        return Err("The captured project root is not a directory".to_string());
+    }
+    Ok(root)
+}
+
+/// Return canonical project and Git worktree roots as strings.
+pub fn local_file_roots(project_root: &str) -> Result<Vec<String>, String> {
+    let root = captured_project_root(project_root)?;
+    Ok(project_worktree_roots(&root)
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// Resolve a local file reference strictly inside the captured project root or
+/// one of its Git worktrees.
+pub fn resolve_local_file(project_root: &str, path: &str) -> Result<PathBuf, String> {
+    let root = captured_project_root(project_root)?;
+    let file = fs::canonicalize(root.join(path))
+        .map_err(|error| format!("Could not resolve local file reference: {error}"))?;
+    let allowed_roots = project_worktree_roots(&root);
+    if !allowed_roots
+        .iter()
+        .any(|allowed_root| file.starts_with(allowed_root))
+        || !file.is_file()
+    {
+        return Err(
+            "Local file reference is outside the captured project or its Git worktrees".to_string(),
+        );
+    }
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod local_file_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn local_file_resolution_requires_a_canonical_file_under_the_project_root() {
+        let root = tempdir().expect("temporary root");
+        let inside = root.path().join("src").join("main.rs");
+        fs::create_dir_all(inside.parent().expect("parent")).expect("source directory");
+        fs::write(&inside, "fn main() {}\n").expect("source file");
+
+        let resolved = resolve_local_file(root.path().to_str().unwrap(), "src/main.rs")
+            .expect("contained source file");
+        assert_eq!(resolved, fs::canonicalize(inside).unwrap());
+
+        let outside = root.path().parent().unwrap().join("outside.rs");
+        fs::write(&outside, "fn outside() {}\n").expect("outside file");
+        let error = resolve_local_file(root.path().to_str().unwrap(), outside.to_str().unwrap())
+            .expect_err("outside file must be rejected");
+        assert!(error.contains("outside the captured project"));
+        let _ = fs::remove_file(outside);
+    }
+}

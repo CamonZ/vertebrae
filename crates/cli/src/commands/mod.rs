@@ -76,6 +76,57 @@ pub fn is_short_id(s: &str) -> bool {
     s.len() == 8 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// Build a task-reference validator for a named field.
+///
+/// Returns a [`ValueParser`] for clap that accepts:
+/// - A full UUID (e.g., `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`)
+/// - A short ID prefix (exactly 8 hex characters, the first segment of a UUID)
+/// - A readable task key matching `^[A-Za-z][A-Za-z0-9]{0,9}-[1-9][0-9]{0,8}$` (case-insensitive)
+///
+/// Short IDs and task keys are resolved to canonical full UUIDs at execution time.
+pub fn parse_task_id(field_name: &'static str) -> ValueParser {
+    ValueParser::from(move |s: &str| -> Result<String, String> {
+        if is_short_id(s) {
+            return Ok(s.to_lowercase());
+        }
+        if uuid::Uuid::parse_str(s).is_ok() {
+            return Ok(s.to_lowercase());
+        }
+        if let Ok(key) = s.parse::<vertebrae_core::TaskKey>() {
+            return Ok(key.to_string());
+        }
+        Err(format!(
+            "{field_name} '{s}' is not a valid task UUID, short ID, or task key \
+             (expected: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, 8 hex characters, or PREFIX-N such as VTB-12)"
+        ))
+    })
+}
+
+/// Like [`parse_task_id`] but the returned validator also accepts an empty string.
+///
+/// Used for arguments where an empty string has a special meaning
+/// (e.g., `--parent ""` clears the parent relationship).
+pub fn parse_task_id_or_empty(field_name: &'static str) -> ValueParser {
+    ValueParser::from(move |s: &str| -> Result<String, String> {
+        if s.is_empty() {
+            return Ok(s.to_string());
+        }
+        if is_short_id(s) {
+            return Ok(s.to_lowercase());
+        }
+        if uuid::Uuid::parse_str(s).is_ok() {
+            return Ok(s.to_lowercase());
+        }
+        if let Ok(key) = s.parse::<vertebrae_core::TaskKey>() {
+            return Ok(key.to_string());
+        }
+        Err(format!(
+            "{field_name} '{s}' is not a valid task UUID, short ID, or task key \
+             (expected: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, 8 hex characters, or PREFIX-N such as VTB-12)"
+        ))
+    })
+}
+
 /// Build a UUID-or-short-ID validator for a named field.
 ///
 /// Returns a [`ValueParser`] for clap that accepts either:
@@ -339,18 +390,30 @@ fn scope_short_id_error(err: ServiceError, entity: &str, prefix: &str) -> Servic
 }
 
 async fn resolve_id(input: &str, services: &GraphqlClient) -> Result<String, ServiceError> {
-    match input.parse::<vertebrae_core::TaskRef>() {
-        Ok(vertebrae_core::TaskRef::Id(id)) => Ok(id.to_string()),
-        Ok(vertebrae_core::TaskRef::ShortId(prefix)) => services
+    if is_short_id(input) {
+        let prefix = input.to_lowercase();
+        return services
             .resolve_task_id(&prefix)
             .await
             .map(|id| id.to_string())
-            .map_err(|err| scope_short_id_error(err, "task", &prefix)),
-        Ok(vertebrae_core::TaskRef::Key(key)) => Err(ServiceError::invalid_input(format!(
-            "Readable task key '{key}' resolution is not yet supported by the backend; pass a UUID or 8-character short ID"
-        ))),
-        Err(_) => Ok(input.to_string()),
+            .map_err(|err| scope_short_id_error(err, "task", &prefix));
     }
+    if let Ok(id) = input.parse::<vertebrae_core::TaskId>() {
+        return Ok(id.to_string());
+    }
+    if let Ok(key) = input.parse::<vertebrae_core::TaskKey>() {
+        let canonical_key = key.to_string();
+        return services
+            .resolve_key(&canonical_key)
+            .await
+            .map(|id| id.to_string());
+    }
+    Err(ServiceError::invalid_task_key(
+        input,
+        format!(
+            "invalid task reference '{input}': expected a full UUID, 8-character short ID, or task key (e.g. VTB-12)"
+        ),
+    ))
 }
 
 /// Resolve a workflow short ID via the workflow service.
@@ -409,7 +472,6 @@ where
 {
     if let Some(val) = id.as_ref()
         && !val.is_empty()
-        && is_short_id(val)
     {
         *id = Some(resolver(val.clone()).await?);
     }
@@ -680,9 +742,7 @@ async fn resolve_add_ids(
 ) -> Result<(), ServiceError> {
     resolve_optional_id(&mut cmd.parent, services).await?;
     for dep in &mut cmd.depends_on {
-        if is_short_id(dep) {
-            *dep = resolve_id(dep, services).await?;
-        }
+        *dep = resolve_id(dep, services).await?;
     }
     resolve_optional_workflow_id(&mut cmd.workflow, services).await
 }
@@ -1444,6 +1504,112 @@ mod tests {
         for bad in ["", "a1b2c3d", "a1b2c3d45", "zzzzzzzz", "not-a-uuid"] {
             assert!(!is_short_id(bad), "{bad}");
             assert!(TestCli::try_parse_from(["test", "show", bad]).is_err());
+        }
+    }
+
+    #[test]
+    fn task_key_parser_accepts_valid_keys_and_rejects_malformed_or_non_task_targets() {
+        let valid_commands: &[&[&str]] = &[
+            &["test", "show", "VTB-12"],
+            &["test", "show", "vtb-12"],
+            &["test", "show", "A-1"],
+            &["test", "show", "Ab12345678-999999999"],
+            &[
+                "test",
+                "add",
+                "Child",
+                "--parent",
+                "VTB-1",
+                "--depends-on",
+                "vtb-2",
+                "--depends-on",
+                "VTB-3",
+            ],
+            &["test", "list", "--parent", "vtb-12"],
+            &["test", "update", "vtb-12", "--parent", "VTB-1"],
+            &["test", "update", "VTB-12", "--parent", ""],
+            &["test", "archive", "VTB-12"],
+            &["test", "unarchive", "vtb-12"],
+            &["test", "delete", "VTB-12", "--force"],
+            &["test", "depend", "VTB-2", "--on", "vtb-1"],
+            &["test", "undepend", "vtb-2", "--on", "VTB-1"],
+            &["test", "blockers", "VTB-12"],
+            &["test", "path", "VTB-1", "vtb-2"],
+            &["test", "check-item", "VTB-12", "1"],
+            &["test", "uncheck-item", "vtb-12", "1"],
+            &["test", "section", "VTB-12", "goal", "Ship it"],
+            &["test", "sections", "vtb-12"],
+            &["test", "unsection", "VTB-12", "goal"],
+            &["test", "ref", "VTB-12", "src/lib.rs:L1"],
+            &["test", "refs", "vtb-12"],
+            &["test", "unref", "VTB-12", "--all"],
+            &["test", "criterion-ref", "VTB-12", "1", "tests/a.rs:L1"],
+            &["test", "transition-to", "vtb-12", "done"],
+            &["test", "start-taskrun", "VTB-12"],
+            &["test", "stop-taskrun", "vtb-12"],
+            &["test", "workflow", "assign", "VTB-12", WF],
+            &["test", "workflow", "unassign", "vtb-12"],
+            &["test", "artifact", "list", "--task-id", "VTB-12"],
+            &[
+                "test",
+                "artifact",
+                "lookup",
+                "result",
+                "--subject-type",
+                "task",
+                "--subject-id",
+                "vtb-12",
+            ],
+        ];
+        for argv in valid_commands {
+            assert!(
+                TestCli::try_parse_from(*argv).is_ok(),
+                "expected task key to parse in {argv:?}"
+            );
+        }
+
+        // Case-insensitive keys normalize to uppercase prefix in clap.
+        let parsed = TestCli::try_parse_from(["test", "show", "vtb-12"]).unwrap();
+        let Command::Show(show) = parsed.command else {
+            panic!("expected show");
+        };
+        assert_eq!(show.id, "VTB-12");
+
+        // Malformed keys are rejected with entity-scoped error messages.
+        for bad_key in [
+            "VTB",
+            "VTB-0",
+            "VTB-01",
+            "1VTB-2",
+            "ABCDEFGHIJK-1",
+            "VTB-1000000000",
+            "VTB-1x",
+            "-1",
+        ] {
+            let err = TestCli::try_parse_from(["test", "show", "--", bad_key])
+                .expect_err(&format!("expected error for malformed key {bad_key}"))
+                .to_string();
+            assert!(
+                err.contains("task ID") && err.contains(bad_key),
+                "expected entity-scoped error for {bad_key}, got: {err}"
+            );
+        }
+
+        // Non-task IDs reject task keys.
+        let non_task_rejections: &[&[&str]] = &[
+            &["test", "workflow", "show", "VTB-12"],
+            &["test", "workflow", "assign", "VTB-12", "VTB-99"],
+            &["test", "step", "show", "VTB-12"],
+            &["test", "list", "--workflow", "VTB-12"],
+            &["test", "list", "--step", "VTB-12"],
+            &["test", "artifact", "show", "VTB-12"],
+            &["test", "gate", "show", "VTB-12"],
+        ];
+        for argv in non_task_rejections {
+            assert!(
+                TestCli::try_parse_from(*argv).is_err(),
+                "non-task ID must reject task key in {argv:?}"
+            );
         }
     }
 

@@ -39,6 +39,53 @@ describe("Hearth primitives", () => {
     expect(writeText).toHaveBeenCalledWith(FULL_ID);
   });
 
+  it("shows and copies readable task keys in IdChip and updates in place without remounting", async () => {
+    const writeText = installClipboardMock();
+    const { rerender } = render(
+      <IdChip id={FULL_ID} taskKey={null} kind="task" level="ticket" testId="chip" />
+    );
+
+    const chipEl = screen.getByTestId("chip");
+    expect(chipEl).toHaveTextContent("a1a7ac1f");
+    expect(chipEl).toHaveAttribute("data-full-id", FULL_ID);
+
+    await act(async () => {
+      fireEvent.click(chipEl);
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(FULL_ID);
+
+    rerender(
+      <IdChip id={FULL_ID} taskKey="VTB-42" kind="task" level="ticket" testId="chip" />
+    );
+
+    expect(screen.getByTestId("chip")).toBe(chipEl);
+    expect(chipEl).toHaveTextContent("VTB-42");
+    expect(chipEl).toHaveAttribute("data-full-id", FULL_ID);
+    expect(chipEl).toHaveAccessibleName("Copy ticket key");
+
+    await act(async () => {
+      fireEvent.click(chipEl);
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith("VTB-42");
+  });
+
+  it("ignores taskKey for non-task IdChip kinds", async () => {
+    const writeText = installClipboardMock();
+    render(
+      <IdChip id={FULL_ID} taskKey="VTB-42" kind="task run" testId="run-chip" />
+    );
+
+    const chipEl = screen.getByTestId("run-chip");
+    expect(chipEl).toHaveTextContent("a1a7ac1f");
+    await act(async () => {
+      fireEvent.click(chipEl);
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(FULL_ID);
+  });
+
   it("shows a retryable error when clipboard writing fails", async () => {
     const writeText = installClipboardMock().mockRejectedValueOnce(new Error("denied"));
     render(<IdChip id={FULL_ID} kind="task" />);

@@ -14,6 +14,7 @@ import {
   isTextSizePercent,
   TEXT_SIZE_PRESETS,
 } from "../../utils/readingAppearance";
+import { formatEntityId } from "../shared/EntityId";
 import { ChatsTreeList } from "./ChatsTree";
 import { PaletteSearch } from "./PaletteSearch";
 import { useStartAddProject } from "../AddProject/useStartAddProject";
@@ -413,9 +414,10 @@ function PaletteDialog({
       id: `task-${task.id}`,
       scope: "tasks",
       label: task.title,
-      detail: task.id.slice(0, 8),
+      detail: formatEntityId(task.id, { taskKey: task.key }),
       keywords: [
         task.id,
+        task.key ?? "",
         task.level,
         ...(task.tags ?? []),
         task.description ?? "",
@@ -425,9 +427,13 @@ function PaletteDialog({
     const taskTitles = new Map(
       (tasks ?? []).map((task) => [task.id, task.title] as const)
     );
+    const taskKeys = new Map(
+      tasks.flatMap((task) => (task.key ? ([[task.id, task.key]] as const) : []))
+    );
     const chatItems: PaletteItem[] = paletteChatEntries(
       [...Object.values(localSessionSummaries), ...Object.values(sessions)],
-      taskTitles
+      taskTitles,
+      taskKeys
     ).map((entry) => ({
       id: `chat-${entry.sessionId}`,
       scope: "chats",

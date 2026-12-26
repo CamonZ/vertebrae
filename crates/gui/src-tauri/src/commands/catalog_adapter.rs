@@ -1,892 +1,137 @@
-//! Durable machine-scoped catalog synchronization. Only an explicit projection
-//! crosses the network; provider transcripts and association bookkeeping stay local.
+//! Thin Tauri IPC forwarding layer delegating chat catalog operations to
+//! `vertebrae_chat_runtime::account_catalog` backed by `vtb-daemon` UDS RPC.
 
-use super::{
-    local_chat::{LocalChatActivityStatus, LocalChatSessionIndexEntry},
-    AppState, CommandError,
-};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
-use tokio::sync::Mutex;
+use super::{AppState, CommandError};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
-use vertebrae_sacrum_client::GraphqlClient;
-
-mod classifications;
-mod delivery;
-
-mod history;
-mod migration;
-mod relocation;
-pub use relocation::*;
-mod projection;
-mod reconciliation;
-mod review_anchors;
-mod review_threads;
-mod storage;
-#[cfg(test)]
-mod write_properties;
-
-pub(super) use classifications::load_classifications;
-pub use history::*;
-use projection::{hydrate_record, hydrate_snapshot, project_session, Hydrated};
-pub(crate) use review_anchors::*;
-pub(crate) use review_threads::*;
-
-use delivery::deliver;
-use entity::{
-    enqueue, enqueue_entity, fetch_snapshot, merge, EntityKey, EntityKind, Entry, Mutation,
-    PendingOrigin, Record, RejectionCode, ThreadId,
+use vertebrae_chat_runtime::account_catalog::{
+    self as ac, CatalogContext, CatalogProject, CatalogSideEffects, Classification,
+    ClassificationTarget, LocalChatProjectHistory, LocalChatSessionIndexEntry, ReviewThread,
 };
 
-#[cfg(test)]
-use reconciliation::expected_diagnostic;
-use reconciliation::write_expected_diagnostic;
+#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThreadChanged {
+    pub project_id: String,
+    pub thread_id: Uuid,
+    pub thread: Option<ReviewThread>,
+}
 
-static SERIAL: Mutex<()> = Mutex::const_new(());
+#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThreadCatalogRecovered {
+    pub project_id: String,
+}
 
-use vertebrae_chat_runtime::account_catalog::{entity, update, Catalog};
-impl From<vertebrae_chat_runtime::account_catalog::CommandError> for CommandError {
-    fn from(_: vertebrae_chat_runtime::account_catalog::CommandError) -> Self {
-        error()
+#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThreadCatalogRecoveryNeeded {
+    pub project_id: String,
+}
+
+pub(crate) fn init_transport() {
+    ac::register_socket_resolver(|| {
+        crate::local_chat::uds_bridge::resolve_daemon_socket_path().ok()
+    });
+}
+
+pub(super) fn err(e: ac::CommandError) -> CommandError {
+    CommandError { message: e.message }
+}
+
+pub(crate) fn root_dir() -> Option<std::path::PathBuf> {
+    crate::local_daemon::worktree_directory()
+}
+
+pub(crate) fn projects(s: &AppState) -> Vec<CatalogProject> {
+    s.project_config
+        .get_projects()
+        .into_iter()
+        .map(|p| CatalogProject {
+            project_id: p.project_id,
+            slug: p.slug,
+            path: p.path,
+        })
+        .collect()
+}
+
+pub(crate) fn ctx(s: &AppState) -> CatalogContext<'_> {
+    CatalogContext {
+        client: &s.sacrum_client,
+        projects: projects(s),
+        root: root_dir(),
     }
 }
 
-fn error() -> CommandError {
-    CommandError {
-        message: "Chat catalog synchronization unavailable; local changes are retained.".into(),
-    }
-}
-
-fn key(project: &str, chat: &str) -> String {
-    format!("{project}/{chat}")
-}
-
-/// The GUI serializes catalog writers with SERIAL and index writers with INDEX_SERIAL.
-/// The application data directory is trusted and owned by this user.
-pub(super) fn durable_write(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
-    crate::local_chat::catalog_transport::write(path, bytes)
-}
-
-async fn lock_file(root: &Path, name: &str) -> Result<fs::File, CommandError> {
-    use fs2::FileExt;
-
-    let mut options = fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(root.join(name)).map_err(|err| CommandError {
-        message: format!("Could not open chat catalog lock {name}: {err}"),
-    })?;
-    // A closing GUI or another window's process can still own the disk lock.
-    // Give it time to finish without blocking the async runtime.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        match FileExt::try_lock_exclusive(&file) {
-            Ok(()) => return Ok(file),
-            Err(err)
-                if err.kind() == std::io::ErrorKind::WouldBlock
-                    && tokio::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            Err(err) => {
-                tracing::warn!(lock = name, error = %err, "chat_catalog_lock_failed");
-                return Err(CommandError {
-                    message: format!("Could not acquire chat catalog lock {name}: {err}"),
-                });
-            }
-        }
-    }
-}
-
-pub(crate) async fn lock_index(path: &Path) -> Result<fs::File, CommandError> {
-    lock_file(path.parent().ok_or_else(error)?, ".chat-index.lock").await
-}
-
-/// Cause of an on-disk replacement of the account-scoped catalog file.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum SaveTrigger {
-    LocalEdit,
-    HistoryMerge,
-    DeliveryBatch,
-    RecoveryExchange,
-    RealtimeCdc,
-    MigrationCheckpoint,
-    Classifications,
-    ReviewThreadEdit,
-    ReviewAnchorCleanup,
-    SchemaUpgrade,
-}
-
-impl SaveTrigger {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::LocalEdit => "local_edit",
-            Self::HistoryMerge => "history_merge",
-            Self::DeliveryBatch => "delivery_batch",
-            Self::RecoveryExchange => "recovery_exchange",
-            Self::RealtimeCdc => "realtime_cdc",
-            Self::MigrationCheckpoint => "migration_checkpoint",
-            Self::Classifications => "classifications",
-            Self::ReviewThreadEdit => "review_thread_edit",
-            Self::ReviewAnchorCleanup => "review_anchor_cleanup",
-            Self::SchemaUpgrade => "schema_upgrade",
-        }
-    }
-}
-
-/// Account-scoped catalog paired with its durable file path and dirty state.
-/// Routine commits are no-ops while `Clean`, guaranteeing unchanged paths never
-/// trigger disk replacements.
-struct DurableCatalog {
-    path: std::path::PathBuf,
-    catalog: Catalog,
-    pending: Mutation,
-    #[cfg(test)]
-    saves: Vec<(SaveTrigger, usize)>,
-}
-
-impl DurableCatalog {
-    fn load(path: std::path::PathBuf) -> Result<Self, CommandError> {
-        let (catalog, upgraded) = read_catalog_versioned(&path)?;
-        let mut store = Self {
-            path,
-            catalog,
-            pending: if upgraded {
-                Mutation::Changed
-            } else {
-                Mutation::Unchanged
+pub(crate) fn emit<R: tauri::Runtime>(app: &AppHandle<R>, fx: CatalogSideEffects) {
+    for c in fx.thread_changes {
+        let _ = app.emit(
+            "review-thread-changed",
+            ReviewThreadChanged {
+                project_id: c.project_id,
+                thread_id: c.thread_id,
+                thread: c.thread,
             },
-            #[cfg(test)]
-            saves: Vec::new(),
-        };
-        store.commit(SaveTrigger::SchemaUpgrade)?;
-        Ok(store)
-    }
-
-    fn cleanup_index(&self) -> Result<(), CommandError> {
-        migration::cleanup_index(self.path.parent().ok_or_else(error)?, &self.catalog)
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn catalog(&self) -> &Catalog {
-        &self.catalog
-    }
-
-    fn apply(&mut self, f: impl FnOnce(&mut Catalog) -> Mutation) -> Mutation {
-        let mutation = f(&mut self.catalog);
-        self.pending = self.pending.or(mutation);
-        mutation
-    }
-
-    fn commit(&mut self, trigger: SaveTrigger) -> Result<bool, CommandError> {
-        if self.pending == Mutation::Unchanged {
-            return Ok(false);
-        }
-        let bytes = storage::encode(&self.catalog)?;
-        durable_write(&self.path, &bytes)?;
-        tracing::info!(
-            trigger = trigger.as_str(),
-            bytes = bytes.len(),
-            "chat_catalog_saved"
         );
-        #[cfg(test)]
-        self.saves.push((trigger, bytes.len()));
-        self.pending = Mutation::Unchanged;
-        Ok(true)
     }
-
-    fn reload(&mut self) -> Result<(), CommandError> {
-        let reloaded = Self::load(self.path.clone())?;
-        self.catalog = reloaded.catalog;
-        self.pending = Mutation::Unchanged;
-        #[cfg(test)]
-        self.saves.extend(reloaded.saves);
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn take_saves(&mut self) -> Vec<(SaveTrigger, usize)> {
-        std::mem::take(&mut self.saves)
+    for project_id in fx.recovered_projects {
+        let _ = app.emit(
+            "review-thread-catalog-recovered",
+            ReviewThreadCatalogRecovered { project_id },
+        );
     }
 }
 
-#[cfg(test)]
-fn save(path: &Path, state: &Catalog) -> Result<(), CommandError> {
-    let bytes = storage::encode(state)?;
-    durable_write(path, &bytes)
+pub(crate) async fn load_classifications(
+    s: &AppState,
+    path: &str,
+    id: &str,
+) -> Result<(ClassificationTarget, Vec<Classification>), CommandError> {
+    ctx(s).load_classifications(path, id).await.map_err(err)
 }
 
-/// Write the reconciliation diagnostic `chat-catalog-<scope>.expected.json` on
-/// demand for external verification (for example `scripts/verify_chat_catalog.py`).
 #[tauri::command]
 #[specta::specta]
 pub async fn export_local_chat_catalog_diagnostic(
-    state: tauri::State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<String, CommandError> {
-    let access = CatalogAccess::open(&state).await?.ok_or_else(error)?;
-    let path = access.path(false).await?;
-    let store = DurableCatalog::load(path)?;
-    let expected_path = write_expected_diagnostic(store.path(), store.catalog())?;
-    Ok(expected_path.to_string_lossy().into_owned())
+    ctx(&state).export_diagnostic().await.map_err(err)
 }
 
-fn read_catalog_versioned(path: &Path) -> Result<(Catalog, bool), CommandError> {
-    match crate::local_chat::catalog_transport::read(path)? {
-        Some(bytes) => storage::decode_versioned(&bytes),
-        None => Ok((Catalog::default(), false)),
-    }
+#[tauri::command]
+#[specta::specta]
+pub async fn load_local_chat_project_history(
+    state: State<'_, AppState>,
+    project_id: String,
+    include_completed: bool,
+) -> Result<LocalChatProjectHistory, CommandError> {
+    ctx(&state)
+        .load_history(project_id, include_completed)
+        .await
+        .map_err(err)
 }
 
-fn load(path: &Path) -> Result<Catalog, CommandError> {
-    Ok(DurableCatalog::load(path.to_path_buf())?.catalog)
+#[tauri::command]
+#[specta::specta]
+pub async fn load_cached_local_chat_project_exclusions(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Vec<String>, CommandError> {
+    ctx(&state).load_exclusions(project_id).await.map_err(err)
 }
 
-fn installation(root: &Path) -> Result<String, CommandError> {
-    vertebrae_installer::installation_id_in(root).map_err(|_| error())
+#[tauri::command]
+#[specta::specta]
+pub async fn move_local_chat(
+    state: State<'_, AppState>,
+    chat_id: String,
+    source_path: String,
+    destination_id: String,
+    mutation_id: String,
+) -> Result<Vec<LocalChatSessionIndexEntry>, CommandError> {
+    ctx(&state)
+        .move_chat(chat_id, source_path, destination_id, mutation_id)
+        .await
+        .map_err(err)
 }
-
-/// A persisted report cannot restore a process that no longer exists.
-pub(crate) fn reset_inactive_activity(
-    sessions: &mut [LocalChatSessionIndexEntry],
-    live: &std::collections::HashSet<String>,
-) -> Vec<String> {
-    let mut changed = Vec::new();
-
-    for session in sessions {
-        if session.activity_status == LocalChatActivityStatus::Working
-            && !live.contains(&session.id)
-        {
-            session.activity_status = LocalChatActivityStatus::Idle;
-            changed.push(session.id.clone());
-        }
-    }
-
-    changed
-}
-
-/// Full recovery: read every page, merge it, then deliver pending writes.
-/// Reserved for migration and repair.
-async fn exchange(
-    client: &GraphqlClient,
-    project: &str,
-    machine: &str,
-    store: &mut DurableCatalog,
-) -> Result<Recovery, CommandError> {
-    let (snapshot, threads) = tokio::try_join!(
-        fetch_snapshot(client, project, machine, EntityKind::Chat),
-        fetch_snapshot(client, project, machine, EntityKind::Thread),
-    )?;
-    let entries = threads.into_values().chain(snapshot.values().cloned());
-    let _ = store.observe(project, entries);
-    let _ = store.apply(|catalog| storage::retry_rejections(catalog, project));
-    store.commit(SaveTrigger::RecoveryExchange)?;
-    let delivered = deliver(client, project, machine, store).await?;
-    Ok(Recovery {
-        snapshot,
-        delivered,
-    })
-}
-
-struct Recovery {
-    snapshot: BTreeMap<EntityKey, Entry>,
-    delivered: usize,
-}
-
-fn root() -> Result<std::path::PathBuf, CommandError> {
-    let root = crate::local_daemon::worktree_directory()
-        .map(Ok)
-        .unwrap_or_else(vertebrae_installer::data_dir)
-        .map_err(|_| error())?;
-    fs::create_dir_all(&root).map_err(|_| error())?;
-    Ok(root)
-}
-
-fn state_path(root: &Path, scope: &str) -> std::path::PathBuf {
-    root.join(format!("chat-catalog-{scope}.json"))
-}
-
-async fn scope_identity(
-    root: &Path,
-    client: &GraphqlClient,
-    machine: &str,
-    online: bool,
-) -> Result<String, CommandError> {
-    let path = root.join("chat-catalog-accounts.json");
-    let mut aliases = read_mapping(&path)?;
-
-    // Known authenticated credentials resolve offline without a network round
-    // trip. This also lets pending edits reach disk before reconnect attempts.
-    if let Some(scope) = aliases.get(client.connection_identity()) {
-        return Ok(scope.clone());
-    }
-
-    if !online {
-        return Err(error());
-    }
-
-    let response = client.execute::<Value>(
-        "mutation RegisterChatInstallation($id:Uuid4!){registerChatInstallation(installationId:$id){id userId}}",
-        json!({"id": machine}), "registerChatInstallation",
-    ).await.map_err(|_| error())?;
-    let user = response["userId"].as_str().ok_or_else(error)?;
-    let owner = format!("{}/{user}", client.backend_identity());
-    let scope = format!("{:x}", Sha256::digest(owner.as_bytes()));
-    aliases.insert(client.connection_identity().into(), scope.clone());
-    durable_write(&path, &serde_json::to_vec(&aliases).map_err(|_| error())?)?;
-    Ok(scope)
-}
-
-/// One serialized read or write of the account-scoped catalog.
-struct CatalogAccess {
-    _serial: tokio::sync::MutexGuard<'static, ()>,
-    _disk: fs::File,
-    root: std::path::PathBuf,
-    client: std::sync::Arc<GraphqlClient>,
-    machine: String,
-}
-
-impl CatalogAccess {
-    async fn open(state: &AppState) -> Result<Option<Self>, CommandError> {
-        let _serial = SERIAL.lock().await;
-        let Some(client) = state.sacrum_client.read().await.clone() else {
-            return Ok(None);
-        };
-        let root = root()?;
-        let _disk = lock_file(&root, ".chat-catalog.lock").await?;
-        let machine = installation(&root)?;
-        Ok(Some(Self {
-            _serial,
-            _disk,
-            root,
-            client,
-            machine,
-        }))
-    }
-
-    async fn path(&self, online: bool) -> Result<std::path::PathBuf, CommandError> {
-        let scope = scope_identity(&self.root, &self.client, &self.machine, online).await?;
-        Ok(state_path(&self.root, &scope))
-    }
-}
-
-/// Register a new credential before the first offline edit or CDC event.
-/// Known credentials hydrate entirely from the cached scope.
-pub(crate) async fn hydrate_cached(
-    state: &AppState,
-    sessions: &mut Vec<LocalChatSessionIndexEntry>,
-) -> Result<(), CommandError> {
-    let Some(access) = CatalogAccess::open(state).await? else {
-        return Ok(());
-    };
-    let ownership = read_ownership(&access.root)?;
-    let Ok(scope) = scope_identity(&access.root, &access.client, &access.machine, true).await
-    else {
-        sessions.retain(|session| !ownership.contains_key(&session.id));
-        return Ok(());
-    };
-    sessions.retain(|session| {
-        ownership
-            .get(&session.id)
-            .is_none_or(|owner| owner == &scope)
-    });
-    let catalog = load(&state_path(&access.root, &scope))?;
-    for project in state.project_config.get_projects() {
-        hydrate_snapshot(&catalog, &project.project_id, &project.path, sessions);
-    }
-    Ok(())
-}
-
-fn read_ownership(root: &Path) -> Result<BTreeMap<String, String>, CommandError> {
-    read_mapping(&root.join("chat-catalog-ownership.json"))
-}
-
-fn read_mapping(path: &Path) -> Result<BTreeMap<String, String>, CommandError> {
-    match crate::local_chat::catalog_transport::read(path)? {
-        Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| error()),
-        None => Ok(BTreeMap::new()),
-    }
-}
-
-/// Delivery failures keep their intents on disk for the next attempt.
-async fn deliver_or_log(
-    client: &GraphqlClient,
-    project: &str,
-    machine: &str,
-    store: &mut DurableCatalog,
-) {
-    if deliver(client, project, machine, store).await.is_err() {
-        store.catalog().offline(project);
-    }
-}
-
-impl DurableCatalog {
-    fn observe(&mut self, project: &str, entries: impl IntoIterator<Item = Entry>) -> Mutation {
-        self.apply(|catalog| {
-            entries
-                .into_iter()
-                .fold(Mutation::Unchanged, |changed, entry| {
-                    changed.or(merge(catalog, project, entry))
-                })
-        })
-    }
-}
-
-pub(crate) enum SyncRequest<'a> {
-    Recover,
-    Edit {
-        deleted_ids: &'a [String],
-        changed_ids: Option<&'a [String]>,
-    },
-}
-
-enum ProjectSync {
-    Delivered,
-    Recovered,
-    Offline,
-}
-
-impl CatalogAccess {
-    async fn claim_sessions(
-        &self,
-        sessions: &mut Vec<LocalChatSessionIndexEntry>,
-    ) -> Result<DurableCatalog, CommandError> {
-        let identity = scope_identity(&self.root, &self.client, &self.machine, true).await?;
-        let store = DurableCatalog::load(state_path(&self.root, &identity))?;
-        let mut ownership = read_ownership(&self.root)?;
-        let before = ownership.len();
-        sessions.retain(|session| {
-            ownership
-                .entry(session.id.clone())
-                .or_insert_with(|| identity.clone())
-                == &identity
-        });
-
-        if ownership.len() != before {
-            let path = self.root.join("chat-catalog-ownership.json");
-            durable_write(&path, &serde_json::to_vec(&ownership).map_err(|_| error())?)?;
-        }
-        Ok(store)
-    }
-
-    async fn check_connection(&self, state: &AppState) -> Result<(), CommandError> {
-        let current = state.sacrum_client.read().await;
-        current
-            .as_ref()
-            .filter(|client| client.connection_identity() == self.client.connection_identity())
-            .map(|_| ())
-            .ok_or_else(error)
-    }
-}
-
-pub(crate) async fn synchronize(
-    state: &AppState,
-    app: &tauri::AppHandle,
-    sessions: &mut Vec<LocalChatSessionIndexEntry>,
-    request: SyncRequest<'_>,
-) -> Result<(), CommandError> {
-    if let Some(access) = CatalogAccess::open(state).await? {
-        access.sync(state, app, sessions, request).await?;
-    }
-    Ok(())
-}
-
-impl CatalogAccess {
-    async fn sync(
-        &self,
-        state: &AppState,
-        app: &tauri::AppHandle,
-        sessions: &mut Vec<LocalChatSessionIndexEntry>,
-        request: SyncRequest<'_>,
-    ) -> Result<DurableCatalog, CommandError> {
-        let mut store = self.claim_sessions(sessions).await?;
-        let projects = state.project_config.get_projects();
-        let unmapped: Vec<_> = sessions
-            .iter()
-            .filter(|s| {
-                !projects
-                    .iter()
-                    .any(|p| s.project_path.as_deref() == Some(p.path.as_str()))
-            })
-            .map(|s| s.id.clone())
-            .collect();
-        let _ = store.apply(|catalog| catalog.set_unmapped(unmapped));
-
-        for project in &projects {
-            let id = &project.project_id;
-            let before = review_threads::thread_changes(store.catalog(), id);
-            let local: Vec<_> = sessions
-                .iter()
-                .filter(|s| s.project_path.as_deref() == Some(project.path.as_str()))
-                .collect();
-
-            let _ = store
-                .apply(|catalog| apply_local_projection(catalog, &self.root, id, &local, &request));
-            store.commit(SaveTrigger::LocalEdit)?;
-
-            let outcome =
-                sync_project(&self.client, id, &self.machine, &mut store, &request).await?;
-            self.check_connection(state).await?;
-            review_threads::publish_thread_changes(app, id, before, &mut store).await;
-
-            if matches!(outcome, ProjectSync::Recovered) {
-                review_threads::recover_anchor_cleanup(&mut store, id).await;
-                review_threads::publish_thread_recovered(app, id);
-            }
-
-            // Rebuild visible summaries while retaining local-only sidecars.
-            if matches!(request, SyncRequest::Recover) {
-                hydrate_snapshot(store.catalog(), id, &project.path, sessions);
-            }
-        }
-
-        store.commit(SaveTrigger::LocalEdit)?;
-        Ok(store)
-    }
-}
-
-/// Apply one project's local session projections and explicit deletions to the
-/// in-memory catalog, reporting whether the durable catalog changed.
-fn apply_local_projection(
-    catalog: &mut Catalog,
-    root: &Path,
-    project_id: &str,
-    local: &[&LocalChatSessionIndexEntry],
-    request: &SyncRequest<'_>,
-) -> Mutation {
-    let mut changed = Mutation::Unchanged;
-
-    // Queue explicit edits and previously unseen legacy sessions.
-    for session in local {
-        let id = key(project_id, &session.id);
-        let chat = EntityKey::chat(&session.id);
-        if catalog.other_chat_owner(project_id, &chat).is_some() {
-            continue;
-        }
-
-        let inventory = migration::inventory_annotations(root, &session.id)
-            .unwrap_or_else(|_| migration::AnnotationInventory::unavailable());
-        changed = changed.or(update(&mut catalog.annotations, id.clone(), inventory));
-        let edited = match request {
-            SyncRequest::Recover => false,
-            SyncRequest::Edit { changed_ids, .. } => {
-                changed_ids.is_none_or(|ids| ids.contains(&session.id))
-            }
-        };
-        if edited || !catalog.sidecars.contains_key(&id) {
-            changed = changed.or(update(
-                &mut catalog.sidecars,
-                id.clone(),
-                migration::from_session(session),
-            ));
-        }
-
-        let current = catalog.record(project_id, &chat);
-        let absent = current.is_none();
-        let import_payload = project_session(session, current);
-        if delivery::parent_deleted(catalog, project_id, &chat, &import_payload) {
-            if catalog.migration.pending.remove(&id).is_some() {
-                changed = Mutation::Changed;
-            }
-            continue;
-        }
-        changed = changed.or(migration::queue(catalog, &id, import_payload.clone()));
-
-        if edited || absent {
-            changed = changed.or(enqueue(catalog, project_id, &session.id, import_payload));
-            if absent && !edited {
-                changed = changed.or(catalog
-                    .upsert(project_id, &chat)
-                    .set_origin(PendingOrigin::LegacyImport));
-            }
-        }
-    }
-
-    // Only explicit deletions create tombstones.
-    if let SyncRequest::Edit { deleted_ids, .. } = request {
-        for id in *deleted_ids {
-            let Some(record) = catalog.chat(project_id, id) else {
-                continue;
-            };
-            let mut payload = record.visible().clone();
-            payload["deleted"] = json!(true);
-            payload["status"] = json!("idle");
-            changed = changed.or(enqueue(catalog, project_id, id, payload));
-        }
-    }
-
-    changed
-}
-
-/// Network step of one project. Saves (`SyncRequest::Edit`) deliver only the
-/// outbox, so write acknowledgements and unaffected projects never cause a
-/// catalog scan. Full reads are reserved for recovery (`SyncRequest::Recover`)
-/// and migration verification.
-async fn sync_project(
-    client: &GraphqlClient,
-    project: &str,
-    machine: &str,
-    store: &mut DurableCatalog,
-    request: &SyncRequest<'_>,
-) -> Result<ProjectSync, CommandError> {
-    let outcome = match request {
-        SyncRequest::Edit { .. } => deliver(client, project, machine, store).await.map(|_| None),
-        SyncRequest::Recover => exchange(client, project, machine, store).await.map(Some),
-    };
-
-    let Ok(recovery) = outcome else {
-        store.catalog().offline(project);
-        let _ = store.cleanup_index();
-        store.reload()?;
-        return Ok(ProjectSync::Offline);
-    };
-
-    let verified = match &recovery {
-        None => store.cleanup_index(),
-        Some(recovered) => {
-            let snapshot = (recovered.delivered == 0).then_some(&recovered.snapshot);
-            migration::finish(client, project, machine, store, snapshot).await
-        }
-    };
-    if verified.is_err() {
-        tracing::info!("chat_catalog_migration_pending");
-        store.reload()?;
-    }
-    Ok(match recovery {
-        Some(_) => ProjectSync::Recovered,
-        None => ProjectSync::Delivered,
-    })
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct CatalogChange {
-    pub project_id: String,
-    pub installation_id: String,
-    pub chat_id: String,
-    pub revision: u64,
-    pub payload: Value,
-}
-
-/// Visible result of a merged CDC entry; `session` is `None` for a tombstone.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CatalogEntryChanged {
-    pub session_id: String,
-    pub session: Option<LocalChatSessionIndexEntry>,
-}
-
-/// Durably merge a CDC entry into the account-scoped cache. Returns the
-/// visible update to publish, or `None` when the entry is unrelated, already
-/// applied (including own-write echoes) or leaves the visible projection
-/// unchanged. Never reads the remote catalog.
-pub(crate) async fn apply_change<R: tauri::Runtime>(
-    state: &AppState,
-    app: &tauri::AppHandle<R>,
-    connection_id: &str,
-    change: CatalogChange,
-) -> Result<Option<CatalogEntryChanged>, CommandError> {
-    let Some(access) = CatalogAccess::open(state).await? else {
-        return Ok(None);
-    };
-    if access.client.connection_identity() != connection_id {
-        return Ok(None);
-    }
-    let Some(project) = change_scope(
-        &change,
-        &access.machine,
-        state.project_config.get_projects(),
-    ) else {
-        return Ok(None);
-    };
-    // Unknown credentials cannot resolve another account's catalog.
-    let Ok(path) = access.path(false).await else {
-        return Ok(None);
-    };
-    let mut store = DurableCatalog::load(path)?;
-    let before = review_threads::thread_changes(store.catalog(), &project.project_id);
-    let update = apply_chat_entry(&mut store, &project.project_id, &project.path, change)?;
-    review_threads::publish_thread_changes(app, &project.project_id, before, &mut store).await;
-    Ok(update)
-}
-
-/// The configured project an entry belongs to, if it targets this installation.
-fn change_scope(
-    change: &CatalogChange,
-    machine: &str,
-    projects: Vec<crate::project_config::SavedProject>,
-) -> Option<crate::project_config::SavedProject> {
-    if change.installation_id != machine {
-        return None;
-    }
-    configured_project(projects, &change.project_id)
-}
-
-fn project_id_for_path(state: &AppState, project_path: &str) -> Result<String, CommandError> {
-    state
-        .project_config
-        .get_projects()
-        .into_iter()
-        .find(|p| p.path == project_path)
-        .map(|p| p.project_id)
-        .ok_or_else(error)
-}
-
-fn configured_project(
-    projects: Vec<crate::project_config::SavedProject>,
-    project_id: &str,
-) -> Option<crate::project_config::SavedProject> {
-    projects.into_iter().find(|p| p.project_id == project_id)
-}
-
-fn apply_chat_entry(
-    store: &mut DurableCatalog,
-    project_id: &str,
-    project_path: &str,
-    change: CatalogChange,
-) -> Result<Option<CatalogEntryChanged>, CommandError> {
-    let id = key(project_id, &change.chat_id);
-    let hidden = delivery::is_discussion(&change.payload)
-        || store
-            .catalog()
-            .chat(project_id, &change.chat_id)
-            .is_some_and(|record| delivery::is_discussion(record.visible()));
-    if !apply_entry(
-        store,
-        project_id,
-        Entry {
-            id: EntityKey::chat(&change.chat_id),
-            revision: change.revision,
-            payload: change.payload,
-        },
-    )? || hidden
-    {
-        return Ok(None);
-    }
-    let record = store
-        .catalog()
-        .chat(project_id, &change.chat_id)
-        .ok_or_else(error)?;
-    let sidecar = store.catalog().sidecars.get(&id);
-    let session = match hydrate_record(&change.chat_id, record, project_path, None, sidecar) {
-        Hydrated::Deleted => None,
-        Hydrated::Session(session) => Some(*session),
-        Hydrated::Invalid => return Ok(None),
-    };
-    Ok(Some(CatalogEntryChanged {
-        session_id: change.chat_id,
-        session,
-    }))
-}
-
-/// Merge a CDC row and report whether the visible payload changed.
-fn apply_entry(
-    store: &mut DurableCatalog,
-    project: &str,
-    entry: Entry,
-) -> Result<bool, CommandError> {
-    let id = entry.id.clone();
-    let previous = store
-        .catalog()
-        .record(project, &id)
-        .map(|record| record.visible().clone());
-    #[cfg(test)]
-    if !store.observe(project, [entry]).is_changed() {
-        return Ok(false);
-    }
-    #[cfg(test)]
-    store.commit(SaveTrigger::RealtimeCdc)?;
-    #[cfg(not(test))]
-    {
-        store.commit(SaveTrigger::RealtimeCdc)?;
-        if !crate::local_chat::catalog_transport::merge(store.path(), project, entry)? {
-            return Ok(false);
-        }
-        store.reload()?;
-    }
-
-    let record = store.catalog().record(project, &id).ok_or_else(error)?;
-    if previous.as_ref() == Some(record.visible()) {
-        return Ok(false);
-    }
-    tracing::info!(
-        entity_id = %id,
-        kind = id.kind().field(),
-        revision = record.remote.revision,
-        "chat_catalog_cdc_applied"
-    );
-    Ok(true)
-}
-
-pub(crate) async fn save_pending(
-    state: &AppState,
-    app: &tauri::AppHandle,
-    path: &Path,
-    index: &mut crate::local_chat::session_projection::LocalChatSessionIndex,
-    input: crate::local_chat::session_projection::SaveLocalChatSessionIndexInput,
-) -> Result<bool, CommandError> {
-    let previous = std::mem::take(&mut index.sessions);
-    index.sessions = input.sessions;
-    // Older clients send full snapshots without changedIds. For a delta,
-    // retain other pending sessions even while no account is configured.
-    if input.changed_ids.is_some() {
-        let supplied: BTreeSet<_> = index.sessions.iter().map(|row| row.id.clone()).collect();
-        index.sessions.extend(
-            previous
-                .iter()
-                .filter(|row| !supplied.contains(&row.id) && !input.deleted_ids.contains(&row.id))
-                .cloned(),
-        );
-    }
-    let Some(access) = CatalogAccess::open(state).await? else {
-        return Ok(false);
-    };
-    let edit = SyncRequest::Edit {
-        deleted_ids: &input.deleted_ids,
-        changed_ids: input.changed_ids.as_deref(),
-    };
-    let store = access.sync(state, app, &mut index.sessions, edit).await?;
-    let scope = scope_identity(&access.root, &access.client, &access.machine, false).await?;
-    let ownership = read_ownership(&access.root)?;
-    let deleted = &input.deleted_ids;
-    merge_sidecars(&mut index.sessions, previous, deleted, &ownership, &scope);
-    index
-        .sessions
-        .retain(|session| !migration::can_retire(store.catalog(), session));
-    index.write_pending(path)?;
-    Ok(true)
-}
-
-fn merge_sidecars(
-    sessions: &mut Vec<LocalChatSessionIndexEntry>,
-    previous: Vec<LocalChatSessionIndexEntry>,
-    deleted: &[String],
-    ownership: &BTreeMap<String, String>,
-    scope: &str,
-) {
-    for old in previous {
-        if sessions.iter().any(|s| s.id == old.id) {
-            continue;
-        }
-        if ownership.get(&old.id).is_some_and(|owner| owner == scope) && deleted.contains(&old.id) {
-            continue;
-        }
-
-        sessions.push(old);
-    }
-}
-
-#[cfg(test)]
-#[allow(unused_must_use)]
-mod tests;

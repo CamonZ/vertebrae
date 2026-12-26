@@ -1,4 +1,3 @@
-import { CheckoutPicker } from "./CheckoutPicker";
 import { paneAttributes } from "../../panes/paneAttributes";
 import { phaseOf } from "../../chat/sessionPhase";
 import { hasOlder, replayBusy } from "../../chat/replay";
@@ -38,8 +37,10 @@ import {
   useRef,
 } from "react";
 import { useChatSession } from "../../hooks/useChatSession";
+import { useCheckoutRecovery } from "../../hooks/localChatCheckout";
 import { useChatStore } from "../../stores/chatStore";
 import { useChatAssociation } from "../../hooks/useChatAssociation";
+import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
 import { chatBranchOf, savedPrOf } from "../../query/prLinks";
@@ -126,9 +127,13 @@ export function ChatWindow({
     return !!phase.backend && !["closing", "closed", "error"].includes(phase.kind);
   });
   const chat = useChatSession(sessionId);
+  const checkoutError = useCheckoutRecovery(sessionId, chat.session, () => {
+    void chat.closeLocalChatSession({ markClosed: false });
+  });
   const attention = useChatAttention(sessionId);
   useMarkChatTurnViewed(sessionId, isForegroundPane);
   const association = useChatAssociation(sessionId);
+  const linkedTaskKey = useCachedTaskKey(association.record.ticketId);
   const loadOlderReplayMessages = useChatStore(
     (state) => state.loadOlderReplayMessages
   );
@@ -319,13 +324,11 @@ export function ChatWindow({
           association.record.ticketId
             ? {
                 id: association.record.ticketId,
+                key: linkedTaskKey,
                 level: association.record.entityLevel ?? "ticket",
               }
             : null
         }
-        checkoutPicker={chat.session.projectPath && !chat.session.discussion ? (
-          <CheckoutPicker key={sessionId} session={chat.session} closeBackend={() => chat.closeLocalChatSession({ markClosed: false })} />
-        ) : null}
         worktree={
           ownWorktreePath && worktreeSlug
             ? { slug: worktreeSlug, path: ownWorktreePath }
@@ -463,6 +466,11 @@ export function ChatWindow({
               draft={gateDraft}
               attempt={gateStatus.attempt}
             />
+          )}
+          {checkoutError && (
+            <div className="hc-checkout-error" role="alert" data-testid="local-chat-checkout-error">
+              {checkoutError}
+            </div>
           )}
           {comments.preparedChain.error && (
             <div role="alert">

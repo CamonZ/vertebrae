@@ -2,7 +2,7 @@
 use crate::IntelligenceError;
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -187,14 +187,7 @@ pub async fn classify_cached(
 }
 
 /// Only hashes and successful per-invocation decisions cross the catalog boundary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Classification {
-    pub tool_id: String,
-    pub input_hash: String,
-    pub classifier_fingerprint: String,
-    pub labels: Vec<String>,
-}
+pub use vertebrae_chat_runtime::account_catalog::Classification;
 
 pub fn digest(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))

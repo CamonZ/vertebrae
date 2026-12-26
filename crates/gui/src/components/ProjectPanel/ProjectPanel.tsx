@@ -1,7 +1,7 @@
 import type { SavedProject } from "../../bindings";
 import { FixError } from "../../machineSetup/FixParts";
 import { FolderPath } from "../AddProject/FolderPath";
-import { prefixProblem } from "../AddProject/ticketPrefix";
+import { prefixFieldError } from "../AddProject/ticketPrefix";
 import { DraftPanel, type DraftPanelExit } from "../panels/DraftPanel";
 import { useHomeDirectory } from "../ProjectSwitcher/useHomeDirectory";
 import { TextField } from "../StepPanel/fields";
@@ -16,7 +16,7 @@ function PrefixSection({ form }: { form: ProjectNumberingForm }) {
   if (!numbering) return <p role="status" className="text-secondary text-[var(--color-fg-mute)]">Loading ticket prefix…</p>;
 
   const locked = isPrefixLocked(numbering);
-  const problem = prefixProblem(prefix);
+  const { error, errorRole, isRemote } = prefixFieldError(prefix, saveError);
 
   return (
     <fieldset disabled={form.saving} className="flex min-w-0 flex-col gap-4">
@@ -25,15 +25,16 @@ function PrefixSection({ form }: { form: ProjectNumberingForm }) {
         value={prefix}
         autoFocus={!locked}
         readOnly={locked}
-        help={problem || confirming ? undefined : numberingHelp(numbering, prefix)}
-        error={problem}
+        help={error || confirming ? undefined : numberingHelp(numbering, prefix)}
+        error={error}
+        errorRole={errorRole}
         onChange={form.edit}
       />
 
       {confirming && (
         <ConfirmNumbering prefix={prefix} count={numbering.ticket_count} onConfirm={form.save} onCancel={form.cancelConfirm} />
       )}
-      {saveError && <FixError message={saveError} />}
+      {saveError && !isRemote && <FixError message={saveError} />}
     </fieldset>
   );
 }

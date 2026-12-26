@@ -59,8 +59,14 @@ pub async fn classify_chat_turn_attention(
     .await;
 
     if let (Some(record), Some((target, _))) = (judgement.store, persisted) {
-        if target.store(&state, &app, vec![record]).await.is_err() {
-            tracing::warn!(target: attention::LOG_TARGET, event = "store_failed", chat_id = %input.session_id);
+        match target
+            .store(&super::catalog_adapter::ctx(&state), vec![record])
+            .await
+        {
+            Ok(fx) => super::catalog_adapter::emit(&app, fx),
+            Err(_) => {
+                tracing::warn!(target: attention::LOG_TARGET, event = "store_failed", chat_id = %input.session_id);
+            }
         }
     }
     Ok(judgement.attention)

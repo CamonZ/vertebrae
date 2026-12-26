@@ -270,7 +270,10 @@ impl From<ServiceError> for HostError {
             | ServiceError::ValidationFailed { .. }
             | ServiceError::CyclicDependency
             | ServiceError::InvalidInput(_)
-            | ServiceError::HumanInputRejected(_) => HostErrorKind::Invalid,
+            | ServiceError::HumanInputRejected(_)
+            | ServiceError::InvalidTaskKey { .. }
+            | ServiceError::InvalidKeyPrefix { .. }
+            | ServiceError::KeyPrefixImmutable { .. } => HostErrorKind::Invalid,
             ServiceError::ApiError { .. }
             | ServiceError::NetworkError(_)
             | ServiceError::ConfigError(_) => HostErrorKind::Transport,

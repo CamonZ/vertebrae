@@ -771,4 +771,39 @@ mod tests {
         assert_eq!(draft["values"]["approved"], true);
         assert_eq!(draft["complete"], false);
     }
+
+    #[test]
+    fn task_created_and_updated_events_carry_nullable_number_and_key() {
+        use vertebrae_core::fixture_id as id;
+        let task_id = id("task-keyed");
+        let project_id = id("proj-keyed");
+
+        for (event_name, change_type, number, key) in [
+            ("task_created", "Created", Some(12u32), Some("VTB-12")),
+            ("task_updated", "Updated", Some(42u32), Some("VTB-42")),
+            ("task_created", "Created", None, None),
+            ("task_updated", "Updated", None, None),
+        ] {
+            let row = json!({
+                "id": task_id,
+                "project_id": project_id,
+                "number": number,
+                "key": key,
+                "title": "Readable key task",
+                "level": "ticket",
+                "archived": false,
+                "inserted_at": "2026-10-19T12:00:00Z",
+                "updated_at": "2026-10-19T12:00:03Z"
+            });
+            let (channel, event) = projected(event_name, row);
+            assert_eq!(channel, "task-changed-event");
+            assert_eq!(event["change_type"], change_type);
+            assert_eq!(event["task"]["id"], task_id);
+            assert_eq!(
+                event["task"].get("number").and_then(Value::as_u64),
+                number.map(u64::from)
+            );
+            assert_eq!(event["task"].get("key").and_then(Value::as_str), key);
+        }
+    }
 }

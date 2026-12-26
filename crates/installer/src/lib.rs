@@ -55,10 +55,12 @@ pub use service::{
     service_status_for_installation, uninstall_service,
 };
 pub use update_machine::{
-    ApprovedUpdateCallbacks, ApprovedUpdateContext, DaemonLifecycleOutcome, DaemonOwner,
-    DurableJournalRecord, MAX_REPAIR_TRIES, RecoveryTraceWriter, UpdateJournalStore,
-    UpdateMachineState, UpdatePhase, UpdatePreconditions, UpdateTransactionMachine, WorkspaceItem,
-    default_update_journal_dir, execute_approved_update_transaction, finish_activation,
-    finish_startup_refresh, inspect_daemon_registration, reconcile_daemon_service,
-    restore_daemon_after_rollback, rollback_failure,
+    ApprovedUpdateCallbacks, ApprovedUpdateContext, DAEMON_HOST_LOCK_FILENAME,
+    DaemonLifecycleOutcome, DaemonOwner, DurableJournalRecord, MAX_REPAIR_TRIES,
+    RecoveryTraceWriter, StartupDaemonRegistration, UpdateJournalStore, UpdateMachineState,
+    UpdatePhase, UpdatePreconditions, UpdateTransactionMachine, WorkspaceItem,
+    default_update_journal_dir, drain_detached_daemon_with, execute_approved_update_transaction,
+    finish_activation, finish_startup_refresh, finish_startup_refresh_with_drain,
+    host_lock_is_free, inspect_daemon_registration, inspect_startup_daemon_registration,
+    reconcile_daemon_service, restore_daemon_after_rollback, rollback_failure,
 };

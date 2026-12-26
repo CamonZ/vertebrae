@@ -38,19 +38,24 @@ export function taskMatchesFilter(task: Task, filter: TaskFilterOptions | null, 
   return matchesHierarchy(task, filter) && matchesTextAndTags(task, filter) && matchesLocation(task, filter, location);
 }
 
+const PRESERVED_TASK_FIELDS = [
+  "number",
+  "key",
+  "sections",
+  "refs",
+  "dependency_ids",
+  "tags",
+] as const;
+
 export function mergeTask(existing: Task, task: Task): Task {
-  const sections = task.sections ?? existing.sections;
-  const refs = task.refs ?? existing.refs;
-  const dependency_ids = task.dependency_ids ?? existing.dependency_ids;
-  const tags = task.tags ?? existing.tags;
-  return {
-    ...existing,
-    ...task,
-    ...(sections !== undefined && { sections }),
-    ...(refs !== undefined && { refs }),
-    ...(dependency_ids !== undefined && { dependency_ids }),
-    ...(tags !== undefined && { tags }),
-  };
+  const merged: Task = { ...existing, ...task };
+  for (const field of PRESERVED_TASK_FIELDS) {
+    const value = task[field] ?? existing[field];
+    if (value !== undefined) {
+      (merged as Record<string, unknown>)[field] = value;
+    }
+  }
+  return merged;
 }
 
 export const mergeLatestTask = (existing: Task, incoming: Task): Task =>

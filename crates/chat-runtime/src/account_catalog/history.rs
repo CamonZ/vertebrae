@@ -1,24 +1,14 @@
 use super::*;
 
-#[derive(Default, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalChatProjectHistory {
-    pub(super) sessions: Vec<LocalChatSessionIndexEntry>,
-    pub(super) excluded_ids: Vec<String>,
-}
-
 /// Read one project's history without reconciling missing rows as deletions.
 /// `include_completed: false` hides chats linked to completed tasks.
-#[tauri::command]
-#[specta::specta]
 pub async fn load_local_chat_project_history(
-    state: tauri::State<'_, AppState>,
+    ctx: &CatalogContext<'_>,
     project_id: String,
     include_completed: bool,
 ) -> Result<LocalChatProjectHistory, CommandError> {
-    let project =
-        configured_project(state.project_config.get_projects(), &project_id).ok_or_else(error)?;
-    let Some(access) = CatalogAccess::open(&state).await? else {
+    let project = configured_project(ctx.projects.clone(), &project_id).ok_or_else(error)?;
+    let Some(access) = CatalogAccess::open(ctx).await? else {
         return Ok(LocalChatProjectHistory::default());
     };
     let path = access.path(true).await?;
@@ -45,9 +35,7 @@ pub async fn load_local_chat_project_history(
     )
     .await?;
 
-    // Let writes and CDC proceed during pagination, then merge against the
-    // latest durable revision. An omission says nothing about a new local row.
-    let access = CatalogAccess::open(&state).await?.ok_or_else(error)?;
+    let access = CatalogAccess::open(ctx).await?.ok_or_else(error)?;
     if access.client.connection_identity() != client.connection_identity() {
         return Err(error());
     }
@@ -57,13 +45,11 @@ pub async fn load_local_chat_project_history(
 
 /// Chats the last active-only history read hid, read from disk without
 /// contacting Sacrum. Empty until the project's first history read.
-#[tauri::command]
-#[specta::specta]
 pub async fn load_cached_local_chat_project_exclusions(
-    state: tauri::State<'_, AppState>,
+    ctx: &CatalogContext<'_>,
     project_id: String,
 ) -> Result<Vec<String>, CommandError> {
-    let Some(access) = CatalogAccess::open(&state).await? else {
+    let Some(access) = CatalogAccess::open(ctx).await? else {
         return Ok(vec![]);
     };
     let Ok(path) = access.path(false).await else {
@@ -75,7 +61,7 @@ pub async fn load_cached_local_chat_project_exclusions(
         .unwrap_or_default())
 }
 
-pub(super) struct HistoryQuery<'a> {
+pub(crate) struct HistoryQuery<'a> {
     project: &'a str,
     path: &'a str,
     include_completed: bool,
@@ -83,7 +69,7 @@ pub(super) struct HistoryQuery<'a> {
 }
 
 impl<'a> HistoryQuery<'a> {
-    pub(super) fn begin(
+    pub(crate) fn begin(
         catalog: &Catalog,
         project: &'a str,
         path: &'a str,
@@ -98,7 +84,7 @@ impl<'a> HistoryQuery<'a> {
         }
     }
 
-    pub(super) fn merge(
+    pub(crate) fn merge(
         mut self,
         store: &mut DurableCatalog,
         snapshot: BTreeMap<EntityKey, Entry>,

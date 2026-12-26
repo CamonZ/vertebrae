@@ -206,49 +206,122 @@ fn main_with_config(
     primary.next().is_none().then_some(main)
 }
 
-// A prunable Git entry can still identify a deleted execution directory.
-// Never infer repository identity from a checkout name or a shared parent.
-fn deleted_checkout_main(path: &str, settings: &VertebraeConfigFile) -> Option<String> {
-    let deadline = Instant::now() + GIT_TIMEOUT;
-    for project in settings.projects.values() {
-        let root = Path::new(&project.path);
-        if !root.join(".git").exists() {
-            continue;
-        }
-        let Ok(raw) = git_worktree_list(root, deadline) else {
-            continue;
-        };
-        if raw
-            .split(|b| *b == 0)
-            .any(|field| field.strip_prefix(b"worktree ") == Some(path.as_bytes()))
-        {
-            return main_chat_worktree(root.to_str()?).map(|w| w.path);
-        }
-    }
-    None
+enum DirectoryProbe {
+    LiveDir,
+    ConfirmedRemoved,
+    PermissionDenied,
+    IoError(String),
 }
 
-pub(super) fn choices(
-    project: &str,
-    anchor: Option<&str>,
-    config: Option<&VertebraeConfigFile>,
-) -> Option<Vec<AssociationWorktree>> {
-    let main = main_with_config(project, config)
-        .map(|w| w.path)
-        .or_else(|| {
-            if Path::new(project).exists() {
-                return None;
+fn probe_directory(path: &Path) -> DirectoryProbe {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => DirectoryProbe::LiveDir,
+        Ok(_) => DirectoryProbe::ConfirmedRemoved,
+        Err(err) => {
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) {
+                DirectoryProbe::ConfirmedRemoved
+            } else if err.kind() == std::io::ErrorKind::PermissionDenied {
+                DirectoryProbe::PermissionDenied
+            } else {
+                DirectoryProbe::IoError(err.to_string())
             }
-            config
-                .and_then(|settings| deleted_checkout_main(project, settings))
-                .or_else(|| main_with_config(anchor?, config).map(|w| w.path))
-        })?;
-    let mut entries = worktrees(Path::new(&main), Instant::now() + GIT_TIMEOUT).ok()?;
-    entries.retain(|entry| {
-        Path::new(&entry.path).join(".git").exists()
-            && main_chat_worktree(&entry.path).is_some_and(|w| w.path == main)
-    });
-    Some(entries)
+        }
+    }
+}
+
+/// Returns a Git worktree descriptor only when `project_root` itself is a Git
+/// worktree root. Non-Git project folders (including multi-repository
+/// containers) return `None` so execution and recording stay on the root.
+fn project_root_git_worktree(project_root: &str) -> Option<AssociationWorktree> {
+    use vertebrae_worktree_changes::git;
+
+    let canonical_root = std::fs::canonicalize(project_root).ok()?;
+    let repo = git::repository(&canonical_root).ok()?;
+    let workdir = repo.workdir()?.canonicalize().ok()?;
+    if workdir != canonical_root {
+        return None;
+    }
+    Some(AssociationWorktree {
+        path: project_root.to_owned(),
+        branch: git::branch(&canonical_root).ok().flatten(),
+    })
+}
+
+fn unavailable_project(
+    project_root: &str,
+    prefix: &str,
+    probe: DirectoryProbe,
+) -> super::ChatCheckoutStatus {
+    let reason = match probe {
+        DirectoryProbe::ConfirmedRemoved => format!(
+            "{prefix}the configured project directory '{project_root}' does not exist. Restore the project directory or update the project path in Settings."
+        ),
+        DirectoryProbe::PermissionDenied => format!(
+            "{prefix}the configured project directory '{project_root}' cannot be accessed (permission denied). Check directory permissions or update the project path in Settings."
+        ),
+        DirectoryProbe::IoError(err) => format!(
+            "{prefix}the configured project directory '{project_root}' is unavailable: {err}"
+        ),
+        DirectoryProbe::LiveDir => String::new(),
+    };
+    super::ChatCheckoutStatus::ProjectUnavailable {
+        project_root: project_root.to_owned(),
+        reason,
+    }
+}
+
+pub(super) fn resolve_checkout(
+    project_root: Option<&str>,
+    worktree_path: Option<&str>,
+) -> super::ChatCheckoutStatus {
+    use super::ChatCheckoutStatus;
+
+    let project = project_root.map(str::trim).filter(|s| !s.is_empty());
+    let worktree = worktree_path.map(str::trim).filter(|s| !s.is_empty());
+
+    if let Some(wt) = worktree {
+        return match probe_directory(Path::new(wt)) {
+            DirectoryProbe::LiveDir => ChatCheckoutStatus::Valid,
+            DirectoryProbe::PermissionDenied => ChatCheckoutStatus::Inconclusive {
+                reason: format!("Cannot access worktree '{wt}': permission denied."),
+            },
+            DirectoryProbe::IoError(err) => ChatCheckoutStatus::Inconclusive {
+                reason: format!("Cannot inspect worktree '{wt}': {err}"),
+            },
+            DirectoryProbe::ConfirmedRemoved => {
+                let Some(root) = project else {
+                    return ChatCheckoutStatus::ProjectUnavailable {
+                        project_root: String::new(),
+                        reason: "The associated worktree was removed and no project directory is configured for this conversation.".into(),
+                    };
+                };
+                match probe_directory(Path::new(root)) {
+                    DirectoryProbe::LiveDir => ChatCheckoutStatus::RecoveredToProjectRoot {
+                        project_root: root.to_owned(),
+                        worktree: project_root_git_worktree(root),
+                    },
+                    probe @ (DirectoryProbe::ConfirmedRemoved
+                    | DirectoryProbe::PermissionDenied
+                    | DirectoryProbe::IoError(_)) => {
+                        unavailable_project(root, "The associated worktree was removed and ", probe)
+                    }
+                }
+            }
+        };
+    }
+
+    let Some(root) = project else {
+        return ChatCheckoutStatus::Valid;
+    };
+    match probe_directory(Path::new(root)) {
+        DirectoryProbe::LiveDir => ChatCheckoutStatus::Valid,
+        probe @ (DirectoryProbe::ConfirmedRemoved
+        | DirectoryProbe::PermissionDenied
+        | DirectoryProbe::IoError(_)) => unavailable_project(root, "", probe),
+    }
 }
 
 /// Resolve the conversation against registered project containers and their
@@ -516,18 +589,20 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert!(all.iter().any(|w| w.branch.as_deref() == Some("feature")
             && Path::new(&w.path) == std::fs::canonicalize(&other).unwrap()));
-        let foreign = fixture_repo(&dir.path().join("foreign"));
-        let live = choices(repo.to_str().unwrap(), foreign.to_str(), None).unwrap();
-        assert_eq!(live, all);
+        assert_eq!(
+            resolve_checkout(repo.to_str(), other.to_str()),
+            super::super::ChatCheckoutStatus::Valid
+        );
         std::fs::remove_dir_all(&other).unwrap();
         assert_eq!(
-            choices(repo.to_str().unwrap(), None, None).unwrap(),
-            vec![main.clone()]
-        );
-        fixture_repo(&other);
-        assert_eq!(
-            choices(repo.to_str().unwrap(), None, None).unwrap(),
-            vec![main]
+            resolve_checkout(repo.to_str(), other.to_str()),
+            super::super::ChatCheckoutStatus::RecoveredToProjectRoot {
+                project_root: repo.to_string_lossy().into(),
+                worktree: Some(AssociationWorktree {
+                    path: repo.to_string_lossy().into(),
+                    branch: Some("trunk".into()),
+                }),
+            }
         );
     }
 
@@ -597,36 +672,90 @@ mod tests {
     }
 
     #[test]
-    fn deleted_execution_uses_live_anchor_or_prunable_registration() {
+    fn resolve_checkout_recovers_non_git_multi_repo_container_and_handles_unavailable_project() {
+        use super::super::ChatCheckoutStatus;
+
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let repo = fixture_repo(&root.join("main"));
-        let deleted = root.join("linked");
-        let path = deleted.to_str().unwrap();
-        fixture_git(&repo, &["worktree", "add", "-b", "linked", path]);
-        std::fs::remove_dir_all(&deleted).unwrap();
-        let expected = vec![main_chat_worktree(repo.to_str().unwrap()).unwrap()];
-        assert_eq!(choices(path, repo.to_str(), None).unwrap(), expected);
-        let mut settings = VertebraeConfigFile::default();
-        register(&mut settings, "project", &repo);
-        assert_eq!(choices(path, None, Some(&settings)).unwrap(), expected);
+        let repo_a = fixture_repo(&root.join("market_processor"));
+        let _repo_b = fixture_repo(&root.join("trade_gym"));
+        let nested_wt = root.join("market_processor-f6f6bf5e");
+        fixture_git(
+            &repo_a,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "fix/f6f6bf5e",
+                nested_wt.to_str().unwrap(),
+            ],
+        );
+
+        // Live nested worktree in a multi-repo non-Git root stays valid even if
+        // the root exceeds the directory discovery limit.
+        for index in 0..=DIRECTORY_ENTRY_LIMIT {
+            std::fs::write(root.join(format!("entry-{index}")), "").unwrap();
+        }
+        assert_eq!(
+            resolve_checkout(root.to_str(), nested_wt.to_str()),
+            ChatCheckoutStatus::Valid
+        );
+
+        // Confirmed removal falls back to the non-Git project root with no stale worktree/branch.
+        std::fs::remove_dir_all(&nested_wt).unwrap();
+        assert_eq!(
+            resolve_checkout(root.to_str(), nested_wt.to_str()),
+            ChatCheckoutStatus::RecoveredToProjectRoot {
+                project_root: root.to_string_lossy().into(),
+                worktree: None,
+            }
+        );
+
+        // Opening directly at the non-Git multi-repo root is valid.
+        assert_eq!(
+            resolve_checkout(root.to_str(), None),
+            ChatCheckoutStatus::Valid
+        );
+
+        // When the project directory is also gone, report ProjectUnavailable without choosing another dir.
+        let missing_project = temp.path().join("missing-project");
+        match resolve_checkout(missing_project.to_str(), nested_wt.to_str()) {
+            ChatCheckoutStatus::ProjectUnavailable {
+                project_root,
+                reason,
+            } => {
+                assert_eq!(project_root, missing_project.to_string_lossy());
+                assert!(reason.contains("does not exist"), "{reason}");
+            }
+            other => panic!("expected ProjectUnavailable, got {other:?}"),
+        }
     }
 
+    #[cfg(unix)]
     #[test]
-    fn container_inventory_only_applies_with_one_repository() {
+    fn resolve_checkout_treats_permission_denied_as_inconclusive_not_removed() {
+        use super::super::ChatCheckoutStatus;
+        use std::os::unix::fs::PermissionsExt;
+
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let mut settings = VertebraeConfigFile::default();
-        register(&mut settings, "project", &root);
-        let list = || choices(root.to_str().unwrap(), None, Some(&settings));
-        assert!(list().is_none());
-        let repo = fixture_repo(&root.join("one"));
-        assert_eq!(
-            list().unwrap(),
-            vec![main_chat_worktree(repo.to_str().unwrap()).unwrap()]
-        );
-        fixture_repo(&root.join("two"));
-        assert!(list().is_none());
+        let locked_parent = root.join("locked");
+        let worktree = locked_parent.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::set_permissions(&locked_parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let denied_by_os = std::fs::metadata(&worktree)
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
+        let status = resolve_checkout(root.to_str(), worktree.to_str());
+        // Restore permissions before assertions so tempdir cleanup always succeeds.
+        std::fs::set_permissions(&locked_parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        if denied_by_os {
+            assert!(
+                matches!(status, ChatCheckoutStatus::Inconclusive { .. }),
+                "expected Inconclusive for permission denied, got {status:?}"
+            );
+        }
     }
 
     #[test]

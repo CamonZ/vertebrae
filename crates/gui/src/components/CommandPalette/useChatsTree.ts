@@ -83,6 +83,7 @@ export function useChatsTree(
       buildChatTree(
         (tasks ?? []).map((task) => ({
           id: task.id,
+          taskKey: task.key ?? null,
           title: task.title,
           level: task.level,
           parentId: task.parent_id ?? null,

@@ -1,4 +1,6 @@
 import { useUIStore } from "../../stores/uiStore";
+import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
+import { formatEntityId } from "../shared/EntityId";
 /**
  * The chat workspace's ⌘K scopes (decision 49d12c2c §4.1): every workspace
  * action is a key where focus is, a palette entry in the focused area's
@@ -221,7 +223,7 @@ export interface ChatPaneCommands {
   setPermissionMode(value: string): void;
   /** Opens the composer's model settings; null when the chat has none. */
   openModelSettings: (() => void) | null;
-  linkedTicket: { id: string; title: string | null } | null;
+  linkedTicket: { id: string; key?: string | null; title: string | null } | null;
   openTicket(id: string): void;
   moveChat?: PaletteItem | undefined;
   clearMessages(): void;
@@ -260,8 +262,10 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
             "Open linked ticket",
             () => { commands.openTicket(linkedTicket.id); },
             {
-              hint: linkedTicket.title ?? linkedTicket.id.slice(0, 8),
-              keywords: `task ${linkedTicket.id}`,
+              hint:
+                linkedTicket.title ??
+                formatEntityId(linkedTicket.id, { taskKey: linkedTicket.key }),
+              keywords: `task ${linkedTicket.id} ${linkedTicket.key ?? ""}`,
             }
           ),
         ]
@@ -286,6 +290,7 @@ export function useChatWindowPalette(
   moveChat?: PaletteItem
 ) {
   const openTask = useUIStore((state) => state.openTask);
+  const linkedTaskKey = useCachedTaskKey(association?.ticketId);
   useChatPaletteScope(ref, () => {
     const session = chat.session;
     if (!session) return [];
@@ -302,7 +307,11 @@ export function useChatWindowPalette(
       setPermissionMode: chat.handlePermissionModeChange,
       openModelSettings: openModelSettings.current,
       linkedTicket: ticketId
-        ? { id: ticketId, title: association?.ticketTitle ?? null }
+        ? {
+            id: ticketId,
+            key: linkedTaskKey,
+            title: association?.ticketTitle ?? null,
+          }
         : null,
       openTicket: openTask,
       moveChat,

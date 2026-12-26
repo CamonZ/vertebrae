@@ -4,8 +4,8 @@ use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Debug, Args)]
 pub struct StopCommand {
-    /// Task ID whose active TaskRun should be stopped
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID whose active TaskRun should be stopped (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub task_id: String,
 }
 

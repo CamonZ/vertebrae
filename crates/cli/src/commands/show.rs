@@ -14,16 +14,22 @@ use vertebrae_sacrum_client::GraphqlClient;
 /// Show full details of a task
 #[derive(Debug, Args)]
 pub struct ShowCommand {
-    /// Task ID to show (case-insensitive)
-    #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
+    /// Task ID to show (full UUID, 8-character short ID, or task key like VTB-12; case-insensitive)
+    #[arg(required = true, value_parser = crate::commands::parse_task_id("task ID"))]
     pub id: String,
 }
 
 /// Detailed view of a task with all relationships
 #[derive(Debug, Serialize)]
 pub struct TaskDetail {
-    /// The task ID
+    /// The canonical task UUID
     pub id: String,
+    /// Optional project-scoped task number
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// Optional readable task key (e.g. VTB-12)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     /// Task title
     pub title: String,
     /// Optional description
@@ -76,6 +82,8 @@ pub struct TaskDetail {
 #[derive(Debug)]
 struct TaskRow {
     id: String,
+    number: Option<u32>,
+    key: Option<String>,
     title: String,
     description: Option<String>,
     level: String,
@@ -137,6 +145,8 @@ impl From<RelatedTaskRow> for TaskSummary {
     fn from(row: RelatedTaskRow) -> Self {
         TaskSummary {
             id: row.id,
+            number: None,
+            key: None,
             title: row.title,
             level: row.level,
             workflow_name: row.workflow_name,
@@ -240,6 +250,8 @@ impl ShowCommand {
 
         Ok(TaskDetail {
             id: task.id,
+            number: task.number,
+            key: task.key,
             title: task.title,
             description: task.description,
             level: task.level.as_str().to_string(),
@@ -340,6 +352,8 @@ fn incomplete_blocker_summaries(blockers: &[vertebrae_core::Task]) -> Vec<TaskSu
 fn task_to_row(task: vertebrae_core::Task) -> TaskRow {
     TaskRow {
         id: task.id.to_string(),
+        number: task.number,
+        key: task.key.as_ref().map(ToString::to_string),
         title: task.title,
         description: task.description,
         level: task.level.as_str().to_string(),
@@ -437,6 +451,9 @@ impl TaskDetail {
 
         writeln!(f, "Metadata")?;
         writeln!(f, "{}", "-".repeat(40))?;
+        if let Some(ref key) = self.key {
+            writeln!(f, "Key:      {key}")?;
+        }
         writeln!(f, "Level:    {}", self.level)?;
         let workflow_display = match (&self.workflow_name, &self.step_name) {
             (Some(wf), Some(step)) => format!("{wf}:{step}"),
@@ -542,7 +559,7 @@ impl TaskDetail {
         writeln!(f, "{}", "-".repeat(40))?;
 
         if let Some(ref parent) = self.parent {
-            writeln!(f, "Parent: {} - {}", parent.id, parent.title)?;
+            writeln!(f, "Parent: {}", format_related_task(parent))?;
         }
         for (heading, items) in [
             ("Children:", &self.children),
@@ -552,7 +569,7 @@ impl TaskDetail {
             if !items.is_empty() {
                 writeln!(f, "{heading}")?;
                 for item in items {
-                    writeln!(f, "  - {} - {}", item.id, item.title)?;
+                    writeln!(f, "  - {}", format_related_task(item))?;
                 }
             }
         }
@@ -583,6 +600,13 @@ impl TaskDetail {
         }
 
         Ok(())
+    }
+}
+
+fn format_related_task(task: &TaskSummary) -> String {
+    match &task.key {
+        Some(key) => format!("{} ({key}) - {}", task.id, task.title),
+        None => format!("{} - {}", task.id, task.title),
     }
 }
 
@@ -737,6 +761,8 @@ mod tests {
     fn sample_task_detail() -> TaskDetail {
         TaskDetail {
             id: "abc12345-0000-4000-8000-000000000001".to_string(),
+            number: None,
+            key: None,
             title: "Sample task".to_string(),
             description: Some("A test task".to_string()),
             level: "ticket".to_string(),
@@ -818,6 +844,8 @@ mod tests {
         let mut detail = sample_task_detail();
         detail.children = vec![TaskSummary {
             id: "child-0000-4000-8000-000000000001".to_string(),
+            number: None,
+            key: None,
             title: "Child task".to_string(),
             level: "task".to_string(),
             workflow_name: None,
@@ -832,6 +860,8 @@ mod tests {
         }];
         detail.blocked_by = vec![TaskSummary {
             id: "blocker-0000-4000-8000-000000000001".to_string(),
+            number: None,
+            key: None,
             title: "Blocking task".to_string(),
             level: "ticket".to_string(),
             workflow_name: None,
@@ -901,6 +931,51 @@ mod tests {
         assert!(
             parsed.as_object().unwrap().contains_key("id"),
             "JSON object should contain id key"
+        );
+    }
+
+    #[test]
+    fn test_task_detail_displays_and_serializes_optional_key_and_number() {
+        let unkeyed = sample_task_detail();
+        let unkeyed_json = serde_json::to_value(&unkeyed).unwrap();
+        assert_eq!(unkeyed_json["id"], unkeyed.id);
+        assert!(unkeyed_json.get("key").is_none());
+        assert!(unkeyed_json.get("number").is_none());
+        let unkeyed_text = unkeyed.to_string();
+        assert!(!unkeyed_text.contains("Key:"));
+
+        let mut keyed = sample_task_detail();
+        keyed.number = Some(12);
+        keyed.key = Some("VTB-12".to_string());
+        keyed.parent = Some(TaskSummary {
+            id: "parent-0000-4000-8000-000000000001".to_string(),
+            number: Some(1),
+            key: Some("VTB-1".to_string()),
+            title: "Parent epic".to_string(),
+            level: "epic".to_string(),
+            workflow_name: None,
+            step_name: None,
+            run_state: None,
+            active_task_run_id: None,
+            latest_step_execution_id: None,
+            priority: None,
+            tags: vec![],
+            archived: false,
+            parent_id: None,
+        });
+
+        let keyed_json = serde_json::to_value(&keyed).unwrap();
+        assert_eq!(keyed_json["id"], keyed.id);
+        assert_eq!(keyed_json["number"], 12);
+        assert_eq!(keyed_json["key"], "VTB-12");
+        assert_eq!(keyed_json["parent"]["key"], "VTB-1");
+        assert_eq!(keyed_json["parent"]["number"], 1);
+
+        let keyed_text = keyed.to_string();
+        assert!(keyed_text.contains(&format!("Task: {} - Sample task", keyed.id)));
+        assert!(keyed_text.contains("Key:      VTB-12"));
+        assert!(
+            keyed_text.contains("Parent: parent-0000-4000-8000-000000000001 (VTB-1) - Parent epic")
         );
     }
 }

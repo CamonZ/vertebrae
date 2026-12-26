@@ -19,8 +19,8 @@ const CAPTURE_COMMAND: &str = "printf '\\n__VERTEBRAE_SHELL_ENV_START__\\n'; env
 /// We deliberately do not source any of those files a second time ourselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellEnvironment {
-    pub(crate) variables: BTreeMap<String, String>,
-    pub(crate) path: String,
+    pub variables: BTreeMap<String, String>,
+    pub path: String,
     pub diagnostic: Option<String>,
 }
 
@@ -64,7 +64,7 @@ static USER_SHELL_ENVIRONMENT: OnceLock<ShellEnvironment> = OnceLock::new();
 /// Local-chat initialization can discover provider binaries, build capability
 /// catalogs, and create sessions through separate code paths. Caching the
 /// snapshot keeps those paths from repeatedly executing user startup files.
-pub(crate) fn user_shell_environment() -> ShellEnvironment {
+pub fn user_shell_environment() -> ShellEnvironment {
     USER_SHELL_ENVIRONMENT
         .get_or_init(load_current_shell_environment)
         .clone()

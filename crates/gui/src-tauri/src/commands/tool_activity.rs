@@ -2,7 +2,6 @@
 //! classification to the Tauri-free `vertebrae-chat-intelligence` crate.
 
 use super::{AppState, CommandError};
-pub(super) use vertebrae_chat_intelligence::tool_activity::Classification;
 use vertebrae_syntax::{ActivityAnalysis, ActivityInput};
 
 fn invalid(message: &str) -> CommandError {
@@ -63,7 +62,11 @@ async fn classify_scoped(
         vertebrae_chat_intelligence::tool_activity::classify_durable(config, commands, persisted)
             .await?;
     if !additions.is_empty() {
-        target.store(state, app, additions).await?;
+        let fx = target
+            .store(&super::catalog_adapter::ctx(state), additions)
+            .await
+            .map_err(|e| CommandError { message: e.message })?;
+        super::catalog_adapter::emit(app, fx);
     }
     Ok(output)
 }

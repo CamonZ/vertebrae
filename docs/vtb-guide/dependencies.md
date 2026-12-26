@@ -21,8 +21,8 @@ vtb depend [OPTIONS] --on <BLOCKER_ID> <ID>
 
 | Flag | Description |
 |------|-------------|
-| `<ID>` | Required task ID to block; accepts a full UUID or 8-character short ID, case-insensitive |
-| `--on <BLOCKER_ID>` | Required blocker task ID; accepts a full UUID or 8-character short ID, case-insensitive |
+| `<ID>` | Required task ID to block; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
+| `--on <BLOCKER_ID>` | Required blocker task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
 | `--json` | Global flag; output machine-readable JSON instead of human-readable text |
 | `-h, --help` | Print command help |
 
@@ -56,8 +56,8 @@ vtb undepend [OPTIONS] --on <BLOCKER_ID> <ID>
 
 | Flag | Description |
 |------|-------------|
-| `<ID>` | Required task ID to remove the dependency from; accepts a full UUID or 8-character short ID, case-insensitive |
-| `--on <BLOCKER_ID>` | Required blocker task ID to remove; accepts a full UUID or 8-character short ID, case-insensitive |
+| `<ID>` | Required task ID to remove the dependency from; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
+| `--on <BLOCKER_ID>` | Required blocker task ID to remove; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
 | `--json` | Global flag; output machine-readable JSON instead of human-readable text |
 | `-h, --help` | Print command help |
 
@@ -99,8 +99,8 @@ vtb path [OPTIONS] <FROM_ID> <TO_ID>
 
 | Flag | Description |
 |------|-------------|
-| `<FROM_ID>` | Required source task ID; accepts a full UUID or 8-character short ID, case-insensitive |
-| `<TO_ID>` | Required target task ID; accepts a full UUID or 8-character short ID, case-insensitive |
+| `<FROM_ID>` | Required source task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
+| `<TO_ID>` | Required target task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
 | `--json` | Global flag; output machine-readable JSON instead of human-readable text |
 | `-h, --help` | Print command help |
 

@@ -3,6 +3,8 @@ use super::*;
 fn task(title: &str, tags: &[&str]) -> TaskSummary {
     TaskSummary {
         id: "abc12345".into(),
+        number: None,
+        key: None,
         title: title.into(),
         level: "task".into(),
         workflow_name: Some("default".into()),

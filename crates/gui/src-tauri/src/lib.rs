@@ -15,14 +15,110 @@ pub mod local_daemon;
 pub mod machine_assets;
 mod private_file;
 pub mod project_config;
-pub(crate) mod review_anchors;
-pub(crate) mod shell_environment;
-pub(crate) mod telemetry;
 pub mod types;
 pub mod update;
 pub mod vertebrae_model;
 pub mod websocket_client;
-pub mod worktree_watch;
+
+/// Thin Tauri wiring over `vertebrae_chat_runtime::worktree_watch`.
+pub mod worktree_watch {
+    use std::{collections::HashMap, path::Path, sync::Mutex, time::Duration};
+
+    use serde::{Deserialize, Serialize};
+    use tauri::{Manager, State};
+    use tauri_specta::Event;
+    use vertebrae_chat_runtime::worktree_watch::{subscribe_on, Subscription};
+
+    use crate::commands::CommandError;
+
+    #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, Event)]
+    pub struct WorktreeChangedEvent {
+        pub watch_id: String,
+    }
+
+    struct Watch {
+        window: String,
+        subscription: Subscription,
+    }
+
+    #[derive(Default)]
+    pub struct WorktreeWatches(Mutex<HashMap<String, Watch>>);
+
+    impl WorktreeWatches {
+        pub fn close_window(&self, label: &str) {
+            if let Ok(mut watches) = self.0.lock() {
+                watches.retain(|_, watch| watch.window != label);
+            }
+        }
+    }
+
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn watch_worktree(
+        app: tauri::AppHandle,
+        window: tauri::Window,
+        watches: State<'_, WorktreeWatches>,
+        worktree_path: String,
+    ) -> Result<String, CommandError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let watch_id = id.clone();
+        let event_app = app.clone();
+        let handle = tauri::async_runtime::handle();
+        let subscription = subscribe_on(
+            handle.inner(),
+            Path::new(&worktree_path),
+            Duration::from_millis(150),
+            move || {
+                if let Err(error) = (WorktreeChangedEvent {
+                    watch_id: watch_id.clone(),
+                })
+                .emit(&event_app)
+                {
+                    log::warn!("could not emit worktree change: {error}");
+                }
+            },
+        )
+        .await
+        .map_err(|message| CommandError { message })?;
+        let mut registry = watches.0.lock().map_err(|error| CommandError {
+            message: error.to_string(),
+        })?;
+        // Native destruction can race the blocking registration above. Check
+        // while holding the same registry lock used by the destruction handler.
+        if app.get_webview_window(window.label()).is_none() {
+            return Err(CommandError {
+                message: "watch window was closed".to_string(),
+            });
+        }
+        registry.insert(
+            id.clone(),
+            Watch {
+                window: window.label().to_owned(),
+                subscription,
+            },
+        );
+        Ok(id)
+    }
+
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn unwatch_worktree(
+        watches: State<'_, WorktreeWatches>,
+        watch_id: String,
+    ) -> Result<(), CommandError> {
+        let watch = watches
+            .0
+            .lock()
+            .map_err(|error| CommandError {
+                message: error.to_string(),
+            })?
+            .remove(&watch_id);
+        if let Some(watch) = watch {
+            watch.subscription.stop().await;
+        }
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 pub use vertebrae_sacrum_client::test_support as mock;
@@ -264,7 +360,7 @@ define_command_groups! {
         commands::worktree_file_exists,
         commands::resolve_chat_association,
         commands::resolve_chat_association_entity,
-        commands::chat_worktree_choices,
+        commands::resolve_chat_checkout,
         commands::get_main_chat_worktree,
         commands::analyze_tool_activities,
         commands::classify_tool_operations,
@@ -296,19 +392,19 @@ define_command_groups! {
         commands::save_local_chat_session_index,
         commands::save_local_chat_queue,
         commands::load_local_chat_queues,
-        commands::acp_transcript::load_acp_transcript,
-        commands::acp_transcript::recover_acp_transcript,
+        commands::load_acp_transcript,
+        commands::recover_acp_transcript,
     ],
     handle_review_anchor_and_thread_commands => [
-        commands::catalog_adapter::check_review_anchor_worktree,
-        commands::catalog_adapter::capture_review_anchor,
-        commands::catalog_adapter::map_review_threads,
-        commands::catalog_adapter::follow_discussion_edit,
-        commands::catalog_adapter::map_review_selection,
-        commands::catalog_adapter::read_review_anchor,
-        commands::catalog_adapter::list_review_threads,
-        commands::catalog_adapter::put_review_thread,
-        commands::catalog_adapter::tombstone_review_thread,
+        commands::review_catalog::check_review_anchor_worktree,
+        commands::review_catalog::capture_review_anchor,
+        commands::review_catalog::map_review_threads,
+        commands::review_catalog::follow_discussion_edit,
+        commands::review_catalog::map_review_selection,
+        commands::review_catalog::read_review_anchor,
+        commands::review_catalog::list_review_threads,
+        commands::review_catalog::put_review_thread,
+        commands::review_catalog::tombstone_review_thread,
         commands::load_local_chat_session_replay,
         commands::discover_local_chat_child_sessions,
         commands::load_local_chat_annotations,
@@ -447,6 +543,7 @@ fn create_builder() -> Builder {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    commands::catalog_adapter::init_transport();
     let builder = create_builder();
     let application = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -457,7 +554,7 @@ pub fn run() {
     let app = match application
         .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
-        .manage(commands::catalog_adapter::ReviewThreadObservations::default())
+        .manage(vertebrae_chat_runtime::account_catalog::ReviewThreadObservations::default())
         .manage(commands::ReviewThreadsCache::default())
         .on_window_event(|window, event| {
             #[cfg(target_os = "macos")]
@@ -607,7 +704,7 @@ fn init_startup_telemetry_and_providers(
         }
     }
     let telemetry_guard = tauri::async_runtime::block_on(async move {
-        telemetry::TelemetryGuard::initialize(observability_config)
+        vertebrae_chat_runtime::telemetry::TelemetryGuard::initialize(observability_config)
     });
     app.manage(telemetry_guard);
     provider_profiles
@@ -671,7 +768,9 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         socket.lock().await.shutdown().await;
     });
 
-    if let Some(telemetry) = app_handle.try_state::<telemetry::TelemetryGuard>() {
+    if let Some(telemetry) =
+        app_handle.try_state::<vertebrae_chat_runtime::telemetry::TelemetryGuard>()
+    {
         log::info!("[SHUTDOWN] Flushing configured OpenTelemetry exporters");
         telemetry.shutdown();
     }

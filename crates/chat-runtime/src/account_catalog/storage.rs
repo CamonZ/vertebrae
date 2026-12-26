@@ -11,7 +11,7 @@ struct DiskCatalog<'a> {
     catalog: &'a Catalog,
 }
 
-pub(super) fn encode(catalog: &Catalog) -> Result<Vec<u8>, CommandError> {
+pub(crate) fn encode(catalog: &Catalog) -> Result<Vec<u8>, CommandError> {
     serde_json::to_vec(&DiskCatalog {
         version: VERSION,
         catalog,
@@ -20,11 +20,11 @@ pub(super) fn encode(catalog: &Catalog) -> Result<Vec<u8>, CommandError> {
 }
 
 #[cfg(test)]
-pub(super) fn decode(bytes: &[u8]) -> Result<Catalog, CommandError> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Catalog, CommandError> {
     decode_versioned(bytes).map(|(catalog, _)| catalog)
 }
 
-pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Catalog, bool), CommandError> {
+pub(crate) fn decode_versioned(bytes: &[u8]) -> Result<(Catalog, bool), CommandError> {
     let mut value: Value = serde_json::from_slice(bytes).map_err(|_| error())?;
     let fields = value.as_object_mut().ok_or_else(error)?;
     let version = fields.remove("version");
@@ -85,7 +85,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Catalog, bool), CommandE
     Ok((catalog, upgraded))
 }
 
-pub(super) fn retry_rejections(catalog: &mut Catalog, project: &str) -> Mutation {
+pub(crate) fn retry_rejections(catalog: &mut Catalog, project: &str) -> Mutation {
     let mut changed = Mutation::Unchanged;
     if let Some(records) = catalog.projects.get_mut(project) {
         for (id, record) in records {
@@ -148,7 +148,6 @@ mod tests {
     #[test]
     fn mixed_legacy_outbox_preserves_pending_revision_mutation_and_rejection_on_upgrade() {
         let uuid = "236459b0-a0eb-40cc-a2b0-7401d5302d78";
-        // Equal raw IDs in the same project must retain separate namespaces.
         let legacy = json!({
             "records": {
                 (format!("project/{uuid}")): {
@@ -268,7 +267,6 @@ mod recovery_properties {
             assert_eq!(record.desired(), original.desired());
             assert_eq!(record.remote.revision, original.remote.revision);
             assert_eq!(record.mutation_id(), original.mutation_id());
-            // The server can reject the recovered mutation again.
             record.mark_rejected(*code);
         }
         let (reopened, changed) = decode_versioned(&encode(&upgraded).unwrap()).unwrap();

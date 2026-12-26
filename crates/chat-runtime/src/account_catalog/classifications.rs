@@ -1,5 +1,4 @@
 use super::*;
-use crate::commands::tool_activity::Classification;
 
 #[derive(Deserialize, Serialize)]
 struct ClassifiedChat {
@@ -8,19 +7,19 @@ struct ClassifiedChat {
     fields: serde_json::Map<String, Value>,
 }
 
-pub(in crate::commands) struct ClassificationTarget {
+pub struct ClassificationTarget {
     project: String,
     chat_id: String,
     connection: String,
 }
 
-pub(in crate::commands) async fn load_classifications(
-    state: &AppState,
+pub async fn load_classifications(
+    ctx: &CatalogContext<'_>,
     project_path: &str,
     chat_id: &str,
 ) -> Result<(ClassificationTarget, Vec<Classification>), CommandError> {
-    let project = project_id_for_path(state, project_path)?;
-    let access = CatalogAccess::open(state).await?.ok_or_else(error)?;
+    let project = project_id_for_path(&ctx.projects, project_path)?;
+    let access = CatalogAccess::open(ctx).await?.ok_or_else(error)?;
     let catalog = load(&access.path(false).await?)?;
     let target = ClassificationTarget {
         project,
@@ -40,13 +39,12 @@ impl ClassificationTarget {
         ClassifiedChat::deserialize(record.visible()).map_err(|_| error())
     }
 
-    pub(in crate::commands) async fn store(
+    pub async fn store(
         self,
-        state: &AppState,
-        app: &tauri::AppHandle,
+        ctx: &CatalogContext<'_>,
         additions: Vec<Classification>,
-    ) -> Result<(), CommandError> {
-        let access = CatalogAccess::open(state).await?.ok_or_else(error)?;
+    ) -> Result<CatalogSideEffects, CommandError> {
+        let access = CatalogAccess::open(ctx).await?.ok_or_else(error)?;
         if access.client.connection_identity() != self.connection {
             return Err(error());
         }
@@ -72,12 +70,13 @@ impl ClassificationTarget {
             .apply(|catalog| enqueue(catalog, project, &self.chat_id, json!(chat)))
             .is_changed()
         {
-            return Ok(());
+            return Ok(CatalogSideEffects::default());
         }
         store.commit(SaveTrigger::Classifications)?;
-        let _ = deliver(&access.client, project, &access.machine, &mut store).await;
+        let _ = deliver_catalog(&access.client, project, &access.machine, &mut store).await;
         store.reload()?;
-        review_threads::publish_thread_changes(app, project, before, &mut store).await;
-        Ok(())
+        let mut effects = CatalogSideEffects::default();
+        review_threads::collect_thread_changes(project, before, &mut store, &mut effects).await;
+        Ok(effects)
     }
 }

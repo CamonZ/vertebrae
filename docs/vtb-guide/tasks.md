@@ -50,8 +50,8 @@ vtb add "Task title" --json
 | `-d, --description <DESCRIPTION>` | Detailed description |
 | `-p, --priority <PRIORITY>` | Priority: `low`, `medium`, `high`, or `critical` |
 | `-t, --tag <TAGS>` | Add a tag; repeat for multiple tags |
-| `--parent <PARENT>` | Parent task ID; accepts a full UUID or 8-character short ID |
-| `--depends-on <DEPENDS_ON>` | Blocker task ID; accepts a full UUID or 8-character short ID and can be repeated |
+| `--parent <PARENT>` | Parent task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`) |
+| `--depends-on <DEPENDS_ON>` | Blocker task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`) and can be repeated |
 | `--workflow <WORKFLOW>` | Workflow ID to assign task to; accepts a full UUID or 8-character short ID |
 
 For `vtb add`, `--json` returns an operation envelope with `command: "add"`,
@@ -178,20 +178,25 @@ vtb list -w <wf-id> --step <step-id>  # Combine workflow and step filters
 vtb list --level ticket               # By level (can repeat: -l epic -l ticket)
 vtb list --priority high              # By priority (can repeat)
 vtb list --tag backend                # By tag (can repeat)
-vtb list --parent <id>                # Children of a specific parent UUID or short ID
+vtb list --parent <id>                # Children of a specific parent UUID, short ID, or task key
 vtb list --root                       # Only root items (no parent)
 vtb list --search "auth"              # Search title/description (case-insensitive)
 vtb list --include-archived           # Include archived items
 ```
 
 `vtb list` accepts `--json` either before or after the subcommand. JSON output
-is a task summary array with `id`, `title`, `level`, `workflow_name`,
-`step_name`, run-state fields, `priority`, `tags`, `archived`, and `parent_id`.
+is a task summary array with `id`, optional `number` and `key` (omitted when
+unnumbered), `title`, `level`, `workflow_name`, `step_name`, run-state fields,
+`priority`, `tags`, `archived`, and `parent_id`. In text mode (`vtb list` and
+`vtb list --flat`), task keys are shown alongside canonical UUIDs when present
+and omitted when unnumbered.
 
 The `--level` values are `epic`, `ticket`, and `task`; `--priority` values are
 `low`, `medium`, `high`, and `critical`. Invalid enum values are rejected by
-clap before execution. `--workflow`, `--step`, and `--parent` accept full UUIDs
-or 8-character hex short IDs, and short IDs are resolved before the query runs.
+clap before execution. `--workflow` and `--step` accept full UUIDs or
+8-character hex short IDs; `--parent` accepts a full UUID, 8-character short
+ID, or task key (e.g. `VTB-12`). Short IDs and task keys are resolved before
+the query runs.
 `--search ""` or whitespace-only search text fails with
 `Validation failed: Search query cannot be empty`.
 
@@ -206,12 +211,14 @@ vtb --json show <id>                  # Same details as a JSON task object
 vtb show <id> --json                  # Global --json may also appear after the subcommand
 ```
 
-`<id>` is required and accepts a full task UUID or an 8-character hex short ID.
-The lookup is case-insensitive after ID validation. `vtb show` has no
+`<id>` is required and accepts a full task UUID, an 8-character hex short ID,
+or a readable task key (e.g. `VTB-12` or `vtb-12`, case-insensitive within the
+active project). `vtb show` has no
 task-specific filters; use `vtb list` or `vtb ready` to find candidate tasks
 before opening one detail view.
 
-The human-readable view prints task metadata, workflow position and
+The human-readable view prints task metadata (including `Key:` when the task
+has a readable key, omitted when null), workflow position and
 previous/next steps, run state and controls, recent task-local run history,
 description, structured sections, relationships, and code references.
 Checklist items are rendered with checkboxes, and testing criteria show linked
@@ -219,7 +226,8 @@ code refs inline. Completed blockers are omitted from the `Blocked by` list,
 while children and downstream `Blocks` relationships are shown as summaries.
 
 Under `--json`, the command returns the structured task detail object directly,
-including `workflow`, `run_controls`, `run_history`, `sections`, `code_refs`,
+with canonical `id`, optional `number` and `key` (omitted when null),
+`workflow`, `run_controls`, `run_history`, `sections`, `code_refs`,
 `parent`, `children`, `blocked_by`, `blocks`, `archived`, and `parent_id`.
 
 ### Finding Actionable Work
@@ -278,11 +286,11 @@ vtb delete <id> --force
 vtb delete <id> --force --json
 
 # Soft-delete via archive.
-# <id> accepts a full UUID or 8-character short ID.
+# <id> accepts a full UUID, 8-character short ID, or task key (e.g. VTB-12).
 vtb archive <id>
 
 # Restore an archived task.
-# <id> accepts a full UUID or 8-character short ID.
+# <id> accepts a full UUID, 8-character short ID, or task key (e.g. VTB-12).
 vtb unarchive <id>
 ```
 
@@ -296,7 +304,7 @@ vtb delete [OPTIONS] <ID>
 
 | Flag | Description |
 |------|-------------|
-| `<ID>` | Required task ID; accepts a full UUID or 8-character short ID, case-insensitive |
+| `<ID>` | Required task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
 | `--cascade` | Also delete all children recursively |
 | `--json` | Global flag; output machine-readable JSON instead of human-readable text |
 | `-f, --force` | Skip confirmation prompts |
@@ -327,7 +335,7 @@ vtb unarchive [OPTIONS] <ID>
 
 | Flag | Description |
 |------|-------------|
-| `<ID>` | Required task ID; accepts a full UUID or 8-character short ID, case-insensitive |
+| `<ID>` | Required task ID; accepts a full UUID, 8-character short ID, or task key (e.g. `VTB-12`), case-insensitive |
 | `--json` | Global flag; output machine-readable JSON instead of human-readable text |
 | `-h, --help` | Print command help |
 

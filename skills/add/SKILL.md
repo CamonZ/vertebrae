@@ -37,9 +37,10 @@ vtb add "Task title" --json
 
 ## Options
 
-Use `vtb add --help` for the live option list. The canonical guide section in
-`docs/vtb-guide.md` covers add-specific flags, JSON output, short IDs, and
-validation behavior.
+Use `vtb add --help` for the live option list. `--parent` and `--depends-on`
+accept full UUIDs, 8-character short IDs, or project-scoped task keys (e.g.
+`VTB-12`). The canonical guide section in `docs/vtb-guide.md` covers
+add-specific flags, JSON output, task keys, short IDs, and validation behavior.
 
 ## Hierarchy (use in order)
 

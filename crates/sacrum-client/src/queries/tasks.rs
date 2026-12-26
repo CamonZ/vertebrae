@@ -4,6 +4,8 @@ pub const TASK_FIELDS: &str = r#"
     fragment TaskFields on Task {
         id
         project_id
+        number
+        key
         title
         description
         level
@@ -73,6 +75,8 @@ pub const TASK_SUMMARY_FIELDS: &str = r#"
     fragment TaskSummaryFields on Task {
         id
         project_id
+        number
+        key
         title
         level
         priority
@@ -109,6 +113,8 @@ pub const TASK_LIST_FIELDS: &str = r#"
     fragment TaskListFields on Task {
         id
         project_id
+        number
+        key
         title
         description
         level
@@ -197,6 +203,17 @@ pub const GET_TASK: &str = r#"
 pub const RESOLVE_SHORT_ID: &str = r#"
     query ResolveShortId($project_id: Uuid4!, $prefix: String!) {
         resolveShortId(project_id: $project_id, prefix: $prefix) {
+            id
+        }
+    }
+"#;
+
+/// Resolve a human-readable task key (e.g. `VTB-12`) within a project.
+/// Only the `id` is needed by callers, so we deliberately skip TASK_FIELDS
+/// to avoid loading sections, code_refs, and other heavy associations.
+pub const TASK_BY_KEY: &str = r#"
+    query TaskByKey($projectId: Uuid4!, $key: String!) {
+        taskByKey(projectId: $projectId, key: $key) {
             id
         }
     }
@@ -590,6 +607,8 @@ mod tests {
         for field in [
             "id",
             "project_id",
+            "number",
+            "key",
             "title",
             "description",
             "level",
@@ -641,8 +660,24 @@ mod tests {
 
     #[test]
     fn full_task_fragment_remains_detail_complete() {
-        for field in ["description", "sections", "code_refs", "worktree"] {
+        for field in [
+            "number",
+            "key",
+            "description",
+            "sections",
+            "code_refs",
+            "worktree",
+        ] {
             assert!(TASK_FIELDS.contains(field), "full fragment lost {field}");
+        }
+    }
+
+    #[test]
+    fn task_summary_fields_include_number_and_key() {
+        let query = compact_graphql(TASK_SUMMARY_FIELDS);
+
+        for field in ["id", "project_id", "number", "key", "title"] {
+            assert!(query.contains(field), "summary fragment is missing {field}");
         }
     }
 
@@ -653,6 +688,17 @@ mod tests {
         assert!(query.contains("resolveShortId(project_id: $project_id, prefix: $prefix) { id }"));
         assert!(!RESOLVE_SHORT_ID.contains("...TaskFields"));
         assert!(!RESOLVE_SHORT_ID.contains("short_id"));
+    }
+
+    #[test]
+    fn task_by_key_keeps_project_scoped_id_only_query() {
+        let query = compact_graphql(TASK_BY_KEY);
+
+        assert!(query.contains("taskByKey(projectId: $projectId, key: $key) { id }"));
+        assert!(!TASK_BY_KEY.contains("...TaskFields"));
+        assert!(!TASK_BY_KEY.contains("...TaskSummaryFields"));
+        assert!(!TASK_BY_KEY.contains("...TaskListFields"));
+        assert!(!TASK_BY_KEY.contains("title"));
     }
 
     #[test]

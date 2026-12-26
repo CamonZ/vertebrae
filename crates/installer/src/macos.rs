@@ -226,7 +226,9 @@ fn user_id() -> Result<String, InstallerError> {
 
 mod replacement;
 #[cfg(target_os = "macos")]
-pub use replacement::{Registration, service_disabled};
+pub use replacement::{
+    Registration, bootstrap_installed_service, plist_installed, service_disabled,
+};
 
 #[cfg(target_os = "macos")]
 fn kickstart_service() -> Result<(), InstallerError> {

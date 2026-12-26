@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { AssociationRecord } from "../../hooks/useChatAssociation";
 import { useTask } from "../../hooks/useTask";
 import { useProjectQueryTarget } from "../../query/projectTarget";
+import { formatEntityId } from "../shared/EntityId";
 import { VtbEntityMarkdownLink } from "../shared/VtbEntityLink";
 import { parseVtbEntityHref, type VtbEntityTarget } from "../shared/vtbEntityLinkTarget";
 import { ConversationVtbEntityScopeProvider, useVtbEntityTarget } from "../shared/vtbEntityScope";
@@ -24,7 +25,7 @@ function EntityLink({ target, savedTitle }: { target: VtbEntityTarget; savedTitl
 
   return (
     <VtbEntityMarkdownLink target={target}>
-      {task?.title ?? savedTitle ?? target.id.slice(0, 8)}
+      {task?.title ?? savedTitle ?? formatEntityId(target.id, { taskKey: task?.key })}
     </VtbEntityMarkdownLink>
   );
 }

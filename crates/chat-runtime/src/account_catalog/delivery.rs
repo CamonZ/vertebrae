@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 use vertebrae_sacrum_client::{GraphqlClient, SacrumClientError};
 
+#[cfg(test)]
+mod tests;
+
 /// Bounded conflict retries per entry, using the last authoritative revision.
 pub const DELIVERY_ATTEMPTS: usize = 2;
 

@@ -1,7 +1,7 @@
 #![allow(unused_must_use)]
 
 use super::*;
-use crate::commands::catalog_adapter::entity::Remote;
+use crate::account_catalog::entity::Remote;
 use std::sync::{Arc, Mutex};
 use vertebrae_sacrum_client::SacrumConfig;
 use wiremock::{matchers, Mock, MockServer, ResponseTemplate};

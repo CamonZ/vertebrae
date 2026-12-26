@@ -5,7 +5,7 @@ description: Transition a task to a specific workflow step
 
 # /transition-to
 
-Transition a task to a specific step within its current workflow. The task argument accepts a full task UUID or 8-char short ID. The target accepts a full step UUID, an 8-char step short ID, or a step name in the task's current workflow.
+Transition a task to a specific step within its current workflow. The task argument accepts a full task UUID, an 8-char short ID, or a project-scoped task key (e.g. `VTB-12`). The target accepts a full step UUID, an 8-char step short ID, or a step name in the task's current workflow.
 
 ## Usage
 
@@ -24,7 +24,7 @@ vtb transition-to <task-id> <step-name> --json
 
 | Argument | Description |
 |----------|-------------|
-| `task-id` | Task UUID or 8-char short ID |
+| `task-id` | Task UUID, 8-char short ID, or task key (e.g. `VTB-12`) |
 | `target` | Target step UUID, 8-char short ID, or step name |
 
 ## Options

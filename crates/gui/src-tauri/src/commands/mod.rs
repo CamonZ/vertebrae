@@ -150,7 +150,6 @@ impl CommandError {
     }
 }
 
-pub(crate) mod acp_transcript;
 mod artifact;
 mod backend;
 pub(crate) mod catalog_adapter;
@@ -162,12 +161,11 @@ mod external_editor;
 mod fonts;
 mod github;
 mod local_chat;
-mod worktree;
-pub use worktree::*;
 mod notification;
 mod project;
 mod project_name;
 mod project_numbering;
+pub(crate) mod review_catalog;
 mod runs;
 mod runtime;
 mod settings;

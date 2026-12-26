@@ -26,7 +26,7 @@ vtb criterion-ref <task-id> 1 "tests/auth_test.rs:L42" --json
 
 | Argument | Description |
 |----------|-------------|
-| `task-id` | Task ID containing the testing criterion; accepts full UUIDs or resolvable 8-character short IDs |
+| `task-id` | Task ID containing the testing criterion; accepts full UUIDs, resolvable 8-character short IDs, or project-scoped task keys (e.g. `VTB-12`) |
 | `criterion-index` | 1-based index among the task's `testing_criterion` sections in display order |
 | `file-spec` | File path with optional `:L<line>` or `:L<start>-<end>` suffix |
 

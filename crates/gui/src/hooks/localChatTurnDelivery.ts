@@ -13,7 +13,8 @@ import {
   currentProjectPath, knownWorkingDir, newBackendSessionId,
   sessionLaunchInput, sessionPermissionMode, takeStandbyId,
 } from "./localChatLaunch";
-import { forgetRecordingTarget, noteRecordingTarget } from "./useChatAssociation";
+import { needsCheckoutProbe, resolveSessionCheckout } from "./localChatCheckout";
+import { associationRecordingTarget, forgetRecordingTarget, noteRecordingTarget } from "./useChatAssociation";
 import { inferSessionTitleInBackground } from "./localChatTitles";
 
 const now = () => new Date().toISOString();
@@ -88,15 +89,34 @@ async function launch(s: ChatSession, id: string, text: string | null, echo: boo
   }
 }
 
+function launchTargetFrom(
+  fallback: ChatSession,
+  dir: string | null,
+  checkout: Awaited<ReturnType<typeof resolveSessionCheckout>>
+) {
+  if (checkout?.kind === "unavailable") return { kind: "unavailable" as const, reason: checkout.reason };
+  const session = checkout?.kind === "ok" ? checkout.session : fallback;
+  const effectiveDir = checkout?.kind === "ok" && checkout.recovered ? (knownWorkingDir(session) ?? dir) : dir;
+  return { kind: "ok" as const, session, dir: effectiveDir };
+}
+
+async function resolveLaunchTarget(s: ChatSession, id: string, attempt: Attempt) {
+  const dir = knownWorkingDir(s) ?? (await currentProjectPath());
+  if (!isPendingAttempt(id, attempt)) return null;
+  const checkout = await resolveSessionCheckout(id, dir, { allowPendingLaunch: attempt.localId });
+  return isPendingAttempt(id, attempt) ? launchTargetFrom(s, dir, checkout) : null;
+}
+
 async function finishLaunch(s: ChatSession, id: string, text: string | null, echo: boolean, attempt: Attempt) {
   const generation = getProjectScopeGeneration();
   try {
-    const dir = knownWorkingDir(s) ?? (await currentProjectPath());
-    if (!isPendingAttempt(id, attempt)) return false;
-    const result = await createBackendSession(s, attempt.backend, dir, text);
+    const target = await resolveLaunchTarget(s, id, attempt);
+    if (!target) return false;
+    if (target.kind === "unavailable") return failed(id, attempt, new Error(target.reason), true);
+    const result = await createBackendSession(target.session, attempt.backend, target.dir, text);
     if (result.status === "error") return failed(id, attempt, result.error, true);
     if (send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming: !!text && !result.data?.paused }) && generation === getProjectScopeGeneration()) {
-      inferSessionTitleInBackground(s, echo ? text : null, dir);
+      inferSessionTitleInBackground(target.session, echo ? text : null, target.dir);
     }
     return true;
   } catch (error) {
@@ -148,11 +168,56 @@ export async function doSendMessage(backend: string, id: string, content: string
   }
 }
 
-export async function deliverLocalChatTurn(id: string, content: string) {
+const recoveringTurns = new Set<string>();
+
+async function applyRecoveredTurn(
+  backend: string,
+  id: string,
+  session: ChatSession,
+  workingDirChanged: boolean,
+  content: string,
+  options: Options
+): Promise<boolean> {
+  if (workingDirChanged) {
+    const closed = await doCloseSession(backend, id, { markClosed: false });
+    return closed ? doStartSession(session, id, content, options) : false;
+  }
+  const { worktreePath, branch } = associationRecordingTarget(session.association);
+  noteRecordingTarget(backend, worktreePath, branch);
+  await commands.setLocalChatRecordingWorktree(backend, worktreePath, branch).catch(() => undefined);
+  return doSendMessage(backend, id, content, options);
+}
+
+async function recoverAndSendTurn(backend: string, id: string, content: string, options: Options): Promise<boolean> {
+  if (recoveringTurns.has(id)) return false;
+  recoveringTurns.add(id);
+  try {
+    const checkout = await resolveSessionCheckout(id);
+    if (currentBackendSessionId(id) !== backend) return false;
+    if (checkout?.kind === "unavailable") {
+      store().addMessage(id, { kind: "error", message: checkout.reason, timestamp: now() });
+      return false;
+    }
+    if (checkout?.kind === "ok" && checkout.recovered) {
+      return await applyRecoveredTurn(backend, id, checkout.session, checkout.workingDirChanged, content, options);
+    }
+    return await doSendMessage(backend, id, content, options);
+  } finally {
+    recoveringTurns.delete(id);
+  }
+}
+
+export function sendOrRecoverTurn(backend: string, id: string, content: string, options: Options = {}): Promise<boolean> {
+  const session = lookupChat(id);
+  if (!session || !needsCheckoutProbe(session)) return doSendMessage(backend, id, content, options);
+  return recoverAndSendTurn(backend, id, content, options);
+}
+
+export function deliverLocalChatTurn(id: string, content: string): Promise<boolean> {
   const s = lookupChat(id);
-  if (!s) return false;
+  if (!s) return Promise.resolve(false);
   const { backend } = phaseOf(s);
-  return backend ? doSendMessage(backend, id, content, { addUserMessage: false }) : doStartSession(s, id, content, { addUserMessage: false });
+  return backend ? sendOrRecoverTurn(backend, id, content, { addUserMessage: false }) : doStartSession(s, id, content, { addUserMessage: false });
 }
 
 function ready(s: ChatSession, resume: boolean) {

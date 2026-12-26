@@ -1,21 +1,18 @@
 //! Local Git storage and line mapping for review threads.
 
 use git2::{ErrorCode, Oid, Repository};
-use tauri::{AppHandle, State};
 use uuid::Uuid;
+use vertebrae_review_engine::review_anchors::{
+    self as anchors, capture_blob_ref, ref_name, release_ref, restore_blob_ref, update_blob_ref,
+};
 use vertebrae_worktree_changes::files as worktree_files;
 
 use crate::{
-    local_chat::{
-        annotations::{LocalChatAnnotation, LocalChatAnnotationStore},
-        file_history::{self, HistoryRead},
-    },
-    review_anchors::{
-        self as anchors, capture_blob_ref, ref_name, release_ref, restore_blob_ref, update_blob_ref,
-    },
+    annotations::{LocalChatAnnotation, LocalChatAnnotationStore},
+    file_history::{self, HistoryRead},
 };
 
-pub use crate::review_anchors::ReviewLineRange;
+pub use vertebrae_review_engine::review_anchors::ReviewLineRange;
 pub use vertebrae_review_engine::review_threads::{
     catalog_home, subject_matches, CapturedReviewAnchor, DiscussionEditRequest, MappedReviewRange,
     MappedReviewThread, ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest,
@@ -31,7 +28,7 @@ use super::review_threads::{
     rebase_anchor, write_thread, AnchorRebase, ReviewThreadInput, ReviewThreadOrigin,
     ReviewThreadSide, ReviewThreadStatus, ThreadWrite,
 };
-use super::AppState;
+use super::{CatalogContext, CatalogSideEffects};
 
 fn repository(folder: &str) -> Result<Repository, ReviewAnchorError> {
     let repo = Repository::discover(folder).map_err(|_| ReviewAnchorError::NotRepository)?;
@@ -47,7 +44,7 @@ fn open(worktree: &str) -> Result<(Repository, Oid), ReviewAnchorError> {
     Ok((repo, head))
 }
 
-pub(super) fn release(repo: &Repository, thread: Uuid) -> Result<(), git2::Error> {
+pub(crate) fn release(repo: &Repository, thread: Uuid) -> Result<(), git2::Error> {
     release_ref(repo, thread)
 }
 
@@ -143,16 +140,12 @@ fn capture(repo: &Repository, thread: Uuid, bytes: &[u8]) -> Result<Oid, ReviewA
 async fn git_job<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ReviewAnchorError> + Send + 'static,
 ) -> Result<T, ReviewAnchorError> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, "review_anchor_worker_failed");
-            ReviewAnchorError::Git
-        })?
+    tokio::task::spawn_blocking(work).await.map_err(|error| {
+        tracing::warn!(%error, "review_anchor_worker_failed");
+        ReviewAnchorError::Git
+    })?
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn check_review_anchor_worktree(worktree: String) -> Result<(), ReviewAnchorError> {
     git_job(move || open(&worktree).map(|_| ())).await
 }
@@ -200,14 +193,13 @@ async fn stage_anchor_blob(
 }
 
 async fn persist_captured_anchor(
-    app: &AppHandle,
-    state: &AppState,
+    ctx: &CatalogContext<'_>,
     project: &str,
     target: (Uuid, String, std::path::PathBuf),
     payload: ReviewThreadInput,
-) -> Result<(), ReviewAnchorError> {
+) -> Result<CatalogSideEffects, ReviewAnchorError> {
     let (thread_id, worktree, common_dir) = target;
-    let Ok(mut write) = ThreadWrite::open(state, project, thread_id).await else {
+    let Ok(mut write) = ThreadWrite::open(ctx, project, thread_id).await else {
         rollback_ref(common_dir, thread_id).await;
         return Err(ReviewAnchorError::CatalogUnavailable);
     };
@@ -217,25 +209,25 @@ async fn persist_captured_anchor(
         return Err(ReviewAnchorError::ParentUnavailable);
     }
     write.retain_in(common_dir.clone(), worktree);
-    if write.persist(app, payload.into_wire()).await.is_err() {
-        let unregistered = write.registration_absent();
-        drop(write);
-        if unregistered {
-            rollback_ref(common_dir, thread_id).await;
+    let result = write.persist(payload.into_wire()).await;
+    match result {
+        Ok(effects) => Ok(effects),
+        Err(_) => {
+            let unregistered = write.registration_absent();
+            drop(write);
+            if unregistered {
+                rollback_ref(common_dir, thread_id).await;
+            }
+            Err(ReviewAnchorError::CatalogUnavailable)
         }
-        return Err(ReviewAnchorError::CatalogUnavailable);
     }
-    Ok(())
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn capture_review_anchor(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    annotations: State<'_, LocalChatAnnotationStore>,
+    ctx: &CatalogContext<'_>,
+    annotations: LocalChatAnnotationStore,
     request: ReviewAnchorRequest,
-) -> Result<CapturedReviewAnchor, ReviewAnchorError> {
+) -> Result<(CapturedReviewAnchor, CatalogSideEffects), ReviewAnchorError> {
     let parent = request.parent.ok_or(ReviewAnchorError::ParentUnavailable)?;
     let home = catalog_home(&request.location.source, &request.subject, request.links)?;
     if let ReviewAnchorSource::FullFile { turn } = &request.location.source {
@@ -250,7 +242,7 @@ pub async fn capture_review_anchor(
     let project_path = parent
         .project_path
         .ok_or(ReviewAnchorError::ParentUnavailable)?;
-    let project = super::project_id_for_path(&state, &project_path)
+    let project = super::project_id_for_path(&ctx.projects, &project_path)
         .map_err(|_| ReviewAnchorError::ParentUnavailable)?;
 
     let (anchor, location, common_dir) = stage_anchor_blob(
@@ -258,7 +250,7 @@ pub async fn capture_review_anchor(
         request.thread_id,
         request.location,
         (request.range, request.subject),
-        annotations.inner().clone(),
+        annotations,
     )
     .await?;
 
@@ -280,15 +272,14 @@ pub async fn capture_review_anchor(
         origin_ref: home.origin_ref,
         links: home.links,
     };
-    persist_captured_anchor(
-        &app,
-        &state,
+    let effects = persist_captured_anchor(
+        ctx,
         &project,
         (request.thread_id, request.worktree, common_dir),
         payload,
     )
     .await?;
-    Ok(anchor)
+    Ok((anchor, effects))
 }
 
 async fn rollback_ref(common_dir: std::path::PathBuf, thread_id: Uuid) {
@@ -300,8 +291,6 @@ async fn rollback_ref(common_dir: std::path::PathBuf, thread_id: Uuid) {
     }
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn map_review_threads(
     worktree: String,
     threads: Vec<ReviewMappingRequest>,
@@ -316,8 +305,6 @@ pub async fn map_review_threads(
     .await
 }
 
-/// Where `range` of `original` is in `onto`'s content, unchanged: outdated
-/// when it changed or `onto` has no such file.
 fn map_onto(
     repo: &Repository,
     head: Oid,
@@ -344,7 +331,6 @@ fn mapping_status(
     }
 }
 
-/// The thread's retained blob, when it is still the one the catalog names.
 fn retained_blob<'r>(
     repo: &'r Repository,
     thread: &ReviewMappingRequest,
@@ -376,11 +362,6 @@ fn map_thread(repo: &Repository, head: Oid, thread: ReviewMappingRequest) -> Map
     }
 }
 
-/// Where lines `range` of the shown worktree `from` are in `onto` (such as
-/// the PR's published side), unchanged. Reads only: nothing is retained or
-/// saved.
-#[tauri::command]
-#[specta::specta]
 pub async fn map_review_selection(
     worktree: String,
     from: ReviewAnchorLocation,
@@ -412,7 +393,6 @@ fn map_selection(
     }
 }
 
-/// The file as the discussion's latest edit of it in `checkout` left it.
 fn discussion_post_image(
     entries: &[LocalChatAnnotation],
     checkout: &std::path::Path,
@@ -440,8 +420,6 @@ fn discussion_post_image(
         .map(|text| text.as_bytes().to_vec())
 }
 
-/// Where a worktree discussion's anchor moves after its own edit changed
-/// the anchored lines: onto the edited file, over the lines the edit left.
 struct FollowedEdit {
     post_image: Vec<u8>,
     range: ReviewLineRange,
@@ -494,17 +472,11 @@ fn followed_edit(
     }))
 }
 
-/// Moves a worktree discussion's anchor onto the lines its own latest edit
-/// left, when that edit changed the anchored lines. Its thread then stays
-/// on the code it changed rather than turning outdated. Whether it moved.
-#[tauri::command]
-#[specta::specta]
 pub async fn follow_discussion_edit(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    annotations: State<'_, LocalChatAnnotationStore>,
+    ctx: &CatalogContext<'_>,
+    annotations: LocalChatAnnotationStore,
     request: DiscussionEditRequest,
-) -> Result<bool, ReviewAnchorError> {
+) -> Result<(bool, CatalogSideEffects), ReviewAnchorError> {
     let DiscussionEditRequest {
         project_id,
         worktree,
@@ -533,12 +505,12 @@ pub async fn follow_discussion_edit(
     })
     .await?;
     let Some(rebase) = followed else {
-        return Ok(false);
+        return Ok((false, CatalogSideEffects::default()));
     };
 
     let mut moved = false;
     let mut cataloged = None;
-    let written = write_thread(&app, &state, &project_id, thread_id, |current| {
+    let written = write_thread(ctx, &project_id, thread_id, |current| {
         cataloged = current
             .and_then(|record| record.visible()["original_blob_id"].as_str())
             .map(str::to_owned);
@@ -551,8 +523,8 @@ pub async fn follow_discussion_edit(
         let kept = cataloged.unwrap_or_else(|| rebase.from_blob.clone());
         restore_ref(worktree, thread_id, kept).await;
     }
-    written.map_err(|_| ReviewAnchorError::CatalogUnavailable)?;
-    Ok(moved)
+    let effects = written.map_err(|_| ReviewAnchorError::CatalogUnavailable)?;
+    Ok((moved, effects))
 }
 
 async fn restore_ref(worktree: String, thread_id: Uuid, blob: String) {
@@ -567,8 +539,6 @@ async fn restore_ref(worktree: String, thread_id: Uuid, blob: String) {
     }
 }
 
-#[tauri::command]
-#[specta::specta]
 pub async fn read_review_anchor(
     worktree: String,
     thread_id: Uuid,

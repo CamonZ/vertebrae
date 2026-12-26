@@ -329,6 +329,33 @@ impl GraphqlClient {
         Ok(response.id)
     }
 
+    /// Resolve a human-readable task key (e.g. `VTB-12`) within this client's project.
+    pub async fn resolve_key(&self, key: &str) -> ServiceResult<TaskId> {
+        in_memory!(self, resolve_key(key));
+        let variables = json!({
+            "projectId": self.project_id,
+            "key": key,
+        });
+
+        let response: Option<IdOnly<TaskId>> = self
+            .execute(tasks::TASK_BY_KEY, variables, "taskByKey")
+            .await
+            .map_err(|error| {
+                let service_error = ServiceError::from(error);
+                if matches!(service_error, ServiceError::TaskNotFound { .. }) {
+                    ServiceError::task_not_found(key)
+                } else if let ServiceError::InvalidTaskKey { message, .. } = service_error {
+                    ServiceError::invalid_task_key(key, message)
+                } else {
+                    service_error
+                }
+            })?;
+
+        response
+            .map(|entry| entry.id)
+            .ok_or_else(|| ServiceError::task_not_found(key))
+    }
+
     pub async fn update_task(&self, id: TaskId, options: UpdateTaskOptions) -> ServiceResult<()> {
         in_memory!(self, update_task(id, options));
         let mut variables = json!({ "id": id });
@@ -3005,5 +3032,186 @@ mod tests {
     fn test_list_tasks_query_declares_step_id_argument() {
         assert!(crate::queries::tasks::LIST_TASKS.contains("$step_id: Uuid4"));
         assert!(crate::queries::tasks::LIST_TASKS.contains("step_id: $step_id"));
+    }
+
+    #[test]
+    fn task_deserializes_with_number_and_key_present_and_null() {
+        let mut numbered = make_task_response("task-numbered", "Numbered task");
+        numbered["number"] = json!(42);
+        numbered["key"] = json!("VTB-42");
+        let task = decode_task(numbered);
+        assert_eq!(task.number, Some(42));
+        assert_eq!(
+            task.key.as_ref().map(ToString::to_string).as_deref(),
+            Some("VTB-42")
+        );
+
+        let mut unnumbered = make_task_response("task-unnumbered", "Unnumbered task");
+        unnumbered["number"] = Value::Null;
+        unnumbered["key"] = Value::Null;
+        let task = decode_task(unnumbered);
+        assert_eq!(task.number, None);
+        assert_eq!(task.key, None);
+    }
+
+    #[tokio::test]
+    async fn resolve_key_queries_project_scoped_id_only_and_distinguishes_errors() {
+        let server = MockServer::start().await;
+        let service = create_wiremock_service(&server.uri());
+        let expected_id = TaskId::fixture("keyed-task");
+
+        // 1. Success: verifies projectId variable and id-only selection
+        {
+            let _guard = Mock::given(body_string_contains("taskByKey"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": { "taskByKey": { "id": expected_id } }
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            let resolved = service.resolve_key("vtb-12").await.unwrap();
+            assert_eq!(resolved, expected_id);
+        }
+
+        let bodies = captured_graphql_bodies(&server).await;
+        let req = bodies
+            .iter()
+            .find(|body| body["query"].as_str().unwrap_or("").contains("TaskByKey"))
+            .expect("resolve_key should send TaskByKey query");
+        assert_eq!(req["variables"]["projectId"], json!(fid("test-project")));
+        assert_eq!(req["variables"]["key"], json!("vtb-12"));
+        let query = req["query"].as_str().unwrap();
+        assert!(!query.contains("...TaskFields"));
+        assert!(!query.contains("title"));
+
+        // 2. Not found
+        {
+            let _guard = Mock::given(body_string_contains("taskByKey"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": { "taskByKey": null },
+                    "errors": [{
+                        "message": "task with key 'VTB-99' not found",
+                        "path": ["taskByKey"]
+                    }]
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            let err = service
+                .resolve_key("VTB-99")
+                .await
+                .expect_err("missing key should return TaskNotFound");
+            assert!(
+                matches!(err, ServiceError::TaskNotFound { ref task_id } if task_id == "VTB-99"),
+                "expected TaskNotFound for VTB-99, got {err:?}"
+            );
+        }
+
+        // 3. Invalid key
+        {
+            let _guard = Mock::given(body_string_contains("taskByKey"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": { "taskByKey": null },
+                    "errors": [{
+                        "message": "invalid task key 'VTB': expected PREFIX-NUMBER such as VTB-1",
+                        "path": ["taskByKey"]
+                    }]
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            let err = service
+                .resolve_key("VTB")
+                .await
+                .expect_err("malformed key should return InvalidTaskKey");
+            assert!(
+                matches!(err, ServiceError::InvalidTaskKey { ref key, ref message }
+                    if key == "VTB" && message.contains("expected PREFIX-NUMBER")),
+                "expected InvalidTaskKey for VTB, got {err:?}"
+            );
+        }
+
+        // 4. Transport/API errors are preserved, not collapsed to TaskNotFound
+        {
+            let _guard = Mock::given(body_string_contains("taskByKey"))
+                .respond_with(ResponseTemplate::new(503).set_body_string("backend unavailable"))
+                .mount_as_scoped(&server)
+                .await;
+
+            let err = service
+                .resolve_key("VTB-12")
+                .await
+                .expect_err("HTTP 503 should propagate as ApiError");
+            assert!(
+                matches!(err, ServiceError::ApiError { status: 503, .. }),
+                "expected ApiError(503), got {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn detail_list_and_summary_deserialize_present_and_null_task_keys() {
+        let server = MockServer::start().await;
+        mount_empty_lookups(&server).await;
+        let service = create_wiremock_service(&server.uri());
+
+        let mut detail_row = gql_task_data("detail-1", "Detail Task");
+        detail_row["number"] = json!(7);
+        detail_row["key"] = json!("VTB-7");
+
+        let mut summary_row = gql_task_data("summary-1", "Summary Task");
+        summary_row["number"] = Value::Null;
+        summary_row["key"] = Value::Null;
+
+        let mut list_row_keyed = gql_task_data("list-1", "Keyed List Task");
+        list_row_keyed["number"] = json!(8);
+        list_row_keyed["key"] = json!("VTB-8");
+
+        let mut list_row_null = gql_task_data("list-2", "Unkeyed List Task");
+        list_row_null["number"] = Value::Null;
+        list_row_null["key"] = Value::Null;
+
+        let _detail = Mock::given(body_string_contains("GetTask("))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "task": detail_row }
+            })))
+            .mount_as_scoped(&server)
+            .await;
+        let _summary = Mock::given(body_string_contains("GetTaskSummary"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "task": summary_row }
+            })))
+            .mount_as_scoped(&server)
+            .await;
+        let _list = Mock::given(body_string_contains("ListTasks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "tasks": [list_row_keyed, list_row_null] }
+            })))
+            .mount_as_scoped(&server)
+            .await;
+
+        let detail = service.get_task(TaskId::fixture("detail-1")).await.unwrap();
+        assert_eq!(detail.number, Some(7));
+        assert_eq!(
+            detail.key.as_ref().map(ToString::to_string).as_deref(),
+            Some("VTB-7")
+        );
+
+        let summary = service
+            .get_task_summary(TaskId::fixture("summary-1"))
+            .await
+            .unwrap();
+        assert_eq!(summary.number, None);
+        assert_eq!(summary.key, None);
+
+        let listed = service.list_tasks(&TaskFilter::default()).await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].number, Some(8));
+        assert_eq!(
+            listed[0].key.as_ref().map(ToString::to_string).as_deref(),
+            Some("VTB-8")
+        );
+        assert_eq!(listed[1].number, None);
+        assert_eq!(listed[1].key, None);
     }
 }

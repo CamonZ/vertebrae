@@ -840,3 +840,31 @@ export function removeWorkflowFromQueryCache(
       workflows?.filter((workflow) => workflow.id !== workflowId)
   );
 }
+
+const BACKFILL_REFRESH_SECTIONS = new Set([
+  "tasks",
+  "taskRuns",
+  "taskRunHistory",
+  "localChatProjectHistory",
+  "pipelineSummary",
+]);
+
+/**
+ * Invalidate cached task lists, details, and related views for a project after
+ * its key prefix changes or backfills. Uses the default active refetch policy
+ * so inactive cached projects are marked stale and refetch with their own
+ * active scope when reopened rather than invoking unscoped commands early.
+ */
+export function invalidateProjectTasksAfterBackfill(projectId: string) {
+  return queryClient.invalidateQueries({
+    predicate: (query) => {
+      const [root, , cachedProjectId, section] = query.queryKey;
+      return (
+        root === "project" &&
+        cachedProjectId === projectId &&
+        typeof section === "string" &&
+        BACKFILL_REFRESH_SECTIONS.has(section)
+      );
+    },
+  });
+}
