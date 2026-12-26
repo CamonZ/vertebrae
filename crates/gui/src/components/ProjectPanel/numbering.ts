@@ -13,8 +13,10 @@ export function shownPrefix(numbering: ProjectNumbering, typed: string | null, s
 }
 
 export function prefixChange(numbering: ProjectNumbering, prefix: string): PrefixChange {
-  const unchanged = prefix === "" || prefix === numbering.key_prefix;
-  if (isPrefixLocked(numbering) || unchanged || prefixProblem(prefix)) return "none";
+  const normalized = prefix === "" ? null : prefix;
+  if (isPrefixLocked(numbering) || normalized === numbering.key_prefix || prefixProblem(prefix)) {
+    return "none";
+  }
 
   return numbering.ticket_count > 0 ? "confirm" : "save";
 }
@@ -33,7 +35,9 @@ export function numberingHelp(numbering: ProjectNumbering, prefix: string): stri
   }
 
   if (prefix === "") {
-    return key_prefix ? "Enter a prefix to replace the current one." : "Without a prefix, tickets keep their generated IDs.";
+    return key_prefix
+      ? "Leave blank to clear the current prefix. Tickets keep their generated IDs."
+      : "Without a prefix, tickets keep their generated IDs.";
   }
 
   return ticket_count > 0

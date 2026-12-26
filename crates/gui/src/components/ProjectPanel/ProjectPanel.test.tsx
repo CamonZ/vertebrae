@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ProjectNumbering, SavedProject } from "../../bindings";
+import type { ProjectNumbering, ProjectScope, SavedProject } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
+import { queryKeys } from "../../query/queryKeys";
 import { useUIStore } from "../../stores/uiStore";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
 import { ProjectSwitcher } from "../ProjectSwitcher/ProjectSwitcher";
@@ -13,7 +14,7 @@ const NOTES: SavedProject = { slug: "orchard-notes", project_id: "notes-id", pat
 const backend = vi.hoisted(() => ({
   numbering: { key_prefix: null, ticket_count: 0 } as ProjectNumbering,
   failure: null as string | null,
-  saved: [] as string[],
+  saved: [] as (string | null)[],
 }));
 
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: () => Promise.resolve("/Users/dev") }));
@@ -25,7 +26,7 @@ vi.mock("../../bindings", () => {
     commands: {
       getProjects: () => ok([NOTES]),
       getProjectNumbering: () => ok({ ...backend.numbering }),
-      setProjectKeyPrefix: (_id: string, prefix: string) => {
+      setProjectKeyPrefix: (_id: string, prefix: string | null) => {
         backend.saved.push(prefix);
         if (backend.failure) return Promise.resolve({ status: "error", error: { message: backend.failure } });
 
@@ -146,5 +147,64 @@ describe("the project panel", () => {
     await userEvent.keyboard("{Escape}");
 
     await waitFor(() => { expect(screen.queryByTestId("project-panel")).not.toBeInTheDocument(); });
+  });
+
+  it("clears an unused prefix and persists the empty value", async () => {
+    openPanel({ key_prefix: "ON", ticket_count: 0 });
+    const field = await prefixField();
+    expect(field).toHaveValue("ON");
+
+    await userEvent.clear(field);
+    await userEvent.click(save());
+
+    await waitFor(() => { expect(backend.saved).toEqual([null]); });
+    expect(await screen.findByText("Prefix saved")).toBeInTheDocument();
+    expect(await prefixField()).toHaveValue("");
+  });
+
+  it("shows invalid and immutable backend prefix errors inline at the field and preserves the draft", async () => {
+    openPanel({ key_prefix: "ON", ticket_count: 0 });
+    const field = await prefixField();
+
+    await userEvent.clear(field);
+    await userEvent.type(field, "BAD");
+    backend.failure = "Invalid key prefix: rejected by server";
+    await userEvent.click(save());
+
+    const invalidAlert = await screen.findByRole("alert");
+    expect(invalidAlert).toHaveTextContent("Invalid key prefix: rejected by server");
+    expect(field).toBeInvalid();
+    expect(field).toHaveAttribute("aria-describedby", expect.stringContaining(invalidAlert.id));
+    expect(field).toHaveValue("BAD");
+
+    await userEvent.type(field, "2");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    backend.failure = "Key prefix is immutable: cannot be changed after task identifiers have been issued";
+    await userEvent.click(save());
+
+    const immutableAlert = await screen.findByRole("alert");
+    expect(immutableAlert).toHaveTextContent("Key prefix is immutable");
+    expect(field).toBeInvalid();
+    expect(field).toHaveValue("BAD2");
+  });
+
+  it("invalidates cached task lists and details for inactive projects after backfill", async () => {
+    const scope: ProjectScope = { connection_id: "account", project_id: NOTES.project_id };
+    const listKey = queryKeys.tasks.list(scope, null);
+    const detailKey = queryKeys.tasks.detail(scope, "task-1");
+    queryClient.setQueryData(listKey, []);
+    queryClient.setQueryData(detailKey, { id: "task-1" });
+    queryClient.setQueryData(queryKeys.backendProjects(), [{ slug: NOTES.slug, key_prefix: null }]);
+
+    openPanel({ key_prefix: null, ticket_count: 2 });
+    await prefixField();
+    await userEvent.click(save());
+    await userEvent.click(await screen.findByTestId("confirm-numbering-submit"));
+
+    await waitFor(() => {
+      expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(queryKeys.backendProjects())?.isInvalidated).toBe(true);
+    });
   });
 });

@@ -26,6 +26,7 @@ export {
   hasTaskInQueryCache,
   invalidateArtifactQuery,
   invalidateDaemonQueries,
+  invalidateProjectTasksAfterBackfill,
   invalidateSubtreeExecutionSummaries,
   mergeDaemonMetricsInQueryCache,
   mergeFetchedStepExecutions,

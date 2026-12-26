@@ -312,4 +312,47 @@ describe("adding a project", () => {
 
     await waitFor(() => { expect(backend.added[0]?.numbering).toEqual({ key_prefix: "GM", number_existing: true }); });
   });
+
+  it("shows backend invalid prefix errors inline at the field in first-run and keeps the draft for retry", async () => {
+    backend.failures = ["Invalid key prefix: must be 1-10 uppercase letters or digits, starting with a letter"];
+    renderApp();
+    await screen.findByRole("heading", { name: "Add your first project" });
+    await chooseFolder("/work/gamma");
+    await userEvent.clear(await prefixField());
+    await userEvent.type(await prefixField(), "BAD");
+    await userEvent.click(submit());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Invalid key prefix");
+    const field = await prefixField();
+    expect(field).toBeInvalid();
+    expect(field).toHaveAttribute("aria-describedby", expect.stringContaining(alert.id));
+    expect(field).toHaveValue("BAD");
+
+    await userEvent.clear(field);
+    await userEvent.type(field, "GAM");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(submit());
+
+    expect(await screen.findByRole("heading", { name: "Tasks" })).toBeInTheDocument();
+    expect(backend.added[1]?.numbering.key_prefix).toBe("GAM");
+  });
+
+  it("shows backend immutable prefix errors inline at the field in the add-project panel and keeps the draft", async () => {
+    backend.projects = [ALPHA];
+    backend.remote = [{ slug: "gamma", key_prefix: null }];
+    backend.failures = ["Key prefix is immutable: cannot be changed after task identifiers have been issued"];
+    renderApp();
+    await ENTRY_POINTS["⌘O"]();
+    await chooseFolder("/work/gamma");
+    await userEvent.type(await prefixField(), "GAM");
+    await userEvent.click(submit());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Key prefix is immutable");
+    const field = await prefixField();
+    expect(field).toBeInvalid();
+    expect(field).toHaveAttribute("aria-describedby", expect.stringContaining(alert.id));
+    expect(field).toHaveValue("GAM");
+  });
 });

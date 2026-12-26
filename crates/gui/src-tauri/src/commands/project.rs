@@ -260,12 +260,12 @@ async fn get_or_create_project(
         codex_installed: capabilities.codex_installed,
         claude_installed: capabilities.claude_installed,
     };
-    let project = client
-        .create_project(request)
-        .await
-        .map_err(|e| CommandError {
-            message: format!("Failed to create project in backend: {}", e),
-        })?;
+    let project = client.create_project(request).await.map_err(|e| {
+        prefix_command_error(
+            vertebrae_core::ServiceError::from(e),
+            "Failed to create project in backend",
+        )
+    })?;
 
     Ok((project, true))
 }
@@ -1122,6 +1122,115 @@ mod tests {
         assert_eq!(
             update["variables"],
             serde_json::json!({ "id": "proj-123", "keyPrefix": "ALP" })
+        );
+        let config_raw =
+            std::fs::read_to_string(vertebrae_sacrum_client::config_path().unwrap()).unwrap();
+        assert!(!config_raw.contains("key_prefix"));
+        assert!(!config_raw.contains("keyPrefix"));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn set_project_key_prefix_clears_unused_prefix_with_null_variable() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let temp_home = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::new(temp_home.path());
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "updateProject": {
+                        "id": "proj-123",
+                        "name": "Alpha",
+                        "slug": "alpha",
+                        "description": null,
+                        "keyPrefix": null
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        save_sacrum_settings(server.uri(), "sac_valid-token".to_string())
+            .await
+            .unwrap();
+
+        set_project_key_prefix("proj-123".to_string(), None)
+            .await
+            .unwrap();
+        set_project_key_prefix("proj-123".to_string(), Some("   ".to_string()))
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        for req in requests {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(
+                body["variables"],
+                serde_json::json!({ "id": "proj-123", "keyPrefix": null })
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn set_project_key_prefix_surfaces_invalid_and_immutable_errors_directly() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let temp_home = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::new(temp_home.path());
+
+        let invalid_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": { "updateProject": null },
+                "errors": [{
+                    "message": "key_prefix: must be 1-10 uppercase letters or digits, starting with a letter",
+                    "field": "key_prefix",
+                    "path": ["updateProject"]
+                }]
+            })))
+            .mount(&invalid_server)
+            .await;
+        save_sacrum_settings(invalid_server.uri(), "sac_valid-token".to_string())
+            .await
+            .unwrap();
+        let invalid_err = set_project_key_prefix("proj-123".to_string(), Some("1BAD".to_string()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            invalid_err.message,
+            "Invalid key prefix: must be 1-10 uppercase letters or digits, starting with a letter"
+        );
+
+        let immutable_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": { "updateProject": null },
+                "errors": [{
+                    "message": "key_prefix: cannot be changed after task identifiers have been issued",
+                    "field": "key_prefix",
+                    "path": ["updateProject"]
+                }]
+            })))
+            .mount(&immutable_server)
+            .await;
+        save_sacrum_settings(immutable_server.uri(), "sac_valid-token".to_string())
+            .await
+            .unwrap();
+        let immutable_err = set_project_key_prefix("proj-123".to_string(), Some("NEW".to_string()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            immutable_err.message,
+            "Key prefix is immutable: cannot be changed after task identifiers have been issued"
         );
     }
 

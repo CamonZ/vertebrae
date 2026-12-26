@@ -29,6 +29,24 @@ export function prefixProblem(prefix: string): string | undefined {
   return "Use 1 to 10 letters or digits, starting with a letter.";
 }
 
+const BACKEND_PREFIX_ERROR =
+  /\b(invalid key prefix|key prefix is immutable|key_prefix|keyPrefix)\b/i;
+
+export function backendPrefixError(message: string | null | undefined): string | undefined {
+  if (!message) return undefined;
+  return BACKEND_PREFIX_ERROR.test(message) ? message : undefined;
+}
+
+export function prefixFieldError(prefix: string, serverError: string | null | undefined) {
+  const local = prefixProblem(prefix);
+  const remote = backendPrefixError(serverError);
+  return {
+    error: local ?? remote,
+    errorRole: local === undefined && remote !== undefined ? ("alert" as const) : undefined,
+    isRemote: remote !== undefined,
+  };
+}
+
 export function prefixHelp(prefix: string, existing: BackendProject | undefined): string {
   const examples = `${prefix}-1, ${prefix}-2, …`;
 

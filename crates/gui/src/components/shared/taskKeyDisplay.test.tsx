@@ -12,7 +12,7 @@ import { parseVtbEntityHref } from "./vtbEntityLinkTarget";
 import { useTaskChangeListener } from "../../hooks/useTaskChangeListener";
 import { useTasks } from "../../hooks/useTasks";
 import { useTask } from "../../hooks/useTask";
-import { queryClient, queryKeys } from "../../query";
+import { invalidateProjectTasksAfterBackfill, queryClient, queryKeys } from "../../query";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { createMockTask } from "../../test/test-utils";
 import { mergeLatestTask } from "../../utils/taskMerge";
@@ -265,5 +265,61 @@ describe("Readable task keys across GUI surfaces", () => {
     expect(merged.title).toBe("Renamed");
     expect(merged.number).toBe(21);
     expect(merged.key).toBe("VTB-21");
+  });
+
+  it("refreshes inactive cached project tasks after backfill so switching back displays and copies keys without remounting", async () => {
+    const writeText = installClipboardMock();
+    const otherScope: ProjectScope = { connection_id: "conn-keys", project_id: "proj-other" };
+    const taskId = "66667777-8888-9999-0000-111122223333";
+    const unnumbered = createMockTask({ id: taskId, number: null, key: null, title: "Backfilled task", level: "ticket" });
+    const backfilled: Task = { ...unnumbered, number: 14, key: "BF-14" };
+    const readyKey = queryKeys.tasks.ready(SCOPE);
+    const inactiveDetailKey = queryKeys.tasks.detail(SCOPE, "inactive-task-id");
+    const currentProjectKey = queryKeys.currentProject(SCOPE);
+    const listReady = vi.fn(() => Promise.resolve([backfilled]));
+
+    mocks.listTasks.mockImplementation((_filter: unknown, scope: ProjectScope | null) =>
+      Promise.resolve({ status: "ok", data: scope?.project_id === SCOPE.project_id ? [backfilled] : [] })
+    );
+    mocks.getTask.mockImplementation((_id: string, scope: ProjectScope | null) =>
+      Promise.resolve({ status: "ok", data: scope?.project_id === SCOPE.project_id ? backfilled : unnumbered })
+    );
+
+    queryClient.setQueryData(queryKeys.tasks.list(SCOPE, null), [unnumbered]);
+    queryClient.setQueryData(queryKeys.tasks.detail(SCOPE, taskId), unnumbered);
+    queryClient.setQueryData(inactiveDetailKey, createMockTask({ id: "inactive-task-id", number: null, key: null }));
+    queryClient.setQueryData(currentProjectKey, { slug: "proj-keys", path: "/work/proj-keys" });
+    await queryClient.fetchQuery({ queryKey: readyKey, queryFn: listReady });
+    listReady.mockClear();
+
+    const view = render(<QueryClientProvider client={queryClient}><LiveTaskSurface taskId={taskId} /></QueryClientProvider>);
+
+    expect(await screen.findByTestId("task-tree-node-id")).toHaveTextContent("66667777");
+    expect(screen.getByTestId("task-detail-id")).toHaveTextContent("66667777");
+
+    // Switch away so SCOPE becomes an inactive cached project.
+    act(() => { initializeProjectScope(otherScope); });
+    await act(async () => { await invalidateProjectTasksAfterBackfill(SCOPE.project_id); });
+
+    // Inactive queries are marked stale without running unscoped listReady against otherScope.
+    expect(listReady).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(readyKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.tasks.list(SCOPE, null))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(inactiveDetailKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(currentProjectKey)?.isInvalidated).toBe(false);
+
+    // Switch back without remounting LiveTaskSurface.
+    act(() => { initializeProjectScope(SCOPE); });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("task-tree-node-id")).toHaveTextContent("BF-14");
+      expect(screen.getByTestId("task-detail-id")).toHaveTextContent("BF-14");
+    });
+
+    await clickAsync(screen.getByTestId("task-tree-node-id"));
+    await clickAsync(screen.getByTestId("task-detail-id"));
+    expect(writeText).toHaveBeenNthCalledWith(1, "BF-14");
+    expect(writeText).toHaveBeenNthCalledWith(2, "BF-14");
+    view.unmount();
   });
 });

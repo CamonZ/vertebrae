@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { commands } from "../../bindings";
-import { errorMessage, unwrapCommand } from "../../query";
+import { errorMessage, invalidateProjectTasksAfterBackfill, unwrapCommand } from "../../query";
 import { queryClient } from "../../query/queryClient";
 import { queryKeys } from "../../query/queryKeys";
 import { normalizePrefix } from "../AddProject/ticketPrefix";
@@ -26,8 +26,15 @@ export function useProjectNumbering({ project_id, slug }: { project_id: string; 
 
   const saving = useMutation(
     {
-      mutationFn: (prefix: string) => unwrapCommand(commands.setProjectKeyPrefix(project_id, prefix)),
-      onSuccess: () => { setDraft(UNTOUCHED); },
+      mutationFn: (nextPrefix: string | null) =>
+        unwrapCommand(commands.setProjectKeyPrefix(project_id, nextPrefix)),
+      onSuccess: (_data, nextPrefix) => {
+        setDraft(nextPrefix === null ? { typed: "" } : UNTOUCHED);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.backendProjects() });
+        if (nextPrefix !== null) {
+          void invalidateProjectTasksAfterBackfill(project_id);
+        }
+      },
       onSettled: () => queryClient.invalidateQueries({ queryKey }),
     },
     queryClient
@@ -44,7 +51,7 @@ export function useProjectNumbering({ project_id, slug }: { project_id: string; 
 
   const save = () => {
     setConfirming(false);
-    saving.mutate(prefix);
+    saving.mutate(prefix === "" ? null : prefix);
   };
 
   const submit = () => {

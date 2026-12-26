@@ -75,9 +75,13 @@ pub async fn get_project_numbering(project_id: String) -> Result<ProjectNumberin
 #[specta::specta]
 pub async fn set_project_key_prefix(
     project_id: String,
-    key_prefix: String,
+    key_prefix: Option<String>,
 ) -> Result<(), CommandError> {
-    set_key_prefix(&configured_client()?, &project_id, key_prefix.trim()).await?;
+    let prefix = key_prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty());
+    set_key_prefix(&configured_client()?, &project_id, prefix).await?;
 
     Ok(())
 }
@@ -96,17 +100,31 @@ async fn list_projects(client: &GraphqlClient) -> Result<Vec<ProjectResponse>, C
     })
 }
 
+pub(crate) fn prefix_command_error(
+    error: vertebrae_core::ServiceError,
+    context: &str,
+) -> CommandError {
+    if matches!(
+        error,
+        vertebrae_core::ServiceError::InvalidKeyPrefix { .. }
+            | vertebrae_core::ServiceError::KeyPrefixImmutable { .. }
+    ) {
+        return CommandError::from(error);
+    }
+    CommandError {
+        message: format!("{context}: {error}"),
+    }
+}
+
 async fn set_key_prefix(
     client: &GraphqlClient,
     project_id: &str,
-    prefix: &str,
+    prefix: Option<&str>,
 ) -> Result<ProjectResponse, CommandError> {
     client
-        .set_project_key_prefix(project_id, Some(prefix))
+        .set_project_key_prefix(project_id, prefix)
         .await
-        .map_err(|error| CommandError {
-            message: format!("Failed to set the ticket prefix: {error}"),
-        })
+        .map_err(|error| prefix_command_error(error, "Failed to set the ticket prefix"))
 }
 
 pub(crate) fn setup_client(config: &VertebraeConfigFile) -> Result<GraphqlClient, CommandError> {
@@ -140,7 +158,7 @@ pub(crate) async fn number_existing_project(
         return Ok(project);
     };
 
-    set_key_prefix(client, &project.id, prefix).await
+    set_key_prefix(client, &project.id, Some(prefix)).await
 }
 
 #[cfg(test)]
