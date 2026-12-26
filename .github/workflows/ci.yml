@@ -306,20 +306,65 @@ jobs:
     timeout-minutes: 45
     outputs:
       proofs: ${{ steps.prepare.outputs.proofs }}
+      deps_key: ${{ steps.deps-key.outputs.key }}
     steps:
       - uses: actions/checkout@v4
+      - name: Compute Lean dependency cache key
+        id: deps-key
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_check_lean.py'
+          echo "key=$(python3 scripts/check-lean.py --deps-key)" >> "$GITHUB_OUTPUT"
+      - name: Restore Lean dependency cache
+        id: lean-deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target/verification/bin
+            target/verification/elan/bin
+            target/verification/elan/settings.toml
+            target/verification/lean/.lake/packages
+          key: lean-deps-v1-ubuntu24.04-${{ runner.arch }}-${{ steps.deps-key.outputs.key }}
       - name: Make room for Lean, Mathlib and the Rust extraction toolchain
+        if: steps.lean-deps-cache.outputs.cache-hit != 'true'
         run: sudo rm -rf /usr/local/lib/android/sdk
       - name: Extract Rust and compile shared Lean dependencies
         id: prepare
         run: |
           python3 scripts/check-lean.py --prepare
           echo "proofs=$(python3 scripts/check-lean.py --list)" >> "$GITHUB_OUTPUT"
-          tar -C target/verification -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/lean.tar.zst" lean elan/bin elan/settings.toml
+          tar -C target/verification -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/lean-project.tar.zst" \
+            --exclude='lean/.lake/packages' \
+            lean elan/bin elan/settings.toml
+          ls -lh "$RUNNER_TEMP/lean-project.tar.zst"
+      - name: Save Lean dependency cache
+        if: steps.lean-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target/verification/bin
+            target/verification/elan/bin
+            target/verification/elan/settings.toml
+            target/verification/lean/.lake/packages
+          key: ${{ steps.lean-deps-cache.outputs.cache-primary-key }}
+      - name: Record Lean cache use
+        if: always()
+        env:
+          CACHE_HIT: ${{ steps.lean-deps-cache.outputs.cache-hit }}
+          PRIMARY_KEY: ${{ steps.lean-deps-cache.outputs.cache-primary-key }}
+          RESTORED_KEY: ${{ steps.lean-deps-cache.outputs.cache-matched-key }}
+        run: |
+          {
+            echo '### Lean dependency cache (build)'
+            printf 'Primary key: %s\n' "${PRIMARY_KEY:-none}"
+            printf 'Restored key: %s (hit=%s)\n' "${RESTORED_KEY:-none}" "${CACHE_HIT:-false}"
+            if [ -f "$RUNNER_TEMP/lean-project.tar.zst" ]; then
+              printf 'Project handoff archive: %s\n' "$(du -h "$RUNNER_TEMP/lean-project.tar.zst" | cut -f1)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: lean-workspace-${{ github.sha }}
-          path: ${{ runner.temp }}/lean.tar.zst
+          path: ${{ runner.temp }}/lean-project.tar.zst
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
@@ -336,7 +381,18 @@ jobs:
         proof: ${{ fromJSON(needs.lean-build.outputs.proofs) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Make room for the compiled Lean workspace
+      - name: Restore Lean dependency cache
+        id: lean-deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target/verification/bin
+            target/verification/elan/bin
+            target/verification/elan/settings.toml
+            target/verification/lean/.lake/packages
+          key: lean-deps-v1-ubuntu24.04-${{ runner.arch }}-${{ needs.lean-build.outputs.deps_key }}
+      - name: Make room for Lean cold fallback
+        if: steps.lean-deps-cache.outputs.cache-hit != 'true'
         run: sudo rm -rf /usr/local/lib/android/sdk
       - uses: actions/download-artifact@v7
         with:
@@ -347,8 +403,18 @@ jobs:
           PROOF: ${{ matrix.proof }}
         run: |
           mkdir -p target/verification
-          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C target/verification
+          tar --zstd -xf "$RUNNER_TEMP/lean-project.tar.zst" -C target/verification
           python3 scripts/check-lean.py --prepared "$PROOF"
+      - name: Record Lean cache use
+        if: always()
+        env:
+          CACHE_HIT: ${{ steps.lean-deps-cache.outputs.cache-hit }}
+          RESTORED_KEY: ${{ steps.lean-deps-cache.outputs.cache-matched-key }}
+        run: |
+          {
+            echo "### Lean dependency cache (${{ matrix.proof }})"
+            printf 'Restored key: %s (hit=%s)\n' "${RESTORED_KEY:-none}" "${CACHE_HIT:-false}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   formal-tla:
     name: History window model
