@@ -7,6 +7,7 @@ import type { ChatSession } from "../stores/chatStore";
 import { gateChatAcceptsSubmission } from "../utils/gateChat";
 import { harnessPermissionMode } from "../utils/permissionMode";
 import { readRecord } from "../utils/chatAssociation/state";
+import { resolveSessionCheckout } from "./localChatCheckout";
 import { associationRecordingTarget } from "./useChatAssociation";
 
 function optionalSessionLaunchFields(
@@ -149,6 +150,56 @@ async function reconcileStandby(
   }
 }
 
+async function lookupProjectPath(): Promise<{ ok: true; workingDir: string | null } | { ok: false }> {
+  try {
+    return { ok: true, workingDir: await currentProjectPath() };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function resolveStandbyTarget(
+  sessionId: string,
+  session: ChatSession,
+  workingDir: string | null
+): Promise<{ session: ChatSession; workingDir: string | null } | null> {
+  const checkout = await resolveSessionCheckout(sessionId, workingDir);
+  if (checkout?.kind === "unavailable") return null;
+  if (checkout?.kind === "ok" && checkout.recovered) {
+    return {
+      session: checkout.session,
+      workingDir: knownWorkingDir(checkout.session) ?? workingDir,
+    };
+  }
+  return { session, workingDir };
+}
+
+async function finishStandby(
+  sessionId: string,
+  session: ChatSession,
+  workingDir: string | null,
+  backendSessionId: string,
+  reservation: { backendSessionId: string; launch: string }
+): Promise<void> {
+  const reserved = () => useUIStore.getState().connection.reserved[sessionId];
+  let activeSession = session;
+  let effectiveDir = workingDir;
+  if (typeof commands.resolveChatCheckout === "function") {
+    const target = await resolveStandbyTarget(sessionId, activeSession, effectiveDir);
+    if (reserved() !== reservation) return;
+    if (!target) {
+      releaseStandby(sessionId);
+      return;
+    }
+    activeSession = target.session;
+    effectiveDir = target.workingDir;
+  }
+  const stands = await prewarmStandby(
+    sessionLaunchInput(activeSession, backendSessionId, effectiveDir)
+  );
+  await reconcileStandby(sessionId, backendSessionId, reservation, stands);
+}
+
 /**
  * Asks the backend to have `sessionId`'s backend session stand by while the
  * user is still writing, so the first send does not wait for the provider
@@ -166,20 +217,16 @@ export async function standBy(sessionId: string): Promise<void> {
 
   let workingDir = knownWorkingDir(session);
   if (workingDir === null) {
-    try {
-      workingDir = await currentProjectPath();
-    } catch {
-      if (reserved() === reservation) releaseStandby(sessionId);
+    const looked = await lookupProjectPath();
+    if (reserved() !== reservation) return;
+    if (!looked.ok) {
+      releaseStandby(sessionId);
       return;
     }
-    // A send, release, or newer request can retire this lookup.
-    if (reserved() !== reservation) return;
+    workingDir = looked.workingDir;
   }
 
-  const stands = await prewarmStandby(
-    sessionLaunchInput(session, backendSessionId, workingDir)
-  );
-  await reconcileStandby(sessionId, backendSessionId, reservation, stands);
+  await finishStandby(sessionId, session, workingDir, backendSessionId, reservation);
 }
 
 /**

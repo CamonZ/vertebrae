@@ -1104,8 +1104,8 @@ async resolveChatAssociationEntity(projectRoot: string, id: string) : Promise<Re
     else return { status: "error", error: e  as any };
 }
 },
-async chatWorktreeChoices(projectRoot: string, anchor: string | null, execution: string | null, recording: string | null) : Promise<CheckoutInventory | null> {
-    return await TAURI_INVOKE("chat_worktree_choices", { projectRoot, anchor, execution, recording });
+async resolveChatCheckout(projectRoot: string | null, worktreePath: string | null) : Promise<ChatCheckoutStatus> {
+    return await TAURI_INVOKE("resolve_chat_checkout", { projectRoot, worktreePath });
 },
 /**
  * Resolve a new conversation's default checkout from its captured project path.
@@ -2496,7 +2496,23 @@ export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]
  * An existing chapter an amendment may add hunks to.
  */
 export type ChapterOutline = { title: string; summary: string }
-export type CheckoutInventory = { choices: AssociationWorktree[]; missing: boolean }
+export type ChatCheckoutStatus =
+/**
+ * The associated worktree (or project root when none is associated) is a live directory.
+ */
+{ kind: "valid" } |
+/**
+ * The associated worktree was confirmed removed and the configured project directory is live.
+ */
+{ kind: "recovered_to_project_root"; project_root: string; worktree: AssociationWorktree | null } |
+/**
+ * Access was denied or an I/O error prevented confirming worktree removal.
+ */
+{ kind: "inconclusive"; reason: string } |
+/**
+ * The configured project directory is unavailable; do not pick an unrelated directory.
+ */
+{ kind: "project_unavailable"; project_root: string; reason: string }
 /**
  * Why a request has no answer. `Provider` keeps the provider's reason,
  * so a caller can tell a stale symbol key (`unknown_symbol`: fetch the
