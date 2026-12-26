@@ -173,6 +173,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     let uds_server = bind_local_uds(&data_dir, daemon_host.local_host())?;
 
+    let (local_server, mut realtime_bridge) = bind_local_server(&data_dir, &daemon_host).await?;
+
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {
         let host = Arc::clone(&daemon_host);
@@ -187,6 +189,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     wait_for_shutdown_signal().await;
     tracing::info!("Shutdown signal received; stopping WorkflowHost and LocalHost");
     let _ = shutdown_tx.send(true);
+
+    local_server.shutdown().await;
+    if let Some((mut rt_client, rt_task)) = realtime_bridge.take() {
+        rt_client.shutdown().await;
+        rt_task.abort();
+    }
 
     #[cfg(unix)]
     uds_server.shutdown().await;
@@ -203,18 +211,102 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(unix)]
-fn bind_local_uds(
-    data_dir: &std::path::Path,
-    local_host: &LocalHost,
-) -> Result<vertebrae_chat_runtime::UdsChatRuntimeServer, Box<dyn std::error::Error>> {
-    let authorizer = vertebrae_chat_runtime::PathAuthorizer::with_root_provider(Arc::new(|| {
+fn configured_project_authorizer() -> vertebrae_chat_runtime::PathAuthorizer {
+    vertebrae_chat_runtime::PathAuthorizer::with_root_provider(Arc::new(|| {
         vertebrae_sacrum_client::load_config_file()
             .unwrap_or_default()
             .projects
             .values()
             .map(|section| PathBuf::from(&section.path))
             .collect()
-    }));
+    }))
+}
+
+type RealtimeBridge = (
+    vertebrae_sacrum_realtime::AccountRealtimeClient,
+    tokio::task::JoinHandle<()>,
+);
+
+fn start_realtime_bridge(
+    realtime_tx: tokio::sync::broadcast::Sender<vertebrae_sacrum_realtime::RealtimeUpdate>,
+) -> Option<RealtimeBridge> {
+    if matches!(
+        vertebrae_daemon::enrollment_status(),
+        Ok(vertebrae_daemon::EnrollmentStatus::Retired { .. }) | Err(_)
+    ) {
+        return None;
+    }
+    let config = vertebrae_sacrum_client::load_config_file().ok()?;
+    let url = std::env::var("VTB_URL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| config.sacrum.url.trim().to_string());
+    let token = config
+        .sacrum
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(ToOwned::to_owned)?;
+    if url.is_empty() {
+        return None;
+    }
+    let mut client = vertebrae_sacrum_realtime::AccountRealtimeClient::new(url, token);
+    let mut rx = client.subscribe();
+    client.connect();
+    let task = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(update) => {
+                    let _ = realtime_tx.send(update);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+    Some((client, task))
+}
+
+async fn bind_local_server(
+    data_dir: &std::path::Path,
+    daemon_host: &DaemonHost,
+) -> Result<
+    (
+        vertebrae_daemon::local_server::LocalServer,
+        Option<RealtimeBridge>,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let config = vertebrae_daemon::local_server::LocalServerConfig::new().with_data_dir(data_dir);
+    #[cfg(unix)]
+    let authorizer = configured_project_authorizer();
+    #[cfg(not(unix))]
+    let authorizer = vertebrae_chat_runtime::PathAuthorizer::default();
+    let state = Arc::new(vertebrae_daemon::local_server::LocalServerState::new(
+        config,
+        Arc::clone(daemon_host.local_host()),
+        daemon_host.subscribe_workflow_state(),
+        authorizer,
+    ));
+    let _ = state.reload_sacrum_client(None).await;
+    let realtime_bridge = start_realtime_bridge(state.realtime_tx.clone());
+    let server = vertebrae_daemon::local_server::LocalServer::bind(state).await?;
+    tracing::info!(
+        http_url = %server.http_url(),
+        ws_url = %server.ws_url(),
+        "vtb-daemon local-server listening"
+    );
+    Ok((server, realtime_bridge))
+}
+
+#[cfg(unix)]
+fn bind_local_uds(
+    data_dir: &std::path::Path,
+    local_host: &LocalHost,
+) -> Result<vertebrae_chat_runtime::UdsChatRuntimeServer, Box<dyn std::error::Error>> {
+    let authorizer = configured_project_authorizer();
     let server = local_host.bind_uds(data_dir, authorizer)?;
     tracing::info!(
         socket_path = %server.socket_path().display(),

@@ -164,6 +164,7 @@ run_tla_conform() {
   bash scripts/check-chat-intelligence-tla.sh --conform
   bash scripts/check-review-engine-tla.sh --conform
   bash scripts/check-sacrum-realtime-tla.sh --conform
+  bash scripts/check-local-server-tla.sh --conform
   bash verification/updater/conform.sh
 }
 
@@ -172,6 +173,7 @@ run_formal() {
   bash scripts/check-turn-delivery-tla.sh
   python3 verification/updater/check.py
   bash scripts/check-host-ownership.sh
+  bash scripts/check-local-server-tla.sh
   bash scripts/check-stream-cursor-tla.sh
   bash scripts/check-catalog-sync-tla.sh
   bash scripts/check-local-backend-tla.sh
@@ -194,6 +196,7 @@ case "$mode" in
     bash scripts/check-turn-delivery-tla.sh
     python3 verification/updater/check.py
     bash scripts/check-host-ownership.sh
+    bash scripts/check-local-server-tla.sh
     bash scripts/check-stream-cursor-tla.sh
     bash scripts/check-catalog-sync-tla.sh
     bash scripts/check-local-backend-tla.sh
