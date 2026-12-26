@@ -236,7 +236,7 @@ async fn live_server_http_and_ws_trace_conforms_to_model() {
 
     let rpc = serde_json::to_string(&WsClientFrame::Rpc {
         id: "r1".to_string(),
-        request: LocalServerRequest::Health,
+        request: Box::new(LocalServerRequest::Health),
     })
     .expect("serialize rpc");
     ws.send(Message::Text(rpc.into())).await.expect("send rpc");

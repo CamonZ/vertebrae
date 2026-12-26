@@ -4,6 +4,7 @@ mod catalog_workspace;
 mod chat;
 mod projects;
 mod sacrum;
+mod settings;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -255,8 +256,33 @@ pub async fn dispatch(
         LocalServerRequest::SaveSacrumSettings { url, token } => {
             projects::save_sacrum_settings(state, &url, token.as_deref()).await
         }
-        LocalServerRequest::GetSharedSettings => projects::shared_settings(),
+        LocalServerRequest::GetSharedSettings => settings::get_shared_settings().await,
+        LocalServerRequest::SaveSharedSettings { revision, edit } => {
+            settings::save_shared_settings(state, revision, edit).await
+        }
+        LocalServerRequest::InitializeProject {
+            path,
+            name,
+            numbering,
+        } => projects::initialize_project(state, &path, name, numbering).await,
+        LocalServerRequest::CheckProjectName { path, name } => {
+            projects::check_project_name(&path, &name)
+        }
         LocalServerRequest::ListBackendProjects => projects::list_backend_projects(state).await,
+        LocalServerRequest::GetProjectNumbering { project_id } => {
+            projects::get_project_numbering(state, &project_id).await
+        }
+        LocalServerRequest::SetProjectKeyPrefix {
+            project_id,
+            key_prefix,
+        } => projects::set_project_key_prefix(state, &project_id, key_prefix.as_deref()).await,
+        LocalServerRequest::GetCurrentProjectScope => {
+            projects::get_current_project_scope(state).await
+        }
+        LocalServerRequest::GetCurrentProjectPath => {
+            projects::get_current_project_path(state).await
+        }
+        LocalServerRequest::HasProjectSelected => projects::has_project_selected(state).await,
         LocalServerRequest::ListTasks => sacrum::list_tasks(state).await,
         LocalServerRequest::ListReadyTasks => sacrum::list_ready_tasks(state).await,
         LocalServerRequest::GetTask { task_id } => sacrum::get_task(state, &task_id).await,
@@ -285,25 +311,81 @@ pub async fn dispatch(
             task_id,
             blocker_id,
         } => sacrum::remove_task_dependency(state, &task_id, &blocker_id).await,
+        LocalServerRequest::SyncDependencies {
+            task_id,
+            depends_on_ids,
+        } => sacrum::sync_dependencies(state, &task_id, &depends_on_ids).await,
         LocalServerRequest::AddTaskSection {
             task_id,
             section_type,
             content,
         } => sacrum::add_task_section(state, &task_id, section_type, content).await,
+        LocalServerRequest::EditSection {
+            task_id,
+            section_type,
+            ordinal,
+            new_content,
+        } => sacrum::edit_section(state, &task_id, section_type, ordinal, &new_content).await,
         LocalServerRequest::ToggleTaskSectionDone {
             task_id,
             section_type,
             order,
         } => sacrum::toggle_task_section_done(state, &task_id, section_type, order).await,
+        LocalServerRequest::SwapSections {
+            task_id,
+            section_type,
+            first_ordinal,
+            second_ordinal,
+        } => {
+            sacrum::swap_sections(state, &task_id, section_type, first_ordinal, second_ordinal)
+                .await
+        }
         LocalServerRequest::RemoveTaskSection {
             task_id,
             section_type,
             order,
         } => sacrum::remove_task_section(state, &task_id, section_type, order).await,
+        LocalServerRequest::AddCriterionRef {
+            task_id,
+            section_ordinal,
+            file_path,
+            line_number,
+            name,
+        } => {
+            sacrum::add_criterion_ref(
+                state,
+                &task_id,
+                section_ordinal,
+                vertebrae_core::CodeRef {
+                    path: file_path,
+                    line_start: line_number,
+                    line_end: None,
+                    name,
+                    description: None,
+                },
+            )
+            .await
+        }
+        LocalServerRequest::AddCodeRef { task_id, reference } => {
+            sacrum::add_code_ref(state, &task_id, reference).await
+        }
+        LocalServerRequest::RemoveCodeRefs { task_id, indices } => {
+            sacrum::remove_code_refs(state, &task_id, indices).await
+        }
+        LocalServerRequest::ReplaceCodeRefs { task_id, refs } => {
+            sacrum::replace_code_refs(state, &task_id, refs).await
+        }
         LocalServerRequest::ListWorkflows => sacrum::list_workflows(state).await,
         LocalServerRequest::GetWorkflow { workflow_id } => {
             sacrum::get_workflow(state, &workflow_id).await
         }
+        LocalServerRequest::GetWorkflowWithTasks { workflow_id } => {
+            sacrum::get_workflow_with_tasks(state, &workflow_id).await
+        }
+        LocalServerRequest::GetWorkflowWithTaskDetails { workflow_id } => {
+            sacrum::get_workflow_with_task_details(state, &workflow_id).await
+        }
+        LocalServerRequest::GetPipelineSummary => sacrum::get_pipeline_summary(state).await,
         LocalServerRequest::CreateWorkflow { request } => {
             sacrum::create_workflow(state, request).await
         }
@@ -315,12 +397,32 @@ pub async fn dispatch(
             sacrum::delete_workflow(state, &workflow_id).await
         }
         LocalServerRequest::ListWorkflowTransitions { workflow_id } => {
-            sacrum::list_workflow_transitions(state, &workflow_id).await
+            sacrum::list_workflow_transitions(state, workflow_id.as_deref()).await
         }
+        LocalServerRequest::CreateWorkflowTransition {
+            from_workflow_id,
+            to_workflow_id,
+            label,
+            target_step_id,
+        } => {
+            sacrum::create_workflow_transition(
+                state,
+                &from_workflow_id,
+                &to_workflow_id,
+                label,
+                target_step_id,
+            )
+            .await
+        }
+        LocalServerRequest::DeleteWorkflowTransition {
+            from_workflow_id,
+            to_workflow_id,
+        } => sacrum::delete_workflow_transition(state, &from_workflow_id, &to_workflow_id).await,
         LocalServerRequest::ListStepsForWorkflow { workflow_id } => {
             sacrum::list_steps_for_workflow(state, &workflow_id).await
         }
         LocalServerRequest::GetStep { step_id } => sacrum::get_step(state, &step_id).await,
+        LocalServerRequest::CreateStep { options } => sacrum::create_step(state, options).await,
         LocalServerRequest::UpdateStep { step_id, request } => {
             sacrum::update_step(state, &step_id, request).await
         }
@@ -332,9 +434,22 @@ pub async fn dispatch(
         LocalServerRequest::CreateArtifact {
             filename,
             body,
-            task_id,
+            attachment,
+            metadata,
             logical_name,
-        } => sacrum::create_artifact(state, filename, body, task_id, logical_name).await,
+        } => {
+            sacrum::create_artifact(
+                state,
+                sacrum::NewArtifactParams {
+                    filename,
+                    body,
+                    attachment,
+                    metadata,
+                    logical_name,
+                },
+            )
+            .await
+        }
         LocalServerRequest::UpdateArtifact {
             artifact_id,
             body,
@@ -343,7 +458,22 @@ pub async fn dispatch(
         LocalServerRequest::DeleteArtifact { artifact_id } => {
             sacrum::delete_artifact(state, &artifact_id).await
         }
-        LocalServerRequest::RunWorkflow { task_id } => sacrum::run_workflow(state, &task_id).await,
+        LocalServerRequest::SaveStatechartArtifact { body, ticket_id } => {
+            sacrum::save_statechart_artifact(state, body, ticket_id).await
+        }
+        LocalServerRequest::SaveFlowArtifact { body, ticket_id } => {
+            sacrum::save_flow_artifact(state, body, ticket_id).await
+        }
+        LocalServerRequest::ListArtifactPresentations => {
+            sacrum::list_artifact_presentations(state).await
+        }
+        LocalServerRequest::FindArtifactPresentation { artifact_id } => {
+            sacrum::find_artifact_presentation(state, &artifact_id).await
+        }
+        LocalServerRequest::RunWorkflow {
+            task_id,
+            max_concurrency,
+        } => sacrum::run_workflow(state, &task_id, max_concurrency).await,
         LocalServerRequest::OrchestrateTask { task_id } => {
             sacrum::orchestrate_task(state, &task_id).await
         }
@@ -357,23 +487,93 @@ pub async fn dispatch(
         LocalServerRequest::GetExecution { execution_id } => {
             sacrum::get_execution(state, &execution_id).await
         }
+        LocalServerRequest::GetExecutionLogs { execution_id } => {
+            sacrum::get_execution_logs(state, &execution_id).await
+        }
         LocalServerRequest::GetActiveRun { task_id } => {
             sacrum::get_active_run(state, &task_id).await
         }
         LocalServerRequest::GetTaskRuns { task_id } => sacrum::get_task_runs(state, &task_id).await,
+        LocalServerRequest::GetTaskSubtreeExecutionSummary { task_id } => {
+            sacrum::get_task_subtree_execution_summary(state, &task_id).await
+        }
+        LocalServerRequest::GetTaskRunHistory {
+            include_completed,
+            search,
+            after,
+            limit,
+        } => sacrum::get_task_run_history(state, include_completed, search, after, limit).await,
+        LocalServerRequest::GetRunLogPage { run_id, before } => {
+            sacrum::get_run_log_page(state, &run_id, before).await
+        }
         LocalServerRequest::GetTaskRunTrace { run_id } => {
             sacrum::get_task_run_trace(state, &run_id).await
         }
+        LocalServerRequest::GetHumanInputDraft { execution_id } => {
+            sacrum::get_human_input_draft(state, &execution_id).await
+        }
+        LocalServerRequest::SetHumanInputDraft {
+            execution_id,
+            values,
+        } => sacrum::set_human_input_draft(state, &execution_id, values).await,
+        LocalServerRequest::SubmitHumanInputDraft { execution_id } => {
+            sacrum::submit_human_input_draft(state, &execution_id).await
+        }
+        LocalServerRequest::GetSacrumConnectionIdentity => {
+            sacrum::get_sacrum_connection_identity(state).await
+        }
         LocalServerRequest::ListDaemons => sacrum::list_daemons(state).await,
-        LocalServerRequest::GetDaemon { daemon_id } => sacrum::get_daemon(state, &daemon_id).await,
-        LocalServerRequest::RenameDaemon { daemon_id, name } => {
-            sacrum::rename_daemon(state, &daemon_id, name).await
+        LocalServerRequest::ListDaemonFleet { connection_id } => {
+            sacrum::list_daemon_fleet(state, &connection_id).await
         }
-        LocalServerRequest::RevokeDaemon { daemon_id } => {
-            sacrum::revoke_daemon(state, &daemon_id).await
+        LocalServerRequest::GetDaemon {
+            connection_id,
+            daemon_id,
+        } => sacrum::get_daemon(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::GetDaemonEnrollmentMetadata {
+            connection_id,
+            daemon_id,
+        } => sacrum::get_daemon_enrollment_metadata(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::CreateDaemon {
+            connection_id,
+            name,
+        } => sacrum::create_daemon(state, &connection_id, name).await,
+        LocalServerRequest::RenameDaemon {
+            connection_id,
+            daemon_id,
+            name,
+        } => sacrum::rename_daemon(state, &connection_id, &daemon_id, name).await,
+        LocalServerRequest::SetDaemonMaxConcurrency {
+            connection_id,
+            daemon_id,
+            max_concurrency,
+        } => {
+            sacrum::set_daemon_max_concurrency(state, &connection_id, &daemon_id, max_concurrency)
+                .await
         }
-        LocalServerRequest::ListNotifications { limit } => {
-            sacrum::list_notifications(state, limit).await
+        LocalServerRequest::ClearDaemonMaxConcurrency {
+            connection_id,
+            daemon_id,
+        } => sacrum::clear_daemon_max_concurrency(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::RevokeDaemon {
+            connection_id,
+            daemon_id,
+        } => sacrum::revoke_daemon(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::UnregisterDaemon {
+            connection_id,
+            daemon_id,
+        } => sacrum::unregister_daemon(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::RotateDaemonCredentials {
+            connection_id,
+            daemon_id,
+        } => sacrum::rotate_daemon_credentials(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::ListNotifications {
+            after_inserted_at,
+            after_id,
+            limit,
+            unread_only,
+        } => {
+            sacrum::list_notifications(state, after_inserted_at, after_id, limit, unread_only).await
         }
         LocalServerRequest::MarkNotificationsRead { ids } => {
             sacrum::mark_notifications_read(state, &ids).await

@@ -2,12 +2,19 @@
 //! `local-server`, derived with `specta::Type` so the TypeScript frontend
 //! consumes the API with full static type safety.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use vertebrae_chat_runtime::gate::GateDraft;
 use vertebrae_core::{
-    Artifact, Notification, Priority, SectionType, Step, StepExecution, Task, TaskRun,
-    TaskRunTrace, Workflow, WorkflowTransition, service::TaskLevel,
+    Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
+    Priority, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution, StepHarness,
+    StepId, StepType, Task, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage, TaskRunTrace,
+    TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
+    service::TaskLevel,
 };
+use vertebrae_sacrum_realtime::types::Daemon;
 
 use crate::host::WorkflowHostState;
 
@@ -149,6 +156,347 @@ pub struct RedactedSharedSettings {
     pub project_count: u32,
 }
 
+/// Redacted edit operation for a stored secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "action", content = "value", rename_all = "snake_case")]
+pub enum SecretEditDto {
+    Keep,
+    Replace(String),
+    Clear,
+    Migrate,
+}
+
+/// Edit entry for a provider environment variable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct EnvironmentEditDto {
+    pub name: String,
+    pub secret: SecretEditDto,
+}
+
+/// Redacted provider settings entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProviderSettingsDto {
+    pub id: String,
+    pub harness: String,
+    pub endpoint: String,
+    pub endpoint_hidden: bool,
+    pub models: Vec<String>,
+    pub default_model: String,
+    pub api_key_env: String,
+    pub has_api_key: bool,
+    pub key_storage: String,
+    pub credential_override: bool,
+    pub environment_names: Vec<String>,
+    pub wire_api: String,
+}
+
+/// OpenTelemetry observability settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ObservabilitySettingsDto {
+    pub enabled: bool,
+    pub endpoint: String,
+    pub protocol: String,
+    pub signals: Vec<String>,
+    pub subsystems: Vec<String>,
+    pub level: String,
+    pub capture_message_content: bool,
+}
+
+/// Decision model configuration snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DecisionModelSettingsDto {
+    pub enabled: bool,
+    pub provider: String,
+    pub model: String,
+    pub harness: Option<String>,
+    pub validation_error: Option<String>,
+}
+
+/// ACP agent settings entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AcpAgentSettingsDto {
+    pub id: String,
+    pub name: String,
+    pub executable: String,
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub default_model: String,
+}
+
+/// Full redacted shared settings payload returned by `save_shared_settings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SharedSettingsDto {
+    pub decision_model: DecisionModelSettingsDto,
+    pub revision: String,
+    pub path: String,
+    pub connection_url: String,
+    pub has_connection_token: bool,
+    pub effective_connection_url: String,
+    pub connection_url_override: bool,
+    pub connection_token_override: bool,
+    pub typesafe_url: String,
+    pub typesafe_endpoint_hidden: bool,
+    pub has_typesafe_key: bool,
+    pub typesafe_key_storage: String,
+    pub credential_warning: Option<String>,
+    pub typesafe_key_override: bool,
+    pub typesafe_url_override: bool,
+    pub providers: Vec<ProviderSettingsDto>,
+    #[specta(optional)]
+    pub acp_providers: Vec<AcpAgentSettingsDto>,
+    pub observability: ObservabilitySettingsDto,
+}
+
+/// Section-scoped edit payload for `save_shared_settings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "section", rename_all = "snake_case")]
+pub enum SettingsEditDto {
+    AcpAgent {
+        create: bool,
+        settings: AcpAgentSettingsDto,
+    },
+    RemoveAcpAgent {
+        id: String,
+    },
+    DecisionModel {
+        enabled: bool,
+        provider: String,
+        model: String,
+    },
+    Connection {
+        url: String,
+        token: SecretEditDto,
+    },
+    Typesafe {
+        url: String,
+        key: SecretEditDto,
+    },
+    Provider {
+        id: String,
+        create: bool,
+        harness: String,
+        endpoint: String,
+        models: Vec<String>,
+        default_model: String,
+        api_key_env: String,
+        key: SecretEditDto,
+        environment: Vec<EnvironmentEditDto>,
+        wire_api: String,
+    },
+    Observability {
+        settings: ObservabilitySettingsDto,
+    },
+}
+
+/// Ticket numbering options passed to `initialize_project`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TicketNumberingDto {
+    pub key_prefix: Option<String>,
+    pub number_existing: bool,
+}
+
+/// Result of initializing a project against Sacrum and local config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct InitializeProjectResultDto {
+    pub slug: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub path: String,
+    pub project_created: bool,
+}
+
+/// Validation result for checking a candidate project name/path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ProjectNameCheckDto {
+    Available { slug: String },
+    AlreadyAdded { slug: String },
+    Taken { slug: String, path: String },
+    Unusable,
+}
+
+/// Project ticket numbering summary returned by `get_project_numbering`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectNumberingDto {
+    pub key_prefix: Option<String>,
+    pub ticket_count: u32,
+}
+
+/// Authenticated Sacrum project scope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectScopeDto {
+    pub project_id: String,
+    pub connection_id: String,
+}
+
+/// Workflow bundled with its assigned tasks.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WorkflowWithTasksDto {
+    pub workflow: Workflow,
+    pub tasks: Vec<Task>,
+}
+
+/// Per-step task counts grouped by hierarchy level.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PipelineTaskCountsDto {
+    pub epic: i32,
+    pub ticket: i32,
+    pub task: i32,
+}
+
+/// Outbound intra-workflow step transition inside a pipeline summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PipelineStepTransitionDto {
+    pub id: String,
+    pub from_step_id: String,
+    pub to_step_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub session: Option<SessionDirective>,
+}
+
+/// Step entry with preloaded aggregates inside `PipelineWorkflowDto`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PipelineStepDto {
+    pub id: String,
+    pub name: String,
+    pub goal: Option<String>,
+    pub step_order: i32,
+    pub step_type: String,
+    pub workflow_id: String,
+    pub task_counts: PipelineTaskCountsDto,
+    pub transitions_to: Vec<String>,
+    pub transitions: Vec<PipelineStepTransitionDto>,
+    pub active_count: i32,
+}
+
+/// Inter-workflow transition entry returned by `get_pipeline_summary`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PipelineWorkflowTransitionDto {
+    pub id: String,
+    pub from_workflow_id: String,
+    pub to_workflow_id: String,
+    pub target_step_id: Option<String>,
+    pub label: String,
+}
+
+/// Workflow entry inside `PipelineSummaryDto`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PipelineWorkflowDto {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub initial_step_id: Option<String>,
+    pub kanban_column: Option<String>,
+    pub factory_name: Option<String>,
+    pub is_default: bool,
+    pub display_order: i32,
+    pub workflow_steps: Vec<PipelineStepDto>,
+    pub transitions: Vec<PipelineWorkflowTransitionDto>,
+}
+
+/// Full pipeline summary returned by `get_pipeline_summary`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PipelineSummaryDto {
+    pub workflows: Vec<PipelineWorkflowDto>,
+}
+
+/// DTO for creating a workflow step.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct CreateStepRequest {
+    pub workflow_id: WorkflowId,
+    pub name: String,
+    pub goal: Option<String>,
+    pub order: i32,
+    pub transitions_to: Vec<StepId>,
+    #[serde(default)]
+    pub transition_sessions: BTreeMap<StepId, SessionDirective>,
+    #[serde(default)]
+    pub step_type: StepType,
+    #[serde(default)]
+    pub harness: Option<StepHarness>,
+    #[serde(default)]
+    pub config: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    pub persistence_options: Option<serde_json::Value>,
+}
+
+/// Daemon credential metadata returned by `get_daemon_enrollment_metadata`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DaemonCredentialMetadataDto {
+    pub id: String,
+    pub credential_kind: String,
+    pub status: String,
+    pub expires_at: String,
+    pub consumed_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub inserted_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Daemon enrollment metadata snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DaemonEnrollmentMetadataDto {
+    pub daemon_id: String,
+    pub status: String,
+    pub enrolled_at: Option<String>,
+    pub credentials: Vec<DaemonCredentialMetadataDto>,
+}
+
+/// One-time daemon enrollment bootstrap payload (never logged or persisted).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DaemonBootstrapDto {
+    pub daemon: Daemon,
+    pub enrollment_token: String,
+    pub expires_at: String,
+}
+
+/// Daemon rename update preserving unchanged vs clear vs set semantics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum DaemonNameUpdateDto {
+    Unchanged,
+    Clear,
+    Set { value: String },
+}
+
+/// Scoped daemon fleet snapshot returned by `list_daemon_fleet`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DaemonFleetSnapshotDto {
+    pub connection_id: String,
+    pub daemons: Vec<Daemon>,
+}
+
+/// Scoped daemon detail snapshot returned by `get_daemon`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DaemonDetailSnapshotDto {
+    pub connection_id: String,
+    pub daemon: Option<Daemon>,
+}
+
+/// Scoped daemon enrollment metadata snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DaemonEnrollmentSnapshotDto {
+    pub connection_id: String,
+    pub metadata: Option<DaemonEnrollmentMetadataDto>,
+}
+
+/// Scoped daemon mutation result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DaemonMutationResultDto {
+    pub connection_id: String,
+    pub daemon: Daemon,
+}
+
+/// Scoped daemon bootstrap result returned by `create_daemon` / `rotate_daemon_credentials`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DaemonBootstrapResultDto {
+    pub connection_id: String,
+    pub bootstrap: DaemonBootstrapDto,
+}
+
 /// DTO for creating a Sacrum task.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct CreateTaskRequest {
@@ -164,27 +512,31 @@ pub struct CreateTaskRequest {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct UpdateTaskRequest {
     pub title: Option<String>,
-    pub description: Option<String>,
-    pub priority: Option<Priority>,
+    /// Outer `Some` updates; inner `None` clears the description.
+    pub description: Option<Option<String>>,
+    /// Outer `Some` updates; inner `None` clears the priority.
+    pub priority: Option<Option<Priority>>,
+    #[serde(default)]
+    pub add_tags: Vec<String>,
+    #[serde(default)]
+    pub remove_tags: Vec<String>,
     pub level: Option<String>,
     pub archived: Option<bool>,
-}
-
-/// Summary of a workflow returned by `list_workflows`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct WorkflowSummaryDto {
-    pub id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub step_count: u32,
-    pub is_default: bool,
+    /// Outer `Some` updates; inner `None` clears the worktree path.
+    pub worktree: Option<Option<String>>,
 }
 
 /// DTO for creating a Sacrum workflow.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct CreateWorkflowRequest {
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub order: i32,
+    #[serde(default)]
+    pub is_default: bool,
+    pub kanban_column: Option<String>,
+    pub factory_name: Option<String>,
 }
 
 /// DTO for updating a Sacrum workflow.
@@ -192,6 +544,36 @@ pub struct CreateWorkflowRequest {
 pub struct UpdateWorkflowRequest {
     pub name: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub clear_description: bool,
+    pub order: Option<i32>,
+    pub is_default: Option<bool>,
+    pub kanban_column: Option<String>,
+    #[serde(default)]
+    pub clear_kanban_column: bool,
+    pub factory_name: Option<String>,
+    #[serde(default)]
+    pub clear_factory_name: bool,
+}
+
+/// Workflow transition enriched with endpoint workflow names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct WorkflowTransitionDetailsDto {
+    pub id: Option<String>,
+    pub from_workflow_id: String,
+    pub from_workflow_name: String,
+    pub to_workflow_id: String,
+    pub to_workflow_name: String,
+    pub label: String,
+    pub target_step_id: Option<String>,
+}
+
+/// Attachment target for creating an artifact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArtifactAttachmentDto {
+    Project,
+    Task { task_id: String },
 }
 
 /// DTO for updating a Sacrum workflow step.
@@ -199,7 +581,17 @@ pub struct UpdateWorkflowRequest {
 pub struct UpdateStepRequest {
     pub name: Option<String>,
     pub goal: Option<String>,
+    pub harness: Option<StepHarness>,
+    #[serde(default)]
     pub config: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    pub persistence_options: Option<serde_json::Value>,
+    #[serde(default)]
+    pub clear_persistence_options: bool,
+    pub order: Option<i32>,
+    pub transitions_to: Option<Vec<StepId>>,
+    #[serde(default)]
+    pub transition_sessions: BTreeMap<StepId, Option<SessionDirective>>,
 }
 
 /// DTO for stopping a running task or TaskRun.
@@ -283,7 +675,30 @@ pub enum LocalServerRequest {
         token: Option<String>,
     },
     GetSharedSettings,
+    SaveSharedSettings {
+        revision: String,
+        edit: SettingsEditDto,
+    },
+    InitializeProject {
+        path: String,
+        name: Option<String>,
+        numbering: TicketNumberingDto,
+    },
+    CheckProjectName {
+        path: String,
+        name: String,
+    },
     ListBackendProjects,
+    GetProjectNumbering {
+        project_id: String,
+    },
+    SetProjectKeyPrefix {
+        project_id: String,
+        key_prefix: Option<String>,
+    },
+    GetCurrentProjectScope,
+    GetCurrentProjectPath,
+    HasProjectSelected,
 
     // --- Sacrum Tasks ---
     ListTasks,
@@ -321,20 +736,55 @@ pub enum LocalServerRequest {
         task_id: String,
         blocker_id: String,
     },
+    SyncDependencies {
+        task_id: String,
+        depends_on_ids: Vec<String>,
+    },
     AddTaskSection {
         task_id: String,
         section_type: SectionType,
         content: String,
+    },
+    EditSection {
+        task_id: String,
+        section_type: SectionType,
+        ordinal: u32,
+        new_content: String,
     },
     ToggleTaskSectionDone {
         task_id: String,
         section_type: SectionType,
         order: u32,
     },
+    SwapSections {
+        task_id: String,
+        section_type: SectionType,
+        first_ordinal: u32,
+        second_ordinal: u32,
+    },
     RemoveTaskSection {
         task_id: String,
         section_type: SectionType,
         order: u32,
+    },
+    AddCriterionRef {
+        task_id: String,
+        section_ordinal: u32,
+        file_path: String,
+        line_number: Option<u32>,
+        name: Option<String>,
+    },
+    AddCodeRef {
+        task_id: String,
+        reference: CodeRef,
+    },
+    RemoveCodeRefs {
+        task_id: String,
+        indices: Option<Vec<u32>>,
+    },
+    ReplaceCodeRefs {
+        task_id: String,
+        refs: Vec<CodeRef>,
     },
 
     // --- Sacrum Workflows & Steps ---
@@ -342,6 +792,13 @@ pub enum LocalServerRequest {
     GetWorkflow {
         workflow_id: String,
     },
+    GetWorkflowWithTasks {
+        workflow_id: String,
+    },
+    GetWorkflowWithTaskDetails {
+        workflow_id: String,
+    },
+    GetPipelineSummary,
     CreateWorkflow {
         request: CreateWorkflowRequest,
     },
@@ -353,13 +810,27 @@ pub enum LocalServerRequest {
         workflow_id: String,
     },
     ListWorkflowTransitions {
-        workflow_id: String,
+        #[serde(default)]
+        workflow_id: Option<String>,
+    },
+    CreateWorkflowTransition {
+        from_workflow_id: String,
+        to_workflow_id: String,
+        label: Option<String>,
+        target_step_id: Option<String>,
+    },
+    DeleteWorkflowTransition {
+        from_workflow_id: String,
+        to_workflow_id: String,
     },
     ListStepsForWorkflow {
         workflow_id: String,
     },
     GetStep {
         step_id: String,
+    },
+    CreateStep {
+        options: CreateStepRequest,
     },
     UpdateStep {
         step_id: String,
@@ -377,7 +848,10 @@ pub enum LocalServerRequest {
     CreateArtifact {
         filename: String,
         body: String,
-        task_id: Option<String>,
+        attachment: ArtifactAttachmentDto,
+        #[serde(default)]
+        metadata: Option<ArtifactLinkMetadata>,
+        #[serde(default)]
         logical_name: Option<String>,
     },
     UpdateArtifact {
@@ -388,10 +862,24 @@ pub enum LocalServerRequest {
     DeleteArtifact {
         artifact_id: String,
     },
+    SaveStatechartArtifact {
+        body: String,
+        ticket_id: String,
+    },
+    SaveFlowArtifact {
+        body: String,
+        ticket_id: String,
+    },
+    ListArtifactPresentations,
+    FindArtifactPresentation {
+        artifact_id: String,
+    },
 
     // --- Sacrum Runs & Executions ---
     RunWorkflow {
         task_id: String,
+        #[serde(default)]
+        max_concurrency: Option<i32>,
     },
     OrchestrateTask {
         task_id: String,
@@ -408,35 +896,100 @@ pub enum LocalServerRequest {
     GetExecution {
         execution_id: String,
     },
+    GetExecutionLogs {
+        execution_id: String,
+    },
     GetActiveRun {
         task_id: String,
     },
     GetTaskRuns {
         task_id: String,
     },
+    GetTaskSubtreeExecutionSummary {
+        task_id: String,
+    },
+    GetTaskRunHistory {
+        include_completed: bool,
+        search: Option<String>,
+        after: Option<TaskRunHistoryCursor>,
+        limit: Option<u32>,
+    },
+    GetRunLogPage {
+        run_id: String,
+        before: Option<String>,
+    },
     GetTaskRunTrace {
         run_id: String,
     },
+    GetHumanInputDraft {
+        execution_id: String,
+    },
+    SetHumanInputDraft {
+        execution_id: String,
+        values: serde_json::Map<String, serde_json::Value>,
+    },
+    SubmitHumanInputDraft {
+        execution_id: String,
+    },
 
     // --- Sacrum Daemons ---
+    GetSacrumConnectionIdentity,
     ListDaemons,
+    ListDaemonFleet {
+        connection_id: String,
+    },
     GetDaemon {
+        connection_id: String,
         daemon_id: String,
+    },
+    GetDaemonEnrollmentMetadata {
+        connection_id: String,
+        daemon_id: String,
+    },
+    CreateDaemon {
+        connection_id: String,
+        name: Option<String>,
     },
     RenameDaemon {
+        connection_id: String,
         daemon_id: String,
-        name: String,
+        name: DaemonNameUpdateDto,
+    },
+    SetDaemonMaxConcurrency {
+        connection_id: String,
+        daemon_id: String,
+        max_concurrency: i32,
+    },
+    ClearDaemonMaxConcurrency {
+        connection_id: String,
+        daemon_id: String,
     },
     RevokeDaemon {
+        connection_id: String,
+        daemon_id: String,
+    },
+    UnregisterDaemon {
+        connection_id: String,
+        daemon_id: String,
+    },
+    RotateDaemonCredentials {
+        connection_id: String,
         daemon_id: String,
     },
 
     // --- Sacrum Notifications ---
     ListNotifications {
+        #[serde(default)]
+        after_inserted_at: Option<String>,
+        #[serde(default)]
+        after_id: Option<NotificationId>,
+        #[serde(default)]
         limit: Option<u32>,
+        #[serde(default)]
+        unread_only: bool,
     },
     MarkNotificationsRead {
-        ids: Vec<String>,
+        ids: Vec<NotificationId>,
     },
 
     // --- Chat runtime (typed JSON command/snapshot envelopes) ---
@@ -467,30 +1020,55 @@ pub enum LocalServerRequest {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum LocalServerResult {
     Unit,
+    Bool(bool),
+    OptionalString(Option<String>),
     Health(HealthResponse),
     SessionInfo(SessionInfo),
     Projects(Vec<LocalProjectSummary>),
     CurrentProject(Option<LocalProjectSummary>),
+    ProjectScope(Option<ProjectScopeDto>),
+    ProjectNameCheck(ProjectNameCheckDto),
+    ProjectNumbering(ProjectNumberingDto),
+    InitializeProject(InitializeProjectResultDto),
     SacrumConfigStatus(SacrumConfigSummary),
     SharedSettings(RedactedSharedSettings),
+    SharedSettingsDetail(SharedSettingsDto),
     BackendProjects(Vec<BackendProjectSummary>),
     Tasks(Vec<Task>),
     Task(Task),
     TaskId(String),
-    Workflows(Vec<WorkflowSummaryDto>),
+    Section(Section),
+    Workflows(Vec<Workflow>),
     Workflow(Workflow),
-    WorkflowTransitions(Vec<WorkflowTransition>),
+    WorkflowWithTasks(WorkflowWithTasksDto),
+    PipelineSummary(PipelineSummaryDto),
+    WorkflowTransitions(Vec<WorkflowTransitionDetailsDto>),
     Steps(Vec<Step>),
     Step(Option<Step>),
+    CreatedStep(Step),
     Artifacts(Vec<Artifact>),
     Artifact(Artifact),
+    OptionalArtifact(Option<Artifact>),
     Executions(Vec<StepExecution>),
     Execution(Option<StepExecution>),
+    SessionLogs(Vec<SessionLog>),
     TaskRun(Option<TaskRun>),
+    StartedRun(TaskRun),
     TaskRuns(Vec<TaskRun>),
+    TaskSubtreeExecutionSummary(TaskSubtreeExecutionSummary),
+    TaskRunHistory(TaskRunHistoryPage),
+    RunLogPage(RunLogPage),
     TaskRunTrace(TaskRunTrace),
+    OptionalGateDraft(Option<GateDraft>),
+    GateDraft(GateDraft),
     Daemons(Vec<DaemonRecordSummary>),
     Daemon(Option<DaemonRecordSummary>),
+    DaemonFleet(DaemonFleetSnapshotDto),
+    DaemonDetail(DaemonDetailSnapshotDto),
+    DaemonEnrollment(DaemonEnrollmentSnapshotDto),
+    DaemonMutation(DaemonMutationResultDto),
+    DaemonBootstrap(DaemonBootstrapResultDto),
+    NotificationPage(NotificationPage),
     Notifications(Vec<Notification>),
     ChatOutput(serde_json::Value),
     ChatSnapshot(serde_json::Value),
@@ -544,7 +1122,7 @@ pub enum WsClientFrame {
     },
     Rpc {
         id: String,
-        request: LocalServerRequest,
+        request: Box<LocalServerRequest>,
     },
     Ping,
 }
@@ -591,6 +1169,56 @@ pub enum WsServerFrame {
     },
 }
 
+fn register_settings_and_project_types(types: &mut specta::TypeCollection) {
+    types.register::<LocalProjectSummary>();
+    types.register::<SacrumConfigSummary>();
+    types.register::<RedactedSharedSettings>();
+    types.register::<SecretEditDto>();
+    types.register::<EnvironmentEditDto>();
+    types.register::<ProviderSettingsDto>();
+    types.register::<ObservabilitySettingsDto>();
+    types.register::<DecisionModelSettingsDto>();
+    types.register::<AcpAgentSettingsDto>();
+    types.register::<SharedSettingsDto>();
+    types.register::<SettingsEditDto>();
+    types.register::<TicketNumberingDto>();
+    types.register::<InitializeProjectResultDto>();
+    types.register::<ProjectNameCheckDto>();
+    types.register::<ProjectNumberingDto>();
+    types.register::<ProjectScopeDto>();
+    types.register::<BackendProjectSummary>();
+}
+
+fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
+    types.register::<CreateTaskRequest>();
+    types.register::<UpdateTaskRequest>();
+    types.register::<WorkflowTransitionDetailsDto>();
+    types.register::<ArtifactAttachmentDto>();
+    types.register::<WorkflowWithTasksDto>();
+    types.register::<PipelineTaskCountsDto>();
+    types.register::<PipelineStepTransitionDto>();
+    types.register::<PipelineStepDto>();
+    types.register::<PipelineWorkflowTransitionDto>();
+    types.register::<PipelineWorkflowDto>();
+    types.register::<PipelineSummaryDto>();
+    types.register::<CreateWorkflowRequest>();
+    types.register::<UpdateWorkflowRequest>();
+    types.register::<CreateStepRequest>();
+    types.register::<UpdateStepRequest>();
+    types.register::<StopRunTargetDto>();
+    types.register::<DaemonRecordSummary>();
+    types.register::<DaemonNameUpdateDto>();
+    types.register::<DaemonCredentialMetadataDto>();
+    types.register::<DaemonEnrollmentMetadataDto>();
+    types.register::<DaemonBootstrapDto>();
+    types.register::<DaemonFleetSnapshotDto>();
+    types.register::<DaemonDetailSnapshotDto>();
+    types.register::<DaemonEnrollmentSnapshotDto>();
+    types.register::<DaemonMutationResultDto>();
+    types.register::<DaemonBootstrapResultDto>();
+    types.register::<NotificationPage>();
+}
+
 /// Export TypeScript definitions for all `local-server` wire types using `specta`.
 pub fn export_typescript_bindings() -> Result<String, specta_typescript::ExportError> {
     let mut types = specta::TypeCollection::default();
@@ -598,18 +1226,8 @@ pub fn export_typescript_bindings() -> Result<String, specta_typescript::ExportE
     types.register::<HealthResponse>();
     types.register::<SessionInfo>();
     types.register::<ApiError>();
-    types.register::<LocalProjectSummary>();
-    types.register::<SacrumConfigSummary>();
-    types.register::<RedactedSharedSettings>();
-    types.register::<CreateTaskRequest>();
-    types.register::<UpdateTaskRequest>();
-    types.register::<WorkflowSummaryDto>();
-    types.register::<CreateWorkflowRequest>();
-    types.register::<UpdateWorkflowRequest>();
-    types.register::<UpdateStepRequest>();
-    types.register::<StopRunTargetDto>();
-    types.register::<BackendProjectSummary>();
-    types.register::<DaemonRecordSummary>();
+    register_settings_and_project_types(&mut types);
+    register_workflow_and_daemon_types(&mut types);
     types.register::<WorkspaceEntry>();
     types.register::<WorkspaceFileContent>();
     types.register::<Notification>();

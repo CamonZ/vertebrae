@@ -884,7 +884,7 @@ where
             state.record_auth_event(AuthMachineEvent::ServeRequest {
                 conn_id: conn_id.to_string(),
             });
-            let response = dispatch(state, request).await;
+            let response = dispatch(state, *request).await;
             WsServerFrame::RpcResult {
                 id,
                 response: Box::new(response),
