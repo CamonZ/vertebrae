@@ -367,7 +367,7 @@ fn apply_acp_agent(
     profile.models = settings.models;
     profile.default_model = nonblank(settings.default_model);
 
-    let shell = crate::shell_environment::user_shell_environment();
+    let shell = vertebrae_chat_runtime::shell_environment::user_shell_environment();
     HarnessRuntimeFactory::new(HarnessFactoryConfig {
         search_path: Some(shell.path.into()),
         ..Default::default()

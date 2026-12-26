@@ -432,7 +432,7 @@ fn custom_title_provider(
         return Ok(None);
     }
     HarnessRuntimeFactory::new(HarnessFactoryConfig {
-        environment: crate::shell_environment::user_shell_environment().variables,
+        environment: vertebrae_chat_runtime::shell_environment::user_shell_environment().variables,
         provider_profiles: profiles.clone(),
         ..HarnessFactoryConfig::default()
     })
@@ -513,6 +513,41 @@ fn build_permission_decision(
             updated_input: None,
         }),
     }
+}
+
+/// Thin forwarding wrapper over `vertebrae_chat_runtime::acp_transcript::load_with_fallback`.
+#[tauri::command]
+#[specta::specta]
+pub async fn load_acp_transcript(
+    chat_runtime: State<'_, crate::local_chat::DaemonChatRuntimeClient>,
+    session_id: String,
+) -> Result<Vec<serde_json::Value>, CommandError> {
+    vertebrae_chat_runtime::acp_transcript::load_with_fallback(&*chat_runtime, session_id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(kind = ?error.kind(), "ACP transcript storage failed");
+            CommandError {
+                message: "Could not access the local ACP transcript.".into(),
+            }
+        })
+}
+
+/// Thin forwarding wrapper over `LocalChatSessionManager::recover_acp_history`.
+#[tauri::command]
+#[specta::specta]
+pub async fn recover_acp_transcript(
+    structured_run_runtime: State<'_, crate::local_chat::StructuredRunRuntime>,
+    provider_id: String,
+    provider_resume_id: String,
+    working_dir: String,
+) -> Result<Vec<crate::local_chat::harnesses::acp::RecoveredAcpMessage>, CommandError> {
+    structured_run_runtime
+        .manager()
+        .recover_acp_history(provider_id, provider_resume_id, working_dir.into())
+        .await
+        .map_err(|error| CommandError {
+            message: error.to_string(),
+        })
 }
 
 #[cfg(test)]
