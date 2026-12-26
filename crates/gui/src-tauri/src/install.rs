@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use vertebrae_installer::{
-    component_status_from_paths, data_bin_dir, finish_startup_refresh, inspect_daemon_registration,
-    install_added_upgrade_components_with, install_binary, install_service, is_on_path,
-    record_upgrade_component_handled, resolve_sidecar_path_for, stale_components_for_refresh,
-    symlink_path, upgrade_component_marker, BinaryTransaction, InstallerError, CLI_BIN, DAEMON_BIN,
-    GATE_BIN,
+    component_status_from_paths, data_bin_dir, finish_startup_refresh_with_drain,
+    inspect_startup_daemon_registration, install_added_upgrade_components_with, install_binary,
+    install_service, is_on_path, record_upgrade_component_handled, resolve_sidecar_path_for,
+    stale_components_for_refresh, symlink_path, upgrade_component_marker, BinaryTransaction,
+    InstallerError, CLI_BIN, DAEMON_BIN, GATE_BIN,
 };
 
 pub(crate) use vertebrae_installer::{resolve_component, SCORER_BIN};
@@ -110,12 +110,14 @@ pub(crate) fn refresh_stale_managed_components() -> Result<bool, CommandError> {
         .map(|(name, path)| (*name, path.as_path()))
         .collect();
     let _guard = crate::local_daemon::lock_service_change();
-    let registered = inspect_daemon_registration(daemon_refreshed).map_err(installer_error)?;
+    let registration =
+        inspect_startup_daemon_registration(daemon_refreshed).map_err(installer_error)?;
     let transaction = BinaryTransaction::activate(&pairs).map_err(installer_error)?;
-    finish_startup_refresh(
+    finish_startup_refresh_with_drain(
         transaction,
-        registered,
-        crate::local_daemon::replacement_reloader(),
+        registration,
+        crate::local_daemon::drain_detached_daemon_for_recovery,
+        crate::local_daemon::replacement_reloader_for(registration),
     )
     .map_err(installer_error)?;
 

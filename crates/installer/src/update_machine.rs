@@ -1253,6 +1253,21 @@ pub struct DaemonLifecycleOutcome {
     pub restarted: bool,
 }
 
+/// Daemon registration state inspected before a startup component refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupDaemonRegistration {
+    /// No daemon restart is needed (binary unchanged, disabled, or no service installed).
+    NotRegistered,
+    /// The OS service is currently loaded and should be reloaded normally.
+    Loaded,
+    /// On macOS, the LaunchAgent plist is installed and enabled, but not loaded in launchd.
+    /// Startup refresh must drain any detached daemon, wait for the host lock, and bootstrap.
+    InstalledUnloaded,
+}
+
+pub const DAEMON_HOST_LOCK_FILENAME: &str = "vtb-daemon.lock";
+const DETACHED_DRAIN_ATTEMPTS: usize = 80;
+
 pub fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, InstallerError> {
     if !daemon_changed {
         return Ok(false);
@@ -1274,17 +1289,139 @@ pub fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, Install
     }
 }
 
+pub fn inspect_startup_daemon_registration(
+    daemon_changed: bool,
+) -> Result<StartupDaemonRegistration, InstallerError> {
+    if !daemon_changed {
+        return Ok(StartupDaemonRegistration::NotRegistered);
+    }
+
+    #[cfg(target_os = "macos")]
+    if crate::macos::service_disabled()? {
+        return Ok(StartupDaemonRegistration::NotRegistered);
+    }
+
+    match service_status() {
+        Ok(ServiceStatus::Running { .. } | ServiceStatus::Loaded { .. }) => {
+            Ok(StartupDaemonRegistration::Loaded)
+        }
+        Ok(ServiceStatus::NotLoaded) => {
+            #[cfg(target_os = "macos")]
+            if crate::macos::plist_installed()? {
+                return Ok(StartupDaemonRegistration::InstalledUnloaded);
+            }
+            Ok(StartupDaemonRegistration::NotRegistered)
+        }
+        Err(error) => Err(InstallerError::Update {
+            reason: format!(
+                "Could not inspect daemon service registration before activation: {error}"
+            ),
+        }),
+    }
+}
+
+/// Check whether the daemon host lock at `lock_path` is currently free.
+///
+/// Missing lock files are treated as free without creating them.
+pub fn host_lock_is_free(lock_path: &Path) -> Result<bool, InstallerError> {
+    if !lock_path.exists() {
+        return Ok(true);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .map_err(|error| InstallerError::Update {
+            reason: format!(
+                "Could not inspect daemon host lock at {}: {error}",
+                lock_path.display()
+            ),
+        })?;
+    match fs2::FileExt::try_lock_exclusive(&file) {
+        Ok(()) => {
+            let _ = fs2::FileExt::unlock(&file);
+            Ok(true)
+        }
+        Err(_) => Ok(false),
+    }
+}
+
+/// Gracefully stop an identified detached `vtb-daemon` holding this
+/// installation's host lock and wait until it exits and releases the lock.
+///
+/// Never signals a process unless `identify_daemon` positively identifies it
+/// as this installation's `vtb-daemon`.
+pub fn drain_detached_daemon_with<LockFree, Identify, Terminate, Alive, Wait>(
+    mut is_lock_free: LockFree,
+    mut identify_daemon: Identify,
+    mut send_sigterm: Terminate,
+    mut is_alive: Alive,
+    mut wait: Wait,
+) -> Result<(), InstallerError>
+where
+    LockFree: FnMut() -> Result<bool, InstallerError>,
+    Identify: FnMut() -> Result<u32, InstallerError>,
+    Terminate: FnMut(u32) -> Result<(), InstallerError>,
+    Alive: FnMut(u32) -> bool,
+    Wait: FnMut(),
+{
+    if is_lock_free()? {
+        return Ok(());
+    }
+
+    let pid = identify_daemon()?;
+    send_sigterm(pid)?;
+
+    for attempt in 0..DETACHED_DRAIN_ATTEMPTS {
+        if attempt > 0 {
+            wait();
+        }
+        if !is_alive(pid) && is_lock_free()? {
+            return Ok(());
+        }
+    }
+
+    Err(InstallerError::ServiceHealth {
+        reason: format!(
+            "Timed out waiting for detached vtb-daemon (PID {pid}) to exit and release the host lock"
+        ),
+    })
+}
+
 pub fn finish_startup_refresh(
     transaction: BinaryTransaction,
     registered: bool,
     reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
 ) -> Result<(), InstallerError> {
-    if !registered {
-        transaction.commit();
-        return Ok(());
-    }
+    let registration = if registered {
+        StartupDaemonRegistration::Loaded
+    } else {
+        StartupDaemonRegistration::NotRegistered
+    };
+    finish_startup_refresh_with_drain(transaction, registration, || Ok(()), reload)
+}
 
-    finish_activation(transaction, true, registered, reload, |_| Ok(()))
+pub fn finish_startup_refresh_with_drain(
+    transaction: BinaryTransaction,
+    registration: StartupDaemonRegistration,
+    mut drain_detached: impl FnMut() -> Result<(), InstallerError>,
+    reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
+) -> Result<(), InstallerError> {
+    match registration {
+        StartupDaemonRegistration::NotRegistered => {
+            transaction.commit();
+            Ok(())
+        }
+        StartupDaemonRegistration::Loaded => {
+            finish_activation(transaction, true, true, reload, |_| Ok(()))
+        }
+        StartupDaemonRegistration::InstalledUnloaded => {
+            if let Err(error) = drain_detached() {
+                return Err(rollback_failure(&transaction, error, false, reload));
+            }
+            finish_activation(transaction, true, true, reload, |_| Ok(()))
+        }
+    }
 }
 
 pub fn finish_activation(
@@ -1586,5 +1723,249 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn startup_refresh_with_unloaded_plist_drains_detached_daemon_and_bootstraps_launchd() {
+        use std::cell::RefCell;
+
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join(DAEMON_HOST_LOCK_FILENAME);
+        let detached_lock = File::create(&lock_path).unwrap();
+        fs2::FileExt::try_lock_exclusive(&detached_lock).unwrap();
+        assert!(!host_lock_is_free(&lock_path).unwrap());
+
+        let transaction = BinaryTransaction::activate(&[]).unwrap();
+        let mut detached_lock = Some(detached_lock);
+        let mut detached_alive = true;
+        let mut polls_after_sigterm = 0usize;
+        let events: RefCell<Vec<&str>> = RefCell::new(Vec::new());
+
+        finish_startup_refresh_with_drain(
+            transaction,
+            StartupDaemonRegistration::InstalledUnloaded,
+            || {
+                drain_detached_daemon_with(
+                    || host_lock_is_free(&lock_path),
+                    || {
+                        events.borrow_mut().push("identify");
+                        Ok(4242)
+                    },
+                    |pid| {
+                        assert_eq!(pid, 4242);
+                        events.borrow_mut().push("sigterm");
+                        Ok(())
+                    },
+                    |pid| {
+                        assert_eq!(pid, 4242);
+                        polls_after_sigterm += 1;
+                        if polls_after_sigterm >= 3 {
+                            detached_alive = false;
+                            if let Some(lock) = detached_lock.take() {
+                                let _ = fs2::FileExt::unlock(&lock);
+                                drop(lock);
+                            }
+                        }
+                        detached_alive
+                    },
+                    || {},
+                )
+            },
+            || {
+                assert!(
+                    host_lock_is_free(&lock_path).unwrap(),
+                    "host lock must be free before launchd bootstraps the new daemon"
+                );
+                events.borrow_mut().push("bootstrap_and_handshake");
+                Ok(ServiceRelaunch::Restarted { pid: 9001 })
+            },
+        )
+        .expect("startup refresh should drain detached daemon and bootstrap launchd");
+
+        assert_eq!(
+            *events.borrow(),
+            vec!["identify", "sigterm", "bootstrap_and_handshake"]
+        );
+        assert!(host_lock_is_free(&lock_path).unwrap());
+    }
+
+    #[test]
+    fn startup_refresh_refuses_to_stop_unidentified_lock_holder_and_never_bootstraps() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join(DAEMON_HOST_LOCK_FILENAME);
+        let unknown_lock = File::create(&lock_path).unwrap();
+        fs2::FileExt::try_lock_exclusive(&unknown_lock).unwrap();
+
+        let transaction = BinaryTransaction::activate(&[]).unwrap();
+        let error = finish_startup_refresh_with_drain(
+            transaction,
+            StartupDaemonRegistration::InstalledUnloaded,
+            || {
+                drain_detached_daemon_with(
+                    || host_lock_is_free(&lock_path),
+                    || {
+                        Err(InstallerError::ServiceHealth {
+                            reason: "Refusing to stop unidentified process".into(),
+                        })
+                    },
+                    |_| panic!("must never signal an unidentified process"),
+                    |_| true,
+                    || {},
+                )
+            },
+            || panic!("must not bootstrap when detached drain failed"),
+        )
+        .expect_err("unidentified lock holder must abort startup refresh");
+
+        assert!(error.to_string().contains("unidentified process"));
+    }
+
+    #[test]
+    fn update_fails_and_restores_previous_binaries_when_old_daemon_never_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ApprovedUpdateContext {
+            journal_root: dir.path().join("journal"),
+            trace_path: None,
+            trace_scenario: "rollback".to_string(),
+            daemon_changed: true,
+            daemon_was_registered: true,
+        };
+        let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build-99"));
+        let mut bootstrap_calls = 0usize;
+        let mut callbacks = ApprovedUpdateCallbacks {
+            activate_binaries: Box::new(|| BinaryTransaction::activate(&[])),
+            verify_links: Box::new(|| Ok(())),
+            drain_detached_daemon: Box::new(|| Ok(())),
+            reload_daemon: Box::new(|| {
+                // Simulate Registration::reload timing out while waiting for launchd to unload:
+                // bootstrap is never invoked, so no second daemon is started.
+                Err(InstallerError::ServiceHealth {
+                    reason: "Timed out waiting for launchd to unload com.vertebrae.daemon after bootout; the old daemon did not exit in time".into(),
+                })
+            }),
+            query_service_status: Box::new(|| Ok(ServiceStatus::Running { pid: 100 })),
+            install_gui: Box::new(|| {
+                bootstrap_calls += 1;
+                panic!("GUI must not install when old daemon never exited")
+            }),
+            on_progress: Box::new(|_| {}),
+        };
+
+        let error = execute_approved_update_transaction(&ctx, &mut result, &mut callbacks)
+            .expect_err("update must fail when old daemon never exits");
+        drop(callbacks);
+
+        assert_eq!(bootstrap_calls, 0);
+        assert!(
+            error
+                .to_string()
+                .contains("Timed out waiting for launchd to unload"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("rollback did not reach a verified healthy daemon"),
+            "expected actionable rollback note: {error}"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn startup_refresh_and_timeout_rollback_preserve_exact_binary_on_disk() {
+        struct HomeGuard {
+            _dir: tempfile::TempDir,
+            prev: Option<std::ffi::OsString>,
+        }
+        impl HomeGuard {
+            fn new() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let prev = std::env::var_os("HOME");
+                // SAFETY: serialized via serial_test::serial.
+                unsafe { std::env::set_var("HOME", dir.path()) };
+                Self { _dir: dir, prev }
+            }
+        }
+        impl Drop for HomeGuard {
+            fn drop(&mut self) {
+                match &self.prev {
+                    Some(v) => unsafe { std::env::set_var("HOME", v) },
+                    None => unsafe { std::env::remove_var("HOME") },
+                }
+            }
+        }
+
+        let _home = HomeGuard::new();
+        let src_dir = tempfile::tempdir().unwrap();
+        let old_src = src_dir.path().join("vtb-daemon-old");
+        let new_src = src_dir.path().join("vtb-daemon-new");
+        fs::write(&old_src, b"old-daemon-v1").unwrap();
+        fs::write(&new_src, b"new-daemon-v2").unwrap();
+
+        let staged = crate::install_binary(crate::DAEMON_BIN, &old_src).unwrap();
+        assert_eq!(fs::read(&staged).unwrap(), b"old-daemon-v1");
+
+        // Failure case: detached daemon never exits -> previous binary is restored and no bootstrap runs.
+        let lock_path = crate::data_dir().unwrap().join(DAEMON_HOST_LOCK_FILENAME);
+        let held_lock = File::create(&lock_path).unwrap();
+        fs2::FileExt::try_lock_exclusive(&held_lock).unwrap();
+
+        let tx_fail = BinaryTransaction::activate(&[(crate::DAEMON_BIN, &new_src)]).unwrap();
+        assert_eq!(fs::read(&staged).unwrap(), b"new-daemon-v2");
+        let err = finish_startup_refresh_with_drain(
+            tx_fail,
+            StartupDaemonRegistration::InstalledUnloaded,
+            || {
+                drain_detached_daemon_with(
+                    || host_lock_is_free(&lock_path),
+                    || Ok(7777),
+                    |_| Ok(()),
+                    |_| true,
+                    || {},
+                )
+            },
+            || panic!("must not bootstrap when detached daemon never exited"),
+        )
+        .expect_err("drain timeout must fail and roll back");
+        assert!(err.to_string().contains("Timed out waiting for detached"));
+        assert_eq!(
+            fs::read(&staged).unwrap(),
+            b"old-daemon-v1",
+            "previous binary must be restored after drain timeout"
+        );
+
+        // Success case: detached daemon exits and releases lock -> new binary committed and launchd owns it.
+        let mut held_lock = Some(held_lock);
+        let alive = Cell::new(true);
+        let tx_ok = BinaryTransaction::activate(&[(crate::DAEMON_BIN, &new_src)]).unwrap();
+        let mut launchd_pid = None;
+        finish_startup_refresh_with_drain(
+            tx_ok,
+            StartupDaemonRegistration::InstalledUnloaded,
+            || {
+                drain_detached_daemon_with(
+                    || host_lock_is_free(&lock_path),
+                    || Ok(7777),
+                    |_| {
+                        alive.set(false);
+                        if let Some(lock) = held_lock.take() {
+                            let _ = fs2::FileExt::unlock(&lock);
+                        }
+                        Ok(())
+                    },
+                    |_| alive.get(),
+                    || {},
+                )
+            },
+            || {
+                assert!(host_lock_is_free(&lock_path).unwrap());
+                launchd_pid = Some(9090);
+                Ok(ServiceRelaunch::Restarted { pid: 9090 })
+            },
+        )
+        .expect("startup refresh should commit new binary and bootstrap launchd");
+
+        assert_eq!(launchd_pid, Some(9090));
+        assert_eq!(fs::read(&staged).unwrap(), b"new-daemon-v2");
     }
 }
