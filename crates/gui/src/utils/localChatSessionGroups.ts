@@ -4,7 +4,7 @@ import { compareLocalChatSessionRecency, normalizeProjectPath } from "./localCha
 
 export const FALLBACK_CHAT_PROJECT_LABEL = "Unknown project";
 export const LOCAL_CHAT_SESSION_ROW_LIMIT = 7;
-type TaskNode = Pick<Task, "id" | "title" | "level" | "parent_id">;
+type TaskNode = Pick<Task, "id" | "key" | "title" | "level" | "parent_id">;
 
 export interface LocalChatSessionGroup {
   id: string;
@@ -30,6 +30,7 @@ export interface LocalChatRunRow {
 export interface LocalChatTicketGroup {
   id: string;
   ticketId: string | null;
+  ticketKey?: string | null | undefined;
   entityLevel?: "epic" | "task";
   label: string;
   sessions: LocalChatSessionSummary[];
@@ -244,6 +245,7 @@ function createsCycle(id: string, parentId: string, parentById: Map<string, stri
 function applyTaskMeta(node: LocalChatTicketGroup | undefined, meta: TaskNode | undefined): void {
   if (!node || !meta) return;
   node.label = meta.title.trim() || node.label;
+  node.ticketKey = meta.key ?? null;
   if (meta.level === "epic" || meta.level === "task") node.entityLevel = meta.level;
   else delete node.entityLevel;
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskRun } from "../../bindings";
 import { useActiveTaskRunsForTasks } from "../../hooks/useTaskRuns";
@@ -57,5 +57,48 @@ describe("RunConsole", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Ready/ }));
     fireEvent.click(screen.getByRole("button", { name: /Run all/ }));
     expect(mocks.runWorkflow).toHaveBeenCalledTimes(2);
+  });
+
+  it("displays, filters, and copies readable task keys with UUID fallback", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const keyed = {
+      ...mkTask("aaaa1111-2222-3333-4444-555566667777", "Keyed API"),
+      number: 14,
+      key: "VTB-14",
+    };
+    const unkeyed = {
+      ...mkTask("bbbb1111-2222-3333-4444-555566667777", "Unkeyed API"),
+      number: null,
+      key: null,
+    };
+    vi.mocked(useRunConsoleTasks).mockReturnValue({
+      tasks: [keyed, unkeyed],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRunConsoleTasks>);
+    vi.mocked(useActiveTaskRunsForTasks).mockReturnValue({
+      activeRunsByTaskId: new Map(),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useActiveTaskRunsForTasks>);
+
+    render(<RunConsole summary={null} />);
+    fireEvent.click(screen.getByTestId("run-console-fab"));
+    const chips = screen.getAllByTestId("rc-row-id");
+    const firstChip = chips.at(0);
+    const secondChip = chips.at(1);
+    if (!firstChip || !secondChip) throw new Error("Expected two RunConsole row IDs");
+    expect(firstChip).toHaveTextContent("VTB-14");
+    expect(secondChip).toHaveTextContent("bbbb1111");
+
+    await act(async () => { fireEvent.click(firstChip); await Promise.resolve(); });
+    expect(writeText).toHaveBeenLastCalledWith("VTB-14");
+    await act(async () => { fireEvent.click(secondChip); await Promise.resolve(); });
+    expect(writeText).toHaveBeenLastCalledWith(unkeyed.id);
+
+    fireEvent.change(screen.getByLabelText("Filter tasks"), { target: { value: "vtb-14" } });
+    expect(screen.getByText("Keyed API")).toBeInTheDocument();
+    expect(screen.queryByText("Unkeyed API")).not.toBeInTheDocument();
   });
 });

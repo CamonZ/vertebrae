@@ -6,6 +6,7 @@ import {
   NavigableReference,
   ScanIdentifier,
   formatEntityId,
+  resolveEntityId,
 } from "./EntityId";
 
 const FULL_ID = "860cde1b-9093-42ff-a19d-7453f3b7891b";
@@ -72,5 +73,108 @@ describe("EntityId primitives", () => {
       "data-id-display",
       "full"
     );
+  });
+
+  it("prefers readable task keys for display and copy while preserving non-task identifiers", async () => {
+    const writeText = installClipboardMock();
+    expect(resolveEntityId(FULL_ID, { taskKey: "VTB-12" })).toEqual({
+      display: "VTB-12",
+      copyValue: "VTB-12",
+      isKey: true,
+    });
+    expect(resolveEntityId(FULL_ID, { taskKey: null })).toEqual({
+      display: "860cde1b",
+      copyValue: FULL_ID,
+      isKey: false,
+    });
+    expect(resolveEntityId(FULL_ID, { taskKey: "   " })).toEqual({
+      display: "860cde1b",
+      copyValue: FULL_ID,
+      isKey: false,
+    });
+    expect(
+      resolveEntityId(FULL_ID, { taskKey: "VTB-12", kind: "workflow" })
+    ).toEqual({
+      display: "860cde1b",
+      copyValue: FULL_ID,
+      isKey: false,
+    });
+
+    const { rerender } = render(
+      <div>
+        <ScanIdentifier
+          id={FULL_ID}
+          taskKey="VTB-12"
+          kind="task"
+          level="ticket"
+          testId="scan-keyed"
+        />
+        <IdentityBadge
+          id={FULL_ID}
+          taskKey="VTB-12"
+          kind="task"
+          level="epic"
+          testId="badge-keyed"
+        />
+        <NavigableReference
+          id={FULL_ID}
+          taskKey="VTB-12"
+          kind="workflow"
+          testId="workflow-non-task"
+        />
+      </div>
+    );
+
+    expect(screen.getByTestId("scan-keyed")).toHaveTextContent("VTB-12");
+    expect(screen.getByTestId("scan-keyed")).toHaveAttribute(
+      "data-full-id",
+      FULL_ID
+    );
+    expect(screen.getByTestId("scan-keyed")).toHaveAttribute(
+      "data-id-display",
+      "key"
+    );
+    expect(screen.getByTestId("badge-keyed")).toHaveTextContent("VTB-12");
+    expect(screen.getByTestId("workflow-non-task")).toHaveTextContent(
+      "860cde1b"
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy ticket key" }));
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith("VTB-12");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy epic key" }));
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith("VTB-12");
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy full workflow ID" })
+      );
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(FULL_ID);
+
+    rerender(
+      <ScanIdentifier
+        id={FULL_ID}
+        taskKey={null}
+        kind="task"
+        level="ticket"
+        testId="scan-keyed"
+      />
+    );
+    expect(screen.getByTestId("scan-keyed")).toHaveTextContent("860cde1b");
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy full ticket ID" })
+      );
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(FULL_ID);
   });
 });

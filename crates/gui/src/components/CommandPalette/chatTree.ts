@@ -9,6 +9,7 @@ import type { Level } from "../../bindings";
 
 export interface TreeTask {
   id: string;
+  taskKey?: string | null;
   title: string;
   level: Level | null;
   parentId: string | null;

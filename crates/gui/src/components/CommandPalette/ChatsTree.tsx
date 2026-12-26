@@ -88,7 +88,7 @@ function RowBody({ node, tabCount }: { node: ChatTreeNode; tabCount: number }) {
         </span>
         <span className="cmdk-tree-level">{LEVEL_LABEL[level]}</span>
         <span className="cmdk-label">{node.task.title}</span>
-        <IdChip id={node.task.id} kind="task" level={level} />
+        <IdChip id={node.task.id} taskKey={node.task.taskKey} kind="task" level={level} />
       </>
     );
   }

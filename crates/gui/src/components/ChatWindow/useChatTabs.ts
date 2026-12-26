@@ -1,5 +1,6 @@
 import { useUIStore } from "../../stores/uiStore";
 import { useMemo } from "react";
+import { formatEntityId } from "../shared/EntityId";
 import { useQueries } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import type { Task, TaskRun } from "../../bindings";
@@ -163,7 +164,7 @@ export function useChatTabs(order: readonly ChatPane[]): ChatTabModel[] {
         return [
           {
             id: pane.id,
-            title: task?.title ?? pane.taskId.slice(0, 8),
+            title: task?.title ?? formatEntityId(pane.taskId, { taskKey: task?.key }),
             attention: runAttention(run?.status),
             isRun: true,
           },

@@ -5,6 +5,7 @@ import { getUnreadNotificationCount, useNotificationStore } from "../../stores";
 import { CloseIcon, FloatingDetailPanel, IconButton } from "../panels";
 import { listRow } from "../../panes/rows";
 import { IdChip } from "../shared/HearthPrimitives";
+import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
 import { MarkdownContent } from "../shared/MarkdownContent";
 
 const notificationTypeConfig: Record<
@@ -178,6 +179,10 @@ function NotificationItem({
     }
   };
 
+  const taskKey = useCachedTaskKey(
+    !durable && notification.entity === "task" ? notification.entityId : null
+  );
+
   return (
     <article
       role="listitem"
@@ -233,6 +238,7 @@ function NotificationItem({
             ) : (
               <IdChip
                 id={notification.entityId}
+                taskKey={taskKey}
                 kind={
                   notification.entity === "project"
                     ? undefined

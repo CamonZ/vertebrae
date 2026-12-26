@@ -17,7 +17,7 @@ export function AttentionRow({ task }: { task: Task }) {
       <span className="t-glyph">
         <Glyph level={task.level} accent={isSelected} />
       </span>
-      <IdChip id={task.id} kind="task" level={task.level} className="t-id" />
+      <IdChip id={task.id} taskKey={task.key} kind="task" level={task.level} className="t-id" />
       <button
         type="button"
         {...rowTargetMark}

@@ -6,6 +6,7 @@ import {
   shortcutTooltip,
 } from "../ChatWindow/chatShortcuts";
 import { IdChip } from "../shared/HearthPrimitives";
+import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
 import { presentationFor } from "./artifactFormat";
 import type { ArtifactSubject } from "./artifactSave";
 import { saveFromPanel, type ArtifactEditing } from "./useArtifactEditing";
@@ -82,6 +83,9 @@ export function DocumentMetadata({
   editing: ArtifactEditing;
   projectLabel: string | null | undefined;
 }) {
+  const draftTaskKey = useCachedTaskKey(
+    subject.kind === "draft" ? subject.taskId : null
+  );
   if (subject.kind === "draft") {
     return (
       <>
@@ -92,6 +96,7 @@ export function DocumentMetadata({
             Attached to{" "}
             <IdChip
               id={subject.taskId}
+              taskKey={draftTaskKey}
               kind="task"
               testId="artifact-draft-task"
             />

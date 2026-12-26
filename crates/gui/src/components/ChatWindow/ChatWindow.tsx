@@ -40,6 +40,7 @@ import {
 import { useChatSession } from "../../hooks/useChatSession";
 import { useChatStore } from "../../stores/chatStore";
 import { useChatAssociation } from "../../hooks/useChatAssociation";
+import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
 import { chatBranchOf, savedPrOf } from "../../query/prLinks";
@@ -129,6 +130,7 @@ export function ChatWindow({
   const attention = useChatAttention(sessionId);
   useMarkChatTurnViewed(sessionId, isForegroundPane);
   const association = useChatAssociation(sessionId);
+  const linkedTaskKey = useCachedTaskKey(association.record.ticketId);
   const loadOlderReplayMessages = useChatStore(
     (state) => state.loadOlderReplayMessages
   );
@@ -319,6 +321,7 @@ export function ChatWindow({
           association.record.ticketId
             ? {
                 id: association.record.ticketId,
+                key: linkedTaskKey,
                 level: association.record.entityLevel ?? "ticket",
               }
             : null
