@@ -161,8 +161,35 @@ async fn validate_gate_binding_with_service(
     service: &vertebrae_sacrum_client::GraphqlClient,
     supplied: LocalChatGateBinding,
 ) -> Result<LocalChatGateBinding, LocalChatSessionError> {
-    let run = supplied.task_run_id.parse().map_err(gate_error)?;
-    let trace = service.task_run_trace(run).await.map_err(gate_error)?;
+    let run_id = supplied.task_run_id.parse().map_err(gate_error)?;
+    let trace = match service.task_run(run_id).await.map_err(gate_error)? {
+        Some(task_run) => {
+            let should_load_executions = task_run.id == run_id
+                && task_run.status == vertebrae_core::TaskRunStatus::Waiting
+                && non_blank(supplied.project_id.as_deref())
+                    .is_none_or(|expected| task_run.project_id.to_string() == expected);
+            let step_executions = if should_load_executions {
+                service
+                    .list_executions_for_task(task_run.task_id)
+                    .await
+                    .map_err(gate_error)?
+            } else {
+                Vec::new()
+            };
+            vertebrae_core::TaskRunTrace {
+                root_task_run_id: run_id,
+                task_runs: vec![task_run],
+                step_executions,
+                session_logs: Vec::new(),
+            }
+        }
+        None => vertebrae_core::TaskRunTrace {
+            root_task_run_id: run_id,
+            task_runs: Vec::new(),
+            step_executions: Vec::new(),
+            session_logs: Vec::new(),
+        },
+    };
     canonical_gate_binding(trace, supplied)
 }
 
@@ -1452,24 +1479,235 @@ mod binding_tests {
         );
     }
 
-    #[tokio::test]
-    #[serial_test::serial]
-    async fn validate_gate_binding_uses_explicit_project_id_independent_of_gui_selection() {
-        let server = wiremock::MockServer::start().await;
-        let response_body = serde_json::json!({
-            "data": {
-                "task_run_trace": gate_trace(vertebrae_core::TaskRunStatus::Waiting, false)
-            }
-        });
-
+    async fn mount_gate_graphql(
+        server: &wiremock::MockServer,
+        task_run: Option<Value>,
+        step_executions: Vec<Value>,
+        reject_trace: bool,
+    ) {
         wiremock::Mock::given(wiremock::matchers::method("POST"))
             .and(wiremock::matchers::header(
                 "authorization",
                 "Bearer test-token",
             ))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(response_body))
-            .mount(&server)
+            .respond_with(move |req: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.contains("task_run_trace") {
+                    if reject_trace {
+                        return wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                            "errors": [{
+                                "message": "Invalid input: TaskRun trace exceeds safe legacy read limit; use taskRunLogHistory for paginated reads (path: task_run_trace)"
+                            }]
+                        }));
+                    }
+                    panic!("unexpected task_run_trace query: {query}");
+                }
+                if query.contains("step_executions(") {
+                    return wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                        "data": { "step_executions": step_executions }
+                    }));
+                }
+                if query.contains("task_run(") {
+                    return wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                        "data": { "task_run": task_run }
+                    }));
+                }
+                panic!("unexpected GraphQL query: {query}");
+            })
+            .mount(server)
             .await;
+    }
+
+    #[tokio::test]
+    async fn validate_gate_binding_with_service_avoids_task_run_trace_and_validates_fields() {
+        use vertebrae_core::{StepConfig, TaskRunStatus};
+
+        let server = wiremock::MockServer::start().await;
+        let mut trace = gate_trace(TaskRunStatus::Waiting, true);
+        let current = trace.step_executions.last_mut().unwrap();
+        let Some(StepConfig::HumanInput(config)) = &mut current.config else {
+            unreachable!()
+        };
+        config.draftable = true;
+        current.handoff = Some(r#"{"reasons":"add rollback steps"}"#.into());
+        let exec_id = current.id.unwrap();
+        trace.task_runs[0].latest_step_execution_id = Some(exec_id);
+        current.draft = Some(vertebrae_core::HumanInputDraft {
+            execution_id: exec_id,
+            values: serde_json::from_value(json!({ "approved": true })).unwrap(),
+            complete: false,
+            missing: vec!["rollback".into()],
+            invalid: vec![],
+            updated_at: None,
+        });
+
+        let task_run_json = serde_json::to_value(&trace.task_runs[0]).unwrap();
+        let mut execs_json: Vec<Value> = trace
+            .step_executions
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .collect();
+        // `HumanInputConfig::draftable` is `skip_serializing`, so mirror Sacrum's wire payload.
+        execs_json.last_mut().unwrap()["config"]["draftable"] = json!(true);
+        mount_gate_graphql(&server, Some(task_run_json), execs_json, true).await;
+
+        let service = vertebrae_sacrum_client::GraphqlClient::new(
+            vertebrae_sacrum_client::SacrumConfig::new(
+                server.uri(),
+                "test-token".into(),
+                vertebrae_core::fixture_id("project"),
+            ),
+        );
+        let mut supplied = supplied_gate();
+        supplied.project_id = Some(vertebrae_core::fixture_id("project"));
+        supplied.execution_id = exec_id.to_string();
+
+        let validated = validate_gate_binding_with_service(&service, supplied)
+            .await
+            .expect("should validate without task_run_trace");
+
+        assert_eq!(validated.execution_id, exec_id.to_string());
+        assert_eq!(validated.artifact, "approval");
+        assert_eq!(validated.draftable, Some(true));
+        assert_eq!(
+            validated.draft.as_ref().map(|d| &d.values),
+            Some(&json!({ "approved": true }))
+        );
+        assert_eq!(
+            validated.draft.as_ref().map(|d| d.missing.clone()),
+            Some(vec!["rollback".into()])
+        );
+        assert_eq!(
+            validated.revision.as_ref().map(|r| (r.attempt, &r.verdict)),
+            Some((2, &Some(json!({ "reasons": "add rollback steps" }))))
+        );
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        let first: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        let second: Value = serde_json::from_slice(&requests[1].body).unwrap();
+        assert!(first["query"].as_str().unwrap().contains("task_run("));
+        assert!(second["query"]
+            .as_str()
+            .unwrap()
+            .contains("step_executions("));
+        assert!(!first["query"].as_str().unwrap().contains("session_logs"));
+        assert!(!second["query"].as_str().unwrap().contains("session_logs"));
+
+        // Mismatched latest_step_execution_id is still rejected.
+        let mut wrong_exec = supplied_gate();
+        wrong_exec.project_id = Some(vertebrae_core::fixture_id("project"));
+        wrong_exec.execution_id = vertebrae_core::fixture_id("exec-1");
+        let err = validate_gate_binding_with_service(&service, wrong_exec)
+            .await
+            .expect_err("stale execution id must be rejected");
+        assert!(err.to_string().contains("does not match"));
+    }
+
+    #[tokio::test]
+    async fn validate_gate_binding_with_service_skips_executions_when_run_not_waiting_or_missing() {
+        use vertebrae_core::TaskRunStatus;
+
+        for (trace, expected) in [
+            (
+                gate_trace(TaskRunStatus::Executing, false),
+                "no longer waiting",
+            ),
+            (
+                vertebrae_core::TaskRunTrace {
+                    root_task_run_id: vertebrae_core::Id::fixture("run-1"),
+                    task_runs: Vec::new(),
+                    step_executions: Vec::new(),
+                    session_logs: Vec::new(),
+                },
+                "no longer waiting",
+            ),
+        ] {
+            let server = wiremock::MockServer::start().await;
+            let task_run = trace
+                .task_runs
+                .first()
+                .map(|r| serde_json::to_value(r).unwrap());
+            let execs = trace
+                .step_executions
+                .iter()
+                .map(|e| serde_json::to_value(e).unwrap())
+                .collect();
+            mount_gate_graphql(&server, task_run, execs, true).await;
+            let service = vertebrae_sacrum_client::GraphqlClient::new(
+                vertebrae_sacrum_client::SacrumConfig::new(
+                    server.uri(),
+                    "test-token".into(),
+                    vertebrae_core::fixture_id("project"),
+                ),
+            );
+            let mut supplied = supplied_gate();
+            supplied.project_id = Some(vertebrae_core::fixture_id("project"));
+            let err = validate_gate_binding_with_service(&service, supplied)
+                .await
+                .expect_err("non-waiting or missing run must fail");
+            assert!(err.to_string().contains(expected), "unexpected: {err}");
+            assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_waiting_gate_with_service_avoids_task_run_trace() {
+        use vertebrae_core::TaskRunStatus;
+
+        let server = wiremock::MockServer::start().await;
+        let mut trace = gate_trace(TaskRunStatus::Waiting, false);
+        let exec_id = trace.step_executions[0].id.unwrap();
+        trace.task_runs[0].latest_step_execution_id = Some(exec_id);
+        let task_run = serde_json::to_value(&trace.task_runs[0]).unwrap();
+        let execs = trace
+            .step_executions
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .collect();
+        mount_gate_graphql(&server, Some(task_run), execs, true).await;
+
+        let service = vertebrae_sacrum_client::GraphqlClient::new(
+            vertebrae_sacrum_client::SacrumConfig::new(
+                server.uri(),
+                "test-token".into(),
+                vertebrae_core::fixture_id("project"),
+            ),
+        );
+        let gate = fetch_waiting_gate_with_service(
+            &service,
+            &vertebrae_core::fixture_id("project"),
+            &vertebrae_core::fixture_id("run-1"),
+            Some(&vertebrae_core::fixture_id("approve")),
+        )
+        .await
+        .expect("should fetch waiting gate without task_run_trace")
+        .expect("gate should be waiting");
+
+        assert_eq!(gate.execution_id, exec_id.to_string());
+        assert_eq!(gate.artifact, "approval");
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            !String::from_utf8_lossy(&requests[0].body).contains("task_run_trace")
+                && !String::from_utf8_lossy(&requests[1].body).contains("task_run_trace")
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn validate_gate_binding_uses_explicit_project_id_independent_of_gui_selection() {
+        let server = wiremock::MockServer::start().await;
+        let trace = gate_trace(vertebrae_core::TaskRunStatus::Waiting, false);
+        let task_run = serde_json::to_value(&trace.task_runs[0]).unwrap();
+        let execs = trace
+            .step_executions
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .collect();
+        mount_gate_graphql(&server, Some(task_run), execs, true).await;
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let prev_home = std::env::var_os("HOME");
@@ -1531,8 +1769,69 @@ mod binding_tests {
     }
 }
 
-/// Resolve the current execution from the project-scoped Sacrum trace.
+/// Resolve the current execution from the project-scoped Sacrum task run and executions.
 pub(crate) struct SacrumGateAuthority;
+
+async fn fetch_waiting_gate_with_service(
+    service: &vertebrae_sacrum_client::GraphqlClient,
+    project: &str,
+    run: &str,
+    step: Option<&str>,
+) -> Result<Option<LocalChatGateBinding>, String> {
+    let id = run.parse().map_err(|_| "invalid task run")?;
+    let Some(current) = service.task_run(id).await.map_err(|e| e.to_string())? else {
+        return Err("missing project task run".into());
+    };
+    if current.id != id || current.project_id.to_string() != project {
+        return Err("missing project task run".into());
+    }
+    if current.status != vertebrae_core::TaskRunStatus::Waiting {
+        return Ok(None);
+    }
+    let execution = current
+        .latest_step_execution_id
+        .ok_or("missing waiting execution")?;
+    let step_executions = service
+        .list_executions_for_task(current.task_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let waiting = step_executions
+        .iter()
+        .find(|s| s.id == Some(execution) && s.task_run_id == Some(id))
+        .ok_or("missing execution trace")?;
+    if step
+        .is_some_and(|expected| waiting.step_id.map(|s| s.to_string()).as_deref() != Some(expected))
+        || !matches!(
+            waiting.config,
+            Some(vertebrae_core::StepConfig::HumanInput(_))
+        )
+    {
+        return Ok(None);
+    }
+    let binding = LocalChatGateBinding {
+        project_id: Some(project.into()),
+        task_run_id: run.into(),
+        step_id: waiting.step_id,
+        step_name: waiting.step_name.clone(),
+        execution_id: execution.to_string(),
+        artifact: String::new(),
+        role: None,
+        question: None,
+        output_schema: None,
+        revision: None,
+        draftable: None,
+        draft: None,
+    };
+    let trace = vertebrae_core::TaskRunTrace {
+        root_task_run_id: id,
+        task_runs: vec![current],
+        step_executions,
+        session_logs: Vec::new(),
+    };
+    canonical_gate_binding(trace, binding)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
 
 #[async_trait::async_trait]
 impl crate::subscribers::GateAuthority for SacrumGateAuthority {
@@ -1543,54 +1842,7 @@ impl crate::subscribers::GateAuthority for SacrumGateAuthority {
         step: Option<&str>,
     ) -> Result<Option<LocalChatGateBinding>, String> {
         let service = load_project_sacrum_client(project).map_err(|e| e.to_string())?;
-        let id = run.parse().map_err(|_| "invalid task run")?;
-        let trace = service
-            .task_run_trace(id)
-            .await
-            .map_err(|e| e.to_string())?;
-        let Some(current) = trace
-            .task_runs
-            .iter()
-            .find(|r| r.id == id && r.project_id.to_string() == project)
-        else {
-            return Err("missing project task run".into());
-        };
-        if current.status != vertebrae_core::TaskRunStatus::Waiting {
-            return Ok(None);
-        }
-        let execution = current
-            .latest_step_execution_id
-            .ok_or("missing waiting execution")?;
-        let waiting = trace
-            .step_executions
-            .iter()
-            .find(|s| s.id == Some(execution) && s.task_run_id == Some(id))
-            .ok_or("missing execution trace")?;
-        if step.is_some_and(|expected| {
-            waiting.step_id.map(|s| s.to_string()).as_deref() != Some(expected)
-        }) || !matches!(
-            waiting.config,
-            Some(vertebrae_core::StepConfig::HumanInput(_))
-        ) {
-            return Ok(None);
-        }
-        let binding = LocalChatGateBinding {
-            project_id: Some(project.into()),
-            task_run_id: run.into(),
-            step_id: waiting.step_id,
-            step_name: waiting.step_name.clone(),
-            execution_id: execution.to_string(),
-            artifact: String::new(),
-            role: None,
-            question: None,
-            output_schema: None,
-            revision: None,
-            draftable: None,
-            draft: None,
-        };
-        canonical_gate_binding(trace, binding)
-            .map(Some)
-            .map_err(|e| e.to_string())
+        fetch_waiting_gate_with_service(&service, project, run, step).await
     }
 
     async fn verify_execution_waiting(

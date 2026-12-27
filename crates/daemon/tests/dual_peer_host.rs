@@ -491,31 +491,50 @@ struct Loopback {
 }
 
 impl Loopback {
+    fn gate_fixture(&self, project: &str, task: &str) -> (serde_json::Value, serde_json::Value) {
+        use serde_json::json;
+        use vertebrae_core::{HumanInputConfig, StepConfig, StepExecution};
+        let mut execution =
+            StepExecution::new(task.parse().unwrap(), STEP.parse().unwrap(), "approve");
+        execution.id = Some(GATE_EXEC.parse().unwrap());
+        execution.step_id = Some(STEP.parse().unwrap());
+        execution.task_run_id = Some(RUN.parse().unwrap());
+        execution.step_type = Some("human_input".into());
+        execution.config = Some(StepConfig::HumanInput(HumanInputConfig {
+            artifact: Some("approval".into()),
+            ..Default::default()
+        }));
+        let status = if self.completed.load(Ordering::SeqCst) {
+            "completed"
+        } else {
+            "waiting"
+        };
+        let task_run = json!({
+            "id": RUN,
+            "task_id": task,
+            "project_id": project,
+            "status": status,
+            "latest_step_execution_id": GATE_EXEC
+        });
+        (task_run, json!(execution))
+    }
+
     async fn respond(&self, body: &str, project: &str, task: &str) -> serde_json::Value {
         use serde_json::{Value, json};
-        use vertebrae_core::{HumanInputConfig, StepConfig, StepExecution};
         let request: Value = serde_json::from_str(body.split_once("\r\n\r\n").unwrap().1).unwrap();
         let query = request["query"].as_str().unwrap();
         let vars = &request["variables"];
         if vars.get("root_task_run_id").is_some() {
-            let mut execution =
-                StepExecution::new(task.parse().unwrap(), STEP.parse().unwrap(), "approve");
-            execution.id = Some(GATE_EXEC.parse().unwrap());
-            execution.step_id = Some(STEP.parse().unwrap());
-            execution.task_run_id = Some(RUN.parse().unwrap());
-            execution.step_type = Some("human_input".into());
-            execution.config = Some(StepConfig::HumanInput(HumanInputConfig {
-                artifact: Some("approval".into()),
-                ..Default::default()
-            }));
-            let status = if self.completed.load(Ordering::SeqCst) {
-                "completed"
-            } else {
-                "waiting"
-            };
-            return json!({"task_run_trace":{"root_task_run_id":RUN,"task_runs":[{
-                "id":RUN,"task_id":task,"project_id":project,"status":status,"latest_step_execution_id":GATE_EXEC
-            }],"step_executions":[execution]}});
+            let (task_run, execution) = self.gate_fixture(project, task);
+            return json!({"task_run_trace":{"root_task_run_id":RUN,"task_runs":[task_run],"step_executions":[execution]}});
+        }
+        if query.contains("task_run(") {
+            let (task_run, _) = self.gate_fixture(project, task);
+            return json!({"task_run": task_run});
+        }
+        if query.contains("step_executions(") {
+            let (_, execution) = self.gate_fixture(project, task);
+            return json!({"step_executions": [execution]});
         }
         if query.contains("registerChatInstallation") {
             return json!({"registerChatInstallation":{"id":vars["id"],"userId":task}});
