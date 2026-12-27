@@ -1023,6 +1023,20 @@ async fn dispatch_inner(
             review_id,
             discard_uncommitted,
         } => reviews::remove_worktree(state, review_id, discard_uncommitted).await,
+        LocalServerRequest::GetBranchPrs {
+            project_id,
+            branches,
+        } => reviews::branch_prs(state, project_id, branches).await,
+        LocalServerRequest::GetBranchStandings {
+            project_id,
+            branches,
+        } => reviews::branch_standings(state, project_id, branches).await,
+        LocalServerRequest::FetchReviewBranch { review_id, pr_head } => {
+            reviews::fetch_review_branch(state, review_id, pr_head).await
+        }
+        LocalServerRequest::UpdateReviewBranch { review_id, pr_head } => {
+            reviews::update_review_branch(state, review_id, pr_head).await
+        }
     };
 
     match result {

@@ -37,6 +37,8 @@ function carriedOver(
   };
 }
 
+export type ReviewPlace = ReturnType<typeof useReviewPlace>;
+
 /**
  * Where the reader is in a review. A new revision takes the shown one's
  * place in one step, with the reader still on the chunk, and the line, they
@@ -73,5 +75,11 @@ export function useReviewPlace(latest: Revision) {
     setReading((shown) => ({ ...shown, place: step.anchor, jump }));
   };
 
-  return { ...reading, viewport, goTo };
+  /** Show a place in the diff that is no chunk's start, such as a comment. */
+  const show = (at: Omit<JumpTarget, "nonce">) => {
+    const jump = { ...at, nonce: ++nonce.current };
+    setReading((shown) => ({ ...shown, jump }));
+  };
+
+  return { ...reading, viewport, goTo, show };
 }

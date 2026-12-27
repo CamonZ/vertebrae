@@ -15,7 +15,7 @@ use super::{Project, git};
 
 const FETCH_LIMIT: Duration = Duration::from_secs(120);
 /// Covers the user's own `post-checkout` hook.
-const CHECKOUT_LIMIT: Duration = Duration::from_secs(600);
+pub(super) const CHECKOUT_LIMIT: Duration = Duration::from_secs(600);
 const NAME_LIMIT: usize = 60;
 const NAME_ATTEMPTS: usize = 100;
 
@@ -203,7 +203,8 @@ fn choose_remote(
     }
 }
 
-async fn fetch(main: &Path, remote: &str, branch: &str) -> Result<(), ReviewError> {
+/// Fetch one branch into `refs/remotes`; not found when the remote has none.
+pub(super) async fn fetch(main: &Path, remote: &str, branch: &str) -> Result<(), ReviewError> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
     let args = [
         "fetch",
@@ -225,6 +226,21 @@ async fn fetch(main: &Path, remote: &str, branch: &str) -> Result<(), ReviewErro
             reason,
         }
     })
+}
+
+/// Fetch one commit by its ID, without a ref for it.
+pub(super) async fn fetch_commit(main: &Path, remote: &str, commit: &str) -> Result<(), String> {
+    let args = [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--",
+        remote,
+        commit,
+    ];
+
+    git::run(main, FETCH_LIMIT, args).await
 }
 
 /// Fetch every branch of `remote`, and forget those it no longer has. The

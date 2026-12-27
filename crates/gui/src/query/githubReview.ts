@@ -48,9 +48,14 @@ export function useReview(
   };
 }
 
-export function reviewPort(path: string, branch: string, pr: LinkedPr) {
+/** Writes to a PR while it is the one shown, which by default its chats' link says. */
+export function reviewPort(
+  path: string,
+  branch: string,
+  pr: LinkedPr,
+  linked = () => isSameLinkedPr(branchLink(path, branch)?.pr, pr)
+) {
   const options = githubReviewThreadsQuery(path, branch, pr, true);
-  const linked = () => isSameLinkedPr(branchLink(path, branch)?.pr, pr);
   const reread = async () => {
     if (!linked()) return null;
     await queryClient.cancelQueries(options);

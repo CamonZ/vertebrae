@@ -6,6 +6,8 @@ use proptest::prelude::*;
 
 use super::*;
 
+mod remote;
+
 const PROJECT: &str = "p1";
 /// Not what the main checkout's directory is called.
 const SLUG: &str = "atlas";

@@ -4,6 +4,7 @@
 //! resolution and new threads over GraphQL.
 
 mod auth;
+mod branch_prs;
 mod checks;
 mod client;
 mod error;
@@ -18,6 +19,7 @@ mod types;
 mod wire;
 
 pub use auth::{GhCliAuth, GitHubToken};
+pub use branch_prs::BranchPullRequest;
 pub use checks::{
     CheckCancel, CheckOutcome, CheckRerun, CheckStatus, PullRequestCheck, PullRequestChecks,
     PullRequestChecksBatch, PULL_REQUESTS_PER_QUERY,

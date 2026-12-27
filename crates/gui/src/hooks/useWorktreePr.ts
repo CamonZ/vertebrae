@@ -33,7 +33,11 @@ function projectWrites(entry: WorktreePrEntry, states: MutationState[]) {
   return { reruns, cancels };
 }
 
-function useCheckWrites(path: string, branch: string, entry: WorktreePrEntry) {
+/** Re-runs and cancels a PR's checks; `refresh` reads them again after. */
+export function useCheckWrites(
+  path: string, branch: string, entry: WorktreePrEntry,
+  refresh = () => { void queryClient.invalidateQueries(remoteFilter(entry)); }
+) {
   const pr = entry.link?.pr;
   const repo = pr ? `${pr.owner}/${pr.repo}` : "";
   const number = pr?.number ?? 0;
@@ -42,7 +46,7 @@ function useCheckWrites(path: string, branch: string, entry: WorktreePrEntry) {
     mutationKey, gcTime: WRITE_PENDING_MAX_MS,
     mutationFn: ({ cancel, id }: { cancel: boolean; id: string }) =>
       github(() => cancel ? commands.cancelGithubPrCheck(path, branch, repo, number, id) : commands.rerunGithubPrCheck(path, branch, repo, number, id)),
-    onSettled: () => { void queryClient.invalidateQueries(remoteFilter(entry)); },
+    onSettled: refresh,
   }, queryClient);
   const states = useMutationState({ filters: { mutationKey } }, queryClient);
   const send = async (id: string, cancel: boolean) => {

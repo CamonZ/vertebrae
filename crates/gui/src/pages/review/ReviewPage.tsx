@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { Button } from "../../components/atoms/Button";
 import { EmptyState } from "../../components/molecules/EmptyState";
@@ -6,11 +6,12 @@ import type { BranchReviewDetail, ReviewRecord } from "../../bindings";
 import { paneEntry } from "../../panes/paneAttributes";
 import { REVIEWS_PATH } from "../../reviewRoutes";
 import { useSelectedProjectScope } from "../../stores/projectSelection";
-import { shortRef } from "../../utils/gitRef";
 import { BackToReviews, ReviewHeader } from "./ReviewHeader";
-import { ReviewWalk } from "./ReviewWalk";
+import { BranchBar } from "./BranchBar";
+import { ReviewReading } from "./ReviewReading";
 import type { Revision } from "./revision";
 import { useCheckOut, useReview } from "./useReview";
+import { useReviewRemote } from "./useReviewRemote";
 import "./review.css";
 
 /** The branch has no checkout: what is shown can no longer change. */
@@ -50,27 +51,6 @@ function LoadFailure({ error, retry }: { error: Error; retry: () => void }) {
   );
 }
 
-function Changes({
-  detail,
-  revision,
-}: {
-  detail: BranchReviewDetail;
-  revision: Revision;
-}) {
-  if (revision.steps.length > 0)
-    return <ReviewWalk detail={detail} latest={revision} />;
-
-  const { branch, base } = detail.review;
-  return (
-    <div role="status" className="review-empty">
-      <EmptyState
-        title="No changes"
-        description={`${branch} has nothing that ${shortRef(base)} does not.`}
-      />
-    </div>
-  );
-}
-
 /**
  * The page's frame. It holds the focus until there is a walk to take it, so
  * that no button does and the walk has its keys from the start.
@@ -78,14 +58,17 @@ function Changes({
 function Frame({
   header,
   reading,
+  pane,
   children,
 }: {
   header: ReactNode;
   reading: boolean;
+  pane?: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }) {
   return (
     <div
+      ref={pane}
       tabIndex={-1}
       data-focus-halo="none"
       {...(!reading && paneEntry)}
@@ -129,6 +112,9 @@ function LoadedReview({
   retry: () => void;
 }) {
   const scope = useSelectedProjectScope();
+  const remote = useReviewRemote(detail.review);
+  const pane = useRef<HTMLDivElement>(null);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   if (scope && detail.review.project_id !== scope.project_id)
     return <Navigate to={REVIEWS_PATH} replace />;
 
@@ -136,11 +122,26 @@ function LoadedReview({
     <Frame
       header={<ReviewHeader detail={detail} />}
       reading={!!revision?.steps.length}
+      pane={pane}
     >
+      <BranchBar
+        remote={remote}
+        comments={{
+          open: commentsOpen,
+          onToggle: () => { setCommentsOpen(!commentsOpen); },
+        }}
+      />
       {!detail.worktree && <NotCheckedOut review={detail.review} />}
       {error && <LoadFailure error={error} retry={retry} />}
       {revision ? (
-        <Changes detail={detail} revision={revision} />
+        <ReviewReading
+          detail={detail}
+          latest={revision}
+          remote={remote}
+          pane={pane}
+          commentsOpen={commentsOpen}
+          setCommentsOpen={setCommentsOpen}
+        />
       ) : (
         !error && <Loading what="changes" />
       )}

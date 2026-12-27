@@ -30,7 +30,7 @@ export interface ReviewEntry {
   openCount: number | null;
   status: "loading" | "ready" | "failed";
   open: boolean;
-  onToggle(): void;
+  onToggle: () => void;
 }
 
 function reviewEntryText(r: ReviewEntry): string {

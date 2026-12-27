@@ -4,11 +4,12 @@
 
 use super::{push_remote_candidates, GitHubLookup, GithubFailure, GithubPullRequest};
 use serde::{Deserialize, Serialize};
-use std::{future::Future, path::Path};
+use std::{collections::HashMap, future::Future, path::Path};
 use vertebrae_github::{
-    CheckCancel, CheckOutcome, CheckRerun, CheckStatus, GitHubError, OpenPrSearchResult,
-    PullRequestCheck, PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads,
-    PullRequestSummary, RateLimitStatus, RepoRef, ReviewThreadWrite, WrittenReviewThread,
+    BranchPullRequest, CheckCancel, CheckOutcome, CheckRerun, CheckStatus, GitHubError,
+    OpenPrSearchResult, PullRequestCheck, PullRequestChecks, PullRequestChecksBatch,
+    PullRequestReviewThreads, PullRequestSummary, RateLimitStatus, RepoRef, ReviewThreadWrite,
+    WrittenReviewThread,
 };
 use vertebrae_worktree_changes::git;
 
@@ -283,6 +284,14 @@ pub trait PrLookup: Sync {
         max_pages: usize,
     ) -> impl Future<Output = Result<OpenPrSearchResult, GitHubError>> + Send;
 
+    /// The last pull requests of each branch, open or not, most recently
+    /// updated first.
+    fn prs_of_branches(
+        &self,
+        repo: &RepoRef,
+        branches: &[String],
+    ) -> impl Future<Output = Result<HashMap<String, Vec<BranchPullRequest>>, GitHubError>> + Send;
+
     fn pull_request(
         &self,
         repo: &RepoRef,
@@ -328,6 +337,15 @@ impl PrLookup for GitHubLookup {
     ) -> Result<OpenPrSearchResult, GitHubError> {
         let (client, token) = self.session().await?;
         client.list_open_prs(&token, repo, max_pages).await
+    }
+
+    async fn prs_of_branches(
+        &self,
+        repo: &RepoRef,
+        branches: &[String],
+    ) -> Result<HashMap<String, Vec<BranchPullRequest>>, GitHubError> {
+        let (client, token) = self.session().await?;
+        client.list_prs_of_branches(&token, repo, branches).await
     }
 
     async fn pull_request(

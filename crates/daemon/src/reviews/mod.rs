@@ -13,6 +13,7 @@ mod checkout;
 mod error;
 mod git;
 mod locks;
+mod remote;
 mod watcher;
 
 use std::path::{Path, PathBuf};
@@ -40,6 +41,7 @@ pub use branches::{ReviewBranch, ReviewBranches};
 pub use error::ReviewError;
 use error::blocking;
 use locks::{Locks, Turn};
+pub use remote::{BranchPrs, BranchStanding, BranchUpdate, SyncBranch, UpdateRefusal};
 
 /// Changes a slow subscriber may fall behind by.
 pub const EVENT_CAPACITY: usize = 128;

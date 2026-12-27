@@ -178,6 +178,27 @@ async fn reviews_are_served_and_their_changes_pushed() {
     assert_eq!(read["data"]["value"]["root"], json!(root.join("app")));
     assert!(read["data"]["value"]["changes"]["files"].is_array());
 
+    let asked = json!({ "project_id": "p1", "branches": [{ "name": "feature", "pr_head": null }] });
+    let standings = rpc(&server, "get_branch_standings", asked).await;
+    let standing = &standings["data"]["value"][0];
+    assert_eq!(standing["sync"], json!({ "state": "not_pushed" }));
+    assert_eq!(standing["remote"], json!(null));
+    let asked = json!({ "project_id": "p1", "branches": [{ "name": "feature", "remote": null, "pr": null }] });
+    let prs = rpc(&server, "get_branch_prs", asked).await;
+    assert_eq!(prs["data"]["value"]["root"], json!(root.join("app")));
+    assert_eq!(
+        prs["data"]["value"]["prs"][0]["status"],
+        json!("not_applicable")
+    );
+    let by_head = json!({ "review_id": review_id, "pr_head": null });
+    let fetched = rpc(&server, "fetch_review_branch", by_head.clone()).await;
+    assert_eq!(&fetched["data"]["value"], standing);
+    let update = rpc(&server, "update_review_branch", by_head).await;
+    assert_eq!(
+        update["data"]["value"],
+        json!({ "kind": "refused", "reason": { "kind": "not_behind" } })
+    );
+
     let removed = rpc(&server, "remove_review_worktree", remove(true)).await;
     assert_eq!(removed["data"]["value"], json!({ "kind": "removed" }));
 
@@ -211,6 +232,14 @@ fn the_typescript_export_has_the_review_types() {
         "OpenReviewRequest",
         "WorktreeRemoval",
         "RemovalRefusal",
+        "PrBranch",
+        "BranchPrs",
+        "BranchPr",
+        "SyncBranch",
+        "BranchStanding",
+        "BranchSync",
+        "BranchUpdate",
+        "UpdateRefusal",
         "ReviewRecord",
         "ReviewRevision",
         "ChangeChunk",

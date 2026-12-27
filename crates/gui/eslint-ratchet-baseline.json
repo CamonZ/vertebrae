@@ -281,7 +281,7 @@
     },
     "src/components/ChatWindow/WorktreeChanges.tsx": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 5,
+      "@typescript-eslint/unbound-method": 4,
       "max-lines": 1,
       "@typescript-eslint/restrict-template-expressions": 1
     },
@@ -467,7 +467,6 @@
     },
     "src/components/ChatWindow/workspace/PrAssociationBar.tsx": {
       "complexity": 2,
-      "@typescript-eslint/unbound-method": 1,
       "max-lines": 1
     },
     "src/components/ChatWindow/workspace/PrChecks.test.tsx": {
@@ -514,7 +513,7 @@
     },
     "src/components/ChatWindow/workspace/changesPalette.ts": {
       "complexity": 2,
-      "@typescript-eslint/unbound-method": 5,
+      "@typescript-eslint/unbound-method": 4,
       "max-lines": 1
     },
     "src/components/ChatWindow/workspace/comparisonScores.model.test.tsx": {

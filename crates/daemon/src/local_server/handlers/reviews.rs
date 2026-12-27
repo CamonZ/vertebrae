@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
-use crate::local_server::handlers::LocalServerState;
+use vertebrae_review_engine::github::PrBranch;
+
+use crate::local_server::handlers::{LocalServerState, github::github_lookup};
 use crate::local_server::protocol::{ApiError, LocalServerResult};
-use crate::reviews::{OpenReviewRequest, ReviewError, ReviewService};
+use crate::reviews::{OpenReviewRequest, ReviewError, ReviewService, SyncBranch};
 
 type Handled = Result<LocalServerResult, ApiError>;
 
@@ -106,4 +108,56 @@ pub(super) async fn remove_worktree(
         .map_err(failed)?;
 
     Ok(LocalServerResult::WorktreeRemoval(removal))
+}
+
+pub(super) async fn branch_prs(
+    state: &LocalServerState,
+    project_id: String,
+    branches: Vec<PrBranch>,
+) -> Handled {
+    let found = service(state)?
+        .branch_prs(project_id, branches, &github_lookup())
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::BranchPrs(found))
+}
+
+pub(super) async fn branch_standings(
+    state: &LocalServerState,
+    project_id: String,
+    branches: Vec<SyncBranch>,
+) -> Handled {
+    let standings = service(state)?
+        .branch_standings(project_id, branches)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::BranchStandings(standings))
+}
+
+pub(super) async fn fetch_review_branch(
+    state: &LocalServerState,
+    review_id: String,
+    pr_head: Option<String>,
+) -> Handled {
+    let standing = service(state)?
+        .fetch_review_branch(review_id, pr_head)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::BranchStanding(standing))
+}
+
+pub(super) async fn update_review_branch(
+    state: &LocalServerState,
+    review_id: String,
+    pr_head: Option<String>,
+) -> Handled {
+    let update = service(state)?
+        .update_review_branch(review_id, pr_head)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::BranchUpdate(update))
 }

@@ -13,7 +13,7 @@ use super::error::{ReviewError, blocking};
 use super::{ReviewService, checkout, timestamp, to_the_end};
 
 /// No branch has this name, so fetching queues only behind fetching.
-const FETCHING: &str = "";
+pub(super) const FETCHING: &str = "";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ReviewBranch {

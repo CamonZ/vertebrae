@@ -2,7 +2,7 @@
 .reviews-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) 5rem 6rem;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 4fr) 5rem 6rem;
   gap: var(--s-3);
   align-items: center;
   min-height: 36px;
@@ -10,7 +10,7 @@
 }
 
 .reviews-choice {
-  grid-template-columns: minmax(0, 1fr) 17rem 6rem 11rem;
+  grid-template-columns: minmax(0, 1fr) 6rem 17rem 6rem 11rem;
 }
 
 .reviews-file {
@@ -64,6 +64,27 @@
 
 .reviews-row > .reviews-end {
   text-align: right;
+}
+
+.reviews-row > .reviews-outside {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.reviews-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.reviews-outside > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reviews-outside > [data-behind] {
+  color: var(--warn);
 }
 
 .reviews-columns {
@@ -132,6 +153,15 @@
   padding: var(--s-2) var(--s-5);
   color: var(--fg-mute);
   font-size: var(--text-content);
+}
+
+.reviews-missing {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-5);
+  color: var(--fg-mute);
+  font-size: var(--text-secondary);
 }
 
 .reviews-notice {

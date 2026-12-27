@@ -1,4 +1,4 @@
-import type { ProjectScope } from "../bindings";
+import type { ProjectScope, SyncBranch } from "../bindings";
 import type { TaskFilterOptions } from "../bindings";
 
 /** Collapse equivalent unfiltered filters to one project-scoped cache key. */
@@ -17,6 +17,12 @@ export const queryKeys = {
     head: (path: string, branch: string) =>
       ["github", "head", path, branch] as const,
     remotes: ["github", "remote"] as const,
+    branches: ["github", "branches"] as const,
+    ofBranches: (scope: ProjectScope | null, branches: readonly string[]) =>
+      ["github", "branches", ...queryKeys.project(scope), branches] as const,
+    /** Checks read for a whole list, by pull request. */
+    listChecks: (prs: readonly string[]) =>
+      ["github", "branches", "checks", prs] as const,
     remote: (key: string, branches: string[], numbers: number[]) =>
       ["github", "remote", key, branches, numbers] as const,
     checks: (path: string, branch: string, repo: string, number: number) =>
@@ -128,6 +134,10 @@ export const queryKeys = {
       [...queryKeys.reviews.all(scope), "list"] as const,
     detail: (scope: ProjectScope | null, id: string) =>
       [...queryKeys.reviews.all(scope), "detail", id] as const,
+    standings: (scope: ProjectScope | null) =>
+      [...queryKeys.reviews.all(scope), "standing"] as const,
+    standing: (scope: ProjectScope | null, branches: readonly SyncBranch[]) =>
+      [...queryKeys.reviews.standings(scope), branches] as const,
   },
   /** Apart from `reviews`: a review that changes does not change these. */
   reviewBranches: {
@@ -137,6 +147,9 @@ export const queryKeys = {
       [...queryKeys.project(scope), "reviewBranches", "size"] as const,
     size: (scope: ProjectScope | null, branch: string, remote: string | null) =>
       [...queryKeys.reviewBranches.sizes(scope), branch, remote] as const,
+    /** Asking the remote: a change to the review does not ask it again. */
+    asked: (scope: ProjectScope | null, reviewId: string, prHead: string | null) =>
+      [...queryKeys.project(scope), "reviewBranches", "asked", reviewId, prHead] as const,
   },
   workflows: {
     all: (scope: ProjectScope | null) =>

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { NavigationType, useNavigate, useNavigationType } from "react-router-dom";
 import type { ReviewBranch, ReviewBranches } from "../../bindings";
 import { Button } from "../../components/atoms/Button";
 import { SearchInput } from "../../components/molecules/SearchInput";
+import { useBranchPrs } from "../../hooks/useBranchRemotes";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { useBranchBeingOpened, useFetchBranches, useOpenReview, useReviewBranches, useReviews } from "../../hooks/useReviews";
 import { paneEntry } from "../../panes/paneAttributes";
@@ -11,6 +12,7 @@ import { isSelectedProject, projectScopeKey, useSelectedProjectScope } from "../
 import { formatRelative } from "../../utils/formatRelative";
 import { BranchRow } from "./BranchRow";
 import { Notice } from "./Notice";
+import { PrsMissing } from "./RemoteCell";
 
 const sameBranch = (a: ReviewBranch | undefined, b: ReviewBranch) => a?.name === b.name && a.remote === b.remote;
 
@@ -41,8 +43,9 @@ function useChooseBranch() {
 }
 
 type Choosing = ReturnType<typeof useChooseBranch>;
+type Prs = ReturnType<typeof useBranchPrs>;
 
-function BranchRows({ branches, showRemote = false, choosing }: { branches: readonly ReviewBranch[]; showRemote?: boolean; choosing: Choosing }) {
+function BranchRows({ branches, showRemote = false, choosing, prs }: { branches: readonly ReviewBranch[]; showRemote?: boolean; choosing: Choosing; prs: Prs }) {
   const { reviewOf, choose, busy } = choosing;
   const now = new Date(useMinuteClock());
 
@@ -52,6 +55,7 @@ function BranchRows({ branches, showRemote = false, choosing }: { branches: read
         <BranchRow
           key={`${branch.remote ?? ""}:${branch.name}`}
           branch={branch}
+          pr={prs.prOf(branch)}
           state={sameBranch(busy, branch) ? "opening" : reviewOf(branch) ? "open" : "create"}
           blocked={busy !== undefined}
           showRemote={showRemote}
@@ -71,7 +75,7 @@ function FetchStatus({ fetchedAt, isFetching }: { fetchedAt: string | null; isFe
   return <span role="status" className="reviews-meta">{isFetching ? "Fetching…" : label}</span>;
 }
 
-function RemoteBranches({ data, shown, isSearching, choosing }: { data: ReviewBranches; shown: readonly ReviewBranch[]; isSearching: boolean; choosing: Choosing }) {
+function RemoteBranches({ data, shown, isSearching, choosing, prs }: { data: ReviewBranches; shown: readonly ReviewBranch[]; isSearching: boolean; choosing: Choosing; prs: Prs }) {
   const fetching = useFetchBranches();
   const { remotes } = data;
   const none = isSearching ? "No remote branch matches. Fetch if it was just pushed." : "Every remote branch known here is already local. Fetch to look for new ones.";
@@ -92,7 +96,7 @@ function RemoteBranches({ data, shown, isSearching, choosing }: { data: ReviewBr
           onRetry={() => { fetching.mutate(); }}
         />
       )}
-      {shown.length > 0 ? <BranchRows branches={shown} showRemote={remotes.length > 1} choosing={choosing} /> : <p className="reviews-quiet">{none}</p>}
+      {shown.length > 0 ? <BranchRows branches={shown} showRemote={remotes.length > 1} choosing={choosing} prs={prs} /> : <p className="reviews-quiet">{none}</p>}
     </section>
   );
 }
@@ -102,14 +106,17 @@ function Branches({ data, search, choosing }: { data: ReviewBranches; search: st
   const matching = (branches: readonly ReviewBranch[]) => branches.filter(({ name }) => name.toLowerCase().includes(wanted));
   const local = matching(data.local);
   const remote = matching(data.remote);
+  // Every branch at once: searching asks GitHub nothing.
+  const prs = useBranchPrs(useMemo(() => [...data.local, ...data.remote].map(({ name, remote }) => ({ name, remote, pr: null })), [data]));
 
   return (
     <>
+      <PrsMissing lookup={prs} />
       <section aria-label="Local branches">
         <h2 className="reviews-group">Local</h2>
-        {local.length > 0 ? <BranchRows branches={local} choosing={choosing} /> : <p className="reviews-quiet">{wanted ? "No local branch matches." : "No local branches yet. Make a commit, or choose a remote branch."}</p>}
+        {local.length > 0 ? <BranchRows branches={local} choosing={choosing} prs={prs} /> : <p className="reviews-quiet">{wanted ? "No local branch matches." : "No local branches yet. Make a commit, or choose a remote branch."}</p>}
       </section>
-      <RemoteBranches data={data} shown={remote} isSearching={wanted !== ""} choosing={choosing} />
+      <RemoteBranches data={data} shown={remote} isSearching={wanted !== ""} choosing={choosing} prs={prs} />
     </>
   );
 }
@@ -137,7 +144,7 @@ function BranchPicker() {
       {error && <Notice message={`The branches could not be read: ${error.message}`} onRetry={() => void refetch()} />}
       {data && (
         <div className="reviews-row reviews-choice reviews-columns" aria-hidden="true">
-          <span>Branch</span><span>Changes</span><span className="reviews-end">Last commit</span><span />
+          <span>Branch</span><span>Pull request</span><span>Changes</span><span className="reviews-end">Last commit</span><span />
         </div>
       )}
       <div className="list">

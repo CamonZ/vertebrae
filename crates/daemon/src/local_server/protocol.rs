@@ -56,7 +56,7 @@ use vertebrae_review_engine::comparison_scoring::ScoreTarget;
 use vertebrae_review_engine::github::{
     GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads, GithubPullRequest,
     GithubThreadMappingRequest, GithubThreadPosition, GithubThreadWrite, GithubThreadWritten,
-    PrChanges, PublishedPr, WorktreeGithub,
+    PrBranch, PrChanges, PublishedPr, WorktreeGithub,
 };
 use vertebrae_review_engine::review_story::{
     ReviewStoryAmendment, ReviewStoryDraft, ReviewStoryMeta, ReviewStoryPhase, ReviewStoryPr,
@@ -86,8 +86,8 @@ use vertebrae_worktree_changes::{
 
 use crate::host::WorkflowHostState;
 use crate::reviews::{
-    BranchReview, BranchReviewChanged, BranchReviewDetail, OpenReviewRequest, ReviewBranches,
-    ReviewChanges, WorktreeRemoval,
+    BranchPrs, BranchReview, BranchReviewChanged, BranchReviewDetail, BranchStanding, BranchUpdate,
+    OpenReviewRequest, ReviewBranches, ReviewChanges, SyncBranch, WorktreeRemoval,
 };
 
 /// Current local-server wire protocol version.
@@ -1509,6 +1509,29 @@ pub enum LocalServerRequest {
         discard_uncommitted: bool,
     },
 
+    /// The pull request of each branch, read from GitHub.
+    GetBranchPrs {
+        project_id: String,
+        branches: Vec<PrBranch>,
+    },
+    /// Where each branch stands against what is published of it, as last
+    /// fetched.
+    GetBranchStandings {
+        project_id: String,
+        branches: Vec<SyncBranch>,
+    },
+    /// Ask the remote what it has of a review's branch.
+    FetchReviewBranch {
+        review_id: String,
+        pr_head: Option<String>,
+    },
+    /// Fast-forward a review's branch; refused when that would touch
+    /// uncommitted work.
+    UpdateReviewBranch {
+        review_id: String,
+        pr_head: Option<String>,
+    },
+
     // --- Realtime ---
     RealtimeStatus,
 }
@@ -1599,6 +1622,10 @@ pub enum LocalServerResult {
     BranchReviewDetail(Box<BranchReviewDetail>),
     ReviewChanges(Box<ReviewChanges>),
     WorktreeRemoval(WorktreeRemoval),
+    BranchPrs(BranchPrs),
+    BranchStandings(Vec<BranchStanding>),
+    BranchStanding(BranchStanding),
+    BranchUpdate(BranchUpdate),
     ReviewThreads(Vec<ReviewThread>),
     CapturedReviewAnchor(CapturedReviewAnchor),
     MappedReviewThreads(Vec<MappedReviewThread>),

@@ -11,14 +11,17 @@ import type { BranchReviewDetail, WorktreeChange } from "../../bindings";
 import { loadChangeSides } from "../../components/ChatWindow/workspace/changeContents";
 import { handleChangesKeyDown } from "../../components/ChatWindow/workspace/changesKeys";
 import { ChangesQueue } from "../../components/ChatWindow/workspace/ChangesQueue";
+import {
+  stepOrigin,
+  type useWorktreeReview,
+} from "../../components/ChatWindow/workspace/githubReview/useWorktreeReview";
 import HunkWalk from "../../components/ChatWindow/workspace/hunkWalk/HunkWalk";
 import { useHunkWalk } from "../../components/ChatWindow/workspace/hunkWalk/useHunkWalk";
 import { stepFocus } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
 import { paneEntry } from "../../panes/paneAttributes";
-import type { Revision } from "./revision";
 import { scrollDiff } from "./scrollKeys";
 import { useReviewMarks } from "./useReviewMarks";
-import { useReviewPlace } from "./useReviewPlace";
+import type { ReviewPlace } from "./useReviewPlace";
 import "../../components/ChatWindow/worktreeChanges.css";
 
 const AllChangesView = lazy(
@@ -42,14 +45,16 @@ function useReadingFocus() {
 /** The shipped chunk walk over one review: its queue, diff, moves and marks. */
 export function ReviewWalk({
   detail,
-  latest,
+  reading,
+  comments,
 }: {
   detail: BranchReviewDetail;
-  latest: Revision;
+  reading: ReviewPlace;
+  comments: ReturnType<typeof useWorktreeReview>;
 }) {
   const section = useReadingFocus();
   const fileList = useRef<HTMLElement>(null);
-  const { revision, place, jump, viewport, goTo } = useReviewPlace(latest);
+  const { revision, place, jump, viewport, goTo } = reading;
   const { root, changes, parsed, steps } = revision;
   const marks = useReviewMarks(detail, steps);
   const walk = useHunkWalk({ steps, place, goTo, marks });
@@ -70,8 +75,10 @@ export function ReviewWalk({
       unviewLast: null,
       fileList: fileList.current,
       toggleViewed: null,
-      toggleReview: null,
-      stepThread: null,
+      toggleReview: comments.review?.onToggle ?? null,
+      stepThread: comments.review
+        ? (origin, direction) => { comments.stepThreads(stepOrigin(origin, null), direction); }
+        : null,
       walk,
     });
     scrollDiff(event);
@@ -122,6 +129,8 @@ export function ReviewWalk({
                 lineFocus={lineFocus}
                 loadSides={loadSides}
                 viewportRef={viewport}
+                github={comments.diff}
+                onLinesShown={comments.onLinesShown}
               />
             </Suspense>
           </div>

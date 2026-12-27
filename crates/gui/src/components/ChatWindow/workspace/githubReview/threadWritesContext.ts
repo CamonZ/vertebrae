@@ -78,7 +78,9 @@ export function useGithubWritesValue(
   worktreePath: string | null,
   branch: string | null,
   pr: LinkedPr | null,
-  threads: GithubPrReviewThreads | null
+  threads: GithubPrReviewThreads | null,
+  /** Whether it is still the PR to write to; its chats' link says without one. */
+  linked?: () => boolean
 ): GithubWritesValue | null {
   return useMemo(() => {
     if (!worktreePath || !branch || !pr || threads?.prNumber !== pr.number)
@@ -95,9 +97,9 @@ export function useGithubWritesValue(
       threads,
       port: (posted) => ({
         scope,
-        ...reviewPort(worktreePath, branch, pr),
+        ...reviewPort(worktreePath, branch, pr, linked),
         posted,
       }),
     };
-  }, [store, worktreePath, branch, pr, threads]);
+  }, [store, worktreePath, branch, pr, threads, linked]);
 }
