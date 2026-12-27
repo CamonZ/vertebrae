@@ -9,12 +9,13 @@ import { getLocalChatLifecycle, isLocalChatLifecycleBusy, lookupChat, useChatSto
 import { GATE_CHAT_KICKOFF, GATE_CHAT_RECOVERY_KICKOFF, gateChatBinding, hiddenTurn } from "../utils/gateChat";
 import { getConnectionGeneration } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores/notificationStore";
-import { normalizeProjectPath } from "../utils/localChatCatalog";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
 import { gateChatSettings } from "../utils/localChatPreferences";
 import { linkGateChat, loadRunEntity } from "./gateChatEntity";
+import { gateProjectPath } from "./gateProjectPath";
 import { readGateDraft } from "./useHumanInputDraft";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
+import { waitForChatCommandsReady } from "./useDaemonConnectionState";
 import { doSendMessage, doStartSession } from "./useLocalChat";
 
 const pendingGateRefreshes = new Map<string, string>();
@@ -80,29 +81,6 @@ export async function sendGateHiddenTurn(sessionId: string, text: string): Promi
   return true;
 }
 
-async function readGateProjects() {
-  const result = await commands.getProjects().catch(() => null);
-  return result?.status === "ok" ? result.data : [];
-}
-
-async function gateProjectPath(projectId: string | null, generation: number): Promise<string | null> {
-  try {
-    if (!projectId) {
-      const current = await commands.getCurrentProjectPath();
-      return current.status === "ok" ? normalizeProjectPath(current.data) : null;
-    }
-    // ProjectConfig also returns an empty list on a failed config read.
-    // Retry only discovery, before any chat or provider side effects.
-    let projects = await readGateProjects();
-    if (!projects.length && generation === getConnectionGeneration()) projects = await readGateProjects();
-    const path = normalizeProjectPath(projects.find((p) => p.project_id === projectId)?.path);
-    const conflict = projects.some((p) => p.project_id !== projectId && normalizeProjectPath(p.path) === path);
-    return conflict ? null : path;
-  } catch {
-    return null;
-  }
-}
-
 function hasGateHistory(session: ChatSession): boolean {
   return session.messages.length > 0 || (session.messageCount ?? 0) > 0 || !!session.providerResumeId;
 }
@@ -114,17 +92,42 @@ function shouldRecoverGateChat(session: ChatSession, gate: LocalChatGateBinding)
   return hasGateHistory(session) || hasAnswers;
 }
 
+function isSessionAvailableToKickoff(session: ChatSession | undefined): session is ChatSession {
+  return !!session && !phaseOf(session).backend && !isBusy(session);
+}
+
+function recordDisconnectedGateError(sessionId: string, generation: number): string | null {
+  if (generation !== getConnectionGeneration()) return null;
+  useChatStore.getState().addMessage(sessionId, {
+    kind: "error",
+    message: "Cannot start the gate chat while disconnected from the Vertebrae daemon.",
+    timestamp: new Date().toISOString(),
+  });
+  return sessionId;
+}
+
+function showEvaluationIfReady(sessionId: string, gate: LocalChatGateBinding): void {
+  const settled = lookupChat(sessionId);
+  if (optionalPhase(settled)?.backend && getLocalChatLifecycle(settled) !== "error") {
+    showGateEvaluationCard(sessionId, gate);
+  }
+}
+
 async function kickoffGateSession(
-  session: ChatSession,
   sessionId: string,
   gate: LocalChatGateBinding,
   recovering: boolean,
   generation: number
 ): Promise<string | null> {
-  await doStartSession(session, sessionId, recovering ? GATE_CHAT_RECOVERY_KICKOFF : GATE_CHAT_KICKOFF, { addUserMessage: false });
+  if (!(await waitForChatCommandsReady({ generation }))) {
+    return recordDisconnectedGateError(sessionId, generation);
+  }
+  const latest = lookupChat(sessionId);
+  if (!latest || generation !== getConnectionGeneration()) return null;
+  if (!isSessionAvailableToKickoff(latest)) return sessionId;
+  await doStartSession(latest, sessionId, recovering ? GATE_CHAT_RECOVERY_KICKOFF : GATE_CHAT_KICKOFF, { addUserMessage: false });
   if (generation !== getConnectionGeneration()) return null;
-  const settled = lookupChat(sessionId);
-  if (optionalPhase(settled)?.backend && getLocalChatLifecycle(settled) !== "error") showGateEvaluationCard(sessionId, gate);
+  showEvaluationIfReady(sessionId, gate);
   return sessionId;
 }
 
@@ -166,7 +169,11 @@ async function prepareGate(
   return { gate: { ...binding, draftable: draft !== null, draft }, projectPath, run, entity, settings };
 }
 
-async function openOrKickoffGateSession(prepared: PreparedGate, generation: number): Promise<string | null> {
+async function openOrKickoffGateSession(
+  prepared: PreparedGate,
+  generation: number,
+  onSessionOpened?: (sessionId: string) => void
+): Promise<string | null> {
   const { gate, projectPath, run, entity, settings } = prepared;
   const store = useChatStore.getState;
 
@@ -181,31 +188,64 @@ async function openOrKickoffGateSession(prepared: PreparedGate, generation: numb
   const session = lookupChat(sessionId);
   if (!session) return sessionId;
 
+  onSessionOpened?.(sessionId);
+
   if (phaseOf(session).backend) {
     if (gateChanged) void refreshGateChat(sessionId, gate);
     return sessionId;
   }
   if (session.providerResumeId || isBusy(session)) return sessionId;
-  return kickoffGateSession(session, sessionId, gate, recovering, generation);
+  return kickoffGateSession(sessionId, gate, recovering, generation);
 }
 
-export async function resolveGateInChat(context: HumanInputGateContext): Promise<string | null> {
+export interface ResolveGateInChatOptions {
+  /** Called immediately once the gate chat session is created or found, before kickoff completes. */
+  onSessionOpened?: (sessionId: string) => void;
+}
+
+function notifyGateOpenFailure(projectId: string | null, message: string, detail: string): void {
+  console.warn("[gate_chat] cannot open gate chat", { projectId, message, detail });
+  useNotificationStore.getState().addNotification({
+    type: "error",
+    entity: "project",
+    entityId: projectId ?? "",
+    message: `Cannot open the gate chat. ${message}`,
+  });
+}
+
+export async function resolveGateInChat(
+  context: HumanInputGateContext,
+  options?: ResolveGateInChatOptions
+): Promise<string | null> {
   const binding = gateChatBinding(context);
   if (!binding) return null;
   const generation = getConnectionGeneration();
-  const projectPath = await gateProjectPath(context.run.project_id, generation);
-  if (generation !== getConnectionGeneration()) return null;
-  if (!projectPath) {
-    useNotificationStore.getState().addNotification({
-      type: "error", entity: "project", entityId: context.run.project_id,
-      message: "Cannot open the gate chat. Check the saved project path for this run.",
-    });
+  const lookup = await gateProjectPath(context.run.project_id, generation);
+  if (generation !== getConnectionGeneration()) {
+    console.warn("[gate_chat] aborted resolveGateInChat after projectPath lookup due to connectionGeneration change");
+    return null;
+  }
+  if (!lookup.ok) {
+    if (!lookup.aborted) notifyGateOpenFailure(context.run.project_id, lookup.message, lookup.detail);
     return null;
   }
 
-  const prepared = await prepareGate(binding, context.run, projectPath);
-  if (generation !== getConnectionGeneration()) return null;
-  return openOrKickoffGateSession(prepared, generation);
+  let prepared: PreparedGate;
+  try {
+    prepared = await prepareGate(binding, context.run, lookup.path);
+  } catch (error) {
+    notifyGateOpenFailure(
+      context.run.project_id,
+      "Failed to prepare the gate chat session.",
+      String(error)
+    );
+    return null;
+  }
+  if (generation !== getConnectionGeneration()) {
+    console.warn("[gate_chat] aborted resolveGateInChat after prepareGate due to connectionGeneration change");
+    return null;
+  }
+  return openOrKickoffGateSession(prepared, generation, options?.onSessionOpened);
 }
 
 export function useResolveGateInChat() {

@@ -134,12 +134,14 @@ function RunContent({
     }
   }, [runId]);
 
-  // Resolve opens the bound gate chat beside this run instead of over it.
+  // Resolve opens the bound gate chat beside this run immediately, before kickoff completes.
   const resolveInChat = useCallback(
     async (context: HumanInputGateContext) => {
-      const sessionId = await resolveGateInChat(context);
-      if (sessionId)
+      const showBeside = (sessionId: string) => {
         useChatStore.getState().showSessionBesideRunPane(sessionId, pane);
+      };
+      const sessionId = await resolveGateInChat(context, { onSessionOpened: showBeside });
+      if (sessionId) showBeside(sessionId);
     },
     [pane]
   );
