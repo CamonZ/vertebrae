@@ -169,7 +169,11 @@ impl ReviewService {
 
     /// Keep every review's current revision up to date until the task ends.
     pub fn spawn_watcher(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(watcher::watch(Arc::clone(self), watcher::POLL))
+        tokio::spawn(watcher::watch(
+            Arc::clone(self),
+            watcher::POLL,
+            watcher::EDITS,
+        ))
     }
 
     /// The project's review of a branch, made if there is none, with the

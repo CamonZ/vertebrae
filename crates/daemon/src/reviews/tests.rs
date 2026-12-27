@@ -650,6 +650,7 @@ async fn the_watcher_follows_commits_edits_and_worktrees() {
     let watcher = tokio::spawn(watcher::watch(
         Arc::clone(&world.service),
         Duration::from_millis(100),
+        Duration::from_millis(100),
     ));
     let current = || world.service.store.review(&id).unwrap().unwrap().revision;
 
