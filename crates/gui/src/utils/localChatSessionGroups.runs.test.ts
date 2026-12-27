@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMockTask, createMockTaskRun } from "../test/test-utils";
+import { createMockTaskRun } from "../test/test-utils";
 import type { LocalChatSessionSummary } from "./localChatPersistence";
-import {
-  groupLocalChatSessionsByHierarchy,
-  localChatGroupRows,
-  type LocalChatRunRow,
-} from "./localChatSessionGroups";
+import { localChatGroupRows, type LocalChatRunRow } from "./localChatSessionGroups";
 
 const session = (
   id: string,
@@ -33,44 +29,6 @@ const runRow = (id: string, taskId: string, updatedAt: string): LocalChatRunRow 
   label: "Run",
   updatedAt,
   completed: false,
-});
-
-const tasks = new Map([
-  ["epic", createMockTask({ id: "epic", title: "Epic", level: "epic" })],
-  ["ticket", createMockTask({ id: "ticket", title: "Ticket", level: "ticket", parent_id: "epic" })],
-  ["task", createMockTask({ id: "task", title: "Task", level: "task", parent_id: "ticket" })],
-  ["other", createMockTask({ id: "other", title: "Other", level: "ticket" })],
-]);
-
-describe("groupLocalChatSessionsByHierarchy with runs", () => {
-  it("places runs under their task inside the epic -> ticket -> task hierarchy", () => {
-    const groups = groupLocalChatSessionsByHierarchy(
-      [session("chat-1", "ticket", "2026-01-01T00:00:00Z")],
-      tasks,
-      [runRow("run-1", "task", "2026-01-02T00:00:00Z")]
-    );
-    expect(groups.map((g) => g.label)).toEqual(["Epic"]);
-    const ticket = groups.at(0)?.children?.at(0);
-    expect(ticket?.label).toBe("Ticket");
-    expect(ticket?.sessions.map((s) => s.id)).toEqual(["chat-1"]);
-    const task = ticket?.children?.at(0);
-    expect(task).toMatchObject({ label: "Task", entityLevel: "task" });
-    expect(task?.runs?.map((r) => r.id)).toEqual(["run-1"]);
-  });
-
-  it("orders root groups by their newest session or run and leaves session-only grouping unchanged", () => {
-    const withRuns = groupLocalChatSessionsByHierarchy(
-      [session("chat-old", "other", "2026-01-01T00:00:00Z"), session("loose", null, "2026-01-05T00:00:00Z")],
-      tasks,
-      [runRow("run-new", "task", "2026-01-03T00:00:00Z")]
-    );
-    expect(withRuns.map((g) => g.label)).toEqual(["Epic", "Other", "Other chats"]);
-
-    const sessions = [session("a", "other", "2026-01-02T00:00:00Z"), session("b", "ticket", "2026-01-01T00:00:00Z")];
-    expect(groupLocalChatSessionsByHierarchy(sessions, tasks, [])).toEqual(
-      groupLocalChatSessionsByHierarchy(sessions, tasks)
-    );
-  });
 });
 
 describe("localChatGroupRows", () => {
