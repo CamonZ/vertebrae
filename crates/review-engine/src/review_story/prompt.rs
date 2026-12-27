@@ -13,6 +13,9 @@ const CHAPTER_RULES: &str = "- chapters: in reading order. A title says what the
 const PLUMBING_RULE: &str =
     "Put plumbing (imports, re-exports, defaults) in a last chapter of its own.";
 
+/// More names than this would crowd out the story they are for.
+const MAX_HUNK_NAMES_BYTES: usize = 100_000;
+
 pub const COMPOSE_RULES: &str = "This change was too large to read at once, so it was read in parts, each written as sections. Join the sections into one review story without rewriting them.
 - title: what the change does, in at most ten words, in sentence case, without a full stop.
 - explanation: two to five plain sentences on what the change does and why, for someone who has not read it.
@@ -20,17 +23,57 @@ pub const COMPOSE_RULES: &str = "This change was too large to read at once, so i
 - sections: each chapter's sections in reading order, named by their id exactly as given. Place every section exactly once; sections from different parts that tell one thing belong in one chapter.
 Put plumbing (imports, re-exports, defaults) in a last chapter of its own.";
 
+const UNVERIFIED_RULE: &str = "- unverified: what a reviewer should know nobody has shown to work: behaviour this change adds or relies on that no test in it covers, or that only running it would show. One plain sentence each, the riskiest first, at most five. An empty list if there is nothing.";
+
+const DIAGRAM_RULES: &str = "- diagrams: one to three, the most telling first, each answering one question about how the change works. For a change with nothing moving in it, an empty list.
+  - title: what it shows, in at most six words.
+  - source: the flow spec, as described under Flow specs. Follow one input through the code, then one that fails or takes the other way.
+  - shows: chapter is the number of the chapter the diagram shows, counting your chapters from 0. beats lists only the beats that show another chapter, by beat id; it may be empty.
+  - parts: for each part that stands for changed code, its id and, as code, the id of the hunk to open for it.";
+
+const FLOW_GUIDE: &str = include_str!("flow_guide.md");
+
+/// What the story is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Telling {
+    /// Beside the hunks only.
+    Walk,
+    /// A page of its own too, with diagrams and what nobody verified.
+    Page,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Ask<'a> {
-    Story,
-    Part { number: usize, of: usize },
+    Story(Telling),
+    Part {
+        number: usize,
+        of: usize,
+        telling: Telling,
+    },
     Amend(&'a StoryOutline),
 }
 
 impl Ask<'_> {
     fn rules(&self) -> String {
         match self {
-            Ask::Story => format!(
+            Ask::Story(Telling::Page) => format!(
+                "{}\n{UNVERIFIED_RULE}\n{DIAGRAM_RULES}\n\n# Flow specs\n{FLOW_GUIDE}",
+                Ask::Story(Telling::Walk).rules()
+            ),
+            Ask::Part {
+                number,
+                of,
+                telling: Telling::Page,
+            } => {
+                let telling = Telling::Walk;
+                let part = Ask::Part {
+                    number: *number,
+                    of: *of,
+                    telling,
+                };
+                format!("{}\n{UNVERIFIED_RULE}", part.rules())
+            }
+            Ask::Story(Telling::Walk) => format!(
                 "Write the review story.
 - title: what the change does, in at most ten words, in sentence case, without a full stop.
 - explanation: two to five plain sentences on what the change does and why, for someone who has not read it.
@@ -38,7 +81,7 @@ impl Ask<'_> {
 {WHY_RULE}
 {PLUMBING_RULE}"
             ),
-            Ask::Part { number, of } => format!(
+            Ask::Part { number, of, .. } => format!(
                 "This change is too large to read at once, so it is read in parts: this is part {number} of {of}. Write the story of this part's hunks only; its chapters are joined with the other parts' afterwards.
 - title: what this part's hunks do, in at most ten words.
 - explanation: one to three plain sentences on what this part's hunks do.
@@ -59,7 +102,15 @@ impl Ask<'_> {
 
     pub fn schema(&self) -> Value {
         match self {
-            Ask::Story | Ask::Part { .. } => story_schema(),
+            Ask::Story(telling) => story_schema(*telling),
+            // Its diagrams would show a part of the change.
+            Ask::Part { telling, .. } => {
+                let mut asked = story_properties();
+                if *telling == Telling::Page {
+                    asked["unverified"] = unverified_schema();
+                }
+                closed(asked)
+            }
             Ask::Amend(_) => amend_schema(),
         }
     }
@@ -81,9 +132,36 @@ fn list(items: Value) -> Value {
     json!({ "type": "array", "items": items })
 }
 
-pub fn story_schema() -> Value {
+fn unverified_schema() -> Value {
+    list(json!({ "type": "string" }))
+}
+
+/// `asked`, and what a page needs beside it.
+fn told_for(telling: Telling, mut asked: Value) -> Value {
+    if telling == Telling::Page {
+        let text = json!({ "type": "string" });
+        let chapter = json!({ "type": "integer", "minimum": 0 });
+        asked["unverified"] = unverified_schema();
+        asked["diagrams"] = list(closed(json!({
+            "title": text,
+            "source": text,
+            "shows": closed(json!({
+                "chapter": chapter,
+                "beats": list(closed(json!({ "beat": text, "chapter": chapter }))),
+            })),
+            "parts": list(closed(json!({ "part": text, "code": text }))),
+        })));
+    }
+    closed(asked)
+}
+
+pub fn story_schema(telling: Telling) -> Value {
+    told_for(telling, story_properties())
+}
+
+fn story_properties() -> Value {
     let text = json!({ "type": "string" });
-    closed(json!({
+    json!({
         "title": text,
         "explanation": text,
         "chapters": list(closed(json!({
@@ -91,7 +169,7 @@ pub fn story_schema() -> Value {
             "summary": text,
             "refs": list(closed(json!({ "hunk": text, "why": text }))),
         }))),
-    }))
+    })
 }
 
 pub fn amend_schema() -> Value {
@@ -106,17 +184,20 @@ pub fn amend_schema() -> Value {
     }))
 }
 
-pub fn compose_schema() -> Value {
+pub fn compose_schema(telling: Telling) -> Value {
     let text = json!({ "type": "string" });
-    closed(json!({
-        "title": text,
-        "explanation": text,
-        "chapters": list(closed(json!({
+    told_for(
+        telling,
+        json!({
             "title": text,
-            "summary": text,
-            "sections": list(text),
-        }))),
-    }))
+            "explanation": text,
+            "chapters": list(closed(json!({
+                "title": text,
+                "summary": text,
+                "sections": list(text),
+            }))),
+        }),
+    )
 }
 
 /// The ticket's title and description, for context.
@@ -137,6 +218,14 @@ pub enum Subject<'a> {
 }
 
 impl Subject<'_> {
+    /// Only a branch's review has a page.
+    pub fn telling(&self) -> Telling {
+        match self {
+            Self::PullRequest { .. } => Telling::Walk,
+            Self::Branch { .. } => Telling::Page,
+        }
+    }
+
     fn heading(&self) -> String {
         match self {
             Self::PullRequest { pr, title } => {
@@ -236,29 +325,71 @@ pub struct ComposeSection<'a> {
     pub id: &'a str,
     pub title: &'a str,
     pub summary: &'a str,
-    pub hunks: usize,
-    pub files: Vec<&'a str>,
+    pub hunks: Vec<&'a StoryHunk>,
+}
+
+impl ComposeSection<'_> {
+    fn files(&self) -> String {
+        let mut files: Vec<&str> = Vec::new();
+        for hunk in &self.hunks {
+            if !files.contains(&hunk.path.as_str()) {
+                files.push(&hunk.path);
+            }
+        }
+        files.join(", ")
+    }
+}
+
+/// The hunks by ID, for a diagram's parts to name; empty when there are too
+/// many to list.
+fn hunk_names(parts: &[ComposePart<'_>]) -> String {
+    let mut out = String::from("\n# Hunks\n");
+    for section in parts.iter().flat_map(|part| &part.sections) {
+        for StoryHunk {
+            id, path, scope, ..
+        } in &section.hunks
+        {
+            out.push_str(&format!("{id} (section {}): {path} {scope}\n", section.id));
+        }
+        if out.len() > MAX_HUNK_NAMES_BYTES {
+            return String::new();
+        }
+    }
+    out
 }
 
 pub struct ComposePart<'a> {
     pub explanation: &'a str,
+    pub unverified: &'a [String],
     pub sections: Vec<ComposeSection<'a>>,
 }
 
-pub fn compose_prompt(about: &str, parts: &[ComposePart<'_>]) -> String {
-    let mut out = format!("{COMPOSE_RULES}\n\n{about}\n\n# Parts\n");
+pub fn compose_prompt(telling: Telling, about: &str, parts: &[ComposePart<'_>]) -> String {
+    let mut out = String::from(COMPOSE_RULES);
+    if telling == Telling::Page {
+        out.push_str(&format!(
+            "\n{UNVERIFIED_RULE} Choose from what the parts name, leaving out what another part covers.\n{DIAGRAM_RULES}\n\n# Flow specs\n{FLOW_GUIDE}"
+        ));
+    }
+    out.push_str(&format!("\n\n{about}\n\n# Parts\n"));
     for (index, part) in parts.iter().enumerate() {
         out.push_str(&format!("\n## Part {}\n{}\n", index + 1, part.explanation));
+        for unverified in part.unverified {
+            out.push_str(&format!("Not verified: {unverified}\n"));
+        }
         for section in &part.sections {
             out.push_str(&format!(
                 "\n### Section {}: {}\n{}\n{} hunks in {}\n",
                 section.id,
                 section.title,
                 section.summary,
-                section.hunks,
-                section.files.join(", ")
+                section.hunks.len(),
+                section.files()
             ));
         }
+    }
+    if telling == Telling::Page {
+        out.push_str(&hunk_names(parts));
     }
     out
 }

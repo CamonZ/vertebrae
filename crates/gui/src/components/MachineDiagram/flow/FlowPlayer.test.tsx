@@ -348,6 +348,23 @@ describe("beat hairline, note and announcements", () => {
   });
 });
 
+describe("a page around the player", () => {
+  it("opens on the asked beat and hears each one shown", () => {
+    const onBeat = vi.fn();
+    const id = (i: number) => after.beats[i]?.id;
+    renderPlayer({ startBeat: id(2), onBeat });
+    expect(shownBeat()).toBe(2);
+    expect(onBeat).toHaveBeenLastCalledWith(id(2));
+    key("ArrowLeft");
+    expect(onBeat).toHaveBeenLastCalledWith(id(1));
+  });
+
+  it("opens on the first beat when the asked one is not there", () => {
+    renderPlayer({ startBeat: "nowhere" });
+    expect(shownBeat()).toBe(0);
+  });
+});
+
 describe("parts", () => {
   it("click, Enter and Space all call the one activation callback with the part id", () => {
     const onActivatePart = vi.fn();

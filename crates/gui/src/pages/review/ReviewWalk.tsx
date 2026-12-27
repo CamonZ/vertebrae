@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   type KeyboardEvent,
@@ -51,6 +50,7 @@ import { revisionSnapshot, stepOf } from "./discussionPlaces";
 import type { Revision } from "./revision";
 import { hasLineKeys, scrollDiff } from "./scrollKeys";
 import type { ToldStory } from "./story";
+import { useReadingFocus } from "./useReadingFocus";
 import { useReviewMarks } from "./useReviewMarks";
 import type { Order, ReviewPlace } from "./useReviewPlace";
 import "../../components/ChatWindow/workspaceTabs.css";
@@ -67,22 +67,6 @@ const ORDERS: readonly { value: Order; label: string }[] = [
   { value: "story", label: "Story order" },
   { value: "file", label: "File order" },
 ];
-
-/** Takes the keys once there is something to read, unless they are in use. */
-function useReadingFocus() {
-  const section = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    const focused = document.activeElement;
-    const free =
-      !focused ||
-      focused === document.body ||
-      focused.contains(section.current);
-    if (free) section.current?.focus({ preventScroll: true });
-  }, []);
-
-  return section;
-}
 
 function Queue({
   listRef,

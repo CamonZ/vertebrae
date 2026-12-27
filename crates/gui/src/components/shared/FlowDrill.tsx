@@ -13,7 +13,7 @@ import { useArtifactPresentations } from "../../hooks/useArtifactPresentations";
 import { useVtbEntityTarget } from "./vtbEntityScope";
 import { isFlowMetadata } from "../Artifacts/flowArtifact";
 import { Button } from "../atoms";
-import { FlowPlayer } from "../MachineDiagram/flow/FlowPlayer";
+import { FlowPlayer, type FlowPlayerProps } from "../MachineDiagram/flow/FlowPlayer";
 import type { CompiledFlow, DrillTarget } from "../MachineDiagram/flow";
 import { FlowSpecErrors, FlowSpecProgress } from "./FlowSpecStatus";
 import { useFlowSpec } from "./useFlowSpec";
@@ -54,10 +54,12 @@ type Focus =
 export function FlowDrill({
   flow,
   onActivatePart,
+  startBeat,
+  onBeat,
 }: {
   flow: CompiledFlow;
   onActivatePart?: (partId: string) => void;
-}) {
+} & Pick<FlowPlayerProps, "startBeat" | "onBeat">) {
   const [path, setPath] = useState<readonly DrillLevel[]>([]);
   // A new spec starts at its top level.
   const [shown, setShown] = useState(flow);
@@ -133,7 +135,13 @@ export function FlowDrill({
         className={fill}
         data-drill-level={0}
       >
-        <LevelPlayer flow={flow} suspended={depth > 0} onOpen={openAt(0)} />
+        <LevelPlayer
+          flow={flow}
+          suspended={depth > 0}
+          onOpen={openAt(0)}
+          startBeat={startBeat}
+          onBeat={onBeat}
+        />
       </div>
       {path.map((level, i) => (
         <div
@@ -162,11 +170,13 @@ function LevelPlayer({
   flow,
   suspended,
   onOpen,
+  startBeat,
+  onBeat,
 }: {
   flow: CompiledFlow;
   suspended: boolean;
   onOpen: OpenPart;
-}) {
+} & Pick<FlowPlayerProps, "startBeat" | "onBeat">) {
   const onActivatePart = useCallback(
     (id: string) => onOpen(flow, id),
     [onOpen, flow]
@@ -176,6 +186,8 @@ function LevelPlayer({
       flow={flow}
       suspended={suspended}
       onActivatePart={onActivatePart}
+      startBeat={startBeat}
+      onBeat={onBeat}
     />
   );
 }

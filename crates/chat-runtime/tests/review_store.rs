@@ -494,6 +494,8 @@ fn story(title: &str) -> FinishedStory {
             title: title.into(),
             explanation: String::new(),
             chapters: Vec::new(),
+            unverified: Vec::new(),
+            diagrams: Vec::new(),
         },
     }
 }

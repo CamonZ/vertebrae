@@ -10,6 +10,7 @@ import { queryClient } from "../../query";
 import { reviewPath } from "../../reviewRoutes";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { check, comment, Daemon } from "../../test/fakeReviews";
+import { showChanges } from "../../test/openReviewPage";
 import { testProjectScope } from "../../test/projectScope";
 
 vi.mock("../../localServerClient", async (original) => ({
@@ -45,7 +46,10 @@ function open(daemon: Daemon) {
 }
 
 const bar = async () => within(await screen.findByRole("group", { name: "Branch status" }));
-const walk = () => screen.findByText(/^Hunk 1 of 2/);
+const walk = async () => {
+  await showChanges();
+  return screen.findByText(/^Hunk 1 of 2/);
+};
 
 beforeEach(() => {
   initializeProjectScope(testProjectScope);
@@ -190,6 +194,7 @@ describe("the pull request", () => {
     daemon.outside.open();
     daemon.outside.threads = [comment("t1", "Why retry?"), comment("t2", "Fixed", "a.rs", true)];
     open(daemon);
+    await showChanges();
     await waitFor(() => { expect(diff?.github?.model.byThread.get("t1")).toMatchObject({ kind: "line", line: 1, inDiff: true }); });
 
     await userEvent.click(await screen.findByRole("button", { name: "1 open comment" }));

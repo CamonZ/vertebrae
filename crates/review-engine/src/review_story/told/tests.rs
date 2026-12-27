@@ -2,6 +2,7 @@ use hegel::generators as gs;
 use serde_json::json;
 
 use super::*;
+use crate::review_story::diagrams::{BeatChapter, PartCode, Shown};
 use crate::review_story::{DraftChapter, DraftRef, PlacedRef};
 
 /// `content` of `scope` in `path`; lines are not part of what it is.
@@ -30,6 +31,8 @@ fn draft(chapters: &[&[(&str, &str)]]) -> ReviewStoryDraft {
         title: " What it does ".into(),
         explanation: "Why.".into(),
         chapters: chapters.iter().enumerate().map(chapter).collect(),
+        unverified: Vec::new(),
+        diagrams: Vec::new(),
     }
 }
 
@@ -200,6 +203,52 @@ fn fitting_places_the_new_drops_the_gone_and_rewrites_changed_reasons() {
     assert_eq!(Fit::new(fitted, placement).asked(), [0], "and asked again");
 }
 
+#[test]
+fn a_diagram_follows_its_chapters_and_code_and_only_loses_its_links() {
+    let seen = [
+        chunk("a", "fn one", 1),
+        chunk("a", "fn two", 1),
+        chunk("b", "", 1),
+    ];
+    let mut draft = draft(&[&[], &[("h1", "one")], &[("h2", "two")]]);
+    draft.unverified = vec![" Never run on Windows. ".into(), " ".into()];
+    let beats = [("start", 1), ("stray", 9), ("empty", 0)];
+    let parts = [("one", "h1"), ("untold", "h3"), ("stray", "h9")];
+    draft.diagrams = vec![diagram(2, &beats, &parts)];
+
+    let story = Story::from_draft(draft, &seen);
+
+    assert_eq!(story.unverified, ["Never run on Windows."]);
+    let links = |placement: &Placement| {
+        let Diagram { shows, parts, .. } = &placement.diagrams[0];
+        let beats = shows.beats.iter().map(|b| (b.beat.clone(), b.chapter));
+        let parts = parts.iter().map(|p| (p.part.clone(), p.code));
+        (shows.chapter, beats.collect(), parts.collect())
+    };
+    type Links = (Option<u32>, Vec<(String, u32)>, Vec<(String, u32)>);
+    let expect = |chapter, beats: &[(&str, u32)], parts: &[(&str, u32)]| -> Links {
+        let own = |named: &[(&str, u32)]| named.iter().map(|(n, at)| ((*n).into(), *at)).collect();
+        (chapter, own(beats), own(parts))
+    };
+    let placement = story.place(&seen, &seen);
+    let all = expect(Some(1), &[("start", 0)], &[("one", 0), ("untold", 2)]);
+    assert_eq!(links(&placement), all);
+
+    // The first chapter's code goes, and the untold chunk with it.
+    let now = [chunk("z", "", 1), chunk("a", "fn two", 2)];
+    let placement = story.place(&seen, &now);
+    assert_eq!(links(&placement), expect(Some(0), &[], &[]));
+
+    // The code a part stands for changes: fitted, it is still found.
+    let now = [chunk("z", "", 1), chunk("a", "fn one", 2)];
+    let placement = story.place(&seen, &now);
+    let lost = expect(None, &[("start", 0)], &[("one", 1)]);
+    assert_eq!(links(&placement), lost);
+    let fitted = Fit::new(story, placement).apply(answer(&["More"], &[("h1", 1, "z")]), &now);
+    assert_eq!(links(&fitted.place(&now, &now)), lost);
+    assert_eq!(fitted.unverified, ["Never run on Windows."]);
+}
+
 const PATHS: [&str; 2] = ["a", "b"];
 const SCOPES: [&str; 3] = ["", "fn one", "fn two"];
 
@@ -226,6 +275,67 @@ fn draw_why(tc: &hegel::TestCase) -> String {
     tc.draw(gs::sampled_from(&["", "because"][..])).into()
 }
 
+/// A diagram as the model links it.
+fn diagram(chapter: u32, beats: &[(&str, u32)], parts: &[(&str, &str)]) -> Diagram<String> {
+    let beat = |&(beat, chapter): &(&str, u32)| BeatChapter {
+        beat: beat.into(),
+        chapter,
+    };
+    let part = |&(part, hunk): &(&str, &str)| PartCode {
+        part: part.into(),
+        code: hunk.into(),
+    };
+    Diagram {
+        title: "How".into(),
+        source: "version: 1".into(),
+        shows: Shown {
+            chapter: Some(chapter),
+            beats: beats.iter().map(beat).collect(),
+        },
+        parts: parts.iter().map(part).collect(),
+    }
+}
+
+/// Its beats and title say which chapter they were drawn for.
+fn draw_diagram(tc: &hegel::TestCase) -> Diagram<String> {
+    let number = || tc.draw(gs::integers::<u32>().max_value(6));
+    let (chapter, beat, hunk) = (number(), number(), draw_hunk(tc));
+    Diagram {
+        title: format!("Chapter {chapter}"),
+        ..diagram(
+            chapter,
+            &[(&format!("Chapter {beat}"), beat)],
+            &[(&hunk, &hunk)],
+        )
+    }
+}
+
+/// Every link leads to the chapter it was drawn for, and one is only lost
+/// with its chapter.
+fn assert_links_hold(placement: &Placement, chunks: &[ChangeChunk]) {
+    assert_eq!(placement.diagrams.len(), 3, "a diagram is never dropped");
+    let titles: Vec<&str> = placement
+        .chapters
+        .iter()
+        .map(|chapter| chapter.title.as_str())
+        .collect();
+    for Diagram {
+        title,
+        shows,
+        parts,
+        ..
+    } in &placement.diagrams
+    {
+        let shown = shows.chapter.map(|at| titles[at as usize]);
+        let is_there = |title: &&str| titles.contains(title);
+        assert_eq!(shown, Some(title.as_str()).filter(is_there));
+        for BeatChapter { beat, chapter } in &shows.beats {
+            assert_eq!(titles[*chapter as usize], beat);
+        }
+        assert!(parts.iter().all(|part| (part.code as usize) < chunks.len()));
+    }
+}
+
 fn draw_draft(tc: &hegel::TestCase) -> ReviewStoryDraft {
     let size = || tc.draw(gs::integers::<usize>().max_value(4));
     let chapter = |at| DraftChapter {
@@ -242,6 +352,8 @@ fn draw_draft(tc: &hegel::TestCase) -> ReviewStoryDraft {
         title: String::new(),
         explanation: String::new(),
         chapters: (0..size()).map(chapter).collect(),
+        unverified: Vec::new(),
+        diagrams: (0..3).map(|_| draw_diagram(tc)).collect(),
     }
 }
 
@@ -277,11 +389,13 @@ fn every_chunk_is_in_one_place_after_writing_and_any_number_of_fits(tc: hegel::T
     let written = story.place(&seen, &seen);
     assert_each_once(&written, &seen);
     assert_eq!(written.staleness(), None);
+    assert_links_hold(&written, &seen);
 
     for _ in 0..tc.draw(gs::integers::<usize>().max_value(4)) {
         let now = draw_chunks(&tc);
         let placement = story.place(&seen, &now);
         assert_each_once(&placement, &now);
+        assert_links_hold(&placement, &now);
         for &at in &placement.new {
             let is_same = |chunks: &[ChangeChunk]| {
                 let same = |chunk: &&ChangeChunk| chunk.fingerprint == now[at as usize].fingerprint;
@@ -298,6 +412,7 @@ fn every_chunk_is_in_one_place_after_writing_and_any_number_of_fits(tc: hegel::T
         seen = now;
         let fitted = story.place(&seen, &seen);
         assert_each_once(&fitted, &seen);
+        assert_links_hold(&fitted, &seen);
         assert_eq!((fitted.new.len(), fitted.gone), (0, 0));
     }
 }

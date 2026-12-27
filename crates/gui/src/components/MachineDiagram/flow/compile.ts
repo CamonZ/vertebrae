@@ -1139,6 +1139,15 @@ export function arrangement(
   return flow.arrangements.find((d) => d.arrangement === name);
 }
 
+/**
+ * The arrangement a player shows first: the first one marked against the
+ * baseline (After, option A); for phases the first phase, where the story starts.
+ */
+export const firstShown = (flow: CompiledFlow): DiagramTimeline | undefined =>
+  (!flow.phased &&
+    flow.arrangements.find((a) => a.arrangement !== flow.baseline)) ||
+  flow.arrangements[0];
+
 /** Where a card is at `t`: on a rail (travel layer) or inside a part. */
 export function cardTrack(
   d: DiagramTimeline,

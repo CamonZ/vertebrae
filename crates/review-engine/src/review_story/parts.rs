@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::diagrams::Numbers;
 use super::prompt::{
-    compose_prompt, compose_schema, preamble, Ask, Brief, ComposePart, ComposeSection,
+    compose_prompt, compose_schema, preamble, Ask, Brief, ComposePart, ComposeSection, Telling,
 };
 use super::{
-    invalid, DraftChapter, NewChapter, ReviewStoryAmendment, ReviewStoryDraft, StoryError,
+    invalid, Diagram, DraftChapter, NewChapter, ReviewStoryAmendment, ReviewStoryDraft, StoryError,
     StoryHunk, StoryOutline,
 };
 
@@ -229,6 +230,10 @@ impl Answer for ReviewStoryDraft {
         if self.explanation.trim().is_empty() {
             self.explanation = later.explanation;
         }
+        // What was asked again is a few hunks: its diagrams show only those.
+        if self.unverified.is_empty() {
+            self.unverified = later.unverified;
+        }
         self.chapters.extend(later.chapters);
     }
 }
@@ -351,11 +356,13 @@ where
     pub async fn write(&self) -> Result<ReviewStoryDraft, StoryError> {
         let about = self.brief.about();
         let sections = self.sections();
+        let telling = self.brief.subject.telling();
         let most = self.limits.most_hunks;
         let longest = preamble(
             Ask::Part {
                 number: most,
                 of: most,
+                telling,
             },
             &about,
         )
@@ -364,7 +371,11 @@ where
         let of = parts.len();
         if of == 1 {
             return self
-                .read_parts::<ReviewStoryDraft>(&parts, |_| Ask::Story, (&sections, &about, 0))
+                .read_parts::<ReviewStoryDraft>(
+                    &parts,
+                    |_| Ask::Story(telling),
+                    (&sections, &about, 0),
+                )
                 .await?
                 .pop()
                 .ok_or_else(|| invalid("The model wrote no review story. Try again."));
@@ -372,11 +383,15 @@ where
         let read = self
             .read_parts::<ReviewStoryDraft>(
                 &parts,
-                |number| Ask::Part { number, of },
+                |number| Ask::Part {
+                    number,
+                    of,
+                    telling,
+                },
                 (&sections, &about, 0),
             )
             .await?;
-        self.compose(&about, read).await
+        self.compose(telling, &about, read).await
     }
 
     pub async fn amend(&self, outline: &StoryOutline) -> Result<ReviewStoryAmendment, StoryError> {
@@ -534,6 +549,7 @@ where
 
     async fn compose(
         &self,
+        telling: Telling,
         about: &str,
         parts: Vec<ReviewStoryDraft>,
     ) -> Result<ReviewStoryDraft, StoryError> {
@@ -550,13 +566,17 @@ where
                     .collect()
             })
             .collect();
-        let prompt = compose_prompt(about, &self.compose_parts(&parts, &ids));
+        let prompt = compose_prompt(telling, about, &self.compose_parts(&parts, &ids));
         let explanation = parts
             .iter()
             .map(|part| part.explanation.trim())
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
+        let unverified: Vec<String> = parts
+            .iter()
+            .flat_map(|part| part.unverified.clone())
+            .collect();
         let sections: Vec<(String, DraftChapter)> = ids
             .into_iter()
             .flatten()
@@ -572,23 +592,17 @@ where
             None
         } else {
             self.progress.enter(ReviewStoryPhase::Composing);
-            self.composed(prompt).await?
+            self.composed(telling, prompt).await?
         };
         Ok(match composed {
-            Some(composed) => ReviewStoryDraft {
-                title: composed.title,
-                explanation: if composed.explanation.trim().is_empty() {
-                    explanation
-                } else {
-                    composed.explanation
-                },
-                chapters: joined(composed.chapters, sections),
-            },
+            Some(composed) => composed.told(explanation, sections),
             None => ReviewStoryDraft {
                 // No part's title names the whole.
                 title: String::new(),
                 explanation,
                 chapters: joined(Vec::new(), sections),
+                unverified,
+                diagrams: Vec::new(),
             },
         })
     }
@@ -598,48 +612,41 @@ where
         parts: &'p [ReviewStoryDraft],
         ids: &'p [Vec<String>],
     ) -> Vec<ComposePart<'p>> {
-        let paths: HashMap<&str, &str> = self
-            .hunks()
-            .iter()
-            .map(|h| (h.id.as_str(), h.path.as_str()))
-            .collect();
+        let hunks: HashMap<&str, &StoryHunk> =
+            self.hunks().iter().map(|h| (h.id.as_str(), h)).collect();
         parts
             .iter()
             .zip(ids)
             .map(|(part, ids)| ComposePart {
                 explanation: &part.explanation,
+                unverified: &part.unverified,
                 sections: part
                     .chapters
                     .iter()
                     .zip(ids)
-                    .map(|(chapter, id)| {
-                        let mut files: Vec<&str> = Vec::new();
-                        for path in chapter
+                    .map(|(chapter, id)| ComposeSection {
+                        id,
+                        title: &chapter.title,
+                        summary: &chapter.summary,
+                        hunks: chapter
                             .refs
                             .iter()
-                            .filter_map(|r| paths.get(r.hunk.as_str()))
-                        {
-                            if !files.contains(path) {
-                                files.push(path);
-                            }
-                        }
-                        ComposeSection {
-                            id,
-                            title: &chapter.title,
-                            summary: &chapter.summary,
-                            hunks: chapter.refs.len(),
-                            files,
-                        }
+                            .filter_map(|r| hunks.get(r.hunk.as_str()).copied())
+                            .collect(),
                     })
                     .collect(),
             })
             .collect()
     }
 
-    async fn composed(&self, prompt: String) -> Result<Option<Composed>, StoryError> {
+    async fn composed(
+        &self,
+        telling: Telling,
+        prompt: String,
+    ) -> Result<Option<Composed>, StoryError> {
         for _ in 0..2 {
             match self
-                .answer::<Composed>(prompt.clone(), compose_schema())
+                .answer::<Composed>(prompt.clone(), compose_schema(telling))
                 .await
             {
                 Ok(composed) => return Ok(Some(composed)),
@@ -658,6 +665,30 @@ pub struct Composed {
     pub title: String,
     pub explanation: String,
     pub chapters: Vec<ComposedChapter>,
+    #[serde(default)]
+    pub unverified: Vec<String>,
+    #[serde(default)]
+    pub diagrams: Vec<Diagram<String>>,
+}
+
+impl Composed {
+    /// The story of `sections` in these chapters. `explanation` stands in
+    /// for one the model left out.
+    fn told(self, explanation: String, sections: Vec<(String, DraftChapter)>) -> ReviewStoryDraft {
+        let (chapters, numbers) = gathered(self.chapters, sections);
+        let diagrams = self.diagrams.into_iter();
+        ReviewStoryDraft {
+            title: self.title,
+            explanation: if self.explanation.trim().is_empty() {
+                explanation
+            } else {
+                self.explanation
+            },
+            chapters,
+            unverified: self.unverified,
+            diagrams: diagrams.map(|d| d.renumbered(&numbers)).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -671,27 +702,35 @@ pub fn joined(
     composed: Vec<ComposedChapter>,
     sections: Vec<(String, DraftChapter)>,
 ) -> Vec<DraftChapter> {
+    gathered(composed, sections).0
+}
+
+/// The chapters of `sections`, and the number each composed one has there.
+fn gathered(
+    composed: Vec<ComposedChapter>,
+    sections: Vec<(String, DraftChapter)>,
+) -> (Vec<DraftChapter>, Numbers) {
     let mut unused: HashMap<String, DraftChapter> = HashMap::new();
     let order: Vec<String> = sections.iter().map(|(id, _)| id.clone()).collect();
     unused.extend(sections);
     let mut chapters: Vec<DraftChapter> = composed
         .into_iter()
-        .filter_map(|chapter| {
-            let refs: Vec<_> = chapter
+        .map(|chapter| DraftChapter {
+            title: chapter.title,
+            summary: chapter.summary,
+            refs: chapter
                 .sections
                 .iter()
                 .filter_map(|id| unused.remove(id))
                 .flat_map(|section| section.refs)
-                .collect();
-            (!refs.is_empty()).then_some(DraftChapter {
-                title: chapter.title,
-                summary: chapter.summary,
-                refs,
-            })
+                .collect(),
         })
         .collect();
+    let numbers = Numbers::of_kept(chapters.iter().map(|chapter| !chapter.refs.is_empty()));
+    chapters.retain(|chapter| !chapter.refs.is_empty());
     chapters.extend(order.iter().filter_map(|id| unused.remove(id)));
-    chapters
+
+    (chapters, numbers)
 }
 
 pub fn merged(

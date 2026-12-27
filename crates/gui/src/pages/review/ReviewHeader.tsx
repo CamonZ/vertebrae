@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "../../components/atoms/Button";
+import { SegmentedControl } from "../../components/molecules/SegmentedControl";
 import type { BranchReviewDetail } from "../../bindings";
 import { REVIEWS_PATH } from "../../reviewRoutes";
 import { shortRef, shortSha } from "../../utils/gitRef";
@@ -19,6 +20,9 @@ export function BackToReviews() {
   );
 }
 
+/** The page's two views: what the change is, and its code. */
+export type Tab = "explainer" | "changes";
+
 const chunks = (count: number) =>
   `${String(count)} ${count === 1 ? "chunk" : "chunks"}`;
 
@@ -29,10 +33,15 @@ export function ReviewHeader({
     worktree,
     story: { title },
   },
+  tab,
+  setTab,
 }: {
   detail: BranchReviewDetail;
+  tab: Tab;
+  setTab: (tab: Tab) => void;
 }) {
   const { merge_base, head, snapshot, omitted } = revision.capture;
+  const changes = `Changes · ${chunks(revision.chunk_count)}`;
   const uncommitted = snapshot !== null || omitted.length > 0;
 
   return (
@@ -53,9 +62,20 @@ export function ReviewHeader({
           Rebasing. The changes update when it ends.
         </span>
       )}
-      <span className="review-count">
-        Changes · {chunks(revision.chunk_count)}
-      </span>
+      {revision.chunk_count > 0 ? (
+        <SegmentedControl
+          ariaLabel="View"
+          className="review-tabs"
+          options={[
+            { value: "explainer", label: "Explainer" },
+            { value: "changes", label: changes },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      ) : (
+        <span className="review-count">{changes}</span>
+      )}
     </header>
   );
 }

@@ -1,3 +1,4 @@
+import type { FlowPlayerProps } from "../MachineDiagram/flow/FlowPlayer";
 import { FlowDrill } from "./FlowDrill";
 import { FlowSpecErrors, FlowSpecProgress } from "./FlowSpecStatus";
 import { useFlowSpec, type FlowSpecState } from "./useFlowSpec";
@@ -8,14 +9,14 @@ import { useFlowSpec, type FlowSpecState } from "./useFlowSpec";
  */
 export function FlowSpecBody({
   state,
-  onActivatePart,
+  ...player
 }: {
   state: FlowSpecState;
   /** A part of the top-level diagram was activated. */
   onActivatePart?: (partId: string) => void;
-}) {
+} & Pick<FlowPlayerProps, "startBeat" | "onBeat">) {
   if (state.status === "ready")
-    return <FlowDrill flow={state.flow} onActivatePart={onActivatePart} />;
+    return <FlowDrill flow={state.flow} {...player} />;
   if (state.status === "invalid")
     return <FlowSpecErrors errors={state.errors} />;
   return <FlowSpecProgress />;

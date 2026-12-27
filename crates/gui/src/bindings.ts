@@ -1951,6 +1951,10 @@ diagnostic: string | null }
 export type AssociationSelection = { kind: "keep" } | { kind: "unknown" } | { kind: "entity"; id: string; title: string; level: Level }
 export type AssociationWorktree = { path: string; branch: string | null }
 export type BackendProject = { slug: string; key_prefix: string | null }
+/**
+ * A beat of a diagram, and the chapter it shows.
+ */
+export type BeatChapter = { beat: string; chapter: number }
 export type BoundaryEffect = { callee: string; site: SourceLocation; kind: EffectKind }
 /**
  * A review and where its branch is checked out now, if anywhere.
@@ -2349,6 +2353,15 @@ path: string;
 kind: EntryKind; symlink: boolean }
 export type DirectoryListing = { path: string; entries: DirectoryEntry[]; truncated: boolean }
 export type DiscussedLines = { path: string; range: ReviewLineRange }
+/**
+ * A playable diagram. `Code` is how its parts name a chunk: here, by its
+ * position in a revision.
+ */
+export type Diagram<Code> = { title: string;
+/**
+ * A flow spec, as written: only the viewer can tell whether it is valid.
+ */
+source: string; shows: Shown; parts: PartCode<Code>[] }
 /**
  * A discussion (chat session `session_id`) on `thread`, in `worktree`.
  */
@@ -3265,6 +3278,10 @@ export type Operation = { source: string; activities: string[]; relationships: s
  */
 export type OutputVerbosity = "low" | "medium" | "high"
 /**
+ * The code a part of a diagram stands for.
+ */
+export type PartCode<Code> = { part: string; code: Code }
+/**
  * One change inside a declaration.
  */
 export type Part = { kind: "added"; new: LineSpan; facts: Facts } | { kind: "removed"; old: LineSpan; facts: Facts } |
@@ -3365,7 +3382,11 @@ new: number[];
 /**
  * How many chunks the story tells that are no longer there.
  */
-gone: number }
+gone: number;
+/**
+ * Linked to `chapters` by position, with each part's chunk.
+ */
+diagrams: Diagram<number>[] }
 export type PlacedRef = { hunk: string; chapter: number; why: string }
 /**
  * Which probability is the concern: a smell fires when its probe is likely;
@@ -3709,7 +3730,11 @@ number: number; capture: Capture; chunk_count: number; created_at: string }
 /**
  * A review's story over its current revision's chunks.
  */
-export type ReviewStory = { explanation: string; model: string | null; written_at: string; placement: Placement }
+export type ReviewStory = { explanation: string;
+/**
+ * What the writer says nobody has shown to work.
+ */
+unverified: string[]; model: string | null; written_at: string; placement: Placement }
 /**
  * New chapters, if any, then where each hunk goes: `chapter` counts the
  * existing chapters first, then the new ones.
@@ -3991,6 +4016,14 @@ export type SessionLogUpdatedEvent = { scope: ProjectScope; log_id: string; step
  * How a path into an `llm_inference` step enters a provider conversation.
  */
 export type SessionMode = "new" | "resume" | "fork"
+/**
+ * The chapters a diagram shows, by position in its story.
+ */
+export type Shown = { chapter: number | null;
+/**
+ * Beats that show another chapter.
+ */
+beats: BeatChapter[] }
 export type SettingsEdit = { section: "acp_agent"; create: boolean; settings: AcpAgentSettings } | { section: "remove_acp_agent"; id: string } | { section: "decision_model"; enabled: boolean; provider: string; model: string } | { section: "connection"; url: string; token: SecretEdit } | { section: "typesafe"; url: string; key: SecretEdit } | { section: "provider"; id: string; create: boolean; harness: string; endpoint: string; models: string[]; default_model: string; api_key_env: string; key: SecretEdit; environment: EnvironmentEdit[]; wire_api: string } | { section: "observability"; settings: ObservabilitySettings }
 export type SharedSettings = { decision_model: DecisionModelSettings; revision: string; path: string; connection_url: string; has_connection_token: boolean; effective_connection_url: string; connection_url_override: boolean; connection_token_override: boolean; typesafe_url: string; typesafe_endpoint_hidden: boolean; has_typesafe_key: boolean; typesafe_key_storage: string; credential_warning: string | null; typesafe_key_override: boolean; typesafe_url_override: boolean; providers: ProviderSettings[]; acp_providers?: AcpAgentSettings[]; observability: ObservabilitySettings }
 export type Side = "old" | "new"

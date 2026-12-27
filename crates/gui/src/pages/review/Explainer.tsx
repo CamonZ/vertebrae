@@ -1,0 +1,87 @@
+import { useCallback, useMemo, useState, type ComponentProps } from "react";
+import type { BranchReviewDetail } from "../../bindings";
+import { useFlowRegistry } from "../../components/MachineDiagram/flow";
+import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
+import { MarkdownContent } from "../../components/shared/MarkdownContent";
+import { paneEntry } from "../../panes/paneAttributes";
+import { Chapters } from "./Chapters";
+import { chapterAtBeat, placeShowing, playable, type PlayableDiagram } from "./diagrams";
+import { HowItWorks } from "./HowItWorks";
+import { useReadingFocus } from "./useReadingFocus";
+import { useReviewMarks } from "./useReviewMarks";
+import type { ReviewPlace } from "./useReviewPlace";
+import { WhatToCheck } from "./WhatToCheck";
+import "./explainer.css";
+
+interface ExplainerProps extends Pick<ComponentProps<typeof WhatToCheck>, "remote" | "placedOf" | "onChecks" | "onComment"> {
+  detail: BranchReviewDetail;
+  reading: ReviewPlace;
+  /** Position of the chapter the reader comes back from. */
+  lastRead: number | null;
+  onOpen: (step: WalkStep) => void;
+  onRead: () => void;
+}
+
+const NONE: readonly never[] = [];
+
+/** Which diagram is on screen, from where it opened, and the beat it is on. */
+function useShownDiagram(diagrams: readonly PlayableDiagram[], lastRead: number | null) {
+  const [place, setPlace] = useState(() => placeShowing(diagrams, lastRead));
+  const [beat, setBeat] = useState(place.beat);
+  const diagram = diagrams.at(place.at);
+
+  return {
+    place,
+    chapter: diagram ? chapterAtBeat(diagram, beat) : null,
+    onBeat: useCallback((next: string | undefined) => { setBeat(next); }, []),
+    choose: (at: number) => {
+      setPlace({ at });
+      setBeat(undefined);
+    },
+  };
+}
+
+function Page({ detail, reading, lastRead, diagrams, onOpen, onRead, ...checks }: ExplainerProps & { diagrams: readonly PlayableDiagram[] }) {
+  const page = useReadingFocus<HTMLDivElement>();
+  const { story, revision: { steps } } = reading;
+  const { reviewed } = useReviewMarks(detail, steps);
+  const { place, chapter, onBeat, choose } = useShownDiagram(diagrams, lastRead);
+  // Fitting a stale story in comes first, where it can be done.
+  const canFit = detail.story.stale !== null && detail.worktree !== null && detail.story.status.kind !== "writing";
+
+  return (
+    <div ref={page} tabIndex={-1} role="region" aria-label="Explainer" {...paneEntry} data-focus-halo="none" className="review-explainer">
+      <div className="review-explainer-page">
+        <section className="review-summary" aria-label="Summary">
+          {story
+            ? <MarkdownContent text={story.explanation} />
+            : <p className="review-meta">The summary, diagrams and chapters appear here once the story is written.</p>}
+        </section>
+        <WhatToCheck {...checks} unverified={story?.unverified ?? NONE} />
+        <Chapters
+          chapters={story?.chapters ?? NONE}
+          steps={steps}
+          reviewed={reviewed}
+          shown={chapter}
+          isMain={!canFit}
+          onOpen={onOpen}
+          onRead={onRead}
+        />
+        <HowItWorks diagrams={diagrams} place={place} onChoose={choose} onBeat={onBeat} onOpen={onOpen} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The view a review opens on, in the order a reviewer asks: what does it do,
+ * what could be wrong, how does it work. The way into the code is beside it.
+ */
+export function Explainer(props: ExplainerProps) {
+  const registry = useFlowRegistry();
+  const told = props.reading.story?.diagrams ?? NONE;
+  const diagrams = useMemo(() => playable(told, registry), [told, registry]);
+
+  // Other diagrams are another page: none of its places hold.
+  return <Page key={diagrams.map(({ source }) => source).join("\n")} {...props} diagrams={diagrams} />;
+}

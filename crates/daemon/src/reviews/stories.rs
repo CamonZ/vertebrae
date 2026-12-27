@@ -106,6 +106,8 @@ pub enum StoryStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ReviewStory {
     pub explanation: String,
+    /// What the writer says nobody has shown to work.
+    pub unverified: Vec<String>,
     pub model: Option<String>,
     pub written_at: String,
     pub placement: Placement,
@@ -147,6 +149,7 @@ pub(super) fn read(
     };
     let story = ReviewStory {
         explanation: story.explanation,
+        unverified: story.unverified,
         model,
         written_at: kept.written_at,
         placement,

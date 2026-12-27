@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { BranchStanding } from "../../bindings";
 import { Button } from "../../components/atoms/Button";
 import { GitHubGlyph, PrNumber, PrStateBadge } from "../../components/ChatWindow/GithubPr";
@@ -19,7 +18,8 @@ import "../../components/ChatWindow/workspace/githubReview/githubReview.css";
 
 const CHECKS_ID = "review-checks";
 
-export interface CommentsEntry {
+/** Something the bar opens, here or beside the page. */
+export interface BarEntry {
   open: boolean;
   onToggle: () => void;
 }
@@ -59,8 +59,7 @@ function PullRequest({ pr }: { pr: LinkedPr }) {
   );
 }
 
-function Checks({ remote, pr }: { remote: ReviewRemote; pr: LinkedPr }) {
-  const [open, setOpen] = useState(false);
+function Checks({ remote, pr, checks: { open, onToggle } }: { remote: ReviewRemote; pr: LinkedPr; checks: BarEntry }) {
   const { entry, rerun, cancel, refresh } = remote;
   const { now, freshness } = useChecksFreshness(entry);
   const checks = viewChecks(entry);
@@ -68,7 +67,7 @@ function Checks({ remote, pr }: { remote: ReviewRemote; pr: LinkedPr }) {
   return (
     <>
       {entry.snapshot && (
-        <button type="button" className="pr-checks-toggle" aria-expanded={open} aria-controls={open ? CHECKS_ID : undefined} onClick={() => { setOpen(!open); }}>
+        <button type="button" className="pr-checks-toggle" aria-expanded={open} aria-controls={open ? CHECKS_ID : undefined} onClick={onToggle}>
           <CheckCounts counts={countChecks(checks)} />
         </button>
       )}
@@ -83,7 +82,7 @@ function Checks({ remote, pr }: { remote: ReviewRemote; pr: LinkedPr }) {
   );
 }
 
-function Comments({ remote, comments: { open, onToggle } }: { remote: ReviewRemote; comments: CommentsEntry }) {
+function Comments({ remote, comments: { open, onToggle } }: { remote: ReviewRemote; comments: BarEntry }) {
   const { reviewThreads } = remote.entry;
   const unresolved = openThreadCount(reviewThreads);
   if (!reviewThreads.data)
@@ -149,14 +148,14 @@ function SyncState({ remote: { standing, standingError, remote, head, pr, update
  * Where the branch stands outside this machine: its pull request with the
  * checks and comments, and what the two sides do not share.
  */
-export function BranchBar({ remote, comments }: { remote: ReviewRemote; comments: CommentsEntry }) {
+export function BranchBar({ remote, checks, comments }: { remote: ReviewRemote; checks: BarEntry; comments: BarEntry }) {
   const { pr } = remote;
   return (
     <div className="review-bar" role="group" aria-label="Branch status">
       {pr ? (
         <>
           <PullRequest pr={pr} />
-          <Checks remote={remote} pr={pr} />
+          <Checks remote={remote} pr={pr} checks={checks} />
           <Comments remote={remote} comments={comments} />
         </>
       ) : (

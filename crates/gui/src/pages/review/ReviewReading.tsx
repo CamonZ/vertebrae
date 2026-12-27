@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import { useMemo, useState, type RefObject } from "react";
 import type { BranchReviewDetail } from "../../bindings";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import { ReviewRail } from "../../components/ChatWindow/workspace/githubReview/ReviewRail";
@@ -10,6 +10,9 @@ import {
 import { useWorktreeReview } from "../../components/ChatWindow/workspace/githubReview/useWorktreeReview";
 import { openThreadCount } from "../../query/githubPrView";
 import { shortRef } from "../../utils/gitRef";
+import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
+import { Explainer } from "./Explainer";
+import type { Tab } from "./ReviewHeader";
 import { ReviewWalk } from "./ReviewWalk";
 import { useReviewPlace, type ReviewPlace, type Subject } from "./useReviewPlace";
 import type { ReviewRemote } from "./useReviewRemote";
@@ -24,13 +27,16 @@ interface ReviewReadingProps {
   remote: ReviewRemote;
   /** The whole page, whose bar opens the list of comments. */
   pane: RefObject<HTMLElement | null>;
+  tab: Tab;
+  setTab: (tab: Tab) => void;
+  openChecks: () => void;
   commentsOpen: boolean;
   setCommentsOpen: (open: boolean) => void;
 }
 
 /** The pull request's comments on the shown revision's lines, as the Changes view has them. */
 function useComments(
-  { detail, remote, pane, commentsOpen, setCommentsOpen }: ReviewReadingProps,
+  { detail, remote, pane, setTab, commentsOpen, setCommentsOpen }: ReviewReadingProps,
   { revision: { changes, parsed }, show }: ReviewPlace
 ) {
   const { branch } = detail.review;
@@ -59,14 +65,57 @@ function useComments(
     pane,
     filesOpen: false,
     hideFiles: noFileList,
-    jumpToFile: (path, focusHeader = false, location) => { show({ ...location, path, focusHeader }); },
+    jumpToFile: (path, focusHeader = false, location) => {
+      show({ ...location, path, focusHeader });
+      setTab("changes");
+    },
   });
 }
 
-/** What a revision changes, and beside it the pull request's comments. */
+/** What the page is on: the change explained, or its code. */
+function View({ detail, remote, tab, setTab, openChecks, reading, comments }: ReviewReadingProps & {
+  reading: ReviewPlace;
+  comments: ReturnType<typeof useComments>;
+}) {
+  const { revision: { steps }, story, current, goTo } = reading;
+  const { placement: { model }, revealThread } = comments;
+  /** Whether the code was read yet: until then the page opens on no chapter. */
+  const [hasRead, setHasRead] = useState(tab === "changes");
+  if (tab === "changes" && !hasRead) setHasRead(true);
+
+  if (steps.length === 0) {
+    const { branch, base } = detail.review;
+    return (
+      <div role="status" className="review-empty">
+        <EmptyState title="No changes" description={`${branch} has nothing that ${shortRef(base)} does not.`} />
+      </div>
+    );
+  }
+  if (tab === "changes") return <ReviewWalk detail={detail} reading={reading} comments={comments} />;
+
+  const read = hasRead && current ? story?.byStep.get(current.id) : undefined;
+  return (
+    <Explainer
+      detail={detail}
+      reading={reading}
+      remote={remote}
+      lastRead={read?.chapter ?? null}
+      placedOf={(id) => model?.byThread.get(id)}
+      onChecks={openChecks}
+      onComment={revealThread}
+      onOpen={(step: WalkStep) => {
+        goTo(step);
+        setTab("changes");
+      }}
+      onRead={() => { setTab("changes"); }}
+    />
+  );
+}
+
+/** One view of a revision, and beside it the pull request's comments. */
 export function ReviewReading(props: ReviewReadingProps) {
   const { detail, remote, latest } = props;
-  const { id, branch, base } = detail.review;
+  const { id, branch } = detail.review;
   const reading = useReviewPlace(id, latest);
   const comments = useComments(props, reading);
   const writes = useGithubWritesValue(
@@ -77,13 +126,7 @@ export function ReviewReading(props: ReviewReadingProps) {
   return (
     <GithubWritesContext.Provider value={writes}>
       <div className="review-reading">
-        {reading.revision.steps.length > 0 ? (
-          <ReviewWalk detail={detail} reading={reading} comments={comments} />
-        ) : (
-          <div role="status" className="review-empty">
-            <EmptyState title="No changes" description={`${branch} has nothing that ${shortRef(base)} does not.`} />
-          </div>
-        )}
+        <View {...props} reading={reading} comments={comments} />
         {comments.showRail && (
           <ReviewRail
             railRef={comments.railRef}

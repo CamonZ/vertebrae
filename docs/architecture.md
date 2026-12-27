@@ -520,6 +520,14 @@ one review per branch, and opening it again returns it.
   only, or writes another (`rewrite`). There is one write per review at a time,
   kept in `review_story_writes`. The story it replaces stays until it succeeds,
   and one that fails, is stopped or is cut off by a restart changes nothing.
+  A story also holds what nobody has verified and up to three diagrams
+  (`review_story/diagrams.rs`): a flow spec, the chapter it shows, beats that
+  show another one, and the code its parts stand for. The links follow every
+  renumbering, placement and fit. One that leads nowhere is dropped and its
+  diagram stays. The daemon does not check the spec; the page leaves out one it
+  cannot draw. `flow_guide.md` tells the writer which part kinds, ports and
+  verbs there are, and a GUI test holds it to the registry. A change read in
+  parts gets its diagrams when the parts are joined, from the hunks' names.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<project slug>-<ticket short id>` when the branch names a ticket

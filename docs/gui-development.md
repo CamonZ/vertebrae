@@ -1422,6 +1422,16 @@ steps, a place and marks, and do not know where those come from. The Changes
 panel keeps its marks in local storage (`useReviewedSteps`); a review's are
 saved by the daemon (`useReviewMarks`).
 
+- **Two tabs.** A review opens on the Explainer (`Explainer.tsx`): the story's
+  summary, What to check, one diagram at a time, and the chapters at the right
+  edge, or above the diagram when the page is 960px or narrower. At the edge, a
+  long list scrolls on its own to the marked chapter. The other tab is the code.
+  Without a story the page says so, and still lists what to check.
+- **Diagrams and chapters move together** (`diagrams.ts`). The chapter of the
+  beat on screen is marked. A chapter opens its first chunk not reviewed yet.
+  Coming back from code opens the first diagram and beat that show the chapter
+  read last, else the first diagram. A part opens the code it stands for. A
+  spec that does not compile is left out.
 - **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark, as in the panel.
   ↑/↓, Page Up/Down and Space scroll the diff. The page takes focus when it is
   ready, so none of them needs a click first.

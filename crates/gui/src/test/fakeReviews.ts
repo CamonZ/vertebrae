@@ -286,15 +286,15 @@ export class Daemon {
   }
 
   /** The story is there, or placed anew: `chapters` name their chunks by position. */
-  tell(chapters: Record<string, number[]>, rest: Partial<Placement> & Partial<StoryState> = {}) {
-    const { left_out = [], new: added = [], gone = 0, stale = null, status = { kind: "ready" } } = rest;
+  tell(chapters: Record<string, number[]>, rest: Partial<Placement> & Partial<StoryState> & { unverified?: string[] } = {}) {
+    const { left_out = [], new: added = [], gone = 0, diagrams = [], unverified = [], stale = null, status = { kind: "ready" } } = rest;
     const placed = Object.entries(chapters).map(([title, at]) => ({
       title,
       summary: "",
       chunks: at.map((chunk) => ({ chunk, why: `why ${String(chunk)}`, changed: false })),
     }));
     this.story = { status, title: "Spin the widgets", stale };
-    this.told = { explanation: "Widgets spin.", model: "sonnet", written_at: "", placement: { chapters: placed, left_out, new: added, gone } };
+    this.told = { explanation: "Widgets spin.", unverified, model: "sonnet", written_at: "", placement: { chapters: placed, left_out, new: added, gone, diagrams } };
   }
 
   move(files: Files) {
