@@ -21,7 +21,7 @@ use super::{BranchReviewChange, ReviewError, ReviewService, blocking};
 pub(super) const POLL: Duration = Duration::from_secs(3);
 /// Edits within this window make one revision, also while files keep
 /// changing.
-const EDITS: Duration = Duration::from_secs(5);
+pub(super) const EDITS: Duration = Duration::from_secs(3);
 /// How long to leave a review alone after it could not be brought up to date.
 const RETRY: Duration = Duration::from_secs(60);
 
@@ -63,11 +63,12 @@ impl Edited {
     }
 }
 
-/// Watch every review, looking at least each `poll`.
-pub(super) async fn watch(service: Arc<ReviewService>, poll: Duration) {
+/// Watch every review, looking at least each `poll`. File edits are
+/// gathered for `edits` before a look.
+pub(super) async fn watch(service: Arc<ReviewService>, poll: Duration, edits: Duration) {
     let mut watcher = Watcher {
         service,
-        edits: EDITS.min(poll),
+        edits,
         edited: Arc::default(),
         watched: HashMap::new(),
     };
