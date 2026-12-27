@@ -8,6 +8,7 @@ use vertebrae_chat_runtime::store::{
     CURRENT_SCHEMA_VERSION,
 };
 use vertebrae_review_engine::review_anchors::ReviewLineRange;
+use vertebrae_review_engine::review_findings::{read_findings, FindingReport};
 use vertebrae_review_engine::review_story::told::Story;
 use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_review_engine::review_threads::ReviewThreadSide;
@@ -223,7 +224,8 @@ fn a_version_3_database_opens_with_its_conversations() {
     store(&dir).upsert_conversation(&conversation).unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_story_writes;
+        "DROP TABLE review_findings;
+         DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
          DROP TABLE review_marks;
@@ -256,7 +258,8 @@ fn a_version_4_database_opens_with_its_reviews() {
         .unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_story_writes;
+        "DROP TABLE review_findings;
+         DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
          DROP TABLE review_marks;
@@ -283,7 +286,8 @@ fn a_version_5_database_opens_with_its_marks_and_takes_a_story() {
     drop(before);
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_story_writes;
+        "DROP TABLE review_findings;
+         DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
          PRAGMA user_version = 5;",
@@ -533,7 +537,8 @@ fn a_version_6_database_opens_with_its_discussions_and_takes_a_story() {
     drop(before);
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_story_writes;
+        "DROP TABLE review_findings;
+         DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          PRAGMA user_version = 6;",
     )
@@ -558,6 +563,71 @@ fn a_version_6_database_opens_with_its_discussions_and_takes_a_story() {
     assert_eq!(store.review_story("r").unwrap(), None);
     assert_eq!(store.review_discussion(&id).unwrap(), None);
     assert!(store.get_conversation(&id).unwrap().is_none());
+}
+
+#[test]
+fn a_version_7_database_opens_with_its_story_and_takes_a_report() {
+    let dir = TempDir::new().unwrap();
+    let before = reviewed(&dir);
+    before
+        .begin_review_story("w1", "v1", StoryMode::Rewrite, &at(2))
+        .unwrap();
+    before
+        .finish_review_story("w1", &story("kept"), &at(3))
+        .unwrap();
+    let kept = before.review_story("r").unwrap();
+    drop(before);
+    let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
+    conn.execute_batch("DROP TABLE review_findings; PRAGMA user_version = 7;")
+        .unwrap();
+    drop(conn);
+
+    let store = store(&dir);
+
+    assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert_eq!(store.review_story("r").unwrap(), kept);
+    assert_eq!(store.review("r").unwrap().unwrap().open_finding_count, 0);
+    let input = serde_json::json!({
+        "key": "k", "kind": "other", "severity": "low", "title": "t", "problem": "p"
+    });
+    let report = |revision: &str| FindingReport {
+        source: "s".into(),
+        run: Some("run".into()),
+        revision_id: revision.into(),
+        reported_at: at(4),
+        complete: true,
+        findings: read_findings(vec![input.clone()])
+            .unwrap()
+            .into_iter()
+            .map(|finding| finding.anchored(&[], None).unwrap())
+            .collect(),
+    };
+    assert!(store.report_review_findings("r", report("gone")).is_err());
+    assert_eq!(store.review_findings("r").unwrap(), []);
+    store.report_review_findings("r", report("v1")).unwrap();
+    assert_eq!(store.review("r").unwrap().unwrap().open_finding_count, 1);
+
+    // Its revision is held until it is reported on another.
+    let revisions = || -> Vec<String> {
+        store.prune_review_revisions("r", &at(59)).unwrap();
+        let kept = store.review_revisions("r").unwrap();
+        kept.into_iter().map(|revision| revision.id).collect()
+    };
+    for revision in ["v2", "v3", "v4"] {
+        store
+            .add_review_revision("r", &new_revision(revision), &at(5))
+            .unwrap();
+    }
+    store.report_review_findings("r", report("v3")).unwrap();
+    store
+        .begin_review_story("w2", "v4", StoryMode::Rewrite, &at(6))
+        .unwrap();
+    store
+        .finish_review_story("w2", &story("next"), &at(7))
+        .unwrap();
+    assert_eq!(revisions(), ["v3", "v4"]);
+    store.delete_review("r").unwrap();
+    assert_eq!(store.review_findings("r").unwrap(), []);
 }
 
 #[test]

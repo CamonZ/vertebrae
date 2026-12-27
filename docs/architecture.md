@@ -459,7 +459,9 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
 through the local server (`list_reviews`, `open_review`, `get_review`,
 `get_review_changes`, `set_chunk_reviewed`, `start_review_discussion`,
-`delete_review_discussion`, `delete_review`,
+`delete_review_discussion`, `report_review_findings`,
+`resolve_review_finding`, `dismiss_review_finding`, `reopen_review_finding`,
+`delete_review`,
 `remove_review_worktree`, `list_review_branches`, `fetch_review_branches`,
 `measure_review_branch`, `get_branch_prs`, `get_branch_standings`,
 `fetch_review_branch`, `update_review_branch`, `update_branch_story`,
@@ -528,6 +530,22 @@ one review per branch, and opening it again returns it.
   cannot draw. `flow_guide.md` tells the writer which part kinds, ports and
   verbs there are, and a GUI test holds it to the registry. A change read in
   parts gets its diagrams when the parts are joined, from the hunks' names.
+- **Findings** (`reviews/findings.rs`, `review_findings`) belong to the review,
+  by source and the key that source gave them. Pull request comments and
+  failed checks are not findings.
+  - *Reporting* (`crates/review-engine`: `review_findings`). A report names its
+    source, the revision it read and whether it is complete, and is stored
+    whole or not at all: one bad finding refuses it, by name. A known key is
+    updated, never doubled. A fixed or withdrawn one opens again. A dismissed
+    one stays dismissed until it is on other code. A complete report withdraws
+    its own source's open findings it leaves out, and no other source's.
+  - *Closing.* `resolve_review_finding` is a source's word that it is fixed,
+    and never takes a person's dismissal back. Only a person dismisses, with a
+    reason, and reopens.
+  - *Following the code.* A finding holds the revision it was last reported on.
+    Where it is now (in place, changed or gone) is worked out on every read, by
+    its chunk's content, then by the chunk's declaration, and never stored: code
+    that goes does not close a finding.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<project slug>-<ticket short id>` when the branch names a ticket

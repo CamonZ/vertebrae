@@ -1378,6 +1378,20 @@ async deleteReviewDiscussion(discussionId: string) : Promise<Result<null, Comman
     return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
+ * Close an open finding that does not apply, saying why.
+ */
+async dismissReviewFinding(reviewId: string, findingId: string, reason: string) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("dismiss_review_finding", { review_id: reviewId, finding_id: findingId, reason });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
+ * Open a closed finding again.
+ */
+async reopenReviewFinding(reviewId: string, findingId: string) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("reopen_review_finding", { review_id: reviewId, finding_id: findingId });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
  * Write the review's story anew, or fit the one it has to the code as it is
  * now. Answers once that has begun; without a model, Claude's default writes.
  */
@@ -1842,6 +1856,19 @@ personality?: string | null;
  * Provider-neutral output-detail preference.
  */
 verbosity?: OutputVerbosity | null; fallback_model?: string | null; system_prompt?: string | null; append_system_prompt?: string | null; agents?: JsonValue | null; tools?: string[]; allowed_tools?: string[]; disallowed_tools?: string[]; permission_mode?: PermissionMode | null; max_budget_usd?: number | null; mcp_config?: string[]; plugin_dirs?: string[]; json_schema?: JsonValue | null }
+export type AnchoredChunk = { fingerprint: string;
+/**
+ * Its enclosing declarations; empty when it is in none.
+ */
+scope: string;
+/**
+ * Which of the file's chunks with this content it was, from 0.
+ */
+nth: number;
+/**
+ * How far down the chunk the line is.
+ */
+offset: number }
 /**
  * A durable annotation can describe a tool, an association, or a turn.
  */
@@ -1981,7 +2008,11 @@ reviewed: string[];
 /**
  * Oldest first, also those whose lines are gone.
  */
-discussions: ReviewDiscussion[] }
+discussions: ReviewDiscussion[];
+/**
+ * The worst first, also those that are closed or whose code is gone.
+ */
+findings: PlacedFinding[] }
 /**
  * How much there is to review on a branch.
  */
@@ -2507,6 +2538,82 @@ export type FallbackReason = "unsupported_language" | "syntax_error" | "too_larg
  */
 export type FileBody = { kind: "text"; contents: string; revision: string } | { kind: "binary" } | { kind: "too_large" } | { kind: "missing" } | { kind: "unreadable"; message: string }
 export type FileStatus = "added" | "modified" | "deleted" | "renamed"
+/**
+ * A finding a review keeps.
+ */
+export type Finding = { id: string; source: string;
+/**
+ * The run that last reported it, when the source named one.
+ */
+run: string | null;
+/**
+ * The revision it was last reported on, which is kept meanwhile.
+ */
+revision_id: string; reported_at: string; reported: FindingInput;
+/**
+ * `None` when it is about the whole change.
+ */
+anchor: FindingAnchor | null; status: FindingStatus }
+/**
+ * The code a finding is on, as it was when last reported.
+ */
+export type FindingAnchor = { path: string;
+/**
+ * The line it sits on: the first of its lines that has text, one the
+ * branch changes if there is any.
+ */
+line: number;
+/**
+ * What that line reads.
+ */
+code: string;
+/**
+ * The chunk that shows the line; `None` for code outside the diff.
+ */
+chunk: AnchoredChunk | null }
+/**
+ * A finding as its source words it.
+ */
+export type FindingInput = {
+/**
+ * The source's own name for the problem: the same one on every run.
+ */
+key: string; kind: FindingKind; severity: FindingSeverity; title: string; problem: string; suggested_fix?: string | null;
+/**
+ * What shows it: a command and its result, a rule ID or a `vtb://` link.
+ */
+evidence?: string | null;
+/**
+ * The file it is in, with `lines`; neither when it is about the whole
+ * change.
+ */
+path?: string | null; lines?: FindingLines | null }
+export type FindingKind = "behaviour" | "missing_test" | "design" | "other"
+/**
+ * 1-based, both ends included.
+ */
+export type FindingLines = { start: number; end: number }
+/**
+ * Where a finding is in a revision. `line` is in the file at its path.
+ */
+export type FindingPlacement = { kind: "whole_change" } | { kind: "in_place"; line: number } |
+/**
+ * The code around it was edited since it was reported.
+ */
+{ kind: "changed"; line: number } | { kind: "gone" }
+/**
+ * Ordered with the worst first.
+ */
+export type FindingSeverity = "high" | "medium" | "low"
+export type FindingStatus = { kind: "open" } | { kind: "fixed"; by: string; note: string | null } |
+/**
+ * Only a person dismisses.
+ */
+{ kind: "dismissed"; by: string; reason: string } |
+/**
+ * Its source's latest complete report no longer has it.
+ */
+{ kind: "withdrawn" }
 /**
  * The response being built on a draftable gate, as Sacrum reports it.
  */
@@ -3363,6 +3470,10 @@ export type PlacedChunk = { chunk: number; why: string;
  */
 changed: boolean }
 /**
+ * A finding and where it is on the review's current revision.
+ */
+export type PlacedFinding = { finding: Finding; placement: FindingPlacement }
+/**
  * A story over a revision's chunks, each named by its position there and in
  * exactly one of `chapters`, `left_out` and `new`.
  */
@@ -3655,7 +3766,11 @@ base: string; ticket_id: string | null; pr: ReviewStoryPr | null; revision: Revi
 /**
  * How many of the current revision's chunks are marked reviewed.
  */
-reviewed_count: number; created_at: string;
+reviewed_count: number;
+/**
+ * How many of its findings are open.
+ */
+open_finding_count: number; created_at: string;
 /**
  * When its current revision was made.
  */

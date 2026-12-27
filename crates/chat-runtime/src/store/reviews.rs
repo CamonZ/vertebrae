@@ -27,6 +27,8 @@ pub struct ReviewRecord {
     pub revision: ReviewRevision,
     /// How many of the current revision's chunks are marked reviewed.
     pub reviewed_count: u32,
+    /// How many of its findings are open.
+    pub open_finding_count: u32,
     pub created_at: String,
     /// When its current revision was made.
     pub updated_at: String,
@@ -89,7 +91,8 @@ const SELECT_REVIEW: &str = ", r.id, r.project_id, r.branch, r.base, r.ticket_id
         r.created_at, r.updated_at,
         (SELECT COUNT(*) FROM review_chunks c
           JOIN review_marks m ON m.review_id = r.id AND m.fingerprint = c.fingerprint
-         WHERE c.revision_id = v.id)
+         WHERE c.revision_id = v.id),
+        (SELECT COUNT(*) FROM review_findings f WHERE f.review_id = r.id AND f.status = 'open')
      FROM reviews r
      JOIN review_revisions v ON v.review_id = r.id
       AND v.number = (SELECT MAX(number) FROM review_revisions WHERE review_id = r.id)";
@@ -135,6 +138,7 @@ fn review(row: &Row<'_>) -> rusqlite::Result<ReviewRecord> {
         created_at: row.get(15)?,
         updated_at: row.get(16)?,
         reviewed_count: row.get(17)?,
+        open_finding_count: row.get(18)?,
     })
 }
 

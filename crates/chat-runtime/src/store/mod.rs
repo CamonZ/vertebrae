@@ -10,6 +10,7 @@ mod catalog;
 pub mod importer;
 mod ops;
 pub mod review_discussions;
+mod review_findings;
 pub mod review_stories;
 pub mod reviews;
 pub mod schema;

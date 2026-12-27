@@ -38,7 +38,7 @@ const branchOf = ({ review }: BranchReview) => ({ name: review.branch, remote: n
 
 function ReviewRow({ item, now, remote }: { item: BranchReview; now: Date; remote: ComponentProps<typeof RemoteCell> }) {
   const navigate = useNavigate();
-  const { id, branch, revision, reviewed_count, updated_at } = item.review;
+  const { id, branch, revision, reviewed_count, open_finding_count, updated_at } = item.review;
 
   return (
     <li className="reviews-row" {...openingRow(id)}>
@@ -48,6 +48,7 @@ function ReviewRow({ item, now, remote }: { item: BranchReview; now: Date; remot
       <span className="reviews-data" title={branch}>{branch}</span>
       <RemoteCell {...remote} />
       <StoryCell story={item.story} />
+      <span>{open_finding_count === 0 ? "None open" : `${String(open_finding_count)} open`}</span>
       <span className="reviews-data reviews-end">{reviewed_count}/{revision.chunk_count}</span>
       <span className="reviews-data reviews-end">{formatRelative(updated_at, now)}</span>
     </li>
@@ -80,7 +81,7 @@ export function ReviewsPage() {
         <h1 className="sr-only">Reviews</h1>
         {reviews && !isEmpty && (
           <div className="reviews-row reviews-columns" aria-hidden="true">
-            <span>Change</span><span>Branch</span><span>Remote</span><span>Story</span><span className="reviews-end">Reviewed</span><span className="reviews-end">Updated</span>
+            <span>Change</span><span>Branch</span><span>Remote</span><span>Story</span><span>Findings</span><span className="reviews-end">Reviewed</span><span className="reviews-end">Updated</span>
           </div>
         )}
         {error && <Notice message={`The reviews could not be loaded: ${error.message}`} onRetry={() => void refetch()} />}

@@ -33,6 +33,15 @@ pub fn text_at(root: &Path, commit: &str, lines: &DiscussedLines) -> Result<Stri
         .map_err(|_| AnchorError::Unreadable)
 }
 
+/// The file `path` at `commit`; `None` when there is none.
+pub fn file_at(root: &Path, commit: &str, path: &str) -> Result<Option<String>, AnchorError> {
+    let bytes = read_text(&open(root)?, Source::Commit(oid(commit)?), path)?;
+
+    bytes
+        .map(|bytes| String::from_utf8(bytes).map_err(|_| AnchorError::Unreadable))
+        .transpose()
+}
+
 /// Where `lines` of `from` are in `to`, also in a renamed file; `None` once
 /// they were changed or removed. A diff sees lines that moved within their
 /// file as removed and added again, so those are looked for in `shown`:

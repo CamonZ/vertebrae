@@ -72,18 +72,22 @@ function useComments(
   });
 }
 
+/** Whether there is nothing to show: what was found on code that is gone stays listed. */
+const isEmpty = ({ revision: { steps }, findings }: ReviewPlace, tab: Tab) =>
+  steps.length === 0 && (tab === "changes" || findings.length === 0);
+
 /** What the page is on: the change explained, or its code. */
 function View({ detail, remote, tab, setTab, openChecks, reading, comments }: ReviewReadingProps & {
   reading: ReviewPlace;
   comments: ReturnType<typeof useComments>;
 }) {
-  const { revision: { steps }, story, current, goTo } = reading;
+  const { story, current, goTo } = reading;
   const { placement: { model }, revealThread } = comments;
   /** Whether the code was read yet: until then the page opens on no chapter. */
   const [hasRead, setHasRead] = useState(tab === "changes");
   if (tab === "changes" && !hasRead) setHasRead(true);
 
-  if (steps.length === 0) {
+  if (isEmpty(reading, tab)) {
     const { branch, base } = detail.review;
     return (
       <div role="status" className="review-empty">
@@ -103,6 +107,10 @@ function View({ detail, remote, tab, setTab, openChecks, reading, comments }: Re
       placedOf={(id) => model?.byThread.get(id)}
       onChecks={openChecks}
       onComment={revealThread}
+      onFinding={(step, line) => {
+        goTo(step, { path: step.path, side: "new", line });
+        setTab("changes");
+      }}
       onOpen={(step: WalkStep) => {
         goTo(step);
         setTab("changes");

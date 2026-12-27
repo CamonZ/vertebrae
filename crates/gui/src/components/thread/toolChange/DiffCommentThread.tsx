@@ -22,10 +22,7 @@ import {
   includedThreads,
 } from "../../ChatWindow/workspace/githubReview/includeThreads";
 import { authorOf } from "../../ChatWindow/workspace/githubReview/model";
-import {
-  DiscussionModelNotice,
-  InlineSelectionDiscussion,
-} from "../../ChatWindow/SelectionDiscussionThread";
+import { DiscussionModelNotice, InlineSelectionDiscussion } from "../../ChatWindow/SelectionDiscussionThread";
 import {
   DIFF_COMPOSER_GITHUB_SHORTCUT,
   DIFF_COMPOSER_SEND_SHORTCUT,
@@ -45,6 +42,7 @@ export interface ReviewAnnotation {
   labelOnly?: true;
   githubMarker?: string;
   githubOutdated?: true;
+  noteIds?: string[];
 }
 
 export function hasReviewContent(annotation: ReviewAnnotation): boolean {
