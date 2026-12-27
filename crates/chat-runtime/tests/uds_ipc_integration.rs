@@ -229,6 +229,7 @@ fn create_session_input(session_id: &str, working_dir: &Path) -> CreateLocalChat
         speed_tier: None,
         initial_prompt: None,
         gate: None,
+        review: None,
         discussion: false,
     }
 }

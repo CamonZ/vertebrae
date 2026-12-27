@@ -64,6 +64,7 @@ function recoveredAssociation(
   };
   delete next.selectedWorktree;
   delete next.freshProvider;
+  delete next.review;
   if (worktree) {
     next.defaultWorktree = true;
     next.repositoryRoot = worktree.path;

@@ -1,9 +1,11 @@
 import { useUIStore, type ChatPanelPresentation } from "../stores/uiStore";
-import { commands, type AssociationWorktree } from "../bindings";
+import { commands } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
 import { getProjectScopeGeneration, showsAllProjects } from "../stores/projectSelection";
 import { chooseChatProject } from "./chooseChatProject";
 import { loadMainChatWorktree } from "./chatAssociation/defaultWorktree";
+import { reviewPlaceOf, type ChatPlace } from "./chatAssociation/review";
+import { loadReviewPlace, openReviewId } from "./reviewChat";
 import { hasDurableLocalChatContent, projectPathMatches } from "./localChatPersistence";
 
 export interface ChatView {
@@ -61,7 +63,9 @@ export function applyChatIntent(intent: ChatIntent) {
     chat.setPanelOpen(after.panelOpen);
   }
 
-  const startsChat = opensWithoutSession(before, after, intent) && !showsAllProjects();
+  // A review's chat is its own: one last seen elsewhere is not resumed over it.
+  const overReview = intent !== "reveal-chat" && !before.panelOpen && after.panelOpen && openReviewId() !== null;
+  const startsChat = overReview || (opensWithoutSession(before, after, intent) && !showsAllProjects());
   if (startsChat) void resumeOrStartProjectChat(openRequest);
 }
 
@@ -85,18 +89,20 @@ async function loadCurrentProjectPath(): Promise<string | null> {
 
 export interface FreshChatTarget {
   projectPath: string | null;
-  mainWorktree: AssociationWorktree | null;
+  /** The main worktree, or the checkout of the review the chat is opened over. */
+  place: ChatPlace | null;
 }
 
 export async function loadFreshChatTarget(): Promise<FreshChatTarget | null> {
   const generation = getProjectScopeGeneration();
-  const chosen = showsAllProjects() ? await chooseChatProject() : undefined;
+  const review = openReviewId() ? await loadReviewPlace() : null;
+  const chosen = showsAllProjects() && !review ? await chooseChatProject() : undefined;
   if (chosen === null) return null;
 
   const projectPath = chosen?.path ?? (await loadCurrentProjectPath());
-  const mainWorktree = await loadMainChatWorktree(projectPath);
+  const place = review ?? (await loadMainChatWorktree(projectPath));
 
-  return generation === getProjectScopeGeneration() ? { projectPath, mainWorktree } : null;
+  return generation === getProjectScopeGeneration() ? { projectPath, place } : null;
 }
 
 export async function openFreshChat(): Promise<FreshChatTarget | null> {
@@ -109,20 +115,38 @@ export async function openFreshChat(): Promise<FreshChatTarget | null> {
   }
 
   applyChatIntent("reveal-chat");
-  useChatStore.getState().startFreshSessionInNewTab("New Chat", target.projectPath, target.mainWorktree);
+  useChatStore.getState().startFreshSessionInNewTab("New Chat", target.projectPath, target.place);
   return target;
 }
 
 async function resumeOrStartProjectChat(request: number) {
   const generation = getProjectScopeGeneration();
-  const projectPath = await loadCurrentProjectPath();
-  if (!isCurrentOpen(request)) return;
-  const { activeSessionId, sessions } = useChatStore.getState();
-  const active = activeSessionId ? sessions[activeSessionId] : null;
+  const isCurrent = () => isCurrentOpen(request) && generation === getProjectScopeGeneration();
+  const [projectPath, review] = await Promise.all([loadCurrentProjectPath(), loadReviewPlace()]);
+  if (!isCurrent()) return;
+
+  if (review) {
+    resumeOrStartReviewChat(projectPath, review);
+    return;
+  }
+  if (showsAllProjects()) return;
+  const active = activeChat();
   if (active && projectPathMatches(active.projectPath, projectPath) && hasDurableLocalChatContent(active)) {
     return;
   }
   const mainWorktree = await loadMainChatWorktree(projectPath);
-  if (!isCurrentOpen(request) || generation !== getProjectScopeGeneration()) return;
+  if (!isCurrent()) return;
   useChatStore.getState().startFreshSession("New Chat", projectPath, mainWorktree);
+}
+
+function activeChat() {
+  const { activeSessionId, sessions } = useChatStore.getState();
+  return activeSessionId ? sessions[activeSessionId] : null;
+}
+
+function resumeOrStartReviewChat(projectPath: string | null, place: Required<ChatPlace>) {
+  const active = reviewPlaceOf(activeChat()?.association);
+  if (active?.review.id === place.review.id && active.path === place.path) return;
+
+  useChatStore.getState().openReviewSession(projectPath, place);
 }

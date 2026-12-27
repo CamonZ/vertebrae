@@ -1,9 +1,10 @@
-import { commands, type AssociationEntity, type AssociationResult } from "../../bindings";
+import { commands, type AssociationEntity, type AssociationResult, type LocalChatReviewContext } from "../../bindings";
 import type { ChatMessage } from "../../stores/chatStore";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { cachedAssociationCandidates } from "./candidates";
 import { creationEvidence } from "./creation";
 import { emptyChatAssociation } from "./defaultWorktree";
+import { isReviewContext } from "./review";
 
 export type Worktree = { path: string; branch: string | null };
 
@@ -18,6 +19,8 @@ export type AssociationRecord = {
   repositoryRoot?: string;
   selectedWorktree?: boolean;
   freshProvider?: boolean;
+  /** The review the chat was opened over; it works in the review's checkout. */
+  review?: LocalChatReviewContext;
   lastProcessedAt: string | null;
   processedAtCount: number;
   awaitingWorktree: string[] | null;
@@ -64,7 +67,8 @@ function validAwaitingTicket(pending: unknown): boolean {
 function validCheckoutFields(v: Record<string, unknown>) {
   return ["defaultWorktree", "selectedWorktree", "freshProvider"].every(
     (key) => v[key] === undefined || typeof v[key] === "boolean"
-  ) && (v.repositoryRoot === undefined || typeof v.repositoryRoot === "string");
+  ) && (v.repositoryRoot === undefined || typeof v.repositoryRoot === "string") &&
+    (v.review === undefined || isReviewContext(v.review));
 }
 
 function validRecordFields(v: Record<string, unknown>): boolean {

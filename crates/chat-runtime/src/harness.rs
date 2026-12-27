@@ -6,6 +6,7 @@ use vertebrae_harness::HarnessFactoryConfig;
 use crate::events::LocalChatEventSink;
 use crate::gate::LocalChatGateBinding;
 use crate::permissions::PermissionBridge;
+use crate::review::LocalChatReviewContext;
 use crate::worktree_delta::RecordingTap;
 use vertebrae_core::PermissionMode;
 
@@ -170,6 +171,10 @@ pub struct CreateLocalChatSessionInput {
     #[serde(default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub gate: Option<LocalChatGateBinding>,
+    /// The review of a branch this chat was opened over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub review: Option<LocalChatReviewContext>,
 }
 
 /// The composer's settings for one turn of a live session. Each harness
@@ -252,6 +257,7 @@ pub struct HarnessCreateSessionInput {
     pub provider: Option<LocalChatProviderSelection>,
     pub provider_id: Option<String>,
     pub gate: Option<LocalChatGateBinding>,
+    pub review: Option<LocalChatReviewContext>,
 }
 
 impl CreateLocalChatSessionInput {
@@ -273,6 +279,7 @@ impl CreateLocalChatSessionInput {
             provider,
             provider_id: self.provider_id,
             gate: self.gate,
+            review: self.review,
         }
     }
 }
@@ -282,7 +289,7 @@ impl HarnessCreateSessionInput {
         if self.discussion {
             super::discussion_developer_instructions()
         } else {
-            super::session_developer_instructions(self.gate.as_ref())
+            super::session_developer_instructions(self.gate.as_ref(), self.review.as_ref())
         }
     }
 }
@@ -319,6 +326,7 @@ pub(crate) fn generated_chat_input(tc: &hegel::TestCase) -> HarnessCreateSession
         provider: None,
         provider_id: None,
         gate: None,
+        review: None,
     }
 }
 

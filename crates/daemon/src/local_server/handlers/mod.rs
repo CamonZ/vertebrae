@@ -1010,6 +1010,14 @@ async fn dispatch_inner(
             request,
         } => reviews::open(state, project_id, request).await,
         LocalServerRequest::GetReview { review_id } => reviews::get(state, review_id).await,
+        LocalServerRequest::GetReviewChanges { revision_id } => {
+            reviews::changes(state, revision_id).await
+        }
+        LocalServerRequest::SetChunkReviewed {
+            review_id,
+            fingerprint,
+            reviewed,
+        } => reviews::set_reviewed(state, review_id, fingerprint, reviewed).await,
         LocalServerRequest::DeleteReview { review_id } => reviews::delete(state, review_id).await,
         LocalServerRequest::RemoveReviewWorktree {
             review_id,

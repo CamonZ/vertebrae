@@ -1413,6 +1413,26 @@ The Attention page keeps its order while the pointer or focus is in the list
 (`useHeldSections`) and offers **Show N changes** instead of moving rows.
 Elapsed times share one minute clock (`useMinuteClock`).
 
+## Reviews
+
+`pages/review` is a review's page (`/reviews/:reviewId`, `reviewRoutes.ts`). It
+reads a branch without a chat, with the same parts as the Changes panel:
+`useHunkWalk`, `ChangesQueue`, `HunkWalk` and `AllChangesView`. They take
+steps, a place and marks, and do not know where those come from. The Changes
+panel keeps its marks in local storage (`useReviewedSteps`); a review's are
+saved by the daemon (`useReviewMarks`).
+
+- **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark, as in the panel.
+  ↑/↓, Page Up/Down and Space scroll the diff. The page takes focus when it is
+  ready, so none of them needs a click first.
+- **When the branch moves,** `branch_review_changed` reads the review again. The
+  shown revision stays until the next is cut and parsed, then they are swapped
+  in one step. `reviewPlace.ts` keeps the reader on the same chunk and line.
+  If the chunk is gone, they go to what its file has in the same gap, else to
+  the next chunk.
+- A revision never changes, so its changes are cached by revision ID and
+  nothing invalidates them.
+
 ## Changes view filesystem refresh
 
 The Changes view opens with **Whole branch** selected: the current worktree

@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -252,6 +252,14 @@ BEGIN
 END;
 "#;
 
+const SCHEMA_V5: &str = r#"
+CREATE TABLE IF NOT EXISTS review_marks (
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    PRIMARY KEY (review_id, fingerprint)
+) WITHOUT ROWID;
+"#;
+
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
@@ -295,6 +303,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA_V4)?;
         tx.pragma_update(None, "user_version", 4_u32)?;
+        tx.commit()?;
+    }
+
+    if current < 5 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA_V5)?;
+        tx.pragma_update(None, "user_version", 5_u32)?;
         tx.commit()?;
     }
 

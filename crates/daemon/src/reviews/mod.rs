@@ -30,7 +30,8 @@ use vertebrae_chat_runtime::store::{
 use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_worktree_changes::capture::{self, Capture};
 use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
-use vertebrae_worktree_changes::chunks::{ChangeChunk, chunks};
+use vertebrae_worktree_changes::chunks::{ChangeChunk, changes, chunks};
+use vertebrae_worktree_changes::comparison::WorktreeChanges;
 use vertebrae_worktree_changes::git::{GitError, Limits, status};
 
 use crate::config::ProjectEntry;
@@ -103,6 +104,18 @@ pub struct BranchReviewDetail {
     pub review: ReviewRecord,
     pub worktree: Option<ReviewWorktree>,
     pub chunks: Vec<ChangeChunk>,
+    /// Fingerprints marked reviewed. Some may have no chunk now.
+    pub reviewed: Vec<String>,
+}
+
+/// What a revision changes, as the Changes view reads it. A revision's
+/// never change.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ReviewChanges {
+    /// A checkout to read both sides of a file from, by the comparison's
+    /// commits. It need not have the review's branch checked out.
+    pub root: String,
+    pub changes: WorktreeChanges,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -129,7 +142,8 @@ pub enum RemovalRefusal {
     Git { message: String },
 }
 
-/// Pushed when a review is opened, gets a revision or a worktree, or goes.
+/// Pushed when a review is opened, gets a revision, a worktree or a mark, or
+/// goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchReviewChanged {
@@ -336,10 +350,11 @@ impl ReviewService {
 
     pub async fn get(&self, review_id: String) -> Result<BranchReviewDetail, ReviewError> {
         let store = self.store.clone();
-        let (review, chunks) = blocking(move || {
+        let (review, chunks, reviewed) = blocking(move || {
             let review = known(&store, &review_id)?;
             let chunks = store.review_chunks(&review.revision.id)?;
-            Ok::<_, ReviewError>((review, chunks))
+            let reviewed = store.review_marks(&review_id)?;
+            Ok::<_, ReviewError>((review, chunks, reviewed))
         })
         .await?;
         let checkouts = self.checkouts(&review.project_id).await;
@@ -348,7 +363,55 @@ impl ReviewService {
             worktree: checkouts.of(&review.branch).map(worktree),
             review,
             chunks,
+            reviewed,
         })
+    }
+
+    /// What a revision changes; not found once the revision is gone.
+    pub async fn changes(&self, revision_id: String) -> Result<ReviewChanges, ReviewError> {
+        let store = self.store.clone();
+        let (review, revision) = blocking(move || {
+            let revision = store
+                .review_revision(&revision_id)?
+                .ok_or_else(|| ReviewError::NotFound(format!("No revision {revision_id}")))?;
+            Ok::<_, ReviewError>((known(&store, &revision.review_id)?, revision))
+        })
+        .await?;
+        let main = self.main_checkout(&review.project_id).await?;
+
+        blocking(move || {
+            Ok::<_, ReviewError>(ReviewChanges {
+                changes: changes(&main, &revision.capture)?,
+                root: main.to_string_lossy().into_owned(),
+            })
+        })
+        .await
+    }
+
+    /// Mark the chunks with this fingerprint reviewed, or unread again.
+    pub async fn set_reviewed(
+        &self,
+        review_id: String,
+        fingerprint: String,
+        reviewed: bool,
+    ) -> Result<(), ReviewError> {
+        if fingerprint.len() != 16 || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(ReviewError::Invalid(format!(
+                "Not a chunk's fingerprint: {fingerprint}"
+            )));
+        }
+        let store = self.store.clone();
+        let (review, moved) = blocking(move || {
+            let review = known(&store, &review_id)?;
+            let moved = store.set_review_mark(&review_id, &fingerprint, reviewed)?;
+            Ok::<_, ReviewError>((review, moved))
+        })
+        .await?;
+        if moved {
+            self.changed(&review, BranchReviewChange::Updated);
+        }
+
+        Ok(())
     }
 
     /// Delete a review and its revisions. Its branch and worktree stay.

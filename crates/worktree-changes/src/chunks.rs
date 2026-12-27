@@ -8,6 +8,7 @@ use vertebrae_syntax::semantic::{DeclarationDiff, LineSpan, ScopeSegment, Semant
 use crate::capture::Capture;
 use crate::comparison::{
     self, ComparisonEndpoint, ComparisonRequest, ComparisonSnapshot, DiffTotals, WorktreeChange,
+    WorktreeChanges,
 };
 use crate::git::{self, GitError, MarkerReason};
 use crate::patch::FileStatus;
@@ -28,9 +29,9 @@ pub struct ChangeChunk {
     pub lines: Option<LineSpan>,
 }
 
-/// Every chunk between the capture's merge base and its files, in walk
-/// order. Reads only what the capture holds, never the files on disk.
-pub fn chunks(root: &Path, capture: &Capture) -> Result<Vec<ChangeChunk>, GitError> {
+/// Every change between the capture's merge base and its files. Reads only
+/// what the capture holds, never the files on disk.
+pub fn changes(root: &Path, capture: &Capture) -> Result<WorktreeChanges, GitError> {
     let mut changes = comparison::load_comparison(
         root,
         ComparisonRequest {
@@ -40,6 +41,14 @@ pub fn chunks(root: &Path, capture: &Capture) -> Result<Vec<ChangeChunk>, GitErr
         },
     )?;
     list_omitted(root, capture, &mut changes.files)?;
+    name_contents(root, capture, &mut changes.files)?;
+
+    Ok(changes)
+}
+
+/// Every chunk of the capture's changes, in walk order.
+pub fn chunks(root: &Path, capture: &Capture) -> Result<Vec<ChangeChunk>, GitError> {
+    let changes = changes(root, capture)?;
 
     Ok(changes
         .files
@@ -80,8 +89,39 @@ fn list_omitted(
                 patch: String::new(),
                 totals: DiffTotals::default(),
                 marker: Some(MarkerReason::TooLarge),
+                content: Some(format!("{} bytes", omitted.size)),
             },
         );
+    }
+
+    Ok(())
+}
+
+/// Name both sides of each file without a patch by their blobs.
+fn name_contents(
+    root: &Path,
+    capture: &Capture,
+    files: &mut [WorktreeChange],
+) -> Result<(), GitError> {
+    let mut unnamed = files
+        .iter_mut()
+        .filter(|file| file.marker.is_some() && file.content.is_none())
+        .peekable();
+    if unnamed.peek().is_none() {
+        return Ok(());
+    }
+    let repo = git::repository(root)?;
+    let tree = |commit: &str| repo.find_commit(git2::Oid::from_str(commit)?)?.tree();
+    let (base, tip) = (tree(&capture.merge_base)?, tree(capture.tip())?);
+    let blob = |tree: &git2::Tree<'_>, path: &str| {
+        tree.get_path(Path::new(path))
+            .map(|entry| entry.id().to_string())
+            .unwrap_or_default()
+    };
+
+    for file in unnamed {
+        let old = file.old_path.as_deref().unwrap_or(&file.path);
+        file.content = Some(format!("{}..{}", blob(&base, old), blob(&tip, &file.path)));
     }
 
     Ok(())

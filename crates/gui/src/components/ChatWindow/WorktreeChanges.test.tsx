@@ -33,7 +33,7 @@ vi.mock("./workspace/AllChangesView", () => ({
       <div data-testid="all-diffs">
         {files.map((file) => (
           <section key={file.path} aria-label={`Diff for ${file.path}`}>
-            <button type="button" onClick={() => { onOpen(file.path); }}>Open diff {file.path}</button>
+            <button type="button" onClick={() => { onOpen?.(file.path); }}>Open diff {file.path}</button>
           </section>
         ))}
       </div>

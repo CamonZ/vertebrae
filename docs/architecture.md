@@ -458,10 +458,10 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
 through the local server (`list_reviews`, `open_review`, `get_review`,
-`delete_review`, `remove_review_worktree`, `list_review_branches`,
-`fetch_review_branches`, `measure_review_branch`, and the
-`branch_review_changed` event). A project has one review per branch, and opening
-it again returns it.
+`get_review_changes`, `set_chunk_reviewed`, `delete_review`,
+`remove_review_worktree`, `list_review_branches`, `fetch_review_branches`,
+`measure_review_branch`, and the `branch_review_changed` event). A project has
+one review per branch, and opening it again returns it.
 
 - **Revisions** hold the merge base, HEAD, a snapshot of uncommitted work and
   the walk's chunks (`crates/worktree-changes`: `capture`, `chunks`). The
@@ -479,6 +479,16 @@ it again returns it.
   remote-tracking refs of branches deleted there, and writes nothing else but
   `vertebrae-fetched` in the common git directory: its time is when the remotes
   were last fetched, because git empties `FETCH_HEAD` when a fetch fails.
+- **Changes.** `get_review_changes` gives a revision's files and patches, read
+  from Git in the main checkout, so they can be read after the review's own
+  worktree is gone. A file without a patch (binary, too large) names its
+  contents in `WorktreeChange.content`, so new contents are a new chunk.
+- **Reviewed marks** (`review_marks`) belong to the review, by chunk
+  fingerprint: the path and the changed lines, without line numbers or context.
+  A chunk whose content changes is unread; one that only moves keeps its mark.
+  Marks are kept when their chunk goes, so a chunk that comes back, after a
+  revert or a stash, is still read. `ReviewRecord.reviewed_count` counts the
+  current revision's chunks that are marked.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<project slug>-<ticket short id>` when the branch names a ticket

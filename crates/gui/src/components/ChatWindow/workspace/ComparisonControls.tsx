@@ -1,11 +1,10 @@
 import type { RefObject } from "react";
 import type { ComparisonEndpoint } from "../../../bindings";
+import { shortRef } from "../../../utils/gitRef";
 import { ComparisonSelect } from "./ComparisonSelect";
 import type { ComparisonChoices } from "./useComparisonChoices";
 
 export type DiffStyle = "unified" | "split";
-
-const shortRef = (name: string) => name.replace(/^refs\/(heads|remotes)\//, "");
 
 /**
  * The worktree's base and target selects (each only reports a known

@@ -168,6 +168,16 @@ async fn reviews_are_served_and_their_changes_pushed() {
         refused["data"]["value"],
         json!({ "kind": "refused", "reason": { "kind": "uncommitted_work", "paths": ["new.txt"], "total": 1 } })
     );
+    let fingerprint = "0123456789abcdef";
+    let mark = json!({ "review_id": review_id, "fingerprint": fingerprint, "reviewed": true });
+    rpc(&server, "set_chunk_reviewed", mark).await;
+    let detail = rpc(&server, "get_review", by_id.clone()).await;
+    assert_eq!(detail["data"]["value"]["reviewed"], json!([fingerprint]));
+    let revision = json!({ "revision_id": detail["data"]["value"]["review"]["revision"]["id"] });
+    let read = rpc(&server, "get_review_changes", revision).await;
+    assert_eq!(read["data"]["value"]["root"], json!(root.join("app")));
+    assert!(read["data"]["value"]["changes"]["files"].is_array());
+
     let removed = rpc(&server, "remove_review_worktree", remove(true)).await;
     assert_eq!(removed["data"]["value"], json!({ "kind": "removed" }));
 
@@ -196,6 +206,8 @@ fn the_typescript_export_has_the_review_types() {
         "ReviewBranches",
         "BranchReviewDetail",
         "BranchReviewChanged",
+        "ReviewChanges",
+        "LocalChatReviewContext",
         "OpenReviewRequest",
         "WorktreeRemoval",
         "RemovalRefusal",

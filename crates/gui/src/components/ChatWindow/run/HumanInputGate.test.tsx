@@ -157,6 +157,23 @@ describe("HumanInputGate", () => {
     });
   });
 
+  it("keeps Resolve last when Stop and Answer directly arrive after it", async () => {
+    const actions = () =>
+      [...required(screen.getByTestId("human-input-gate-resolve").parentElement).children].map((button) => button.getAttribute("data-testid"));
+    queryClient.clear();
+    draftCommands.getHumanInputDraft.mockResolvedValue({
+      status: "ok",
+      data: { execution_id: EXEC.id, values: {}, missing: [], invalid: [], complete: false },
+    });
+    const context = makeContext({ artifact: "approval", fields: FIELDS });
+    const { rerender } = render(<HumanInputGate context={context} onStop={vi.fn()} />);
+    expect(actions()).toEqual(["human-input-gate-resolve"]);
+
+    rerender(<HumanInputGate context={context} stoppable onStop={vi.fn()} />);
+    await screen.findByTestId("human-input-gate-answer-directly");
+    expect(actions()).toEqual(["human-input-gate-stop", "human-input-gate-answer-directly", "human-input-gate-resolve"]);
+  });
+
   it("shows that the gate chat is opening until it has opened", async () => {
     const user = userEvent.setup();
     let opened!: () => void;

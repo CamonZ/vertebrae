@@ -10,6 +10,14 @@ const PROJECT: &str = "p1";
 /// Not what the main checkout's directory is called.
 const SLUG: &str = "atlas";
 
+fn project_at(root: &Path) -> ProjectEntry {
+    ProjectEntry {
+        slug: SLUG.into(),
+        project_id: PROJECT.into(),
+        path: root.join("app").to_str().unwrap().into(),
+    }
+}
+
 /// A project's main checkout on `main`, cloned from a remote holding
 /// `main` and `remote-only`, with a local branch `feature`.
 struct World {
@@ -23,11 +31,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let store = LocalChatStore::open(root.join("local-chat.db")).unwrap();
-        let project = ProjectEntry {
-            slug: SLUG.into(),
-            project_id: PROJECT.into(),
-            path: root.join("app").to_str().unwrap().into(),
-        };
+        let project = project_at(&root);
         let (events, receiver) = broadcast::channel(EVENT_CAPACITY);
         let world = Self {
             service: ReviewService::new(
@@ -627,6 +631,185 @@ async fn settle(done: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("the watcher did not notice");
+}
+
+#[tokio::test]
+async fn marks_survive_a_restart_on_a_branch_with_no_pr() {
+    let mut world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    assert_eq!(opened.review.pr, None);
+    assert_eq!(world.change().await, BranchReviewChange::Opened);
+    write(&path_of(&opened), "new.txt", "new\n");
+    let review = world.open("feature").await.unwrap().review;
+    assert_eq!(world.change().await, BranchReviewChange::Updated);
+    let detail = world.service.get(review.id.clone()).await.unwrap();
+    let fingerprint = detail.chunks[0].fingerprint.clone();
+
+    let mark = world
+        .service
+        .set_reviewed(review.id.clone(), fingerprint.clone(), true);
+    mark.await.unwrap();
+    assert_eq!(world.change().await, BranchReviewChange::Updated);
+
+    let store = LocalChatStore::open(world.root().join("local-chat.db")).unwrap();
+    let project = project_at(&world.root());
+    let restarted = ReviewService::new(
+        store,
+        Arc::new(move |_| Some(project.clone())),
+        broadcast::channel(EVENT_CAPACITY).0,
+    );
+    let detail = restarted.get(review.id).await.unwrap();
+    assert_eq!(detail.reviewed, [fingerprint]);
+    assert_eq!(detail.review.reviewed_count, 1);
+}
+
+#[tokio::test]
+async fn only_a_fingerprint_of_a_known_review_can_be_marked() {
+    let world = World::new();
+    let id = world.open("feature").await.unwrap().review.id;
+    let mark = |id: &str, fingerprint: &str| {
+        world
+            .service
+            .set_reviewed(id.into(), fingerprint.into(), true)
+    };
+
+    let error = mark(&id, "a.rs").await.unwrap_err();
+    assert_eq!(error.code(), "invalid");
+    let error = mark("gone", "0123456789abcdef").await.unwrap_err();
+    assert_eq!(error.code(), "not_found");
+}
+
+#[tokio::test]
+async fn a_revisions_changes_are_its_chunks_and_outlive_the_worktree() {
+    let world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    let path = path_of(&opened);
+    write(&path, "a.rs", "fn a() -> u32 {\n    2\n}\n");
+    write(&path, "image.bin", "\0");
+    let review = world.open("feature").await.unwrap().review;
+    git(
+        &world.app(),
+        &["worktree", "remove", "--force", path.to_str().unwrap()],
+    );
+
+    let read = world.service.changes(review.revision.id.clone()).await;
+
+    let read = read.unwrap();
+    assert_eq!(read.root, world.app().to_str().unwrap());
+    let walked: Vec<_> = read
+        .changes
+        .files
+        .iter()
+        .flat_map(vertebrae_worktree_changes::walk::steps)
+        .map(|step| step.fingerprint)
+        .collect();
+    let chunks = world.service.get(review.id).await.unwrap().chunks;
+    let recorded: Vec<_> = chunks.into_iter().map(|chunk| chunk.fingerprint).collect();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(walked, recorded);
+    let error = world.service.changes("gone".into()).await.unwrap_err();
+    assert_eq!(error.code(), "not_found");
+}
+
+/// Three lines far enough apart to be a chunk each, and a binary file.
+const PLACES: usize = 4;
+
+#[derive(Debug, Clone)]
+enum Reading {
+    /// Give a place this content; 0 is what the base has.
+    Edit(usize, u8),
+    Commit,
+    Rebase,
+    Mark(usize, bool),
+}
+
+fn reading() -> impl Strategy<Value = Reading> {
+    prop_oneof![
+        4 => (0..PLACES, 0..3_u8).prop_map(|(place, content)| Reading::Edit(place, content)),
+        1 => Just(Reading::Commit),
+        1 => Just(Reading::Rebase),
+        4 => (0..PLACES, prop::bool::weighted(0.8)).prop_map(|(place, on)| Reading::Mark(place, on)),
+    ]
+}
+
+/// The text file with its places' contents, under `above` lines from main.
+fn text(above: usize, contents: &[u8; PLACES]) -> String {
+    let upstream = (0..above).map(|line| format!("upstream {line}\n"));
+    let own = (0..45).map(|line| match (line % 15, contents[line / 15]) {
+        (10, content @ 1..) => format!("place {} content {content}\n", line / 15),
+        _ => format!("line {line}\n"),
+    });
+    upstream.chain(own).collect()
+}
+
+fn write_places(path: &Path, above: usize, contents: &[u8; PLACES]) {
+    write(path, "places.txt", &text(above, contents));
+    write(path, "z.bin", &format!("\0{}", contents[PLACES - 1]));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, max_shrink_iters: 40, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn exactly_the_chunks_whose_content_was_read_are_reviewed(
+        steps in prop::collection::vec(reading(), 1..14)
+    ) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let world = World::new();
+            let (mut above, mut contents) = (0, [0; PLACES]);
+            write_places(&world.app(), above, &contents);
+            commit(&world.app(), "places");
+            git(&world.app(), &["branch", "-f", "feature", "main"]);
+            let path = path_of(&world.open("feature").await.unwrap());
+            // Every place and content read, whatever is there now.
+            let mut read = std::collections::HashSet::new();
+
+            for step in steps {
+                let before = world.open("feature").await.unwrap().review;
+                let chunks = world.service.get(before.id.clone()).await.unwrap().chunks;
+                let shown: Vec<usize> = (0..PLACES).filter(|place| contents[*place] > 0).collect();
+                match step {
+                    Reading::Edit(place, content) => {
+                        contents[place] = content;
+                        write_places(&path, above, &contents);
+                    }
+                    Reading::Commit => commit(&path, "change"),
+                    Reading::Rebase => {
+                        commit(&path, "before rebasing");
+                        above += 1;
+                        write_places(&world.app(), above, &[0; PLACES]);
+                        commit(&world.app(), "main moves");
+                        git(&path, &["rebase", "-q", "main"]);
+                    }
+                    Reading::Mark(place, on) => {
+                        if let Some(at) = shown.iter().position(|shown| *shown == place) {
+                            let fingerprint = chunks[at].fingerprint.clone();
+                            world.service.set_reviewed(before.id.clone(), fingerprint, on).await.unwrap();
+                            if on {
+                                read.insert((place, contents[place]));
+                            } else {
+                                read.remove(&(place, contents[place]));
+                            }
+                        }
+                    }
+                }
+
+                let review = world.open("feature").await.unwrap().review;
+                let detail = world.service.get(review.id.clone()).await.unwrap();
+                let reviewed: Vec<bool> = detail.chunks.iter()
+                    .map(|chunk| detail.reviewed.contains(&chunk.fingerprint))
+                    .collect();
+                let expected: Vec<bool> = (0..PLACES)
+                    .filter(|place| contents[*place] > 0)
+                    .map(|place| read.contains(&(place, contents[place])))
+                    .collect();
+                assert_eq!(reviewed, expected);
+                let count = expected.iter().filter(|read| **read).count();
+                assert_eq!(review.reviewed_count as usize, count);
+            }
+        });
+    }
 }
 
 #[derive(Debug, Clone)]

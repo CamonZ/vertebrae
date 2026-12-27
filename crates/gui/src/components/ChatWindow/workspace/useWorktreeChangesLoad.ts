@@ -1,9 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { backgroundClient } from "../../../background/client";
-import type {
-  BackgroundOutputs,
-  BackgroundTask,
-} from "../../../background/types";
+import type { BackgroundOutputs } from "../../../background/types";
 import {
   commands,
   type LocalLines,
@@ -12,6 +8,7 @@ import {
 } from "../../../bindings";
 import type { WorktreeSnapshot } from "../../thread/toolChange/diffComments";
 import type { ChangesQuery } from "./changesQuery";
+import { parseChanges } from "./parseChanges";
 
 export type LoadState =
   | { status: "loading" }
@@ -124,20 +121,7 @@ export function useWorktreeChangesLoad(
             if (loaded === shownChanges) continue;
 
             const { changes, localWork, localLines } = result.data;
-            const task: Extract<BackgroundTask, { kind: "patch" }> = {
-              kind: "patch",
-              patches: changes.files.map((file) =>
-                file.marker ? "" : file.patch
-              ),
-              review: true,
-            };
-
-            const parsed =
-              typeof Worker === "undefined"
-                ? (
-                    await import("../../thread/toolChange/preparePatches")
-                  ).preparePatches(task)
-                : await backgroundClient.run(task, controller.signal);
+            const parsed = await parseChanges(changes.files, controller.signal);
             if (!current) break;
 
             shownChanges = loaded;

@@ -280,6 +280,7 @@ mod tests {
                     personality: None,
                     initial_prompt: None,
                     gate: None,
+                    review: None,
                     discussion: false,
                 },
             ))
