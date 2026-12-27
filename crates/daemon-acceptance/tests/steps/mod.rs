@@ -14,6 +14,7 @@ pub mod host_notifications;
 pub mod host_reads;
 pub mod host_rollup;
 pub mod host_writes;
+pub mod local_api;
 pub mod mocks;
 pub mod sessions;
 pub mod setup;

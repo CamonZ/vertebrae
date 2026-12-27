@@ -16,9 +16,8 @@ pub async fn configured_daemon_environment(world: &mut DaemonWorld) {
     world.wait_for_daemon_online(&daemon_id).await;
 }
 
-/// Create the scenario project and a pending daemon enrollment.
-/// Returns `(daemon_id, bootstrap_token, project_id)`.
-pub async fn create_project_and_daemon(world: &mut DaemonWorld) -> (String, String, String) {
+/// Create a project for this scenario and return its ID.
+pub async fn create_project(world: &mut DaemonWorld) -> String {
     assert!(
         !world.sacrum_token.is_empty(),
         "VTB_TOKEN must be set for daemon acceptance tests"
@@ -48,9 +47,15 @@ pub async fn create_project_and_daemon(world: &mut DaemonWorld) -> (String, Stri
         .await
         .expect("failed to create sacrum project");
 
-    let project_id = project.id.clone();
+    world.created_project_ids.push(project.id.clone());
+    project.id
+}
+
+/// Create the scenario project and a pending daemon enrollment.
+/// Returns `(daemon_id, bootstrap_token, project_id)`.
+pub async fn create_project_and_daemon(world: &mut DaemonWorld) -> (String, String, String) {
+    let project_id = create_project(world).await;
     world.project_id = Some(project_id.clone());
-    world.created_project_ids.push(project_id.clone());
 
     world.graphql_client = Some(crate::graphql_client_for(
         &world.sacrum_url,
@@ -66,17 +71,19 @@ pub async fn create_project_and_daemon(world: &mut DaemonWorld) -> (String, Stri
         .env
         .insert("VTB_PROJECT_ID".into(), project_id.clone());
 
-    let name = format!("daemon-acc-{}", uuid::Uuid::new_v4());
-    let bootstrap = (**world
-        .graphql_client
-        .as_ref()
-        .expect("graphql client configured"))
-    .clone()
-    .create_daemon(Some(&name))
-    .await
-    .expect("failed to create daemon enrollment");
-    let daemon_id = bootstrap.daemon.id.clone();
+    let (daemon_id, enrollment_token) = create_daemon(world).await;
     world.daemon_id = Some(daemon_id.clone());
-    world.created_daemon_ids.push(daemon_id.clone());
-    (daemon_id, bootstrap.enrollment_token, project_id)
+    (daemon_id, enrollment_token, project_id)
+}
+
+/// Create a pending daemon enrollment. Returns `(daemon_id, bootstrap_token)`.
+pub async fn create_daemon(world: &mut DaemonWorld) -> (String, String) {
+    let name = format!("daemon-acc-{}", uuid::Uuid::new_v4());
+    let bootstrap = world
+        .graphql()
+        .create_daemon(Some(&name))
+        .await
+        .expect("failed to create daemon enrollment");
+    world.created_daemon_ids.push(bootstrap.daemon.id.clone());
+    (bootstrap.daemon.id, bootstrap.enrollment_token)
 }

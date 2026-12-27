@@ -202,10 +202,7 @@ pub async fn reenroll_with_rotated_bootstrap(world: &mut DaemonWorld) {
         .rotated_bootstrap
         .clone()
         .expect("owner rotated credentials");
-    let home = world
-        .standalone_home
-        .clone()
-        .expect("standalone daemon home");
+    let home = world.standalone_daemon().home().to_path_buf();
     world.renewal.reenrollment_log_offset = world.daemon_log().len();
     let mut enroll = Command::new(&world.vtb_daemon_binary)
         .args([
@@ -333,9 +330,9 @@ pub async fn no_socket_attempts(world: &mut DaemonWorld) {
 #[then("the daemon keeps running without restarting")]
 pub async fn keeps_running(world: &mut DaemonWorld) {
     tokio::time::sleep(Duration::from_secs(5)).await;
-    let child = world.daemon.as_mut().expect("daemon was started");
+    let daemon = world.daemon.as_mut().expect("daemon was started");
     assert!(
-        child.try_wait().expect("poll daemon").is_none(),
+        daemon.is_running(),
         "daemon exited instead of waiting for re-enrollment"
     );
     let log = world.daemon_log();
