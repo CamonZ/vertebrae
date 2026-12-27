@@ -43,6 +43,11 @@ struct MadeBranch {
 }
 
 impl Made {
+    /// Whether a worktree was made.
+    pub(super) fn worktree(&self) -> bool {
+        self.path.is_some()
+    }
+
     pub(super) async fn undo(self, main: &Path) {
         if let Some(path) = &self.path {
             undo_worktree(main, path).await;

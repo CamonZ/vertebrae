@@ -89,6 +89,11 @@ impl World {
         )
     }
 
+    /// The changes announced and not yet read.
+    fn announced(&mut self) -> Vec<BranchReviewChanged> {
+        std::iter::from_fn(|| self.events.try_recv().ok()).collect()
+    }
+
     /// The next change announced, within a few seconds.
     async fn change(&mut self) -> BranchReviewChange {
         tokio::time::timeout(Duration::from_secs(20), self.events.recv())
@@ -238,6 +243,54 @@ async fn a_worktree_whose_directory_is_gone_is_made_again() {
 
     assert_eq!(again.review.id, first.review.id);
     assert!(path_of(&again).join("a.rs").exists());
+}
+
+#[tokio::test]
+async fn a_worktree_made_again_is_announced_without_the_watcher() {
+    let mut world = World::new();
+    let first = world.open("feature").await.unwrap();
+    let path = path_of(&first);
+    world
+        .service
+        .remove_worktree(first.review.id.clone(), false)
+        .await
+        .unwrap();
+    assert!(!path.exists());
+    world.announced();
+
+    let again = world.open("feature").await.unwrap();
+
+    assert_eq!(again.review, first.review);
+    assert_eq!(path_of(&again), world.root().join("atlas-feature"));
+    let updated = BranchReviewChanged {
+        project_id: PROJECT.into(),
+        review_id: first.review.id,
+        change: BranchReviewChange::Updated,
+    };
+    assert_eq!(world.announced(), [updated]);
+
+    world.open("feature").await.unwrap();
+    assert_eq!(world.announced(), [], "nothing changed");
+}
+
+#[tokio::test]
+async fn a_worktree_made_again_with_a_new_revision_is_announced_once() {
+    let mut world = World::new();
+    let first = world.open("feature").await.unwrap();
+    let path = path_of(&first);
+    write(&path, "new.txt", "new\n");
+    commit(&path, "new");
+    git(
+        &world.app(),
+        &["worktree", "remove", path.to_str().unwrap()],
+    );
+    world.announced();
+
+    let again = world.open("feature").await.unwrap();
+
+    assert_ne!(again.review.revision.number, first.review.revision.number);
+    let changes: Vec<_> = world.announced().iter().map(|event| event.change).collect();
+    assert_eq!(changes, [BranchReviewChange::Updated]);
 }
 
 #[tokio::test]
@@ -610,7 +663,7 @@ async fn the_watcher_follows_commits_edits_and_worktrees() {
     git(&path, &["checkout", "-q", "new.txt"]);
     settle(|| current().capture.snapshot.is_none()).await;
 
-    while world.events.try_recv().is_ok() {}
+    world.announced();
     git(
         &world.app(),
         &["worktree", "remove", path.to_str().unwrap()],
