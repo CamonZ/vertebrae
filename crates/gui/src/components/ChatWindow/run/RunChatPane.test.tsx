@@ -187,6 +187,23 @@ describe("RunPaneWindow", () => {
     expect(beside).toHaveBeenCalledWith(sessionId, expect.objectContaining({ id: "pane-run", runId: "run-1" }));
   });
 
+  it("shows the gate chat pane beside the run pane before resolveGateInChat finishes kickoff", async () => {
+    mocks.runs = [createMockTaskRun({ id: "run-1", task_id: "task-1", status: "waiting" })];
+    mocks.gate = { run: mocks.runs[0] };
+    const sessionId = useChatStore.getState().openSession("Gate", "/repo");
+    let finish!: (value: string | null) => void;
+    mocks.resolveGateInChat.mockImplementation((_ctx: unknown, options?: { onSessionOpened?: (id: string) => void }) => {
+      options?.onSessionOpened?.(sessionId);
+      return new Promise<string | null>((resolve) => { finish = resolve; });
+    });
+    const beside = vi.spyOn(useChatStore.getState(), "showSessionBesideRunPane");
+    renderPane();
+
+    fireEvent.click(screen.getByText("Resolve"));
+    expect(beside).toHaveBeenCalledWith(sessionId, expect.objectContaining({ id: "pane-run", runId: "run-1" }));
+    await act(async () => { finish(sessionId); await Promise.resolve(); });
+  });
+
   it("shows readable task keys on the run pane task chip while keeping run IDs as UUID prefixes", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

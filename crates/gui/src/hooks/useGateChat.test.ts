@@ -4,9 +4,12 @@ import { phaseOf, type ChatSession } from "../chat/chatSession";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { clearPersistedLocalChatSessions, listPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { useChatStore } from "../stores/chatStore";
+import { useNotificationStore } from "../stores/notificationStore";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
+import { initializeProjectScope } from "../stores/projectSelection";
 import { GATE_CHAT_KICKOFF, GATE_CHAT_RECOVERY_KICKOFF } from "../utils/gateChat";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
+import { setDaemonConnectionStateForTest } from "./useDaemonConnectionState";
 import { refreshGateChat, resolveGateInChat } from "./useGateChat";
 import { routeChatOwner } from "./localChatEventBridge";
 import { chatView } from "./localChatView";
@@ -50,6 +53,9 @@ const resetState = () => {
   vi.clearAllMocks();
   localStorage.clear();
   clearPersistedLocalChatSessions();
+  initializeProjectScope(null);
+  setDaemonConnectionStateForTest(null);
+  useNotificationStore.getState().clearNotifications();
   useChatStore.setState({
     sessions: {},
     activeSessionId: null,
@@ -94,6 +100,49 @@ describe("useGateChat", () => {
     expect(await opening).toBeNull();
     expect(mocks.getProjects).toHaveBeenCalledTimes(1);
     expect(mocks.createLocalChatSession).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a notification when gateProjectPath fails", async () => {
+    const run = { ...ctx().run, project_id: "owner" };
+    mocks.getProjects.mockResolvedValue({ status: "error", error: "rpc down" });
+    expect(await resolveGateInChat(ctx({ run }))).toBeNull();
+    expect(useNotificationStore.getState().notifications.at(-1)?.message).toContain("Could not load saved projects");
+  });
+
+  it("opens the gate session immediately and waits for reconnecting->connected before kickoff", async () => {
+    setDaemonConnectionStateForTest({ kind: "reconnecting", attempt: 1 });
+    let openedSessionId: string | null = null;
+    const onSessionOpened = vi.fn((id: string) => { openedSessionId = id; });
+
+    const opening = resolveGateInChat(ctx(), { onSessionOpened });
+    await vi.waitFor(() => { expect(onSessionOpened).toHaveBeenCalledTimes(1); });
+    expect(openedSessionId).not.toBeNull();
+    expect(mocks.createLocalChatSession).not.toHaveBeenCalled();
+
+    setDaemonConnectionStateForTest({ kind: "connected", epoch: 1 });
+    const resolvedId = await opening;
+    expect(resolvedId).toBe(openedSessionId);
+    expect(mocks.createLocalChatSession).toHaveBeenCalledTimes(1);
+    expect(mocks.createLocalChatSession.mock.calls[0]?.[0]).toMatchObject({ initial_prompt: GATE_CHAT_KICKOFF });
+  });
+
+  it("aborts a reconnecting kickoff on connection replacement and reports an error for unavailable daemon", async () => {
+    setDaemonConnectionStateForTest({ kind: "reconnecting", attempt: 1 });
+    const onSessionOpened = vi.fn();
+    const opening = resolveGateInChat(ctx(), { onSessionOpened });
+    await vi.waitFor(() => { expect(onSessionOpened).toHaveBeenCalledTimes(1); });
+    resetProjectScopedStores();
+    expect(await opening).toBeNull();
+    expect(mocks.createLocalChatSession).not.toHaveBeenCalled();
+
+    resetState();
+    setDaemonConnectionStateForTest({ kind: "unavailable", reason: "daemon down" });
+    const opened: string[] = [];
+    const id = await resolveGateInChat(ctx(), { onSessionOpened: (s) => { opened.push(s); } });
+    if (!id) throw new Error("Expected gate chat");
+    expect(id).toBe(opened[0]);
+    expect(mocks.createLocalChatSession).not.toHaveBeenCalled();
+    expect(getSession(id).messages.some((m) => m.kind === "error" && m.message.includes("disconnected"))).toBe(true);
   });
 
   it("rejects missing/ambiguous projects and retires pending draft reads on project switch", async () => {
