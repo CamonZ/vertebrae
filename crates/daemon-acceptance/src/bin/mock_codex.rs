@@ -9,7 +9,12 @@
 //! `thread/fork` accept only threads this server created and still holds;
 //! like Codex without a rollout, any other id gets `-32600 no rollout found
 //! for thread id <id>`. An envelope with `discard_session` drops its thread
-//! once the turn ends.
+//! once the turn ends. Each created thread is appended with its working
+//! directory to `codex_threads.jsonl` in `MOCK_CAPTURE_DIR`.
+//!
+//! `codex exec` runs a title inference scripted by a quoted chat message (see
+//! `daemon_acceptance::scripted_title`), writing its stdout fixture to the
+//! `--output-last-message` file. An unscripted `exec` is unsupported.
 
 use std::{
     collections::HashSet,
@@ -75,6 +80,10 @@ async fn main() {
         return;
     }
 
+    if args.get(1).is_some_and(|arg| arg == "exec") {
+        infer_title(&args);
+    }
+
     let daemon_command = args
         .windows(3)
         .find(|window| window[0] == "app-server" && window[1] == "daemon")
@@ -94,6 +103,31 @@ async fn main() {
 fn is_model_discovery(args: &[String]) -> bool {
     args.windows(3)
         .any(|window| window[0] == "debug" && window[1] == "models" && window[2] == "--bundled")
+}
+
+fn infer_title(args: &[String]) -> ! {
+    let prompt = std::io::read_to_string(std::io::stdin()).expect("read title prompt");
+    let output_dir =
+        PathBuf::from(std::env::var_os("MOCK_OUTPUT_DIR").expect("MOCK_OUTPUT_DIR env var"));
+    let state_dir = std::env::var_os("MOCK_CAPTURE_DIR").map(PathBuf::from);
+    let title = daemon_acceptance::scripted_title(&prompt, &output_dir, state_dir.as_deref())
+        .expect("mock-codex exec supports only scripted title inference");
+
+    if let Some(fixture) = &title.stdout_file {
+        let last_message = args
+            .windows(2)
+            .find(|window| window[0] == "--output-last-message")
+            .map(|window| window[1].as_str())
+            .expect("title inference names its output file");
+        std::fs::copy(resolve_fixture(&output_dir, fixture), last_message)
+            .expect("write the last message");
+    }
+    if let Some(fixture) = &title.stderr_file {
+        let stderr = std::fs::read_to_string(resolve_fixture(&output_dir, fixture))
+            .expect("read title stderr fixture");
+        eprint!("{stderr}");
+    }
+    std::process::exit(title.exit_code)
 }
 
 fn print_model_catalog() {
@@ -247,6 +281,10 @@ where
             }
             "thread/start" => {
                 let thread = threads.create();
+                capture(
+                    "codex_threads.jsonl",
+                    &json!({"thread": thread, "cwd": request.pointer("/params/cwd")}),
+                );
                 send_response(
                     &mut socket,
                     id,
@@ -427,17 +465,11 @@ async fn emit_script<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 fn capture_request(request: &Value) {
-    let Some(dir) = std::env::var_os("MOCK_CAPTURE_DIR") else {
-        return;
-    };
-    let dir = Path::new(&dir);
-    std::fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
-    let path = dir.join("codex_requests.jsonl");
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .unwrap_or_else(|error| panic!("open {}: {error}", path.display()));
-    writeln!(file, "{request}").expect("write Codex request capture");
+    capture("codex_requests.jsonl", request);
+}
+
+fn capture(file: &str, record: &Value) {
+    if let Some(dir) = std::env::var_os("MOCK_CAPTURE_DIR") {
+        daemon_acceptance::append_capture(Path::new(&dir), file, record);
+    }
 }

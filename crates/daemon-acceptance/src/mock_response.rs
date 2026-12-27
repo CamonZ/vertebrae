@@ -48,21 +48,64 @@ pub fn resolve_fixture(base: &Path, relative: &str) -> PathBuf {
     base.join(relative)
 }
 
-pub fn capture_invocation(dir: &Path, args: &[String], append_log: bool) {
+/// Append `record` as one line of `file` in a scenario's `MOCK_CAPTURE_DIR`.
+pub fn append_capture(dir: &Path, file: &str, record: &serde_json::Value) {
     use std::io::Write;
+    fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
+    let path = dir.join(file);
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap_or_else(|error| panic!("open {}: {error}", path.display()));
+    writeln!(log, "{record}").expect("append mock capture");
+}
+
+pub fn capture_invocation(dir: &Path, args: &[String], append_log: bool) {
     fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
     let argv_json = serde_json::to_string(args).expect("argv serialises");
     fs::write(dir.join("argv.json"), &argv_json).expect("write argv.json");
     let cwd = std::env::current_dir().expect("current_dir");
     fs::write(dir.join("cwd.txt"), cwd.to_string_lossy().as_bytes()).expect("write cwd.txt");
+    append_capture(
+        dir,
+        "launches.jsonl",
+        &serde_json::json!({"argv": args, "cwd": cwd}),
+    );
     if append_log {
-        let mut invocations = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("invocations.jsonl"))
-            .expect("open invocations.jsonl");
-        writeln!(invocations, "{argv_json}").expect("append invocations.jsonl");
+        append_capture(dir, "invocations.jsonl", &serde_json::json!(args));
     }
+}
+
+/// The scripted outcome of one title inference, if `prompt` asks for one.
+///
+/// A title prompt quotes the chat's messages, one per line. A message that is
+/// an envelope built with [`MockResponse::with_title`] scripts the title run
+/// as well as its own chat turn, so no state is shared between chats. The
+/// prompt and working directory are appended to `titles.jsonl` in
+/// `state_dir`.
+pub fn scripted_title(
+    prompt: &str,
+    output_dir: &Path,
+    state_dir: Option<&Path>,
+) -> Option<MockEnvelope> {
+    if let Some(dir) = state_dir {
+        let cwd = std::env::current_dir().expect("current_dir");
+        append_capture(
+            dir,
+            "titles.jsonl",
+            &serde_json::json!({"prompt": prompt, "cwd": cwd}),
+        );
+    }
+    let title_file = prompt.lines().find_map(|line| {
+        let message = &line[line.find('{')?..];
+        let envelope: serde_json::Value = serde_json::from_str(message).ok()?;
+        Some(envelope.get("title_file")?.as_str()?.to_owned())
+    })?;
+    let path = resolve_fixture(output_dir, &title_file);
+    let body = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read title script {}: {error}", path.display()));
+    Some(parse_envelope(&body).expect("title script is an envelope"))
 }
 
 pub fn scripted_turn_from_env(raw: &str) -> String {
@@ -201,6 +244,7 @@ pub struct MockResponse {
     stderr_lines: Vec<String>,
     discard_session: bool,
     next: Option<Box<MockResponse>>,
+    title: Option<Box<MockResponse>>,
 }
 
 impl MockResponse {
@@ -218,6 +262,7 @@ impl MockResponse {
             stderr_lines: Vec::new(),
             discard_session: false,
             next: None,
+            title: None,
         }
     }
 
@@ -233,6 +278,13 @@ impl MockResponse {
     /// do not overwrite these.
     pub fn followed_by(mut self, next: MockResponse) -> Self {
         self.next = Some(Box::new(next));
+        self
+    }
+
+    /// Title inference over a chat holding this message plays `title` (see
+    /// [`scripted_title`]), which needs its own step label.
+    pub fn with_title(mut self, title: MockResponse) -> Self {
+        self.title = Some(Box::new(title));
         self
     }
 
@@ -316,14 +368,17 @@ impl MockResponse {
         if self.discard_session {
             envelope["discard_session"] = serde_json::Value::Bool(true);
         }
-        if let Some(next) = self.next {
-            let next_rel = format!("{}.next.json", self.stem);
-            validate_relative_path(&next_rel)?;
-            check_no_prohibited_sequence(&next_rel, "next_file")?;
-            let output_dir = self.output_dir.clone();
-            let next_envelope = next.build()?;
-            write_fixture(&output_dir, &next_rel, &[next_envelope])?;
-            envelope["next_file"] = serde_json::Value::String(next_rel);
+        for (field, suffix, linked) in [
+            ("next_file", "next", self.next),
+            ("title_file", "title", self.title),
+        ] {
+            let Some(linked) = linked else { continue };
+            let rel = format!("{}.{suffix}.json", self.stem);
+            validate_relative_path(&rel)?;
+            check_no_prohibited_sequence(&rel, field)?;
+            let linked_envelope = linked.build()?;
+            write_fixture(&self.output_dir, &rel, &[linked_envelope])?;
+            envelope[field] = serde_json::Value::String(rel);
         }
 
         Ok(serde_json::to_string(&envelope).expect("envelope serialises"))
@@ -619,6 +674,34 @@ mod tests {
         let second: serde_json::Value = serde_json::from_str(&second).unwrap();
         assert_eq!(second["discard_session"], true);
         assert_eq!(scripted_turn(&envelope, &dir, None), envelope);
+    }
+
+    #[test]
+    fn a_title_run_plays_the_script_of_the_message_it_quotes() {
+        let dir = tmp_dir();
+        let state = tmp_dir();
+        let message = MockResponse::new(&dir, "feat", "title", "chat")
+            .with_title(
+                MockResponse::new(&dir, "feat", "title", "title")
+                    .with_exit_code(3)
+                    .with_stderr_line("no title"),
+            )
+            .build()
+            .unwrap();
+        let prompt = format!("Name this chat.\n\nConversation transcript:\n1. {message}");
+        let title = scripted_title(&prompt, &dir, Some(&state)).expect("scripted title");
+        assert_eq!(title.exit_code, 3);
+        assert_eq!(
+            title.stderr_file.as_deref(),
+            Some("feat__title__title.stderr.jsonl")
+        );
+        assert!(scripted_title("1. Review {the} change", &dir, Some(&state)).is_none());
+
+        let captured = fs::read_to_string(state.join("titles.jsonl")).unwrap();
+        let first: serde_json::Value =
+            serde_json::from_str(captured.lines().next().unwrap()).unwrap();
+        assert_eq!(first["prompt"], prompt);
+        assert_eq!(captured.lines().count(), 2);
     }
 
     #[test]

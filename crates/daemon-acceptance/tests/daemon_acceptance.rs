@@ -80,6 +80,9 @@ pub struct DaemonWorld {
     pub local_api: steps::local_api::LocalApiState,
     /// Conversations and anchors used by the review discussion scenarios.
     pub review_discussions: steps::review_discussions::ReviewDiscussionState,
+
+    /// Projects and chats used by the local chat scenarios.
+    pub local_chat: steps::local_chat::LocalChatState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -154,6 +157,8 @@ impl DaemonWorld {
             renewal: Default::default(),
             local_api: Default::default(),
             review_discussions: Default::default(),
+
+            local_chat: Default::default(),
         }
     }
 
