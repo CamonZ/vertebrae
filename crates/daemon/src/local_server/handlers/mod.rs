@@ -7,6 +7,7 @@ mod chat_catalog;
 mod comparison_scoring;
 mod github;
 mod projects;
+mod reviews;
 mod sacrum;
 mod settings;
 
@@ -992,6 +993,17 @@ async fn dispatch_inner(
         LocalServerRequest::ForgetLocalReviewStories { pr } => {
             github::forget_local_review_stories(pr).await
         }
+        LocalServerRequest::ListReviews { project_id } => reviews::list(state, project_id).await,
+        LocalServerRequest::OpenReview {
+            project_id,
+            request,
+        } => reviews::open(state, project_id, request).await,
+        LocalServerRequest::GetReview { review_id } => reviews::get(state, review_id).await,
+        LocalServerRequest::DeleteReview { review_id } => reviews::delete(state, review_id).await,
+        LocalServerRequest::RemoveReviewWorktree {
+            review_id,
+            discard_uncommitted,
+        } => reviews::remove_worktree(state, review_id, discard_uncommitted).await,
     };
 
     match result {

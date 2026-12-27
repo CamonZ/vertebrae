@@ -1,0 +1,395 @@
+//! Reviews of branches and the revisions of each, in `local-chat.db`.
+//!
+//! A project has at most one review per branch, and a review always has a
+//! current revision: its newest. Revisions are written once; the schema
+//! refuses to update one.
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use vertebrae_review_engine::review_story::ReviewStoryPr;
+use vertebrae_syntax::semantic::LineSpan;
+use vertebrae_worktree_changes::capture::{Capture, OmittedFile};
+use vertebrae_worktree_changes::chunks::ChangeChunk;
+
+use super::{LocalChatStore, StoreError};
+
+/// A review of a branch, with its current revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReviewRecord {
+    pub id: String,
+    pub project_id: String,
+    pub branch: String,
+    /// The full name of the ref the branch is compared with.
+    pub base: String,
+    pub ticket_id: Option<String>,
+    pub pr: Option<ReviewStoryPr>,
+    pub revision: ReviewRevision,
+    pub created_at: String,
+    /// When its current revision was made.
+    pub updated_at: String,
+}
+
+/// What a review's branch held at one moment. Never changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReviewRevision {
+    pub id: String,
+    pub review_id: String,
+    /// Counts the review's revisions from 1.
+    pub number: u32,
+    pub capture: Capture,
+    pub chunk_count: u32,
+    pub created_at: String,
+}
+
+/// What to open a review with.
+#[derive(Debug, Clone)]
+pub struct NewReview {
+    pub id: String,
+    pub project_id: String,
+    pub branch: String,
+    pub base: String,
+    pub ticket_id: Option<String>,
+    pub pr: Option<ReviewStoryPr>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewRevision {
+    pub id: String,
+    pub capture: Capture,
+    pub chunks: Vec<ChangeChunk>,
+}
+
+/// What refers to a revision, and so keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionHolder<'a> {
+    Story(&'a str),
+    Finding(&'a str),
+    Discussion(&'a str),
+}
+
+impl<'a> RevisionHolder<'a> {
+    fn parts(self) -> (&'static str, &'a str) {
+        match self {
+            Self::Story(id) => ("story", id),
+            Self::Finding(id) => ("finding", id),
+            Self::Discussion(id) => ("discussion", id),
+        }
+    }
+}
+
+const SELECT_REVISION: &str = "SELECT v.id, v.review_id, v.number, v.merge_base, v.head,
+        v.snapshot, v.omitted_json, v.created_at,
+        (SELECT COUNT(*) FROM review_chunks c WHERE c.revision_id = v.id)";
+
+const SELECT_REVIEW: &str = ", r.id, r.project_id, r.branch, r.base, r.ticket_id, r.pr_json,
+        r.created_at, r.updated_at
+     FROM reviews r
+     JOIN review_revisions v ON v.review_id = r.id
+      AND v.number = (SELECT MAX(number) FROM review_revisions WHERE review_id = r.id)";
+
+fn json_column<T: serde::de::DeserializeOwned>(index: usize, raw: &str) -> rusqlite::Result<T> {
+    serde_json::from_str(raw).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
+    })
+}
+
+fn revision(row: &Row<'_>) -> rusqlite::Result<ReviewRevision> {
+    let omitted: String = row.get(6)?;
+
+    Ok(ReviewRevision {
+        id: row.get(0)?,
+        review_id: row.get(1)?,
+        number: row.get(2)?,
+        capture: Capture {
+            merge_base: row.get(3)?,
+            head: row.get(4)?,
+            snapshot: row.get(5)?,
+            omitted: json_column::<Vec<OmittedFile>>(6, &omitted)?,
+        },
+        created_at: row.get(7)?,
+        chunk_count: row.get(8)?,
+    })
+}
+
+fn review(row: &Row<'_>) -> rusqlite::Result<ReviewRecord> {
+    let pr: Option<String> = row.get(14)?;
+
+    Ok(ReviewRecord {
+        revision: revision(row)?,
+        id: row.get(9)?,
+        project_id: row.get(10)?,
+        branch: row.get(11)?,
+        base: row.get(12)?,
+        ticket_id: row.get(13)?,
+        pr: pr.map(|pr| json_column(14, &pr)).transpose()?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+    })
+}
+
+fn review_where(
+    conn: &Connection,
+    condition: &str,
+    values: &[&dyn rusqlite::ToSql],
+) -> Result<Option<ReviewRecord>, StoreError> {
+    Ok(conn
+        .query_row(
+            &format!("{SELECT_REVISION}{SELECT_REVIEW} WHERE {condition}"),
+            values,
+            review,
+        )
+        .optional()?)
+}
+
+fn insert_revision(
+    conn: &Connection,
+    review_id: &str,
+    revision: &NewRevision,
+    now: &str,
+) -> Result<(), StoreError> {
+    let Capture {
+        merge_base,
+        head,
+        snapshot,
+        omitted,
+    } = &revision.capture;
+    conn.execute(
+        "INSERT INTO review_revisions
+            (id, review_id, number, merge_base, head, snapshot, omitted_json, created_at)
+         VALUES (?1, ?2,
+            (SELECT COALESCE(MAX(number), 0) + 1 FROM review_revisions WHERE review_id = ?2),
+            ?3, ?4, ?5, ?6, ?7)",
+        params![
+            revision.id,
+            review_id,
+            merge_base,
+            head,
+            snapshot,
+            serde_json::to_string(omitted)?,
+            now
+        ],
+    )?;
+
+    let mut insert = conn.prepare(
+        "INSERT INTO review_chunks
+            (revision_id, position, path, fingerprint, scope, start_line, end_line)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for (position, chunk) in revision.chunks.iter().enumerate() {
+        insert.execute(params![
+            revision.id,
+            position as i64,
+            chunk.path,
+            chunk.fingerprint,
+            chunk.scope,
+            chunk.lines.map(|lines| lines.start),
+            chunk.lines.map(|lines| lines.end),
+        ])?;
+    }
+
+    Ok(())
+}
+
+impl LocalChatStore {
+    /// Record a review and its first revision together. Fails, writing
+    /// nothing, when the project already has a review of the branch.
+    pub fn create_review(
+        &self,
+        new: &NewReview,
+        first: &NewRevision,
+        now: &str,
+    ) -> Result<ReviewRecord, StoreError> {
+        let pr = new.pr.as_ref().map(serde_json::to_string).transpose()?;
+
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "INSERT INTO reviews
+                    (id, project_id, branch, base, ticket_id, pr_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                params![
+                    new.id,
+                    new.project_id,
+                    new.branch,
+                    new.base,
+                    new.ticket_id,
+                    pr,
+                    now
+                ],
+            )?;
+            insert_revision(&tx, &new.id, first, now)?;
+            let created = review_where(&tx, "r.id = ?1", &[&new.id])?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            tx.commit()?;
+
+            Ok(created)
+        })
+    }
+
+    /// Make `next` the review's current revision; `None` when the review is
+    /// gone.
+    pub fn add_review_revision(
+        &self,
+        review_id: &str,
+        next: &NewRevision,
+        now: &str,
+    ) -> Result<Option<ReviewRecord>, StoreError> {
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let known = tx.execute(
+                "UPDATE reviews SET updated_at = ?2 WHERE id = ?1",
+                params![review_id, now],
+            )?;
+            if known == 0 {
+                return Ok(None);
+            }
+            insert_revision(&tx, review_id, next, now)?;
+            let updated = review_where(&tx, "r.id = ?1", &[&review_id])?;
+            tx.commit()?;
+
+            Ok(updated)
+        })
+    }
+
+    pub fn review(&self, review_id: &str) -> Result<Option<ReviewRecord>, StoreError> {
+        self.with_conn(|conn| review_where(conn, "r.id = ?1", &[&review_id]))
+    }
+
+    pub fn review_of_branch(
+        &self,
+        project_id: &str,
+        branch: &str,
+    ) -> Result<Option<ReviewRecord>, StoreError> {
+        self.with_conn(|conn| {
+            review_where(
+                conn,
+                "r.project_id = ?1 AND r.branch = ?2",
+                &[&project_id, &branch],
+            )
+        })
+    }
+
+    /// Every review, or one project's, most recently updated first.
+    pub fn reviews(&self, project_id: Option<&str>) -> Result<Vec<ReviewRecord>, StoreError> {
+        self.with_conn(|conn| {
+            let mut select = conn.prepare(&format!(
+                "{SELECT_REVISION}{SELECT_REVIEW}
+                 WHERE ?1 IS NULL OR r.project_id = ?1
+                 ORDER BY r.updated_at DESC, r.id"
+            ))?;
+            let reviews = select
+                .query_map([project_id], review)?
+                .collect::<Result<_, _>>()?;
+
+            Ok(reviews)
+        })
+    }
+
+    /// Every revision still kept of a review, oldest first.
+    pub fn review_revisions(&self, review_id: &str) -> Result<Vec<ReviewRevision>, StoreError> {
+        self.with_conn(|conn| {
+            let mut select = conn.prepare(&format!(
+                "{SELECT_REVISION} FROM review_revisions v
+                 WHERE v.review_id = ?1 ORDER BY v.number"
+            ))?;
+            let revisions = select
+                .query_map([review_id], revision)?
+                .collect::<Result<_, _>>()?;
+
+            Ok(revisions)
+        })
+    }
+
+    /// A revision's chunks in walk order; empty for an unknown revision.
+    pub fn review_chunks(&self, revision_id: &str) -> Result<Vec<ChangeChunk>, StoreError> {
+        self.with_conn(|conn| {
+            let mut select = conn.prepare(
+                "SELECT path, fingerprint, scope, start_line, end_line
+                 FROM review_chunks WHERE revision_id = ?1 ORDER BY position",
+            )?;
+            let chunks = select
+                .query_map([revision_id], |row| {
+                    let start: Option<u32> = row.get(3)?;
+                    let end: Option<u32> = row.get(4)?;
+
+                    Ok(ChangeChunk {
+                        path: row.get(0)?,
+                        fingerprint: row.get(1)?,
+                        scope: row.get(2)?,
+                        lines: start.zip(end).map(|(start, end)| LineSpan { start, end }),
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+
+            Ok(chunks)
+        })
+    }
+
+    /// Keep a revision for as long as `holder` refers to it. Fails when the
+    /// revision is gone.
+    pub fn hold_review_revision(
+        &self,
+        revision_id: &str,
+        holder: RevisionHolder<'_>,
+    ) -> Result<(), StoreError> {
+        let (kind, id) = holder.parts();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO review_revision_holders (revision_id, kind, holder_id)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT DO NOTHING",
+                params![revision_id, kind, id],
+            )?;
+
+            Ok(())
+        })
+    }
+
+    /// `holder` no longer refers to any revision.
+    pub fn release_review_revisions(&self, holder: RevisionHolder<'_>) -> Result<(), StoreError> {
+        let (kind, id) = holder.parts();
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM review_revision_holders WHERE kind = ?1 AND holder_id = ?2",
+                params![kind, id],
+            )?;
+
+            Ok(())
+        })
+    }
+
+    /// Drop the review's revisions that nothing holds and that a newer one
+    /// replaced at or before `replaced_by`. The current one always stays.
+    pub fn prune_review_revisions(
+        &self,
+        review_id: &str,
+        replaced_by: &str,
+    ) -> Result<(), StoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM review_revisions
+                 WHERE review_id = ?1
+                   AND EXISTS (SELECT 1 FROM review_revisions newer
+                        WHERE newer.review_id = ?1
+                          AND newer.number > review_revisions.number
+                          AND newer.created_at <= ?2)
+                   AND NOT EXISTS (SELECT 1 FROM review_revision_holders held
+                        WHERE held.revision_id = review_revisions.id)",
+                params![review_id, replaced_by],
+            )?;
+
+            Ok(())
+        })
+    }
+
+    /// Delete a review and everything it owns; whether there was one.
+    pub fn delete_review(&self, review_id: &str) -> Result<bool, StoreError> {
+        self.with_conn(|conn| {
+            let deleted = conn.execute("DELETE FROM reviews WHERE id = ?1", [review_id])?;
+
+            Ok(deleted > 0)
+        })
+    }
+}

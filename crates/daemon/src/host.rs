@@ -6,10 +6,10 @@
 //! retirement stop only `WorkflowHost` without exiting the daemon or disturbing
 //! live chats.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use vertebrae_chat_intelligence::subscriber::ChatIntelligenceSubscriber;
 use vertebrae_chat_runtime::{
     ChatRuntimeClient, InProcessChatRuntimeClient, LocalChatAnnotationStore, LocalChatEventSink,
@@ -26,6 +26,7 @@ use vertebrae_chat_runtime::{
 
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
 use crate::renewal::ReenrollmentReason;
+use crate::reviews::{BranchReviewChanged, EVENT_CAPACITY, ProjectRoots, ReviewService};
 
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
 ///
@@ -150,12 +151,29 @@ pub fn workflow_host_step(state: WorkflowHostState, event: WorkflowHostEvent) ->
     }
 }
 
+fn configured_project_root(project_id: &str) -> Option<PathBuf> {
+    match vertebrae_sacrum_client::load_config_file() {
+        Ok(config) => config
+            .projects
+            .into_values()
+            .find(|project| project.id == project_id)
+            .map(|project| PathBuf::from(project.path)),
+        Err(error) => {
+            tracing::warn!(%error, "projects not read");
+            None
+        }
+    }
+}
+
 /// Always-on local peer hosting `crates/chat-runtime` and
 /// `crates/chat-intelligence` subscribers.
 pub struct LocalHost {
     catalog_worker: OnceLock<tokio::task::JoinHandle<()>>,
     intelligence_worker: OnceLock<tokio::task::JoinHandle<()>>,
     intelligence: Option<Arc<ChatIntelligenceSubscriber>>,
+    review_worker: OnceLock<tokio::task::JoinHandle<()>>,
+    reviews: Option<Arc<ReviewService>>,
+    review_events: broadcast::Sender<BranchReviewChanged>,
     manager: Arc<LocalChatSessionManager>,
     client: InProcessChatRuntimeClient,
     #[cfg(unix)]
@@ -173,6 +191,15 @@ impl LocalHost {
     /// rooted inside `data_dir` and live annotation events wired into
     /// `InProcessChatRuntimeClient`'s event broadcast and `ConversationStreamHub`.
     pub fn in_data_dir(data_dir: &Path) -> Result<Self, StoreError> {
+        Self::in_data_dir_with_projects(data_dir, Arc::new(configured_project_root))
+    }
+
+    /// [`Self::in_data_dir`], finding projects' directories with `projects`
+    /// instead of in the user's configuration.
+    pub fn in_data_dir_with_projects(
+        data_dir: &Path,
+        projects: ProjectRoots,
+    ) -> Result<Self, StoreError> {
         let store = LocalChatStore::open(data_dir.join(LOCAL_CHAT_DB_FILENAME))?;
         let report = import_legacy_data_dir(&store, &LegacyImportOptions::new(data_dir))?;
         if !report.quarantined.is_empty() {
@@ -192,14 +219,17 @@ impl LocalHost {
             .with_store(store.clone());
         let mut host = Self::with_manager(Arc::new(manager));
         let _ = deferred_sink.set(host.client.event_sink());
+        let reviews = ReviewService::new(store.clone(), projects, host.review_events.clone());
         let intelligence = Arc::new(ChatIntelligenceSubscriber::with_defaults(Arc::new(store)));
         if tokio::runtime::Handle::try_current().is_ok() {
             let rx = host.client.subscribe_events();
             let _ = host
                 .intelligence_worker
                 .set(intelligence.spawn_event_loop(rx));
+            let _ = host.review_worker.set(reviews.spawn_watcher());
         }
         host.intelligence = Some(intelligence);
+        host.reviews = Some(reviews);
         Ok(host)
     }
 
@@ -227,6 +257,9 @@ impl LocalHost {
             catalog_worker: OnceLock::new(),
             intelligence_worker: OnceLock::new(),
             intelligence: None,
+            review_worker: OnceLock::new(),
+            reviews: None,
+            review_events: broadcast::channel(EVENT_CAPACITY).0,
             manager,
             client,
             #[cfg(unix)]
@@ -238,6 +271,15 @@ impl LocalHost {
     /// booted with a local SQLite store.
     pub fn intelligence(&self) -> Option<&Arc<ChatIntelligenceSubscriber>> {
         self.intelligence.as_ref()
+    }
+
+    /// Reviews of branches, if booted with a local SQLite store.
+    pub fn reviews(&self) -> Option<&Arc<ReviewService>> {
+        self.reviews.as_ref()
+    }
+
+    pub fn subscribe_reviews(&self) -> broadcast::Receiver<BranchReviewChanged> {
+        self.review_events.subscribe()
     }
 
     /// Transport-agnostic client for local interactive conversations.
@@ -276,6 +318,9 @@ impl LocalHost {
             self.intelligence_worker
                 .get_or_init(|| intelligence.spawn_event_loop(self.client.subscribe_events()));
         }
+        if let Some(reviews) = &self.reviews {
+            self.review_worker.get_or_init(|| reviews.spawn_watcher());
+        }
         Ok(server)
     }
 
@@ -286,6 +331,9 @@ impl LocalHost {
             worker.abort();
         }
         if let Some(worker) = self.intelligence_worker.get() {
+            worker.abort();
+        }
+        if let Some(worker) = self.review_worker.get() {
             worker.abort();
         }
         if let Some(intelligence) = &self.intelligence {

@@ -53,6 +53,7 @@ vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-review-engine = { path = "../review-engine" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
+vertebrae-syntax = { path = "../syntax" }
 vertebrae-worktree-changes = { path = "../worktree-changes" }
 
 [dev-dependencies]

@@ -1,0 +1,586 @@
+//! Reviews of branches: the only writer of the review store.
+//!
+//! A review names a project's branch. Opening one checks the branch out, and
+//! a revision records what the branch held, uncommitted work included, each
+//! time it moves. Snapshots are kept from `git gc` by refs under
+//! `refs/vertebrae/reviews/<review>/<revision>`.
+//!
+//! Changes to one branch's review happen one at a time, and run to the end
+//! even when the caller stops waiting, so none is left half done.
+
+mod checkout;
+mod error;
+mod git;
+mod locks;
+mod watcher;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::{SecondsFormat, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tokio::sync::broadcast;
+use uuid::Uuid;
+use vertebrae_chat_intelligence::association::get_main_chat_worktree;
+use vertebrae_chat_runtime::store::{
+    LocalChatStore, NewReview, NewRevision, ReviewRecord, ReviewRevision,
+};
+use vertebrae_review_engine::review_story::ReviewStoryPr;
+use vertebrae_worktree_changes::capture::{self, Capture};
+use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
+use vertebrae_worktree_changes::chunks::{ChangeChunk, chunks};
+use vertebrae_worktree_changes::git::{GitError, Limits, status};
+
+pub use error::ReviewError;
+use error::blocking;
+use locks::{Locks, Turn};
+
+/// Changes a slow subscriber may fall behind by.
+pub const EVENT_CAPACITY: usize = 128;
+/// How long a replaced revision nothing refers to is kept, so that a review
+/// of it still under way can land.
+const REPLACED_KEPT: TimeDelta = TimeDelta::hours(2);
+/// Uncommitted paths named when a removal is refused.
+const PATHS_NAMED: usize = 20;
+
+/// Finds a project's directory by the project's ID.
+pub type ProjectRoots = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+/// The branch to review. `remote`, `base`, `ticket_id` and `pr` only matter
+/// to a new review.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+pub struct OpenReviewRequest {
+    pub branch: String,
+    /// The remote to take the branch from when it is not local.
+    #[serde(default)]
+    #[specta(optional)]
+    pub remote: Option<String>,
+    /// The ref to compare with; the repository's default branch without one.
+    #[serde(default)]
+    #[specta(optional)]
+    pub base: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub ticket_id: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub pr: Option<ReviewStoryPr>,
+}
+
+/// Where a review's branch is checked out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ReviewWorktree {
+    pub path: String,
+    /// The project's main checkout, which is never removed.
+    pub main: bool,
+    /// While a rebase runs, no revision is made.
+    pub rebasing: bool,
+}
+
+/// A review and where its branch is checked out now, if anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct BranchReview {
+    pub review: ReviewRecord,
+    pub worktree: Option<ReviewWorktree>,
+}
+
+/// A review with its current revision's chunks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct BranchReviewDetail {
+    pub review: ReviewRecord,
+    pub worktree: Option<ReviewWorktree>,
+    pub chunks: Vec<ChangeChunk>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorktreeRemoval {
+    /// The branch has no worktree now, whether or not it had one.
+    Removed,
+    Refused {
+        reason: RemovalRefusal,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RemovalRefusal {
+    /// Removing it would lose work; the user may confirm that. `paths` names
+    /// the first of `total` files.
+    UncommittedWork { paths: Vec<String>, total: u32 },
+    /// The project's main checkout.
+    MainCheckout,
+    /// A rebase is under way in it.
+    Rebasing,
+    /// Git's own reason, such as a locked worktree.
+    Git { message: String },
+}
+
+/// Pushed when a review is opened, gets a revision or a worktree, or goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchReviewChanged {
+    pub project_id: String,
+    pub review_id: String,
+    pub change: BranchReviewChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchReviewChange {
+    Opened,
+    Updated,
+    Deleted,
+}
+
+pub struct ReviewService {
+    store: LocalChatStore,
+    projects: ProjectRoots,
+    locks: Locks,
+    events: broadcast::Sender<BranchReviewChanged>,
+}
+
+impl ReviewService {
+    pub fn new(
+        store: LocalChatStore,
+        projects: ProjectRoots,
+        events: broadcast::Sender<BranchReviewChanged>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            projects,
+            locks: Locks::default(),
+            events,
+        })
+    }
+
+    /// Keep every review's current revision up to date until the task ends.
+    pub fn spawn_watcher(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(watcher::watch(Arc::clone(self), watcher::POLL))
+    }
+
+    /// The project's review of a branch, made if there is none, with the
+    /// branch checked out. A failure leaves nothing behind.
+    pub async fn open(
+        self: &Arc<Self>,
+        project_id: String,
+        request: OpenReviewRequest,
+    ) -> Result<BranchReview, ReviewError> {
+        let service = Arc::clone(self);
+        to_the_end(async move { service.open_now(&project_id, request).await }).await
+    }
+
+    async fn open_now(
+        &self,
+        project_id: &str,
+        request: OpenReviewRequest,
+    ) -> Result<BranchReview, ReviewError> {
+        let branch = request.branch.clone();
+        if !checkouts::is_branch_name(&branch) {
+            return Err(ReviewError::Invalid(format!("Not a branch name: {branch}")));
+        }
+        let main = self.main_checkout(project_id).await?;
+        let _turn = self.locks.turn(project_id, &branch).await;
+
+        let (store, project, name) = (self.store.clone(), project_id.to_owned(), branch);
+        match blocking(move || store.review_of_branch(&project, &name)).await? {
+            Some(existing) => Ok(self.reopen(&main, existing, request.remote).await),
+            None => self.create(&main, project_id, request).await,
+        }
+    }
+
+    /// An existing review opens whatever became of its branch; without a
+    /// worktree it says so.
+    async fn reopen(
+        &self,
+        main: &Path,
+        review: ReviewRecord,
+        remote: Option<String>,
+    ) -> BranchReview {
+        let checkout = match checkout::ensure(main, &review.branch, remote.as_deref()).await {
+            Ok(ready) => Some(ready.checkout),
+            Err(error) => {
+                tracing::warn!(%error, review = review.id, "review branch not checked out");
+                None
+            }
+        };
+        let review = match self.refresh_in_turn(main, review.clone()).await {
+            Ok(refreshed) => refreshed,
+            Err(error) => {
+                tracing::warn!(%error, review = review.id, "review not brought up to date");
+                review
+            }
+        };
+
+        BranchReview {
+            review,
+            worktree: checkout.as_ref().map(worktree),
+        }
+    }
+
+    async fn create(
+        &self,
+        main: &Path,
+        project_id: &str,
+        request: OpenReviewRequest,
+    ) -> Result<BranchReview, ReviewError> {
+        let (root, asked) = (main.to_owned(), request.base);
+        let base = blocking(move || {
+            checkouts::base_ref(&root, asked.as_deref())?.ok_or_else(|| {
+                ReviewError::Invalid(match asked {
+                    Some(name) => format!("No base named {name}"),
+                    None => "The repository has no default branch; name a base".to_owned(),
+                })
+            })
+        })
+        .await?;
+        let ready = checkout::ensure(main, &request.branch, request.remote.as_deref()).await?;
+        if ready.checkout.rebasing {
+            return Err(ReviewError::Unavailable(format!(
+                "{} is being rebased",
+                request.branch
+            )));
+        }
+
+        let new = NewReview {
+            id: Uuid::new_v4().to_string(),
+            project_id: project_id.to_owned(),
+            branch: request.branch,
+            base,
+            ticket_id: request.ticket_id,
+            pr: request.pr,
+        };
+        match self.record(main, &ready.checkout, new).await {
+            Ok(review) => {
+                self.changed(&review, BranchReviewChange::Opened);
+                Ok(BranchReview {
+                    review,
+                    worktree: Some(worktree(&ready.checkout)),
+                })
+            }
+            Err(error) => {
+                ready.made.undo(main).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn record(
+        &self,
+        main: &Path,
+        checkout: &Checkout,
+        new: NewReview,
+    ) -> Result<ReviewRecord, ReviewError> {
+        let (store, main, path) = (self.store.clone(), main.to_owned(), checkout.path.clone());
+        blocking(move || {
+            let capture = capture::capture(&main, Some(&path), &new.branch, &new.base)?;
+            let first = revision(&main, &new.id, capture)?;
+            store
+                .create_review(&new, &first, &timestamp(Utc::now()))
+                .map_err(|error| {
+                    release(&main, &new.id, &[]);
+                    ReviewError::from(error)
+                })
+        })
+        .await
+    }
+
+    /// Make a revision if the branch or its files moved since the current
+    /// one. The caller holds the branch's turn.
+    async fn refresh_in_turn(
+        &self,
+        main: &Path,
+        review: ReviewRecord,
+    ) -> Result<ReviewRecord, ReviewError> {
+        let (store, main) = (self.store.clone(), main.to_owned());
+        let before = review.revision.number;
+        let review = blocking(move || refresh(&store, &main, review)).await?;
+        if review.revision.number != before {
+            self.changed(&review, BranchReviewChange::Updated);
+        }
+
+        Ok(review)
+    }
+
+    /// A project's reviews, most recently updated first.
+    pub async fn list(&self, project_id: String) -> Result<Vec<BranchReview>, ReviewError> {
+        let (store, project) = (self.store.clone(), project_id.clone());
+        let reviews = blocking(move || store.reviews(Some(&project))).await?;
+        if reviews.is_empty() {
+            return Ok(Vec::new());
+        }
+        let checkouts = self.checkouts(&project_id).await;
+
+        Ok(reviews
+            .into_iter()
+            .map(|review| BranchReview {
+                worktree: checkouts.of(&review.branch).map(worktree),
+                review,
+            })
+            .collect())
+    }
+
+    pub async fn get(&self, review_id: String) -> Result<BranchReviewDetail, ReviewError> {
+        let store = self.store.clone();
+        let (review, chunks) = blocking(move || {
+            let review = known(&store, &review_id)?;
+            let chunks = store.review_chunks(&review.revision.id)?;
+            Ok::<_, ReviewError>((review, chunks))
+        })
+        .await?;
+        let checkouts = self.checkouts(&review.project_id).await;
+
+        Ok(BranchReviewDetail {
+            worktree: checkouts.of(&review.branch).map(worktree),
+            review,
+            chunks,
+        })
+    }
+
+    /// Delete a review and its revisions. Its branch and worktree stay.
+    pub async fn delete(self: &Arc<Self>, review_id: String) -> Result<(), ReviewError> {
+        let service = Arc::clone(self);
+        to_the_end(async move {
+            let (review, _turn) = service.in_turn(review_id).await?;
+            let main = service.main_checkout(&review.project_id).await.ok();
+            let (store, id) = (service.store.clone(), review.id.clone());
+            blocking(move || {
+                store.delete_review(&id)?;
+                if let Some(main) = main {
+                    release(&main, &id, &[]);
+                }
+                Ok::<_, ReviewError>(())
+            })
+            .await?;
+            service.changed(&review, BranchReviewChange::Deleted);
+
+            Ok(())
+        })
+        .await
+    }
+
+    /// Remove the worktree a review's branch is checked out in. One holding
+    /// uncommitted work is only removed with `discard_uncommitted`.
+    pub async fn remove_worktree(
+        self: &Arc<Self>,
+        review_id: String,
+        discard_uncommitted: bool,
+    ) -> Result<WorktreeRemoval, ReviewError> {
+        let service = Arc::clone(self);
+        to_the_end(async move {
+            let (review, _turn) = service.in_turn(review_id).await?;
+            let main = service.main_checkout(&review.project_id).await?;
+            let root = main.clone();
+            let checkouts = blocking(move || Checkouts::read(&root)).await?;
+            let Some(checkout) = checkouts.of(&review.branch) else {
+                return Ok(WorktreeRemoval::Removed);
+            };
+            if let Some(reason) = refusal(checkout, discard_uncommitted).await? {
+                return Ok(WorktreeRemoval::Refused { reason });
+            }
+            if let Err(message) = checkout::remove(&main, &checkout.path, discard_uncommitted).await
+            {
+                return Ok(WorktreeRemoval::Refused {
+                    reason: RemovalRefusal::Git { message },
+                });
+            }
+            service.worktree_removed(&main, review).await;
+
+            Ok(WorktreeRemoval::Removed)
+        })
+        .await
+    }
+
+    async fn worktree_removed(&self, main: &Path, review: ReviewRecord) {
+        let number = review.revision.number;
+        match self.refresh_in_turn(main, review.clone()).await {
+            // A new revision was announced already.
+            Ok(refreshed) if refreshed.revision.number != number => {}
+            Ok(_) => self.changed(&review, BranchReviewChange::Updated),
+            Err(error) => {
+                tracing::warn!(%error, review = review.id, "review not brought up to date");
+                self.changed(&review, BranchReviewChange::Updated);
+            }
+        }
+    }
+
+    /// The review, once it is this caller's turn to change it.
+    async fn in_turn(&self, review_id: String) -> Result<(ReviewRecord, Turn), ReviewError> {
+        let (store, id) = (self.store.clone(), review_id.clone());
+        let review = blocking(move || known(&store, &id)).await?;
+        let turn = self.locks.turn(&review.project_id, &review.branch).await;
+
+        // It may have changed, or gone, while waiting.
+        let store = self.store.clone();
+        let review = blocking(move || known(&store, &review_id)).await?;
+
+        Ok((review, turn))
+    }
+
+    async fn main_checkout(&self, project_id: &str) -> Result<PathBuf, ReviewError> {
+        let (projects, id) = (Arc::clone(&self.projects), project_id.to_owned());
+        let root = blocking(move || {
+            projects(&id).ok_or_else(|| ReviewError::NotFound(format!("No project {id}")))
+        })
+        .await?;
+
+        get_main_chat_worktree(root.to_string_lossy().into_owned())
+            .await
+            .map(|main| PathBuf::from(main.path))
+            .ok_or_else(|| {
+                ReviewError::Invalid(format!(
+                    "{} does not hold exactly one Git repository",
+                    root.display()
+                ))
+            })
+    }
+
+    /// Where the project's branches are checked out. A project whose
+    /// directory is gone still has reviews to show, without worktrees.
+    async fn checkouts(&self, project_id: &str) -> Checkouts {
+        let read = async {
+            let main = self.main_checkout(project_id).await?;
+            blocking(move || Checkouts::read(&main)).await
+        };
+        read.await.unwrap_or_else(|error: ReviewError| {
+            tracing::warn!(%error, project_id, "worktrees not read");
+            Checkouts::default()
+        })
+    }
+
+    fn changed(&self, review: &ReviewRecord, change: BranchReviewChange) {
+        // No receivers only means nobody is watching.
+        let _ = self.events.send(BranchReviewChanged {
+            project_id: review.project_id.clone(),
+            review_id: review.id.clone(),
+            change,
+        });
+    }
+}
+
+/// Run a change on its own task: a caller that goes away does not stop it.
+async fn to_the_end<T: Send + 'static>(
+    change: impl Future<Output = Result<T, ReviewError>> + Send + 'static,
+) -> Result<T, ReviewError> {
+    tokio::spawn(change)
+        .await
+        .map_err(|error| ReviewError::Unavailable(error.to_string()))?
+}
+
+fn known(store: &LocalChatStore, review_id: &str) -> Result<ReviewRecord, ReviewError> {
+    store
+        .review(review_id)?
+        .ok_or_else(|| ReviewError::NotFound(format!("No review {review_id}")))
+}
+
+fn worktree(checkout: &Checkout) -> ReviewWorktree {
+    ReviewWorktree {
+        path: checkout.path.to_string_lossy().into_owned(),
+        main: checkout.main,
+        rebasing: checkout.rebasing,
+    }
+}
+
+/// One precision throughout: the store compares these as text.
+fn timestamp(at: chrono::DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Micros, true)
+}
+
+fn namespace(review_id: &str) -> String {
+    format!("refs/vertebrae/reviews/{review_id}")
+}
+
+/// A revision of `capture`, its objects kept from `git gc`.
+fn revision(main: &Path, review_id: &str, capture: Capture) -> Result<NewRevision, GitError> {
+    let chunks = chunks(main, &capture)?;
+    let id = Uuid::new_v4().to_string();
+    capture::retain(main, &format!("{}/{id}", namespace(review_id)), &capture)?;
+
+    Ok(NewRevision {
+        id,
+        capture,
+        chunks,
+    })
+}
+
+/// Let `git gc` have the snapshots of every revision not in `keep`.
+fn release(main: &Path, review_id: &str, keep: &[String]) {
+    if let Err(error) = capture::release_others(main, &namespace(review_id), keep) {
+        tracing::warn!(%error, review_id, "review snapshots not released");
+    }
+}
+
+fn refresh(
+    store: &LocalChatStore,
+    main: &Path,
+    review: ReviewRecord,
+) -> Result<ReviewRecord, ReviewError> {
+    // Merged and deleted, say: the last revision stays.
+    let branch = format!("refs/heads/{}", review.branch);
+    if checkouts::commit_of(main, &branch)?.is_none()
+        || checkouts::commit_of(main, &review.base)?.is_none()
+    {
+        return Ok(review);
+    }
+    let checkouts = Checkouts::read(main)?;
+    let checkout = checkouts.of(&review.branch);
+    if checkout.is_some_and(|checkout| checkout.rebasing) {
+        return Ok(review);
+    }
+    let path = checkout.map(|checkout| checkout.path.as_path());
+    let capture = capture::capture(main, path, &review.branch, &review.base)?;
+    if capture == review.revision.capture {
+        return Ok(review);
+    }
+
+    let next = revision(main, &review.id, capture)?;
+    let now = Utc::now();
+    let updated = store.add_review_revision(&review.id, &next, &timestamp(now));
+    if matches!(updated, Ok(Some(_))) {
+        store.prune_review_revisions(&review.id, &timestamp(now - REPLACED_KEPT))?;
+    }
+    let kept: Vec<String> = store
+        .review_revisions(&review.id)?
+        .into_iter()
+        .map(|ReviewRevision { id, .. }| id)
+        .collect();
+    release(main, &review.id, &kept);
+
+    updated?.ok_or_else(|| ReviewError::NotFound(format!("No review {}", review.id)))
+}
+
+/// Why this worktree must not be removed.
+async fn refusal(
+    checkout: &Checkout,
+    discard_uncommitted: bool,
+) -> Result<Option<RemovalRefusal>, ReviewError> {
+    if checkout.main {
+        return Ok(Some(RemovalRefusal::MainCheckout));
+    }
+    if checkout.rebasing {
+        return Ok(Some(RemovalRefusal::Rebasing));
+    }
+    if discard_uncommitted {
+        return Ok(None);
+    }
+
+    let path = checkout.path.clone();
+    let (paths, total) = blocking(move || match status(&path, &Limits::default()) {
+        Ok(paths) => {
+            let total = paths.len();
+            Ok((paths.into_iter().take(PATHS_NAMED).collect(), total))
+        }
+        Err(GitError::TooManyEntries(total)) => Ok((Vec::new(), total)),
+        Err(error) => Err(error),
+    })
+    .await?;
+
+    Ok((total > 0).then(|| RemovalRefusal::UncommittedWork {
+        paths,
+        total: u32::try_from(total).unwrap_or(u32::MAX),
+    }))
+}
+
+#[cfg(test)]
+mod tests;

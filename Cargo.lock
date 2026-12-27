@@ -8221,6 +8221,7 @@ dependencies = [
  "vertebrae-installer",
  "vertebrae-review-engine",
  "vertebrae-sacrum-client",
+ "vertebrae-syntax",
  "vertebrae-worktree-changes",
  "wiremock",
 ]

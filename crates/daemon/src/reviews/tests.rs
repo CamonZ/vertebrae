@@ -1,0 +1,608 @@
+use std::collections::HashMap;
+use std::fs;
+use std::time::Duration;
+
+use proptest::prelude::*;
+
+use super::*;
+
+const PROJECT: &str = "p1";
+
+/// A project's main checkout on `main`, cloned from a remote holding
+/// `main` and `remote-only`, with a local branch `feature`.
+struct World {
+    dir: tempfile::TempDir,
+    service: Arc<ReviewService>,
+    events: broadcast::Receiver<BranchReviewChanged>,
+}
+
+impl World {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let store = LocalChatStore::open(root.join("local-chat.db")).unwrap();
+        let project = root.join("app");
+        let (events, receiver) = broadcast::channel(EVENT_CAPACITY);
+        let world = Self {
+            service: ReviewService::new(
+                store,
+                Arc::new(move |id| (id == PROJECT).then(|| project.clone())),
+                events,
+            ),
+            events: receiver,
+            dir,
+        };
+
+        let app = world.app();
+        fs::create_dir(&app).unwrap();
+        git(&app, &["init", "-q", "-b", "main"]);
+        git(&app, &["config", "user.email", "test@example.com"]);
+        git(&app, &["config", "user.name", "Test"]);
+        git(&app, &["config", "commit.gpgsign", "false"]);
+        write(&app, "a.rs", "fn a() -> u32 {\n    1\n}\n");
+        commit(&app, "base");
+        git(&root, &["clone", "-q", "--bare", "app", "origin.git"]);
+        git(&root.join("origin.git"), &["branch", "remote-only"]);
+        git(&app, &["remote", "add", "origin", "../origin.git"]);
+        git(&app, &["branch", "feature"]);
+        world
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap()
+    }
+
+    fn app(&self) -> PathBuf {
+        self.root().join("app")
+    }
+
+    async fn open(&self, branch: &str) -> Result<BranchReview, ReviewError> {
+        let request = OpenReviewRequest {
+            branch: branch.into(),
+            ..OpenReviewRequest::default()
+        };
+        self.service.open(PROJECT.into(), request).await
+    }
+
+    /// Everything an open could leave behind.
+    fn traces(&self) -> (String, String, Vec<String>, usize) {
+        let mut entries: Vec<String> = fs::read_dir(self.root())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| !name.starts_with("local-chat.db"))
+            .collect();
+        entries.sort();
+        (
+            git(&self.app(), &["worktree", "list", "--porcelain"]),
+            git(
+                &self.app(),
+                &["for-each-ref", "refs/heads", "refs/vertebrae"],
+            ),
+            entries,
+            self.service.store.reviews(None).unwrap().len(),
+        )
+    }
+
+    /// The next change announced, within a few seconds.
+    async fn change(&mut self) -> BranchReviewChange {
+        tokio::time::timeout(Duration::from_secs(20), self.events.recv())
+            .await
+            .expect("no change was announced")
+            .unwrap()
+            .change
+    }
+}
+
+fn git(directory: &Path, args: &[&str]) -> String {
+    let mut command = std::process::Command::new("git");
+    for variable in super::git::REPOSITORY_VARIABLES {
+        command.env_remove(variable);
+    }
+    let output = command
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim_end().into()
+}
+
+fn write(directory: &Path, path: &str, contents: &str) {
+    fs::write(directory.join(path), contents).unwrap();
+}
+
+fn commit(directory: &Path, message: &str) {
+    git(directory, &["add", "-A"]);
+    git(directory, &["commit", "-q", "--allow-empty", "-m", message]);
+}
+
+fn path_of(opened: &BranchReview) -> PathBuf {
+    PathBuf::from(&opened.worktree.as_ref().unwrap().path)
+}
+
+#[tokio::test]
+async fn a_branch_already_checked_out_is_reviewed_where_it_is() {
+    let world = World::new();
+    let linked = world.root().join("elsewhere");
+    git(
+        &world.app(),
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "feature"],
+    );
+    let before = git(&world.app(), &["worktree", "list", "--porcelain"]);
+
+    let main = world.open("main").await.unwrap();
+    assert!(main.worktree.as_ref().unwrap().main);
+    assert_eq!(path_of(&main), world.app());
+    let feature = world.open("feature").await.unwrap();
+    assert!(!feature.worktree.as_ref().unwrap().main);
+    assert_eq!(path_of(&feature), linked);
+
+    let after = git(&world.app(), &["worktree", "list", "--porcelain"]);
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn a_branch_checked_out_nowhere_gets_a_worktree_beside_the_main_checkout() {
+    let world = World::new();
+
+    let opened = world.open("feature").await.unwrap();
+
+    assert_eq!(path_of(&opened), world.root().join("app-feature"));
+    assert_eq!(
+        git(&path_of(&opened), &["branch", "--show-current"]),
+        "feature"
+    );
+    assert_eq!(opened.review.base, "refs/heads/main");
+    assert_eq!(opened.review.revision.number, 1);
+}
+
+#[tokio::test]
+async fn a_branch_only_on_the_remote_is_fetched_and_made_local() {
+    let world = World::new();
+    let theirs = git(
+        &world.root().join("origin.git"),
+        &["rev-parse", "remote-only"],
+    );
+
+    let opened = world.open("remote-only").await.unwrap();
+
+    let path = path_of(&opened);
+    assert_eq!(path, world.root().join("app-remote-only"));
+    assert_eq!(git(&path, &["rev-parse", "HEAD"]), theirs);
+    assert_eq!(
+        git(&path, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/remote-only"
+    );
+}
+
+#[tokio::test]
+async fn a_worktree_whose_directory_is_gone_is_made_again() {
+    let world = World::new();
+    let first = world.open("feature").await.unwrap();
+    fs::remove_dir_all(path_of(&first)).unwrap();
+
+    let again = world.open("feature").await.unwrap();
+
+    assert_eq!(again.review.id, first.review.id);
+    assert!(path_of(&again).join("a.rs").exists());
+}
+
+#[tokio::test]
+async fn opening_twice_at_once_makes_one_review() {
+    let world = World::new();
+
+    let (one, two) = tokio::join!(world.open("feature"), world.open("feature"));
+
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(one, two);
+    assert_eq!(world.service.list(PROJECT.into()).await.unwrap(), [one]);
+}
+
+#[tokio::test]
+async fn uncommitted_work_is_in_the_revision_and_stays_as_it_was() {
+    let world = World::new();
+    let path = path_of(&world.open("feature").await.unwrap());
+    write(&path, "a.rs", "fn a() -> u32 {\n    2\n}\n");
+    write(&path, "staged.txt", "staged\n");
+    git(&path, &["add", "staged.txt"]);
+    write(&path, "untracked.txt", "untracked\n");
+    let index = PathBuf::from(git(
+        &path,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let status = git(&path, &["status", "--porcelain"]);
+    let before = fs::read(&index).unwrap();
+
+    let review = world.open("feature").await.unwrap().review;
+
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(git(&path, &["status", "--porcelain"]), status);
+    assert_eq!(review.revision.number, 2);
+    let snapshot = review.revision.capture.snapshot.unwrap();
+    let held = |file: &str| git(&path, &["show", &format!("{snapshot}:{file}")]);
+    assert_eq!(held("a.rs"), "fn a() -> u32 {\n    2\n}");
+    assert_eq!(held("staged.txt"), "staged");
+    assert_eq!(held("untracked.txt"), "untracked");
+
+    let chunks = world.service.get(review.id).await.unwrap().chunks;
+    let mut paths: Vec<_> = chunks.iter().map(|chunk| chunk.path.as_str()).collect();
+    paths.dedup();
+    assert_eq!(paths, ["a.rs", "staged.txt", "untracked.txt"]);
+    assert!(chunks.iter().all(|chunk| !chunk.fingerprint.is_empty()));
+}
+
+#[tokio::test]
+async fn a_failed_fetch_leaves_nothing_behind() {
+    let world = World::new();
+    let before = world.traces();
+
+    let error = world.open("nowhere").await.unwrap_err();
+    assert_eq!(error.code(), "not_found", "{error}");
+    fs::rename(world.root().join("origin.git"), world.root().join("away")).unwrap();
+    let error = world.open("remote-only").await.unwrap_err();
+    assert_eq!(error.code(), "fetch_failed", "{error}");
+    fs::rename(world.root().join("away"), world.root().join("origin.git")).unwrap();
+
+    assert_eq!(world.traces(), before);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_checkout_leaves_nothing_behind() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new();
+    let before = world.traces();
+    let hook = world.app().join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho the hook says no >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    // Whatever the user's own configuration says.
+    git(
+        &world.app(),
+        &[
+            "config",
+            "core.hooksPath",
+            hook.parent().unwrap().to_str().unwrap(),
+        ],
+    );
+
+    for branch in ["feature", "remote-only"] {
+        let error = world.open(branch).await.unwrap_err();
+        assert_eq!(error.code(), "checkout_failed");
+        assert!(error.to_string().contains("the hook says no"), "{error}");
+        assert_eq!(world.traces(), before);
+    }
+}
+
+#[tokio::test]
+async fn a_review_that_cannot_be_recorded_leaves_nothing_behind() {
+    let world = World::new();
+    let app = world.app();
+    // Nothing in common with the base: the checkout works, the capture fails.
+    git(&app, &["checkout", "-q", "--orphan", "unrelated"]);
+    commit(&app, "unrelated");
+    git(&app, &["checkout", "-q", "main"]);
+    let before = world.traces();
+
+    let error = world.open("unrelated").await.unwrap_err();
+
+    assert_eq!(error.code(), "unavailable", "{error}");
+    assert_eq!(world.traces(), before);
+}
+
+#[tokio::test]
+async fn what_cannot_be_reviewed_is_refused_before_anything_is_made() {
+    let world = World::new();
+    let before = world.traces();
+    let open = |project: &str, branch: &str, base: Option<&str>, remote: Option<&str>| {
+        let request = OpenReviewRequest {
+            branch: branch.into(),
+            base: base.map(Into::into),
+            remote: remote.map(Into::into),
+            ..OpenReviewRequest::default()
+        };
+        world.service.open(project.into(), request)
+    };
+
+    for (outcome, code) in [
+        (open(PROJECT, "a..b", None, None).await, "invalid"),
+        (open(PROJECT, "-f", None, None).await, "invalid"),
+        (
+            open(PROJECT, "feature", Some("gone"), None).await,
+            "invalid",
+        ),
+        (open("p2", "feature", None, None).await, "not_found"),
+        (
+            open(PROJECT, "remote-only", None, Some("fork")).await,
+            "not_found",
+        ),
+    ] {
+        assert_eq!(outcome.unwrap_err().code(), code);
+    }
+    for error in [
+        world.service.get("gone".into()).await.unwrap_err(),
+        world.service.delete("gone".into()).await.unwrap_err(),
+    ] {
+        assert_eq!(error.code(), "not_found");
+    }
+    assert_eq!(world.traces(), before);
+}
+
+#[tokio::test]
+async fn deleting_a_review_keeps_its_worktree_and_drops_its_snapshots() {
+    let mut world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    assert_eq!(world.change().await, BranchReviewChange::Opened);
+    write(&path_of(&opened), "new.txt", "new\n");
+
+    world
+        .service
+        .delete(opened.review.id.clone())
+        .await
+        .unwrap();
+
+    assert_eq!(world.change().await, BranchReviewChange::Deleted);
+    assert!(path_of(&opened).join("new.txt").exists());
+    assert_eq!(git(&world.app(), &["for-each-ref", "refs/vertebrae"]), "");
+    let next = world.open("feature").await.unwrap();
+    assert_ne!(next.review.id, opened.review.id);
+    assert_eq!(path_of(&next), path_of(&opened));
+}
+
+#[tokio::test]
+async fn removing_a_worktree_with_uncommitted_work_needs_confirming() {
+    let world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    let (id, path) = (opened.review.id.clone(), path_of(&opened));
+    write(&path, "new.txt", "new\n");
+    let remove = |discard| world.service.remove_worktree(id.clone(), discard);
+
+    assert_eq!(
+        remove(false).await.unwrap(),
+        WorktreeRemoval::Refused {
+            reason: RemovalRefusal::UncommittedWork {
+                paths: vec!["new.txt".into()],
+                total: 1
+            }
+        }
+    );
+    assert!(path.join("new.txt").exists());
+
+    git(&world.app(), &["worktree", "lock", path.to_str().unwrap()]);
+    let refused = remove(true).await.unwrap();
+    assert!(
+        matches!(&refused, WorktreeRemoval::Refused { reason: RemovalRefusal::Git { message } } if message.contains("lock")),
+        "{refused:?}"
+    );
+    git(
+        &world.app(),
+        &["worktree", "unlock", path.to_str().unwrap()],
+    );
+
+    assert_eq!(remove(true).await.unwrap(), WorktreeRemoval::Removed);
+    assert!(!path.exists());
+    assert_eq!(remove(false).await.unwrap(), WorktreeRemoval::Removed);
+    let left = world.service.get(id).await.unwrap();
+    assert_eq!(left.worktree, None);
+    assert_eq!(left.review.revision.capture.snapshot, None);
+}
+
+#[tokio::test]
+async fn the_main_checkout_is_never_removed() {
+    let world = World::new();
+    let id = world.open("main").await.unwrap().review.id;
+
+    assert_eq!(
+        world.service.remove_worktree(id, true).await.unwrap(),
+        WorktreeRemoval::Refused {
+            reason: RemovalRefusal::MainCheckout
+        }
+    );
+    assert!(world.app().join("a.rs").exists());
+}
+
+#[tokio::test]
+async fn a_review_outlives_its_branch() {
+    let world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    let path = path_of(&opened);
+    git(
+        &world.app(),
+        &["worktree", "remove", path.to_str().unwrap()],
+    );
+    git(&world.app(), &["branch", "-q", "-D", "feature"]);
+
+    let review = opened.review.clone();
+    let refreshed = world.service.refresh_in_turn(&world.app(), review).await;
+    assert_eq!(refreshed.unwrap(), opened.review);
+    let again = world.open("feature").await.unwrap();
+
+    assert_eq!(again.review, opened.review);
+    assert_eq!(again.worktree, None);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_rebase_under_way_makes_no_revision() {
+    let world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    let path = path_of(&opened);
+    write(&path, "b.txt", "b\n");
+    commit(&path, "b");
+    let review = world.open("feature").await.unwrap().review;
+    git(
+        &path,
+        &[
+            "-c",
+            "sequence.editor=echo break >",
+            "rebase",
+            "-q",
+            "-i",
+            "main",
+        ],
+    );
+
+    let during = world.open("feature").await.unwrap();
+
+    assert!(during.worktree.unwrap().rebasing);
+    assert_eq!(during.review, review);
+    assert_eq!(
+        world
+            .service
+            .remove_worktree(review.id.clone(), true)
+            .await
+            .unwrap(),
+        WorktreeRemoval::Refused {
+            reason: RemovalRefusal::Rebasing
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_watcher_follows_commits_edits_and_worktrees() {
+    let mut world = World::new();
+    let opened = world.open("feature").await.unwrap();
+    assert_eq!(world.change().await, BranchReviewChange::Opened);
+    let (id, path) = (opened.review.id.clone(), path_of(&opened));
+    let watcher = tokio::spawn(watcher::watch(
+        Arc::clone(&world.service),
+        Duration::from_millis(100),
+    ));
+    let current = || world.service.store.review(&id).unwrap().unwrap().revision;
+
+    write(&path, "new.txt", "new\n");
+    commit(&path, "new");
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    settle(|| current().capture.head == head).await;
+
+    write(&path, "new.txt", "newer\n");
+    settle(|| current().capture.snapshot.is_some()).await;
+    git(&path, &["checkout", "-q", "new.txt"]);
+    settle(|| current().capture.snapshot.is_none()).await;
+
+    while world.events.try_recv().is_ok() {}
+    git(
+        &world.app(),
+        &["worktree", "remove", path.to_str().unwrap()],
+    );
+    assert_eq!(world.change().await, BranchReviewChange::Updated);
+    watcher.abort();
+}
+
+async fn settle(done: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the watcher did not notice");
+}
+
+#[derive(Debug, Clone)]
+enum Step {
+    Open,
+    Commit(u8),
+    Edit(u8),
+    Rebase,
+    Delete,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        3 => Just(Step::Open),
+        2 => (0..4_u8).prop_map(Step::Commit),
+        2 => (0..4_u8).prop_map(Step::Edit),
+        1 => Just(Step::Rebase),
+        1 => Just(Step::Delete),
+    ]
+}
+
+/// Change the branch in its worktree the way a person would.
+fn change(world: &World, path: &Path, step: &Step, count: usize) {
+    match step {
+        Step::Commit(file) => {
+            write(path, &format!("{file}.txt"), &format!("{count}\n"));
+            commit(path, "change");
+        }
+        Step::Edit(file) => write(path, &format!("{file}.txt"), &format!("edit {count}\n")),
+        Step::Rebase => {
+            write(&world.app(), "main.txt", &format!("{count}\n"));
+            commit(&world.app(), "main moves");
+            commit(path, "before rebasing");
+            git(path, &["rebase", "-q", "main"]);
+        }
+        Step::Open | Step::Delete => {}
+    }
+}
+
+type Kept = HashMap<String, (ReviewRevision, Vec<ChangeChunk>)>;
+
+/// Every revision in the store, which must be as it was when first seen.
+fn check(world: &World, seen: &mut Kept) {
+    let store = &world.service.store;
+    let reviews = store.reviews(None).unwrap();
+    let mut branches: Vec<_> = reviews.iter().map(|review| &review.branch).collect();
+    branches.sort();
+    branches.dedup();
+    assert_eq!(branches.len(), reviews.len(), "one review per branch");
+
+    for review in &reviews {
+        let revisions = store.review_revisions(&review.id).unwrap();
+        assert_eq!(revisions.last(), Some(&review.revision));
+        for revision in revisions {
+            let chunks = store.review_chunks(&revision.id).unwrap();
+            // Its files can still be read, whatever became of the branch.
+            git(&world.app(), &["cat-file", "-e", revision.capture.tip()]);
+            let now = (revision, chunks);
+            let first = seen.entry(now.0.id.clone()).or_insert_with(|| now.clone());
+            assert_eq!(*first, now, "a revision never changes");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 12, max_shrink_iters: 40, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn one_review_per_branch_and_revisions_never_change(
+        steps in prop::collection::vec((prop::sample::select(vec!["feature", "remote-only"]), step()), 1..12)
+    ) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let world = World::new();
+            let mut seen = Kept::new();
+            let mut paths: HashMap<&str, PathBuf> = HashMap::new();
+
+            for (count, (branch, step)) in steps.iter().enumerate() {
+                if let Some(path) = paths.get(branch) {
+                    change(&world, path, step, count);
+                }
+                let existing = world.service.store.review_of_branch(PROJECT, branch).unwrap();
+                match (step, existing) {
+                    (Step::Delete, Some(review)) => {
+                        world.service.delete(review.id).await.unwrap();
+                        assert!(paths[branch].exists());
+                    }
+                    (Step::Delete, None) => {}
+                    (_, existing) => {
+                        let opened = world.open(branch).await.unwrap();
+                        paths.insert(branch, path_of(&opened));
+                        if let Some(existing) = existing {
+                            assert_eq!(opened.review.id, existing.id);
+                        }
+                        let head = git(&paths[branch], &["rev-parse", "HEAD"]);
+                        assert_eq!(opened.review.revision.capture.head, head);
+                    }
+                }
+                check(&world, &mut seen);
+            }
+        });
+    }
+}

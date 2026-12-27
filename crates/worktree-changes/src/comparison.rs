@@ -155,24 +155,15 @@ fn default_base_candidates(repo: &git2::Repository) -> Result<Vec<String>, GitEr
         .collect())
 }
 
-pub fn default_branch_name(repo: &git2::Repository) -> Result<Option<String>, GitError> {
+/// The full name of the ref branches are compared with by default: the
+/// remote's default branch, else local `master` or `main`.
+pub fn default_base_ref(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     for candidate in default_base_candidates(repo)? {
         match repo
             .revparse_single(&candidate)
             .and_then(|object| object.peel_to_commit())
         {
-            Ok(_) => {
-                let name = candidate
-                    .strip_prefix("refs/heads/")
-                    .or_else(|| {
-                        candidate
-                            .strip_prefix("refs/remotes/")
-                            .and_then(|rest| rest.split_once('/'))
-                            .map(|(_, branch)| branch)
-                    })
-                    .unwrap_or(&candidate);
-                return Ok(Some(name.to_owned()));
-            }
+            Ok(_) => return Ok(Some(candidate)),
             Err(error)
                 if matches!(
                     error.code(),
@@ -185,6 +176,21 @@ pub fn default_branch_name(repo: &git2::Repository) -> Result<Option<String>, Gi
         }
     }
     Ok(None)
+}
+
+pub fn default_branch_name(repo: &git2::Repository) -> Result<Option<String>, GitError> {
+    Ok(default_base_ref(repo)?.map(|candidate| {
+        candidate
+            .strip_prefix("refs/heads/")
+            .or_else(|| {
+                candidate
+                    .strip_prefix("refs/remotes/")
+                    .and_then(|rest| rest.split_once('/'))
+                    .map(|(_, branch)| branch)
+            })
+            .unwrap_or(&candidate)
+            .to_owned()
+    }))
 }
 
 fn branch_base(repo: &git2::Repository) -> Result<Option<(String, String, String)>, GitError> {

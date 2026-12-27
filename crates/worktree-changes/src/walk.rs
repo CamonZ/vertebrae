@@ -58,6 +58,38 @@ impl Step {
             StepKind::Piece { lines, .. } => Some(*lines),
         }
     }
+
+    /// The lines the step adds or deletes, top to bottom, each on the side
+    /// it exists on.
+    pub(crate) fn changed_lines(&self) -> Vec<ChangedLine> {
+        let (StepKind::Hunk { hunk, .. } | StepKind::Piece { hunk, .. }) = &self.kind else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+
+        for hunk in hunks(hunk) {
+            let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+
+            for row in &hunk.rows {
+                match row.kind {
+                    Kind::Add => lines.push(ChangedLine::New(new)),
+                    Kind::Del => lines.push(ChangedLine::Old(old)),
+                    Kind::Context => {}
+                }
+                old += u32::from(row.kind != Kind::Add);
+                new += u32::from(row.kind != Kind::Del);
+            }
+        }
+
+        lines
+    }
+}
+
+/// A changed line's number on the side it exists on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChangedLine {
+    Old(u32),
+    New(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

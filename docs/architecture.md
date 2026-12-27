@@ -454,6 +454,34 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
   `local-chat.db` (plus `-wal`/`-shm`) aside, and restore the previous binary
   release; the legacy files remain intact.
 
+### Reviews of Branches
+
+`crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
+through the local server (`list_reviews`, `open_review`, `get_review`,
+`delete_review`, `remove_review_worktree`, and the `branch_review_changed`
+event). A project has one review per branch, and opening it again returns it.
+
+- **Revisions** hold the merge base, HEAD, a snapshot of uncommitted work and
+  the walk's chunks (`crates/worktree-changes`: `capture`, `chunks`). The
+  schema refuses to update one. The daemon makes a new one when the branch, its
+  base or its files move, but not during a rebase. The current revision stays,
+  and so does any that a story, finding or discussion holds
+  (`review_revision_holders`). Others go two hours after being replaced, so a
+  slow review can still land.
+- **Snapshots** are commits made with an in-memory index, so the user's index
+  and files are untouched. `refs/vertebrae/reviews/<review>/<revision>` keeps
+  them from `git gc`. Uncommitted files over 16 MiB are listed, not copied.
+- **Checkout.** A branch is reviewed where it is checked out. Otherwise the
+  daemon makes a worktree beside the main checkout, named
+  `<repository>-<ticket short id>` when the branch names a ticket
+  (`ticket/7765cee8-title` → `vertebrae-7765cee8`), else
+  `<repository>-<branch>`, with a number if that is taken. A branch only on a
+  remote is fetched and made local first. An open that fails takes back the
+  worktree and branch it made.
+- **Removal.** Deleting a review keeps its worktree. Removing the worktree is
+  its own request: refused for the main checkout, during a rebase, and while
+  there is uncommitted work that the user has not confirmed losing.
+
 ### Version-Locked Upgrades & UDS Security
 
 - **Exact handshake:** Every UDS connection exchanges

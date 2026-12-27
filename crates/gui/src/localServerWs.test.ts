@@ -156,4 +156,17 @@ describe("localServerWs event decoding", () => {
     expect(received).toEqual([payload]);
     unlisten();
   });
+
+  it("delivers branch_review_changed payloads to events.branchReviewChanged listeners", async () => {
+    const received: unknown[] = [];
+    const unlisten = await events.branchReviewChanged.listen((e) => {
+      received.push(e.payload);
+    });
+
+    const payload = { projectId: "p1", reviewId: "r1", change: "updated" };
+    dispatchWsEventPayload({ topic: "branch_review_changed", payload });
+
+    expect(received).toEqual([payload]);
+    unlisten();
+  });
 });

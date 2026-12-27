@@ -84,6 +84,9 @@ use vertebrae_worktree_changes::{
 };
 
 use crate::host::WorkflowHostState;
+use crate::reviews::{
+    BranchReview, BranchReviewChanged, BranchReviewDetail, OpenReviewRequest, WorktreeRemoval,
+};
 
 /// Current local-server wire protocol version.
 pub const LOCAL_SERVER_PROTOCOL_VERSION: u32 = 1;
@@ -1454,6 +1457,31 @@ pub enum LocalServerRequest {
         id: String,
     },
 
+    // --- Reviews of branches ---
+    /// A project's reviews, most recently updated first.
+    ListReviews {
+        project_id: String,
+    },
+    /// The project's review of a branch, made if there is none, with the
+    /// branch checked out.
+    OpenReview {
+        project_id: String,
+        request: OpenReviewRequest,
+    },
+    GetReview {
+        review_id: String,
+    },
+    /// Delete a review; its branch and worktree stay.
+    DeleteReview {
+        review_id: String,
+    },
+    /// Refused while the worktree holds uncommitted work, unless
+    /// `discard_uncommitted` confirms losing it.
+    RemoveReviewWorktree {
+        review_id: String,
+        discard_uncommitted: bool,
+    },
+
     // --- Realtime ---
     RealtimeStatus,
 }
@@ -1537,6 +1565,10 @@ pub enum LocalServerResult {
     ToolActivityAnalyses(Vec<Option<ActivityAnalysis>>),
     ToolOperationClassifications(Vec<Vec<String>>),
     LocalChatProjectHistory(LocalChatProjectHistory),
+    BranchReviews(Vec<BranchReview>),
+    BranchReview(Box<BranchReview>),
+    BranchReviewDetail(Box<BranchReviewDetail>),
+    WorktreeRemoval(WorktreeRemoval),
     ReviewThreads(Vec<ReviewThread>),
     CapturedReviewAnchor(CapturedReviewAnchor),
     MappedReviewThreads(Vec<MappedReviewThread>),
@@ -1724,6 +1756,7 @@ pub enum WsEventPayload {
     ReviewThreadCatalogRecoveryNeeded(ReviewThreadCatalogRecoveryNeededDto),
     ReviewStoryProgress(ReviewStoryProgressDto),
     ComparisonScore(ComparisonScoreEventDto),
+    BranchReviewChanged(BranchReviewChanged),
     WorkflowHost {
         phase: String,
         daemon_id: Option<String>,
