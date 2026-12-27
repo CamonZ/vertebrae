@@ -6,7 +6,7 @@ use vertebrae_harness::HarnessFactoryConfig;
 use crate::events::LocalChatEventSink;
 use crate::gate::LocalChatGateBinding;
 use crate::permissions::PermissionBridge;
-use crate::review::LocalChatReviewContext;
+use crate::review::{ask_developer_instructions, LocalChatReviewContext, ReviewAsk};
 use crate::worktree_delta::RecordingTap;
 use vertebrae_core::PermissionMode;
 
@@ -258,12 +258,15 @@ pub struct HarnessCreateSessionInput {
     pub provider_id: Option<String>,
     pub gate: Option<LocalChatGateBinding>,
     pub review: Option<LocalChatReviewContext>,
+    /// Set for a discussion a review owns, whose agent only reads.
+    pub ask: Option<ReviewAsk>,
 }
 
 impl CreateLocalChatSessionInput {
     pub(crate) fn into_harness_input(
         self,
         provider: Option<LocalChatProviderSelection>,
+        ask: Option<ReviewAsk>,
     ) -> HarnessCreateSessionInput {
         HarnessCreateSessionInput {
             discussion: self.discussion,
@@ -280,13 +283,16 @@ impl CreateLocalChatSessionInput {
             provider_id: self.provider_id,
             gate: self.gate,
             review: self.review,
+            ask,
         }
     }
 }
 
 impl HarnessCreateSessionInput {
     pub(crate) fn developer_instructions(&self) -> String {
-        if self.discussion {
+        if let Some(ask) = &self.ask {
+            ask_developer_instructions(ask)
+        } else if self.discussion {
             super::discussion_developer_instructions()
         } else {
             super::session_developer_instructions(self.gate.as_ref(), self.review.as_ref())
@@ -327,6 +333,7 @@ pub(crate) fn generated_chat_input(tc: &hegel::TestCase) -> HarnessCreateSession
         provider_id: None,
         gate: None,
         review: None,
+        ask: None,
     }
 }
 

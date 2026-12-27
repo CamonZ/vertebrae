@@ -4,11 +4,10 @@ import type { ChatWorkspaceLayout, RunChatPane, RunPaneTarget } from "./chatWork
 import type {
   LocalChatGateBinding,
   LocalChatHarnessKind,
-  LocalChatDiscussionBinding,
 } from "../bindings";
 import type { ChatPlace } from "../utils/chatAssociation/review";
 import type { StoreApi } from "zustand";
-import type { ChatSession } from "./chatSession";
+import type { ChatSession, DiscussionBinding } from "./chatSession";
 import type { ChatSettings } from "./chatSettings";
 
 export interface OpenRunPaneOptions {
@@ -64,9 +63,11 @@ interface ChatStoreActions {
     mainWorktree?: ChatPlace | null,
     reuseHistory?: boolean
   ) => string;
-  /** Add a hidden discussion session. */
+  /** Add a hidden discussion session, under `id` and going on from `providerResumeId` when given. */
   openDiscussionSession: (input: {
-    discussionBinding: LocalChatDiscussionBinding;
+    id?: string;
+    providerResumeId?: string | null;
+    discussionBinding: DiscussionBinding;
     harness: LocalChatHarnessKind;
     providerId?: string | null;
     projectPath: string;

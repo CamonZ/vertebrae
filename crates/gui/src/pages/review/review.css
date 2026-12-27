@@ -151,6 +151,96 @@
   min-height: 0;
 }
 
+/* The queue scrolls on its own, so the discussions stay in sight. */
+.review-discussions {
+  flex: 0 1 auto;
+  min-height: 72px;
+  max-height: 45%;
+  margin-top: auto;
+  padding: 8px 4px;
+  overflow-y: auto;
+  border-top: 1px solid var(--color-line);
+  font-size: var(--text-secondary);
+}
+
+.review-discussions h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 8px;
+  font: 500 var(--text-secondary) / 1.4 var(--font-sans);
+  letter-spacing: 0;
+  color: var(--color-fg-soft);
+}
+
+.review-discussions p {
+  margin: 0;
+  padding: 0 8px 4px;
+  color: var(--color-fg-mute);
+}
+
+.review-discussions [role="alert"] {
+  color: var(--color-err);
+  overflow-wrap: anywhere;
+}
+
+.review-discussions kbd {
+  padding: 0 5px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  font: 400 var(--text-meta) / 1rem var(--font-mono);
+}
+
+.review-discussions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-discussions li > button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  color: var(--color-fg-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-discussions li > button:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-fg);
+}
+
+.review-discussions li > button[aria-current] {
+  background: var(--selection-bar), var(--color-selection);
+  color: var(--color-fg);
+}
+
+.review-discussion-question,
+.review-discussion-place > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-discussion-place {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: 400 var(--text-meta) / 1.4 var(--font-mono);
+  color: var(--color-fg-mute);
+}
+
+.review-discussion {
+  flex: 0 1 auto;
+  max-height: 60%;
+  overflow-y: auto;
+}
+
 /* The floating chat launcher sits over this corner. */
 .review-walk .hunk-walk-footer {
   padding-right: 6rem;

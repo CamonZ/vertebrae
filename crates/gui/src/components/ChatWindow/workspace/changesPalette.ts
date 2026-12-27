@@ -99,15 +99,20 @@ function changesDiscussionItems(
           shortcutText(DISCUSSION_ASK_SHORTCUT),
           "question composer",
           () => { discussion.reopen(active.id, { focus: true }); }
-        ),
-        item(
-          "send",
-          "Send selection to main chat",
-          shortcutText(DISCUSSION_SEND_SHORTCUT),
-          "attach",
-          () => { discussion.attach(active.anchor, isOutdated(active)); }
         )
       );
+      const { attach } = discussion;
+      if (attach) {
+        activeItems.push(
+          item(
+            "send",
+            "Send selection to main chat",
+            shortcutText(DISCUSSION_SEND_SHORTCUT),
+            "attach",
+            () => { attach(active.anchor, isOutdated(active)); }
+          )
+        );
+      }
     }
     if (session && phaseOf(session).turn) {
       activeItems.push(

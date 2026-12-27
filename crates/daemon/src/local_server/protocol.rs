@@ -31,6 +31,7 @@ use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
 use vertebrae_chat_runtime::replay::{
     LoadLocalChatSessionReplayInput, LoadLocalChatSessionReplayOutput, LocalChatChildSession,
 };
+use vertebrae_chat_runtime::store::ReviewDiscussionAnchor;
 use vertebrae_chat_runtime::store::{
     ChatDraftSaveOutcome, ChatWorkspaceSaveOutcome, ChatWorkspaceScope, ClearChatDraftInput,
     PersistedChatDraft, PersistedChatWorkspaceSnapshot, PersistedProjectScope,
@@ -87,7 +88,8 @@ use vertebrae_worktree_changes::{
 use crate::host::WorkflowHostState;
 use crate::reviews::{
     BranchPrs, BranchReview, BranchReviewChanged, BranchReviewDetail, BranchStanding, BranchUpdate,
-    OpenReviewRequest, ReviewBranches, ReviewChanges, SyncBranch, WorktreeRemoval,
+    OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, SyncBranch,
+    WorktreeRemoval,
 };
 
 /// Current local-server wire protocol version.
@@ -1498,7 +1500,20 @@ pub enum LocalServerRequest {
         fingerprint: String,
         reviewed: bool,
     },
-    /// Delete a review; its branch and worktree stay.
+    /// Start a discussion a review owns. Its agent, started by creating the
+    /// chat session of the same ID, only reads.
+    StartReviewDiscussion {
+        review_id: String,
+        anchor: ReviewDiscussionAnchor,
+        /// What is asked first. It names the discussion; sending it to the
+        /// agent is the caller's.
+        question: String,
+    },
+    /// Delete a review's discussion and its conversation.
+    DeleteReviewDiscussion {
+        discussion_id: String,
+    },
+    /// Delete a review and its discussions; its branch and worktree stay.
     DeleteReview {
         review_id: String,
     },
@@ -1621,6 +1636,7 @@ pub enum LocalServerResult {
     BranchReview(Box<BranchReview>),
     BranchReviewDetail(Box<BranchReviewDetail>),
     ReviewChanges(Box<ReviewChanges>),
+    ReviewDiscussion(Box<ReviewDiscussion>),
     WorktreeRemoval(WorktreeRemoval),
     BranchPrs(BranchPrs),
     BranchStandings(Vec<BranchStanding>),

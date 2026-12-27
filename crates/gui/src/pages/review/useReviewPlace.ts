@@ -59,17 +59,15 @@ export function useReviewPlace(latest: Revision) {
     const seen = viewport.current?.() ?? null;
     const next = ++nonce.current;
     setReading((shown) =>
-      shown.revision === latest
-        ? shown
-        : carriedOver(shown, latest, seen, next)
+      shown.revision === latest ? shown : carriedOver(shown, latest, seen, next)
     );
   }, [latest]);
 
-  const goTo = (step: WalkStep) => {
+  /** Goes to a step's start, or to `line` in it. */
+  const goTo = (step: WalkStep, line?: WalkPlace) => {
     const jump: JumpTarget = {
-      ...stepStart(step),
+      ...(line ?? { ...stepStart(step), keep: true }),
       nonce: ++nonce.current,
-      keep: true,
       smooth: true,
     };
     setReading((shown) => ({ ...shown, place: step.anchor, jump }));

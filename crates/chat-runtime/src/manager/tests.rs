@@ -519,6 +519,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
                 provider: None,
                 gate: None,
                 review: None,
+                ask: None,
             }),
             MockCall::Send {
                 backend_session_id: "backend-claude".to_string(),
@@ -549,6 +550,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
                 provider: None,
                 gate: None,
                 review: None,
+                ask: None,
             }),
             MockCall::Send {
                 backend_session_id: "backend-codex".to_string(),
@@ -1478,3 +1480,139 @@ async fn spontaneous_exit_cleans_registry_gate_bindings_and_recordings() {
 }
 
 mod lifecycle;
+
+/// A review with one discussion, in a store of its own.
+fn review_discussion(dir: &tempfile::TempDir) -> (crate::store::LocalChatStore, String) {
+    use crate::store::{
+        LocalChatStore, NewReview, NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor,
+    };
+
+    let store = LocalChatStore::open(dir.path().join("local-chat.db")).unwrap();
+    let review = NewReview {
+        id: "r1".into(),
+        project_id: "p".into(),
+        branch: "feature".into(),
+        base: "refs/heads/main".into(),
+        ticket_id: None,
+        pr: None,
+    };
+    let revision = NewRevision {
+        id: "v1".into(),
+        capture: vertebrae_worktree_changes::capture::Capture {
+            merge_base: "base".into(),
+            head: "head".into(),
+            snapshot: None,
+            omitted: Vec::new(),
+        },
+        chunks: Vec::new(),
+    };
+    store.create_review(&review, &revision, "1").unwrap();
+    let id = crate::store::new_review_discussion_id();
+    let anchor = ReviewDiscussionAnchor {
+        revision_id: "v1".into(),
+        ..crate::review::ask_for_tests().discussion.anchor
+    };
+    store
+        .create_review_discussion(
+            NewReviewDiscussion {
+                id: &id,
+                review_id: "r1",
+                anchor: &anchor,
+                question: "Why?",
+            },
+            "2",
+        )
+        .unwrap();
+
+    (store, id)
+}
+
+fn ask_input(id: &str, backend: &str) -> CreateLocalChatSessionInput {
+    CreateLocalChatSessionInput {
+        chat_session_id: id.into(),
+        initial_prompt: None,
+        provider_resume_id: Some("someone-elses".into()),
+        permission_mode: Some(vertebrae_core::PermissionMode::BypassPermissions),
+        gate: Some(gate()),
+        recording_worktree: Some("/tmp/project".into()),
+        ..create_input(LocalChatHarnessKind::Codex, backend)
+    }
+}
+
+#[tokio::test]
+async fn a_reviews_discussion_only_reads_and_goes_on_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, id) = review_discussion(&dir);
+    let started = |harness: &MockHarness| match harness.calls().remove(0) {
+        MockCall::Create(input) => input,
+        other => panic!("{other:?}"),
+    };
+
+    let codex = MockHarness::new(LocalChatHarnessKind::Codex);
+    let manager =
+        LocalChatSessionManager::with_harnesses(vec![Arc::new(codex.clone())]).with_store(store);
+    manager
+        .create_session_with_runtime_sinks(
+            ask_input(&id, "backend-1"),
+            crate::events::LocalChatEventSink::from_emitter(Arc::new(|_| Ok(()))),
+            Arc::new(|_| Ok(())),
+        )
+        .await
+        .unwrap();
+    let first = started(&codex);
+    assert_eq!(first.ask.as_ref().unwrap().discussion.id, id);
+    assert_eq!(first.permission_mode, None);
+    assert_eq!(first.gate, None);
+    assert_eq!(first.provider_resume_id, None);
+    let sink = codex.sink.lock().unwrap().clone().unwrap();
+    sink.emit(crate::events::LocalChatEvent::Init(
+        crate::events::LocalChatSessionInitEvent {
+            backend_session_id: "backend-1".into(),
+            harness: LocalChatHarnessKind::Codex,
+            provider_resume_id: Some("thread-1".into()),
+            model: "model-1".into(),
+            tools: Vec::new(),
+            speed_tier_status: None,
+        },
+    ));
+    manager.close_conversation(&id).await;
+    assert!(manager.live_chat_session_ids().await.is_empty());
+
+    let codex = MockHarness::new(LocalChatHarnessKind::Codex);
+    let store = crate::store::LocalChatStore::open(dir.path().join("local-chat.db")).unwrap();
+    let manager = LocalChatSessionManager::with_harnesses(vec![Arc::new(codex.clone())])
+        .with_store(store.clone());
+    manager
+        .create_session_with_runtime(
+            ask_input(&id, "backend-2"),
+            LocalChatRuntime::inert_for_tests(),
+        )
+        .await
+        .unwrap();
+    let second = started(&codex);
+    assert_eq!(second.provider_resume_id.as_deref(), Some("thread-1"));
+    assert!(second.ask.is_some());
+}
+
+#[tokio::test]
+async fn a_deleted_discussion_starts_no_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, id) = review_discussion(&dir);
+    store.delete_review("r1").unwrap();
+    let codex = MockHarness::new(LocalChatHarnessKind::Codex);
+    let manager =
+        LocalChatSessionManager::with_harnesses(vec![Arc::new(codex.clone())]).with_store(store);
+
+    let refused = manager
+        .create_session_with_runtime(
+            ask_input(&id, "backend-1"),
+            LocalChatRuntime::inert_for_tests(),
+        )
+        .await;
+
+    assert!(matches!(
+        refused,
+        Err(LocalChatSessionError::StartFailed(_))
+    ));
+    assert!(codex.calls().is_empty());
+}

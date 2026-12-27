@@ -67,6 +67,7 @@ impl Launch {
     ) -> Result<Self, Error> {
         config.speed_tier = input.speed_tier.as_deref().and_then(SpeedTier::parse);
         config.developer_instructions = Some(input.developer_instructions());
+        config.read_only = input.ask.is_some();
         config.working_directory = config
             .working_directory
             .or_else(|| input.working_dir.as_ref().map(Into::into));
@@ -140,6 +141,8 @@ pub(crate) struct InteractiveSession {
     runtime: Runtime,
     observer: std::sync::OnceLock<Box<dyn SessionObserver>>,
     provider: Option<LocalChatProviderSelection>,
+    /// No turn may choose a permission mode.
+    read_only: bool,
 }
 
 impl Sessions {
@@ -165,10 +168,13 @@ impl Sessions {
         }
 
         let session = InteractiveSession::new(
-            id,
+            Opening {
+                id,
+                provider: input.provider.clone(),
+                read_only: input.ask.is_some(),
+            },
             runtime,
             policy,
-            input.provider.clone(),
             Arc::downgrade(&self.0),
         );
 
@@ -177,18 +183,29 @@ impl Sessions {
     }
 }
 
+/// What a session is from its start on.
+struct Opening<'a> {
+    id: &'a str,
+    provider: Option<LocalChatProviderSelection>,
+    read_only: bool,
+}
+
 impl InteractiveSession {
     fn new(
-        id: &str,
+        Opening {
+            id,
+            provider,
+            read_only,
+        }: Opening<'_>,
         runtime: &Runtime,
         policy: &'static Policy,
-        provider: Option<LocalChatProviderSelection>,
         registry: Weak<Registry>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|weak| Self {
             registry,
             policy,
             provider,
+            read_only,
             slot: Mutex::new(SessionSlot::Reserved),
             turn: Mutex::default(),
             events: Arc::new(LocalChatHarnessEventSink::attached(
@@ -206,10 +223,13 @@ impl InteractiveSession {
     #[cfg(test)]
     pub(crate) fn for_tests(runtime: &Runtime, id: &str) -> Arc<Self> {
         Self::new(
-            id,
+            Opening {
+                id,
+                provider: None,
+                read_only: false,
+            },
             runtime,
             &super::claude::ClaudeLocalChatHarness::POLICY,
-            None,
             Weak::new(),
         )
     }
@@ -487,6 +507,9 @@ impl InteractiveSession {
     }
 
     fn turn_settings(&self, mut settings: Settings) -> Result<TurnSettings, Error> {
+        if self.read_only {
+            settings.permission_mode = None;
+        }
         let custom = self.provider.as_ref().map(|p| {
             settings
                 .model_id

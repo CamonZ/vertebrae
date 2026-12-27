@@ -173,6 +173,9 @@ export function useChangesView(key: ChangesKey): Omit<ChangesViewMemory, "cursor
   );
 }
 
+/** The line cursor as it is now, for a handler that does not show it. */
+export const changesCursor = (key: ChangesKey) => memoryOf(useUIStore.getState().chatViews, key).cursor;
+
 /** The line cursor of a chat's Changes, as a state pair. */
 export function useChangesCursor({
   sessionId,

@@ -187,6 +187,12 @@ impl Provider for AcpLocalChatHarness {
         if input.gate.is_some() {
             return Err(Error::UnsupportedHarness(self.kind()));
         }
+        // Nothing in the protocol holds an agent to reading.
+        if input.ask.is_some() {
+            return Err(Error::StartFailed(
+                "ACP agents cannot be kept from changing code; ask with Claude or Codex".into(),
+            ));
+        }
 
         let adapter =
             Self::configured_adapter(self.config_path.clone(), input.provider_id.clone()).await?;

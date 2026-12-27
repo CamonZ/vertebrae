@@ -1,4 +1,4 @@
-import type { LocalChatDiscussionBinding } from "../../bindings";
+import type { DiscussionBinding } from "../../chat/chatSession";
 import { formatEntityId } from "../shared/EntityId";
 /**
  * Scopes of the focused area in the chat workspace (decision 49d12c2c §4.1):
@@ -122,7 +122,7 @@ export interface PaletteChatSource {
   updatedAt?: string;
   status?: "open" | "closed";
   hasUserMessage?: boolean;
-  discussion?: LocalChatDiscussionBinding;
+  discussion?: DiscussionBinding;
   messageCount?: number;
 }
 

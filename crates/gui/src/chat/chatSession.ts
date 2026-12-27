@@ -196,6 +196,20 @@ export function phaseActivity(p: SessionPhase) {
   return p.kind === "unbound" ? p.activity : p.kind;
 }
 
+/** A review's discussion. The daemon keeps it: it is in no chat list or index. */
+export interface ReviewDiscussionBinding {
+  reviewId: string;
+  worktreePath: string | null;
+  parentChatId?: never;
+  reviewThreadId?: never;
+}
+
+/** What owns a discussion: a chat or a review, never both. */
+export type DiscussionBinding = LocalChatDiscussionBinding | ReviewDiscussionBinding;
+
+export const isReviewDiscussion = ({ discussion }: Pick<ChatSession, "discussion">): boolean =>
+  discussion !== undefined && "reviewId" in discussion;
+
 export interface ChatSession {
   /** Absent only on legacy snapshots before hydration. Flat runtime fields are accepted only from legacy snapshots. */
   phase?: SessionPhase;
@@ -287,10 +301,11 @@ export interface ChatSession {
   /** Runtime-only progressive provider transcript replay state. */
   providerReplay?: ProviderReplayState;
   /**
-   * Selection discussion. It runs through the local chat lifecycle with its
-   * parent chat's permissions, and only the inline review thread can open it.
+   * Selection discussion. It runs through the local chat lifecycle, and only
+   * where its lines are can it be opened. A chat's has its parent's
+   * permissions; a review's only reads.
    */
-  discussion?: LocalChatDiscussionBinding;
+  discussion?: DiscussionBinding;
   /** Runtime-only Vertebrae annotations keyed by provider tool id, then kind. */
   toolAnnotations?: ToolAnnotations;
   /** Runtime-only token of the annotation load allowed to write this session. */

@@ -1,5 +1,5 @@
 import { phaseOf } from "../../chat/sessionPhase";
-import { commands, type ReviewThread } from "../../bindings";
+import { commands, type LocalChatDiscussionBinding, type ReviewThread } from "../../bindings";
 import { errorMessage } from "../../query/commandResult";
 import type { ChatSession } from "../../stores/chatStore";
 import { canonicalPath, spanRows } from "../thread/toolChange/diffLineMapper";
@@ -40,7 +40,7 @@ export function matchesDiscussion(
   scope: DiscussionBindingScope,
   threadId?: string
 ): session is ChatSession & {
-  discussion: NonNullable<ChatSession["discussion"]>;
+  discussion: LocalChatDiscussionBinding;
 } {
   const { discussion } = session;
   return (

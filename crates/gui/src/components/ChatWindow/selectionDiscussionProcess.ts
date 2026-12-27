@@ -1,5 +1,5 @@
 import { phaseOf } from "../../chat/sessionPhase";
-import type { ChatSession, LocalChatLifecycle } from "../../chat/chatSession";
+import type { ChatMessage, ChatSession, LocalChatLifecycle } from "../../chat/chatSession";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { findDiscussionSession } from "./restoreSelectionDiscussions";
 import {
@@ -8,6 +8,7 @@ import {
   type GithubReviewThread,
 } from "../../bindings";
 import type { DiscussionModelChoice } from "../../utils/inlineDiscussionModel";
+import { applyModel, runsOn, type ReadyModelChoice } from "./discussionSessionModel";
 import { githubDiscussionContext } from "./workspace/githubReview/githubDiscussion";
 import { reviewLocation, reviewRange, unwrapAnchor } from "./reviewAnchors";
 import { getLocalChatLifecycle, isLocalChatLifecycleBusy, useChatStore } from "../../stores/chatStore";
@@ -27,6 +28,8 @@ import type { CodeEntity } from "./codeEntity";
 const ANSWERING_LIFECYCLES: readonly LocalChatLifecycle[] = [
   "starting", "resuming", "sending", "streaming",
 ];
+
+type UserMessage = Extract<ChatMessage, { kind: "user" }>;
 
 export interface SendDiscussionTurnParams {
   controller: SelectionDiscussions;
@@ -161,8 +164,6 @@ function resolveThreadSession(
   );
 }
 
-type ReadyModelChoice = Extract<DiscussionModelChoice, { error: null }>;
-
 function ensureSessionId(
   session: ChatSession | undefined,
   choice: ReadyModelChoice,
@@ -172,9 +173,7 @@ function ensureSessionId(
   checkout: string
 ): string {
   const store = useChatStore.getState();
-  const sameProvider =
-    session?.harness === choice.harness &&
-    (session.providerId ?? null) === choice.providerId;
+  const sameProvider = !!session && runsOn(session, choice);
   const sessionId =
     session?.id ??
     store.openDiscussionSession({
@@ -183,16 +182,11 @@ function ensureSessionId(
       projectPath,
       discussionBinding: { parentChatId, reviewThreadId, worktreePath: checkout },
     });
-  if (!session || sameProvider) {
-    store.setSessionSelectedModel(sessionId, choice.modelId);
-    store.setSessionReasoningEffort(sessionId, choice.reasoningEffort);
-    store.setSessionSpeedTier(sessionId, choice.speedTier);
-    store.setSessionPersonality(sessionId, choice.personality);
-  }
+  if (!session || sameProvider) applyModel(sessionId, choice);
   return sessionId;
 }
 
-function sendMode(session: ChatSession | undefined, queue: boolean) {
+export function sendMode(session: ChatSession | undefined, queue: boolean) {
   if (!session) return "send" as const;
   const lifecycle = getLocalChatLifecycle(session);
   const activeTurn = phaseOf(session).turn;
@@ -235,7 +229,7 @@ async function deliverFreshTurn(
   session: ChatSession | undefined,
   parentChatId: string,
   projectPath: string,
-  userMessage: { kind: "user"; text: string; timestamp: string }
+  userMessage: UserMessage
 ): Promise<void> {
   const { controller, id, worktreePath, noteWriter, isMounted, githubThread } = params;
   const checkout = thread.anchor.fullFile?.checkout ?? worktreePath;
@@ -245,15 +239,19 @@ async function deliverFreshTurn(
 
   controller.sent(id, sessionId, false);
   const writer = noteWriter();
-  useChatStore.getState().addMessage(sessionId, userMessage);
-  const delivered = await deliverLocalChatTurn(sessionId, turn.payload);
-  if (delivered) {
+  if (await askIn(sessionId, userMessage, turn.payload)) {
     afterTurnDelivered(controller, id, sessionId, turn.notesOutdated, isMounted, writer);
   }
+}
+
+/** Show a question in its session and send it, as `payload`; whether it was accepted. */
+export async function askIn(sessionId: string, question: UserMessage, payload: string) {
+  useChatStore.getState().addMessage(sessionId, question);
+  const delivered = await deliverLocalChatTurn(sessionId, payload);
+  // Stopped before there was a turn to interrupt.
   const phase = currentPhase(sessionId);
-  if (phase?.turn?.phase === "stopping" && phase.backend) {
-    void interrupt(sessionId, phase.backend);
-  }
+  if (phase?.turn?.phase === "stopping" && phase.backend) void interrupt(sessionId, phase.backend);
+  return delivered;
 }
 
 function resolveSendTarget(

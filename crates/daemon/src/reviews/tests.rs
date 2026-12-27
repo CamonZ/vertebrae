@@ -1,8 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use proptest::prelude::*;
+
+use vertebrae_review_engine::review_anchors::{DiscussedLines, ReviewLineRange};
+use vertebrae_review_engine::review_threads::ReviewThreadSide;
 
 use super::*;
 
@@ -26,6 +30,8 @@ struct World {
     dir: tempfile::TempDir,
     service: Arc<ReviewService>,
     events: broadcast::Receiver<BranchReviewChanged>,
+    /// The conversations whose live sessions were ended.
+    ended: Arc<Mutex<Vec<String>>>,
 }
 
 impl World {
@@ -35,12 +41,19 @@ impl World {
         let store = LocalChatStore::open(root.join("local-chat.db")).unwrap();
         let project = project_at(&root);
         let (events, receiver) = broadcast::channel(EVENT_CAPACITY);
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let ending = Arc::clone(&ended);
         let world = Self {
             service: ReviewService::new(
                 store,
                 Arc::new(move |id| (id == PROJECT).then(|| project.clone())),
+                Arc::new(move |id| {
+                    ending.lock().unwrap().push(id);
+                    Box::pin(async {})
+                }),
                 events,
             ),
+            ended,
             events: receiver,
             dir,
         };
@@ -74,6 +87,64 @@ impl World {
             ..OpenReviewRequest::default()
         };
         self.service.open(PROJECT.into(), request).await
+    }
+
+    /// The service of another daemon over the same data.
+    fn restarted(&self) -> Arc<ReviewService> {
+        let project = project_at(&self.root());
+
+        ReviewService::new(
+            LocalChatStore::open(self.root().join("local-chat.db")).unwrap(),
+            Arc::new(move |_| Some(project.clone())),
+            Arc::new(|_| Box::pin(async {})),
+            broadcast::channel(EVENT_CAPACITY).0,
+        )
+    }
+
+    /// The review of `branch` as of now, asked about lines of its last
+    /// revision that read `code`.
+    async fn discuss(
+        &self,
+        branch: &str,
+        path: &str,
+        side: ReviewThreadSide,
+        start_line: u32,
+        code: &str,
+    ) -> Result<ReviewDiscussion, ReviewError> {
+        let review = self.open(branch).await.unwrap().review;
+        let chunks = self.service.get(review.id.clone()).await.unwrap().chunks;
+        let anchor = ReviewDiscussionAnchor {
+            revision_id: review.revision.id,
+            path: path.into(),
+            side,
+            range: ReviewLineRange {
+                start_line,
+                line: start_line + code.lines().count() as u32 - 1,
+            },
+            code: code.into(),
+            chunk: chunks[0].fingerprint.clone(),
+            reason: None,
+            finding: None,
+        };
+
+        self.service
+            .start_discussion(review.id, anchor, "Why?".into())
+            .await
+    }
+
+    /// Where the review's discussions are once it follows its branch.
+    async fn placed(&self, branch: &str) -> Vec<Option<(String, u32, u32)>> {
+        let review = self.open(branch).await.unwrap().review;
+        let detail = self.service.get(review.id).await.unwrap();
+        detail
+            .discussions
+            .into_iter()
+            .map(|discussion| {
+                discussion
+                    .lines
+                    .map(|DiscussedLines { path, range }| (path, range.start_line, range.line))
+            })
+            .collect()
     }
 
     /// Everything an open could leave behind.
@@ -707,14 +778,7 @@ async fn marks_survive_a_restart_on_a_branch_with_no_pr() {
     mark.await.unwrap();
     assert_eq!(world.change().await, BranchReviewChange::Updated);
 
-    let store = LocalChatStore::open(world.root().join("local-chat.db")).unwrap();
-    let project = project_at(&world.root());
-    let restarted = ReviewService::new(
-        store,
-        Arc::new(move |_| Some(project.clone())),
-        broadcast::channel(EVENT_CAPACITY).0,
-    );
-    let detail = restarted.get(review.id).await.unwrap();
+    let detail = world.restarted().get(review.id).await.unwrap();
     assert_eq!(detail.reviewed, [fingerprint]);
     assert_eq!(detail.review.reviewed_count, 1);
 }
@@ -967,5 +1031,122 @@ proptest! {
                 check(&world, &mut seen);
             }
         });
+    }
+}
+
+const BODY: &str = "fn one() {\n    1;\n}\n\nfn two() {\n    2;\n    22;\n}\n";
+
+#[tokio::test]
+async fn a_discussion_follows_its_lines_and_is_listed_once_they_are_gone() {
+    let world = World::new();
+    let at = path_of(&world.open("feature").await.unwrap());
+    write(&at, "b.rs", BODY);
+    let started = world
+        .discuss(
+            "feature",
+            "b.rs",
+            ReviewThreadSide::Right,
+            6,
+            "    2;\n    22;",
+        )
+        .await
+        .unwrap();
+    let place = |path: &str, start: u32| vec![Some((path.to_owned(), start, start + 1))];
+    assert_eq!(world.placed("feature").await, place("b.rs", 6));
+
+    write(&at, "b.rs", &format!("// above\n{BODY}"));
+    assert_eq!(world.placed("feature").await, place("b.rs", 7));
+    commit(&at, "commit it");
+    assert_eq!(world.placed("feature").await, place("b.rs", 7));
+    fs::rename(at.join("b.rs"), at.join("c.rs")).unwrap();
+    assert_eq!(world.placed("feature").await, place("c.rs", 7));
+
+    write(&at, "c.rs", &BODY.replace("22;", "23;"));
+    assert_eq!(world.placed("feature").await, [None]);
+    fs::remove_file(at.join("c.rs")).unwrap();
+    assert_eq!(world.placed("feature").await, [None]);
+    let review = world.open("feature").await.unwrap().review;
+    let listed = world.service.get(review.id).await.unwrap().discussions;
+    assert_eq!(listed[0].discussion, started.discussion);
+
+    // It never lost what it was about, so it finds it again.
+    write(&at, "b.rs", BODY);
+    assert_eq!(world.placed("feature").await, place("b.rs", 6));
+}
+
+#[tokio::test]
+async fn a_discussion_of_a_removed_line_stays_on_the_old_side() {
+    let world = World::new();
+    let at = path_of(&world.open("feature").await.unwrap());
+    write(&at, "a.rs", "fn a() -> u32 {\n    2\n}\n");
+    world
+        .discuss("feature", "a.rs", ReviewThreadSide::Left, 2, "    1")
+        .await
+        .unwrap();
+
+    write(&at, "a.rs", "fn a() -> u32 {\n    3\n}\n");
+
+    assert_eq!(
+        world.placed("feature").await,
+        [Some(("a.rs".to_owned(), 2, 2))]
+    );
+}
+
+#[tokio::test]
+async fn a_discussion_survives_a_restart_and_goes_with_its_review() {
+    let mut world = World::new();
+    let at = path_of(&world.open("feature").await.unwrap());
+    write(&at, "b.rs", BODY);
+    let first = world
+        .discuss("feature", "b.rs", ReviewThreadSide::Right, 1, "fn one() {")
+        .await
+        .unwrap();
+    let second = world
+        .discuss("feature", "b.rs", ReviewThreadSide::Right, 5, "fn two() {")
+        .await
+        .unwrap();
+    assert!(!world.announced().is_empty());
+    let review = first.discussion.review_id.clone();
+
+    let restarted = world.restarted().get(review.clone()).await.unwrap();
+    assert_eq!(restarted.review.pr, None);
+    assert_eq!(restarted.discussions, [first.clone(), second.clone()]);
+
+    let id = first.discussion.id;
+    world.service.delete_discussion(id.clone()).await.unwrap();
+    assert_eq!(world.change().await, BranchReviewChange::Updated);
+    assert_eq!(*world.ended.lock().unwrap(), [id.clone()]);
+    let left = world.service.get(review.clone()).await.unwrap().discussions;
+    assert_eq!(left, [second.clone()]);
+    assert!(matches!(
+        world.service.delete_discussion(id).await,
+        Err(ReviewError::NotFound(_))
+    ));
+
+    world.service.delete(review).await.unwrap();
+    let id = second.discussion.id;
+    assert_eq!(world.ended.lock().unwrap().last(), Some(&id));
+    assert_eq!(world.service.store.review_discussion(&id).unwrap(), None);
+}
+
+#[tokio::test]
+async fn only_lines_the_revision_holds_can_be_discussed() {
+    let world = World::new();
+    let at = path_of(&world.open("feature").await.unwrap());
+    write(&at, "b.rs", BODY);
+
+    for (path, line, code) in [
+        ("b.rs", 1, "fn other() {"),
+        ("b.rs", 90, "fn one() {"),
+        ("none.rs", 1, "fn one() {"),
+        ("../b.rs", 1, "fn one() {"),
+    ] {
+        let refused = world
+            .discuss("feature", path, ReviewThreadSide::Right, line, code)
+            .await;
+        assert!(
+            matches!(refused, Err(ReviewError::Invalid(_))),
+            "{path}:{line} {refused:?}"
+        );
     }
 }
