@@ -121,11 +121,9 @@ pub fn open_local_file(
     app_handle: tauri::AppHandle,
     input: OpenLocalFileInput,
 ) -> Result<(), CommandError> {
-    let file = vertebrae_chat_runtime::worktree_delta::resolve_local_file(
-        &input.project_root,
-        &input.path,
-    )
-    .map_err(|message| CommandError { message })?;
+    let file =
+        vertebrae_installer::external_editor::resolve_local_file(&input.project_root, &input.path)
+            .map_err(|message| CommandError { message })?;
     let editor = input.editor.as_deref().map(str::trim);
     open_local_file_with_editor(&app_handle, &file, input.line, input.column, editor)
 }

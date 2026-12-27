@@ -2,11 +2,11 @@
 //! [`vertebrae_installer::daemon_control`].
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 use vertebrae_installer::daemon_control;
 use vertebrae_installer::ServiceRelaunch;
-use vertebrae_sacrum_client::{DaemonBootstrap, DaemonServiceError, GraphqlClient, SacrumConfig};
 
 use crate::commands::CommandError;
 
@@ -44,12 +44,20 @@ pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn local_daemon_status() -> Result<LocalDaemonStatus, CommandError> {
-    let status = run_blocking(|| {
-        daemon_control::read_daemon_status(TARGET_TRIPLE, whoami::devicename().unwrap_or_default())
-            .map_err(failure)
+    run_blocking(|| {
+        let mut status = daemon_control::read_daemon_status(
+            TARGET_TRIPLE,
+            whoami::devicename().unwrap_or_default(),
+        )
+        .map_err(failure)?;
+        if let DaemonEnrollment::Enrolled { daemon_id, .. } = &status.enrollment {
+            if let Ok(binary) = daemon_control::resolve_daemon_binary(TARGET_TRIPLE, false) {
+                status.registered_name = daemon_control::registered_name(&binary, daemon_id);
+            }
+        }
+        Ok(status)
     })
-    .await?;
-    Ok(with_registered_name(status).await)
+    .await
 }
 
 #[tauri::command]
@@ -66,93 +74,23 @@ pub async fn start_local_daemon_service() -> Result<(), CommandError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn register_local_daemon() -> Result<LocalDaemonStatus, CommandError> {
-    let binary = daemon_control::resolve_daemon_binary(TARGET_TRIPLE, false).map_err(failure)?;
-    let config = SacrumConfig::load_account()
-        .map_err(|error| failure(format!("No backend is configured: {error}")))?;
-    let replace_existing = run_blocking({
-        let binary = binary.clone();
-        move || daemon_control::enrollment_status(&binary).map_err(failure)
+    run_blocking(|| {
+        let binary =
+            daemon_control::resolve_daemon_binary(TARGET_TRIPLE, false).map_err(failure)?;
+        let replace_existing = daemon_control::enrollment_status(&binary).map_err(failure)?
+            != DaemonEnrollment::NotEnrolled;
+        let computer = whoami::devicename().unwrap_or_default();
+        let registered = daemon_control::register_daemon(&binary, &computer, replace_existing)
+            .map_err(failure)?;
+        let _ = daemon_control::start_daemon_service(&worktree_script(), &binary, &SERVICE_CHANGE);
+        let status =
+            daemon_control::read_daemon_status(TARGET_TRIPLE, computer).map_err(failure)?;
+        Ok(LocalDaemonStatus {
+            registered_name: Some(registered.display_name),
+            ..status
+        })
     })
-    .await?
-        != DaemonEnrollment::NotEnrolled;
-    let client = GraphqlClient::new(config.clone());
-    let bootstrap = create_named_daemon(&client, &whoami::devicename().unwrap_or_default())
-        .await
-        .map_err(|error| {
-            failure(format!(
-                "The backend could not register this computer: {error}"
-            ))
-        })?;
-    let daemon_id = bootstrap.daemon.id.clone();
-    let bootstrap_name = bootstrap.daemon.display_name.clone();
-    let enrolled = run_blocking({
-        let daemon_id = daemon_id.clone();
-        move || {
-            daemon_control::finish_daemon_enrollment(daemon_control::DaemonEnrollmentRequest {
-                script: &worktree_script(),
-                binary: &binary,
-                endpoint: &config.base_url,
-                daemon_id: &daemon_id,
-                token: &bootstrap.enrollment_token,
-                replace_existing,
-                service_lock: &SERVICE_CHANGE,
-            })
-            .map_err(failure)
-        }
-    })
-    .await;
-    if let Err(error) = enrolled {
-        if let Err(cleanup) = client.unregister_daemon(&daemon_id).await {
-            log::warn!("[LOCAL_DAEMON] Could not remove unenrolled daemon {daemon_id}: {cleanup}");
-        }
-        return Err(error);
-    }
-    let status = run_blocking(|| {
-        daemon_control::read_daemon_status(TARGET_TRIPLE, whoami::devicename().unwrap_or_default())
-            .map_err(failure)
-    })
-    .await?;
-    Ok(LocalDaemonStatus {
-        registered_name: Some(bootstrap_name),
-        ..status
-    })
-}
-
-async fn with_registered_name(status: LocalDaemonStatus) -> LocalDaemonStatus {
-    let DaemonEnrollment::Enrolled { daemon_id, .. } = &status.enrollment else {
-        return status;
-    };
-    let Ok(config) = SacrumConfig::load_account() else {
-        return status;
-    };
-    let client = GraphqlClient::new(config);
-    let lookup = tokio::time::timeout(Duration::from_secs(2), client.get_daemon(daemon_id)).await;
-    let registered_name = match lookup {
-        Ok(Ok(daemon)) => daemon.map(|daemon| daemon.display_name),
-        _ => None,
-    };
-    LocalDaemonStatus {
-        registered_name,
-        ..status
-    }
-}
-
-async fn create_named_daemon(
-    client: &GraphqlClient,
-    computer: &str,
-) -> Result<DaemonBootstrap, DaemonServiceError> {
-    let mut names = daemon_control::name_candidates(computer);
-    let Some(first) = names.next() else {
-        return client.create_daemon(None).await;
-    };
-    let mut result = client.create_daemon(Some(&first)).await;
-    for name in names {
-        if !matches!(&result, Err(DaemonServiceError::InvalidName(m)) if m.contains("taken")) {
-            break;
-        }
-        result = client.create_daemon(Some(&name)).await;
-    }
-    result
+    .await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -167,17 +105,10 @@ pub(crate) fn replacement_reloader_for(
     registration: vertebrae_installer::StartupDaemonRegistration,
 ) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
     daemon_control::macos_replacement_reloader(registration, |pid| {
-        tauri::async_runtime::block_on(async {
-            let data_dir = vertebrae_installer::data_dir().map_err(|e| e.to_string())?;
-            let path = vertebrae_chat_runtime::uds::resolve_socket_path(&data_dir);
-            tokio::time::timeout(
-                Duration::from_millis(500),
-                vertebrae_chat_runtime::uds::client::probe_daemon(&path, pid),
-            )
-            .await
-            .map_err(|_| format!("Chat handshake timed out at {}", path.display()))?
+        let data_dir = vertebrae_installer::data_dir().map_err(|e| e.to_string())?;
+        let path = vertebrae_installer::daemon_probe::resolve_socket_path(&data_dir);
+        vertebrae_installer::daemon_probe::probe_daemon(&path, pid, Duration::from_millis(500))
             .map_err(|e| format!("{}: {e}", path.display()))
-        })
     })
 }
 
@@ -196,36 +127,15 @@ pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_insta
         || vertebrae_installer::host_lock_is_free(&lock_path),
         || {
             use vertebrae_installer::InstallerError;
-            let socket_path =
-                vertebrae_chat_runtime::uds::resolve_socket_path(&vertebrae_installer::data_dir()?);
-            let peer = std::thread::scope(|scope| {
-                scope
-                    .spawn(|| {
-                        tauri::async_runtime::block_on(async {
-                            tokio::time::timeout(
-                                Duration::from_secs(1),
-                                vertebrae_chat_runtime::uds::client::identify_daemon_peer(
-                                    &socket_path,
-                                ),
-                            )
-                            .await
-                            .map_err(|_| InstallerError::ServiceHealth {
-                                reason: format!("Timed out probing {}", socket_path.display()),
-                            })?
-                            .map_err(|e| {
-                                InstallerError::ServiceHealth {
-                                    reason: format!(
-                                        "Failed probing {}: {e}",
-                                        socket_path.display()
-                                    ),
-                                }
-                            })
-                        })
-                    })
-                    .join()
-                    .map_err(|_| InstallerError::ServiceHealth {
-                        reason: "Detached daemon identification interrupted".into(),
-                    })?
+            let socket_path = vertebrae_installer::daemon_probe::resolve_socket_path(
+                &vertebrae_installer::data_dir()?,
+            );
+            let peer = vertebrae_installer::daemon_probe::identify_daemon_peer(
+                &socket_path,
+                Duration::from_secs(1),
+            )
+            .map_err(|e| InstallerError::ServiceHealth {
+                reason: format!("Failed probing {}: {e}", socket_path.display()),
             })?;
             daemon_control::validate_detached_daemon_peer(peer.pid, peer.uid)
         },
@@ -370,49 +280,6 @@ mod tests {
         assert!(candidates.iter().all(|name| name.trim() == name));
         let unique: std::collections::HashSet<_> = candidates.iter().collect();
         assert_eq!(unique.len(), candidates.len());
-    }
-
-    #[tokio::test]
-    async fn a_taken_name_falls_back_to_the_next_numbered_name() {
-        use serde_json::json;
-        use wiremock::matchers::{body_string_contains, method};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-        let server = MockServer::start().await;
-        let taken = json!({ "errors": [{
-            "message": "name: has already been taken",
-            "path": ["createDaemon"],
-            "field": "name"
-        }]});
-        Mock::given(method("POST"))
-            .and(body_string_contains(r#""name":"Studio""#))
-            .respond_with(ResponseTemplate::new(200).set_body_json(taken))
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains(r#""name":"Studio 2""#))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "createDaemon": {
-                    "daemon": {
-                        "id": "d-2", "status": "pending", "name": "Studio 2",
-                        "display_name": "Studio 2", "inserted_at": "2026-09-05T10:00:00Z",
-                        "updated_at": "2026-09-05T10:00:00Z"
-                    },
-                    "enrollment_token": "one-time",
-                    "expires_at": "2026-09-05T12:00:00Z"
-                }}
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let client = GraphqlClient::new(SacrumConfig::new(
-            server.uri(),
-            "account".into(),
-            "project".into(),
-        ));
-        let bootstrap = create_named_daemon(&client, " Studio ").await.unwrap();
-        assert_eq!(bootstrap.daemon.name.as_deref(), Some("Studio 2"));
-        server.verify().await;
     }
 
     #[test]

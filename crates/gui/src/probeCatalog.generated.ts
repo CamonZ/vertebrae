@@ -1,4 +1,4 @@
-// Generated from vertebrae_code_scoring::CATALOG by generate-types. Do not edit.
+// Generated from vertebrae_code_scoring::CATALOG by generate-probe-catalog. Do not edit.
 export const PROBE_CATALOG = {
   "bands": {
     "fires_at": 0.5,

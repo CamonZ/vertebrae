@@ -46,7 +46,26 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exitCode = 1;
   });
   child.on("exit", (code, signal) => {
-    if (signal) process.kill(process.pid, signal);
-    else process.exitCode = code;
+    if (signal) {
+      process.kill(process.pid, signal);
+      return;
+    }
+    if (code !== 0 || command !== "generate-types") {
+      process.exitCode = code;
+      return;
+    }
+    const probeChild = spawn(
+      executable,
+      ["run", "-p", "vertebrae-code-scoring", "--bin", "generate-probe-catalog"],
+      { env, stdio: "inherit" },
+    );
+    probeChild.on("error", (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+    probeChild.on("exit", (probeCode, probeSignal) => {
+      if (probeSignal) process.kill(process.pid, probeSignal);
+      else process.exitCode = probeCode;
+    });
   });
 }

@@ -80,39 +80,6 @@ async applyApprovedLocalBackendUpdate(approved: boolean, channel: string, versio
 }
 },
 /**
- * Pre-daemon fallback for first-run machine setup before `local-server` starts.
- */
-async sacrumConfigStatus() : Promise<Result<BootstrapSacrumConfigStatus, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("sacrum_config_status") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Pre-daemon fallback for saving Sacrum settings during first-run setup.
- */
-async saveSacrumSettings(url: string, token: string) : Promise<Result<BootstrapSacrumConfigStatus, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_sacrum_settings", { url, token }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Pre-daemon fallback for discovering supported chat harnesses on first-run setup.
- */
-async getSupportedLocalChatHarnesses() : Promise<Result<LocalChatHarnessCatalog, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_supported_local_chat_harnesses") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Return applications and known editor commands that can open local files.
  */
 async getLocalFileEditors() : Promise<Result<LocalFileEditor[], CommandError>> {
@@ -326,10 +293,6 @@ worktreeChangedEvent: "worktree-changed-event"
 
 export type AssetInstall = { state: "installed"; path: string; files: number } | { state: "failed"; message: string }
 /**
- * Minimal Sacrum settings status returned during pre-daemon first-run setup.
- */
-export type BootstrapSacrumConfigStatus = { config_path: string | null; config_exists: boolean; url: string; has_token: boolean }
-/**
  * Error response type for desktop-shell commands.
  */
 export type CommandError = { message: string }
@@ -357,15 +320,6 @@ symlink_path: string;
  * `true` if some executable named `<name>` is resolvable on `$PATH`.
  */
 on_path: boolean }
-export type ConfidenceBands = { 
-/**
- * A review signal fires at this confidence.
- */
-fires_at: number; 
-/**
- * A fired signal is strong from this confidence.
- */
-strong_at: number }
 export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
 export type GuiUpdateChannelRelease = { currentVersion: string; version: string; date: string | null; body: string | null; rawJson: JsonValue; isUpdate: boolean }
 export type GuiUpdateChannelStatus = { channel: string; endpoint: string; available: boolean; release: GuiUpdateChannelRelease | null; error: string | null }
@@ -402,24 +356,6 @@ export type LocalBackendUpdateDiagnostic = { code: string; retryable: boolean; m
 export type LocalBackendUpdateRelease = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateResult = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateStatus = { management: string; configured: boolean; channel: string | null; current_version: string | null; current_build: string | null; current_image_ref: string | null; current_generated_at: string | null; latest: LocalBackendUpdateRelease | null; available: boolean; adoption_message: string | null; diagnostic: LocalBackendUpdateDiagnostic | null }
-export type LocalChatHarnessCatalog = { default_harness: LocalChatHarnessKind; harnesses: LocalChatHarnessInfo[]; default_provider: string; providers: LocalChatProviderInfo[] }
-export type LocalChatHarnessInfo = { harness: LocalChatHarnessKind; label: string; available: boolean; unavailable_reason: string | null; default_model_id: string | null; models: LocalChatModelOption[]; default_reasoning_effort: string | null; reasoning_efforts: LocalChatReasoningEffortOption[]; speed_tiers?: LocalChatSpeedTierOption[]; permission_modes?: LocalChatPermissionModeOption[] | null; personality_options?: LocalChatPersonalityOption[] | null; supports_resume: boolean }
-export type LocalChatHarnessKind = "claude" | "codex" | "acp"
-export type LocalChatModelOption = { id: string; label: string; supported_reasoning_effort_ids?: string[] | null; supported_speed_tier_ids?: string[] | null; supports_personality?: boolean | null }
-export type LocalChatPermissionModeOption = { id: PermissionMode; label: string; is_default?: boolean }
-export type LocalChatPersonalityOption = { id: string; label: string; is_default?: boolean }
-/**
- * A provider choice in the local chat picker. Built-in providers reuse their
- * harness's model catalog; custom providers list exactly their configured
- * models.
- */
-export type LocalChatProviderInfo = { id: string; label: string; harness: LocalChatHarnessKind; custom: boolean; available: boolean; unavailable_reason: string | null; 
-/**
- * `None` means "use the harness's model catalog".
- */
-models: LocalChatModelOption[] | null; default_model_id: string | null; discovered?: LocalChatHarnessInfo | null; supports_steering?: boolean | null }
-export type LocalChatReasoningEffortOption = { id: string; label: string }
-export type LocalChatSpeedTierOption = { id: string; label: string; is_default?: boolean }
 export type LocalDaemonStatus = { enrollment: DaemonEnrollment; computer_name: string; registered_name: string | null }
 /**
  * An application or editor command that can open local source/text files.
@@ -432,42 +368,6 @@ export type LocalFileEditor = { id: string; name: string; path: string }
 export type LocalServerConnection = { protocolVersion: number; host: string; port: number; httpUrl: string; wsUrl: string; bootEpoch: number; pid: number; bearerToken: string }
 export type MachineAssets = { skills: AssetInstall; agent_context: AssetInstall }
 export type OpenLocalFileInput = { projectRoot: string; path: string; line: number | null; column: number | null; editor: string | null }
-/**
- * Permission mode for Claude CLI execution
- */
-export type PermissionMode = "acceptEdits" | "auto" | "bypassPermissions" | "default" | "dontAsk" | "plan"
-/**
- * Which probability is the concern: a smell fires when its probe is likely;
- * a missing quality fires when the quality its probe detects is unlikely.
- */
-export type Polarity = "smell" | "missing_quality"
-/**
- * One probe (label) of a head. Orientation descriptors have no review: they
- * describe the code rather than flag a concern.
- */
-export type Probe = { id: string; 
-/**
- * Plain-English name; for a missing quality, it names the absence.
- */
-label: string; meaning: string; review: Review | null }
-export type ProbeCatalog = { bands: ConfidenceBands; heads: ProbeHead[] }
-export type ProbeHead = { name: string; scope: ProbeScope; probes: Probe[] }
-/**
- * The code unit a head scores, which is also the scope its signals describe.
- */
-export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test_pair"
-/**
- * How to check and act on a heuristic review signal.
- */
-export type Review = { polarity: Polarity; 
-/**
- * What a reviewer checks to decide whether the signal is a real issue.
- */
-verify: string[]; 
-/**
- * How to remediate the signal when it is real.
- */
-guidance: string }
 export type RuntimeKind = "docker" | "podman"
 /**
  * State of the daemon's OS service registration (launchd on macOS, systemd

@@ -155,3 +155,66 @@ pub fn command_on_path(command: &str) -> Option<PathBuf> {
         .map(|directory| directory.join(command))
         .find(|path| path.is_file())
 }
+
+/// Resolve a local file reference strictly inside the captured project root or
+/// one of its Git worktrees (discovered via `git worktree list --porcelain`).
+pub fn resolve_local_file(project_root: &str, path: &str) -> Result<PathBuf, String> {
+    let root = std::fs::canonicalize(project_root)
+        .map_err(|error| format!("Could not resolve project root: {error}"))?;
+    if !root.is_dir() {
+        return Err("The captured project root is not a directory".to_string());
+    }
+    let file = std::fs::canonicalize(root.join(path))
+        .map_err(|error| format!("Could not resolve local file reference: {error}"))?;
+    let mut allowed_roots = vec![root.clone()];
+    if let Ok(output) = Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(&root)
+        .output()
+        && output.status.success()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some(worktree) = line.strip_prefix("worktree ")
+                && let Ok(canonical) = std::fs::canonicalize(worktree.trim())
+                && canonical.is_dir()
+                && !allowed_roots.contains(&canonical)
+            {
+                allowed_roots.push(canonical);
+            }
+        }
+    }
+    if !allowed_roots
+        .iter()
+        .any(|allowed_root| file.starts_with(allowed_root))
+        || !file.is_file()
+    {
+        return Err(
+            "Local file reference is outside the captured project or its Git worktrees".to_string(),
+        );
+    }
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_local_file_requires_a_canonical_file_under_the_project_root() {
+        let root = tempfile::tempdir().expect("temporary root");
+        let inside = root.path().join("src").join("main.rs");
+        std::fs::create_dir_all(inside.parent().expect("parent")).expect("source directory");
+        std::fs::write(&inside, "fn main() {}\n").expect("source file");
+
+        let resolved = resolve_local_file(root.path().to_str().unwrap(), "src/main.rs")
+            .expect("contained source file");
+        assert_eq!(resolved, std::fs::canonicalize(inside).unwrap());
+
+        let outside_dir = tempfile::tempdir().expect("outside dir");
+        let outside = outside_dir.path().join("outside.rs");
+        std::fs::write(&outside, "fn outside() {}\n").expect("outside file");
+        let error = resolve_local_file(root.path().to_str().unwrap(), outside.to_str().unwrap())
+            .expect_err("outside file must be rejected");
+        assert!(error.contains("outside the captured project"));
+    }
+}
