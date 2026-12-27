@@ -203,7 +203,7 @@ export function ChatWindowManager({
       if (!target || !useChatStore.getState().paneLayout.order.some((p) => p.id === paneId)) return false;
 
       commitChatProject(target.projectPath);
-      const sessionId = chatActions.startFreshSession("New Chat", target.projectPath, target.mainWorktree);
+      const sessionId = chatActions.startFreshSession("New Chat", target.projectPath, target.place);
       return chatActions.bindPaneToSession(paneId, sessionId);
     },
     [chatActions, commitChatProject]

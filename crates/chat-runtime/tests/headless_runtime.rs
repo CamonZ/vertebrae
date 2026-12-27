@@ -231,6 +231,7 @@ fn create_input(
         speed_tier: None,
         initial_prompt: None,
         gate: None,
+        review: None,
         discussion: false,
     }
 }

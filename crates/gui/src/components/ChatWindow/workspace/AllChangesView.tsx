@@ -49,7 +49,8 @@ export interface AllChangesViewProps {
   files: readonly WorktreeChange[];
   parsedPatches: BackgroundOutputs["patch"];
   jumpTarget: JumpTarget | null;
-  onOpen: (path: string) => void;
+  /** Absent where a file cannot be opened from the diff. */
+  onOpen?: (path: string) => void;
   renderExternalEditor?: (path: string) => ReactNode;
   diffStyle?: DiffPreferences["diffStyle"];
   onCursorFile?: (path: string) => void;
@@ -265,7 +266,7 @@ interface DiffHeaderProps {
   onViewedChange?: (path: string, viewed: boolean) => void;
   onClearInteraction: (path: string) => void;
   renderExternalEditor?: (path: string) => ReactNode;
-  onOpen: (path: string) => void;
+  onOpen?: (path: string) => void;
 }
 
 function DiffHeaderBadges({
@@ -323,9 +324,11 @@ function DiffHeader(props: DiffHeaderProps) {
         </button>
       )}
       {renderExternalEditor?.(path)}
-      <button type="button" className="changes-open-button" aria-label={`Open ${path}`} title={CHANGES_COMMANDS.diff} onClick={() => { onOpen(path); }}>
-        Open
-      </button>
+      {onOpen && (
+        <button type="button" className="changes-open-button" aria-label={`Open ${path}`} title={CHANGES_COMMANDS.diff} onClick={() => { onOpen(path); }}>
+          Open
+        </button>
+      )}
       {dots.headerRow(path)}
     </div>
   );
@@ -609,7 +612,7 @@ export default function AllChangesView({
                   {...(onViewedChange ? { onViewedChange } : {})}
                   onClearInteraction={(p) => { review.clearInteraction(p); }}
                   {...(renderExternalEditor ? { renderExternalEditor } : {})}
-                  onOpen={onOpen}
+                  {...(onOpen ? { onOpen } : {})}
                 />
               );
             }}

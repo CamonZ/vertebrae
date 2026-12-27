@@ -10,7 +10,7 @@ import {
   normalizeProjectPath,
   persistLocalChatSession
 } from "../query/localChatPersistence";
-import { type AssociationWorktree, type LocalChatGateBinding } from "../bindings";
+import { type LocalChatGateBinding } from "../bindings";
 import { sideColumnChatIds } from "../stores/uiSelectors";
 import { gateChatLabel, isSameGate } from "../utils/gateChat";
 import { type ChatSession } from "./chatSession";
@@ -23,6 +23,7 @@ import { sanitizeSessionMessages } from "./chatMessagePolicy";
 import { DEFAULT_LOCAL_CHAT_HARNESS, titleMetadata } from "../utils/localChatIndex";
 import { harnessPermissionMode } from "../utils/permissionMode";
 import { emptyChatAssociation } from "../utils/chatAssociation/defaultWorktree";
+import { reviewPlaceOf, type ChatPlace } from "../utils/chatAssociation/review";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
 
 function generateSessionId(): string {
@@ -32,7 +33,7 @@ function generateSessionId(): string {
 export function createLocalSession(
   label: string,
   projectPath?: string | null,
-  mainWorktree?: AssociationWorktree | null
+  place?: ChatPlace | null
 ): ChatSession {
   const now = new Date().toISOString();
   return {
@@ -50,13 +51,14 @@ export function createLocalSession(
     backendSessionId: null,
     providerResumeId: null,
     projectPath: projectPath ?? null,
-    ...(mainWorktree && {
+    ...(place && {
       association: {
         ...emptyChatAssociation,
-        repositoryRoot: mainWorktree.path,
-        worktreePath: mainWorktree.path,
-        branch: mainWorktree.branch,
-        defaultWorktree: true
+        worktreePath: place.path,
+        branch: place.branch,
+        ...(place.review
+          ? { selectedWorktree: true, review: place.review }
+          : { repositoryRoot: place.path, defaultWorktree: true })
       }
     }),
     permissionMode: "default",
@@ -121,8 +123,13 @@ function childState(ownerSessionId: string | undefined, owner: ChatSession | und
   return { ownerSessionId, active: owner?.providerChildrenStopped ? false : null, turnId: null };
 }
 
+const worksIn = (session: ChatSession, place: ChatPlace | null | undefined) => {
+  const own = reviewPlaceOf(session.association);
+  return own?.review.id === place?.review?.id && (!own || own.path === place?.path);
+};
+
 function emptyProject(session: ChatSession) {
-  return !session.providerResumeId?.trim() && !session.messages.length && !session.messageCount;
+  return !reviewPlaceOf(session.association) && !session.providerResumeId?.trim() && !session.messages.length && !session.messageCount;
 }
 function workedInChatIds(sessions: Record<string, ChatSession>): ReadonlySet<string> {
   const discussed = discussedChatIds([...Object.values(allPersistedLocalChatSessions()), ...Object.values(sessions)]);
@@ -159,7 +166,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
   function open(
     label: string,
     path: string | null | undefined,
-    worktree: AssociationWorktree | null | undefined,
+    worktree: ChatPlace | null | undefined,
     match: (session: ChatSession) => boolean,
     reuse: boolean
   ) {
@@ -184,7 +191,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
     return session.id;
   }
 
-  function fresh(label: string, path?: string | null, worktree?: AssociationWorktree | null) {
+  function fresh(label: string, path?: string | null, worktree?: ChatPlace | null) {
     const session = createLocalSession(label, path, worktree);
     void persistLocalChatSession(session);
     showSession(session);
@@ -212,8 +219,9 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
     startFreshSession: (label, path, worktree) => {
       if (!isAutomaticLocalChatLabel(label)) return fresh(label, path, worktree);
       const worked = workedInChatIds(get().sessions);
-      return open(label, path, worktree, (session) => isDefaultEmptyLocalChatSession(session, worked), true);
+      return open(label, path, worktree, (session) => worksIn(session, worktree) && isDefaultEmptyLocalChatSession(session, worked), true);
     },
+    openReviewSession: (path, place) => open("New Chat", path, place, (session) => worksIn(session, place), true),
     startFreshSessionInNewTab: (label, path, worktree) => fresh(label, path, worktree),
     selectPersistedSession: (id, pane) => Promise.resolve(select(id, pane)),
     openDiscussionSession: ({ harness, providerId, projectPath, discussionBinding }) => {

@@ -16,6 +16,13 @@ in headers only when more than one chat pane is visible.
   creation. A project container with several repositories has no single default.
   Reopening a conversation uses its saved association. The initial main
   checkout can be replaced by a later worktree association.
+- A chat opened over a review (`/reviews/:id`, with ⌥⌥ or ⌘N) works in that
+  review's checkout instead and saves the review with its association. It is
+  told the review's ID, branch and base when its session starts. Opening the
+  chat again over the same review returns to its newest one, `/clear` stays
+  with the review, and later messages do not move it to another worktree. If
+  the checkout is removed, the chat goes on in the main checkout as an ordinary
+  one. A review that is not checked out opens the project's own chat.
 
 - A conversation associates with at most one epic, ticket or task, plus one
   worktree. New **user** messages ask the configured decision model about missing

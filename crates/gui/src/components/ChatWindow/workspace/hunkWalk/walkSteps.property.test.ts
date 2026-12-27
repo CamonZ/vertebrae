@@ -91,3 +91,15 @@ test("step fingerprints follow changed content, not line offsets", () => {
     before.forEach((s, i) => { expect(required(after[i]).fingerprint === s.fingerprint).toBe(!(s.path === required(model[0]).path && i === target)); });
   }, { testCases: 150 });
 });
+
+test("a whole file's step follows what its contents are named, as the daemon's does", () => {
+  const file = (content?: string): WorktreeChange => ({
+    path: "logo.png", old_path: null, status: "modified", patch: "", marker: "binary",
+    totals: { additions: 0, deletions: 0, binary_files: 1 }, ...(content && { content }),
+  });
+  const fingerprint = (content?: string) => required(walkSteps([file(content)], [undefined], () => null)[0]).fingerprint;
+
+  // The same two values as `a_named_whole_file_is_the_guis_step` in worktree-changes.
+  expect(fingerprint()).toBe("b2c915b17eed8ffe");
+  expect(fingerprint("aa..bb")).toBe("b23cfa544fd2c252");
+});

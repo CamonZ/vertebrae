@@ -1,5 +1,5 @@
 import type { ChangedSymbols, PublishedPr } from "../../../../bindings";
-import type { ReviewScope } from "../hunkWalk/reviewedSteps";
+import { useReviewedSteps, type ReviewScope } from "../hunkWalk/reviewedSteps";
 import { useHunkWalk, type HunkWalk } from "../hunkWalk/useHunkWalk";
 import type { WalkPlace, WalkStep } from "../hunkWalk/walkSteps";
 import type { StoryWalkQueue } from "../ChangesQueue";
@@ -53,7 +53,8 @@ export function useStoryWalk({
     steps,
     symbols,
   });
-  const walk = useHunkWalk({ steps, order: story.order, place, goTo, scope });
+  const marks = useReviewedSteps(scope, steps);
+  const walk = useHunkWalk({ steps, order: story.order, place, goTo, marks });
   // The current step is held by its place: pin it before the order changes,
   // or a walk not yet moved would start the new order from its top.
   const setOrder: ReviewStoryState["setOrder"] = (key) => {

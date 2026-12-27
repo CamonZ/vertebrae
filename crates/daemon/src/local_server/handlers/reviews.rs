@@ -69,6 +69,26 @@ pub(super) async fn get(state: &LocalServerState, review_id: String) -> Handled 
     Ok(LocalServerResult::BranchReviewDetail(Box::new(detail)))
 }
 
+pub(super) async fn changes(state: &LocalServerState, revision_id: String) -> Handled {
+    let changes = service(state)?.changes(revision_id).await.map_err(failed)?;
+
+    Ok(LocalServerResult::ReviewChanges(Box::new(changes)))
+}
+
+pub(super) async fn set_reviewed(
+    state: &LocalServerState,
+    review_id: String,
+    fingerprint: String,
+    reviewed: bool,
+) -> Handled {
+    service(state)?
+        .set_reviewed(review_id, fingerprint, reviewed)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
 pub(super) async fn delete(state: &LocalServerState, review_id: String) -> Handled {
     service(state)?.delete(review_id).await.map_err(failed)?;
 

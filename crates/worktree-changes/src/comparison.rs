@@ -141,6 +141,12 @@ pub struct WorktreeChange {
     pub patch: String,
     pub totals: DiffTotals,
     pub marker: Option<MarkerReason>,
+    /// Names the contents of a file that `marker` leaves without a patch, so
+    /// that it reads as changed when they change. Only a capture's changes
+    /// have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub content: Option<String>,
 }
 
 fn default_base_candidates(repo: &git2::Repository) -> Result<Vec<String>, GitError> {
@@ -293,6 +299,7 @@ pub fn load_comparison(
             patch,
             marker: entry.marker.map(|marker| marker.reason),
             totals,
+            content: None,
         });
     }
 

@@ -163,6 +163,45 @@ export function HumanInputGate({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {/* Resolve stays last: Stop and Answer directly load later, and must
+              not take its place under a click. */}
+          {stoppable && onStop && (
+            <button
+              type="button"
+              data-testid="human-input-gate-stop"
+              onClick={onStop}
+              disabled={isStopping}
+              className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-err)] px-2.5 py-1.5 text-secondary font-medium text-white transition-colors hover:bg-[var(--color-err)]/90 disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Stop waiting run"
+              title="Stop the orchestrator for this waiting run"
+            >
+              {isStopping ? (
+                <Spinner />
+              ) : (
+                <svg
+                  className="h-3.5 w-3.5"
+                  fill="currentColor"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <rect x="6" y="6" width="12" height="12" rx="1.5" />
+                </svg>
+              )}
+              <span>{isStopping ? "Stopping..." : "Stop"}</span>
+            </button>
+          )}
+          {answerable && (
+            <button
+              type="button"
+              data-testid="human-input-gate-answer-directly"
+              aria-expanded={answering}
+              onClick={() => { setAnswering((open) => !open); }}
+              className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--color-info)]/60 px-2.5 py-1.5 text-secondary font-medium text-[var(--color-info)] transition-colors hover:bg-[var(--color-info)]/10"
+              title="Answer this gate in a form, without a chat"
+            >
+              <span>Answer directly</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="human-input-gate-resolve"
@@ -191,43 +230,6 @@ export function HumanInputGate({
             </svg>
             <span>{opening ? "Opening…" : "Resolve"}</span>
           </button>
-          {answerable && (
-            <button
-              type="button"
-              data-testid="human-input-gate-answer-directly"
-              aria-expanded={answering}
-              onClick={() => { setAnswering((open) => !open); }}
-              className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--color-info)]/60 px-2.5 py-1.5 text-secondary font-medium text-[var(--color-info)] transition-colors hover:bg-[var(--color-info)]/10"
-              title="Answer this gate in a form, without a chat"
-            >
-              <span>Answer directly</span>
-            </button>
-          )}
-          {stoppable && onStop && (
-            <button
-              type="button"
-              data-testid="human-input-gate-stop"
-              onClick={onStop}
-              disabled={isStopping}
-              className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-err)] px-2.5 py-1.5 text-secondary font-medium text-white transition-colors hover:bg-[var(--color-err)]/90 disabled:cursor-not-allowed disabled:opacity-50"
-              aria-label="Stop waiting run"
-              title="Stop the orchestrator for this waiting run"
-            >
-              {isStopping ? (
-                <Spinner />
-              ) : (
-                <svg
-                  className="h-3.5 w-3.5"
-                  fill="currentColor"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                >
-                  <rect x="6" y="6" width="12" height="12" rx="1.5" />
-                </svg>
-              )}
-              <span>{isStopping ? "Stopping..." : "Stop"}</span>
-            </button>
-          )}
         </div>
       </div>
       {answerable && answering && draft && (

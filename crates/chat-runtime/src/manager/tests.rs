@@ -208,6 +208,7 @@ fn create_input(
         personality: None,
         provider_id: None,
         gate: None,
+        review: None,
     }
 }
 
@@ -517,6 +518,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
                 provider_id: None,
                 provider: None,
                 gate: None,
+                review: None,
             }),
             MockCall::Send {
                 backend_session_id: "backend-claude".to_string(),
@@ -546,6 +548,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
                 provider_id: None,
                 provider: None,
                 gate: None,
+                review: None,
             }),
             MockCall::Send {
                 backend_session_id: "backend-codex".to_string(),

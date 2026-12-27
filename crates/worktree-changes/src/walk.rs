@@ -22,7 +22,7 @@ pub struct Step {
     /// `path#newStart:oldStart`, or the path for a whole-file step.
     pub id: String,
     /// The path and changed lines (`+`/`-` and their text) hashed, or a
-    /// whole-file step's path, status and patch.
+    /// whole-file step's path, status, patch and (when known) content.
     pub fingerprint: String,
     pub kind: StepKind,
 }
@@ -313,14 +313,20 @@ fn piece_patch(change: &WorktreeChange, added: bool, rows: &[Row<'_>], piece: Li
 /// as given.
 fn steps_with(change: &WorktreeChange, pieces: Option<&[LineSpan]>) -> Vec<Step> {
     let whole = || {
+        let mut text = format!(
+            "{}\n{}\n{}",
+            change.path,
+            change.status.as_str(),
+            change.patch
+        );
+        if let Some(content) = &change.content {
+            text.push('\n');
+            text.push_str(content);
+        }
+
         vec![Step {
             id: change.path.clone(),
-            fingerprint: fnv1a64(&format!(
-                "{}\n{}\n{}",
-                change.path,
-                change.status.as_str(),
-                change.patch
-            )),
+            fingerprint: fnv1a64(&text),
             kind: StepKind::WholeFile,
         }]
     };

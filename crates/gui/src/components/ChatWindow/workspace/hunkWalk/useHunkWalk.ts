@@ -1,27 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  commands,
-  type LineSpan,
-  type WorktreeChange,
-} from "../../../../bindings";
+import type { LineSpan, WorktreeChange } from "../../../../bindings";
 import type { BackgroundOutputs } from "../../../../background/types";
-import { canonicalPath } from "../../../thread/toolChange/diffLineMapper";
-import { fnv1a64 } from "../../../../utils/fnv1a64";
-import { useReviewedSteps, type ReviewScope } from "./reviewedSteps";
 import {
-  newFileHunk,
+  cutNewFiles,
+  filePatches,
+  newFilesOf,
+  type NewFile,
+} from "./cutSteps";
+import type { ReviewedSteps } from "./reviewedSteps";
+import {
   stepAt,
   walkSteps,
   type WalkPlace,
   type WalkStep,
 } from "./walkSteps";
-
-/** A new file's patch, to cut into pieces; `key` changes with the patch. */
-interface NewFile {
-  path: string;
-  patch: string;
-  key: string;
-}
 
 /** Each new file's last cut, by path: the patch it was cut from and its pieces. */
 type Cuts = ReadonlyMap<
@@ -31,21 +23,12 @@ type Cuts = ReadonlyMap<
 
 const NO_CUTS: Cuts = new Map();
 
-/**
- * New files cut into pieces by the backend (at declarations). A file the
- * request fails for stays one step.
- */
-function cutNewFiles(files: readonly NewFile[]) {
-  return commands
-    .walkPieces(files.map(({ path, patch }) => ({ path, patch })))
-    .then((result) => {
-      if (result.status === "error") throw new Error(result.error.message);
-      return result.data;
-    })
-    .catch((error: unknown) => {
-      console.error("[hunk_walk] could not cut new files", error);
-      return files.map(() => null);
-    });
+/** A file the request fails for stays one step. */
+function cutOrKeepWhole(files: readonly NewFile[]) {
+  return cutNewFiles(files).catch((error: unknown) => {
+    console.error("[hunk_walk] could not cut new files", error);
+    return files.map(() => null);
+  });
 }
 
 /**
@@ -99,23 +82,11 @@ export function useWalkSteps(
   parsed: BackgroundOutputs["patch"] | null
 ): readonly WalkStep[] | null {
   const patches = useMemo(
-    () =>
-      parsed?.map(
-        (file, index) =>
-          file.reviewFiles.find(
-            (patch) => canonicalPath(patch) === files[index]?.path
-          ) ?? file.reviewFiles[0]
-      ) ?? null,
+    () => parsed && filePatches(files, parsed),
     [files, parsed]
   );
   const newFiles = useMemo(
-    () =>
-      patches &&
-      files.flatMap((file, index): NewFile[] =>
-        !file.marker && newFileHunk(patches[index])
-          ? [{ path: file.path, patch: file.patch, key: fnv1a64(file.patch) }]
-          : []
-      ),
+    () => patches && newFilesOf(files, patches),
     [files, patches]
   );
   // A refresh keeps showing a file's last cut while its new text is cut.
@@ -126,7 +97,7 @@ export function useWalkSteps(
     );
     if (!newFiles || !stale?.length) return;
     let current = true;
-    void cutNewFiles(stale).then((pieces) => {
+    void cutOrKeepWhole(stale).then((pieces) => {
       if (!current) return;
       const cut = new Map(
         stale.map((file, i) => [
@@ -170,14 +141,15 @@ export function useHunkWalk({
   order: given = null,
   place,
   goTo,
-  scope,
+  marks: { reviewed, setReviewed },
 }: {
   steps: readonly WalkStep[] | null;
   /** Source order unless given. */
   order?: WalkOrder | null;
   place: WalkPlace | null;
   goTo(step: WalkStep): void;
-  scope: ReviewScope;
+  /** Of the steps in `steps`: the walk shows and changes them, and keeps none. */
+  marks: ReviewedSteps;
 }): HunkWalk {
   const order = useMemo(
     () => source && (given ?? sourceOrder(source)),
@@ -189,7 +161,6 @@ export function useHunkWalk({
     [steps]
   );
 
-  const { reviewed, setReviewed } = useReviewedSteps(scope, source ?? []);
   const atStep = source && place ? source[stepAt(source, place)] : undefined;
   const index = (atStep ? positions.get(atStep.id) : undefined) ?? 0;
   const step = steps?.[index] ?? null;

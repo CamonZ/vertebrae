@@ -219,7 +219,8 @@ fn a_version_3_database_opens_with_its_conversations() {
     store(&dir).upsert_conversation(&conversation).unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_revision_holders;
+        "DROP TABLE review_marks;
+         DROP TABLE review_revision_holders;
          DROP TABLE review_chunks;
          DROP TABLE review_revisions;
          DROP TABLE reviews;
@@ -238,4 +239,57 @@ fn a_version_3_database_opens_with_its_conversations() {
     store
         .create_review(&new_review("r", "p", "b"), &new_revision("v"), &at(2))
         .unwrap();
+}
+
+#[test]
+fn a_version_4_database_opens_with_its_reviews() {
+    let dir = TempDir::new().unwrap();
+    let created = store(&dir)
+        .create_review(&new_review("r", "p", "b"), &new_revision("v"), &at(1))
+        .unwrap();
+    let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
+    conn.execute_batch("DROP TABLE review_marks; PRAGMA user_version = 4;")
+        .unwrap();
+    drop(conn);
+
+    let store = store(&dir);
+
+    assert_eq!(store.review("r").unwrap(), Some(created));
+    assert!(store.set_review_mark("r", "v-a.rs", true).unwrap());
+}
+
+#[test]
+fn marks_belong_to_one_review_and_count_only_current_chunks() {
+    let dir = TempDir::new().unwrap();
+    let store = store(&dir);
+    for (id, branch) in [("r1", "one"), ("r2", "two")] {
+        let revision = new_revision(&format!("{id}-v1"));
+        store
+            .create_review(&new_review(id, "p", branch), &revision, &at(1))
+            .unwrap();
+    }
+    let counted = |id: &str| store.review(id).unwrap().unwrap().reviewed_count;
+
+    assert!(store.set_review_mark("r1", "r1-v1-a.rs", true).unwrap());
+    assert!(!store.set_review_mark("r1", "r1-v1-a.rs", true).unwrap());
+    assert_eq!((counted("r1"), counted("r2")), (1, 0));
+
+    // The chunk goes and comes back.
+    store
+        .add_review_revision("r1", &new_revision("v2"), &at(2))
+        .unwrap();
+    assert_eq!(counted("r1"), 0);
+    assert_eq!(store.review_marks("r1").unwrap(), ["r1-v1-a.rs"]);
+    let mut back = new_revision("v3");
+    back.chunks = new_revision("r1-v1").chunks;
+    store.add_review_revision("r1", &back, &at(3)).unwrap();
+    assert_eq!(counted("r1"), 1);
+
+    assert!(store.set_review_mark("r1", "r1-v1-a.rs", false).unwrap());
+    assert_eq!(counted("r1"), 0);
+
+    store.set_review_mark("r1", "r1-v1-a.rs", true).unwrap();
+    store.delete_review("r1").unwrap();
+    assert!(store.review_marks("r1").unwrap().is_empty());
+    assert!(store.set_review_mark("r1", "r1-v1-a.rs", true).is_err());
 }

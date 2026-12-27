@@ -87,7 +87,7 @@ use vertebrae_worktree_changes::{
 use crate::host::WorkflowHostState;
 use crate::reviews::{
     BranchReview, BranchReviewChanged, BranchReviewDetail, OpenReviewRequest, ReviewBranches,
-    WorktreeRemoval,
+    ReviewChanges, WorktreeRemoval,
 };
 
 /// Current local-server wire protocol version.
@@ -1488,6 +1488,16 @@ pub enum LocalServerRequest {
     GetReview {
         review_id: String,
     },
+    /// What a revision of a review changes.
+    GetReviewChanges {
+        revision_id: String,
+    },
+    /// Mark the review's chunks with this fingerprint reviewed or unread.
+    SetChunkReviewed {
+        review_id: String,
+        fingerprint: String,
+        reviewed: bool,
+    },
     /// Delete a review; its branch and worktree stay.
     DeleteReview {
         review_id: String,
@@ -1587,6 +1597,7 @@ pub enum LocalServerResult {
     BranchReviews(Vec<BranchReview>),
     BranchReview(Box<BranchReview>),
     BranchReviewDetail(Box<BranchReviewDetail>),
+    ReviewChanges(Box<ReviewChanges>),
     WorktreeRemoval(WorktreeRemoval),
     ReviewThreads(Vec<ReviewThread>),
     CapturedReviewAnchor(CapturedReviewAnchor),

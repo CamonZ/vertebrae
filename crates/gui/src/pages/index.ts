@@ -8,3 +8,4 @@ export { SettingsPage } from "./SettingsPage";
 export { DaemonsPage } from "./DaemonsPage";
 export { FlowPlayerDevPage } from "./FlowPlayerDevPage";
 export { ThinkingLinesGalleryPage } from "./ThinkingLinesGalleryPage";
+export { ReviewPage } from "./review/ReviewPage";

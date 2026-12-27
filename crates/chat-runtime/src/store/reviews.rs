@@ -25,6 +25,8 @@ pub struct ReviewRecord {
     pub ticket_id: Option<String>,
     pub pr: Option<ReviewStoryPr>,
     pub revision: ReviewRevision,
+    /// How many of the current revision's chunks are marked reviewed.
+    pub reviewed_count: u32,
     pub created_at: String,
     /// When its current revision was made.
     pub updated_at: String,
@@ -84,7 +86,10 @@ const SELECT_REVISION: &str = "SELECT v.id, v.review_id, v.number, v.merge_base,
         (SELECT COUNT(*) FROM review_chunks c WHERE c.revision_id = v.id)";
 
 const SELECT_REVIEW: &str = ", r.id, r.project_id, r.branch, r.base, r.ticket_id, r.pr_json,
-        r.created_at, r.updated_at
+        r.created_at, r.updated_at,
+        (SELECT COUNT(*) FROM review_chunks c
+          JOIN review_marks m ON m.review_id = r.id AND m.fingerprint = c.fingerprint
+         WHERE c.revision_id = v.id)
      FROM reviews r
      JOIN review_revisions v ON v.review_id = r.id
       AND v.number = (SELECT MAX(number) FROM review_revisions WHERE review_id = r.id)";
@@ -126,6 +131,7 @@ fn review(row: &Row<'_>) -> rusqlite::Result<ReviewRecord> {
         pr: pr.map(|pr| json_column(14, &pr)).transpose()?,
         created_at: row.get(15)?,
         updated_at: row.get(16)?,
+        reviewed_count: row.get(17)?,
     })
 }
 
@@ -287,6 +293,18 @@ impl LocalChatStore {
         })
     }
 
+    pub fn review_revision(&self, revision_id: &str) -> Result<Option<ReviewRevision>, StoreError> {
+        self.with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    &format!("{SELECT_REVISION} FROM review_revisions v WHERE v.id = ?1"),
+                    [revision_id],
+                    revision,
+                )
+                .optional()?)
+        })
+    }
+
     /// Every revision still kept of a review, oldest first.
     pub fn review_revisions(&self, review_id: &str) -> Result<Vec<ReviewRevision>, StoreError> {
         self.with_conn(|conn| {
@@ -324,6 +342,41 @@ impl LocalChatStore {
                 .collect::<Result<_, _>>()?;
 
             Ok(chunks)
+        })
+    }
+
+    /// Mark the review's chunks with this fingerprint reviewed, or unmark
+    /// them; whether that changed anything. A mark outlives the chunk, so
+    /// code that goes and comes back unchanged is still reviewed. Fails when
+    /// the review is gone.
+    pub fn set_review_mark(
+        &self,
+        review_id: &str,
+        fingerprint: &str,
+        reviewed: bool,
+    ) -> Result<bool, StoreError> {
+        let change = match reviewed {
+            true => {
+                "INSERT INTO review_marks (review_id, fingerprint) VALUES (?1, ?2)
+                 ON CONFLICT DO NOTHING"
+            }
+            false => "DELETE FROM review_marks WHERE review_id = ?1 AND fingerprint = ?2",
+        };
+        self.with_conn(|conn| Ok(conn.execute(change, params![review_id, fingerprint])? > 0))
+    }
+
+    /// The fingerprint of every mark of a review, also those no current chunk
+    /// has.
+    pub fn review_marks(&self, review_id: &str) -> Result<Vec<String>, StoreError> {
+        self.with_conn(|conn| {
+            let mut select = conn.prepare(
+                "SELECT fingerprint FROM review_marks WHERE review_id = ?1 ORDER BY fingerprint",
+            )?;
+            let marks = select
+                .query_map([review_id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+
+            Ok(marks)
         })
     }
 

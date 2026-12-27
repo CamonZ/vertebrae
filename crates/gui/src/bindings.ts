@@ -1351,6 +1351,19 @@ async getReview(reviewId: string) : Promise<Result<BranchReviewDetail, CommandEr
     return await localServerRpcResult<BranchReviewDetail>("get_review", { review_id: reviewId });
 },
 /**
+ * What a revision changed, without its branch checked out.
+ */
+async getReviewChanges(revisionId: string) : Promise<Result<ReviewChanges, CommandError>> {
+    return await localServerRpcResult<ReviewChanges>("get_review_changes", { revision_id: revisionId });
+},
+/**
+ * Mark a chunk reviewed, or unread again, by its fingerprint.
+ */
+async setChunkReviewed(reviewId: string, fingerprint: string, reviewed: boolean) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("set_chunk_reviewed", { review_id: reviewId, fingerprint, reviewed });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
  * Delete a review; its branch and worktree stay.
  */
 async deleteReview(reviewId: string) : Promise<Result<null, CommandError>> {
@@ -1897,7 +1910,12 @@ export type BranchReviewChanged = { projectId: string; reviewId: string; change:
 /**
  * A review with its current revision's chunks.
  */
-export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktree | null; chunks: ChangeChunk[] }
+export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktree | null; chunks: ChangeChunk[];
+/**
+ * Fingerprints of the chunks marked reviewed, those whose content the
+ * branch no longer has included.
+ */
+reviewed: string[] }
 /**
  * How much there is to review on a branch.
  */
@@ -2114,6 +2132,10 @@ fires_at: number;
  */
 strong_at: number }
 export type CreateLocalChatSessionInput = { discussion?: boolean; harness: LocalChatHarnessKind; backend_session_id: string;
+/**
+ * The review the chat was opened over.
+ */
+review?: LocalChatReviewContext | null;
 /**
  * Persistent chat session this runtime serves; Vertebrae-owned
  * records such as tool-call annotations are keyed by it.
@@ -3027,6 +3049,15 @@ steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: 
  * bound to the same run and step.
  */
 gate?: LocalChatGateBinding | null }
+/**
+ * The review a chat was opened over. The chat's working directory is where
+ * the review's branch is checked out.
+ */
+export type LocalChatReviewContext = { id: string; branch: string;
+/**
+ * The full name of the ref the branch is compared with.
+ */
+base: string }
 export type LocalChatSessionInitEvent = { backend_session_id: string; harness: LocalChatHarnessKind; provider_resume_id: string | null; model: string; tools: string[]; speed_tier_status?: LocalChatSpeedTierStatus | null }
 export type LocalChatSessionTitleEvent = { backend_session_id: string; harness: LocalChatHarnessKind; title: string }
 export type LocalChatSessionUsageEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; model: string; context_tokens: number; context_window: number;
@@ -3413,11 +3444,19 @@ export type ReviewRecord = { id: string; project_id: string; branch: string;
 /**
  * The full name of the ref the branch is compared with.
  */
-base: string; ticket_id: string | null; pr: ReviewStoryPr | null; revision: ReviewRevision; created_at: string;
+base: string; ticket_id: string | null; pr: ReviewStoryPr | null; revision: ReviewRevision;
+/**
+ * How many of the current revision's chunks are marked reviewed.
+ */
+reviewed_count: number; created_at: string;
 /**
  * When its current revision was made.
  */
 updated_at: string }
+/**
+ * What a revision changed, and the checkout its files can be read from.
+ */
+export type ReviewChanges = { root: string; changes: WorktreeChanges }
 /**
  * What a review's branch held at one moment. Never changes.
  */
@@ -4546,7 +4585,12 @@ workflow: Workflow;
  * Tasks associated with this workflow
  */
 tasks: Task[] }
-export type WorktreeChange = { path: string; old_path: string | null; status: FileStatus; patch: string; totals: DiffTotals; marker: MarkerReason | null }
+export type WorktreeChange = { path: string; old_path: string | null; status: FileStatus; patch: string; totals: DiffTotals; marker: MarkerReason | null;
+/**
+ * Names the contents of a file without a patch, where the comparison
+ * can: a review does, so that a changed binary is a new chunk.
+ */
+content?: string | null }
 export type WorktreeChangedEvent = { watch_id: string }
 export type WorktreeChanges = { base_branch: string | null; base_unavailable: string | null; files: WorktreeChange[]; comparison: ComparisonSnapshot; totals: DiffTotals }
 /**

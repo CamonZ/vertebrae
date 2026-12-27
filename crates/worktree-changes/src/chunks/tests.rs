@@ -115,3 +115,20 @@ fn an_omitted_file_is_one_whole_chunk() {
     assert_eq!(paths, ["large.bin", "z.txt"]);
     assert_eq!(chunks[0].lines, None);
 }
+
+#[test]
+fn a_file_without_a_patch_is_a_new_chunk_when_its_contents_change() {
+    let fixture = fixture();
+    let binary = |byte: char| {
+        fixture.write("image.bin", &format!("\0{byte}"));
+        let chunks = of(&fixture);
+        let chunk = chunks.into_iter().find(|chunk| chunk.path == "image.bin");
+        chunk.unwrap().fingerprint
+    };
+
+    let first = binary('a');
+    let second = binary('b');
+
+    assert_ne!(first, second);
+    assert_eq!(binary('a'), first);
+}

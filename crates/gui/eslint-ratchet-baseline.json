@@ -510,7 +510,7 @@
     },
     "src/components/ChatWindow/workspace/changesKeys.ts": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 2
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/changesPalette.ts": {
       "complexity": 2,
@@ -606,7 +606,6 @@
       "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/useHunkWalk.ts": {
-      "complexity": 1,
       "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/walkSteps.golden.test.ts": {

@@ -342,6 +342,7 @@ async fn headless_multi_turn_gate_chat_refresh_title_worktree_deltas_and_catalog
                 speed_tier: None,
                 initial_prompt: None,
                 gate: Some(initial_gate.clone()),
+                review: None,
                 discussion: false,
             },
         ))

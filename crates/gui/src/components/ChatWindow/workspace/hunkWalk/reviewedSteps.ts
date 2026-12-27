@@ -109,24 +109,40 @@ export const useReviewedStore = create<ReviewedStore>((set, get) => {
 });
 
 const NO_MARKS: readonly string[] = [];
+const NO_STEPS: readonly WalkStep[] = [];
 
-/** The steps marked reviewed in a scope, by step id, and the toggle. */
+/** A walk's reviewed steps, by step id, and the toggle. */
+export interface ReviewedSteps {
+  reviewed: ReadonlySet<string>;
+  setReviewed: (step: WalkStep, reviewed: boolean) => void;
+}
+
+/** The steps holding a reviewed fingerprint, by step id. */
+export function markedSteps(
+  fingerprints: ReadonlySet<string>,
+  steps: readonly WalkStep[]
+): ReadonlySet<string> {
+  return new Set(
+    steps
+      .filter((step) => fingerprints.has(step.fingerprint))
+      .map((step) => step.id)
+  );
+}
+
+/** The steps marked reviewed in a scope, and the toggle. */
 export function useReviewedSteps(
   scope: ReviewScope,
-  steps: readonly WalkStep[]
-) {
+  given: readonly WalkStep[] | null
+): ReviewedSteps {
+  const steps = given ?? NO_STEPS;
   const marks = useReviewedStore((store) => store.marks[scope.key] ?? NO_MARKS);
   const setReviewed = useReviewedStore((store) => store.setReviewed);
-  const reviewed = useMemo(() => {
-    const fingerprints = new Set(marks);
-    return new Set(
-      steps
-        .filter((step) => fingerprints.has(step.fingerprint))
-        .map((step) => step.id)
-    );
-  }, [marks, steps]);
+  const reviewed = useMemo(
+    () => markedSteps(new Set(marks), steps),
+    [marks, steps]
+  );
   return {
-    reviewed: reviewed as ReadonlySet<string>,
+    reviewed,
     setReviewed: (step: WalkStep, on: boolean) =>
       { setReviewed(scope, steps, step, on); },
   };

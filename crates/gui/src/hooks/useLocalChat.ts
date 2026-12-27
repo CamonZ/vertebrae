@@ -6,6 +6,7 @@ import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import { getLocalChatLifecycle, isLocalChatLifecycleBusy, lookupChat, useChatStore, type ChatSession, type LocalChatLifecycle } from "../stores/chatStore";
 import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { loadMainChatWorktree } from "../utils/chatAssociation/defaultWorktree";
+import { reviewPlaceOf } from "../utils/chatAssociation/review";
 import { commandErrorKind, commandErrorMessage } from "../utils/localChatCommandError";
 import { doRegenerateSessionTitle, inferSessionTitleInBackground } from "./localChatTitles";
 import { doCloseSession, doStartSession, queueFollowup, sendOrRecoverTurn } from "./localChatTurnDelivery";
@@ -171,7 +172,9 @@ function failed(id: string, error: unknown) {
 async function clearChat(session: ChatSession, sessionId: string, current: () => boolean) {
   const store = useChatStore.getState();
   const backendId = phaseOf(session).backend;
-  const mainWorktree = await loadMainChatWorktree(session.projectPath);
+  const place =
+    reviewPlaceOf(session.association) ??
+    (await loadMainChatWorktree(session.projectPath));
   if (!current()) return;
   if (backendId) {
     const result = await commands.closeLocalChatSession(backendId);
@@ -179,6 +182,6 @@ async function clearChat(session: ChatSession, sessionId: string, current: () =>
   }
   if (current()) {
     store.dispatch(sessionId, { domain: "session", kind: "sessionClosed", closed: false, interrupt: false, timestamp: new Date().toISOString() });
-    store.clearConversation(sessionId, mainWorktree);
+    store.clearConversation(sessionId, place);
   }
 }

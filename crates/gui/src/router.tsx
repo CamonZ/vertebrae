@@ -14,8 +14,8 @@ import {
   FlowPlayerDevPage,
   NewReviewPage,
   ReviewsPage,
-  ReviewStandIn,
   ThinkingLinesGalleryPage,
+  ReviewPage,
 } from "./pages";
 import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { GuardedRoute, MachineGuard } from "./machineSetup/FirstRun";
@@ -78,7 +78,7 @@ export const appRoutes: RouteObject[] = [
       ...[
         { path: REVIEWS_PATH, element: <ReviewsPage /> },
         { path: NEW_REVIEW_PATH, element: <NewReviewPage /> },
-        { path: reviewPath(":reviewId"), element: <ReviewStandIn /> },
+        { path: reviewPath(":reviewId"), element: <ReviewPage /> },
       ].map(({ path, element }) => ({
         path: path.slice(1),
         element: <GuardedRoute>{element}</GuardedRoute>,

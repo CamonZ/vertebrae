@@ -4,9 +4,9 @@ import type { ChatWorkspaceLayout, RunChatPane, RunPaneTarget } from "./chatWork
 import type {
   LocalChatGateBinding,
   LocalChatHarnessKind,
-  AssociationWorktree,
   LocalChatDiscussionBinding,
 } from "../bindings";
+import type { ChatPlace } from "../utils/chatAssociation/review";
 import type { StoreApi } from "zustand";
 import type { ChatSession } from "./chatSession";
 import type { ChatSettings } from "./chatSettings";
@@ -56,12 +56,12 @@ export type GateChatStart = ChatSettings & Pick<ChatSession, "association">;
 interface ChatStoreActions {
   dispatch: (id: string, event: SessionEvent) => boolean;
   /** Open or reuse a local chat session */
-  openSession: (label: string, projectPath?: string | null, mainWorktree?: AssociationWorktree | null) => string;
+  openSession: (label: string, projectPath?: string | null, mainWorktree?: ChatPlace | null) => string;
   /** Open a project chat, reusing only an eligible empty session. */
   openProjectSession: (
     label: string,
     projectPath: string,
-    mainWorktree?: AssociationWorktree | null,
+    mainWorktree?: ChatPlace | null,
     reuseHistory?: boolean
   ) => string;
   /** Add a hidden discussion session. */
@@ -121,10 +121,12 @@ interface ChatStoreActions {
   settleProviderChildren: (ownerSessionId: string) => void;
   /** Hydrate and focus a provider child thread as its own local chat session */
   selectProviderThreadSession: (input: ProviderThread & { preferredPaneId?: string }) => Promise<string | null>;
+  /** Open the newest chat over a review, or a new one in its checkout. */
+  openReviewSession: (projectPath: string | null, place: Required<ChatPlace>) => string;
   /** Start a new local chat without reusing an existing session */
   startFreshSession: ChatStoreActions["openSession"];
   /** Create a fresh conversation in the source pane, retaining its settings and history. */
-  clearConversation: (sessionId: string, mainWorktree?: AssociationWorktree | null) => string | null;
+  clearConversation: (sessionId: string, mainWorktree?: ChatPlace | null) => string | null;
   /** Delete one local persisted session and any in-memory copy */
   deleteLocalSession: (sessionId: string, close?: (session: ChatSession) => Promise<void>) => Promise<void>;
   /** Mark a session as closed */

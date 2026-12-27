@@ -49,7 +49,7 @@ interface StepFacts {
  */
 export type PiecesFor = (path: string) => readonly LineSpan[] | null;
 
-const lineOn = (row: HunkRow, side: DiffSide) =>
+export const lineOn = (row: HunkRow, side: DiffSide) =>
   side === "old" ? row.oldLine : row.newLine;
 
 /** The first and last line a step shows on a side; null without rows. */
@@ -67,16 +67,17 @@ export function stepLines(
     : null;
 }
 
+/** The place of a row: its line in the new file, else in the old one. */
+export function rowPlace(path: string, row: HunkRow): WalkPlace {
+  const side: DiffSide = row.newLine === null ? "old" : "new";
+  const line = lineOn(row, side);
+  return line === null ? { path, side } : { path, side, line };
+}
+
 /** Where a step's rows start, context included: the place a walk scrolls to. */
 export function stepStart(step: WalkStep): WalkPlace {
   const first = step.rows.at(0);
-  if (!first) return step.anchor;
-
-  const side: DiffSide = first.newLine === null ? "old" : "new";
-  const line = lineOn(first, side);
-  return line === null
-    ? { path: step.path, side }
-    : { path: step.path, side, line };
+  return first ? rowPlace(step.path, first) : step.anchor;
 }
 
 /** A step's rows on each side, for the diff to show at full strength. */
@@ -165,7 +166,11 @@ export function walkSteps(
   });
 }
 
+/** `fingerprint` in `worktree-changes/src/walk.rs` reads the same facts. */
 function wholeFile(change: WorktreeChange): WalkStep {
+  const facts = [change.path, change.status, change.patch];
+  if (change.content) facts.push(change.content);
+
   return {
     kind: "whole_file",
     id: change.path,
@@ -175,7 +180,7 @@ function wholeFile(change: WorktreeChange): WalkStep {
     anchor: { path: change.path },
     added: change.totals.additions,
     deleted: change.totals.deletions,
-    fingerprint: fnv1a64(`${change.path}\n${change.status}\n${change.patch}`),
+    fingerprint: fnv1a64(facts.join("\n")),
   };
 }
 

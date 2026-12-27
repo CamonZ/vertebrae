@@ -33,6 +33,7 @@ pub mod manager;
 pub mod permissions;
 pub mod private_file;
 pub mod replay;
+pub mod review;
 pub mod shell_environment;
 pub mod standby;
 pub mod store;
@@ -67,16 +68,21 @@ pub fn chat_developer_instructions() -> String {
 }
 
 /// Developer instructions for a new session: the shared chat instructions,
-/// followed by the hidden gate protocol when the chat resolves a gate.
-pub fn session_developer_instructions(gate: Option<&LocalChatGateBinding>) -> String {
-    let instructions = chat_developer_instructions();
-    match gate {
-        Some(gate) => format!(
-            "{instructions}\n\n{}",
-            gate::gate_developer_instructions(gate)
-        ),
-        None => instructions,
-    }
+/// followed by the hidden gate protocol when the chat resolves a gate and by
+/// the review the chat was opened over.
+pub fn session_developer_instructions(
+    gate: Option<&LocalChatGateBinding>,
+    review: Option<&LocalChatReviewContext>,
+) -> String {
+    [
+        Some(chat_developer_instructions()),
+        gate.map(gate::gate_developer_instructions),
+        review.map(review::review_developer_instructions),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n\n")
 }
 
 /// Additive instructions for a selection discussion. The code it is about
@@ -148,6 +154,7 @@ pub use permissions::{
     FailClosedCause, LocalPermissionDecision, PendingPermissionEntry, PermissionBridge,
     PermissionBridgeError, PermissionDecision, PermissionResolution,
 };
+pub use review::LocalChatReviewContext;
 pub use stream::{
     ClientStreamReconciler, ConversationStreamHub, ReconcilerAction, ResnapshotReason,
     StreamCursor, StreamFrame, StreamSubscription, DEFAULT_SUBSCRIBER_BUFFER_CAPACITY,

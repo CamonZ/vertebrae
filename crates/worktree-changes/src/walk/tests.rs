@@ -58,6 +58,7 @@ fn a_piece_patch_keeps_the_missing_final_newline() {
         patch: patch.into(),
         totals: Default::default(),
         marker: None,
+        content: None,
     };
     let steps = steps_with(
         &change,
@@ -91,6 +92,7 @@ fn change(path: &str, status: crate::patch::FileStatus, patch: String) -> Worktr
         patch,
         totals: Default::default(),
         marker: None,
+        content: None,
     }
 }
 
@@ -235,4 +237,21 @@ fn a_whole_file_step_hashes_its_path_status_and_patch() {
         steps[0].fingerprint,
         fnv1a64(&format!("logo.png\nmodified\n{patch}"))
     );
+}
+
+#[test]
+fn a_named_whole_file_is_the_guis_step() {
+    let mut file = change(
+        "logo.png",
+        crate::patch::FileStatus::Modified,
+        String::new(),
+    );
+    file.marker = Some(crate::git::MarkerReason::Binary);
+    let fingerprint = |file: &WorktreeChange| steps_with(file, None).remove(0).fingerprint;
+
+    // The same two values as "a whole file's step follows what its contents
+    // are named" in the GUI's walkSteps.property.test.ts.
+    assert_eq!(fingerprint(&file), "b2c915b17eed8ffe");
+    file.content = Some("aa..bb".into());
+    assert_eq!(fingerprint(&file), "b23cfa544fd2c252");
 }

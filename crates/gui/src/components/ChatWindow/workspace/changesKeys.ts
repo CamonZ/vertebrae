@@ -12,12 +12,14 @@ import {
 export interface ChangesKeyActions {
   /** A dialog (unsaved changes) owns the keys. */
   blocked: boolean;
-  /** ⌘S: save the active document, when one is editable. */
-  save(): void;
-  /** /: find a file in the palette. */
-  findFile(origin: HTMLElement): void;
-  moveFile(direction: -1 | 1): void;
-  unviewLast(): void;
+  /** ⌘S: save the active document, when one is editable; null without documents. */
+  save: (() => void) | null;
+  /** /: find a file in the palette; null without one to open. */
+  findFile: ((origin: HTMLElement) => void) | null;
+  /** ⌥⇧↑/↓ outside a walk; null where there is always one. */
+  moveFile: ((direction: -1 | 1) => void) | null;
+  /** ⇧V; null without viewed marks. */
+  unviewLast: (() => void) | null;
   fileList: HTMLElement | null;
   /** v: toggle the active file's viewed mark; null without a file. */
   toggleViewed: (() => void) | null;
@@ -50,6 +52,7 @@ export function handleChangesKeyDown(
   actions: ChangesKeyActions
 ) {
   if (
+    actions.save &&
     !actions.blocked &&
     (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
@@ -78,14 +81,16 @@ export function handleChangesKeyDown(
   };
 
   // / outside text fields: the palette with the changed files first.
+  const { findFile, moveFile, unviewLast } = actions;
   if (
+    findFile &&
     event.key === "/" &&
     !typing &&
     !event.metaKey &&
     !event.ctrlKey &&
     !event.altKey
   ) {
-    handled(() => { actions.findFile(origin); });
+    handled(() => { findFile(origin); });
     return;
   }
   if (typing) return;
@@ -103,6 +108,7 @@ export function handleChangesKeyDown(
   // ⌥⇧↑/↓ outside the diff: previous/next file heading. The diff's own
   // headings and lines move the line cursor instead.
   if (
+    moveFile &&
     vertical &&
     event.altKey &&
     event.shiftKey &&
@@ -112,18 +118,19 @@ export function handleChangesKeyDown(
   ) {
     event.preventDefault();
     event.stopPropagation();
-    actions.moveFile(direction);
+    moveFile(direction);
     return;
   }
   // ⇧V anywhere in Changes, the diff included: unmark the last viewed file.
   if (
+    unviewLast &&
     event.key.toLowerCase() === CHANGES_VIEWED_KEY &&
     event.shiftKey &&
     !event.metaKey &&
     !event.ctrlKey &&
     !event.altKey
   ) {
-    handled(actions.unviewLast);
+    handled(unviewLast);
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

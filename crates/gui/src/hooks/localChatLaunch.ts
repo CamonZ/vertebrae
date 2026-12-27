@@ -37,9 +37,9 @@ export function sessionLaunchInput(
   backendSessionId: string,
   workingDir: string | null
 ): CreateLocalChatSessionInput {
-  const { worktreePath, branch } = associationRecordingTarget(
-    governingChat(session).association
-  );
+  const { association } = governingChat(session);
+  const { worktreePath, branch } = associationRecordingTarget(association);
+  const { review } = readRecord(association);
   return {
     harness: session.harness,
     backend_session_id: backendSessionId,
@@ -56,6 +56,7 @@ export function sessionLaunchInput(
     permission_mode: sessionPermissionMode(session),
     personality: session.selectedPersonality ?? null,
     ...optionalSessionLaunchFields(session),
+    ...(review && { review }),
   };
 }
 
