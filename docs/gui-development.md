@@ -75,7 +75,9 @@ history. The next start without the flag removes those links. The launcher leave
 default so Forge keeps local incremental compilation fast while reusing
 `[profile.dev]` store entries across worktrees; explicit caller overrides pass
 through to both Tauri and sidecar builds. The host development port defaults to
-1420. Set `GUI_DEV_PORT` to use another port.
+1420. Set `GUI_DEV_PORT` to use another port. The worktree daemon only accepts
+the port it was started with and keeps running after the app quits, so run
+`scripts/gui-macos.sh stop` before starting the same checkout on another port.
 
 ### Verify daemon isolation on macOS
 

@@ -12,6 +12,9 @@ use crate::error::InstallerError;
 use crate::service::ServiceRelaunch;
 
 pub const DAEMON_BINARY: &str = "vtb-daemon";
+/// Overrides the daemon data directory so worktree daemons do not collide with
+/// the installed one.
+pub const WORKTREE_DAEMON_DIR_ENV: &str = "VTB_WORKTREE_DAEMON_DIR";
 pub const USAGE_ERROR: i32 = 2;
 pub const OUTDATED_DAEMON: &str =
     "This vtb-daemon is too old to report its registration. Install it again from Tools.";
@@ -37,7 +40,7 @@ pub struct LocalDaemonStatus {
 }
 
 /// Loopback discovery descriptor written by `vtb-daemon` at
-/// `<data_dir>/ipc/local-server.json`.
+/// `<daemon_data_dir>/ipc/local-server.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -65,9 +68,10 @@ struct RawLocalServerDescriptor {
     bearer_token: String,
 }
 
-/// Read the loopback discovery descriptor from `<data_dir>/ipc/local-server.json`.
+/// Read the loopback discovery descriptor from
+/// `<daemon_data_dir>/ipc/local-server.json`.
 pub fn read_local_server_connection() -> Result<LocalServerConnection, String> {
-    let data_dir = crate::paths::data_dir()
+    let data_dir = daemon_data_dir()
         .map_err(|error| format!("Could not locate daemon data directory: {error}"))?;
     let path = data_dir.join("ipc").join("local-server.json");
     let raw = std::fs::read_to_string(&path).map_err(|error| {
@@ -94,8 +98,21 @@ pub fn read_local_server_connection() -> Result<LocalServerConnection, String> {
     })
 }
 
+/// The worktree daemon's directory, or `None` when `VTB_WORKTREE_DAEMON_DIR` is
+/// unset or empty.
 pub fn worktree_directory() -> Option<PathBuf> {
-    std::env::var_os("VTB_WORKTREE_DAEMON_DIR").map(PathBuf::from)
+    std::env::var_os(WORKTREE_DAEMON_DIR_ENV)
+        .filter(|directory| !directory.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The data directory of the daemon this process belongs with: the worktree
+/// daemon's directory in worktree mode, otherwise the app data directory.
+///
+/// The daemon and its clients both resolve it here so they agree on where the
+/// daemon keeps its files.
+pub fn daemon_data_dir() -> Result<PathBuf, crate::error::InstallerError> {
+    worktree_directory().map_or_else(crate::paths::data_dir, Ok)
 }
 
 pub fn worktree_command(
@@ -591,4 +608,97 @@ pub fn finish_daemon_enrollment(request: DaemonEnrollmentRequest<'_>) -> Result<
     )?;
     let _ = start_daemon_service(request.script, request.binary, request.service_lock);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::{OsStr, OsString};
+
+    struct EnvGuard(Vec<(&'static str, Option<OsString>)>);
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, Option<&OsStr>)]) -> Self {
+            let previous = vars
+                .iter()
+                .map(|(name, _)| (*name, std::env::var_os(name)))
+                .collect();
+            for (name, value) in vars {
+                Self::apply(name, *value);
+            }
+            Self(previous)
+        }
+
+        fn apply(name: &str, value: Option<&OsStr>) {
+            // SAFETY: every test that changes the environment is serialized.
+            match value {
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                Self::apply(name, value.as_deref());
+            }
+        }
+    }
+
+    fn write_descriptor(data_dir: &Path, pid: u32) {
+        let ipc = data_dir.join("ipc");
+        std::fs::create_dir_all(&ipc).unwrap();
+        let descriptor = serde_json::json!({
+            "protocol_version": 1,
+            "host": "127.0.0.1",
+            "port": 4100,
+            "http_url": "http://127.0.0.1:4100",
+            "ws_url": "ws://127.0.0.1:4100",
+            "boot_epoch": 1,
+            "pid": pid,
+            "bearer_token": "token",
+        });
+        std::fs::write(ipc.join("local-server.json"), descriptor.to_string()).unwrap();
+    }
+
+    const APP_PID: u32 = 11;
+    const WORKTREE_PID: u32 = 22;
+
+    #[test]
+    #[serial_test::serial]
+    fn worktree_connection_wins_over_the_app_data_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let worktree = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::set(&[
+            ("HOME", Some(home.path().as_os_str())),
+            (WORKTREE_DAEMON_DIR_ENV, Some(worktree.path().as_os_str())),
+        ]);
+        write_descriptor(&crate::paths::data_dir().unwrap(), APP_PID);
+
+        let error = read_local_server_connection().unwrap_err();
+        assert!(
+            error.contains(&worktree.path().display().to_string()),
+            "a missing worktree descriptor must not fall back to the installed daemon: {error}"
+        );
+
+        write_descriptor(worktree.path(), WORKTREE_PID);
+        assert_eq!(read_local_server_connection().unwrap().pid, WORKTREE_PID);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn unset_or_empty_worktree_directory_reads_the_app_data_directory() {
+        let home = tempfile::tempdir().unwrap();
+        for value in [None, Some(OsStr::new(""))] {
+            let _env = EnvGuard::set(&[
+                ("HOME", Some(home.path().as_os_str())),
+                (WORKTREE_DAEMON_DIR_ENV, value),
+            ]);
+            write_descriptor(&crate::paths::data_dir().unwrap(), APP_PID);
+
+            assert_eq!(worktree_directory(), None);
+            assert_eq!(read_local_server_connection().unwrap().pid, APP_PID);
+        }
+    }
 }

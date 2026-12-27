@@ -19,9 +19,38 @@ pub const DEFAULT_ALLOWED_ORIGINS: &[&str] = &[
     "https://tauri.localhost",
 ];
 
-/// Vite dev server origins allowed in debug/development builds (`tauri dev` and
-/// GUI acceptance runs).
-pub const DEV_ALLOWED_ORIGINS: &[&str] = &["http://localhost:1420", "http://127.0.0.1:1420"];
+/// Environment variable naming the Vite dev server port of the GUI that starts
+/// this daemon. Set by `scripts/gui-macos.sh`.
+pub const GUI_DEV_PORT_ENV: &str = "GUI_DEV_PORT";
+
+/// Vite dev server port when `GUI_DEV_PORT` is unset or empty.
+const DEFAULT_GUI_DEV_PORT: u16 = 1420;
+
+/// Browser origins allowed by default. Debug builds (`tauri dev` and GUI
+/// acceptance runs) also allow the one dev server port the GUI runs on.
+fn default_allowed_origins(debug_build: bool, gui_dev_port: Option<&str>) -> BTreeSet<String> {
+    let mut origins: BTreeSet<String> = DEFAULT_ALLOWED_ORIGINS
+        .iter()
+        .map(|origin| (*origin).to_string())
+        .collect();
+    if debug_build {
+        let port =
+            gui_dev_port
+                .filter(|port| !port.is_empty())
+                .map_or(DEFAULT_GUI_DEV_PORT, |port| {
+                    port.parse().unwrap_or_else(|_| {
+                        tracing::warn!(
+                            port,
+                            "{GUI_DEV_PORT_ENV} is not a port number; using {DEFAULT_GUI_DEV_PORT}"
+                        );
+                        DEFAULT_GUI_DEV_PORT
+                    })
+                });
+        origins.insert(format!("http://localhost:{port}"));
+        origins.insert(format!("http://127.0.0.1:{port}"));
+    }
+    origins
+}
 
 /// Loopback bind & authentication configuration for `local-server`.
 #[derive(Debug, Clone)]
@@ -49,15 +78,10 @@ impl LocalServerConfig {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_micros() as u64;
-        let mut allowed_origins: BTreeSet<String> = DEFAULT_ALLOWED_ORIGINS
-            .iter()
-            .map(|origin| (*origin).to_string())
-            .collect();
-        if cfg!(debug_assertions) {
-            for origin in DEV_ALLOWED_ORIGINS {
-                allowed_origins.insert((*origin).to_string());
-            }
-        }
+        let allowed_origins = default_allowed_origins(
+            cfg!(debug_assertions),
+            std::env::var(GUI_DEV_PORT_ENV).ok().as_deref(),
+        );
         Self {
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
             bearer_token: token,
@@ -201,29 +225,56 @@ pub fn resolve_discovery_path(data_dir: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    #[test]
-    fn allows_dev_server_origin_in_debug_builds_and_rejects_other_localhost_ports() {
-        let config = LocalServerConfig::new();
-        let mut dev_headers = HeaderMap::new();
-        dev_headers.insert(
-            http::header::ORIGIN,
-            "http://localhost:1420".parse().expect("valid origin"),
-        );
-        assert_eq!(
-            config.validate_origin(&dev_headers),
-            Ok(Some("http://localhost:1420".to_string()))
-        );
+    fn accepts(debug_build: bool, gui_dev_port: Option<&str>, origin: &str) -> bool {
+        let config = LocalServerConfig {
+            allowed_origins: default_allowed_origins(debug_build, gui_dev_port),
+            ..LocalServerConfig::new()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(http::header::ORIGIN, origin.parse().expect("valid origin"));
+        match config.validate_origin(&headers) {
+            Ok(accepted) => {
+                assert_eq!(accepted.as_deref(), Some(origin));
+                true
+            }
+            Err(error) => {
+                assert_eq!(error, AuthPolicyError::DisallowedOrigin(origin.to_string()));
+                false
+            }
+        }
+    }
 
-        let mut other_headers = HeaderMap::new();
-        other_headers.insert(
-            http::header::ORIGIN,
-            "http://localhost:8080".parse().expect("valid origin"),
-        );
-        assert_eq!(
-            config.validate_origin(&other_headers),
-            Err(AuthPolicyError::DisallowedOrigin(
-                "http://localhost:8080".to_string()
-            ))
-        );
+    #[test]
+    fn debug_build_allows_the_default_dev_port_and_rejects_other_localhost_ports() {
+        for unset in [None, Some("")] {
+            assert!(accepts(true, unset, "http://localhost:1420"));
+            assert!(accepts(true, unset, "http://127.0.0.1:1420"));
+            assert!(!accepts(true, unset, "http://localhost:1421"));
+            assert!(!accepts(true, unset, "http://localhost:8080"));
+        }
+    }
+
+    #[test]
+    fn debug_build_allows_only_the_configured_dev_port() {
+        assert!(accepts(true, Some("1421"), "http://localhost:1421"));
+        assert!(accepts(true, Some("1421"), "http://127.0.0.1:1421"));
+        assert!(accepts(true, Some("1421"), "tauri://localhost"));
+        assert!(!accepts(true, Some("1421"), "http://localhost:1420"));
+        assert!(!accepts(true, Some("1421"), "http://localhost:8080"));
+    }
+
+    #[test]
+    fn malformed_dev_port_keeps_the_default() {
+        assert!(accepts(true, Some("99999"), "http://localhost:1420"));
+        assert!(!accepts(true, Some("99999"), "http://localhost:99999"));
+    }
+
+    #[test]
+    fn release_build_allows_no_dev_port() {
+        for port in [None, Some("1421")] {
+            assert!(accepts(false, port, "tauri://localhost"));
+            assert!(!accepts(false, port, "http://localhost:1420"));
+            assert!(!accepts(false, port, "http://localhost:1421"));
+        }
     }
 }
