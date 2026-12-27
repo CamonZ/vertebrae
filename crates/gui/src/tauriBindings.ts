@@ -134,14 +134,6 @@ async getLocalFontFamilies() : Promise<Result<string[], CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getLocalFileRoots(projectRoot: string) : Promise<Result<string[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_local_file_roots", { projectRoot }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async openLocalFile(input: OpenLocalFileInput) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_local_file", { input }) };
@@ -149,134 +141,6 @@ async openLocalFile(input: OpenLocalFileInput) : Promise<Result<null, CommandErr
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
-},
-async worktreeFileExists(worktreePath: string, path: string) : Promise<Result<boolean, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("worktree_file_exists", { worktreePath, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async listWorktreeDirectory(worktreePath: string, path: string) : Promise<Result<DirectoryListing, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_worktree_directory", { worktreePath, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async readWorktreeFile(worktreePath: string, path: string) : Promise<Result<FileBody, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("read_worktree_file", { worktreePath, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async readWorktreeBaselineFile(worktreePath: string, path: string, commit: string) : Promise<Result<FileBody, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("read_worktree_baseline_file", { worktreePath, path, commit }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async saveWorktreeFile(worktreePath: string, path: string, contents: string, expectedRevision: string) : Promise<Result<SaveOutcome, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_worktree_file", { worktreePath, path, contents, expectedRevision }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async loadWorktreeChanges(worktreePath: string, request: ComparisonRequest) : Promise<Result<WorktreeChanges, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_worktree_changes", { worktreePath, request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async loadChangeSides(worktreePath: string, comparison: ComparisonSnapshot, path: string, oldPath: string | null, semantic: boolean) : Promise<Result<ChangeSides, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_change_sides", { worktreePath, comparison, path, oldPath, semantic }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async codeIntelligence(worktreePath: string, snapshot: IntelligenceSnapshot, request: IntelligenceRequest) : Promise<Result<IntelligenceAnswer, CodeIntelligenceError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("code_intelligence", { worktreePath, snapshot, request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot, paths: ChangedPath[]) : Promise<Result<ChangedSymbols, CodeIntelligenceError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("compare_changed_symbols", { worktreePath, comparison, paths }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: WorktreeChange[], results: TAURI_CHANNEL<ComparisonScore>, target: ScoreTarget | null) : Promise<Result<string | null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, results, target }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async stopComparisonScoring(id: string) : Promise<void> {
-    await TAURI_INVOKE("stop_comparison_scoring", { id });
-},
-async walkPieces(files: NewFilePatch[]) : Promise<Result<(LineSpan[] | null)[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("walk_pieces", { files }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async listComparisonChoices(worktreePath: string) : Promise<Result<ComparisonChoice[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_comparison_choices", { worktreePath }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async resolveChatAssociation(input: AssociationInput) : Promise<Result<AssociationResult, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_chat_association", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Manual correction uses the same project-scoped eligible-entity lookup,
- * without asking the decision model to reinterpret the user's exact ID.
- */
-async resolveChatAssociationEntity(projectRoot: string, id: string) : Promise<Result<AssociationEntity, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_chat_association_entity", { projectRoot, id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async resolveChatCheckout(projectRoot: string | null, worktreePath: string | null) : Promise<ChatCheckoutStatus> {
-    return await TAURI_INVOKE("resolve_chat_checkout", { projectRoot, worktreePath });
-},
-/**
- * Resolve a new conversation's default checkout from its captured project path.
- */
-async getMainChatWorktree(projectRoot: string) : Promise<AssociationWorktree | null> {
-    return await TAURI_INVOKE("get_main_chat_worktree", { projectRoot });
 },
 async watchWorktree(worktreePath: string) : Promise<Result<string, CommandError>> {
     try {
@@ -460,386 +324,51 @@ worktreeChangedEvent: "worktree-changed-event"
 
 /** user-defined types **/
 
-/**
- * An answer: its items, the provider and, when incomplete, why.
- */
-export type Answer<T> = { provider: ProviderId; items: T[];
-/**
- * `None` when the answer is complete.
- */
-truncated: Truncation | null }
 export type AssetInstall = { state: "installed"; path: string; files: number } | { state: "failed"; message: string }
-export type AssociationEntity = { id: string; title: string; level: Level }
-export type AssociationEventKind = "user" | "tool"
-export type AssociationInput = { attempt_id: string | null; project_root: string; event_kind: AssociationEventKind; text: string;
-/**
- * Eligible entities read from the caller cache (user events only).
- */
-candidates: AssociationEntity[]; candidate_project_root: string | null;
-/**
- * Current association; only its missing parts are asked about.
- */
-entity: AssociationEntity | null; worktree_path: string | null }
-export type AssociationResult = { selection: AssociationSelection;
-/**
- * An existing project worktree the user explicitly tied to the conversation.
- */
-worktree: AssociationWorktree | null;
-/**
- * User events: the inventory now, before any requested worktree exists.
- * Tool events: the worktrees the event touched.
- */
-worktrees: AssociationWorktree[];
-/**
- * The user asked to create a worktree; a later tool event will reveal it.
- */
-create_worktree: boolean;
-/**
- * Creation intent only; a correlated successful command must confirm the ticket.
- */
-create_ticket: boolean;
-/**
- * Set when the decision could not run or an explicit reference did not
- * resolve; nothing is guessed and the rest of the result still applies.
- */
-diagnostic: string | null }
-export type AssociationSelection = { kind: "keep" } | { kind: "unknown" } | { kind: "entity"; id: string; title: string; level: Level }
-export type AssociationWorktree = { path: string; branch: string | null }
 /**
  * Minimal Sacrum settings status returned during pre-daemon first-run setup.
  */
 export type BootstrapSacrumConfigStatus = { config_path: string | null; config_exists: boolean; url: string; has_token: boolean }
-export type BoundaryEffect = { callee: string; site: SourceLocation; kind: EffectKind }
-/**
- * One call site.
- */
-export type Call = {
-/**
- * The definition the call is in; `None` for code outside every
- * definition (module-level code).
- */
-caller: CodeSymbol | null;
-/**
- * The callee as written, receiver or path included (`self.save`,
- * `fs::write`).
- */
-callee: string;
-/**
- * The callee's name at the call.
- */
-site: SourceLocation; resolution: Resolution }
-export type ChangeSides = { old: FileBody; new: FileBody;
-/**
- * In semantic mode only.
- */
-semantic: SemanticOutcome | null }
-export type ChangedPath = { path: string; old_path: string | null }
-export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[];
-/**
- * Indices into the comparison's calls, on their respective sides.
- */
-effects: number[] }
-export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]; provider: ProviderId; incomplete: boolean }
-export type ChatCheckoutStatus =
-/**
- * The associated worktree (or project root when none is associated) is a live directory.
- */
-{ kind: "valid" } |
-/**
- * The associated worktree was confirmed removed and the configured project directory is live.
- */
-{ kind: "recovered_to_project_root"; project_root: string; worktree: AssociationWorktree | null } |
-/**
- * Access was denied or an I/O error prevented confirming worktree removal.
- */
-{ kind: "inconclusive"; reason: string } |
-/**
- * The configured project directory is unavailable; do not pick an unrelated directory.
- */
-{ kind: "project_unavailable"; project_root: string; reason: string }
-/**
- * Why a request has no answer. `Provider` keeps the provider's reason,
- * so a caller can tell a stale symbol key (`unknown_symbol`: fetch the
- * file's definitions again) from an unsupported language.
- */
-export type CodeIntelligenceError = { kind: "provider"; error: IntelligenceError } |
-/**
- * The worktree, path or commit was refused or could not be read.
- */
-{ kind: "files"; message: string } |
-/**
- * The request outlived its budget and the command's margin.
- */
-{ kind: "timed_out" } |
-/**
- * The worker failed.
- */
-{ kind: "failed"; message: string }
-/**
- * A definition: where it is and what it is.
- */
-export type CodeSymbol = {
-/**
- * Snapshot-relative, with `/` separators.
- */
-path: string; name: string; kind: DeclarationKind;
-/**
- * The whole definition, comments and attributes before it excluded.
- */
-span: LineSpan;
-/**
- * The line of its name (1-based); with `path` and `name`, it
- * identifies the symbol in requests ([`SymbolKey`]).
- */
-line: number;
-/**
- * Enclosing definitions' names, outermost first.
- */
-scope: string[] }
 /**
  * Error response type for desktop-shell commands.
  */
 export type CommandError = { message: string }
-export type ComparisonCall = { side: Side; call: Call; changed_caller: number | null;
-/**
- * Changed candidates. The call still contains the provider's full
- * resolution, including unchanged candidates.
- */
-changed_targets: number[]; effect: EffectKind | null;
-/**
- * Recognized boundary calls made by an exact, unchanged callee.
- */
-callee_effects: BoundaryEffect[] }
-export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
-/**
- * Endpoints resolve to commits once per request. Only WorkingTree includes dirty files.
- */
-export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
-export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
-export type ComparisonScore = ({ kind: "hunk"; hunk: string } | { kind: "diff" } | { kind: "block" } | { kind: "function" } | { kind: "file" }) & { path: string; line: number; end_line: number; signals: Signal[]; scores: Scores }
-export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
  * State of a single component (`vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`)
  * on this machine.
  */
-export type ComponentStatus = {
+export type ComponentStatus = { 
 /**
  * `true` if `<bin_dir>/<name>` exists (i.e. we previously staged this
  * component, or another tool did).
  */
-installed_at_symlink: boolean;
+installed_at_symlink: boolean; 
 /**
  * `true` if this component has an installer-managed staged binary or
  * managed symlink whose bytes differ from the bundled sidecar shipped
  * with this GUI. Unrelated PATH-only binaries never set this flag.
  */
-needs_refresh: boolean;
+needs_refresh: boolean; 
 /**
  * Absolute path of the symlink we manage in `~/.local/bin`.
  */
-symlink_path: string;
+symlink_path: string; 
 /**
  * `true` if some executable named `<name>` is resolvable on `$PATH`.
  */
 on_path: boolean }
-/**
- * Confidence that a fired signal is present: the probe's probability for a
- * smell, its complement for a missing quality.
- */
-export type ConfidenceBand = "moderate" | "strong"
-export type ConfidenceBands = {
+export type ConfidenceBands = { 
 /**
  * A review signal fires at this confidence.
  */
-fires_at: number;
+fires_at: number; 
 /**
  * A fired signal is strong from this confidence.
  */
 strong_at: number }
 export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
-/**
- * What happened to a declaration as a whole.
- */
-export type DeclarationChange = { kind: "added"; new: LineSpan; head: number } | { kind: "removed"; old: LineSpan; head: number } |
-/**
- * It now sits elsewhere (and may be edited inside).
- */
-{ kind: "moved"; old: LineSpan; new: LineSpan } |
-/**
- * Its name changed; the spans locate the name and `sites` every
- * changed use, the name included.
- */
-{ kind: "renamed"; old: LineSpan; new: LineSpan; from: string; to: string; sites: Occurrence[] } |
-/**
- * Only code inside it changed.
- */
-{ kind: "modified" }
-/**
- * One changed declaration (or the code outside every declaration).
- */
-export type DeclarationDiff = {
-/**
- * Enclosing declarations, outermost first. Never a field, variant or
- * import: changes inside one belong to its container.
- */
-scope: ScopeSegment[];
-/**
- * The declaration; `None` for code outside every declaration. A field,
- * variant or import is a subject only when it is itself added,
- * removed, moved or renamed.
- */
-subject: ScopeSegment | null; change: DeclarationChange;
-/**
- * Facts of `change` when it is one to all of the declaration (an
- * added declaration's are those of everything in it); else empty.
- */
-facts: Facts;
-/**
- * What changed inside it, in line order.
- */
-parts: Part[] }
-/**
- * What a declaration declares, from the grammar's tags query
- * (`@definition.<kind>`) or this crate's supplement to it.
- */
-export type DeclarationKind = "function" | "method" |
-/**
- * Classes, structs, enums and unions.
- */
-"class" | "interface" | "module" | "macro" | "constant" | "impl" | "type" | "field" | "variant" | "import"
-export type DiffTotals = { additions: number; deletions: number; binary_files: number }
-export type DirectoryEntry = { name: string;
-/**
- * Worktree-relative path with `/` separators.
- */
-path: string;
-/**
- * What the entry is, following a symlink that stays in the worktree.
- */
-kind: EntryKind; symlink: boolean }
-export type DirectoryListing = { path: string; entries: DirectoryEntry[]; truncated: boolean }
-export type EditKind = "added" | "removed" | "modified" | "renamed" | "moved" | "signature_changed"
-/**
- * What a known API touches.
- */
-export type EffectKind = "filesystem" | "network" | "process" | "database" | "ipc_command" | "event" | "env" | "ui"
-export type EntryKind = "file" | "directory" |
-/**
- * Special files, and symlinks that dangle or leave the worktree.
- */
-"other"
-/**
- * One fact about a change, e.g. "now calls `retry`".
- */
-export type Fact = { kind: FactKind; change: FactChange }
-export type FactChange =
-/**
- * Present on the new side only.
- */
-{ kind: "added"; subject: string } |
-/**
- * Present on the old side only.
- */
-{ kind: "removed"; subject: string } |
-/**
- * One subject replaced by another (`x > 1` → `x > 2`).
- */
-{ kind: "changed"; from: string; to: string } |
-/**
- * Context rather than a difference: the change sits inside it.
- */
-{ kind: "inside" }
-/**
- * What a fact is about. Declared in [`FactCategory`] order, so facts sort
- * by category.
- */
-export type FactKind =
-/**
- * A use of a known API at a system boundary.
- */
-{ type: "effect"; effect: EffectKind } | { type: "spawn" } | { type: "lock" } | { type: "async" } | { type: "await" } |
-/**
- * Rust's `?`.
- */
-{ type: "propagation" } |
-/**
- * `unwrap`/`expect`, TypeScript's non-null `!`.
- */
-{ type: "unwrap" } |
-/**
- * A `catch` or `except` handler.
- */
-{ type: "catch" } |
-/**
- * `throw`, `raise` or a panicking macro.
- */
-{ type: "throw" } |
-/**
- * The error type of a `Result` or an `except` clause.
- */
-{ type: "error_type" } |
-/**
- * `pub`, `export` or an accessibility modifier.
- */
-{ type: "visibility" } |
-/**
- * The parameters or return type of a public callable.
- */
-{ type: "signature" } |
-/**
- * An `if`, `else`, ternary or `elif`; its subject is the condition.
- */
-{ type: "branch" } |
-/**
- * A `match` arm, `case` or `switch` case; its subject is the pattern.
- */
-{ type: "match_arm" } | { type: "early_return" } |
-/**
- * Its subject is the condition or iterable.
- */
-{ type: "loop" } |
-/**
- * A call to code no API table knows.
- */
-{ type: "call" } | { type: "literal" } | { type: "field" } | { type: "type_annotation" } |
-/**
- * The change is inside test code.
- */
-{ type: "test_code" }
-/**
- * The facts of one change, at most [`Facts::MAX`] of them (the most
- * telling first); `omitted` counts the rest.
- */
-export type Facts = {
-/**
- * Sorted by category, then kind.
- */
-items: Fact[]; omitted: number }
-/**
- * Why a file is shown as a line diff instead.
- */
-export type FallbackReason = "unsupported_language" | "syntax_error" | "too_large" | "timed_out" |
-/**
- * A side is binary, unreadable or not UTF-8. The engine takes text, so
- * only callers that read the sides report this.
- */
-"not_text"
-/**
- * One side of a document. `revision` is the SHA-256 of the bytes read.
- */
-export type FileBody = { kind: "text"; contents: string; revision: string } | { kind: "binary" } | { kind: "too_large" } | { kind: "missing" } | { kind: "unreadable"; message: string }
-export type FileStatus = "added" | "modified" | "deleted" | "renamed"
 export type GuiUpdateChannelRelease = { currentVersion: string; version: string; date: string | null; body: string | null; rawJson: JsonValue; isUpdate: boolean }
 export type GuiUpdateChannelStatus = { channel: string; endpoint: string; available: boolean; release: GuiUpdateChannelRelease | null; error: string | null }
-/**
- * A call into a symbol, `depth` calls away from the requested one.
- */
-export type IncomingCall = {
-/**
- * The symbol called: the requested one at depth 1, a caller of the
- * previous depth's below that.
- */
-target: SymbolKey; call: Call; depth: number }
 /**
  * Which bundled components to install; the machine setup checklist's consent
  * checkboxes.
@@ -849,50 +378,12 @@ export type InstallSelection = { cli: boolean; daemon: boolean; gate: boolean; s
  * Aggregate snapshot of installation state returned from both
  * `installation_status()` and `install_components()`.
  */
-export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus; gate: ComponentStatus;
+export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus; gate: ComponentStatus; 
 /**
  * The local scorer, which other tools start on demand; optional.
  */
 scorer: ComponentStatus; service: ServiceState }
-export type IntelligenceAnswer = ({ operation: "definitions" } & Answer<CodeSymbol>) | ({ operation: "references" } & Answer<Reference>) | ({ operation: "outgoing_calls" } & Answer<Call>) | ({ operation: "incoming_calls" } & Answer<IncomingCall>)
-/**
- * Why a request has no answer at all.
- */
-export type IntelligenceError =
-/**
- * No provider covers the file's language.
- */
-{ kind: "unsupported_language"; path: string } |
-/**
- * The file is missing, binary or too large.
- */
-{ kind: "unreadable"; path: string } |
-/**
- * No definition matches the key (the file may have changed).
- */
-{ kind: "unknown_symbol"; key: SymbolKey } |
-/**
- * Reading the snapshot failed.
- */
-{ kind: "snapshot"; message: string }
-export type IntelligenceRequest = { operation: "definitions"; path: string } | { operation: "references"; symbol: SymbolKey } | { operation: "outgoing_calls"; symbol: SymbolKey } | { operation: "incoming_calls"; symbol: SymbolKey; depth: number }
-/**
- * The files a request reads.
- */
-export type IntelligenceSnapshot = { kind: "working_tree" } |
-/**
- * A commit (or anything naming one) of the worktree's repository.
- */
-{ kind: "commit"; commit: string }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
-/**
- * Task hierarchy level
- */
-export type Level = "epic" | "ticket" | "task"
-/**
- * 1-based inclusive line range.
- */
-export type LineSpan = { start: number; end: number }
 export type LocalBackendAdoptionResult = { status: LocalBackendAdoptionStatus; backend_url: string | null; adoption_message: string | null }
 export type LocalBackendAdoptionStatus = "ready" | "adoption_required"
 /**
@@ -922,7 +413,7 @@ export type LocalChatPersonalityOption = { id: string; label: string; is_default
  * harness's model catalog; custom providers list exactly their configured
  * models.
  */
-export type LocalChatProviderInfo = { id: string; label: string; harness: LocalChatHarnessKind; custom: boolean; available: boolean; unavailable_reason: string | null;
+export type LocalChatProviderInfo = { id: string; label: string; harness: LocalChatHarnessKind; custom: boolean; available: boolean; unavailable_reason: string | null; 
 /**
  * `None` means "use the harness's model catalog".
  */
@@ -940,35 +431,7 @@ export type LocalFileEditor = { id: string; name: string; path: string }
  */
 export type LocalServerConnection = { protocolVersion: number; host: string; port: number; httpUrl: string; wsUrl: string; bootEpoch: number; pid: number; bearerToken: string }
 export type MachineAssets = { skills: AssetInstall; agent_context: AssetInstall }
-/**
- * Why a changed file is listed without hunks.
- */
-export type MarkerReason = "binary" | "too_large" | "baseline_unavailable" | "patch_limit" | "unreadable"
-/**
- * A changed file's patch, to cut into walk pieces when it is new.
- */
-export type NewFilePatch = { path: string; patch: string }
-/**
- * One use of a renamed name, on both sides.
- */
-export type Occurrence = { old_line: number; new_line: number }
 export type OpenLocalFileInput = { projectRoot: string; path: string; line: number | null; column: number | null; editor: string | null }
-/**
- * One change inside a declaration.
- */
-export type Part = { kind: "added"; new: LineSpan; facts: Facts } | { kind: "removed"; old: LineSpan; facts: Facts } |
-/**
- * Code that stayed in place and changed.
- */
-{ kind: "changed"; old: LineSpan; new: LineSpan; facts: Facts } |
-/**
- * A change to a callable's header (parameters, return type, ...).
- */
-{ kind: "signature"; old: LineSpan | null; new: LineSpan | null; facts: Facts } | { kind: "moved"; old: LineSpan; new: LineSpan; facts: Facts } |
-/**
- * A local name changed consistently; `sites` are every changed use.
- */
-{ kind: "renamed"; old: LineSpan; new: LineSpan; from: string; to: string; sites: Occurrence[]; facts: Facts }
 /**
  * Permission mode for Claude CLI execution
  */
@@ -982,7 +445,7 @@ export type Polarity = "smell" | "missing_quality"
  * One probe (label) of a head. Orientation descriptors have no review: they
  * describe the code rather than flag a concern.
  */
-export type Probe = { id: string;
+export type Probe = { id: string; 
 /**
  * Plain-English name; for a missing quality, it names the absence.
  */
@@ -994,148 +457,35 @@ export type ProbeHead = { name: string; scope: ProbeScope; probes: Probe[] }
  */
 export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test_pair"
 /**
- * Which provider produced an answer, such as `embedded`.
- */
-export type ProviderId = string
-/**
- * One use of a symbol's name that may refer to it.
- */
-export type Reference = { kind: ReferenceKind; site: SourceLocation;
-/**
- * The definition the use is in, if any.
- */
-enclosing: CodeSymbol | null; resolution: Resolution }
-/**
- * What a reference is.
- */
-export type ReferenceKind = "call" | "import" |
-/**
- * Any other use of the name.
- */
-"use"
-/**
- * How sure an edge's target is.
- */
-export type Resolution =
-/**
- * Exactly one definition is bound to the name where it is used.
- */
-{ quality: "exact"; target: CodeSymbol } |
-/**
- * Nothing binds the name there; one definition elsewhere has it.
- */
-{ quality: "name_match"; target: CodeSymbol } |
-/**
- * Several definitions may be meant: shadowed or duplicated names, or
- * several definitions sharing the name. Innermost binding first.
- */
-{ quality: "ambiguous"; candidates: CodeSymbol[] } |
-/**
- * No definition was found (an external API, a dynamic call, a name
- * the provider cannot follow).
- */
-{ quality: "unresolved" }
-/**
  * How to check and act on a heuristic review signal.
  */
-export type Review = { polarity: Polarity;
+export type Review = { polarity: Polarity; 
 /**
  * What a reviewer checks to decide whether the signal is a real issue.
  */
-verify: string[];
+verify: string[]; 
 /**
  * How to remediate the signal when it is real.
  */
 guidance: string }
-/**
- * The PR a story is about.
- */
-export type ReviewStoryPr = { owner: string; repo: string; number: number }
 export type RuntimeKind = "docker" | "podman"
-export type SaveOutcome = { kind: "saved"; revision: string } |
-/**
- * The file no longer matches the expected revision; nothing was written.
- * `current` is absent when the file is missing or not a text document.
- */
-{ kind: "conflict"; current: string | null }
-/**
- * A named declaration such as `impl Foo` or `fn bar`, with its opening
- * line on each side it exists on.
- */
-export type ScopeSegment = { kind: DeclarationKind;
-/**
- * The source's keyword before the name (`fn`, `struct`, `def`), or
- * a word for the kind where there is none.
- */
-keyword: string; name: string; old_line: number | null; new_line: number | null }
-export type ScoreTarget = { kind: "ticket"; ticket_id: string } | { kind: "pull_request"; ticket_id: string; pr: ReviewStoryPr }
-export type Scores = { gguf_sha256: string; heads: Partial<{ [key in string]: Partial<{ [key in string]: number }> }>; ui_hidden_probes: string[] }
-export type SemanticOutcome = { status: "semantic"; language: string; declarations: DeclarationDiff[] } | { status: "fallback"; reason: FallbackReason }
 /**
  * State of the daemon's OS service registration (launchd on macOS, systemd
  * `--user` on Linux).
  */
-export type ServiceState =
+export type ServiceState = 
 /**
  * Service is registered and currently running.
  */
-{ kind: "running"; pid: number } |
+{ kind: "running"; pid: number } | 
 /**
  * Service is registered but not currently running.
  */
-{ kind: "loaded"; last_exit_status: number } |
+{ kind: "loaded"; last_exit_status: number } | 
 /**
  * Service is not registered with the OS service manager.
  */
 { kind: "not_loaded" } | { kind: "worktree_stopped" }
-export type Side = "old" | "new"
-/**
- * A fired heuristic review signal.
- */
-export type Signal = { head: string; probe: string; confidence: number; band: ConfidenceBand }
-/**
- * A point in a file, 1-based.
- */
-export type SourceLocation = { path: string; line: number;
-/**
- * In UTF-8 bytes from the line's start, 1-based.
- */
-column: number }
-/**
- * A semantic declaration and its edit spans, in the comparison's diff file.
- */
-export type SymbolEdit = { path: string; old_path: string; index: number; old_revision: string | null; new_revision: string | null; declaration: DeclarationDiff }
-export type SymbolId = { path: string; scope: string[]; kind: DeclarationKind | null;
-/**
- * Distinguishes repeated declarations with the same scope path.
- */
-occurrence: number }
-/**
- * Identifies a definition in a request: its file, name and the line of
- * its name, as a [`CodeSymbol`] from an earlier answer reports them.
- */
-export type SymbolKey = { path: string; name: string; line: number }
-/**
- * Why an answer is incomplete.
- */
-export type Truncation =
-/**
- * The time budget ran out.
- */
-"timed_out" |
-/**
- * More files needed reading than the budget allows.
- */
-"file_limit" |
-/**
- * More results were found than the budget allows.
- */
-"result_limit" |
-/**
- * Callers exist beyond the deepest level answered (the depth asked,
- * or the budget's `max_depth` when that is lower).
- */
-"depth_limit"
 export type UpdateComponentResult = { component: string; state: UpdateComponentState; message: string }
 export type UpdateComponentState = "pending" | "downloaded" | "verified" | "staged" | "activated" | "health_checked" | "pending_relaunch" | "rolled_back" | "failed"
 export type UpdateTransactionResult = { transaction_id: string | null; state: UpdateTransactionState; channel: string; version: string; build: string; progress: UpdateComponentResult[]; compatibility: string; signature: string; hash: string; disk: string; component_readiness: string; daemon_service: string; recovery_action: string | null; restart_forced: boolean }
@@ -1152,14 +502,12 @@ export type VertebraeModelSnapshot = { status: VertebraeModelStatus; local_path:
  * Where a ready model's files are.
  */
 export type VertebraeModelSource = "download" | "local_path"
-export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } |
+export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } | 
 /**
  * Checking the files on disk against their checksums.
  */
 { state: "checking" } | { state: "ready"; directory: string; source: VertebraeModelSource } | { state: "failed"; reason: string }
-export type WorktreeChange = { path: string; old_path: string | null; status: FileStatus; patch: string; totals: DiffTotals; marker: MarkerReason | null }
 export type WorktreeChangedEvent = { watch_id: string }
-export type WorktreeChanges = { base_branch: string | null; base_unavailable: string | null; files: WorktreeChange[]; comparison: ComparisonSnapshot; totals: DiffTotals }
 
 /** tauri-specta globals **/
 

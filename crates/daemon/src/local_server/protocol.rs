@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
+use vertebrae_chat_intelligence::association::{
+    AssociationEntity, AssociationInput, AssociationResult, AssociationWorktree, ChatCheckoutStatus,
+};
 use vertebrae_chat_intelligence::attention::{TurnAttention, TurnAttentionInput};
 use vertebrae_chat_runtime::account_catalog::{
     LocalChatProjectHistory, LocalChatSessionIndexEntry, ReviewLineRange, ReviewThread,
@@ -44,6 +47,7 @@ use vertebrae_core::{
     TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
     service::TaskLevel,
 };
+use vertebrae_review_engine::comparison_scoring::ScoreTarget;
 use vertebrae_review_engine::github::{
     GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads, GithubPullRequest,
     GithubThreadMappingRequest, GithubThreadPosition, GithubThreadWrite, GithubThreadWritten,
@@ -62,6 +66,17 @@ use vertebrae_sacrum_realtime::client::ConnectionState;
 use vertebrae_sacrum_realtime::projections::ProjectedEvent;
 use vertebrae_sacrum_realtime::types::{CatalogChange, CatalogEvent, Daemon, ReviewThreadChange};
 use vertebrae_syntax::{ActivityAnalysis, ActivityInput};
+use vertebrae_worktree_changes::{
+    comparison::{
+        ComparisonChoice, ComparisonRequest, ComparisonSnapshot, WorktreeChange, WorktreeChanges,
+    },
+    files::{DirectoryListing, FileBody, SaveOutcome},
+    intelligence::{
+        CodeIntelligenceError, IntelligenceAnswer, IntelligenceRequest, IntelligenceSnapshot,
+    },
+    service::NewFilePatch,
+    sides::{ChangeSides, ChangedPath},
+};
 
 use crate::host::WorkflowHostState;
 
@@ -1333,6 +1348,87 @@ pub enum LocalServerRequest {
     WorkspaceReadFile {
         path: String,
     },
+    GetLocalFileRoots {
+        project_root: String,
+    },
+    WorktreeFileExists {
+        worktree_path: String,
+        path: String,
+    },
+    LoadWorktreeChanges {
+        worktree_path: String,
+        request: ComparisonRequest,
+    },
+    LoadChangeSides {
+        worktree_path: String,
+        comparison: ComparisonSnapshot,
+        path: String,
+        old_path: Option<String>,
+        semantic: bool,
+    },
+    WalkPieces {
+        files: Vec<NewFilePatch>,
+    },
+    CompareChangedSymbols {
+        worktree_path: String,
+        comparison: ComparisonSnapshot,
+        paths: Vec<ChangedPath>,
+    },
+    CodeIntelligence {
+        worktree_path: String,
+        snapshot: IntelligenceSnapshot,
+        request: IntelligenceRequest,
+    },
+    ListComparisonChoices {
+        worktree_path: String,
+    },
+    ListWorktreeDirectory {
+        worktree_path: String,
+        path: String,
+    },
+    ReadWorktreeFile {
+        worktree_path: String,
+        path: String,
+    },
+    ReadWorktreeBaselineFile {
+        worktree_path: String,
+        path: String,
+        commit: String,
+    },
+    SaveWorktreeFile {
+        worktree_path: String,
+        path: String,
+        contents: String,
+        expected_revision: String,
+    },
+
+    // --- Comparison Scoring ---
+    StartComparisonScoring {
+        worktree_path: String,
+        comparison: ComparisonSnapshot,
+        files: Vec<WorktreeChange>,
+        target: Option<ScoreTarget>,
+        job_id: Option<String>,
+    },
+    StopComparisonScoring {
+        id: String,
+    },
+
+    // --- Chat Association ---
+    ResolveChatCheckout {
+        project_root: Option<String>,
+        worktree_path: Option<String>,
+    },
+    GetMainChatWorktree {
+        project_root: String,
+    },
+    ResolveChatAssociation {
+        input: AssociationInput,
+    },
+    ResolveChatAssociationEntity {
+        project_root: String,
+        id: String,
+    },
 
     // --- Realtime ---
     RealtimeStatus,
@@ -1430,6 +1526,70 @@ pub enum LocalServerResult {
     GithubThreadPositions(Vec<GithubThreadPosition>),
     ReviewStoryDraft(ReviewStoryDraft),
     ReviewStoryAmendment(ReviewStoryAmendment),
+    WorktreeChanges(WorktreeChanges),
+    ChangeSides(ChangeSides),
+    WalkPieces(Vec<Option<Vec<vertebrae_syntax::semantic::LineSpan>>>),
+    ChangedSymbols(vertebrae_syntax::changed_symbols::ChangedSymbols),
+    IntelligenceAnswer(IntelligenceAnswer),
+    ComparisonChoices(Vec<ComparisonChoice>),
+    DirectoryListing(DirectoryListing),
+    FileBody(FileBody),
+    SaveOutcome(SaveOutcome),
+    ChatCheckoutStatus(ChatCheckoutStatus),
+    MainChatWorktree(Option<AssociationWorktree>),
+    AssociationResult(AssociationResult),
+    AssociationEntity(AssociationEntity),
+}
+
+/// Owned wire representation of a fired heuristic review signal.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct SignalDto {
+    pub head: String,
+    pub probe: String,
+    pub confidence: f32,
+    pub band: vertebrae_code_scoring::catalog::ConfidenceBand,
+}
+
+/// Owned wire representation of a streamed comparison score.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ComparisonScoreDto {
+    pub path: String,
+    #[serde(flatten)]
+    pub scope: vertebrae_worktree_changes::units::UnitScope,
+    pub line: u32,
+    pub end_line: u32,
+    pub signals: Vec<SignalDto>,
+    pub scores: vertebrae_code_scoring::Scores,
+}
+
+impl From<vertebrae_review_engine::comparison_scoring::ComparisonScore> for ComparisonScoreDto {
+    fn from(score: vertebrae_review_engine::comparison_scoring::ComparisonScore) -> Self {
+        Self {
+            path: score.path,
+            scope: score.scope,
+            line: score.line,
+            end_line: score.end_line,
+            signals: score
+                .signals
+                .into_iter()
+                .map(|signal| SignalDto {
+                    head: signal.head.to_owned(),
+                    probe: signal.probe.to_owned(),
+                    confidence: signal.confidence,
+                    band: signal.band,
+                })
+                .collect(),
+            scores: score.scores,
+        }
+    }
+}
+
+/// Comparison score event streamed over WebSocket for an active scoring job.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparisonScoreEventDto {
+    pub job_id: String,
+    pub score: ComparisonScoreDto,
 }
 
 /// The discussion model used to write or amend a review story.
@@ -1534,6 +1694,7 @@ pub enum WsEventPayload {
     ReviewThreadCatalogRecovered(ReviewThreadCatalogRecoveredDto),
     ReviewThreadCatalogRecoveryNeeded(ReviewThreadCatalogRecoveryNeededDto),
     ReviewStoryProgress(ReviewStoryProgressDto),
+    ComparisonScore(ComparisonScoreEventDto),
     WorkflowHost {
         phase: String,
         daemon_id: Option<String>,
@@ -1657,6 +1818,11 @@ fn register_chat_event_types(types: &mut specta::TypeCollection) {
     types.register::<DiscussionModelDto>();
     types.register::<ReviewStoryRequestDto>();
     types.register::<ReviewStoryProgressDto>();
+    types.register::<ComparisonScoreEventDto>();
+    types.register::<ComparisonScoreDto>();
+    types.register::<SignalDto>();
+    types.register::<ScoreTarget>();
+    types.register::<CodeIntelligenceError>();
 }
 
 fn register_chat_rpc_types(types: &mut specta::TypeCollection) {

@@ -3,10 +3,10 @@
 //! changed inside it.
 
 use super::{Edit, Facts, LineSpan, Occurrence, ScopeSegment, SemanticChange};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// One changed declaration (or the code outside every declaration).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DeclarationDiff {
     /// Enclosing declarations, outermost first. Never a field, variant or
@@ -25,7 +25,7 @@ pub struct DeclarationDiff {
 }
 
 /// What happened to a declaration as a whole.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeclarationChange {
@@ -56,7 +56,7 @@ pub enum DeclarationChange {
 }
 
 /// One change inside a declaration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Part {

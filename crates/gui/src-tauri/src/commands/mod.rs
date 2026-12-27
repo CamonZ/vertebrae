@@ -34,40 +34,11 @@ impl CommandError {
     }
 }
 
-pub(crate) fn current_sacrum_client() -> Option<vertebrae_sacrum_client::GraphqlClient> {
-    let config = crate::project_config::ProjectConfig::new().ok()?;
-    let slug = config.get_current_project()?;
-    let sacrum = vertebrae_sacrum_client::SacrumConfig::load_for_project(&slug).ok()?;
-    Some(vertebrae_sacrum_client::GraphqlClient::new(sacrum))
-}
-
-pub(crate) async fn require_active_task(
-    client: &vertebrae_sacrum_client::GraphqlClient,
-    ticket_id: &str,
-    subject: &str,
-) -> Result<vertebrae_core::Task, CommandError> {
-    let task_id = ticket_id
-        .parse()
-        .map_err(|e: vertebrae_core::InvalidId| CommandError::from(e))?;
-    let task = client
-        .get_task_without_lookups(task_id)
-        .await
-        .map_err(CommandError::from)?;
-    if task.project_id.as_ref().map(ToString::to_string).as_deref() != Some(client.project_id()) {
-        return Err(CommandError {
-            message: format!("{subject} require a ticket in the current project."),
-        });
-    }
-    Ok(task)
-}
-
 mod backend;
-mod chat_association;
 mod external_editor;
 mod fonts;
 
 pub use backend::*;
-pub use chat_association::*;
 pub use external_editor::*;
 pub use fonts::*;
 

@@ -23,7 +23,7 @@ use vertebrae_syntax::intelligence::{
 };
 
 /// The files a request reads.
-#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IntelligenceSnapshot {
     WorkingTree,
@@ -33,7 +33,7 @@ pub enum IntelligenceSnapshot {
     },
 }
 
-#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum IntelligenceRequest {
     Definitions { path: String },
@@ -42,7 +42,7 @@ pub enum IntelligenceRequest {
     IncomingCalls { symbol: SymbolKey, depth: u32 },
 }
 
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum IntelligenceAnswer {
     Definitions(Answer<CodeSymbol>),

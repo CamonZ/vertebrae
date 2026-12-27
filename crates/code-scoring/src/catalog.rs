@@ -68,7 +68,7 @@ impl ProbeHead {
 
 /// Confidence that a fired signal is present: the probe's probability for a
 /// smell, its complement for a missing quality.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfidenceBand {
     Moderate,

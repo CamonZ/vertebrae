@@ -13,7 +13,7 @@ const TOTAL_LIMIT: usize = 4 * 1024 * 1024;
 const LIST_LIMIT: usize = 1024 * 1024;
 
 /// Endpoints resolve to commits once per request. Only WorkingTree includes dirty files.
-#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize, specta::Type)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ComparisonEndpoint {
     WorkingTree,
@@ -22,14 +22,14 @@ pub enum ComparisonEndpoint {
     Worktree(String),
 }
 
-#[derive(serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ComparisonRequest {
     pub base: Option<ComparisonEndpoint>,
     pub target: ComparisonEndpoint,
     pub merge_base: bool,
 }
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ComparisonChoice {
     pub label: String,
     pub endpoint: ComparisonEndpoint,

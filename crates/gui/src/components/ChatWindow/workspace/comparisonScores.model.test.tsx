@@ -6,14 +6,25 @@ import { required } from "../../../test/required";
 import { ComparisonScores, useComparisonScores } from "./comparisonScores";
 
 const commands = vi.mocked(commandBindings);
-vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
+const listeners = new Set<(event: { event: string; id: number; payload: unknown }) => void>();
+vi.mock("../../../localServerWs", () => ({
+  subscribeLocalServerEvent: (_key: string, cb: (event: { event: string; id: number; payload: unknown }) => void) => {
+    listeners.add(cb);
+    return Promise.resolve(() => { listeners.delete(cb); });
+  },
+}));
 vi.mock("../../../bindings", () => ({ commands: { startComparisonScoring: vi.fn(), stopComparisonScoring: vi.fn() } }));
-beforeEach(() => { vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] }); });
-afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.restoreAllMocks(); });
+beforeEach(() => { listeners.clear(); vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] }); });
+afterEach(() => { listeners.clear(); vi.useRealTimers(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 
 const nextFrame = () => vi.advanceTimersToNextFrame();
 const started = commands.startComparisonScoring;
-const emit = (job: number, score: ComparisonScore) => { required(started.mock.calls[job])[3].onmessage(score); };
+const emit = (job: number, score: ComparisonScore) => {
+  const jobId = required(started.mock.calls[job])[4];
+  for (const listener of listeners) {
+    listener({ event: "comparison-score", id: 0, payload: { jobId, score } });
+  }
+};
 const change = (path: string, patch = ""): WorktreeChange => ({ path, old_path: null, status: "modified", patch, marker: null, totals: { additions: 0, deletions: 0, binary_files: 0 } });
 const snapshot = (target: string): ComparisonSnapshot => ({ base_commit: "base", selected_base_commit: "base", target_commit: target, working_tree: false, merge_base: false });
 const fileScore = (path: string, model = "model"): ComparisonScore => ({ path, kind: "file", end_line: 1, line: 1, scores: { gguf_sha256: model, heads: {}, ui_hidden_probes: [] }, signals: [] });

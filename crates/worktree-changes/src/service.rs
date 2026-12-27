@@ -16,7 +16,7 @@ static SEMANTIC_IN_FLIGHT: Semaphore = Semaphore::const_new(4);
 static INTELLIGENCE_IN_FLIGHT: Semaphore = Semaphore::const_new(2);
 
 /// A changed file's patch, to cut into walk pieces when it is new.
-#[derive(serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NewFilePatch {
     pub path: String,
     pub patch: String,

@@ -7,11 +7,11 @@ use crate::intelligence::{
 use crate::semantic::{
     DeclarationChange, DeclarationDiff, DeclarationKind, EffectKind, LineSpan, Part,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
@@ -19,7 +19,7 @@ pub enum Side {
     New,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SymbolId {
     pub path: String,
@@ -29,7 +29,7 @@ pub struct SymbolId {
     pub occurrence: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum EditKind {
@@ -42,7 +42,7 @@ pub enum EditKind {
 }
 
 /// A semantic declaration and its edit spans, in the comparison's diff file.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SymbolEdit {
     pub path: String,
@@ -53,7 +53,7 @@ pub struct SymbolEdit {
     pub declaration: DeclarationDiff,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ChangedSymbol {
     pub id: SymbolId,
@@ -63,7 +63,7 @@ pub struct ChangedSymbol {
     pub effects: Vec<u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComparisonCall {
     pub side: Side,
@@ -77,7 +77,7 @@ pub struct ComparisonCall {
     pub callee_effects: Vec<BoundaryEffect>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct BoundaryEffect {
     pub callee: String,
@@ -85,7 +85,7 @@ pub struct BoundaryEffect {
     pub kind: EffectKind,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ChangedSymbols {
     pub symbols: Vec<ChangedSymbol>,

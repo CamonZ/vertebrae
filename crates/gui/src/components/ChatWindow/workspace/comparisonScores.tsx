@@ -1,4 +1,3 @@
-import { Channel } from "@tauri-apps/api/core";
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   commands,
@@ -7,6 +6,7 @@ import {
   type WorktreeChange,
   type ScoreTarget,
 } from "../../../bindings";
+import { subscribeLocalServerEvent } from "../../../localServerWs";
 import { receiveScores, startScores, type ScoreStream } from "./scoreStream";
 
 const EMPTY_SCORES: readonly ComparisonScore[] = [];
@@ -78,30 +78,36 @@ export function useComparisonScores({
       );
     };
 
-    const channel = new Channel<ComparisonScore>();
-    channel.onmessage = (score) => {
-      if (!active) return;
+    const jobId = crypto.randomUUID();
+    const unlistenPromise = subscribeLocalServerEvent(
+      "comparison-score",
+      (event) => {
+        if (!active) return;
+        const payload = event.payload as
+          | { jobId?: string; score?: ComparisonScore }
+          | undefined;
+        if (!payload || payload.jobId !== jobId || !payload.score) return;
 
-      arrived.push(score);
-      frame ??= requestAnimationFrame(flush);
-    };
+        arrived.push(payload.score);
+        frame ??= requestAnimationFrame(flush);
+      }
+    );
 
     const scored = request.files.filter((file) => !file.marker);
     const visibleFirst = [
       ...scored.filter((file) => file.path === visible.current),
       ...scored.filter((file) => file.path !== visible.current),
     ];
-    const job = commands.startComparisonScoring(
-      request.root,
-      request.comparison,
-      visibleFirst,
-      channel,
-      request.target
-    );
-
     const report = (reason: unknown) =>
       { console.error("[comparison_scoring]", reason); };
-    const id = job
+    const id = commands
+      .startComparisonScoring(
+        request.root,
+        request.comparison,
+        visibleFirst,
+        request.target,
+        jobId
+      )
       .then((result) => {
         if (result.status === "ok") return result.data;
         report(result.error);
@@ -115,9 +121,14 @@ export function useComparisonScores({
     return () => {
       active = false;
       if (frame !== null) cancelAnimationFrame(frame);
+      void unlistenPromise
+        .then((unlisten) => {
+          unlisten();
+        })
+        .catch(report);
       void id
-        .then((jobId) =>
-          jobId ? commands.stopComparisonScoring(jobId) : undefined
+        .then((startedId) =>
+          startedId ? commands.stopComparisonScoring(startedId) : undefined
         )
         .catch(report);
     };
