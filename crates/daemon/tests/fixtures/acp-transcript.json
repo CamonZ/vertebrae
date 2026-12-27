@@ -1,0 +1,16 @@
+{
+  "status": "ok",
+  "data": {
+    "kind": "chat_snapshot",
+    "value": {
+      "kind": "acp_transcript",
+      "data": [
+        {
+          "kind": "user",
+          "text": "hello from legacy json",
+          "timestamp": "2026-12-26T12:00:00Z"
+        }
+      ]
+    }
+  }
+}
