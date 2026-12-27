@@ -19,6 +19,8 @@ pub struct ProjectResponse {
     pub description: Option<String>,
     #[serde(default, alias = "keyPrefix")]
     pub key_prefix: Option<String>,
+    #[serde(alias = "keyPrefixLocked")]
+    pub key_prefix_locked: bool,
 }
 
 /// Request to create a new project
@@ -136,7 +138,8 @@ mod tests {
             "name": "My Project",
             "slug": "my-project",
             "description": "A test project",
-            "keyPrefix": "MP"
+            "keyPrefix": "MP",
+            "keyPrefixLocked": true
         }"#;
 
         let project: ProjectResponse = serde_json::from_str(json).unwrap();
@@ -145,6 +148,7 @@ mod tests {
         assert_eq!(project.slug, "my-project");
         assert_eq!(project.description.as_deref(), Some("A test project"));
         assert_eq!(project.key_prefix.as_deref(), Some("MP"));
+        assert!(project.key_prefix_locked);
     }
 
     #[test]
@@ -177,18 +181,42 @@ mod tests {
             "name": "Unprefixed",
             "slug": "unprefixed",
             "description": null,
-            "keyPrefix": null
+            "keyPrefix": null,
+            "keyPrefixLocked": false
         }"#;
         let project: ProjectResponse = serde_json::from_str(with_null).unwrap();
         assert_eq!(project.key_prefix, None);
+        assert!(!project.key_prefix_locked);
 
         let omitted = r#"{
             "id": "6277c097-0137-5bfe-b28e-3f6d11c2d7f6",
             "name": "Legacy",
-            "slug": "legacy"
+            "slug": "legacy",
+            "keyPrefixLocked": false
         }"#;
         let project: ProjectResponse = serde_json::from_str(omitted).unwrap();
         assert_eq!(project.key_prefix, None);
+        assert!(!project.key_prefix_locked);
+    }
+
+    #[test]
+    fn test_project_response_requires_non_null_key_prefix_locked() {
+        let missing = r#"{
+            "id": "6277c097-0137-5bfe-b28e-3f6d11c2d7f6",
+            "name": "Legacy",
+            "slug": "legacy",
+            "keyPrefix": "VTB"
+        }"#;
+        assert!(serde_json::from_str::<ProjectResponse>(missing).is_err());
+
+        let with_null = r#"{
+            "id": "6277c097-0137-5bfe-b28e-3f6d11c2d7f6",
+            "name": "Legacy",
+            "slug": "legacy",
+            "keyPrefix": "VTB",
+            "keyPrefixLocked": null
+        }"#;
+        assert!(serde_json::from_str::<ProjectResponse>(with_null).is_err());
     }
 
     #[test]
@@ -276,7 +304,8 @@ mod tests {
                             "name": "Vertebrae",
                             "slug": "vertebrae",
                             "description": null,
-                            "keyPrefix": "VTB"
+                            "keyPrefix": "VTB",
+                            "keyPrefixLocked": true
                         }
                     }
                 })))
@@ -288,6 +317,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(updated.key_prefix.as_deref(), Some("VTB"));
+            assert!(updated.key_prefix_locked);
         }
 
         // 2. Explicitly clear unused prefix (sends "keyPrefix": null)
@@ -302,7 +332,8 @@ mod tests {
                             "name": "Vertebrae",
                             "slug": "vertebrae",
                             "description": null,
-                            "keyPrefix": null
+                            "keyPrefix": null,
+                            "keyPrefixLocked": false
                         }
                     }
                 })))
@@ -311,6 +342,7 @@ mod tests {
 
             let cleared = client.set_project_key_prefix(&proj_id, None).await.unwrap();
             assert_eq!(cleared.key_prefix, None);
+            assert!(!cleared.key_prefix_locked);
         }
 
         // 3. Invalid prefix format
@@ -375,7 +407,8 @@ mod tests {
                             "name": "Renamed",
                             "slug": "vertebrae",
                             "description": null,
-                            "keyPrefix": "VTB"
+                            "keyPrefix": "VTB",
+                            "keyPrefixLocked": true
                         }
                     }
                 })))
@@ -391,6 +424,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(updated.key_prefix.as_deref(), Some("VTB"));
+            assert!(updated.key_prefix_locked);
         }
 
         let requests = server.received_requests().await.unwrap();

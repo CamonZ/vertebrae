@@ -463,6 +463,7 @@ pub(super) async fn get_project_numbering(
         .map_err(|e| ApiError::sacrum(format!("Failed to count the project's tickets: {e}")))?;
     Ok(LocalServerResult::ProjectNumbering(ProjectNumberingDto {
         key_prefix: project.key_prefix,
+        key_prefix_locked: project.key_prefix_locked,
         ticket_count: u32::try_from(ticket_count).unwrap_or(u32::MAX),
     }))
 }

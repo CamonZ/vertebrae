@@ -3,8 +3,7 @@ import { prefixHelp, prefixProblem, suggestPrefix } from "../AddProject/ticketPr
 
 export type PrefixChange = "save" | "confirm" | "none";
 
-export const isPrefixLocked = ({ key_prefix, ticket_count }: ProjectNumbering) =>
-  key_prefix !== null && ticket_count > 0;
+export const isPrefixLocked = ({ key_prefix_locked }: ProjectNumbering) => key_prefix_locked;
 
 export function shownPrefix(numbering: ProjectNumbering, typed: string | null, slug: string): string {
   if (isPrefixLocked(numbering)) return numbering.key_prefix ?? "";
@@ -31,7 +30,7 @@ export function numberingHelp(numbering: ProjectNumbering, prefix: string): stri
   const { key_prefix, ticket_count } = numbering;
 
   if (isPrefixLocked(numbering)) {
-    return `Tickets are numbered ${prefix}-1, ${prefix}-2, … The prefix can’t change now that the project has tickets.`;
+    return `Tickets are numbered ${prefix}-1, ${prefix}-2, … The prefix is locked because task identifiers have already been issued.`;
   }
 
   if (prefix === "") {

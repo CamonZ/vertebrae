@@ -3157,7 +3157,7 @@ export type ProbeHead = { name: string; scope: ProbeScope; probes: Probe[] }
  */
 export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test_pair"
 export type ProjectNameCheck = { status: "available"; slug: string } | { status: "already_added"; slug: string } | { status: "taken"; slug: string; path: string } | { status: "unusable" }
-export type ProjectNumbering = { key_prefix: string | null; ticket_count: number }
+export type ProjectNumbering = { key_prefix: string | null; key_prefix_locked: boolean; ticket_count: number }
 /**
  * Authenticated connection and project that own this projection.
  */

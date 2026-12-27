@@ -458,7 +458,7 @@ mod tests {
                     );
                     assert!(request.contains("codexInstalled"));
                     assert!(request.contains("claudeInstalled"));
-                    r#"{"data":{"createProject":{"id":"proj-123","name":"Temp Project","slug":"temp-project","description":null}}}"#
+                    r#"{"data":{"createProject":{"id":"proj-123","name":"Temp Project","slug":"temp-project","description":null,"keyPrefixLocked":false}}}"#
                         .to_string()
                 };
                 handled_requests += 1;

@@ -9,64 +9,80 @@ const TYPED = [null, "", "NEW", "OLD", "1ST"];
 class FakeBackend {
   prefix: string | null;
   tickets: number;
+  locked: boolean;
 
-  constructor(prefix: string | null, tickets: number) {
+  constructor(prefix: string | null, tickets: number, locked: boolean) {
     this.prefix = prefix;
     this.tickets = tickets;
+    this.locked = locked;
   }
 
   numbering(): ProjectNumbering {
-    return { key_prefix: this.prefix, ticket_count: this.tickets };
+    return { key_prefix: this.prefix, key_prefix_locked: this.locked, ticket_count: this.tickets };
   }
 
   set(prefix: string) {
-    if (this.prefix !== null && this.tickets > 0) throw new Error("cannot be changed");
+    if (this.locked) throw new Error("cannot be changed");
     if (prefix === "") {
       this.prefix = null;
       return;
     }
     if (!/^[A-Z][A-Z0-9]{0,9}$/.test(prefix)) throw new Error("bad format");
     this.prefix = prefix;
+    if (this.tickets > 0) this.locked = true;
   }
 }
 
-test("the panel offers only changes the backend accepts, and keeps the prefix once tickets have it", () => {
+function applyStep(backend: FakeBackend, event: "add" | "deleteAll" | "edit", typed: string | null) {
+  if (event === "add") {
+    backend.tickets += 1;
+    if (backend.prefix !== null) backend.locked = true;
+    return;
+  }
+  if (event === "deleteAll") {
+    backend.tickets = 0;
+    return;
+  }
+  const numbering = backend.numbering();
+  const nextPrefix = shownPrefix(numbering, typed, "orchard-notes");
+  const change = prefixChange(numbering, nextPrefix);
+
+  expect(change === "confirm").toBe(change !== "none" && backend.tickets > 0);
+  if (change !== "none") backend.set(nextPrefix);
+}
+
+test("the panel offers only changes the backend accepts, and keeps the prefix once Sacrum locks it", () => {
   hegel.test((tc) => {
-    const backend = new FakeBackend(
-      tc.draw(gs.sampledFrom([null, "OLD"])),
-      tc.draw(gs.integers({ minValue: 0, maxValue: 3 }))
-    );
-    let issued = backend.prefix !== null && backend.tickets > 0 ? backend.prefix : null;
+    const prefix = tc.draw(gs.sampledFrom([null, "OLD"]));
+    const tickets = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+    const locked = prefix !== null && tc.draw(gs.booleans());
+    const backend = new FakeBackend(prefix, tickets, locked);
+    let issued = backend.locked ? backend.prefix : null;
 
     for (let step = tc.draw(gs.integers({ minValue: 1, maxValue: 10 })); step > 0; step--) {
-      if (tc.draw(gs.booleans())) {
-        backend.tickets += 1;
-      } else {
-        const numbering = backend.numbering();
-        const prefix = shownPrefix(numbering, tc.draw(gs.sampledFrom(TYPED)), "orchard-notes");
-        const change = prefixChange(numbering, prefix);
-
-        expect(change === "confirm").toBe(change !== "none" && backend.tickets > 0);
-        if (change !== "none") backend.set(prefix);
-      }
+      const event = tc.draw(gs.sampledFrom(["add", "deleteAll", "edit"] as const));
+      const typed = event === "edit" ? tc.draw(gs.sampledFrom(TYPED)) : null;
+      applyStep(backend, event, typed);
 
       if (issued !== null) {
         expect(backend.prefix).toBe(issued);
         expect(shownPrefix(backend.numbering(), "NEW", "orchard-notes")).toBe(issued);
       }
-      if (backend.prefix !== null && backend.tickets > 0) issued = backend.prefix;
+      if (backend.locked) issued = backend.prefix;
     }
   });
 });
 
 test("the help never promises a later change to a project with tickets", () => {
   hegel.test((tc) => {
-    const numbering = {
+    const numbering: ProjectNumbering = {
       key_prefix: tc.draw(gs.sampledFrom([null, "OLD"])),
+      key_prefix_locked: tc.draw(gs.booleans()),
       ticket_count: tc.draw(gs.integers({ minValue: 1, maxValue: 50 })),
     };
 
-    expect(numberingHelp(numbering, numbering.key_prefix ?? "NEW")).toMatch(/can’t change/);
+    const help = numberingHelp(numbering, numbering.key_prefix ?? "NEW");
+    expect(help).toMatch(numbering.key_prefix_locked ? /locked/ : /can’t change/);
   });
 });
 

@@ -7,6 +7,7 @@ pub const LIST_PROJECTS: &str = r#"
             slug
             description
             keyPrefix
+            keyPrefixLocked
         }
     }
 "#;
@@ -32,6 +33,7 @@ pub const CREATE_PROJECT: &str = r#"
             slug
             description
             keyPrefix
+            keyPrefixLocked
         }
     }
 "#;
@@ -52,6 +54,7 @@ pub const SET_PROJECT_KEY_PREFIX: &str = r#"
             slug
             description
             keyPrefix
+            keyPrefixLocked
         }
     }
 "#;
@@ -76,6 +79,7 @@ pub const UPDATE_PROJECT: &str = r#"
             slug
             description
             keyPrefix
+            keyPrefixLocked
         }
     }
 "#;
@@ -95,7 +99,22 @@ mod tests {
         assert!(query.contains("SetProjectKeyPrefix($id: Uuid4!, $keyPrefix: String)"));
         assert!(!query.contains("$keyPrefix: String!"));
         assert!(query.contains("updateProject(id: $id, keyPrefix: $keyPrefix)"));
-        assert!(query.contains("keyPrefix }"));
+        assert!(query.contains("keyPrefix keyPrefixLocked }"));
+    }
+
+    #[test]
+    fn all_project_queries_select_key_prefix_locked() {
+        for query in [
+            LIST_PROJECTS,
+            CREATE_PROJECT,
+            SET_PROJECT_KEY_PREFIX,
+            UPDATE_PROJECT,
+        ] {
+            assert!(
+                compact_graphql(query).contains("keyPrefixLocked"),
+                "expected query to select keyPrefixLocked: {query}"
+            );
+        }
     }
 
     #[test]

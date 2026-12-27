@@ -368,6 +368,7 @@ pub enum ProjectNameCheckDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ProjectNumberingDto {
     pub key_prefix: Option<String>,
+    pub key_prefix_locked: bool,
     pub ticket_count: u32,
 }
 
