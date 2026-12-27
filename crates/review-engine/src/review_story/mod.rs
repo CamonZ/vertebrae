@@ -86,7 +86,7 @@ impl ReviewStoryPr {
 }
 
 /// A hunk as the model reads it: `id` is what its answer names it by.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct StoryHunk {
@@ -126,14 +126,14 @@ pub struct ReviewStoryDraft {
 }
 
 /// An existing chapter an amendment may add hunks to.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ChapterOutline {
     pub title: String,
     pub summary: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StoryOutline {
     pub explanation: String,
@@ -165,7 +165,7 @@ pub struct PlacedRef {
 }
 
 /// What a saved story records about itself.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReviewStoryMeta {
     pub base: String,

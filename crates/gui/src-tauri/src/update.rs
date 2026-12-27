@@ -1,26 +1,30 @@
 //! Thin Tauri adapter for signed, GUI-approved component updates.
 //!
-//! Manifest verification, durable transaction state, daemon handover, and
-//! rollback live in [`vertebrae_installer`]. This module retains only Tauri
-//! command bindings, `tauri-plugin-updater` download/install glue, progress
-//! event emission, and native app restart.
+//! Manifest verification, HTTP downloads, channel comparison, durable
+//! transaction state, daemon handover, and rollback live in
+//! [`vertebrae_installer`]. This module retains only Tauri command bindings,
+//! `tauri-plugin-updater` download/install glue, progress emission, and native
+//! app restart.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
+use vertebrae_installer::update_channels::{self, http as update_http, GUI_UPDATE_CHANNELS};
 use vertebrae_installer::{
     empty_result, execute_approved_update_transaction, failed_result, inspect_daemon_registration,
-    make_staging_dir, managed_daemon_artifact_changed, manifest_url, remove_staging_dir,
+    make_staging_dir, managed_daemon_artifact_changed, remove_staging_dir,
     require_explicit_approval, service_status, validate_preflight, verify_artifact,
     verify_managed_component_links, ApprovedUpdateCallbacks, ApprovedUpdateContext,
     BinaryTransaction, InstallerError, ReleaseManifest, COMPONENT_ORDER, GUI_COMPONENT_KEY,
-    GUI_PROGRESS, MAX_MANIFEST_BYTES,
+    GUI_PROGRESS,
 };
 
+pub use vertebrae_installer::update_channels::{GuiUpdateChannelRelease, GuiUpdateChannelStatus};
 pub use vertebrae_installer::{
     UpdateComponentResult, UpdateComponentState, UpdateTransactionResult, UpdateTransactionState,
 };
@@ -95,20 +99,13 @@ async fn prepare_and_stage_update(
     expected_build: Option<&str>,
     result: &mut UpdateTransactionResult,
 ) -> Result<StagedUpdate, CommandError> {
-    let manifest = load_component_manifest(channel).await?;
+    let manifest = update_http::load_component_manifest(channel, TARGET_TRIPLE)
+        .await
+        .map_err(update_error)?;
     validate_preflight(channel, version, expected_build, TARGET_TRIPLE, &manifest)
         .map_err(installer_error)?;
 
-    result.build = manifest
-        .components
-        .get(GUI_COMPONENT_KEY)
-        .map(|artifact| artifact.build.clone())
-        .unwrap_or_default();
-    result.compatibility = format!("{} / {}", TARGET_TRIPLE, version);
-    result.signature = "Signed component manifest verified".to_string();
-    result.hash = "SHA-256 checks required for all artifacts".to_string();
-    result.disk = "Sufficient space available".to_string();
-    result.component_readiness = "GUI-managed component paths ready".to_string();
+    update_channels::populate_preflight_result(&manifest, TARGET_TRIPLE, version, result);
     emit_progress(app_handle, result);
 
     let gui_update =
@@ -122,12 +119,17 @@ async fn prepare_and_stage_update(
     result.state = UpdateTransactionState::Downloading;
     let staging_dir = make_staging_dir(version, expected_build).map_err(installer_error)?;
     let mut sources = Vec::with_capacity(COMPONENT_ORDER.len());
-    if let Err(error) =
-        download_and_verify_components(&manifest, &staging_dir, result, &mut sources, app_handle)
-            .await
+    if let Err(error) = update_http::download_and_verify_components(
+        &manifest,
+        &staging_dir,
+        result,
+        &mut sources,
+        |progress| emit_progress(app_handle, progress),
+    )
+    .await
     {
         remove_staging_dir(&staging_dir);
-        return Err(error);
+        return Err(update_error(error));
     }
 
     result.progress[GUI_PROGRESS].state = UpdateComponentState::Downloaded;
@@ -156,7 +158,7 @@ async fn activate_and_reconcile_update(
     } = staged;
 
     result.state = UpdateTransactionState::Activating;
-    let activation_sources: Vec<(&str, &Path)> = COMPONENT_ORDER
+    let activation_sources: Vec<(&str, &std::path::Path)> = COMPONENT_ORDER
         .iter()
         .zip(sources.iter())
         .map(|(spec, path)| (spec.binary_name, path.as_path()))
@@ -200,71 +202,10 @@ async fn activate_and_reconcile_update(
     };
 
     let outcome = execute_approved_update_transaction(&ctx, result, &mut callbacks)
-        .map(|_machine| ())
+        .map(|_| ())
         .map_err(|error| (installer_error(error), false));
     remove_staging_dir(&staging_dir);
     outcome
-}
-
-async fn download_and_verify_components(
-    manifest: &ReleaseManifest,
-    staging_dir: &Path,
-    result: &mut UpdateTransactionResult,
-    sources: &mut Vec<PathBuf>,
-    app_handle: &AppHandle,
-) -> Result<(), CommandError> {
-    for (index, spec) in COMPONENT_ORDER.iter().enumerate() {
-        let artifact = manifest.components.get(spec.manifest_key).ok_or_else(|| {
-            update_error(format!(
-                "Signed manifest does not contain component '{}'",
-                spec.manifest_key
-            ))
-        })?;
-        let bytes = download_bytes(&artifact.url).await?;
-        let progress = &mut result.progress[index];
-        progress.state = UpdateComponentState::Downloaded;
-        progress.message = format!("Downloaded {} bytes", bytes.len());
-
-        verify_artifact(spec.manifest_key, artifact, &bytes).map_err(installer_error)?;
-        progress.state = UpdateComponentState::Verified;
-        progress.message = "Signature, SHA-256, size, target, and identity verified".to_string();
-
-        let destination = staging_dir.join(spec.binary_name);
-        fs::write(&destination, &bytes).map_err(|error| {
-            update_error(format!(
-                "Could not stage {} artifact: {error}",
-                spec.manifest_key
-            ))
-        })?;
-        sources.push(destination);
-        progress.state = UpdateComponentState::Staged;
-        progress.message = "Artifact staged before activation".to_string();
-        emit_progress(app_handle, result);
-    }
-    Ok(())
-}
-
-async fn load_component_manifest(channel: &str) -> Result<ReleaseManifest, CommandError> {
-    let url = manifest_url(channel, TARGET_TRIPLE).map_err(installer_error)?;
-    let mut response = download(&url).await?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| update_error(format!("Update download body failed: {error}")))?
-    {
-        if chunk.len() > MAX_MANIFEST_BYTES - bytes.len() {
-            return Err(update_error(
-                "Signed component manifest exceeds the size limit",
-            ));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|error| {
-        update_error(format!(
-            "Signed component manifest is invalid JSON: {error}"
-        ))
-    })
 }
 
 async fn load_gui_update(
@@ -293,37 +234,16 @@ async fn load_gui_update(
         .map_err(|error| update_error(format!("Signed GUI update check failed: {error}")))?
         .ok_or_else(|| update_error("The selected signed GUI release is unavailable"))?;
 
-    if update.version != version {
-        return Err(update_error(
-            "The signed GUI release does not match the reviewed version",
-        ));
-    }
-    if let Some(build) = expected_build {
-        let published_build = update
-            .raw_json
-            .get("build")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| update_error("The signed GUI release has no build identity"))?;
-        if published_build != build {
-            return Err(update_error(
-                "The signed GUI release does not match the reviewed build",
-            ));
-        }
-    }
-
-    let gui_artifact = manifest
-        .components
-        .get(GUI_COMPONENT_KEY)
-        .ok_or_else(|| update_error("Signed component manifest is missing the GUI artifact"))?;
-    if gui_artifact.version != version
-        || expected_build.is_some_and(|build| gui_artifact.build != build)
-        || gui_artifact.target != TARGET_TRIPLE
-        || gui_artifact.url != update.download_url.as_str()
-    {
-        return Err(update_error(
-            "The signed GUI artifact identity does not match the signed GUI updater release",
-        ));
-    }
+    update_channels::verify_gui_update_identity(update_channels::GuiUpdateIdentityCheck {
+        update_version: &update.version,
+        update_raw_json: &update.raw_json,
+        update_download_url: update.download_url.as_str(),
+        requested_version: version,
+        expected_build,
+        target_triple: TARGET_TRIPLE,
+        manifest,
+    })
+    .map_err(update_error)?;
     Ok(update)
 }
 
@@ -347,34 +267,6 @@ fn emit_progress(app_handle: &AppHandle, result: &UpdateTransactionResult) {
     let _ = app_handle.emit("component-update-progress", result);
 }
 
-async fn download_bytes(url: &str) -> Result<Vec<u8>, CommandError> {
-    download(url)
-        .await?
-        .bytes()
-        .await
-        .map(|bytes| bytes.to_vec())
-        .map_err(|error| update_error(format!("Update download body failed: {error}")))
-}
-
-async fn download(url: &str) -> Result<reqwest::Response, CommandError> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| update_error(format!("Update client could not be created: {error}")))?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| update_error(format!("Update download failed: {error}")))?;
-    if !response.status().is_success() {
-        return Err(update_error(format!(
-            "Update download returned HTTP {}",
-            response.status()
-        )));
-    }
-    Ok(response)
-}
-
 fn installer_error(error: InstallerError) -> CommandError {
     CommandError {
         message: error.to_string(),
@@ -387,30 +279,6 @@ fn update_error(message: impl Into<String>) -> CommandError {
     }
 }
 
-const UPDATE_RESPONSE_PREVIEW_LIMIT: usize = 256;
-const GUI_UPDATE_CHANNELS: [&str; 2] = ["master", "release"];
-
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GuiUpdateChannelRelease {
-    pub current_version: String,
-    pub version: String,
-    pub date: Option<String>,
-    pub body: Option<String>,
-    pub raw_json: serde_json::Value,
-    pub is_update: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GuiUpdateChannelStatus {
-    pub channel: String,
-    pub endpoint: String,
-    pub available: bool,
-    pub release: Option<GuiUpdateChannelRelease>,
-    pub error: Option<String>,
-}
-
 /// Check the signed GUI release metadata for every supported channel.
 #[tauri::command]
 #[specta::specta]
@@ -421,7 +289,7 @@ pub async fn check_gui_update_channels(
     for channel in GUI_UPDATE_CHANNELS {
         let status = match gui_manifest_url(channel) {
             Ok(endpoint) => check_gui_update_channel(&app_handle, channel, &endpoint).await,
-            Err(error) => unavailable_channel_status(channel, "", error.message),
+            Err(error) => update_channels::unavailable_channel_status(channel, "", error.message),
         };
         statuses.push(status);
     }
@@ -433,29 +301,23 @@ async fn run_gui_updater_check(
     channel: &str,
     endpoint: &str,
 ) -> Result<(Option<tauri_plugin_updater::Update>, bool), tauri_plugin_updater::Error> {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
-    use tauri_plugin_updater::UpdaterExt;
-
     let is_update = Arc::new(AtomicBool::new(false));
     let comparator_state = Arc::clone(&is_update);
     let is_master = channel == "master";
-    let endpoint_url = url::Url::parse(endpoint)?;
+    let endpoint_url = Url::parse(endpoint)?;
     let updater = app_handle
         .updater_builder()
         .endpoints(vec![endpoint_url])?
         .version_comparator(move |current, release| {
             let is_newer = if is_master {
-                is_newer_master_version(&current, &release.version)
+                update_channels::is_newer_master_version(&current, &release.version)
             } else {
                 release.version > current
             };
             comparator_state.store(is_newer, Ordering::Relaxed);
             true
         })
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(Duration::from_secs(10))
         .build()?;
     let update = updater.check().await?;
     Ok((update, is_update.load(Ordering::Relaxed)))
@@ -466,112 +328,40 @@ async fn check_gui_update_channel(
     channel: &str,
     endpoint: &str,
 ) -> GuiUpdateChannelStatus {
-    if let Some(client) = diagnostic_client() {
-        if let Err(error) = preflight_gui_update_channel(&client, channel, endpoint).await {
-            return unavailable_channel_status(channel, endpoint, error);
+    if let Ok(client) = update_http::diagnostic_client() {
+        if let Err(error) = update_http::preflight_gui_update_channel(&client, endpoint).await {
+            log::warn!(
+                "[GUI updater] channel unavailable; channel={channel} endpoint={endpoint} {error}"
+            );
+            return update_channels::unavailable_channel_status(channel, endpoint, error);
         }
     }
     match run_gui_updater_check(app_handle, channel, endpoint).await {
-        Ok((Some(update), is_update)) => GuiUpdateChannelStatus {
-            channel: channel.to_string(),
-            endpoint: endpoint.to_string(),
-            available: true,
-            release: Some(GuiUpdateChannelRelease {
+        Ok((Some(update), is_update)) => update_channels::success_channel_status(
+            channel,
+            endpoint,
+            GuiUpdateChannelRelease {
                 current_version: update.current_version,
                 version: update.version,
                 date: update.date.map(|date| date.to_string()),
                 body: update.body,
                 raw_json: update.raw_json,
                 is_update,
-            }),
-            error: None,
-        },
-        Ok((None, _)) => unavailable_channel_status(
+            },
+        ),
+        Ok((None, _)) => update_channels::unavailable_channel_status(
             channel,
             endpoint,
             "The signed channel returned no release metadata.",
         ),
         Err(error) => {
-            log::warn!(
-                "[GUI updater] channel check failed; channel={channel} endpoint={endpoint} error={error}"
-            );
-            if let Some(client) = diagnostic_client() {
-                log_endpoint_diagnostic(
-                    &client,
-                    endpoint,
-                    &format!("channel endpoint diagnostic; channel={channel}"),
-                )
-                .await;
+            log::warn!("[GUI updater] channel check failed; channel={channel} endpoint={endpoint} error={error}");
+            if let Ok(client) = update_http::diagnostic_client() {
+                let diag = update_http::probe_endpoint_diagnostic(&client, endpoint).await;
+                log::error!("[GUI updater] channel endpoint diagnostic; channel={channel} {diag}");
             }
-            unavailable_channel_status(channel, endpoint, error.to_string())
+            update_channels::unavailable_channel_status(channel, endpoint, error.to_string())
         }
-    }
-}
-
-fn is_newer_master_version(current: &semver::Version, release: &semver::Version) -> bool {
-    match (master_version_key(current), master_version_key(release)) {
-        (Some(current), Some(release)) => release > current,
-        _ => release > current,
-    }
-}
-
-fn master_version_key(version: &semver::Version) -> Option<(u64, u64, u64, u64)> {
-    if version.pre.is_empty() {
-        return Some((version.major, version.minor, 0, version.patch));
-    }
-    let mut identifiers = version.pre.as_str().split('.');
-    if identifiers.next()? != "build" {
-        return None;
-    }
-    let build = identifiers.next()?.parse().ok()?;
-    if identifiers.next().is_some() {
-        return None;
-    }
-    Some((version.major, version.minor, version.patch, build))
-}
-
-async fn preflight_gui_update_channel(
-    client: &reqwest::Client,
-    channel: &str,
-    endpoint: &str,
-) -> Result<(), String> {
-    let response = client
-        .get(endpoint)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if response.status().is_success() {
-        return Ok(());
-    }
-    let status = response.status();
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("unknown")
-        .to_owned();
-    let response_body = match response.text().await {
-        Ok(body) => compact_log_value(&body),
-        Err(error) => format!("<failed to read response body: {error}>"),
-    };
-    log::warn!(
-        "[GUI updater] channel unavailable; channel={channel} endpoint={endpoint} status={status} content_type={content_type} response_preview={response_body:?}"
-    );
-    Err(format!("Update endpoint returned HTTP status {status}"))
-}
-
-fn unavailable_channel_status(
-    channel: &str,
-    endpoint: &str,
-    error: impl Into<String>,
-) -> GuiUpdateChannelStatus {
-    GuiUpdateChannelStatus {
-        channel: channel.to_string(),
-        endpoint: endpoint.to_string(),
-        available: false,
-        release: None,
-        error: Some(error.into()),
     }
 }
 
@@ -584,91 +374,17 @@ pub async fn diagnose_gui_update_check(
 ) -> Result<(), CommandError> {
     log::error!(
         "[GUI updater] update check failed; error={:?}",
-        compact_log_value(&reason)
+        update_channels::compact_log_value(&reason)
     );
-    let endpoints = configured_updater_endpoints(&app_handle);
-    if endpoints.is_empty() {
-        log::error!(
-            "[GUI updater] endpoint diagnostic skipped; no updater endpoints are configured"
-        );
-        return Ok(());
-    }
-    let Some(client) = diagnostic_client() else {
+    let endpoints = update_channels::extract_updater_endpoints(&app_handle.config().plugins.0);
+    let Ok(client) = update_http::diagnostic_client() else {
         return Ok(());
     };
     for endpoint in endpoints {
-        log_endpoint_diagnostic(&client, &endpoint, "endpoint diagnostic").await;
+        let diag = update_http::probe_endpoint_diagnostic(&client, &endpoint).await;
+        log::error!("[GUI updater] endpoint diagnostic; {diag}");
     }
     Ok(())
-}
-
-fn diagnostic_client() -> Option<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|error| {
-            log::error!(
-                "[GUI updater] endpoint diagnostic client could not be created; error={error}"
-            );
-        })
-        .ok()
-}
-
-async fn log_endpoint_diagnostic(client: &reqwest::Client, endpoint: &str, context: &str) {
-    match client
-        .get(endpoint)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-    {
-        Ok(response) => {
-            let status = response.status();
-            let content_type = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("unknown")
-                .to_owned();
-            let response_body = match response.text().await {
-                Ok(body) => compact_log_value(&body),
-                Err(error) => format!("<failed to read response body: {error}>"),
-            };
-            log::error!(
-                "[GUI updater] {context}; endpoint={endpoint} status={status} content_type={content_type} response_preview={response_body:?}"
-            );
-        }
-        Err(error) => {
-            log::error!("[GUI updater] {context} failed; endpoint={endpoint} error={error}");
-        }
-    }
-}
-
-fn configured_updater_endpoints(app_handle: &tauri::AppHandle) -> Vec<String> {
-    app_handle
-        .config()
-        .plugins
-        .0
-        .get("updater")
-        .and_then(|config| config.get("endpoints"))
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
-fn compact_log_value(value: &str) -> String {
-    let compacted = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = compacted.chars();
-    let preview: String = chars.by_ref().take(UPDATE_RESPONSE_PREVIEW_LIMIT).collect();
-    if chars.next().is_some() {
-        format!("{preview}…")
-    } else if preview.is_empty() {
-        "<empty>".to_string()
-    } else {
-        preview
-    }
 }
 
 #[cfg(test)]
@@ -676,6 +392,7 @@ mod tests {
     use super::*;
     use base64::Engine;
     use ed25519_dalek::SigningKey;
+    use std::fs;
     use vertebrae_installer::{validate_manifest, MIN_FREE_SPACE};
 
     #[test]

@@ -80,6 +80,39 @@ async applyApprovedLocalBackendUpdate(approved: boolean, channel: string, versio
 }
 },
 /**
+ * Pre-daemon fallback for first-run machine setup before `local-server` starts.
+ */
+async sacrumConfigStatus() : Promise<Result<BootstrapSacrumConfigStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sacrum_config_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Pre-daemon fallback for saving Sacrum settings during first-run setup.
+ */
+async saveSacrumSettings(url: string, token: string) : Promise<Result<BootstrapSacrumConfigStatus, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_sacrum_settings", { url, token }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Pre-daemon fallback for discovering supported chat harnesses on first-run setup.
+ */
+async getSupportedLocalChatHarnesses() : Promise<Result<LocalChatHarnessCatalog, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_supported_local_chat_harnesses") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Return applications and known editor commands that can open local files.
  */
 async getLocalFileEditors() : Promise<Result<LocalFileEditor[], CommandError>> {
@@ -245,153 +278,6 @@ async resolveChatCheckout(projectRoot: string | null, worktreePath: string | nul
 async getMainChatWorktree(projectRoot: string) : Promise<AssociationWorktree | null> {
     return await TAURI_INVOKE("get_main_chat_worktree", { projectRoot });
 },
-async resolveWorktreeGithub(worktreePath: string, branch: string) : Promise<Result<WorktreeGithub, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_worktree_github", { worktreePath, branch }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async pollGithubPrs(requests: GithubPrPollRequest[]) : Promise<Result<GithubPrPollBatch, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("poll_github_prs", { requests }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async listGithubOpenPrs(worktreePath: string, branch: string, repo: string | null) : Promise<Result<GithubPullRequest[], GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_github_open_prs", { worktreePath, branch, repo }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getGithubPr(worktreePath: string, branch: string, repo: string | null, prNumber: number) : Promise<Result<GithubPullRequest, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_github_pr", { worktreePath, branch, repo, prNumber }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async rerunGithubPrCheck(worktreePath: string, branch: string, repo: string, prNumber: number, checkId: string) : Promise<Result<null, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("rerun_github_pr_check", { worktreePath, branch, repo, prNumber, checkId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async cancelGithubPrCheck(worktreePath: string, branch: string, repo: string, prNumber: number, checkId: string) : Promise<Result<null, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("cancel_github_pr_check", { worktreePath, branch, repo, prNumber, checkId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getWorktreePublishedHead(worktreePath: string, branch: string) : Promise<Result<string | null, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_worktree_published_head", { worktreePath, branch }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getGithubPrReviewThreads(worktreePath: string, branch: string, repo: string, prNumber: number, refresh: boolean | null) : Promise<Result<GithubPrReviewThreads, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_github_pr_review_threads", { worktreePath, branch, repo, prNumber, refresh }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async writeGithubPrReviewThread(worktreePath: string, branch: string, repo: string, prNumber: number, write: GithubThreadWrite) : Promise<Result<GithubThreadWritten, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("write_github_pr_review_thread", { worktreePath, branch, repo, prNumber, write }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async mapWorktreePrReviewThreads(worktreePath: string, request: GithubThreadMappingRequest) : Promise<Result<GithubThreadPosition[], GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("map_worktree_pr_review_threads", { worktreePath, request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async loadPrChanges(worktreePath: string, branch: string, pr: PublishedPr) : Promise<Result<PrChanges, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_pr_changes", { worktreePath, branch, pr }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async generateReviewStory(request: ReviewStoryRequest) : Promise<Result<ReviewStoryDraft, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("generate_review_story", { request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async amendReviewStory(request: ReviewStoryRequest, story: StoryOutline) : Promise<Result<ReviewStoryAmendment, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("amend_review_story", { request, story }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async loadReviewStory(ticketId: string, pr: ReviewStoryPr) : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_review_story", { ticketId, pr }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async saveReviewStory(ticketId: string, pr: ReviewStoryPr, meta: ReviewStoryMeta, body: string) : Promise<Result<Artifact, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_review_story", { ticketId, pr, meta, body }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async loadLocalReviewStory(pr: ReviewStoryPr, head: string) : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_review_story", { pr, head }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async saveLocalReviewStory(pr: ReviewStoryPr, head: string, body: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_local_review_story", { pr, head, body }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async forgetLocalReviewStories(pr: ReviewStoryPr) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("forget_local_review_stories", { pr }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async stopReviewStory(requestId: string) : Promise<boolean> {
-    return await TAURI_INVOKE("stop_review_story", { requestId });
-},
 async watchWorktree(worktreePath: string) : Promise<Result<string, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("watch_worktree", { worktreePath }) };
@@ -481,6 +367,23 @@ async applyApprovedComponentUpdate(approved: boolean, channel: string, version: 
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Check the signed GUI release metadata for every supported channel.
+ */
+async checkGuiUpdateChannels() : Promise<GuiUpdateChannelStatus[]> {
+    return await TAURI_INVOKE("check_gui_update_channels");
+},
+/**
+ * Record native diagnostics after the updater plugin reports a failed check.
+ */
+async diagnoseGuiUpdateCheck(reason: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("diagnose_gui_update_check", { reason }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async relaunchApplication() : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("relaunch_application") };
@@ -543,12 +446,10 @@ async setVertebraeModelPath(path: string | null) : Promise<Result<null, CommandE
 
 export const events = __makeEvents__<{
 localBackendProgressEvent: LocalBackendProgressEvent,
-reviewStoryProgress: ReviewStoryProgress,
 vertebraeModelSnapshot: VertebraeModelSnapshot,
 worktreeChangedEvent: WorktreeChangedEvent
 }>({
 localBackendProgressEvent: "local-backend-progress-event",
-reviewStoryProgress: "review-story-progress",
 vertebraeModelSnapshot: "vertebrae-model-snapshot",
 worktreeChangedEvent: "worktree-changed-event"
 })
@@ -567,59 +468,6 @@ export type Answer<T> = { provider: ProviderId; items: T[];
  * `None` when the answer is complete.
  */
 truncated: Truncation | null }
-/**
- * An artifact file, optionally enriched with attachment context.
- *
- * Sacrum exposes the creation timestamp as `inserted_at`; the core model uses
- * the same `created_at` name as the other domain models while accepting both
- * wire names during deserialization.
- */
-export type Artifact = {
-/**
- * Unique artifact identifier.
- */
-id: string;
-/**
- * Project that owns the artifact when the operation establishes project scope.
- *
- * Sacrum's root `artifact(id:)` query is user-scoped and does not return
- * the owning project. In that case this is `None`; clients must not infer
- * ownership from their active project configuration.
- */
-project_id?: string | null;
-/**
- * Artifact filename.
- */
-filename: string;
-/**
- * Artifact body.
- */
-body: string;
-/**
- * Stable logical name of the attachment returned by an attachment-context
- * operation. Root artifact reads may leave this unset.
- */
-logical_name?: string | null;
-/**
- * Provider-neutral attachment provenance returned by an attachment-context
- * operation. Root artifact reads may leave this unset.
- */
-metadata?: ArtifactLinkMetadata | null;
-/**
- * Creation timestamp.
- */
-created_at: string | null;
-/**
- * Last update timestamp.
- */
-updated_at: string | null }
-/**
- * Versioned, provider-neutral provenance for an artifact attachment.
- *
- * The envelope mirrors Sacrum's supported contract. Provider-specific or
- * forward-compatible data belongs in `extensions` and is preserved exactly.
- */
-export type ArtifactLinkMetadata = { version: number; content_kind: string; format: string; origin: string; presentation: string; extensions: Partial<{ [key in string]: JsonValue }> }
 export type AssetInstall = { state: "installed"; path: string; files: number } | { state: "failed"; message: string }
 export type AssociationEntity = { id: string; title: string; level: Level }
 export type AssociationEventKind = "user" | "tool"
@@ -657,6 +505,10 @@ create_ticket: boolean;
 diagnostic: string | null }
 export type AssociationSelection = { kind: "keep" } | { kind: "unknown" } | { kind: "entity"; id: string; title: string; level: Level }
 export type AssociationWorktree = { path: string; branch: string | null }
+/**
+ * Minimal Sacrum settings status returned during pre-daemon first-run setup.
+ */
+export type BootstrapSacrumConfigStatus = { config_path: string | null; config_exists: boolean; url: string; has_token: boolean }
 export type BoundaryEffect = { callee: string; site: SourceLocation; kind: EffectKind }
 /**
  * One call site.
@@ -688,10 +540,6 @@ export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[
  */
 effects: number[] }
 export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]; provider: ProviderId; incomplete: boolean }
-/**
- * An existing chapter an amendment may add hunks to.
- */
-export type ChapterOutline = { title: string; summary: string }
 export type ChatCheckoutStatus =
 /**
  * The associated worktree (or project root when none is associated) is a live directory.
@@ -870,19 +718,6 @@ path: string;
  */
 kind: EntryKind; symlink: boolean }
 export type DirectoryListing = { path: string; entries: DirectoryEntry[]; truncated: boolean }
-/**
- * The discussion model: a chat harness, its provider and model.
- */
-export type DiscussionModel = { harness: LocalChatHarnessKind; providerId?: string | null; modelId?: string | null; reasoningEffort?: string | null }
-/**
- * A chapter as the model wrote it.
- */
-export type DraftChapter = { title: string; summary: string; refs: DraftRef[] }
-export type DraftRef = {
-/**
- * A hunk id from the request, if the model kept to them.
- */
-hunk: string; why: string }
 export type EditKind = "added" | "removed" | "modified" | "renamed" | "moved" | "signature_changed"
 /**
  * What a known API touches.
@@ -994,208 +829,8 @@ export type FallbackReason = "unsupported_language" | "syntax_error" | "too_larg
  */
 export type FileBody = { kind: "text"; contents: string; revision: string } | { kind: "binary" } | { kind: "too_large" } | { kind: "missing" } | { kind: "unreadable"; message: string }
 export type FileStatus = "added" | "modified" | "deleted" | "renamed"
-export type GithubAnchoredThread = { threadId: string; anchor: GithubThreadAnchor }
-export type GithubBranchPrs = { branch: string;
-/**
- * Open PRs whose head is the branch, from any repository.
- */
-prs: GithubPullRequest[];
-/**
- * Every open PR of the branch is listed; never auto-link otherwise.
- */
-complete: boolean }
-export type GithubCheckCancel = "allowed" | "no_permission" | "provider" | "not_applicable"
-export type GithubCheckOutcome = "success" | "neutral" | "skipped" | "failure" | "cancelled" | "timed_out" | "action_required" | "startup_failure" | "stale" | "error"
-export type GithubCheckRerun = "allowed" | "no_permission" | "pull_request_closed" | "run_in_progress" | "provider" | "not_applicable"
-export type GithubCheckStatus = "failed" | "running" | "queued" | "passed"
-export type GithubErrorKind = "gh_missing" | "auth_expired" | "rate_limited" | "not_found" |
-/**
- * GitHub refused: retrying cannot help.
- */
-"forbidden" |
-/**
- * The request is invalid and was refused before it was sent:
- * resending it unchanged cannot help.
- */
-"rejected" |
-/**
- * The request went out but its outcome is unknown (no answer in time,
- * a dropped connection, a server error, or an answer that does not
- * confirm the write): a write may have been applied, so check before
- * resending.
- */
-"ambiguous" |
-/**
- * A transient failure the request never got past: retrying may help.
- */
-"other"
-export type GithubFailure = { kind: GithubErrorKind; message: string; retryAfterSecs: number | null }
-export type GithubOpenPrsPoll =
-/**
- * No branch was asked about.
- */
-{ status: "not_requested" } | { status: "read"; branches: GithubBranchPrs[] } | { status: "failed"; failure: GithubFailure }
-export type GithubPolledPr = { number: number; result: GithubPolledPrResult }
-export type GithubPolledPrResult = { status: "read"; pr: GithubPullRequest; checks: GithubPrChecks } | { status: "failed"; failure: GithubFailure }
-export type GithubPrCheck = { id: string; name: string; provider: string; status: GithubCheckStatus; outcome: GithubCheckOutcome | null; startedAt: string | null; completedAt: string | null; url: string | null; summary: string | null; failedStep: string | null;
-/**
- * A GitHub Actions job: its page and logs live on GitHub.
- */
-actionsJob: boolean;
-/**
- * The Actions workflow run the job belongs to; cancelling cancels every
- * job sharing it.
- */
-actionsRun: string | null; rerun: GithubCheckRerun; cancel: GithubCheckCancel }
-export type GithubPrChecks = { prNumber: number; repo: string; headSha: string; checks: GithubPrCheck[]; truncated: boolean }
-export type GithubPrPollBatch = { remotes: GithubRemotePoll[];
-/**
- * Seconds to hold off polling: GitHub's hourly budget is nearly spent.
- */
-holdOffSecs: number | null }
-/**
- * What to read from one remote.
- */
-export type GithubPrPollRequest = { host: string;
-/**
- * `owner/name`.
- */
-repo: string;
-/**
- * Branches whose open PRs to list.
- */
-branches: string[];
-/**
- * Linked PRs to read with their checks.
- */
-numbers: number[] }
-/**
- * One read of a PR's review threads.
- */
-export type GithubPrReviewThreads = { repo: string; prNumber: number;
-/**
- * The PR's GitHub node ID: where a new thread is written.
- */
-pullRequestId: string;
-/**
- * The signed-in GitHub user, who authors replies and new threads.
- */
-viewerLogin: string | null;
-/**
- * Commit the published `Right` anchors refer to.
- */
-headOid: string; baseOid: string; threads: GithubReviewThread[]; truncated: boolean }
-export type GithubPrState = "open" | "draft" | "merged" | "closed"
-export type GithubPullRequest = { owner: string; repo: string; number: number; title: string; state: GithubPrState; headRef: string; headRepo: string | null; baseRef: string; url: string; author: string | null; updatedAt: string | null }
-export type GithubRemotePoll = { host: string; repo: string; openPrs: GithubOpenPrsPoll; pullRequests: GithubPolledPr[] }
-export type GithubReviewAuthor = { login: string }
-export type GithubReviewComment = { id: string;
-/**
- * `None` when the author's account was deleted.
- */
-author: GithubReviewAuthor | null;
-/**
- * GitHub-flavoured Markdown as written; untrusted.
- */
-body: string; createdAt: string | null; url: string }
-export type GithubReviewThread = { id: string; anchor: GithubThreadAnchor; resolved: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; viewerCanReply: boolean; comments: GithubReviewComment[]; commentsTruncated: boolean }
-export type GithubSnippetLine = { number: number; text: string;
-/**
- * One of the commented lines.
- */
-focus: boolean }
-/**
- * Where a thread is anchored on the PR's published diff, as GitHub
- * reports it.
- */
-export type GithubThreadAnchor = { path: string;
-/**
- * Side of the last commented line.
- */
-side: ReviewThreadSide;
-/**
- * Side of the first commented line; `None` for a single line.
- */
-startSide: ReviewThreadSide | null;
-/**
- * Published range on the PR head; `None` once the thread is outdated.
- */
-line: number | null; startLine: number | null;
-/**
- * Range on the commit the thread was written against.
- */
-originalLine: number | null; originalStartLine: number | null; originalCommitOid: string | null; fileLevel: boolean; outdated: boolean }
-/**
- * The published commits and the comparison Changes shows.
- */
-export type GithubThreadMappingRequest = { headOid: string; baseOid: string;
-/**
- * The shown new side: a commit, or the working tree when `None`.
- */
-shownTarget: string | null;
-/**
- * The shown old side.
- */
-shownBase: string; threads: GithubAnchoredThread[] }
-export type GithubThreadPlacement =
-/**
- * The commented lines are unchanged in the shown comparison; local
- * edits above them may have moved them from `published_line`, the
- * published end line.
- */
-{ kind: "anchored"; startLine: number; line: number; publishedLine: number } |
-/**
- * Local edits changed the commented lines: the thread stays at its
- * published range, with the published text.
- */
-{ kind: "edited"; startLine: number; line: number; published: GithubSnippetLine[]; editedLines: number[]; publishedCommit: string } |
-/**
- * GitHub no longer places the thread on the PR's diff; `original` is
- * the commented code where its commit is available locally.
- */
-{ kind: "outdated"; originalStartLine: number | null; originalLine: number | null; original: GithubSnippetLine[]; originalCommit: string | null } |
-/**
- * A commit is not available locally (fetch to verify): shown at the
- * published range as GitHub reports it.
- */
-{ kind: "unverified"; startLine: number; line: number } |
-/**
- * The thread cannot be placed locally.
- */
-{ kind: "unplaceable"; reason: GithubUnplaceableReason } |
-/**
- * The thread comments on the whole file.
- */
-{ kind: "file_level" } |
-/**
- * The file is absent from the shown side of the comparison, or HEAD is
- * unborn and the working tree is shown.
- */
-{ kind: "not_shown" }
-export type GithubThreadPosition = { threadId: string; placement: GithubThreadPlacement }
-/**
- * One write to a PR's review threads, as the user asked for it.
- */
-export type GithubThreadWrite = { kind: "reply"; threadId: string; body: string } | { kind: "resolve"; threadId: string } | { kind: "reopen"; threadId: string } |
-/**
- * A new thread on published lines of the diff of the PR whose node ID
- * its threads' read answered.
- */
-{ kind: "start"; pullRequestId: string; path: string; side: ReviewThreadSide; startLine: number | null; line: number; body: string }
-/**
- * What a write put on GitHub: the thread it wrote and, for a reply, the
- * comment GitHub posted.
- */
-export type GithubThreadWritten = { threadId: string; commentId: string | null }
-export type GithubUnplaceableReason =
-/**
- * The published range does not exist in the published file.
- */
-"invalid_anchor" |
-/**
- * The file is not readable text (binary, too large, or a Git failure).
- */
-"unreadable"
+export type GuiUpdateChannelRelease = { currentVersion: string; version: string; date: string | null; body: string | null; rawJson: JsonValue; isUpdate: boolean }
+export type GuiUpdateChannelStatus = { channel: string; endpoint: string; available: boolean; release: GuiUpdateChannelRelease | null; error: string | null }
 /**
  * A call into a symbol, `depth` calls away from the requested one.
  */
@@ -1255,10 +890,6 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | Partial
  */
 export type Level = "epic" | "ticket" | "task"
 /**
- * An inclusive run of line numbers on one side of a file's diff.
- */
-export type LineRange = { start: number; end: number }
-/**
  * 1-based inclusive line range.
  */
 export type LineSpan = { start: number; end: number }
@@ -1280,51 +911,39 @@ export type LocalBackendUpdateDiagnostic = { code: string; retryable: boolean; m
 export type LocalBackendUpdateRelease = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateResult = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateStatus = { management: string; configured: boolean; channel: string | null; current_version: string | null; current_build: string | null; current_image_ref: string | null; current_generated_at: string | null; latest: LocalBackendUpdateRelease | null; available: boolean; adoption_message: string | null; diagnostic: LocalBackendUpdateDiagnostic | null }
+export type LocalChatHarnessCatalog = { default_harness: LocalChatHarnessKind; harnesses: LocalChatHarnessInfo[]; default_provider: string; providers: LocalChatProviderInfo[] }
+export type LocalChatHarnessInfo = { harness: LocalChatHarnessKind; label: string; available: boolean; unavailable_reason: string | null; default_model_id: string | null; models: LocalChatModelOption[]; default_reasoning_effort: string | null; reasoning_efforts: LocalChatReasoningEffortOption[]; speed_tiers?: LocalChatSpeedTierOption[]; permission_modes?: LocalChatPermissionModeOption[] | null; personality_options?: LocalChatPersonalityOption[] | null; supports_resume: boolean }
 export type LocalChatHarnessKind = "claude" | "codex" | "acp"
+export type LocalChatModelOption = { id: string; label: string; supported_reasoning_effort_ids?: string[] | null; supported_speed_tier_ids?: string[] | null; supports_personality?: boolean | null }
+export type LocalChatPermissionModeOption = { id: PermissionMode; label: string; is_default?: boolean }
+export type LocalChatPersonalityOption = { id: string; label: string; is_default?: boolean }
+/**
+ * A provider choice in the local chat picker. Built-in providers reuse their
+ * harness's model catalog; custom providers list exactly their configured
+ * models.
+ */
+export type LocalChatProviderInfo = { id: string; label: string; harness: LocalChatHarnessKind; custom: boolean; available: boolean; unavailable_reason: string | null;
+/**
+ * `None` means "use the harness's model catalog".
+ */
+models: LocalChatModelOption[] | null; default_model_id: string | null; discovered?: LocalChatHarnessInfo | null; supports_steering?: boolean | null }
+export type LocalChatReasoningEffortOption = { id: string; label: string }
+export type LocalChatSpeedTierOption = { id: string; label: string; is_default?: boolean }
 export type LocalDaemonStatus = { enrollment: DaemonEnrollment; computer_name: string; registered_name: string | null }
 /**
  * An application or editor command that can open local source/text files.
  */
 export type LocalFileEditor = { id: string; name: string; path: string }
 /**
- * One file's local-only lines in the PR view.
- */
-export type LocalLines = {
-/**
- * The file's path in the PR view (its new path).
- */
-path: string;
-/**
- * Added lines, by worktree line number, the PR head does not have.
- */
-additions: LineRange[];
-/**
- * Removed lines, by base line number, the PR head still has.
- */
-deletions: LineRange[] }
-/**
- * Connection descriptor for the local `vtb-daemon` loopback HTTP/WS server.
+ * Loopback discovery descriptor written by `vtb-daemon` at
+ * `<data_dir>/ipc/local-server.json`.
  */
 export type LocalServerConnection = { protocolVersion: number; host: string; port: number; httpUrl: string; wsUrl: string; bootEpoch: number; pid: number; bearerToken: string }
-/**
- * Local work the PR head does not have. Counted only while the worktree
- * has the PR's branch checked out: any other checkout's work is not the PR's.
- */
-export type LocalWork = {
-/**
- * Commits on the checked-out branch that are not on the PR head.
- */
-commits: number;
-/**
- * Staged, unstaged or untracked edits.
- */
-uncommitted: boolean }
 export type MachineAssets = { skills: AssetInstall; agent_context: AssetInstall }
 /**
  * Why a changed file is listed without hunks.
  */
 export type MarkerReason = "binary" | "too_large" | "baseline_unavailable" | "patch_limit" | "unreadable"
-export type NewChapter = { title: string; summary: string }
 /**
  * A changed file's patch, to cut into walk pieces when it is new.
  */
@@ -1350,17 +969,15 @@ export type Part = { kind: "added"; new: LineSpan; facts: Facts } | { kind: "rem
  * A local name changed consistently; `sites` are every changed use.
  */
 { kind: "renamed"; old: LineSpan; new: LineSpan; from: string; to: string; sites: Occurrence[]; facts: Facts }
-export type PlacedRef = { hunk: string; chapter: number; why: string }
+/**
+ * Permission mode for Claude CLI execution
+ */
+export type PermissionMode = "acceptEdits" | "auto" | "bypassPermissions" | "default" | "dontAsk" | "plan"
 /**
  * Which probability is the concern: a smell fires when its probe is likely;
  * a missing quality fires when the quality its probe detects is unlikely.
  */
 export type Polarity = "smell" | "missing_quality"
-export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
-/**
- * Per file, the shown lines that are local only (not on the PR head).
- */
-localLines: LocalLines[] }
 /**
  * One probe (label) of a head. Orientation descriptors have no review: they
  * describe the code rather than flag a concern.
@@ -1380,14 +997,6 @@ export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test
  * Which provider produced an answer, such as `embedded`.
  */
 export type ProviderId = string
-/**
- * The PR's published commits, as GitHub last reported them.
- */
-export type PublishedPr = {
-/**
- * `owner/name`: one of the worktree's GitHub remotes.
- */
-repo: string; number: number; headOid: string; baseOid: string }
 /**
  * One use of a symbol's name that may refer to it.
  */
@@ -1439,57 +1048,9 @@ verify: string[];
  */
 guidance: string }
 /**
- * New chapters, if any, then where each hunk goes: `chapter` counts the
- * existing chapters first, then the new ones.
- */
-export type ReviewStoryAmendment = { chapters: NewChapter[]; refs: PlacedRef[] }
-/**
- * The story as the model wrote it.
- */
-export type ReviewStoryDraft = { explanation: string; chapters: DraftChapter[] }
-/**
- * What a saved story records about itself.
- */
-export type ReviewStoryMeta = { base: string; head: string; model: string }
-export type ReviewStoryPhase = { kind: "writing" } | { kind: "reading"; done: number; parts: number } | { kind: "composing" }
-/**
  * The PR a story is about.
  */
 export type ReviewStoryPr = { owner: string; repo: string; number: number }
-/**
- * How far the model has got with a story request.
- */
-export type ReviewStoryProgress = { requestId: string; phase: ReviewStoryPhase; progress: RunProgress }
-/**
- * What the model is given to write or amend a story from.
- */
-export type ReviewStoryRequest = { base?: string | null; head?: string | null; worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null;
-/**
- * The PR's linked ticket, read for context.
- */
-ticketId?: string | null;
-/**
- * Generating: every hunk of the PR. Amending: the hunks to place.
- */
-hunks: StoryHunk[];
-/**
- * Names this request's progress events.
- */
-requestId: string }
-export type ReviewThreadSide = "LEFT" | "RIGHT"
-export type RunActivity = { kind: "starting" } | { kind: "tool"; summary: string } | { kind: "thinking" } | { kind: "writing" }
-/**
- * What a structured run is doing, for whoever waits on it.
- */
-export type RunProgress = {
-/**
- * Tools the model has called so far.
- */
-tools: number;
-/**
- * What it is doing now: the last tool's summary, thinking or writing.
- */
-activity: RunActivity }
 export type RuntimeKind = "docker" | "podman"
 export type SaveOutcome = { kind: "saved"; revision: string } |
 /**
@@ -1540,16 +1101,6 @@ export type SourceLocation = { path: string; line: number;
  * In UTF-8 bytes from the line's start, 1-based.
  */
 column: number }
-/**
- * A hunk as the model reads it: `id` is what its answer names it by.
- */
-export type StoryHunk = { walkId?: string | null; id: string; path: string;
-/**
- * The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
- * a file's top level or when unknown.
- */
-scope: string; patch: string }
-export type StoryOutline = { explanation: string; chapters: ChapterOutline[] }
 /**
  * A semantic declaration and its edit spans, in the comparison's diff file.
  */
@@ -1609,16 +1160,6 @@ export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downl
 export type WorktreeChange = { path: string; old_path: string | null; status: FileStatus; patch: string; totals: DiffTotals; marker: MarkerReason | null }
 export type WorktreeChangedEvent = { watch_id: string }
 export type WorktreeChanges = { base_branch: string | null; base_unavailable: string | null; files: WorktreeChange[]; comparison: ComparisonSnapshot; totals: DiffTotals }
-/**
- * Where a worktree branch's pull requests live. Read from git config only;
- * GitHub is never asked.
- */
-export type WorktreeGithub = { status: "github"; branch: string; headRef: string; host: string; headRepo: string; baseRepo: string; searchRepos: string[]; createPrUrl: string } |
-/**
- * There is no GitHub branch to look up (no Git repository, an invalid
- * branch name, the repository's default branch, or no GitHub remote).
- */
-{ status: "not_applicable"; branch: string | null; reason: string }
 
 /** tauri-specta globals **/
 

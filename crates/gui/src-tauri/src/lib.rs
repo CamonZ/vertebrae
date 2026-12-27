@@ -5,7 +5,6 @@ mod app_menu;
 pub mod commands;
 mod comparison_scoring;
 mod disk;
-pub mod helpers;
 pub mod install;
 pub mod local_daemon;
 pub mod machine_assets;
@@ -194,25 +193,6 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         commands::resolve_chat_association_entity,
         commands::resolve_chat_checkout,
         commands::get_main_chat_worktree,
-        commands::resolve_worktree_github,
-        commands::poll_github_prs,
-        commands::list_github_open_prs,
-        commands::get_github_pr,
-        commands::rerun_github_pr_check,
-        commands::cancel_github_pr_check,
-        commands::get_worktree_published_head,
-        commands::get_github_pr_review_threads,
-        commands::write_github_pr_review_thread,
-        commands::map_worktree_pr_review_threads,
-        commands::load_pr_changes,
-        commands::generate_review_story,
-        commands::amend_review_story,
-        commands::load_review_story,
-        commands::save_review_story,
-        commands::load_local_review_story,
-        commands::save_local_review_story,
-        commands::forget_local_review_stories,
-        commands::stop_review_story,
         worktree_watch::watch_worktree,
         worktree_watch::unwatch_worktree,
         install::installation_status,
@@ -237,7 +217,6 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
 macro_rules! registered_events {
     () => {
         collect_events![
-            commands::ReviewStoryProgress,
             commands::LocalBackendProgressEvent,
             worktree_watch::WorktreeChangedEvent,
             vertebrae_model::VertebraeModelSnapshot,
@@ -264,7 +243,6 @@ pub fn run() {
     let app = match application
         .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
-        .manage(commands::ReviewThreadsCache::default())
         .on_window_event(|window, event| {
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

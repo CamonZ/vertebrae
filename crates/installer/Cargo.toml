@@ -12,12 +12,14 @@ path = "src/lib.rs"
 [features]
 default = []
 specta = ["dep:specta"]
+http = ["dep:reqwest"]
 
 [dependencies]
 base64 = "0.22"
 dirs = "6"
 ed25519-dalek = "2"
 fs2 = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"], optional = true }
 semver = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

@@ -3,6 +3,7 @@
 mod catalog_workspace;
 mod chat;
 mod chat_catalog;
+mod github;
 mod projects;
 mod sacrum;
 mod settings;
@@ -39,6 +40,7 @@ pub struct LocalServerState {
     realtime_connected: AtomicBool,
     pub realtime_tx: broadcast::Sender<RealtimeUpdate>,
     pub review_event_tx: broadcast::Sender<WsEventPayload>,
+    pub review_threads_cache: vertebrae_review_engine::github::ReviewThreadsCache,
     auth_machine: Mutex<LocalServerAuthMachine>,
     auth_trace: Mutex<Option<Vec<TraceObservation>>>,
     next_conn_seq: AtomicU64,
@@ -64,6 +66,7 @@ impl LocalServerState {
             realtime_connected: AtomicBool::new(false),
             realtime_tx,
             review_event_tx,
+            review_threads_cache: vertebrae_review_engine::github::ReviewThreadsCache::default(),
             auth_machine: Mutex::new(LocalServerAuthMachine::new()),
             auth_trace: Mutex::new(None),
             next_conn_seq: AtomicU64::new(1),
@@ -763,6 +766,114 @@ async fn dispatch_inner(
         }
         LocalServerRequest::MarkNotificationsRead { ids } => {
             sacrum::mark_notifications_read(state, &ids).await
+        }
+        LocalServerRequest::ResolveWorktreeGithub {
+            worktree_path,
+            branch,
+        } => github::resolve_worktree_github(worktree_path, branch).await,
+        LocalServerRequest::PollGithubPrs { requests } => github::poll_github_prs(requests).await,
+        LocalServerRequest::ListGithubOpenPrs {
+            worktree_path,
+            branch,
+            repo,
+        } => github::list_github_open_prs(worktree_path, branch, repo).await,
+        LocalServerRequest::GetGithubPr {
+            worktree_path,
+            branch,
+            repo,
+            pr_number,
+        } => github::get_github_pr(worktree_path, branch, repo, pr_number).await,
+        LocalServerRequest::RerunGithubPrCheck {
+            worktree_path,
+            branch,
+            repo,
+            pr_number,
+            check_id,
+        } => github::rerun_github_pr_check(worktree_path, branch, repo, pr_number, check_id).await,
+        LocalServerRequest::CancelGithubPrCheck {
+            worktree_path,
+            branch,
+            repo,
+            pr_number,
+            check_id,
+        } => github::cancel_github_pr_check(worktree_path, branch, repo, pr_number, check_id).await,
+        LocalServerRequest::GetWorktreePublishedHead {
+            worktree_path,
+            branch,
+        } => github::get_worktree_published_head(worktree_path, branch).await,
+        LocalServerRequest::LoadPrChanges {
+            worktree_path,
+            branch,
+            pr,
+        } => github::load_pr_changes(worktree_path, branch, pr).await,
+        LocalServerRequest::GetGithubPrReviewThreads {
+            worktree_path,
+            branch,
+            repo,
+            pr_number,
+            refresh,
+        } => {
+            github::get_github_pr_review_threads(
+                state,
+                github::ReviewThreadTarget {
+                    worktree_path,
+                    branch,
+                    repo,
+                    pr_number,
+                },
+                refresh,
+            )
+            .await
+        }
+        LocalServerRequest::WriteGithubPrReviewThread {
+            worktree_path,
+            branch,
+            repo,
+            pr_number,
+            write,
+        } => {
+            github::write_github_pr_review_thread(
+                state,
+                github::ReviewThreadTarget {
+                    worktree_path,
+                    branch,
+                    repo,
+                    pr_number,
+                },
+                write,
+            )
+            .await
+        }
+        LocalServerRequest::MapWorktreePrReviewThreads {
+            worktree_path,
+            request,
+        } => github::map_worktree_pr_review_threads(worktree_path, request).await,
+        LocalServerRequest::GenerateReviewStory { request } => {
+            github::generate_review_story(state, request).await
+        }
+        LocalServerRequest::AmendReviewStory { request, story } => {
+            github::amend_review_story(state, request, story).await
+        }
+        LocalServerRequest::StopReviewStory { request_id } => {
+            Ok(github::stop_review_story(state, request_id))
+        }
+        LocalServerRequest::LoadReviewStory { ticket_id, pr } => {
+            github::load_review_story(state, ticket_id, pr).await
+        }
+        LocalServerRequest::SaveReviewStory {
+            ticket_id,
+            pr,
+            meta,
+            body,
+        } => github::save_review_story(state, ticket_id, pr, meta, body).await,
+        LocalServerRequest::LoadLocalReviewStory { pr, head } => {
+            github::load_local_review_story(pr, head).await
+        }
+        LocalServerRequest::SaveLocalReviewStory { pr, head, body } => {
+            github::save_local_review_story(pr, head, body).await
+        }
+        LocalServerRequest::ForgetLocalReviewStories { pr } => {
+            github::forget_local_review_stories(pr).await
         }
     };
 

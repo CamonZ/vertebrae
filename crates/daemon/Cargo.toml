@@ -47,6 +47,7 @@ vertebrae-chat-runtime = { path = "../chat-runtime", features = ["specta"] }
 vertebrae-code-scoring = { path = "../code-scoring" }
 vertebrae-core = { path = "../core", features = ["specta"] }
 vertebrae-credentials = { path = "../credentials" }
+vertebrae-github = { path = "../github" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-review-engine = { path = "../review-engine", features = ["specta"] }

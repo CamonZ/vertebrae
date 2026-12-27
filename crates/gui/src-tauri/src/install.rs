@@ -12,7 +12,7 @@ use vertebrae_installer::{
     InstallerError, CLI_BIN, DAEMON_BIN, GATE_BIN,
 };
 
-pub(crate) use vertebrae_installer::{resolve_component, SCORER_BIN};
+pub(crate) use vertebrae_installer::SCORER_BIN;
 pub use vertebrae_installer::{
     ComponentStatus, InstallSelection, InstallationStatus, ServiceState,
 };

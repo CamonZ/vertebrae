@@ -24,6 +24,39 @@ async function localServerReviewAnchorResult<T>(
   return res;
 }
 
+async function localServerGithubResult<T>(
+  op: string,
+  params?: Record<string, unknown>,
+): Promise<Result<T, GithubFailure>> {
+  const res = await localServerRpcResult<T>(op, params);
+  if (res.status === "error") {
+    try {
+      const parsed = JSON.parse(res.error.message) as Partial<GithubFailure>;
+      if (parsed && typeof parsed.kind === "string" && typeof parsed.message === "string") {
+        return {
+          status: "error",
+          error: {
+            kind: parsed.kind as GithubFailure["kind"],
+            message: parsed.message,
+            retryAfterSecs: parsed.retryAfterSecs ?? null,
+          },
+        };
+      }
+    } catch {
+      // Fall through to generic `other` failure.
+    }
+    return {
+      status: "error",
+      error: {
+        kind: "other",
+        message: res.error.message,
+        retryAfterSecs: null,
+      },
+    };
+  }
+  return res;
+}
+
 export const commands = {
 /**
  * Example command that will be exported with type definitions.
@@ -1141,24 +1174,14 @@ async codeIntelligence(worktreePath: string, snapshot: IntelligenceSnapshot, req
  * branch and non-GitHub worktrees are `not_applicable`.
  */
 async resolveWorktreeGithub(worktreePath: string, branch: string) : Promise<Result<WorktreeGithub, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_worktree_github", { worktreePath, branch }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("resolve_worktree_github", { worktree_path: worktreePath, branch });
 },
 /**
  * One round of PR polling: per remote, the open PRs of the given branches
  * and the given PRs with their checks. Remotes are read concurrently.
  */
 async pollGithubPrs(requests: GithubPrPollRequest[]) : Promise<Result<GithubPrPollBatch, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("poll_github_prs", { requests }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("poll_github_prs", { requests });
 },
 /**
  * Open pull requests in `repo` (one of the worktree's GitHub remotes;
@@ -1166,24 +1189,14 @@ async pollGithubPrs(requests: GithubPrPollRequest[]) : Promise<Result<GithubPrPo
  * linking `branch` by hand.
  */
 async listGithubOpenPrs(worktreePath: string, branch: string, repo: string | null) : Promise<Result<GithubPullRequest[], GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_github_open_prs", { worktreePath, branch, repo }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("list_github_open_prs", { worktree_path: worktreePath, branch, repo });
 },
 /**
  * PR `pr_number` in `repo` (one of the worktree's GitHub remotes; defaults
  * to the base repository), read before the frontend links it.
  */
 async getGithubPr(worktreePath: string, branch: string, repo: string | null, prNumber: number) : Promise<Result<GithubPullRequest, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_github_pr", { worktreePath, branch, repo, prNumber }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("get_github_pr", { worktree_path: worktreePath, branch, repo, pr_number: prNumber });
 },
 /**
  * Re-run one failed GitHub Actions job (`checkId` from [`poll_github_prs`])
@@ -1191,12 +1204,8 @@ async getGithubPr(worktreePath: string, branch: string, repo: string | null, prN
  * worktree. Posts to GitHub.
  */
 async rerunGithubPrCheck(worktreePath: string, branch: string, repo: string, prNumber: number, checkId: string) : Promise<Result<null, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("rerun_github_pr_check", { worktreePath, branch, repo, prNumber, checkId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const res = await localServerGithubResult<undefined>("rerun_github_pr_check", { worktree_path: worktreePath, branch, repo, pr_number: prNumber, check_id: checkId });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
  * Cancel the GitHub Actions workflow run of a queued or running job
@@ -1204,23 +1213,14 @@ async rerunGithubPrCheck(worktreePath: string, branch: string, repo: string, prN
  * Posts to GitHub.
  */
 async cancelGithubPrCheck(worktreePath: string, branch: string, repo: string, prNumber: number, checkId: string) : Promise<Result<null, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("cancel_github_pr_check", { worktreePath, branch, repo, prNumber, checkId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const res = await localServerGithubResult<undefined>("cancel_github_pr_check", { worktree_path: worktreePath, branch, repo, pr_number: prNumber, check_id: checkId });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
  * The local remote-tracking commit `branch` is pushed to; never queries GitHub.
  */
 async getWorktreePublishedHead(worktreePath: string, branch: string) : Promise<Result<string | null, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_worktree_published_head", { worktreePath, branch }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("get_worktree_published_head", { worktree_path: worktreePath, branch });
 },
 /**
  * Review threads of PR `pr_number` in `repo` (one of the worktree's GitHub
@@ -1228,12 +1228,7 @@ async getWorktreePublishedHead(worktreePath: string, branch: string) : Promise<R
  * to GitHub.
  */
 async getGithubPrReviewThreads(worktreePath: string, branch: string, repo: string, prNumber: number, refresh: boolean | null) : Promise<Result<GithubPrReviewThreads, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_github_pr_review_threads", { worktreePath, branch, repo, prNumber, refresh }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("get_github_pr_review_threads", { worktree_path: worktreePath, branch, repo, pr_number: prNumber, refresh });
 },
 /**
  * Reply to, resolve, reopen or start a review thread on PR `pr_number` in
@@ -1241,119 +1236,72 @@ async getGithubPrReviewThreads(worktreePath: string, branch: string, repo: strin
  * for a reply, its comment. Posts to GitHub, once.
  */
 async writeGithubPrReviewThread(worktreePath: string, branch: string, repo: string, prNumber: number, write: GithubThreadWrite) : Promise<Result<GithubThreadWritten, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("write_github_pr_review_thread", { worktreePath, branch, repo, prNumber, write }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("write_github_pr_review_thread", { worktree_path: worktreePath, branch, repo, pr_number: prNumber, write });
 },
 /**
  * Place published review-thread anchors on the shown comparison. Local only.
  */
 async mapWorktreePrReviewThreads(worktreePath: string, request: GithubThreadMappingRequest) : Promise<Result<GithubThreadPosition[], GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("map_worktree_pr_review_threads", { worktreePath, request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("map_worktree_pr_review_threads", { worktree_path: worktreePath, request });
 },
 /**
  * The PR's changes with the checked-out branch's local work, which is
  * marked line by line, and what local work exists.
  */
 async loadPrChanges(worktreePath: string, branch: string, pr: PublishedPr) : Promise<Result<PrChanges, GithubFailure>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_pr_changes", { worktreePath, branch, pr }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerGithubResult("load_pr_changes", { worktree_path: worktreePath, branch, pr });
 },
 /**
  * Ask the discussion model for a story of every hunk in `request`.
  */
 async generateReviewStory(request: ReviewStoryRequest) : Promise<Result<ReviewStoryDraft, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("generate_review_story", { request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("generate_review_story", { request }) as Result<ReviewStoryDraft, CommandError>;
 },
 /**
  * Ask the discussion model where `request`'s hunks go in `story`.
  */
 async amendReviewStory(request: ReviewStoryRequest, story: StoryOutline) : Promise<Result<ReviewStoryAmendment, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("amend_review_story", { request, story }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("amend_review_story", { request, story }) as Result<ReviewStoryAmendment, CommandError>;
 },
 /**
  * The story `ticket_id` keeps for `pr`, as saved; none when it keeps none.
  */
 async loadReviewStory(ticketId: string, pr: ReviewStoryPr) : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_review_story", { ticketId, pr }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_review_story", { ticket_id: ticketId, pr }) as Result<string | null, CommandError>;
 },
 /**
  * Keep `body` as the story `ticket_id` has for `pr`, replacing the last.
  */
 async saveReviewStory(ticketId: string, pr: ReviewStoryPr, meta: ReviewStoryMeta, body: string) : Promise<Result<Artifact, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_review_story", { ticketId, pr, meta, body }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_review_story", { ticket_id: ticketId, pr, meta, body }) as Result<Artifact, CommandError>;
 },
 /**
  * The story this app keeps for `pr`: for `head`, else its newest.
  */
 async loadLocalReviewStory(pr: ReviewStoryPr, head: string) : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_review_story", { pr, head }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_local_review_story", { pr, head }) as Result<string | null, CommandError>;
 },
 /**
  * Keep `body` in this app as `pr`'s newest story, for `head`.
  */
 async saveLocalReviewStory(pr: ReviewStoryPr, head: string, body: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_local_review_story", { pr, head, body }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const res = await localServerRpcResult<undefined>("save_local_review_story", { pr, head, body });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
  * Forget the stories this app keeps for `pr` (once a ticket keeps it).
  */
 async forgetLocalReviewStories(pr: ReviewStoryPr) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("forget_local_review_stories", { pr }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const res = await localServerRpcResult<undefined>("forget_local_review_stories", { pr });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
  * Stop the story request `request_id` is writing or amending; false when
  * none runs.
  */
 async stopReviewStory(requestId: string) : Promise<boolean> {
-    return await TAURI_INVOKE("stop_review_story", { requestId });
+    const res = await localServerRpcResult<boolean>("stop_review_story", { request_id: requestId });
+    return res.status === "ok" ? res.data : false;
 },
 /**
  * Semantic edits and their one-hop call relations for a comparison.
@@ -1710,19 +1658,17 @@ async setVertebraeModelPath(path: string | null) : Promise<Result<null, CommandE
 
 const tauriEvents = __makeEvents__<{
 localBackendProgressEvent: LocalBackendProgressEvent,
-reviewStoryProgress: ReviewStoryProgress,
 vertebraeModelSnapshot: VertebraeModelSnapshot,
 worktreeChangedEvent: WorktreeChangedEvent
 }>({
 localBackendProgressEvent: "local-backend-progress-event",
-reviewStoryProgress: "review-story-progress",
 vertebraeModelSnapshot: "vertebrae-model-snapshot",
 worktreeChangedEvent: "worktree-changed-event"
 });
 
 export const events = {
   localBackendProgressEvent: tauriEvents.localBackendProgressEvent,
-  reviewStoryProgress: tauriEvents.reviewStoryProgress,
+  reviewStoryProgress: makeLocalServerEvent<ReviewStoryProgress>("review-story-progress"),
   vertebraeModelSnapshot: tauriEvents.vertebraeModelSnapshot,
   worktreeChangedEvent: tauriEvents.worktreeChangedEvent,
   artifactChangedEvent: makeLocalServerEvent<ArtifactChangedEvent>("realtime:artifact_changed"),

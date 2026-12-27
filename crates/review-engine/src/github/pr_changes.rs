@@ -23,7 +23,7 @@ use vertebrae_worktree_changes::{
 const FETCH_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The PR's published commits, as GitHub last reported them.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedPr {
@@ -36,7 +36,7 @@ pub struct PublishedPr {
 
 /// Local work the PR head does not have. Counted only while the worktree
 /// has the PR's branch checked out: any other checkout's work is not the PR's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LocalWork {
@@ -46,7 +46,7 @@ pub struct LocalWork {
     pub uncommitted: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PrChanges {

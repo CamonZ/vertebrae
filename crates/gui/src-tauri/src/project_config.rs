@@ -14,17 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-/// A saved project in the project list
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct SavedProject {
-    /// Project slug (from config.toml key)
-    pub slug: String,
-    /// Sacrum project ID (UUID)
-    pub project_id: String,
-    /// Git root path for the project
-    pub path: String,
-}
-
 /// The persisted GUI app state (`app-state.json`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppStateFile {
@@ -79,22 +68,6 @@ impl ProjectConfig {
             .map_err(|e| format!("Failed to serialize config: {}", e))?;
 
         fs::write(&self.config_path, content).map_err(|e| format!("Failed to write config: {}", e))
-    }
-
-    /// Get all saved projects from config.toml
-    pub fn get_projects(&self) -> Vec<SavedProject> {
-        match vertebrae_sacrum_client::load_config_file() {
-            Ok(config) => config
-                .projects
-                .into_iter()
-                .map(|(slug, project_section)| SavedProject {
-                    slug,
-                    project_id: project_section.id,
-                    path: project_section.path,
-                })
-                .collect(),
-            Err(_) => Vec::new(),
-        }
     }
 
     /// Get the currently selected project slug

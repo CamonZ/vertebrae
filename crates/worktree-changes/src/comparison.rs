@@ -35,7 +35,7 @@ pub struct ComparisonChoice {
     pub endpoint: ComparisonEndpoint,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ComparisonSnapshot {
     pub base_commit: String,
     pub selected_base_commit: String,
@@ -44,7 +44,7 @@ pub struct ComparisonSnapshot {
     pub merge_base: bool,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DiffTotals {
     pub additions: u32,
     pub deletions: u32,
@@ -124,7 +124,7 @@ fn resolve_endpoint_in(
     }
 }
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct WorktreeChanges {
     pub base_branch: Option<String>,
     pub base_unavailable: Option<String>,
@@ -133,7 +133,7 @@ pub struct WorktreeChanges {
     pub totals: DiffTotals,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct WorktreeChange {
     pub path: String,
     pub old_path: Option<String>,

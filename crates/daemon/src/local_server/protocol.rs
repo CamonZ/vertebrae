@@ -35,7 +35,7 @@ use vertebrae_chat_runtime::turn_delivery::{QueueAction, QueueView};
 use vertebrae_chat_runtime::{
     ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent, ChatRuntimeSnapshot,
     ChatRuntimeSnapshotQuery, CreateLocalChatSessionInput, LocalChatHarnessCatalog,
-    LocalChatTurnSettings,
+    LocalChatHarnessKind, LocalChatTurnSettings, RunProgress,
 };
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
@@ -43,6 +43,15 @@ use vertebrae_core::{
     StepId, StepType, Task, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage, TaskRunTrace,
     TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
     service::TaskLevel,
+};
+use vertebrae_review_engine::github::{
+    GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads, GithubPullRequest,
+    GithubThreadMappingRequest, GithubThreadPosition, GithubThreadWrite, GithubThreadWritten,
+    PrChanges, PublishedPr, WorktreeGithub,
+};
+use vertebrae_review_engine::review_story::{
+    ReviewStoryAmendment, ReviewStoryDraft, ReviewStoryMeta, ReviewStoryPhase, ReviewStoryPr,
+    StoryHunk, StoryOutline,
 };
 use vertebrae_review_engine::review_threads::{
     CapturedReviewAnchor, DiscussionEditRequest, MappedReviewRange, MappedReviewThread,
@@ -1220,6 +1229,99 @@ pub enum LocalServerRequest {
         range: ReviewLineRange,
     },
 
+    // --- GitHub & Review Stories ---
+    ResolveWorktreeGithub {
+        worktree_path: String,
+        branch: String,
+    },
+    PollGithubPrs {
+        requests: Vec<GithubPrPollRequest>,
+    },
+    ListGithubOpenPrs {
+        worktree_path: String,
+        branch: String,
+        repo: Option<String>,
+    },
+    GetGithubPr {
+        worktree_path: String,
+        branch: String,
+        repo: Option<String>,
+        pr_number: u32,
+    },
+    RerunGithubPrCheck {
+        worktree_path: String,
+        branch: String,
+        repo: String,
+        pr_number: u32,
+        check_id: String,
+    },
+    CancelGithubPrCheck {
+        worktree_path: String,
+        branch: String,
+        repo: String,
+        pr_number: u32,
+        check_id: String,
+    },
+    GetWorktreePublishedHead {
+        worktree_path: String,
+        branch: String,
+    },
+    LoadPrChanges {
+        worktree_path: String,
+        branch: String,
+        pr: PublishedPr,
+    },
+    GetGithubPrReviewThreads {
+        worktree_path: String,
+        branch: String,
+        repo: String,
+        pr_number: u32,
+        refresh: Option<bool>,
+    },
+    WriteGithubPrReviewThread {
+        worktree_path: String,
+        branch: String,
+        repo: String,
+        pr_number: u32,
+        write: GithubThreadWrite,
+    },
+    MapWorktreePrReviewThreads {
+        worktree_path: String,
+        request: GithubThreadMappingRequest,
+    },
+    GenerateReviewStory {
+        request: ReviewStoryRequestDto,
+    },
+    AmendReviewStory {
+        request: ReviewStoryRequestDto,
+        story: StoryOutline,
+    },
+    StopReviewStory {
+        request_id: String,
+    },
+    LoadReviewStory {
+        ticket_id: String,
+        pr: ReviewStoryPr,
+    },
+    SaveReviewStory {
+        ticket_id: String,
+        pr: ReviewStoryPr,
+        meta: ReviewStoryMeta,
+        body: String,
+    },
+    LoadLocalReviewStory {
+        pr: ReviewStoryPr,
+        head: String,
+    },
+    SaveLocalReviewStory {
+        pr: ReviewStoryPr,
+        head: String,
+        body: String,
+    },
+    ForgetLocalReviewStories {
+        pr: ReviewStoryPr,
+    },
+
     // --- Catalog ---
     CatalogStatus,
 
@@ -1317,6 +1419,57 @@ pub enum LocalServerResult {
     WorkspaceEntries(Vec<WorkspaceEntry>),
     WorkspaceFile(WorkspaceFileContent),
     RealtimeStatus(RealtimeStatusPayload),
+    WorktreeGithub(WorktreeGithub),
+    GithubPrPollBatch(GithubPrPollBatch),
+    GithubPullRequests(Vec<GithubPullRequest>),
+    GithubPullRequest(GithubPullRequest),
+    PrChanges(PrChanges),
+    GithubPrReviewThreads(GithubPrReviewThreads),
+    GithubThreadWritten(GithubThreadWritten),
+    GithubThreadPositions(Vec<GithubThreadPosition>),
+    ReviewStoryDraft(ReviewStoryDraft),
+    ReviewStoryAmendment(ReviewStoryAmendment),
+}
+
+/// The discussion model used to write or amend a review story.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionModelDto {
+    pub harness: LocalChatHarnessKind,
+    #[specta(optional)]
+    pub provider_id: Option<String>,
+    #[specta(optional)]
+    pub model_id: Option<String>,
+    #[specta(optional)]
+    pub reasoning_effort: Option<String>,
+}
+
+/// Input payload for `generate_review_story` and `amend_review_story`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewStoryRequestDto {
+    #[specta(optional)]
+    pub base: Option<String>,
+    #[specta(optional)]
+    pub head: Option<String>,
+    pub worktree_path: String,
+    pub model: DiscussionModelDto,
+    pub pr: ReviewStoryPr,
+    #[specta(optional)]
+    pub pr_title: Option<String>,
+    #[specta(optional)]
+    pub ticket_id: Option<String>,
+    pub hunks: Vec<StoryHunk>,
+    pub request_id: String,
+}
+
+/// Progress update emitted for an active review-story request.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewStoryProgressDto {
+    pub request_id: String,
+    pub phase: ReviewStoryPhase,
+    pub progress: RunProgress,
 }
 
 /// Unified HTTP/WS response envelope.
@@ -1379,6 +1532,7 @@ pub enum WsEventPayload {
     ReviewThreadChanged(ReviewThreadChangedDto),
     ReviewThreadCatalogRecovered(ReviewThreadCatalogRecoveredDto),
     ReviewThreadCatalogRecoveryNeeded(ReviewThreadCatalogRecoveryNeededDto),
+    ReviewStoryProgress(ReviewStoryProgressDto),
     WorkflowHost {
         phase: String,
         daemon_id: Option<String>,
@@ -1499,6 +1653,9 @@ fn register_chat_event_types(types: &mut specta::TypeCollection) {
     types.register::<ReviewThreadChangedDto>();
     types.register::<ReviewThreadCatalogRecoveredDto>();
     types.register::<ReviewThreadCatalogRecoveryNeededDto>();
+    types.register::<DiscussionModelDto>();
+    types.register::<ReviewStoryRequestDto>();
+    types.register::<ReviewStoryProgressDto>();
 }
 
 fn register_chat_rpc_types(types: &mut specta::TypeCollection) {
