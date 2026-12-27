@@ -2038,9 +2038,14 @@ line: number;
  */
 scope: string[] }
 /**
- * Error response type for commands - simple string wrapper with specta support
+ * Error response type for commands
  */
-export type CommandError = { message: string }
+export type CommandError = { message: string;
+/**
+ * The daemon's stable `ApiError` code (`fetch_failed`, `not_found`, ...).
+ * Absent when the daemon did not answer or the error came from the app.
+ */
+code?: string }
 export type ComparisonCall = { side: Side; call: Call; changed_caller: number | null;
 /**
  * Changed candidates. The call still contains the provider's full
