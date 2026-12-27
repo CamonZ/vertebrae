@@ -38,6 +38,11 @@ struct Peer {
 }
 
 impl LocalApiState {
+    /// Drop the connection. A later step can connect again.
+    pub(crate) fn disconnect(&mut self) {
+        self.client = None;
+    }
+
     fn endpoint(&self) -> &LocalApiEndpoint {
         self.endpoint.as_ref().expect("local API was discovered")
     }
@@ -59,7 +64,7 @@ fn new_title() -> String {
     format!("{CONTENT_MARKER}-{}", uuid::Uuid::new_v4().simple())
 }
 
-fn project_id(world: &DaemonWorld) -> String {
+pub(crate) fn project_id(world: &DaemonWorld) -> String {
     world.project_id.clone().expect("project configured")
 }
 

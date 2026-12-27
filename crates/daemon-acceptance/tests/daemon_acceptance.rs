@@ -83,6 +83,10 @@ pub struct DaemonWorld {
 
     /// Projects and chats used by the local chat scenarios.
     pub local_chat: steps::local_chat::LocalChatState,
+    /// Where new daemon homes reach Sacrum, when not at `sacrum_url`.
+    pub daemon_sacrum_url: Option<String>,
+    /// Entities changed by the realtime scenarios.
+    pub realtime: steps::realtime_changes::RealtimeState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -159,6 +163,8 @@ impl DaemonWorld {
             review_discussions: Default::default(),
 
             local_chat: Default::default(),
+            daemon_sacrum_url: None,
+            realtime: Default::default(),
         }
     }
 
@@ -267,7 +273,8 @@ impl DaemonWorld {
         enrollment_token: &str,
         projects: &[(&str, &str)],
     ) -> StandaloneDaemon {
-        let mut config = format!("[sacrum]\nurl = \"{}\"\n", self.sacrum_url);
+        let sacrum_url = self.daemon_sacrum_url.as_ref().unwrap_or(&self.sacrum_url);
+        let mut config = format!("[sacrum]\nurl = \"{sacrum_url}\"\n");
         if self.daemon_has_account_token {
             config.push_str(&format!("token = \"{}\"\n", self.sacrum_token));
         }
@@ -279,7 +286,7 @@ impl DaemonWorld {
         config.push_str(&self.daemon_providers);
         StandaloneDaemon::enroll(
             &self.vtb_daemon_binary,
-            &self.sacrum_url,
+            sacrum_url,
             daemon_id,
             enrollment_token,
             &config,
@@ -333,6 +340,10 @@ impl DaemonWorld {
             )
             .env("MOCK_OUTPUT_DIR", &self.mock_output_dir)
             .env("MOCK_CAPTURE_DIR", capture_dir);
+        if let Some(url) = &self.daemon_sacrum_url {
+            // The runner's own VTB_URL would override the daemon's config.
+            command.env("VTB_URL", url);
+        }
     }
 
     pub async fn wait_for_daemon_online(&self, daemon_id: &str) {
