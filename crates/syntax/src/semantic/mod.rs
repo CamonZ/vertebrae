@@ -78,7 +78,7 @@ impl LineSpan {
 }
 
 /// One use of a renamed name, on both sides.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Occurrence {
     pub old_line: u32,
@@ -130,7 +130,7 @@ impl Edit {
 
 /// What a declaration declares, from the grammar's tags query
 /// (`@definition.<kind>`) or this crate's supplement to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum DeclarationKind {
@@ -171,7 +171,7 @@ impl DeclarationKind {
 
 /// A named declaration such as `impl Foo` or `fn bar`, with its opening
 /// line on each side it exists on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ScopeSegment {
     pub kind: DeclarationKind,
@@ -204,7 +204,7 @@ pub(crate) struct SemanticChange {
 }
 
 /// Why a file is shown as a line diff instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum FallbackReason {
@@ -217,7 +217,7 @@ pub enum FallbackReason {
     NotText,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SemanticOutcome {

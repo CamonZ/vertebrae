@@ -2,7 +2,9 @@
 
 mod catalog_workspace;
 mod chat;
+mod chat_association;
 mod chat_catalog;
+mod comparison_scoring;
 mod github;
 mod projects;
 mod sacrum;
@@ -41,6 +43,7 @@ pub struct LocalServerState {
     pub realtime_tx: broadcast::Sender<RealtimeUpdate>,
     pub review_event_tx: broadcast::Sender<WsEventPayload>,
     pub review_threads_cache: vertebrae_review_engine::github::ReviewThreadsCache,
+    pub comparison_scoring_jobs: Arc<vertebrae_review_engine::comparison_scoring::Jobs>,
     auth_machine: Mutex<LocalServerAuthMachine>,
     auth_trace: Mutex<Option<Vec<TraceObservation>>>,
     next_conn_seq: AtomicU64,
@@ -67,6 +70,9 @@ impl LocalServerState {
             realtime_tx,
             review_event_tx,
             review_threads_cache: vertebrae_review_engine::github::ReviewThreadsCache::default(),
+            comparison_scoring_jobs: Arc::new(
+                vertebrae_review_engine::comparison_scoring::Jobs::default(),
+            ),
             auth_machine: Mutex::new(LocalServerAuthMachine::new()),
             auth_trace: Mutex::new(None),
             next_conn_seq: AtomicU64::new(1),
@@ -269,6 +275,104 @@ async fn dispatch_inner(
         }
         LocalServerRequest::WorkspaceReadFile { path } => {
             catalog_workspace::read_file(state, &path)
+        }
+        LocalServerRequest::GetLocalFileRoots { project_root } => {
+            catalog_workspace::get_local_file_roots(&project_root)
+        }
+        LocalServerRequest::WorktreeFileExists {
+            worktree_path,
+            path,
+        } => catalog_workspace::worktree_file_exists(worktree_path, path).await,
+        LocalServerRequest::LoadWorktreeChanges {
+            worktree_path,
+            request,
+        } => catalog_workspace::load_worktree_changes(worktree_path, request).await,
+        LocalServerRequest::LoadChangeSides {
+            worktree_path,
+            comparison,
+            path,
+            old_path,
+            semantic,
+        } => {
+            catalog_workspace::load_change_sides(
+                worktree_path,
+                comparison,
+                path,
+                old_path,
+                semantic,
+            )
+            .await
+        }
+        LocalServerRequest::WalkPieces { files } => catalog_workspace::walk_pieces(files).await,
+        LocalServerRequest::CompareChangedSymbols {
+            worktree_path,
+            comparison,
+            paths,
+        } => catalog_workspace::compare_changed_symbols(worktree_path, comparison, paths).await,
+        LocalServerRequest::CodeIntelligence {
+            worktree_path,
+            snapshot,
+            request,
+        } => catalog_workspace::code_intelligence(worktree_path, snapshot, request).await,
+        LocalServerRequest::ListComparisonChoices { worktree_path } => {
+            catalog_workspace::list_comparison_choices(worktree_path).await
+        }
+        LocalServerRequest::ListWorktreeDirectory {
+            worktree_path,
+            path,
+        } => catalog_workspace::list_worktree_directory(worktree_path, path).await,
+        LocalServerRequest::ReadWorktreeFile {
+            worktree_path,
+            path,
+        } => catalog_workspace::read_worktree_file(worktree_path, path).await,
+        LocalServerRequest::ReadWorktreeBaselineFile {
+            worktree_path,
+            path,
+            commit,
+        } => catalog_workspace::read_worktree_baseline_file(worktree_path, path, commit).await,
+        LocalServerRequest::SaveWorktreeFile {
+            worktree_path,
+            path,
+            contents,
+            expected_revision,
+        } => {
+            catalog_workspace::save_worktree_file(worktree_path, path, contents, expected_revision)
+                .await
+        }
+        LocalServerRequest::StartComparisonScoring {
+            worktree_path,
+            comparison,
+            files,
+            target,
+            job_id,
+        } => {
+            comparison_scoring::start_comparison_scoring(
+                state,
+                comparison_scoring::StartScoringInput {
+                    worktree_path,
+                    comparison,
+                    files,
+                    target,
+                    job_id,
+                },
+            )
+            .await
+        }
+        LocalServerRequest::StopComparisonScoring { id } => {
+            Ok(comparison_scoring::stop_comparison_scoring(state, &id))
+        }
+        LocalServerRequest::ResolveChatCheckout {
+            project_root,
+            worktree_path,
+        } => Ok(chat_association::resolve_chat_checkout(project_root, worktree_path).await),
+        LocalServerRequest::GetMainChatWorktree { project_root } => {
+            Ok(chat_association::get_main_chat_worktree(project_root).await)
+        }
+        LocalServerRequest::ResolveChatAssociation { input } => {
+            chat_association::resolve_chat_association(input).await
+        }
+        LocalServerRequest::ResolveChatAssociationEntity { project_root, id } => {
+            chat_association::resolve_chat_association_entity(project_root, id).await
         }
         LocalServerRequest::ChatCommand { command } => chat::handle_command(state, *command).await,
         LocalServerRequest::ChatQuerySnapshot { query } => {

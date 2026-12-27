@@ -3,12 +3,10 @@
 #[cfg(target_os = "macos")]
 mod app_menu;
 pub mod commands;
-mod comparison_scoring;
 mod disk;
 pub mod install;
 pub mod local_daemon;
 pub mod machine_assets;
-pub mod project_config;
 pub mod update;
 pub mod vertebrae_model;
 
@@ -174,25 +172,7 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         commands::get_supported_local_chat_harnesses,
         commands::get_local_file_editors,
         commands::get_local_font_families,
-        commands::get_local_file_roots,
         commands::open_local_file,
-        commands::worktree_file_exists,
-        commands::list_worktree_directory,
-        commands::read_worktree_file,
-        commands::read_worktree_baseline_file,
-        commands::save_worktree_file,
-        commands::load_worktree_changes,
-        commands::load_change_sides,
-        commands::code_intelligence,
-        commands::compare_changed_symbols,
-        comparison_scoring::start_comparison_scoring,
-        comparison_scoring::stop_comparison_scoring,
-        commands::walk_pieces,
-        commands::list_comparison_choices,
-        commands::resolve_chat_association,
-        commands::resolve_chat_association_entity,
-        commands::resolve_chat_checkout,
-        commands::get_main_chat_worktree,
         worktree_watch::watch_worktree,
         worktree_watch::unwatch_worktree,
         install::installation_status,
@@ -241,7 +221,6 @@ pub fn run() {
         .on_menu_event(app_menu::handle_menu_event);
 
     let app = match application
-        .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
         .on_window_event(|window, event| {
             #[cfg(target_os = "macos")]

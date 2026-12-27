@@ -22,13 +22,13 @@
 //! tables and both texts.
 
 use super::tree::{display_name, NodeId, SyntaxTree};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tree_sitter::{Language, Query, QueryCursor, StreamingIterator, Tree};
 
 /// Fact groups, in display order: what crosses the system boundary first,
 /// plain calls and data last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum FactCategory {
@@ -43,7 +43,7 @@ pub enum FactCategory {
 }
 
 /// What a known API touches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum EffectKind {
@@ -59,7 +59,7 @@ pub enum EffectKind {
 
 /// What a fact is about. Declared in [`FactCategory`] order, so facts sort
 /// by category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FactKind {
@@ -142,7 +142,7 @@ impl FactKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FactChange {
@@ -157,7 +157,7 @@ pub enum FactChange {
 }
 
 /// One fact about a change, e.g. "now calls `retry`".
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Fact {
     pub kind: FactKind,
@@ -204,7 +204,7 @@ impl Fact {
 
 /// The facts of one change, at most [`Facts::MAX`] of them (the most
 /// telling first); `omitted` counts the rest.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Facts {
     /// Sorted by category, then kind.

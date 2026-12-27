@@ -24,6 +24,28 @@ async function localServerReviewAnchorResult<T>(
   return res;
 }
 
+async function localServerCodeIntelligenceResult<T>(
+  op: string,
+  params?: Record<string, unknown>,
+): Promise<Result<T, CodeIntelligenceError>> {
+  const res = await localServerRpcResult<T>(op, params);
+  if (res.status === "error") {
+    try {
+      const parsed = JSON.parse(res.error.message) as CodeIntelligenceError;
+      if (parsed && typeof parsed === "object" && "kind" in parsed) {
+        return { status: "error", error: parsed };
+      }
+    } catch {
+      // Fall through to generic `failed` error.
+    }
+    return {
+      status: "error",
+      error: { kind: "failed", message: res.error.message },
+    };
+  }
+  return res;
+}
+
 async function localServerGithubResult<T>(
   op: string,
   params?: Record<string, unknown>,
@@ -779,12 +801,7 @@ async getLocalFontFamilies() : Promise<Result<string[], CommandError>> {
  * references may target.
  */
 async getLocalFileRoots(projectRoot: string) : Promise<Result<string[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_local_file_roots", { projectRoot }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_local_file_roots", { project_root: projectRoot }) as Promise<Result<string[], CommandError>>;
 },
 /**
  * Read a recorded turn's file without applying anything to the working directory.
@@ -796,41 +813,30 @@ async readChatHistoryFile(sessionId: string, turnId: string, path: string) : Pro
  * A metadata-only availability check for editor actions.
  */
 async worktreeFileExists(worktreePath: string, path: string) : Promise<Result<boolean, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("worktree_file_exists", { worktreePath, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("worktree_file_exists", { worktree_path: worktreePath, path }) as Promise<Result<boolean, CommandError>>;
 },
 async resolveChatAssociation(input: AssociationInput) : Promise<Result<AssociationResult, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_chat_association", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("resolve_chat_association", { input }) as Promise<Result<AssociationResult, CommandError>>;
 },
 /**
  * Manual correction uses the same project-scoped eligible-entity lookup,
  * without asking the decision model to reinterpret the user's exact ID.
  */
 async resolveChatAssociationEntity(projectRoot: string, id: string) : Promise<Result<AssociationEntity, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_chat_association_entity", { projectRoot, id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("resolve_chat_association_entity", { project_root: projectRoot, id }) as Promise<Result<AssociationEntity, CommandError>>;
 },
 async resolveChatCheckout(projectRoot: string | null, worktreePath: string | null) : Promise<ChatCheckoutStatus> {
-    return await TAURI_INVOKE("resolve_chat_checkout", { projectRoot, worktreePath });
+    const res = await localServerRpcResult<ChatCheckoutStatus>("resolve_chat_checkout", { project_root: projectRoot, worktree_path: worktreePath });
+    if (res.status === "error") throw new Error(res.error.message);
+    return res.data;
 },
 /**
  * Resolve a new conversation's default checkout from its captured project path.
  */
 async getMainChatWorktree(projectRoot: string) : Promise<AssociationWorktree | null> {
-    return await TAURI_INVOKE("get_main_chat_worktree", { projectRoot });
+    const res = await localServerRpcResult<AssociationWorktree | null>("get_main_chat_worktree", { project_root: projectRoot });
+    if (res.status === "error") throw new Error(res.error.message);
+    return res.data;
 },
 /**
  * Publish syntax independently of optional decision inference.
@@ -1135,24 +1141,14 @@ async unwatchWorktree(watchId: string) : Promise<Result<null, CommandError>> {
  * Read a worktree only when the chat changes view is opened or refreshed.
  */
 async loadWorktreeChanges(worktreePath: string, request: ComparisonRequest) : Promise<Result<WorktreeChanges, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_worktree_changes", { worktreePath, request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_worktree_changes", { worktree_path: worktreePath, request }) as Promise<Result<WorktreeChanges, CommandError>>;
 },
 /**
  * Both sides of one changed file, and in semantic mode its semantic diff
  * (computed off the UI thread from those same texts, and cached in Rust).
  */
 async loadChangeSides(worktreePath: string, comparison: ComparisonSnapshot, path: string, oldPath: string | null, semantic: boolean) : Promise<Result<ChangeSides, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_change_sides", { worktreePath, comparison, path, oldPath, semantic }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_change_sides", { worktree_path: worktreePath, comparison, path, old_path: oldPath, semantic }) as Promise<Result<ChangeSides, CommandError>>;
 },
 /**
  * Definitions, references, or incoming/outgoing calls in a worktree's
@@ -1161,12 +1157,7 @@ async loadChangeSides(worktreePath: string, comparison: ComparisonSnapshot, path
  * blocks past the budget plus a margin.
  */
 async codeIntelligence(worktreePath: string, snapshot: IntelligenceSnapshot, request: IntelligenceRequest) : Promise<Result<IntelligenceAnswer, CodeIntelligenceError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("code_intelligence", { worktreePath, snapshot, request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerCodeIntelligenceResult("code_intelligence", { worktree_path: worktreePath, snapshot, request });
 },
 /**
  * The checked-out branch and where its PRs live on GitHub, from local Git.
@@ -1307,23 +1298,15 @@ async stopReviewStory(requestId: string) : Promise<boolean> {
  * Semantic edits and their one-hop call relations for a comparison.
  */
 async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot, paths: ChangedPath[]) : Promise<Result<ChangedSymbols, CodeIntelligenceError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("compare_changed_symbols", { worktreePath, comparison, paths }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerCodeIntelligenceResult("compare_changed_symbols", { worktree_path: worktreePath, comparison, paths });
 },
-async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: WorktreeChange[], results: TAURI_CHANNEL<ComparisonScore>, target: ScoreTarget | null) : Promise<Result<string | null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, results, target }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: WorktreeChange[], target: ScoreTarget | null, jobId?: string | null) : Promise<Result<string | null, string>> {
+    const res = await localServerRpcResult<string | null>("start_comparison_scoring", { worktree_path: worktreePath, comparison, files, target, job_id: jobId ?? null });
+    if (res.status === "error") return { status: "error", error: res.error.message };
+    return res;
 },
 async stopComparisonScoring(id: string) : Promise<void> {
-    await TAURI_INVOKE("stop_comparison_scoring", { id });
+    await localServerRpcResult("stop_comparison_scoring", { id });
 },
 /**
  * The pieces a hunk walk reads each new file in: line spans covering it
@@ -1331,64 +1314,34 @@ async stopComparisonScoring(id: string) : Promise<void> {
  * that is not new or not cut (another language, or too slow to parse).
  */
 async walkPieces(files: NewFilePatch[]) : Promise<Result<(LineSpan[] | null)[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("walk_pieces", { files }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("walk_pieces", { files }) as Promise<Result<(LineSpan[] | null)[], CommandError>>;
 },
 async listComparisonChoices(worktreePath: string) : Promise<Result<ComparisonChoice[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_comparison_choices", { worktreePath }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_comparison_choices", { worktree_path: worktreePath }) as Promise<Result<ComparisonChoice[], CommandError>>;
 },
 /**
  * List one worktree directory for the Files sidebar; `""` is the root.
  */
 async listWorktreeDirectory(worktreePath: string, path: string) : Promise<Result<DirectoryListing, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_worktree_directory", { worktreePath, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_worktree_directory", { worktree_path: worktreePath, path }) as Promise<Result<DirectoryListing, CommandError>>;
 },
 /**
  * Read the working copy of a worktree file for editing.
  */
 async readWorktreeFile(worktreePath: string, path: string) : Promise<Result<FileBody, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("read_worktree_file", { worktreePath, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("read_worktree_file", { worktree_path: worktreePath, path }) as Promise<Result<FileBody, CommandError>>;
 },
 /**
  * Read a worktree file at the selected changes baseline.
  */
 async readWorktreeBaselineFile(worktreePath: string, path: string, commit: string) : Promise<Result<FileBody, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("read_worktree_baseline_file", { worktreePath, path, commit }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("read_worktree_baseline_file", { worktree_path: worktreePath, path, commit }) as Promise<Result<FileBody, CommandError>>;
 },
 /**
  * Save a worktree file only if it still holds the revision that was read.
  */
 async saveWorktreeFile(worktreePath: string, path: string, contents: string, expectedRevision: string) : Promise<Result<SaveOutcome, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_worktree_file", { worktreePath, path, contents, expectedRevision }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_worktree_file", { worktree_path: worktreePath, path, contents, expected_revision: expectedRevision }) as Promise<Result<SaveOutcome, CommandError>>;
 },
 /**
  * Delete a chat session's annotations; deleting absent annotations succeeds.

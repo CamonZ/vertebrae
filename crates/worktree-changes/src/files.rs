@@ -51,7 +51,7 @@ impl fmt::Display for FilesError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     File,
@@ -60,7 +60,7 @@ pub enum EntryKind {
     Other,
 }
 
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DirectoryEntry {
     pub name: String,
     /// Worktree-relative path with `/` separators.
@@ -70,7 +70,7 @@ pub struct DirectoryEntry {
     pub symlink: bool,
 }
 
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DirectoryListing {
     pub path: String,
     pub entries: Vec<DirectoryEntry>,
@@ -88,7 +88,7 @@ pub enum FileBody {
     Unreadable { message: String },
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SaveOutcome {
     Saved {

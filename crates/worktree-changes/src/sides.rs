@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use vertebrae_syntax::semantic::{self, Budget, FallbackReason, SemanticOutcome, ENGINE_VERSION};
 
-#[derive(Debug, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ChangeSides {
     pub old: FileBody,
     pub new: FileBody,
@@ -129,7 +129,7 @@ pub fn load(
     Ok(ChangeSides { old, new, semantic })
 }
 
-#[derive(serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ChangedPath {
     pub path: String,
     pub old_path: Option<String>,

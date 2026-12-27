@@ -38,7 +38,7 @@ use std::fmt;
 use std::time::Duration;
 
 /// Which provider produced an answer, such as `embedded`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(transparent)]
 pub struct ProviderId(String);
@@ -60,7 +60,7 @@ impl fmt::Display for ProviderId {
 }
 
 /// A definition: where it is and what it is.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CodeSymbol {
     /// Snapshot-relative, with `/` separators.
@@ -97,7 +97,7 @@ pub struct SymbolKey {
 }
 
 /// A point in a file, 1-based.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceLocation {
     pub path: String,
@@ -107,7 +107,7 @@ pub struct SourceLocation {
 }
 
 /// How sure an edge's target is.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "quality", rename_all = "snake_case")]
 pub enum Resolution {
@@ -135,7 +135,7 @@ impl Resolution {
 }
 
 /// One call site.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Call {
     /// The definition the call is in; `None` for code outside every
@@ -150,7 +150,7 @@ pub struct Call {
 }
 
 /// A call into a symbol, `depth` calls away from the requested one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct IncomingCall {
     /// The symbol called: the requested one at depth 1, a caller of the
@@ -161,7 +161,7 @@ pub struct IncomingCall {
 }
 
 /// What a reference is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceKind {
@@ -172,7 +172,7 @@ pub enum ReferenceKind {
 }
 
 /// One use of a symbol's name that may refer to it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Reference {
     pub kind: ReferenceKind,
@@ -183,7 +183,7 @@ pub struct Reference {
 }
 
 /// Why an answer is incomplete.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Truncation {
@@ -199,7 +199,7 @@ pub enum Truncation {
 }
 
 /// An answer: its items, the provider and, when incomplete, why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Answer<T> {
     pub provider: ProviderId,
@@ -237,7 +237,7 @@ impl Default for Budget {
 }
 
 /// Why a request has no answer at all.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IntelligenceError {
