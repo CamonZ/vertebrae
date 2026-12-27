@@ -32,12 +32,18 @@ in headers only when more than one chat pane is visible.
   A worktree creation request never binds an entity by itself: "create a
   worktree for it" after naming an entity binds through the subject judgement,
   "create a worktree for the login fix, see also X" does not.
-- Explicit full UUIDs and unique 8+ character prefixes resolve against the
+- Explicit full UUIDs, unique 8+ character prefixes, and project-scoped
+  readable task keys (e.g. `VTB-123`, case-insensitive) resolve against the
   conversation's registered project, including entities absent from the UI cache.
   Full UUIDs use a direct read with a project-ownership check and can disambiguate
   a short-ID collision. Prefixes use Sacrum's eight-character resolver and must
-  also match the entire supplied reference. Unknown, ambiguous, ineligible or foreign-project IDs keep the
-  association with a diagnostic. Explicit references never infer a parent ticket.
+  also match the entire supplied reference. Task keys resolve through Sacrum's
+  project-scoped `taskByKey` lookup and must match the returned task's project
+  and key. Canonical UUIDs are always stored and passed to `target_named_entity`.
+  Repeated keys (any casing) and UUID aliases of the same entity count once.
+  Unknown, ambiguous, ineligible, distinct-multi-target, or foreign-project
+  references keep the association with a diagnostic. Explicit references never
+  infer a parent ticket.
 - Without an explicit ID and with no existing entity, descriptive selection
   chooses an eligible cached epic, ticket or task, or "unknown". Choice criteria
   include each entity's level and title. Judgment state includes the current and
@@ -47,8 +53,8 @@ in headers only when more than one chat pane is visible.
   message's subject above the replacement bar, or a confirmed ticket creation
   request. A passing mention keeps the entity, worktree, branch and pending
   worktree creation unchanged.
-  Manual correction resolves an exact full/short ID in the conversation project
-  without a model call; blank clears it. A correction retires older pending
+  Manual correction resolves an exact full/short ID or readable task key
+  (e.g. `VTB-123`) in the conversation project without a model call; blank clears it. A correction retires older pending
   decisions. Rebinding across levels clears the previous worktree and pending
   creation snapshot before matching a worktree for the new entity.
 - The decision runs when the message arrives, before any worktree exists. A

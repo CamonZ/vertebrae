@@ -3,6 +3,7 @@
 use super::{AssociationEntity, AssociationWorktree};
 use async_trait::async_trait;
 use std::path::Path;
+use vertebrae_core::TaskKey;
 
 /// What a message names: nothing, exactly one entity, or a reference that
 /// cannot be resolved to one (with an actionable diagnostic).
@@ -13,11 +14,23 @@ pub(super) enum Named<T> {
     Unresolved(String),
 }
 
-/// Project-scoped entity lookup by a full UUID or 8+ character ID prefix.
+/// A parsed entity reference: either a lowercase full/prefix UUID or a
+/// canonical uppercase project-scoped task key (e.g. `VTB-123`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum EntityRef {
+    IdPrefix(String),
+    Key(TaskKey),
+}
+
+/// Project-scoped entity lookup by a full UUID, 8+ character ID prefix, or
+/// readable task key.
 #[async_trait]
 pub(super) trait EntityLookup: Send + Sync {
     /// The project's single entity with this ID prefix; `None` when absent or ambiguous.
     async fn by_prefix(&self, prefix: &str) -> Result<Option<AssociationEntity>, ()>;
+
+    /// The project's entity with this readable task key; `None` when absent.
+    async fn by_key(&self, key: &TaskKey) -> Result<Option<AssociationEntity>, ()>;
 }
 
 /// True when `token` is an 8+ character prefix of a hyphenated UUID.
@@ -31,13 +44,24 @@ fn is_id_prefix(token: &str) -> bool {
         })
 }
 
-/// Distinct lowercase entity ID references (full UUIDs or 8+ character prefixes).
-pub(super) fn entity_tokens(message: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = vec![];
+/// Parse a single trimmed token as a UUID/short-ID prefix or readable task key.
+/// Checks UUID prefix shape first so ambiguous hex prefixes like `abcdef12-3456`
+/// remain ID prefixes rather than task keys.
+pub(super) fn parse_entity_ref(token: &str) -> Option<EntityRef> {
+    let lower = token.to_ascii_lowercase();
+    if is_id_prefix(&lower) {
+        return Some(EntityRef::IdPrefix(lower));
+    }
+    token.parse::<TaskKey>().ok().map(EntityRef::Key)
+}
+
+/// Distinct entity references (full UUIDs, 8+ character prefixes, or readable task keys).
+pub(super) fn entity_tokens(message: &str) -> Vec<EntityRef> {
+    let mut tokens: Vec<EntityRef> = vec![];
     for token in message
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .map(|token| token.trim_end_matches('-').to_lowercase())
-        .filter(|token| is_id_prefix(token))
+        .map(|token| token.trim_end_matches('-'))
+        .filter_map(parse_entity_ref)
     {
         if !tokens.contains(&token) {
             tokens.push(token);
@@ -63,23 +87,36 @@ pub(super) async fn named_entity(
     }
 
     let mut found: Vec<AssociationEntity> = vec![];
-    let mut unresolved = vec![];
+    let mut unresolved: Vec<String> = vec![];
     for token in tokens.iter().take(4) {
         // The cache may contain only one of several matching project records.
         // Resolve the entire reference in the owning project before selecting.
-        let entity = match lookup.by_prefix(token).await {
-            Ok(entity) => entity.filter(|t| t.id.to_lowercase().starts_with(token.as_str())),
-            Err(()) => {
-                return Named::Unresolved(format!(
-                    "Could not look up entity {token}; the association was kept."
-                ))
-            }
+        let entity = match token {
+            EntityRef::IdPrefix(prefix) => match lookup.by_prefix(prefix).await {
+                Ok(entity) => entity.filter(|t| t.id.to_lowercase().starts_with(prefix.as_str())),
+                Err(()) => {
+                    return Named::Unresolved(format!(
+                        "Could not look up entity {prefix}; the association was kept."
+                    ))
+                }
+            },
+            EntityRef::Key(key) => match lookup.by_key(key).await {
+                Ok(entity) => entity,
+                Err(()) => {
+                    return Named::Unresolved(format!(
+                        "Could not look up entity {key}; the association was kept."
+                    ))
+                }
+            },
         };
 
         match entity {
             Some(entity) if !found.iter().any(|f| f.id == entity.id) => found.push(entity),
             Some(_) => (),
-            None => unresolved.push(token.as_str()),
+            None => unresolved.push(match token {
+                EntityRef::IdPrefix(prefix) => prefix.clone(),
+                EntityRef::Key(key) => key.to_string(),
+            }),
         }
     }
 
@@ -87,7 +124,7 @@ pub(super) async fn named_entity(
         (1, true) => Named::One(found.remove(0)),
         (0, true) => Named::Nothing,
         (_, false) => Named::Unresolved(format!(
-            "No single entity in this project matches {}. Use its full ID or a unique 8-character short ID.",
+            "No single entity in this project matches {}. Use its full ID, a unique 8-character short ID, or a task key (e.g. VTB-123).",
             unresolved.join(", ")
         )),
         _ => Named::Unresolved(
@@ -167,6 +204,7 @@ pub(super) mod tests {
     /// A project's entities, as the project-scoped backend would resolve them.
     pub(in super::super) struct ProjectEntities {
         pub entities: Vec<AssociationEntity>,
+        pub keys: Vec<(TaskKey, String)>,
         pub fail: bool,
         pub asked: Mutex<Vec<String>>,
     }
@@ -175,9 +213,21 @@ pub(super) mod tests {
         pub fn new(entities: Vec<AssociationEntity>) -> Self {
             Self {
                 entities,
+                keys: vec![],
                 fail: false,
                 asked: Mutex::new(vec![]),
             }
+        }
+
+        pub fn with_keys<'a>(
+            mut self,
+            keys: impl IntoIterator<Item = (&'static str, &'a str)>,
+        ) -> Self {
+            self.keys = keys
+                .into_iter()
+                .map(|(k, id)| (k.parse().expect("valid key"), id.into()))
+                .collect();
+            self
         }
     }
     #[async_trait]
@@ -194,6 +244,18 @@ pub(super) mod tests {
                 _ => None,
             })
         }
+
+        async fn by_key(&self, key: &TaskKey) -> Result<Option<AssociationEntity>, ()> {
+            self.asked.lock().unwrap().push(key.to_string());
+            if self.fail {
+                return Err(());
+            }
+
+            let Some((_, id)) = self.keys.iter().find(|(k, _)| k == key) else {
+                return Ok(None);
+            };
+            Ok(self.entities.iter().find(|e| e.id == *id).cloned())
+        }
     }
 
     fn entity(id: &str) -> AssociationEntity {
@@ -208,15 +270,29 @@ pub(super) mod tests {
     const UNCACHED: &str = "f17de40f-4496-4d22-8edf-9c2192f4e860";
 
     #[test]
-    fn entity_tokens_accept_full_ids_and_short_ids_only() {
+    fn entity_tokens_accept_full_ids_short_ids_and_task_keys() {
+        let key = |raw: &str| EntityRef::Key(raw.parse().unwrap());
+        let prefix = |raw: &str| EntityRef::IdPrefix(raw.into());
+
         assert_eq!(
-            entity_tokens(&format!("look at {UNCACHED}, then F6F6BF5E.")),
-            [UNCACHED, "f6f6bf5e"]
+            entity_tokens(&format!("look at {UNCACHED}, then F6F6BF5E, and vtb-123.")),
+            [prefix(UNCACHED), prefix("f6f6bf5e"), key("VTB-123")]
         );
+        // Repeated keys differing only in case deduplicate to one token.
+        assert_eq!(
+            entity_tokens("Work on VTB-123, vtb-123, and Vtb-123-"),
+            [key("VTB-123")]
+        );
+        // Ambiguous hex prefix shaped like PREFIX-NUMBER stays an ID prefix.
+        assert_eq!(entity_tokens("abcdef12-3456"), [prefix("abcdef12-3456")]);
 
         assert!(entity_tokens("commit 470c1274abcdef0123 and f6f6bf5 or deadbee").is_empty());
         assert!(entity_tokens("worktree vertebrae-f17de40f").is_empty());
-        assert_eq!(entity_tokens("f17de40f f17de40f-"), ["f17de40f"]);
+        assert!(entity_tokens(
+            "VTB-0 VTB-01 VTB- VTB 123-456 VERYLONGPREFIX-1 VTB-123-456 worktree-vtb-123 -vtb-123"
+        )
+        .is_empty());
+        assert_eq!(entity_tokens("f17de40f f17de40f-"), [prefix("f17de40f")]);
     }
 
     #[tokio::test]
@@ -368,5 +444,90 @@ pub(super) mod tests {
         ));
 
         assert_eq!(named_entity(CACHED, &project).await, Named::One(one));
+    }
+
+    #[tokio::test]
+    async fn readable_task_keys_match_full_and_short_ids_across_levels() {
+        for level in [
+            vertebrae_core::Level::Epic,
+            vertebrae_core::Level::Ticket,
+            vertebrae_core::Level::Task,
+        ] {
+            let mut target = entity(UNCACHED);
+            target.level = level;
+            let project =
+                ProjectEntities::new(vec![target.clone()]).with_keys([("VTB-123", UNCACHED)]);
+            for message in [
+                "Work on VTB-123".to_string(),
+                "associate this chat with vtb-123".to_string(),
+                format!("Work on {UNCACHED}"),
+                format!("Work on {}", &UNCACHED[..8]),
+            ] {
+                assert_eq!(
+                    named_entity(&message, &project).await,
+                    Named::One(target.clone()),
+                    "{message}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_keys_and_uuid_aliases_count_once_while_distinct_unknown_or_foreign_fail() {
+        let one = entity(CACHED);
+        let two = entity(UNCACHED);
+        let project = ProjectEntities::new(vec![one.clone(), two.clone()])
+            .with_keys([("VTB-123", CACHED), ("VTB-124", UNCACHED)]);
+
+        // Repeated keys (mixed case) and UUID/short-ID aliases of the same entity count once.
+        for message in [
+            "Work on VTB-123 and vtb-123".to_string(),
+            format!("Work on VTB-123 ({CACHED})"),
+            format!("associate this chat with vtb-123 / {}", &CACHED[..8]),
+        ] {
+            assert_eq!(
+                named_entity(&message, &project).await,
+                Named::One(one.clone()),
+                "{message}"
+            );
+        }
+
+        // Distinct targets, unknown keys, foreign keys, and mixed valid+unknown never bind.
+        for message in [
+            "Work on VTB-123 and VTB-124".to_string(),
+            format!("Work on VTB-123 and {UNCACHED}"),
+            "Work on VTB-999".to_string(),
+            "Work on OTHER-123".to_string(),
+            "Work on VTB-123 and OTHER-99".to_string(),
+        ] {
+            assert!(
+                matches!(named_entity(&message, &project).await, Named::Unresolved(_)),
+                "{message}"
+            );
+        }
+
+        // Malformed keys are ignored and never cause arbitrary binding.
+        assert_eq!(
+            named_entity(
+                "Work on VTB-0 or VTB-01 or 123-456 or worktree-vtb-123",
+                &project
+            )
+            .await,
+            Named::Nothing
+        );
+
+        // Identical keys across projects resolve strictly to each project's own UUID.
+        let other_project_id = "11111111-2222-3333-4444-555555555555";
+        let other_entity = entity(other_project_id);
+        let other_project = ProjectEntities::new(vec![other_entity.clone()])
+            .with_keys([("VTB-123", other_project_id)]);
+        assert_eq!(
+            named_entity("Work on VTB-123", &project).await,
+            Named::One(one)
+        );
+        assert_eq!(
+            named_entity("Work on vtb-123", &other_project).await,
+            Named::One(other_entity)
+        );
     }
 }

@@ -68,7 +68,7 @@ export function ChatAssociation({ linked, diagnostic, onCorrect }: ChatAssociati
               className="input"
               value={ticket}
               onChange={(event) => { setTicket(event.target.value); }}
-              placeholder="Full or short ID"
+              placeholder="Full ID, short ID, or task key"
             />
           </label>
 

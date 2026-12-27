@@ -21,8 +21,8 @@ const SELECT_ENTITY: Intent = Intent {
     instructions: concat!(
         "Does `message` ask to look at, discuss, implement, create a worktree for, or tie ",
         "this conversation to an epic, ticket or task? An entity may be named only by its ID, without naming its ",
-        "level: its full UUID, or its short ID, which is the first 8 characters ",
-        "of the UUID."
+        "level: its full UUID, its short ID (the first 8 characters of the UUID), or its ",
+        "readable task key (such as VTB-123)."
     ),
     yes: "`message` asks to work with or about an entity it describes or names by ID.",
     no: concat!(
@@ -36,8 +36,8 @@ const SELECT_ENTITY: Intent = Intent {
 /// resolvable entity: the judgement is about that entity, not any entity.
 const TARGET_NAMED_ENTITY: Intent = Intent {
     instructions: concat!(
-        "`named_entities` holds the one epic, ticket or task whose full UUID or 8-character ",
-        "short ID appears in `message`. Is that entity itself what `message` asks this ",
+        "`named_entities` holds the one epic, ticket or task whose full UUID, 8-character ",
+        "short ID, or readable task key appears in `message`. Is that entity itself what `message` asks this ",
         "conversation to be about: to look at, review, discuss, implement, create a worktree ",
         "for, or tie, bind or switch this conversation to? `current_entity` is the entity this ",
         "conversation is already about, if any."
@@ -566,7 +566,11 @@ mod tests {
             title: "Explicit association intents".into(),
             level: vertebrae_core::Level::Ticket,
         });
-        ProjectEntities::new(all)
+        ProjectEntities::new(all).with_keys([
+            ("VTB-101", ID),
+            ("VTB-123", UNCACHED),
+            ("VTB-202", "97a3edab-5e4a-40a8-b580-19708657a222"),
+        ])
     }
 
     fn picked(id: &str) -> AssociationSelection {
@@ -1339,6 +1343,102 @@ mod tests {
                     format!("{}: {}", candidate.level_label(), candidate.title)
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn readable_keys_drive_initial_binding_and_worktree_requests() {
+        let bound = State {
+            current_entity: Some(&CURRENT),
+            worktree_path: Some("/p"),
+        };
+        for message in ["Work on VTB-123", "associate this chat with vtb-123"] {
+            let (decision, requests) = run(
+                message,
+                State::default(),
+                json!({ "create_worktree": 0.1, "target_named_entity": 0.6 }),
+                None,
+            )
+            .await;
+            assert_eq!(decision.selection, picked(UNCACHED), "{message}");
+            assert_eq!(requests.len(), 1);
+            assert_eq!(
+                requests[0]["state"]["named_entities"][0]["id"],
+                json!(UNCACHED)
+            );
+            assert_eq!(
+                requests[0]["state"]["named_entities"][0]["short_id"],
+                json!(&UNCACHED[..8])
+            );
+            assert!(requests[0]["questions"]
+                .as_object()
+                .unwrap()
+                .contains_key("target_named_entity"));
+        }
+
+        assert_eq!(
+            questions("status of vtb-101?", bound, Some(&CURRENT))
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            ["create_ticket", "create_worktree"]
+        );
+
+        let (decision, _) = run(
+            "Create a worktree for VTB-123",
+            State::default(),
+            json!({ "create_worktree": 0.9, "target_named_entity": 0.9, "select_worktree": 0.1 }),
+            None,
+        )
+        .await;
+        assert_eq!(decision.selection, picked(UNCACHED));
+        assert!(decision.create_worktree);
+        assert_eq!(decision.worktree, None);
+    }
+
+    #[tokio::test]
+    async fn readable_keys_respect_rebind_threshold_and_non_binding_mentions() {
+        let bound = State {
+            current_entity: Some(&CURRENT),
+            worktree_path: Some("/p"),
+        };
+        let (keep, _) = run(
+            "associate this chat with vtb-123",
+            bound,
+            json!({ "create_worktree": 0.1, "target_named_entity": 0.6 }),
+            None,
+        )
+        .await;
+        assert_eq!(keep.selection, AssociationSelection::Keep);
+
+        let (rebind, _) = run(
+            "associate this chat with vtb-123",
+            bound,
+            json!({ "create_worktree": 0.1, "target_named_entity": 0.9 }),
+            None,
+        )
+        .await;
+        assert_eq!(rebind.selection, picked(UNCACHED));
+
+        for message in [
+            "This is similar to VTB-123",
+            "Not vtb-123, keep looking at the other task",
+            "The log says `failed to load VTB-123: not found`",
+            "Create a worktree for the login fix, see also VTB-123",
+        ] {
+            let create_wt = if message.contains("worktree") {
+                0.9
+            } else {
+                0.1
+            };
+            let mut intents = json!({ "create_worktree": create_wt, "target_named_entity": 0.2 });
+            if message.contains("worktree") {
+                intents["select_worktree"] = json!(0.1);
+            }
+            let (decision, _) = run(message, bound, intents, None).await;
+            assert_eq!(decision.selection, AssociationSelection::Keep, "{message}");
+            assert_eq!(decision.create_worktree, create_wt > 0.5, "{message}");
+            assert_eq!(decision.worktree, None, "{message}");
         }
     }
 }
