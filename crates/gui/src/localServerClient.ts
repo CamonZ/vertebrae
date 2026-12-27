@@ -14,6 +14,7 @@ import {
   clearWsListenersForTests,
   waitForLocalServerChatReady,
 } from "./localServerWs";
+import { errorMessage } from "./query/commandResult";
 
 export interface LocalServerConnection {
   protocolVersion: number;
@@ -27,6 +28,7 @@ export interface LocalServerConnection {
 }
 
 export interface LocalServerApiError {
+  /** The daemon's stable error code; absent when no daemon answer carried one. */
   code?: string;
   message: string;
 }
@@ -41,7 +43,7 @@ export type LocalServerResponseEnvelope =
 
 export type LocalServerResult<T> =
   | { status: "ok"; data: T }
-  | { status: "error"; error: { message: string } };
+  | { status: "error"; error: LocalServerApiError };
 
 let cachedConnection: LocalServerConnection | null = null;
 let connectionPromise: Promise<LocalServerConnection> | null = null;
@@ -70,6 +72,17 @@ export class LocalServerUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "LocalServerUnavailableError";
+  }
+}
+
+/** An error the daemon answered with, as opposed to a failure to reach it. */
+export class LocalServerRpcError extends Error {
+  readonly code: string | undefined;
+
+  constructor(message: string, code: string | undefined) {
+    super(message);
+    this.name = "LocalServerRpcError";
+    this.code = code;
   }
 }
 
@@ -108,8 +121,7 @@ export async function getLocalServerConnection(
         return valid;
       },
       (error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new LocalServerUnavailableError(message);
+        throw new LocalServerUnavailableError(errorMessage(error));
       },
     )
     .finally(() => {
@@ -151,7 +163,10 @@ function unwrapRpcBody(
   body: LocalServerResponseEnvelope,
 ): unknown {
   if (body.status === "error") {
-    throw new Error(body.error.message || `RPC ${op} failed`);
+    throw new LocalServerRpcError(
+      body.error.message || `RPC ${op} failed`,
+      body.error.code,
+    );
   }
   if (body.data.kind === "unit") {
     return undefined;
@@ -204,7 +219,11 @@ export async function localServerRpcResult<T = unknown>(
     return { status: "ok", data };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { status: "error", error: { message } };
+    const code = error instanceof LocalServerRpcError ? error.code : undefined;
+    return {
+      status: "error",
+      error: code === undefined ? { message } : { message, code },
+    };
   }
 }
 

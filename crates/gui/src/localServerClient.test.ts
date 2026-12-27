@@ -83,7 +83,7 @@ describe("localServerClient", () => {
     const result = await localServerRpcResult("get_task", { task_id: "bad" });
     expect(result).toEqual({
       status: "error",
-      error: { message: "invalid project id" },
+      error: { code: "bad_request", message: "invalid project id" },
     });
   });
 
@@ -276,7 +276,10 @@ describe("localServerClient", () => {
     const res = await commands.saveSacrumSettings("ftp://evil.example", "");
     expect(res).toEqual({
       status: "error",
-      error: { message: "Sacrum URL must use http or https" },
+      error: {
+        code: "bad_request",
+        message: "Sacrum URL must use http or https",
+      },
     });
     expect(invokeMock).not.toHaveBeenCalledWith(
       "save_sacrum_settings",
