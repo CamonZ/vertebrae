@@ -119,7 +119,7 @@ pub struct GuiWorld {
     /// Slugified scenario name, used to namespace mock fixtures.
     pub scenario_slug: String,
 
-    pub stream_fixture: Option<PathBuf>,
+    pub streaming_mock: Option<daemon_acceptance::StreamingMock>,
     /// Output dir for mock provider fixtures (matches MOCK_OUTPUT_DIR env).
     pub mock_output_dir: PathBuf,
 
@@ -184,7 +184,7 @@ impl GuiWorld {
             daemon_name: None,
             feature_slug: String::new(),
             scenario_slug: String::new(),
-            stream_fixture: None,
+            streaming_mock: None,
             mock_output_dir: PathBuf::from(
                 std::env::var("MOCK_OUTPUT_DIR").unwrap_or_else(|_| "/mocks".to_string()),
             ),

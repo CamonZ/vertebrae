@@ -1,19 +1,9 @@
 use cucumber::{given, then, when};
+use daemon_acceptance::{StreamedUsage, StreamingMock};
 use fantoccini::Locator;
-use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 use crate::GuiWorld;
-
-const FIRST_DELTA: &str = r#"{"mock_wait_for_release":"first"}"#;
-const REMAINING_DELTAS: &str = r#"{"mock_wait_for_release":"rest"}"#;
-const ITEM_ID: &str = "msg-gui-stream";
-
-struct Usage {
-    input: u64,
-    cached: u64,
-    output: u64,
-}
 
 #[given("the streaming step transitions to a finish step")]
 pub async fn streaming_step_transitions_to_finish(world: &mut GuiWorld) {
@@ -93,163 +83,37 @@ pub async fn set_streaming_prompt(
     output: u64,
 ) {
     let fragments = [format!("{first} "), format!("{second} "), third];
-    let usage = Usage {
-        input,
-        cached,
-        output,
-    };
-    let builder = world.mock_response("stream");
-    let builder = match harness.as_str() {
-        "claude" => claude_stream(builder, &fragments, &usage),
-        "codex" => codex_stream(builder, &fragments, &usage),
-        other => panic!("unknown harness {other:?}"),
-    };
-    let envelope = builder.build().expect("MockResponse envelope builds");
-    let envelope_json: Value = serde_json::from_str(&envelope).expect("mock envelope");
-    let fixture = world.mock_output_dir.join(
-        envelope_json["stdout_file"]
-            .as_str()
-            .expect("stream stdout file"),
+    let mock = StreamingMock::new(
+        world.mock_response("stream"),
+        &harness,
+        &fragments,
+        StreamedUsage {
+            input,
+            cached,
+            output,
+        },
     );
-    world.stream_fixture = Some(fixture.clone());
-    for checkpoint in [FIRST_DELTA, REMAINING_DELTAS] {
-        let marker =
-            daemon_acceptance::mock_response::stdout_release_path(&fixture, checkpoint).unwrap();
-        if marker.exists() {
-            std::fs::remove_file(marker).expect("clear previous stream checkpoint");
-        }
-    }
     let step_id = world.step_id.clone().expect("no step ID stored");
     world
         .run_vtb_ok(
-            &["step", "update", &step_id, "--prompt", &envelope],
+            &["step", "update", &step_id, "--prompt", mock.prompt()],
             "vtb step update --prompt",
         )
         .await;
+    world.streaming_mock = Some(mock);
 }
 
 #[when(expr = "I release the {word} text from the streaming mock")]
 async fn release_stream(world: &mut GuiWorld, phase: String) {
-    let directive = match phase.as_str() {
-        "first" => FIRST_DELTA,
-        "remaining" => REMAINING_DELTAS,
-        _ => panic!("unknown stream checkpoint {phase}"),
-    };
-    let fixture = world
-        .stream_fixture
+    let mock = world
+        .streaming_mock
         .as_ref()
         .expect("configured streaming mock");
-    let marker = daemon_acceptance::mock_response::stdout_release_path(fixture, directive).unwrap();
-    std::fs::write(marker, "").expect("release stream checkpoint");
-}
-
-fn claude_stream(
-    builder: daemon_acceptance::MockResponse,
-    fragments: &[String; 3],
-    usage: &Usage,
-) -> daemon_acceptance::MockResponse {
-    let session = "sess-gui-stream";
-    let usage = json!({
-        "input_tokens": usage.input,
-        "cache_read_input_tokens": usage.cached,
-        "output_tokens": usage.output
-    });
-    let stream_event =
-        |event: Value| line(json!({"type": "stream_event", "session_id": session, "event": event}));
-    let text_delta = |text: &str| {
-        stream_event(json!({
-            "type": "content_block_delta", "index": 0,
-            "delta": {"type": "text_delta", "text": text}
-        }))
-    };
-
-    builder
-        .with_stdout_line(line(
-            json!({"type": "system", "subtype": "init", "session_id": session}),
-        ))
-        .with_stdout_line(FIRST_DELTA)
-        .with_stdout_line(stream_event(
-            json!({"type": "message_start", "message": {"id": ITEM_ID}}),
-        ))
-        .with_stdout_line(stream_event(json!({
-            "type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}
-        })))
-        .with_stdout_line(text_delta(&fragments[0]))
-        .with_stdout_line(REMAINING_DELTAS)
-        .with_stdout_line(text_delta(&fragments[1]))
-        .with_stdout_line(text_delta(&fragments[2]))
-        .with_stdout_line(line(json!({
-            "type": "assistant", "session_id": session,
-            "message": {
-                "id": ITEM_ID, "role": "assistant",
-                "content": [{"type": "text", "text": fragments.concat()}],
-                "usage": usage
-            }
-        })))
-        .with_stdout_line(stream_event(
-            json!({"type": "content_block_stop", "index": 0}),
-        ))
-        .with_stdout_line(stream_event(json!({
-            "type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": usage
-        })))
-        .with_stdout_line(stream_event(json!({"type": "message_stop"})))
-        .with_stdout_line(line(json!({
-            "type": "result", "subtype": "success", "is_error": false, "duration_ms": 1.0,
-            "result": "done", "session_id": session, "usage": usage
-        })))
-}
-
-fn codex_stream(
-    builder: daemon_acceptance::MockResponse,
-    fragments: &[String; 3],
-    usage: &Usage,
-) -> daemon_acceptance::MockResponse {
-    let notification =
-        |method: &str, params: Value| line(json!({"method": method, "params": params}));
-    let text_delta = |text: &str| {
-        notification(
-            "item/agentMessage/delta",
-            json!({"itemId": ITEM_ID, "delta": text}),
-        )
-    };
-    let tokens = json!({
-        "totalTokens": usage.input + usage.output,
-        "inputTokens": usage.input,
-        "cachedInputTokens": usage.cached,
-        "outputTokens": usage.output,
-        "reasoningTokens": 0
-    });
-
-    builder
-        .with_stdout_line(FIRST_DELTA)
-        .with_stdout_line(notification(
-            "item/started",
-            json!({"item": {"id": ITEM_ID, "type": "agentMessage", "text": ""}}),
-        ))
-        .with_stdout_line(text_delta(&fragments[0]))
-        .with_stdout_line(REMAINING_DELTAS)
-        .with_stdout_line(text_delta(&fragments[1]))
-        .with_stdout_line(text_delta(&fragments[2]))
-        .with_stdout_line(notification(
-            "item/completed",
-            json!({"item": {"id": ITEM_ID, "type": "agentMessage", "text": fragments.concat()}}),
-        ))
-        .with_stdout_line(notification(
-            "thread/tokenUsage/updated",
-            json!({"tokenUsage": {"total": tokens, "last": tokens, "modelContextWindow": 258_400}}),
-        ))
-        .with_stdout_line(notification(
-            "turn/completed",
-            json!({"turn": {"status": "completed", "durationMs": 1}}),
-        ))
-}
-
-fn line(value: Value) -> String {
-    let mut encoded = value.to_string();
-    while encoded.contains("}}") {
-        encoded = encoded.replace("}}", "} }");
+    match phase.as_str() {
+        "first" => mock.release_first(),
+        "remaining" => mock.release_remaining(),
+        _ => panic!("unknown stream checkpoint {phase}"),
     }
-    encoded
 }
 
 fn normalize_ws(text: &str) -> String {
@@ -363,69 +227,6 @@ pub async fn element_reads(world: &mut GuiWorld, test_id: String, expected: Stri
         .screenshot(&client, &format!("fail-testid-text-{test_id}"))
         .await;
     panic!("expected {test_id:?} to read {expected:?} within {timeout} seconds, found {actual:?}");
-}
-
-#[then(expr = "Sacrum stores the assistant text {string} once and no text deltas")]
-pub async fn sacrum_stores_snapshot_only(world: &mut GuiWorld, expected: String) {
-    let task_id = world.task_id.clone().expect("no task ID stored");
-    let client = world
-        .graphql_client
-        .as_ref()
-        .expect("graphql_client not initialized")
-        .clone();
-    let executions_query = vertebrae_sacrum_client::client::with_fragments(
-        vertebrae_sacrum_client::queries::executions::LIST_EXECUTIONS,
-        &[vertebrae_sacrum_client::queries::executions::EXECUTION_FIELDS],
-    );
-    let executions: Value = client
-        .execute(
-            &executions_query,
-            json!({"task_id": task_id}),
-            "step_executions",
-        )
-        .await
-        .expect("step_executions query failed");
-    let executions = executions.as_array().expect("step_executions is a list");
-    assert_eq!(
-        executions.len(),
-        1,
-        "expected one execution: {executions:?}"
-    );
-    let execution_id = executions[0]["id"].as_str().expect("execution id");
-
-    let logs: Value = client
-        .execute(
-            vertebrae_sacrum_client::queries::executions::LIST_LOGS,
-            json!({"step_execution_id": execution_id}),
-            "session_logs",
-        )
-        .await
-        .expect("session_logs query failed");
-    let text_events: Vec<Value> = logs
-        .as_array()
-        .expect("session_logs is a list")
-        .iter()
-        .filter_map(|log| log["content"].as_str())
-        .filter_map(|content| serde_json::from_str::<Value>(content).ok())
-        .filter(|event| event["type"] == "text")
-        .collect();
-
-    let deltas: Vec<&Value> = text_events
-        .iter()
-        .filter(|e| e["semantics"] == "delta")
-        .collect();
-    assert!(deltas.is_empty(), "text deltas were stored: {deltas:?}");
-
-    let snapshots: Vec<&str> = text_events
-        .iter()
-        .filter(|e| e["semantics"] == "snapshot")
-        .filter_map(|e| e["data"]["text"].as_str())
-        .collect();
-    assert_eq!(
-        snapshots,
-        [expected.as_str()],
-        "expected one stored text snapshot"
-    );
 }
 
 #[when("I reload the GUI and reopen the created task's run in the chat")]

@@ -87,6 +87,9 @@ pub struct DaemonWorld {
     pub daemon_sacrum_url: Option<String>,
     /// Entities changed by the realtime scenarios.
     pub realtime: steps::realtime_changes::RealtimeState,
+
+    /// Records observed by the run log scenarios.
+    pub run_logs: steps::run_logs::RunLogState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -165,6 +168,8 @@ impl DaemonWorld {
             local_chat: Default::default(),
             daemon_sacrum_url: None,
             realtime: Default::default(),
+
+            run_logs: Default::default(),
         }
     }
 
