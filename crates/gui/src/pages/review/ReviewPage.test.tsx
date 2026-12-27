@@ -247,6 +247,28 @@ test("a review of another project is not shown under this one", async () => {
   expect(await screen.findByText("All reviews")).toBeVisible();
 });
 
+test("the list, the walk and the diff go through the files in one order", async () => {
+  const daemon = new Daemon({ "a.rs": ["one"], "b.rs": ["two"], "big.bin": ["-"], "z.bin": ["-"] });
+  daemon.binary = new Set(["big.bin", "z.bin"]);
+  open(daemon);
+  await read("Hunk 1 of 4 · 0 reviewed");
+
+  const listed = within(screen.getByRole("navigation", { name: "Changed files" }))
+    .getAllByRole("button", { name: /^Jump to/ })
+    .map((row) => row.getAttribute("aria-label")?.replace("Jump to ", ""));
+  const walked: (string | undefined)[] = [];
+  for (let step = 0; step < 4; step++) {
+    walked.push(document.querySelector("[aria-current='location']")?.getAttribute("aria-label")?.replace("Jump to ", ""));
+    await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+  }
+
+  // The diff names what it cannot draw above the rest: AllChangesView.test.tsx.
+  const order = ["big.bin", "z.bin", "a.rs", "b.rs"];
+  expect(listed).toEqual(order);
+  expect(walked).toEqual(order);
+  expect(diff?.files.map(({ path }) => path)).toEqual(order);
+});
+
 test("the file list jumps to a file's first chunk", async () => {
   open(new Daemon(FILES));
   await read("Hunk 1 of 3 · 0 reviewed");

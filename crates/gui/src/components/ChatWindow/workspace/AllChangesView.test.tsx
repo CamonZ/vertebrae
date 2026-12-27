@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeViewDiffItem } from "@pierre/diffs/react";
 import AllChangesRenderer, { type AllChangesViewProps } from "./AllChangesView";
+import { inDiffOrder } from "./diffOrder";
 import { ComparisonScores } from "./comparisonScores";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
 import type { ComparisonScore, WorktreeChange } from "../../../bindings";
@@ -69,6 +70,16 @@ describe("AllChangesView", () => {
     const diff = required(renderedItems[0]).fileDiff;
     view.rerender(<AllChangesView files={files} jumpTarget={null} onOpen={onOpen} diffStyle="split" />);
     expect([renderedDiffStyle, required(renderedItems[0]).fileDiff]).toEqual(["split", diff]);
+  });
+
+  it("shows the files in the order inDiffOrder gives", () => {
+    const mixed = [mkFile("b.ts"), ...files];
+    const parsed = preparePatches({ kind: "patch", patches: mixed.map((f) => (f.marker ? "" : f.patch)), review: true });
+    const { container } = render(<AllChangesView files={mixed} jumpTarget={null} />);
+    const shown = Array.from(container.querySelectorAll("[data-changes-path]"), (row) => row.getAttribute("data-changes-path"));
+
+    expect(shown).toEqual(["image.png", "mode.sh", "b.ts", "a.ts"]);
+    expect(inDiffOrder(mixed, parsed).files.map((f) => f.path)).toEqual(shown);
   });
 
   it("folds independently via toggle, keyboard, and name click unless selecting text", async () => {

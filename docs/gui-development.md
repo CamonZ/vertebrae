@@ -1430,6 +1430,9 @@ saved by the daemon (`useReviewMarks`).
   in one step. `reviewPlace.ts` keeps the reader on the same chunk and line.
   If the chunk is gone, they go to what its file has in the same gap, else to
   the next chunk.
+- **File order:** the file list, the walk and the diff go through the files in
+  the same order. The diff names files it cannot draw (binary, too large, mode
+  only) above the others, so `loadRevision` puts them first (`diffOrder.ts`).
 - A revision never changes, so its changes are cached by revision ID and
   nothing invalidates them.
 

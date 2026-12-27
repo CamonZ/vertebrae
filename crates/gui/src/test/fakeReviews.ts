@@ -26,11 +26,23 @@ const modified = (path: string, hunks: string[]): WorktreeChange => ({
   ].join("\n")}\n`,
 });
 
+const binary = (path: string): WorktreeChange => ({
+  path,
+  old_path: null,
+  status: "modified",
+  marker: "binary",
+  totals: { additions: 0, deletions: 0, binary_files: 1 },
+  patch: "",
+  content: "old..new",
+});
+
 /** A daemon holding one review, whose branch moves as the test says. */
 export class Daemon {
   marks = new Set<string>();
   worktree: BranchReviewDetail["worktree"] = { path: "/w/feature", main: false, rebasing: false };
   uncommitted = false;
+  /** Paths whose contents are binary: listed without a patch. */
+  binary = new Set<string>();
   failing = new Map<string, string>();
   revisions: Files[] = [];
 
@@ -69,6 +81,17 @@ export class Daemon {
 
   answer(op: string, params: Record<string, unknown>): unknown {
     switch (op) {
+      case "list_reviews":
+        return [this.detail()];
+      case "list_review_branches":
+        return {
+          local: [{ name: "feature/x", remote: null, committed_at: "" }, { name: "feature/new", remote: null, committed_at: "" }],
+          remote: [],
+          remotes: [],
+          fetched_at: null,
+        };
+      case "measure_review_branch":
+        return { files: 1, chunks: 1, uncommitted: 0 };
       case "get_review":
         return this.detail();
       case "get_review_changes": {
@@ -78,7 +101,7 @@ export class Daemon {
           changes: {
             base_branch: null,
             base_unavailable: null,
-            files: Object.entries(files).map(([path, hunks]) => modified(path, hunks)),
+            files: Object.entries(files).map(([path, hunks]) => (this.binary.has(path) ? binary(path) : modified(path, hunks))),
             comparison: { base_commit: "a", selected_base_commit: "a", target_commit: "b", working_tree: false, merge_base: false },
             totals: { additions: 0, deletions: 0, binary_files: 0 },
           },
