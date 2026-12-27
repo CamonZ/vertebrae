@@ -752,3 +752,99 @@ async fn a_run_that_cannot_be_asked_again_stops_the_other_parts() {
     assert!(stop.is_stopped());
     assert_eq!(*model.running.borrow(), 0);
 }
+
+/// A review's story, written in parts by a model that answers as given.
+fn write_page(hunks: &[StoryHunk], ask: impl Fn(&str, &Value) -> Value) -> ReviewStoryDraft {
+    let stop = StoryStop::default();
+    let asking = Asking {
+        brief: Brief {
+            subject: Subject::Branch {
+                name: "feature",
+                base: "main",
+            },
+            told: &[],
+            hunks,
+            scores: None,
+            ticket: None,
+        },
+        limits: LIMITS,
+        ask: |question: Question<()>| {
+            let answer = ask(&question.prompt, &question.schema);
+            async move { Ok(answer) }
+        },
+        stop: &stop,
+        progress: Progress::new((), |_, _| {}),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(asking.write()).unwrap()
+}
+
+/// A part's story: its hunks, each in a chapter of its own.
+fn part_story(prompt: &str) -> Value {
+    let chapters: Vec<Value> = lines_after(prompt, "## Hunk ")
+        .map(|id| json!({ "title": id, "summary": "", "refs": [{ "hunk": id, "why": "w" }] }))
+        .collect();
+    json!({ "title": "", "explanation": "Part.", "unverified": ["Not run."], "chapters": chapters })
+}
+
+#[test]
+fn a_page_has_diagrams_of_the_whole_change_linked_to_the_chapters_that_stay() {
+    let hunks: Vec<StoryHunk> = (1..=60).map(|n| hunk(&format!("h{n}"), "+x")).collect();
+
+    let draft = write_page(&hunks, |prompt, schema| {
+        let asked = &schema["properties"];
+        assert!(asked["unverified"].is_object());
+        if !prompt.starts_with(COMPOSE_RULES) {
+            assert!(asked["diagrams"].is_null(), "a part has none of its own");
+            return part_story(prompt);
+        }
+        assert!(asked["diagrams"].is_object());
+        assert!(prompt.contains("Not verified: Not run."));
+        assert!(prompt.contains("\nh60 (section s60): "), "{prompt}");
+        json!({
+            "title": "Whole", "explanation": "Whole.", "unverified": ["Not run."],
+            "chapters": [
+                { "title": "None", "summary": "", "sections": ["s99"] },
+                { "title": "Second", "summary": "", "sections": ["s2"] },
+            ],
+            "diagrams": [{
+                "title": "How", "source": "version: 1",
+                "shows": { "chapter": 1, "beats": [{ "beat": "b", "chapter": 0 }] },
+                "parts": [{ "part": "p", "code": "h2" }],
+            }],
+        })
+    });
+
+    assert_eq!(draft.unverified, ["Not run."]);
+    let [diagram] = &draft.diagrams[..] else {
+        panic!("one diagram, not {:?}", draft.diagrams);
+    };
+    let shown = diagram.shows.chapter.unwrap() as usize;
+    assert_eq!(draft.chapters[shown].title, "Second");
+    assert!(diagram.shows.beats.is_empty(), "its chapter is empty");
+}
+
+#[test]
+fn a_page_whose_parts_were_not_joined_still_says_what_nobody_verified() {
+    let hunks: Vec<StoryHunk> = (1..=60).map(|n| hunk(&format!("h{n}"), "+x")).collect();
+    let draft = write_page(&hunks, |prompt, _| {
+        if prompt.starts_with(COMPOSE_RULES) {
+            json!("nonsense")
+        } else {
+            part_story(prompt)
+        }
+    });
+    assert_eq!(draft.chapters.len(), 60);
+    assert_eq!(draft.unverified, ["Not run.", "Not run."]);
+}
+
+#[test]
+fn only_a_page_asks_for_diagrams() {
+    for (telling, has) in [(Telling::Walk, false), (Telling::Page, true)] {
+        let ask = Ask::Story(telling);
+        assert_eq!(ask.schema()["properties"]["diagrams"].is_object(), has);
+        assert_eq!(preamble(ask, "").contains("# Flow specs"), has);
+    }
+}

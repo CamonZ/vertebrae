@@ -5,7 +5,7 @@ import type { AllChangesViewProps } from "../../components/ChatWindow/workspace/
 import { emitLocalServerEvent, localServerRpcResult } from "../../localServerClient";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { Daemon, type Files } from "../../test/fakeReviews";
-import { openReviewPage as open } from "../../test/openReviewPage";
+import { openReviewPage as open, showChanges } from "../../test/openReviewPage";
 import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
 
@@ -26,7 +26,10 @@ vi.mock("../../components/ChatWindow/workspace/AllChangesView", () => ({
 const FILES: Files = { "a.rs": ["one", "two"], "b.rs": ["three"] };
 
 const position = () => screen.getByText(/^Hunk \d/).textContent;
-const read = (text: string) => screen.findByText(text);
+const read = async (text: string) => {
+  await showChanges();
+  return screen.findByText(text);
+};
 const shownFile = () => diff?.jumpTarget?.path;
 
 beforeEach(() => {

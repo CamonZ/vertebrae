@@ -13,11 +13,12 @@ import type { DiagramInteraction } from "../interaction";
 import { type FitInsets, ZOOM_GUTTER } from "../MachineDiagramViewport";
 import { roleColor } from "../palette";
 import { beatOutcome, nextSpeed, SPEEDS } from "./clockModel";
-import type {
-  BeatChange,
-  CompiledBeat,
-  CompiledFlow,
-  DiagramTimeline,
+import {
+  firstShown,
+  type BeatChange,
+  type CompiledBeat,
+  type CompiledFlow,
+  type DiagramTimeline,
 } from "./compile";
 import { StoryNavigator, type StoryHandle } from "./StoryNavigator";
 import { AttachmentPanel } from "./AttachmentPanel";
@@ -56,18 +57,31 @@ export interface FlowPlayerProps {
    * left when the player is shown again.
    */
   suspended?: boolean;
+  /** Id of the beat to open on; the first one otherwise. Read once. */
+  startBeat?: string | undefined;
+  /** Hears the id of the beat on screen, so what is around can follow it. */
+  onBeat?: ((beatId: string | undefined) => void) | undefined;
 }
 
-/**
- * The arrangement shown first: the first one marked against the baseline
- * (After, option A); for phases the first phase, where the story starts.
- */
-const firstShown = (flow: CompiledFlow): ArrangementName =>
-  (
-    (!flow.phased &&
-      flow.arrangements.find((a) => a.arrangement !== flow.baseline)) ||
-    flow.arrangements[0]
-  ).arrangement;
+/** Opens on the asked beat, then says which one is on screen. */
+function useBeatLink(
+  diagram: DiagramTimeline | undefined,
+  clock: FlowClock,
+  startBeat: string | undefined,
+  onBeat: FlowPlayerProps["onBeat"]
+): void {
+  useEffect(() => {
+    if (startBeat === undefined) return;
+    const start = diagram?.beats.findIndex((b) => b.id === startBeat) ?? -1;
+    if (start >= 0) clock.seek(start);
+    // Only where it opens: the reader moves it from there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const beatId = diagram?.beats[clock.beat]?.id;
+  useEffect(() => {
+    onBeat?.(beatId);
+  }, [onBeat, beatId]);
+}
 
 /** The phase beat `i` is in (the first beat's before it starts; `fallback` without beats). */
 const phaseAt = (
@@ -133,11 +147,13 @@ export function FlowPlayer({
   reducedMotion,
   onActivatePart,
   suspended = false,
+  startBeat,
+  onBeat,
 }: FlowPlayerProps) {
   const names = flow.arrangements.map((a) => a.arrangement);
   const phased = flow.phased;
-  const [selected, setSelected] = useState<ArrangementName>(() =>
-    firstShown(flow)
+  const [selected, setSelected] = useState<ArrangementName>(
+    () => firstShown(flow)?.arrangement ?? flow.baseline
   );
   const diagram =
     flow.arrangements.find((a) => a.arrangement === selected) ??
@@ -197,6 +213,8 @@ export function FlowPlayer({
     // `clock` is a fresh object each render; only the hidden-and-playing edge matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playingHidden]);
+
+  useBeatLink(diagram, clock, startBeat, onBeat);
 
   const inspected = diagram.parts.find(
     (p) => p.id === (pinned ?? hovered) && p.presence !== "absent"

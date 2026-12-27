@@ -2,6 +2,7 @@
 //! multi-part composition, a review's stories, and the older per-PR ones in
 //! files and Sacrum artifacts.
 
+pub mod diagrams;
 pub mod local;
 pub mod parts;
 pub mod prompt;
@@ -12,13 +13,15 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use vertebrae_core::{ArtifactLinkMetadata, GetArtifactByLogicalNameInput};
 
+pub use diagrams::Diagram;
 pub use parts::{
     joined, merged, partition, plan, Asking, Limits, Progress, Question, ReviewStoryPhase,
     StoryRunFailure, StoryRunProgress, StoryRunProgressSink, StoryStop, LIMITS,
 };
 pub use prompt::{
     amend_schema, compose_prompt, compose_schema, preamble, story_schema, Ask, Brief, ComposePart,
-    ComposeSection, Subject, TicketContext, ToldHunk, COMPOSE_RULES, INSTRUCTIONS, WHY_RULE,
+    ComposeSection, Subject, Telling, TicketContext, ToldHunk, COMPOSE_RULES, INSTRUCTIONS,
+    WHY_RULE,
 };
 
 /// A hunk's patch is cut to this many bytes in the prompt.
@@ -127,6 +130,14 @@ pub struct ReviewStoryDraft {
     pub title: String,
     pub explanation: String,
     pub chapters: Vec<DraftChapter>,
+    /// What nobody has shown to work. Only a review's page asks for this and
+    /// for diagrams, whose parts name hunks as `refs` do.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(skip))]
+    pub unverified: Vec<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(skip))]
+    pub diagrams: Vec<Diagram<String>>,
 }
 
 /// An existing chapter an amendment may add hunks to.

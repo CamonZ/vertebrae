@@ -1,0 +1,178 @@
+/* The view a review opens on: what it does, what to check and how it works in
+   the main column, the way into the code at the right edge. */
+.review-explainer {
+  container: explainer / size;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.review-explainer-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  grid-template-rows: auto auto 1fr;
+  gap: 24px;
+  min-height: 100%;
+  /* The floating chat launcher sits over the end of the page. */
+  padding: 12px 4px 56px;
+}
+
+.review-explainer h2 {
+  margin: 0;
+  font: 600 var(--text-lg) / 1.35 var(--font-sans);
+  letter-spacing: 0;
+}
+
+.review-explainer :is(ul, ol)[role="list"] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-explainer p.review-meta {
+  margin: 0;
+}
+
+.review-summary {
+  max-width: 70ch;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.review-summary .markdown-content p {
+  font-family: var(--font-serif);
+}
+
+/* One line per check: its kind, what it is, where it is. */
+.review-checks > h2 {
+  margin-bottom: 8px;
+}
+
+.review-check {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  min-height: 36px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.review-check-what {
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.review-check-what .markdown-content,
+.review-check-what .markdown-content p {
+  font: inherit;
+}
+
+.review-check-open {
+  color: var(--color-fg-mute);
+  font-size: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.review-check-open:hover {
+  color: var(--color-fg);
+}
+
+.review-how > header,
+.review-chapters header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.review-diagram {
+  display: flex;
+  flex-direction: column;
+  height: 34rem;
+  margin-bottom: 8px;
+}
+
+.review-chapters {
+  grid-row: 1 / span 3;
+  grid-column: 2;
+  padding-left: 24px;
+  border-left: 1px solid var(--color-line);
+}
+
+/* Stays beside the diagram: a long list scrolls on its own, and the button
+   under it stays clear of the floating chat launcher. */
+.review-chapters > div {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-height: calc(100cqh - 68px);
+}
+
+.review-chapters header {
+  width: 100%;
+}
+
+.review-chapters ol[role="list"] {
+  position: relative;
+  width: 100%;
+  min-height: 0;
+  margin-bottom: 12px;
+  overflow-y: auto;
+}
+
+.review-chapters li > button {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: baseline;
+  width: 100%;
+  padding: 4px 8px;
+  color: var(--color-fg-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-chapters li > button:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-fg);
+}
+
+.review-chapters li > button[aria-current] {
+  background: var(--selection-bar), var(--color-selection);
+  color: var(--color-fg);
+}
+
+.review-number {
+  font: 400 var(--text-meta) / 1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-fg-mute);
+}
+
+/* One column: the way into the code is not under a tall diagram. */
+@container explainer (max-width: 960px) {
+  .review-explainer-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .review-chapters {
+    grid-row: auto;
+    grid-column: auto;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .review-chapters > div {
+    position: static;
+    max-height: none;
+  }
+}

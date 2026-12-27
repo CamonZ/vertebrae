@@ -5,7 +5,7 @@ import type { AllChangesViewProps } from "../../components/ChatWindow/workspace/
 import { localServerRpcResult } from "../../localServerClient";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { comment, Daemon, STORY_MODEL, type Files } from "../../test/fakeReviews";
-import { openReviewPage as open } from "../../test/openReviewPage";
+import { openReviewPage as open, showChanges } from "../../test/openReviewPage";
 import { testProjectScope } from "../../test/projectScope";
 
 vi.mock("../../localServerClient", async (original) => ({
@@ -25,7 +25,10 @@ vi.mock("../../components/ChatWindow/workspace/AllChangesView", () => ({
 const FILES: Files = { "a.rs": ["one", "two"], "b.rs": ["three"] };
 
 const position = () => screen.getByText(/^Hunk \d/).textContent;
-const read = (text: string) => screen.findByText(text);
+const read = async (text: string) => {
+  await showChanges();
+  return screen.findByText(text);
+};
 const shownFile = () => diff?.jumpTarget?.path;
 
 beforeEach(() => {
@@ -73,7 +76,7 @@ test("the chunks can be read while the story is written, which then leads a read
   open(daemon);
   await read("Hunk 1 of 3 · 0 reviewed");
   expect(screen.getByText("Writing the story. You can already read the chunks in file order.")).toBeVisible();
-  expect(screen.queryByRole("radiogroup")).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Story order" })).toBeNull();
 
   daemon.tell({ Spinning: [2, 0, 1] });
   daemon.push("updated");

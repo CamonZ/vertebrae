@@ -1,9 +1,11 @@
 import { useMemo } from "react";
 import {
+  compileSafely,
   parseFlowSpec,
   useFlowRegistry,
   useLaidOutFlow,
   type CompiledFlow,
+  type FlowRegistry,
   type FlowSpecError,
 } from "../MachineDiagram/flow";
 
@@ -25,6 +27,16 @@ function parseSource(source: string): Parsed {
       errors: [{ path: "", message: (e as Error).message || String(e) }],
     };
   }
+}
+
+/** A spec compiled without its layout; null when it has errors. */
+export function compiledFlow(
+  source: string,
+  registry: FlowRegistry
+): CompiledFlow | null {
+  const parsed = parseSource(source);
+  const result = parsed.ok && compileSafely(parsed.value, { registry });
+  return result && result.ok ? result.flow : null;
 }
 
 /**

@@ -13,6 +13,7 @@ use std::hash::Hash;
 use serde::{Deserialize, Serialize};
 use vertebrae_worktree_changes::chunks::ChangeChunk;
 
+use super::diagrams::{Diagram, Numbers};
 use super::{
     ChapterOutline, NewChapter, ReviewStoryAmendment, ReviewStoryDraft, StoryHunk, StoryOutline,
     ToldHunk,
@@ -25,6 +26,33 @@ pub struct Story {
     pub title: String,
     pub explanation: String,
     pub chapters: Vec<StoryChapter>,
+    /// What nobody has shown to work. None in stories from before it was asked.
+    #[serde(default)]
+    pub unverified: Vec<String>,
+    #[serde(default)]
+    pub diagrams: Vec<Diagram<ChunkName>>,
+}
+
+/// A chunk by what survives a rebase.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChunkName {
+    pub path: String,
+    pub fingerprint: String,
+    pub scope: String,
+}
+
+impl ChunkName {
+    fn of(chunk: &ChangeChunk) -> Self {
+        Self {
+            path: chunk.path.clone(),
+            fingerprint: chunk.fingerprint.clone(),
+            scope: chunk.scope.clone(),
+        }
+    }
+
+    fn is(&self, path: &str, fingerprint: &str, scope: &str) -> bool {
+        self.path == path && self.fingerprint == fingerprint && self.scope == scope
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +87,8 @@ pub struct Placement {
     pub new: Vec<u32>,
     /// How many chunks the story tells that are no longer there.
     pub gone: u32,
+    /// Linked to `chapters` by position, with each part's chunk.
+    pub diagrams: Vec<Diagram<u32>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,8 +208,8 @@ impl Story {
         }
 
         let gone = count(at.iter().filter(|at| at.is_none()).count());
-        let mut at = at.into_iter();
-        let chapters = self
+        let mut each_at = at.iter().copied();
+        let mut chapters: Vec<PlacedChapter> = self
             .chapters
             .iter()
             .map(|chapter| PlacedChapter {
@@ -188,7 +218,7 @@ impl Story {
                 chunks: chapter
                     .chunks
                     .iter()
-                    .zip(at.by_ref())
+                    .zip(each_at.by_ref())
                     .filter_map(|(told, at)| {
                         at.map(|(position, changed)| PlacedChunk {
                             chunk: count(position),
@@ -198,15 +228,45 @@ impl Story {
                     })
                     .collect(),
             })
-            .filter(|chapter| !chapter.chunks.is_empty())
             .collect();
+        let numbers = Numbers::of_kept(chapters.iter().map(|c| !c.chunks.is_empty()));
+        chapters.retain(|chapter| !chapter.chunks.is_empty());
 
         Placement {
             chapters,
             left_out,
             new: positions(&placed),
             gone,
+            diagrams: self.placed_diagrams(&told, &at, now, &numbers),
         }
+    }
+
+    /// The diagrams linked to the chapters' new `numbers`, with each part's
+    /// chunk in `now`, where `at` says each `told` one is. A part may stand
+    /// for a chunk the story does not tell.
+    fn placed_diagrams(
+        &self,
+        told: &[&ToldChunk],
+        at: &[Option<(usize, bool)>],
+        now: &[ChangeChunk],
+        numbers: &Numbers,
+    ) -> Vec<Diagram<u32>> {
+        let now_at = |name: ChunkName| {
+            let told = told
+                .iter()
+                .position(|c| name.is(&c.path, &c.fingerprint, &c.scope));
+            let position = match told {
+                Some(told) => at[told].map(|(position, _)| position),
+                None => now
+                    .iter()
+                    .position(|c| name.is(&c.path, &c.fingerprint, &c.scope)),
+            };
+            position.map(count)
+        };
+        let diagrams = self.diagrams.iter().cloned();
+        diagrams
+            .map(|d| d.with_code(now_at).renumbered(numbers))
+            .collect()
     }
 
     /// The chunks of `now` that were in `seen` and that the story does not
@@ -239,10 +299,12 @@ impl Story {
 
     /// The model's draft of `chunks`, named as [`hunk_id`] names them. A
     /// chunk named twice stays where it was named first; names of none, and
-    /// chapters left empty, are dropped.
+    /// chapters left empty, are dropped, and so is what a diagram links to
+    /// them.
     pub fn from_draft(draft: ReviewStoryDraft, chunks: &[ChangeChunk]) -> Self {
         let mut ids = Ids::new(0..chunks.len());
-        let chapters = draft
+        let hunks = Ids::new(0..chunks.len());
+        let mut chapters: Vec<StoryChapter> = draft
             .chapters
             .into_iter()
             .map(|chapter| StoryChapter {
@@ -254,13 +316,25 @@ impl Story {
                     .filter_map(|r| Some(told(&chunks[ids.take(&r.hunk)?], &r.why)))
                     .collect(),
             })
-            .filter(|chapter| !chapter.chunks.is_empty())
             .collect();
+        let numbers = Numbers::of_kept(chapters.iter().map(|c| !c.chunks.is_empty()));
+        chapters.retain(|chapter| !chapter.chunks.is_empty());
+        let unverified = draft.unverified.iter().map(|text| text.trim());
+        let diagrams = draft.diagrams.into_iter().map(|diagram| {
+            diagram
+                .renumbered(&numbers)
+                .with_code(|hunk| Some(ChunkName::of(&chunks[*hunks.0.get(&hunk)?])))
+        });
 
         Self {
             title: draft.title.trim().to_owned(),
             explanation: draft.explanation.trim().to_owned(),
             chapters,
+            unverified: unverified
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            diagrams: diagrams.collect(),
         }
     }
 }
@@ -359,7 +433,8 @@ impl Fit {
     /// The story of `chunks`, the revision it was placed over. A changed
     /// chunk keeps its chapter and takes its new reason; without one it
     /// stays marked. New chunks go at the end of the chapter the model
-    /// named. Everything else stays as it was told.
+    /// named. Everything else stays as it was told; diagrams go on showing
+    /// the chapters and code they did.
     pub fn apply(self, amendment: ReviewStoryAmendment, chunks: &[ChangeChunk]) -> Story {
         let mut ids = Ids::new(self.asked());
         let mut reasons: HashMap<usize, String> = HashMap::new();
@@ -386,6 +461,11 @@ impl Fit {
             }
         }
 
+        let diagrams = self.placement.diagrams.into_iter().map(|diagram| {
+            diagram.with_code(|chunk| Some(ChunkName::of(chunks.get(chunk as usize)?)))
+        });
+        let diagrams = diagrams.collect();
+        // None of these is empty, so they keep their numbers.
         let kept = self
             .placement
             .chapters
@@ -411,6 +491,7 @@ impl Fit {
 
         Story {
             chapters,
+            diagrams,
             ..self.story
         }
     }

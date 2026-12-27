@@ -22,7 +22,8 @@ export type LaidOutFlowState =
       readonly fallbackError?: string;
     };
 
-function compileSafely(input: unknown, o: CompileOptions): CompileResult {
+/** `compileFlow` with a crash as an error of the spec. */
+export function compileSafely(input: unknown, o: CompileOptions): CompileResult {
   try {
     return compileFlow(input, o);
   } catch (e) {

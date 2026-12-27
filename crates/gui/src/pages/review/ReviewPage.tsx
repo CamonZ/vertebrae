@@ -6,7 +6,7 @@ import type { BranchReviewDetail, ReviewRecord } from "../../bindings";
 import { paneEntry } from "../../panes/paneAttributes";
 import { REVIEWS_PATH } from "../../reviewRoutes";
 import { useSelectedProjectScope } from "../../stores/projectSelection";
-import { BackToReviews, ReviewHeader } from "./ReviewHeader";
+import { BackToReviews, ReviewHeader, type Tab } from "./ReviewHeader";
 import { BranchBar } from "./BranchBar";
 import { ReviewReading } from "./ReviewReading";
 import { StoryNotice } from "./StoryNotice";
@@ -116,17 +116,23 @@ function LoadedReview({
   const remote = useReviewRemote(detail.review);
   const pane = useRef<HTMLDivElement>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(false);
+  const [tab, setTab] = useState<Tab>("explainer");
   if (scope && detail.review.project_id !== scope.project_id)
     return <Navigate to={REVIEWS_PATH} replace />;
 
   return (
     <Frame
-      header={<ReviewHeader detail={detail} />}
+      header={<ReviewHeader detail={detail} tab={tab} setTab={setTab} />}
       reading={!!subject?.revision.steps.length}
       pane={pane}
     >
       <BranchBar
         remote={remote}
+        checks={{
+          open: checksOpen,
+          onToggle: () => { setChecksOpen(!checksOpen); },
+        }}
         comments={{
           open: commentsOpen,
           onToggle: () => { setCommentsOpen(!commentsOpen); },
@@ -141,6 +147,9 @@ function LoadedReview({
           latest={subject}
           remote={remote}
           pane={pane}
+          tab={tab}
+          setTab={setTab}
+          openChecks={() => { setChecksOpen(true); }}
           commentsOpen={commentsOpen}
           setCommentsOpen={setCommentsOpen}
         />
@@ -187,7 +196,7 @@ function Review({ reviewId }: { reviewId: string }) {
   );
 }
 
-/** One review, read chunk by chunk. */
+/** One review: what the change is, then its code chunk by chunk. */
 export function ReviewPage() {
   const { reviewId = "" } = useParams();
   return <Review key={reviewId} reviewId={reviewId} />;

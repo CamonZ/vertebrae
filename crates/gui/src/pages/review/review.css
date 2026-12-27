@@ -53,8 +53,12 @@
   color: var(--color-fg-mute);
 }
 
-.review-count {
+.review-count,
+.review-tabs {
   margin-left: auto;
+}
+
+.review-count {
   font-variant-numeric: tabular-nums;
 }
 

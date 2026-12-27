@@ -10,6 +10,22 @@ import {
 /** A review's story over the steps it is read by. */
 export interface ToldStory extends ChapterWalk {
   explanation: string;
+  /** What the writer says nobody has shown to work. */
+  unverified: readonly string[];
+  diagrams: readonly ToldDiagram[];
+}
+
+/** A diagram and what it leads to; a link that leads nowhere is not in it. */
+export interface ToldDiagram {
+  title: string;
+  /** A flow spec, valid or not. */
+  source: string;
+  /** Position in `chapters` of the one it shows. */
+  chapter: number | null;
+  /** Beats that show another chapter. */
+  beats: ReadonlyMap<string, number>;
+  /** The step each part stands for. */
+  parts: ReadonlyMap<string, WalkStep>;
 }
 
 /** Where in `steps` each of `chunks` is; undefined when it is not there. */
@@ -29,7 +45,7 @@ function stepsOf(chunks: readonly ChangeChunk[], steps: readonly WalkStep[]) {
  * cut from the same revision. Every step is in it once, whatever it says.
  */
 export function toldStory(
-  { explanation, placement }: ReviewStory,
+  { explanation, unverified, placement }: ReviewStory,
   chunks: readonly ChangeChunk[],
   steps: readonly WalkStep[]
 ): ToldStory {
@@ -51,22 +67,43 @@ export function toldStory(
   const leftOut = placement.left_out.flatMap((chunk) => take(chunk) ?? []);
   const untold = (step: WalkStep) => ({ step, why: null, changed: false });
 
+  const walk = chapterWalk([
+    ...chapters,
+    {
+      title: NEW_SINCE_STORY,
+      summary: "These chunks are new since the story was written. Fit them in to give each its place.",
+      kind: "new",
+      entries: [...unplaced].map(untold),
+    },
+    {
+      title: NOT_IN_STORY,
+      summary: "The story leaves these chunks out.",
+      kind: "unplaced",
+      entries: leftOut.map(untold),
+    },
+  ]);
+  /** Where a placed chapter is in the walk, which has none without a step. */
+  const chapterAt = (placed: number | null) => {
+    const first = placed === null ? undefined : chapters.at(placed)?.entries.at(0);
+    return (first && walk.byStep.get(first.step.id)?.chapter) ?? null;
+  };
+
   return {
     explanation,
-    ...chapterWalk([
-      ...chapters,
-      {
-        title: NEW_SINCE_STORY,
-        summary: "These chunks are new since the story was written. Fit them in to give each its place.",
-        kind: "new",
-        entries: [...unplaced].map(untold),
-      },
-      {
-        title: NOT_IN_STORY,
-        summary: "The story leaves these chunks out.",
-        kind: "unplaced",
-        entries: leftOut.map(untold),
-      },
-    ]),
+    unverified,
+    diagrams: placement.diagrams.map(({ title, source, shows, parts }) => ({
+      title,
+      source,
+      chapter: chapterAt(shows.chapter),
+      beats: new Map(shows.beats.flatMap(({ beat, chapter }) => {
+        const shown = chapterAt(chapter);
+        return shown === null ? [] : [[beat, shown] as const];
+      })),
+      parts: new Map(parts.flatMap(({ part, code }) => {
+        const step = at.at(code);
+        return step ? [[part, step] as const] : [];
+      })),
+    })),
+    ...walk,
   };
 }

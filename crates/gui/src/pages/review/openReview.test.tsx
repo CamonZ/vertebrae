@@ -11,6 +11,7 @@ import { queryClient } from "../../query/queryClient";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { Daemon } from "../../test/fakeReviews";
+import { showChanges } from "../../test/openReviewPage";
 import { placeElement, simulateLayout } from "../../test/paneDesk";
 import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
@@ -104,6 +105,7 @@ it.each([
 ])("a review opened from $from is read by keyboard at once", async ({ path, branch, choose }) => {
   openAt(path);
   await choose(await screen.findByRole("button", { name: branch }));
+  await showChanges();
   await screen.findByText("Hunk 1 of 3 · 0 reviewed");
   await screen.findByText("some code");
 
@@ -112,6 +114,7 @@ it.each([
 
 it("the keys still work after a click inside the diff", async () => {
   openAt(reviewPath("r1"));
+  await showChanges();
   await screen.findByText("Hunk 1 of 3 · 0 reviewed");
   await userEvent.click(await screen.findByText("some code"));
 
@@ -120,6 +123,7 @@ it("the keys still work after a click inside the diff", async () => {
 
 it("Reviews shows what was marked on the page", async () => {
   const router = openAt(reviewPath("r1"));
+  await showChanges();
   await screen.findByText("Hunk 1 of 3 · 0 reviewed");
   await userEvent.keyboard("vv");
   await waitFor(() => { expect(daemon.marks.size).toBe(2); });

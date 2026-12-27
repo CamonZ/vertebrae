@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { localServerRpcResult } from "../localServerClient";
 import { ReviewPage } from "../pages/review/ReviewPage";
 import { reviewPath } from "../reviewRoutes";
@@ -27,4 +27,11 @@ export function openReviewPage(daemon: Daemon, ready: Promise<void> = Promise.re
       </MemoryRouter>
     </QueryClientProvider>
   );
+}
+
+/** Goes from the Explainer, which a review opens on, to its code. */
+export async function showChanges() {
+  fireEvent.click(await screen.findByRole("radio", { name: /^Changes/ }));
+  // The diff loads apart from what is around it.
+  await waitFor(() => { expect(document.querySelector(".changes-code-view")).not.toBeNull(); });
 }

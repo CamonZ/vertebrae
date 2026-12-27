@@ -69,6 +69,12 @@ impl Model {
                 "title": format!("Story {count}"),
                 "explanation": "It does this.",
                 "chapters": [{ "title": "All", "summary": "", "refs": refs }],
+                "unverified": ["Nobody ran it."],
+                "diagrams": [{
+                    "title": "How", "source": "version: 1",
+                    "shows": { "chapter": 0, "beats": [{ "beat": "b", "chapter": 7 }] },
+                    "parts": [{ "part": "p", "code": "h2" }, { "part": "q", "code": "h9" }],
+                }],
             }),
         })
     }
@@ -319,6 +325,28 @@ async fn a_story_needs_changes_and_a_checkout_and_goes_with_its_review() {
         &["worktree", "remove", path.to_str().unwrap()],
     );
     assert_eq!(update(&id).await.unwrap_err().code(), "unavailable");
+}
+
+#[tokio::test]
+async fn a_story_has_its_diagrams_linked_to_what_is_there_and_keeps_them_when_fitted() {
+    let (world, path) = World::with_changes();
+    let id = world.open_with_story().await.review.id;
+    let detail = world.written(&id).await;
+    let told = detail.told.unwrap();
+    assert_eq!(told.unverified, ["Nobody ran it."]);
+    let diagram = &told.placement.diagrams[0];
+    assert_eq!(diagram.shows.chapter, Some(0));
+    assert!(diagram.shows.beats.is_empty(), "there is no chapter 7");
+    let parts: Vec<_> = diagram.parts.iter().map(|p| (&*p.part, p.code)).collect();
+    assert_eq!(parts, [("p", 1)]);
+
+    write(&path, "a.rs", &TWO.replace("    2", "    21"));
+    let told = world.update(&id, StoryMode::Fit).await.told.unwrap();
+
+    assert_eq!(told.unverified, ["Nobody ran it."]);
+    let diagram = &told.placement.diagrams[0];
+    assert_eq!(diagram.shows.chapter, Some(0));
+    assert_eq!(diagram.parts[0].code, 0, "the same code, now changed");
 }
 
 proptest! {

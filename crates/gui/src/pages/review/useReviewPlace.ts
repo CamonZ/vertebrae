@@ -160,5 +160,5 @@ export function useReviewPlace(reviewId: string, latest: Subject) {
     setReading((shown) => ({ ...shown, jump, moved: true }));
   };
 
-  return { ...reading, viewport, goTo, show, setOrder };
+  return { ...reading, current: currentStep(reading), viewport, goTo, show, setOrder };
 }

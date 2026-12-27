@@ -11,6 +11,7 @@ import { initializeProjectScope } from "../../stores/projectSelection";
 import { useLocalChatDefaultsStore } from "../../utils/localChatDefaults";
 import { Daemon, type Files } from "../../test/fakeReviews";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
+import { showChanges } from "../../test/openReviewPage";
 import { PaneFrame } from "../../test/PaneFrame";
 import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
@@ -50,6 +51,8 @@ vi.mock("@pierre/diffs/react", async (original) => ({
   }),
 }));
 
+// Loaded now, so no test waits for the diff to load.
+import "../../components/ChatWindow/workspace/AllChangesView";
 import { ReviewPage } from "./ReviewPage";
 import { discussionsOf } from "./discussionSessions";
 
@@ -84,7 +87,10 @@ function open(daemon: Daemon) {
 }
 
 const list = () => screen.getByRole("navigation", { name: "Discussions" });
-const reading = () => screen.findByRole("group", { name: "Code diff selection" });
+const reading = async () => {
+  await showChanges();
+  return screen.findByRole("group", { name: "Code diff selection" });
+};
 const line = (path: string, start: number, side = "additions") => ({ id: path, range: { start, end: start, side } });
 const launches = (daemon: Daemon) =>
   daemon.calls("create_local_chat_session").map(([, params]) => (params as { input: Record<string, unknown> }).input);
@@ -213,6 +219,7 @@ test("after a restart a discussion goes on with its own conversation", async () 
     },
   }];
   open(daemon);
+  await showChanges();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^Why three/ }));
 
