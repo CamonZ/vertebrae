@@ -22,7 +22,7 @@ Feature: Ask and share from inline discussions
     When I select fixture code with the real diff renderer
     And I ask the discussion to explain the selected file
     Then the Read tool call renders in the inline thread like the main chat
-    And the discussion launch has the main chat's tools and permissions
+    And the discussion launch has the main chat's permissions
 
   Scenario: Attach code and explicitly send it to the main conversation
     Given a Changes selection fixture is open beside a drafted main conversation

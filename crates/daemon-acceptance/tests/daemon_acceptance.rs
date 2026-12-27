@@ -78,6 +78,8 @@ pub struct DaemonWorld {
     pub renewal: steps::credential_renewal::RenewalObservations,
     /// Connections and endpoints used by the local API scenarios.
     pub local_api: steps::local_api::LocalApiState,
+    /// Conversations and anchors used by the review discussion scenarios.
+    pub review_discussions: steps::review_discussions::ReviewDiscussionState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -151,6 +153,7 @@ impl DaemonWorld {
             typesafe_server: None,
             renewal: Default::default(),
             local_api: Default::default(),
+            review_discussions: Default::default(),
         }
     }
 

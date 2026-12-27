@@ -18,6 +18,8 @@ if [ "$suite" = gui ]; then
         install -m 0755 "/app/target/debug/$binary" "$staging/target/debug/$binary"
     done
     paths+=(-C /app crates/gui/node_modules)
+elif [ "$suite" = daemon ]; then
+    install -m 0755 /app/target/debug/vtb-gate "$staging/target/debug/vtb-gate"
 fi
 
 tar -czf /app/test-output/runtime.tar.gz "${paths[@]}"

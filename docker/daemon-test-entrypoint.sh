@@ -17,8 +17,8 @@ source /app/docker/acceptance-runtime.sh
 : "${MOCK_OUTPUT_DIR:=/mocks}"
 
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
-    echo "==> Building vtb, vtb-daemon, and provider mocks..."
-    acceptance_time build-components forge build --locked --quiet --bin vtb --bin vtb-daemon
+    echo "==> Building vtb, vtb-daemon, vtb-gate, and provider mocks..."
+    acceptance_time build-components forge build --locked --quiet --bin vtb --bin vtb-daemon --bin vtb-gate
     acceptance_time build-mocks forge build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex --bin mock-acp
 fi
 

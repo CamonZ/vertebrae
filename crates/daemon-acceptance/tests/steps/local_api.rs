@@ -14,7 +14,7 @@ use crate::support::local_api::{
     LocalApiClient, LocalApiEndpoint, LocalApiError, RpcId, projected,
 };
 
-const EVENT_LIMIT: Duration = Duration::from_secs(30);
+pub const EVENT_LIMIT: Duration = Duration::from_secs(30);
 /// Appears in every task title, so a leaked payload is recognizable.
 const CONTENT_MARKER: &str = "local-api-task-content";
 
@@ -42,7 +42,7 @@ impl LocalApiState {
         self.endpoint.as_ref().expect("local API was discovered")
     }
 
-    fn client(&mut self) -> &mut LocalApiClient {
+    pub fn client(&mut self) -> &mut LocalApiClient {
         self.client.as_mut().expect("connected to the local API")
     }
 
@@ -51,7 +51,7 @@ impl LocalApiState {
     }
 }
 
-fn ok<T>(result: Result<T, LocalApiError>) -> T {
+pub fn ok<T>(result: Result<T, LocalApiError>) -> T {
     result.unwrap_or_else(|error| panic!("{error}"))
 }
 

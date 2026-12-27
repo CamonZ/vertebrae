@@ -20,6 +20,8 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
         test -x /app/target/debug/vtb-gate
         test -x /app/target/debug/vtb-scorer
         test -x /app/crates/gui/node_modules/.bin/vite
+    elif [ "$ACCEPTANCE_SUITE" = daemon ]; then
+        test -x /app/target/debug/vtb-gate
     fi
 else
     source /app/docker/acceptance-forge.sh

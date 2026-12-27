@@ -15,14 +15,17 @@ if [ "$suite" = gui ]; then
     crate=gui-acceptance
     test_name=gui_acceptance
 elif [ "$suite" = daemon ] || [ "$suite" = cli ]; then
-    acceptance_time build-components forge build --locked --quiet --bin vtb --bin vtb-daemon
+    components=(--bin vtb --bin vtb-daemon)
     if [ "$suite" = daemon ]; then
+        # The daemon starts chats with vtb-gate as their permission prompt.
+        components+=(--bin vtb-gate)
         crate=daemon-acceptance
         test_name=daemon_acceptance
     else
         crate=acceptance
         test_name=acceptance
     fi
+    acceptance_time build-components forge build --locked --quiet "${components[@]}"
 else
     echo "Unknown acceptance suite: $suite" >&2
     exit 2
