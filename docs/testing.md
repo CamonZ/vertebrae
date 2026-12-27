@@ -858,3 +858,12 @@ Run `scripts/check-gui-chat-tla.sh` for the
 [gate chat and streamed text models](../crates/gui/src/chat/model/README.md#gate-chats-and-streamed-text).
 It records traces from the production store and hooks, checks that they conform,
 and checks that recorded faulty traces do not. It needs the GUI dependencies.
+
+The [project cache models](../crates/gui/src/query/model/README.md) check
+project switches, delayed replies, live events and reconnects against the
+TanStack Query cache. Vitest drives the production queries and listeners
+through random schedules and compares fixed ones with committed traces.
+`scripts/check-project-cache-tla.sh`, part of the tla profile, checks the
+models, their negative controls and those traces. It also requires traces
+recorded before a fix to be rejected. After an intended change in ordering,
+run the two model tests with `-u`, then run the script.

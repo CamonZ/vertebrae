@@ -636,6 +636,42 @@ export function hasTaskInQueryCache(
   return (readyTasks ?? []).some((task) => task.id === taskId);
 }
 
+function cachedTaskRows(taskId: string, scope: ProjectScope | null): Task[] {
+  const detail = queryClient.getQueryData<Task>(
+    queryKeys.tasks.detail(scope, taskId)
+  );
+  const lists = [
+    ...queryClient
+      .getQueriesData<Task[]>({ queryKey: queryKeys.tasks.lists(scope) })
+      .map(([, tasks]) => tasks),
+    queryClient.getQueryData<Task[]>(queryKeys.tasks.ready(scope)),
+  ];
+  return [
+    ...(detail ? [detail] : []),
+    ...lists.flatMap(
+      (tasks) => tasks?.filter((task) => task.id === taskId) ?? []
+    ),
+  ];
+}
+
+/**
+ * Watch a task while it is being read. The returned check reports whether a
+ * cached copy was replaced, removed or opened since, in which case the answer
+ * may be older than the cache.
+ */
+export function watchCachedTask(taskId: string, scope: ProjectScope | null) {
+  const detailKey = queryKeys.tasks.detail(scope, taskId);
+  const before = cachedTaskRows(taskId, scope);
+  const hadDetail = queryClient.getQueryData(detailKey) !== undefined;
+  return () => {
+    const after = new Set(cachedTaskRows(taskId, scope));
+    return (
+      before.some((row) => !after.has(row)) ||
+      (!hadDetail && queryClient.getQueryData(detailKey) !== undefined)
+    );
+  };
+}
+
 export function updateTaskSectionsInQueryCache(
   taskId: string,
   section: Section,

@@ -10,12 +10,36 @@ import { useEffect, useRef } from "react";
 import { queryClient, queryKeys } from "../query";
 import { reconcileActiveTaskRuns } from "../query/taskRunQueries";
 import { loadNotificationHistory } from "./useNotificationChangeListener";
-import { matchQuery } from "@tanstack/react-query";
+import { matchQuery, type Query } from "@tanstack/react-query";
 import { useWebSocketStatus } from "./useWebSocketStatus";
 
 let recovery = 0;
 
-export function recoverAccountConnection() {
+/**
+ * Invalidating a query that has never loaded joins the read already in flight,
+ * as does refetching an unwatched one. That read may predate changes missed
+ * during the outage, so replace every read the recovery did not renew.
+ */
+function renewPendingReads(
+  matches: (query: Query) => boolean,
+  recover: () => void
+) {
+  const pending = queryClient
+    .getQueryCache()
+    .findAll({ fetchStatus: "fetching", predicate: matches })
+    .map((query) => ({ query, read: query.promise }));
+  recover();
+  for (const { query, read } of pending) {
+    if (query.promise !== read) continue;
+    // Silent cancellation hands callers of the old read the new answer.
+    void query.cancel({ silent: true });
+    // A failed read is reported through the query's own error state.
+    void query.fetch().catch(() => undefined);
+  }
+}
+
+/** Reads already in flight are kept if the socket was never seen down. */
+export function recoverAccountConnection(afterOutage = true) {
   const selected = getSelectedProjectScope();
   if (!selected) return;
   const generation = getConnectionGeneration();
@@ -49,16 +73,22 @@ export function recoverAccountConnection() {
       queryKey: queryKeys.tasks.list(scope, null),
       exact: true,
     };
-    void queryClient.invalidateQueries({ ...unfiltered, refetchType: "all" });
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.project(scope),
-      predicate: (query) =>
-        !matchQuery({ queryKey: queryKeys.executionLogs(scope) }, query) &&
-        !matchQuery(unfiltered, query) &&
-        !matchQuery({ queryKey: queryKeys.taskRuns.all(scope) }, query) &&
-        !matchQuery({ queryKey: queryKeys.currentProject(scope) }, query),
-    });
-    reconcileActiveTaskRuns(scope);
+    const recoverable = (query: Query) =>
+      matchQuery({ queryKey: queryKeys.project(scope) }, query) &&
+      !matchQuery({ queryKey: queryKeys.executionLogs(scope) }, query) &&
+      !matchQuery({ queryKey: queryKeys.currentProject(scope) }, query);
+    const recover = () => {
+      void queryClient.invalidateQueries({ ...unfiltered, refetchType: "all" });
+      void queryClient.invalidateQueries({
+        predicate: (query) =>
+          recoverable(query) &&
+          !matchQuery(unfiltered, query) &&
+          !matchQuery({ queryKey: queryKeys.taskRuns.all(scope) }, query),
+      });
+      reconcileActiveTaskRuns(scope);
+    };
+    if (afterOutage) renewPendingReads(recoverable, recover);
+    else recover();
   }
   void loadNotificationHistory(getProjectScopeGeneration());
 }
@@ -71,13 +101,16 @@ export function recoverAccountConnection() {
 export function useAccountReconnect() {
   const status = useWebSocketStatus();
   const needsRecovery = useRef(true);
+  const sawOutage = useRef(false);
 
   useEffect(() => {
     if (status === "disconnected" || status === "reconnecting") {
       needsRecovery.current = true;
+      sawOutage.current = true;
     } else if (status === "connected" && needsRecovery.current) {
       needsRecovery.current = false;
-      recoverAccountConnection();
+      recoverAccountConnection(sawOutage.current);
+      sawOutage.current = false;
     }
   }, [status]);
 }

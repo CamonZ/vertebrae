@@ -1,0 +1,11 @@
+{"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"asked","b":"idle"}}}
+{"action":"Serve","params":["a"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"served","b":"idle"}}}
+{"action":"Reply","params":["a"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Select","params":["b"],"state":{"selected":"b","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"asked"}}}
+{"action":"Select","params":["a"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"asked"}}}
+{"action":"Serve","params":["b"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Mutate","params":["b"],"state":{"selected":"a","up":true,"server":{"a":1,"b":2},"queue":{"a":[],"b":[2]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Mutate","params":["b"],"state":{"selected":"a","up":true,"server":{"a":1,"b":3},"queue":{"a":[],"b":[2,3]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Deliver","params":["b"],"state":{"selected":"a","up":true,"server":{"a":1,"b":3},"queue":{"a":[],"b":[3]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Deliver","params":["b"],"state":{"selected":"a","up":true,"server":{"a":1,"b":3},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Reply","params":["b"],"state":{"selected":"a","up":true,"server":{"a":1,"b":3},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":3}},"read":{"a":"idle","b":"idle"}}}

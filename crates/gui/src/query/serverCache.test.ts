@@ -166,18 +166,6 @@ describe("server cache helpers", () => {
     ).toHaveLength(1);
   });
 
-  it("keeps a websocket TaskRun update received while a fetch was in flight", () => {
-    const stale = createMockTaskRun({ id: "run-1", status: "queued" });
-    const websocketUpdate = createMockTaskRun({
-      id: "run-1",
-      status: "executing",
-    });
-
-    expect(mergeFetchedTaskRuns([stale], [websocketUpdate], [stale])).toEqual([
-      websocketUpdate,
-    ]);
-  });
-
   it("retains a websocket-created TaskRun absent from an older fetch", () => {
     const current = createMockTaskRun({ id: "run-new", status: "executing" });
     expect(mergeFetchedTaskRuns([], [current], [])).toEqual([current]);

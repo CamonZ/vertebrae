@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { commands, type ProjectScope } from "../bindings";
-import { upsertTaskInQueryCache } from "../query";
+import { upsertTaskInQueryCache, watchCachedTask } from "../query";
 import { retainedProject } from "../query/retainedProject";
 import { getConnectionGeneration } from "../stores/projectSelection";
 
@@ -18,6 +18,7 @@ async function refreshTaskOnce(
   logPrefix: string
 ): Promise<boolean> {
   request.dirty = false;
+  const overtaken = watchCachedTask(taskId, scope);
   const result = await commands.getTask(taskId, scope);
   if (generation !== getConnectionGeneration() || !retainedProject({ scope }))
     return false;
@@ -27,6 +28,8 @@ async function refreshTaskOnce(
     );
     return true;
   }
+  // An event may have changed or deleted the task after this answer was read.
+  if (overtaken()) request.dirty = true;
   if (!isDirty(request)) upsertTaskInQueryCache(result.data, scope);
   return true;
 }
