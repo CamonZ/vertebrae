@@ -1316,6 +1316,36 @@ async forgetLocalReviewStories(pr: ReviewStoryPr) : Promise<Result<null, Command
     return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
+ * A project's reviews of branches, most recently updated first.
+ */
+async listReviews(projectId: string) : Promise<Result<BranchReview[], CommandError>> {
+    return await localServerRpcResult<BranchReview[]>("list_reviews", { project_id: projectId });
+},
+/**
+ * The project's review of a branch, made if there is none, with the branch
+ * checked out.
+ */
+async openReview(projectId: string, request: OpenReviewRequest) : Promise<Result<BranchReview, CommandError>> {
+    return await localServerRpcResult<BranchReview>("open_review", { project_id: projectId, request });
+},
+async getReview(reviewId: string) : Promise<Result<BranchReviewDetail, CommandError>> {
+    return await localServerRpcResult<BranchReviewDetail>("get_review", { review_id: reviewId });
+},
+/**
+ * Delete a review; its branch and worktree stay.
+ */
+async deleteReview(reviewId: string) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("delete_review", { review_id: reviewId });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
+ * Refused while the worktree holds uncommitted work, unless
+ * `discardUncommitted` confirms losing it.
+ */
+async removeReviewWorktree(reviewId: string, discardUncommitted: boolean) : Promise<Result<WorktreeRemoval, CommandError>> {
+    return await localServerRpcResult<WorktreeRemoval>("remove_review_worktree", { review_id: reviewId, discard_uncommitted: discardUncommitted });
+},
+/**
  * Stop the story request `request_id` is writing or amending; false when
  * none runs.
  */
@@ -1654,6 +1684,7 @@ export const events = {
   vertebraeModelSnapshot: tauriEvents.vertebraeModelSnapshot,
   worktreeChangedEvent: tauriEvents.worktreeChangedEvent,
   artifactChangedEvent: makeLocalServerEvent<ArtifactChangedEvent>("realtime:artifact_changed"),
+  branchReviewChanged: makeLocalServerEvent<BranchReviewChanged>("branch-review-changed"),
   daemonChangedEvent: makeLocalServerEvent<DaemonChangedEvent>("realtime:daemon_changed"),
   daemonConnectionStateEvent: makeLocalServerEvent<DaemonConnectionStateEvent>("daemon-connection-state-event"),
   daemonMetricsEvent: makeLocalServerEvent<DaemonMetricsEvent>("realtime:daemon_metrics"),
@@ -1836,6 +1867,19 @@ export type AssociationWorktree = { path: string; branch: string | null }
 export type BackendProject = { slug: string; key_prefix: string | null }
 export type BoundaryEffect = { callee: string; site: SourceLocation; kind: EffectKind }
 /**
+ * A review and where its branch is checked out now, if anywhere.
+ */
+export type BranchReview = { review: ReviewRecord; worktree: ReviewWorktree | null }
+export type BranchReviewChange = "opened" | "updated" | "deleted"
+/**
+ * Pushed when a review is opened, gets a revision or a worktree, or goes.
+ */
+export type BranchReviewChanged = { projectId: string; reviewId: string; change: BranchReviewChange }
+/**
+ * A review with its current revision's chunks.
+ */
+export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktree | null; chunks: ChangeChunk[] }
+/**
  * One call site.
  */
 export type Call = {
@@ -1853,11 +1897,43 @@ callee: string;
  * The callee's name at the call.
  */
 site: SourceLocation; resolution: Resolution }
+/**
+ * What a branch held at one moment. Two captures are equal exactly when
+ * the branch, its base and its files had not moved between them.
+ */
+export type Capture = { merge_base: string; head: string;
+/**
+ * A commit on `head` holding the uncommitted work, staged and untracked
+ * files included; `None` when there is none.
+ */
+snapshot: string | null;
+/**
+ * Uncommitted files `snapshot` does not hold.
+ */
+omitted: OmittedFile[] }
 export type CapturedReviewAnchor = { originalCommitId: string; originalBlobId: string;
 /**
  * The captured lines, as the retained blob has them.
  */
 code: string }
+/**
+ * One step of the walk, named by what survives a rebase.
+ */
+export type ChangeChunk = { path: string;
+/**
+ * The walk step's fingerprint: equal while its changed lines are.
+ */
+fingerprint: string;
+/**
+ * Its enclosing declarations (`impl GhCliAuth > fn resolve`); empty
+ * when it is in none, or the language is not known.
+ */
+scope: string;
+/**
+ * The lines it shows on the new side; `None` when it only deletes, or
+ * has no text.
+ */
+lines: LineSpan | null }
 export type ChangeSides = { old: FileBody; new: FileBody;
 /**
  * In semantic mode only.
@@ -3027,7 +3103,24 @@ export type ObservabilitySettings = { enabled: boolean; endpoint: string; protoc
  * One use of a renamed name, on both sides.
  */
 export type Occurrence = { old_line: number; new_line: number }
+/**
+ * An uncommitted file too large to copy, or not readable.
+ */
+export type OmittedFile = { path: string; size: number }
 export type OpenLocalFileInput = { projectRoot: string; path: string; line: number | null; column: number | null; editor: string | null }
+/**
+ * The branch to review. `remote`, `base`, `ticket_id` and `pr` only matter
+ * to a new review.
+ */
+export type OpenReviewRequest = { branch: string;
+/**
+ * The remote to take the branch from when it is not local.
+ */
+remote?: string | null;
+/**
+ * The ref to compare with; the repository's default branch without one.
+ */
+base?: string | null; ticket_id?: string | null; pr?: ReviewStoryPr | null }
 export type Operation = { source: string; activities: string[]; relationships: string[]; targets?: string[] | null; literalCommand?: LiteralCommand | null; unresolved?: string | null; decisionEligible?: boolean | null; inferredActivities?: string[] | null }
 /**
  * Output-detail setting supported by the OpenAI Responses API and Codex.
@@ -3204,6 +3297,24 @@ export type Resolution =
  * the provider cannot follow).
  */
 { quality: "unresolved" }
+export type RemovalRefusal =
+/**
+ * Removing it would lose work; the user may confirm that. `paths` names
+ * the first of `total` files.
+ */
+{ kind: "uncommitted_work"; paths: string[]; total: number } |
+/**
+ * The project's main checkout.
+ */
+{ kind: "main_checkout" } |
+/**
+ * A rebase is under way in it.
+ */
+{ kind: "rebasing" } |
+/**
+ * Git's own reason, such as a locked worktree.
+ */
+{ kind: "git"; message: string }
 export type ResolvePermissionRequestError = { kind: ResolvePermissionRequestErrorKind; message: string }
 export type ResolvePermissionRequestErrorKind = "unavailable" | "not_found" | "invalid" | "internal"
 export type ResolvePermissionRequestInput = { request_id: string; behavior: PermissionDecisionBehavior; message: string | null; updated_input: JsonValue | null }
@@ -3245,6 +3356,26 @@ export type ReviewCodeEntity = { kind: "function"; path: string; name: string | 
 export type ReviewLineRange = { startLine: number; line: number }
 export type ReviewMappingRequest = { threadId: string; originalBlobId: string; range: ReviewLineRange; location: ReviewAnchorLocation }
 export type ReviewMappingStatus = "open" | "outdated" | "unavailable"
+/**
+ * A review of a branch, with its current revision.
+ */
+export type ReviewRecord = { id: string; project_id: string; branch: string;
+/**
+ * The full name of the ref the branch is compared with.
+ */
+base: string; ticket_id: string | null; pr: ReviewStoryPr | null; revision: ReviewRevision; created_at: string;
+/**
+ * When its current revision was made.
+ */
+updated_at: string }
+/**
+ * What a review's branch held at one moment. Never changes.
+ */
+export type ReviewRevision = { id: string; review_id: string;
+/**
+ * Counts the review's revisions from 1.
+ */
+number: number; capture: Capture; chunk_count: number; created_at: string }
 /**
  * New chapters, if any, then where each hunk goes: `chapter` counts the
  * existing chapters first, then the new ones.
@@ -3325,6 +3456,18 @@ export type ReviewThreadUpdate = { kind: "position"; position: ReviewThreadPosit
  * Removes one link; an absent link is no change.
  */
 { kind: "remove_link"; link: ReviewThreadLink }
+/**
+ * Where a review's branch is checked out.
+ */
+export type ReviewWorktree = { path: string;
+/**
+ * The project's main checkout, which is never removed.
+ */
+main: boolean;
+/**
+ * While a rebase runs, no revision is made.
+ */
+rebasing: boolean }
 /**
  * Config of a `route` step.
  */
@@ -4366,6 +4509,11 @@ export type WorktreeGithub = { status: "github"; branch: string; headRef: string
  * branch name, the repository's default branch, or no GitHub remote).
  */
 { status: "not_applicable"; branch: string | null; reason: string }
+export type WorktreeRemoval =
+/**
+ * The branch has no worktree now, whether or not it had one.
+ */
+{ kind: "removed" } | { kind: "refused"; reason: RemovalRefusal }
 
 /** tauri-specta globals **/
 

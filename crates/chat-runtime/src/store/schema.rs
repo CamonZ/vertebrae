@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -193,6 +193,65 @@ CREATE TABLE IF NOT EXISTS chat_composer_drafts (
 );
 "#;
 
+const SCHEMA_V4: &str = r#"
+CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    base TEXT NOT NULL,
+    ticket_id TEXT,
+    pr_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (project_id, branch)
+);
+
+CREATE TABLE IF NOT EXISTS review_revisions (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    merge_base TEXT NOT NULL,
+    head TEXT NOT NULL,
+    snapshot TEXT,
+    omitted_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (review_id, number)
+);
+
+CREATE TABLE IF NOT EXISTS review_chunks (
+    revision_id TEXT NOT NULL REFERENCES review_revisions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    start_line INTEGER,
+    end_line INTEGER,
+    PRIMARY KEY (revision_id, position)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS review_revision_holders (
+    revision_id TEXT NOT NULL REFERENCES review_revisions(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('story', 'finding', 'discussion')),
+    holder_id TEXT NOT NULL,
+    PRIMARY KEY (revision_id, kind, holder_id)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_review_revision_holders_holder
+    ON review_revision_holders (kind, holder_id);
+
+CREATE TRIGGER IF NOT EXISTS review_revisions_never_change
+    BEFORE UPDATE ON review_revisions
+BEGIN
+    SELECT RAISE(ABORT, 'a review revision never changes');
+END;
+
+CREATE TRIGGER IF NOT EXISTS review_chunks_never_change
+    BEFORE UPDATE ON review_chunks
+BEGIN
+    SELECT RAISE(ABORT, 'a review revision never changes');
+END;
+"#;
+
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
@@ -229,6 +288,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA_V3)?;
         tx.pragma_update(None, "user_version", 3_u32)?;
+        tx.commit()?;
+    }
+
+    if current < 4 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA_V4)?;
+        tx.pragma_update(None, "user_version", 4_u32)?;
         tx.commit()?;
     }
 

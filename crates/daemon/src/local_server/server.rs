@@ -545,6 +545,7 @@ async fn run_ws_loop<S, K>(
     let mut chat_rx = state.local_host.client().subscribe_events();
     let mut realtime_rx = state.subscribe_realtime();
     let mut review_rx = state.subscribe_review_events();
+    let mut branch_review_rx = state.local_host.subscribe_reviews();
     let mut workflow_rx = state.workflow_state_rx.clone();
 
     while !*shutdown_rx.borrow() {
@@ -565,6 +566,10 @@ async fn run_ws_loop<S, K>(
             }
             rv_evt = review_rx.recv(), if topics.contains(&WsTopic::Realtime) => {
                 forward_review_event(state, conn_id, rv_evt, sink).await
+            }
+            br_evt = branch_review_rx.recv(), if topics.contains(&WsTopic::Realtime) => {
+                let event = br_evt.map(WsEventPayload::BranchReviewChanged);
+                forward_review_event(state, conn_id, event, sink).await
             }
             incoming = stream.next() => {
                 handle_ws_incoming(incoming, state, conn_id, &mut topics, sink).await

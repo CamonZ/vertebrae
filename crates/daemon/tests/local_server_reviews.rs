@@ -1,0 +1,187 @@
+//! Reviews of branches over the local server: the RPCs, the errors callers
+//! tell apart, and the event pushed when a review changes.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+use vertebrae_chat_runtime::PathAuthorizer;
+use vertebrae_daemon::host::{LocalHost, WorkflowHostState};
+use vertebrae_daemon::local_server::{
+    LocalServer, LocalServerConfig, LocalServerState, export_typescript_bindings,
+};
+
+fn git(directory: &Path, args: &[&str]) {
+    let mut command = std::process::Command::new("git");
+    for variable in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_PREFIX",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(variable);
+    }
+    let status = command
+        .arg("-C")
+        .arg(directory)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+async fn serve(root: &Path) -> LocalServer {
+    let app = root.join("app");
+    std::fs::create_dir(&app).expect("app");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&app, &["branch", "feature"]);
+
+    let data_dir = root.join("data");
+    std::fs::create_dir(&data_dir).expect("data dir");
+    let projects = Arc::new(move |id: &str| (id == "p1").then(|| app.clone()));
+    let host = LocalHost::in_data_dir_with_projects(&data_dir, projects).expect("host");
+    let (_, workflow) = watch::channel(WorkflowHostState::Unenrolled);
+    let state = LocalServerState::new(
+        LocalServerConfig::new().with_data_dir(&data_dir),
+        Arc::new(host),
+        workflow,
+        PathAuthorizer::with_roots(Vec::new()),
+    );
+    LocalServer::bind(Arc::new(state)).await.expect("bind")
+}
+
+async fn rpc(server: &LocalServer, op: &str, params: Value) -> Value {
+    reqwest::Client::new()
+        .post(format!("{}/api/v1/rpc", server.http_url()))
+        .bearer_auth(server.bearer_token())
+        .json(&json!({ "op": op, "params": params }))
+        .send()
+        .await
+        .expect("rpc")
+        .json()
+        .await
+        .expect("json")
+}
+
+#[tokio::test]
+async fn reviews_are_served_and_their_changes_pushed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("root");
+    let server = serve(&root).await;
+
+    let mut request = server.ws_url().into_client_request().expect("ws request");
+    request.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {}", server.bearer_token())
+            .parse()
+            .expect("header"),
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("connect");
+    let subscribe = json!({ "type": "subscribe", "topic": "realtime" }).to_string();
+    socket
+        .send(Message::text(subscribe))
+        .await
+        .expect("subscribe");
+    let mut next = async |wanted: &str| loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("a frame in time")
+            .expect("open")
+            .expect("frame");
+        let frame: Value = serde_json::from_str(frame.to_text().expect("text")).expect("json");
+        if frame["type"] == wanted {
+            break frame;
+        }
+    };
+    next("subscribed").await;
+
+    let opened = rpc(
+        &server,
+        "open_review",
+        json!({ "project_id": "p1", "request": { "branch": "feature" } }),
+    )
+    .await;
+    let opened = &opened["data"]["value"];
+    let review_id = opened["review"]["id"].as_str().expect("id");
+    let path = root.join("app-feature");
+    assert_eq!(opened["worktree"]["path"], json!(path));
+    let pushed = next("event").await;
+    assert_eq!(
+        pushed["event"],
+        json!({
+            "topic": "branch_review_changed",
+            "payload": { "projectId": "p1", "reviewId": review_id, "change": "opened" }
+        })
+    );
+
+    let listed = rpc(&server, "list_reviews", json!({ "project_id": "p1" })).await;
+    assert_eq!(listed["data"]["value"], json!([opened]));
+    let by_id = json!({ "review_id": review_id });
+    let detail = rpc(&server, "get_review", by_id.clone()).await;
+    assert_eq!(detail["data"]["value"]["review"], opened["review"]);
+    assert_eq!(detail["data"]["value"]["chunks"], json!([]));
+
+    std::fs::write(path.join("new.txt"), "new\n").expect("edit");
+    let remove = |discard: bool| json!({ "review_id": review_id, "discard_uncommitted": discard });
+    let refused = rpc(&server, "remove_review_worktree", remove(false)).await;
+    assert_eq!(
+        refused["data"]["value"],
+        json!({ "kind": "refused", "reason": { "kind": "uncommitted_work", "paths": ["new.txt"], "total": 1 } })
+    );
+    let removed = rpc(&server, "remove_review_worktree", remove(true)).await;
+    assert_eq!(removed["data"]["value"], json!({ "kind": "removed" }));
+
+    rpc(&server, "delete_review", by_id.clone()).await;
+    let gone = rpc(&server, "get_review", by_id).await;
+    assert_eq!(gone["error"]["code"], "not_found");
+    let invalid = rpc(
+        &server,
+        "open_review",
+        json!({ "project_id": "p1", "request": { "branch": "a..b" } }),
+    )
+    .await;
+    assert_eq!(invalid["error"]["code"], "invalid");
+
+    server.shutdown().await;
+}
+
+#[test]
+fn the_typescript_export_has_the_review_types() {
+    let exported = export_typescript_bindings().expect("export");
+
+    for name in [
+        "BranchReview",
+        "BranchReviewDetail",
+        "BranchReviewChanged",
+        "OpenReviewRequest",
+        "WorktreeRemoval",
+        "RemovalRefusal",
+        "ReviewRecord",
+        "ReviewRevision",
+        "ChangeChunk",
+    ] {
+        assert!(
+            exported.contains(&format!("export type {name} =")),
+            "{name}"
+        );
+    }
+}

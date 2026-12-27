@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-const SYMLINK_MODE: u32 = 0o120000;
+pub(crate) const SYMLINK_MODE: u32 = 0o120000;
 const EXECUTABLE_MODE: u32 = 0o100755;
 const REGULAR_MODE: u32 = 0o100644;
 
@@ -543,7 +543,7 @@ fn keep_or_digest(mode: u32, bytes: Vec<u8>, limits: &Limits, budget: &mut Cache
 }
 
 #[cfg(unix)]
-fn file_mode(metadata: &fs::Metadata) -> u32 {
+pub(crate) fn file_mode(metadata: &fs::Metadata) -> u32 {
     use std::os::unix::fs::PermissionsExt;
 
     if metadata.permissions().mode() & 0o111 != 0 {
@@ -554,7 +554,7 @@ fn file_mode(metadata: &fs::Metadata) -> u32 {
 }
 
 #[cfg(not(unix))]
-fn file_mode(_metadata: &fs::Metadata) -> u32 {
+pub(crate) fn file_mode(_metadata: &fs::Metadata) -> u32 {
     REGULAR_MODE
 }
 

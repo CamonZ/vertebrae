@@ -13,6 +13,7 @@ pub mod phoenix;
 pub mod provider;
 pub mod registration;
 pub mod renewal;
+pub mod reviews;
 mod script_host;
 pub mod script_worker;
 pub mod session_log_event_sink;
