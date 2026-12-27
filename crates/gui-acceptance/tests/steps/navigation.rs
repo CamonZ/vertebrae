@@ -1085,27 +1085,6 @@ async fn type_into_element_with_test_id(world: &mut GuiWorld, text: String, test
         .await;
 }
 
-#[when(expr = "I type the current task ID into the element with test id {string}")]
-async fn type_current_task_id_into_element_with_test_id(world: &mut GuiWorld, test_id: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-    type_into_element_with_test_id(world, task_id, test_id).await;
-}
-
-#[when(expr = "I type the current task short ID into the element with test id {string}")]
-async fn type_current_task_short_id_into_element_with_test_id(
-    world: &mut GuiWorld,
-    test_id: String,
-) {
-    let short_id: String = world
-        .task_id
-        .as_ref()
-        .expect("no task ID stored")
-        .chars()
-        .take(8)
-        .collect();
-    type_into_element_with_test_id(world, short_id, test_id).await;
-}
-
 #[when("I double-tap Alt")]
 async fn double_tap_alt(world: &mut GuiWorld) {
     let wd = world.wd();
