@@ -91,7 +91,7 @@ impl ReviewService {
 /// Every remote is tried, also after one failed.
 async fn fetch(main: &Path) -> Result<(), ReviewError> {
     let root: PathBuf = main.to_owned();
-    let remotes = blocking(move || branches::branches(&root)).await?.remotes;
+    let remotes = blocking(move || branches::remotes(&root)).await?;
 
     let mut outcome = Ok(());
     for remote in remotes {

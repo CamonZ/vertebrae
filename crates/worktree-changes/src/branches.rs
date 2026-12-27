@@ -80,6 +80,11 @@ pub fn branches(root: &Path) -> Result<Branches, GitError> {
     Ok(found)
 }
 
+/// The names of the repository's remotes, without reading any branch.
+pub fn remotes(root: &Path) -> Result<Vec<String>, GitError> {
+    remote_names(&git::repository(root)?)
+}
+
 fn remote_names(repo: &git2::Repository) -> Result<Vec<String>, GitError> {
     Ok(repo
         .remotes()?
