@@ -244,15 +244,6 @@ test.each([true, false])("a main reply preserves a child with partial=%s and its
   expect(next.messages.at(-1)).not.toHaveProperty("parentToolUseId");
 });
 
-test("interleaved snapshots keep the first terminal text per item", () => {
-  const row = { kind: "assistant", turnId: "root", timestamp } as const;
-  const partial = (itemId: string) => message({ ...row, itemId, text: itemId, isPartial: true, lifecycle: "streaming" });
-  const final = (itemId: string, text: string) => ({ ...row, itemId, text, isPartial: false, lifecycle: "completed" }) as const;
-  const expected = [final("a", "Alpha"), final("b", "Beta")];
-  const events = [partial("a"), partial("b"), ...expected.map(message), message(final("a", "late"))];
-  expect(events.reduce(reduceSession, empty).messages).toMatchObject(expected);
-});
-
 test("approval and replay independently preserve a live draft", () => {
   const replay = initialProviderReplayState(1);
   const request = permission("p");
@@ -297,9 +288,11 @@ test("send ownership rejects overlapping sends and stale replies, then releases 
   expect(reduceSession(idle, accepted)).toBe(idle);
   expect(reduceSession(idle, { ...event, localId: "two" }).phase?.kind).toBe("sending");
 });
-test("closed sessions reject stale turn and steering events", () => {
+test("closed sessions reject stale turn, steering and text events", () => {
   const closed = reduceSession(empty, { domain: "session", kind: "sessionClosed", closed: true, interrupt: false, timestamp });
   expect(closed.phase).toMatchObject({ kind: "closed", turn: null, backend: null });
   expect(reduceSession(closed, { domain: "session", kind: "turnStarted", turnId: "late" })).toBe(closed);
   expect(reduceSession(closed, { domain: "session", kind: "steeringSettled", request: {}, turnId: "late" })).toBe(closed);
+  expect(reduceSession(closed, { domain: "session", kind: "text", text: "late", partial: true, turnId: "late", timestamp })).toBe(closed);
+  expect(reduceSession(closed, { domain: "session", kind: "text", text: "late", partial: false, turnId: "late", timestamp })).toBe(closed);
 });

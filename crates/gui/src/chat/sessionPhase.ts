@@ -214,9 +214,14 @@ type Live = Exclude<
       | "sessionClosed";
   }
 >;
+function text(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "text" }>) {
+  // A child chat has no session of its own, so its owner decides what still arrives.
+  if (p.kind === "closed" && !s.providerChild) return s;
+  return receiveText(child(s, true, e.turnId), e);
+}
 function live(s: ChatSession, p: SessionPhase, e: Live): ChatSession {
   if (e.kind === "content") return content(s, e);
-  if (e.kind === "text") return receiveText(child(s, true, e.turnId), e);
+  if (e.kind === "text") return text(s, p, e);
   if (e.kind === "queued") {
     const next = reduceRuntime(s, { domain: "runtime", kind: "enqueue", content: e.text });
     return appendMessage(next, { kind: "user", text: e.text, timestamp: e.timestamp });

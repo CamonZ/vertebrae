@@ -1,0 +1,6 @@
+{"state":{"sent":{"a":0,"b":0},"replay":"loaded","copies":{"a":0,"b":0},"chunks":{"a":0,"b":0},"final":{"a":false,"b":false}}}
+{"action":"Delta","params":["a"],"state":{"sent":{"a":1,"b":0},"replay":"loaded","copies":{"a":1,"b":0},"chunks":{"a":1,"b":0},"final":{"a":false,"b":false}}}
+{"action":"Delta","params":["b"],"state":{"sent":{"a":1,"b":1},"replay":"loaded","copies":{"a":1,"b":1},"chunks":{"a":1,"b":1},"final":{"a":false,"b":false}}}
+{"action":"Delta","params":["a"],"state":{"sent":{"a":2,"b":1},"replay":"loaded","copies":{"a":1,"b":1},"chunks":{"a":2,"b":1},"final":{"a":false,"b":false}}}
+{"action":"Finish","params":["a"],"state":{"sent":{"a":3,"b":1},"replay":"loaded","copies":{"a":1,"b":1},"chunks":{"a":0,"b":1},"final":{"a":true,"b":false}}}
+{"action":"LateDelta","params":["a"],"state":{"sent":{"a":3,"b":1},"replay":"loaded","copies":{"a":2,"b":1},"chunks":{"a":1,"b":1},"final":{"a":true,"b":false}}}

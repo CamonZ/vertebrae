@@ -9,6 +9,17 @@ import { refreshGateChat } from "./useGateChat";
 
 const GATE_SYNC_DELAY_MS = 150;
 
+// Reads of one run can overlap. Each change starts its own read, so the latest
+// started one is current and an earlier one that answers after it is dropped.
+let lastRead = 0;
+const shownReads = new Map<string, number>();
+
+function supersedes(runId: string, read: number): boolean {
+  if (read < (shownReads.get(runId) ?? 0)) return false;
+  shownReads.set(runId, read);
+  return true;
+}
+
 function gateChatSessionIds(runId: string): string[] {
   return Object.values(useChatStore.getState().sessions)
     .filter((s) => s.gate?.task_run_id === runId)
@@ -73,15 +84,20 @@ function syncBoundSession(
   return shouldRefresh ? refreshGateChat(sessionId, waitingGate) : null;
 }
 
+async function readRun(runId: string, scope: ProjectScope | null) {
+  const connection = getConnectionGeneration();
+  const read = ++lastRead;
+  const result = await commands.getTaskRunTrace(runId, scope).catch(() => null);
+  if (result?.status !== "ok" || connection !== getConnectionGeneration()) return null;
+  const run = result.data.task_runs?.find((c) => c.id === runId);
+  return run && supersedes(runId, read) ? { run, executions: result.data.step_executions ?? [] } : null;
+}
+
 export async function syncGateChatsForRun(runId: string, scope = getSelectedProjectScope()): Promise<void> {
   if (gateChatSessionIds(runId).length === 0) return;
-  const connection = getConnectionGeneration();
-  const result = await commands.getTaskRunTrace(runId, scope).catch(() => null);
-  if (result?.status !== "ok" || connection !== getConnectionGeneration()) return;
-  const taskRuns = result.data.task_runs ?? [];
-  const run = taskRuns.find((c) => c.id === runId);
-  if (!run) return;
-  const executions = result.data.step_executions ?? [];
+  const current = await readRun(runId, scope);
+  if (!current) return;
+  const { run, executions } = current;
   const waitingContext = resolveHumanInputGate(run, executions);
   const waitingGate = waitingContext ? gateChatBinding(waitingContext) : null;
 

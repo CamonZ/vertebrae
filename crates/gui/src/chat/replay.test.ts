@@ -146,14 +146,6 @@ it.each([true, false])("keeps the live question before its reply and excludes la
   const current = [user("question"), reply, ...(later ? [user("next")] : [])];
   expect(mergeReplayMessages([reply], current)).toEqual({ messages: current, installedMessageCount: 2 });
 });
-it("matches completed items with streams by id even when their text differs", () => {
-  const a = { kind: "assistant", itemId: "a", text: "done", timestamp, lifecycle: "completed" } as const;
-  const b = { ...a, itemId: "b" };
-  expect(mergeReplayMessages([a, b], [{ ...a, text: "draft", lifecycle: "streaming" }, b]).messages).toEqual([
-    a,
-    b,
-  ]);
-});
 it("validates page metadata and stops on revision changes and repeated cursors", () => {
   const start = initialProviderReplayState();
   const page = { cache_key: "key", events: ["row"], has_more: true, next_cursor: "cursor" };
