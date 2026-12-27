@@ -18,6 +18,12 @@ uuid = { version = "1", features = ["v4"] }
 thiserror = "1"
 wiremock = "0.6"
 
+# Only the acceptance tests speak the daemon's local API; the mock binaries and
+# `gui-acceptance` build without these.
+[dev-dependencies]
+vertebrae-daemon = { path = "../daemon" }
+vertebrae-sacrum-realtime = { path = "../sacrum-realtime" }
+
 [[bin]]
 name = "mock-claude"
 path = "src/bin/mock_claude.rs"

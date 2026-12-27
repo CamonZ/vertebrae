@@ -117,6 +117,27 @@ through `vtb-daemon enroll --replace-existing`. The Sacrum image must include
 9e5e5e4b). Run only this feature with
 `VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{credential_renewal.feature}' python3 scripts/acceptance.py daemon`.
 
+`crates/daemon-acceptance/tests/features/local_api.feature` drives the daemon's
+authenticated loopback API over its WebSocket protocol, without Tauri or a
+browser. Its driver is meant for other scenarios too:
+
+- Start from `Given a daemon with local API access`. It puts the account token
+  in the scenario's daemon home, which the API needs to reach Sacrum.
+- Get the endpoint from `StandaloneDaemon::local_api_endpoint`, which only
+  returns the descriptor of the process running now, and connect with
+  `LocalApiClient::connect`. After a restart, discover and connect again.
+- Call `subscribe_realtime` before making a change whose event you expect. It
+  waits for the daemon's acknowledgement and for its Sacrum connection.
+- Use `rpc`, or `send_rpc` and `reply` to overlap requests. Events that arrive
+  meanwhile stay buffered for `wait_for_event`; match them by project and
+  entity ID.
+- `DaemonWorld::start_peer_daemon` starts a second daemon with its own home.
+- Errors list frame types, topics and IDs only. Keep credentials and payloads
+  out of the `waiting_for` text and assertion messages.
+
+Run only this feature with
+`VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{local_api.feature}' python3 scripts/acceptance.py daemon`.
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

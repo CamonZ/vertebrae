@@ -1,21 +1,22 @@
 mod steps;
+mod support;
 
 pub(crate) fn id<K>(text: &str) -> vertebrae_core::Id<K> {
     text.parse().expect("Sacrum IDs are UUIDs")
 }
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cucumber::World;
-use tokio::io::AsyncWriteExt;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use vertebrae_core::StepExecution;
 use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 use wiremock::MockServer;
+
+use support::standalone_daemon::StandaloneDaemon;
 
 #[derive(World)]
 #[world(init = Self::new)]
@@ -64,14 +65,19 @@ pub struct DaemonWorld {
     pub scenario_slug: String,
 
     pub vtb_daemon_binary: PathBuf,
-    pub daemon: Option<Child>,
+    pub daemon: Option<StandaloneDaemon>,
+    /// A second daemon with its own home, for scenarios that need two.
+    pub peer_daemon: Option<StandaloneDaemon>,
+    /// Put the account token in new daemon homes, as a signed-in GUI user has.
+    /// The local API needs it to reach Sacrum.
+    pub daemon_has_account_token: bool,
     pub capture_dir: PathBuf,
     pub managed_plugin_root: Option<PathBuf>,
-    pub standalone_home: Option<PathBuf>,
-    pub daemon_log_path: Option<PathBuf>,
     pub typesafe_server: Option<MockServer>,
     /// Credential state observed by the renewal scenarios.
     pub renewal: steps::credential_renewal::RenewalObservations,
+    /// Connections and endpoints used by the local API scenarios.
+    pub local_api: steps::local_api::LocalApiState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -135,15 +141,16 @@ impl DaemonWorld {
             scenario_slug: "scenario".to_string(),
             vtb_daemon_binary,
             daemon: None,
+            peer_daemon: None,
+            daemon_has_account_token: false,
             capture_dir: PathBuf::from(format!(
                 "/tmp/daemon-acc-cap-{}",
                 uuid::Uuid::new_v4().simple()
             )),
             managed_plugin_root: None,
-            standalone_home: None,
-            daemon_log_path: None,
             typesafe_server: None,
             renewal: Default::default(),
+            local_api: Default::default(),
         }
     }
 
@@ -171,33 +178,34 @@ impl DaemonWorld {
             .collect()
     }
 
+    /// Stop the daemon and remove its home.
     pub async fn stop_daemon(&mut self) {
         self.stop_daemon_process().await;
-        if let Some(home) = self.standalone_home.take() {
-            let _ = std::fs::remove_dir_all(home);
-        }
+        self.daemon = None;
     }
 
     /// Stop the running daemon but keep its home and persisted enrollment.
     pub async fn stop_daemon_process(&mut self) {
-        if let Some(mut child) = self.daemon.take() {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+        if let Some(daemon) = &mut self.daemon {
+            daemon.stop().await;
         }
+    }
+
+    pub fn standalone_daemon(&self) -> &StandaloneDaemon {
+        self.daemon.as_ref().expect("standalone daemon is enrolled")
     }
 
     /// Path of `daemon.toml` inside the standalone daemon home (Linux layout).
     pub fn daemon_toml_path(&self) -> PathBuf {
-        self.standalone_home
-            .as_ref()
-            .expect("standalone daemon home configured")
+        self.standalone_daemon()
+            .home()
             .join(".config/vertebrae/daemon.toml")
     }
 
     pub fn daemon_log(&self) -> String {
-        self.daemon_log_path
+        self.daemon
             .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(StandaloneDaemon::log)
             .unwrap_or_default()
     }
 
@@ -238,83 +246,75 @@ impl DaemonWorld {
         projects: &[(&str, &str)],
     ) {
         assert!(self.daemon.is_none(), "daemon already running for scenario");
+        let daemon = self
+            .enroll_daemon_home(daemon_id, enrollment_token, projects)
+            .await;
+        self.managed_plugin_root = Some(daemon.data_dir());
+        self.daemon = Some(daemon);
+    }
 
-        let home = PathBuf::from(format!(
-            "/tmp/daemon-acc-standalone-home-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let cfg_dir = home.join(".config").join("vertebrae");
-        std::fs::create_dir_all(&cfg_dir).expect("create standalone daemon home");
+    async fn enroll_daemon_home(
+        &self,
+        daemon_id: &str,
+        enrollment_token: &str,
+        projects: &[(&str, &str)],
+    ) -> StandaloneDaemon {
         let mut config = format!("[sacrum]\nurl = \"{}\"\n", self.sacrum_url);
+        if self.daemon_has_account_token {
+            config.push_str(&format!("token = \"{}\"\n", self.sacrum_token));
+        }
         for (index, (project_id, project_path)) in projects.iter().enumerate() {
             config.push_str(&format!(
                 "\n[projects.\"project-{index}\"]\nid = \"{project_id}\"\npath = \"{project_path}\"\n"
             ));
         }
         config.push_str(&self.daemon_providers);
-        std::fs::write(cfg_dir.join("config.toml"), config)
-            .expect("write standalone daemon config");
-
-        let managed_plugin_root = home.join(".local/share/vertebrae");
-        let installed_skill = managed_plugin_root.join("skills/acceptance-proof/SKILL.md");
-        std::fs::create_dir_all(installed_skill.parent().expect("skill has parent"))
-            .expect("create installed skill directory");
-        std::fs::write(&installed_skill, "# Acceptance proof\n")
-            .expect("write installed manifestless skill");
-        self.managed_plugin_root = Some(managed_plugin_root);
-
-        let mut enroll = Command::new(&self.vtb_daemon_binary);
-        enroll
-            .args([
-                "enroll",
-                "--endpoint",
-                &self.sacrum_url,
-                "--daemon-id",
-                daemon_id,
-                "--token-stdin",
-            ])
-            .env("HOME", &home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut enroll = enroll.spawn().expect("spawn standalone enrollment");
-        enroll
-            .stdin
-            .take()
-            .expect("standalone enrollment stdin")
-            .write_all(enrollment_token.as_bytes())
-            .await
-            .expect("write standalone enrollment token");
-        let enrollment_output = enroll
-            .wait_with_output()
-            .await
-            .expect("wait for standalone enrollment");
-        assert!(
-            enrollment_output.status.success(),
-            "standalone enrollment failed: stdout={} stderr={}",
-            String::from_utf8_lossy(&enrollment_output.stdout),
-            String::from_utf8_lossy(&enrollment_output.stderr)
-        );
-        self.standalone_home = Some(home);
+        StandaloneDaemon::enroll(
+            &self.vtb_daemon_binary,
+            &self.sacrum_url,
+            daemon_id,
+            enrollment_token,
+            &config,
+        )
+        .await
     }
 
     /// Start `vtb-daemon` against the enrolled home and wait until every
     /// `expected` log line appears. An empty list only waits for spawn.
     pub async fn launch_enrolled_daemon(&mut self, expected: &[String]) {
-        assert!(self.daemon.is_none(), "daemon already running for scenario");
-        let home = self
-            .standalone_home
-            .clone()
-            .expect("standalone daemon is enrolled");
-        let log_path = PathBuf::from(format!(
-            "/tmp/daemon-acc-standalone-{}.log",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let log_stderr = std::fs::File::create(&log_path).expect("create standalone daemon log");
-        let log_stderr_dup = log_stderr.try_clone().expect("dup standalone daemon log");
-        let mut cmd = Command::new(&self.vtb_daemon_binary);
-        cmd.envs(&self.env)
-            .env("HOME", &home)
+        let mut daemon = self.daemon.take().expect("standalone daemon is enrolled");
+        daemon
+            .launch(
+                |command| self.configure_daemon(command, &self.capture_dir),
+                expected,
+            )
+            .await;
+        self.daemon = Some(daemon);
+    }
+
+    /// Enroll and start a second daemon with its own home and mock captures.
+    pub async fn start_peer_daemon(
+        &mut self,
+        daemon_id: &str,
+        enrollment_token: &str,
+        projects: &[(&str, &str)],
+    ) {
+        assert!(self.peer_daemon.is_none(), "peer daemon already running");
+        let mut peer = self
+            .enroll_daemon_home(daemon_id, enrollment_token, projects)
+            .await;
+        let capture_dir = peer.home().join("mock-captures");
+        peer.launch(
+            |command| self.configure_daemon(command, &capture_dir),
+            &Self::registration_logs(projects),
+        )
+        .await;
+        self.peer_daemon = Some(peer);
+    }
+
+    fn configure_daemon(&self, command: &mut Command, capture_dir: &Path) {
+        command
+            .envs(&self.env)
             .env(
                 "CLAUDE_CODE_PATH",
                 std::env::var("CLAUDE_CODE_PATH").unwrap_or_default(),
@@ -324,29 +324,7 @@ impl DaemonWorld {
                 std::env::var("CODEX_PATH").unwrap_or_default(),
             )
             .env("MOCK_OUTPUT_DIR", &self.mock_output_dir)
-            .env("MOCK_CAPTURE_DIR", &self.capture_dir)
-            .env("RUST_LOG", "info")
-            .stdout(Stdio::from(log_stderr_dup))
-            .stderr(Stdio::from(log_stderr))
-            .kill_on_drop(true);
-        let child = cmd.spawn().expect("spawn standalone daemon");
-        self.daemon = Some(child);
-        self.daemon_log_path = Some(log_path.clone());
-
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if Instant::now() >= deadline {
-                self.stop_daemon().await;
-                let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
-                panic!("daemon did not log {expected:?} within 30s. log:\n{tail}");
-            }
-            if let Ok(text) = std::fs::read_to_string(&log_path)
-                && expected.iter().all(|entry| text.contains(entry))
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+            .env("MOCK_CAPTURE_DIR", capture_dir);
     }
 
     pub async fn wait_for_daemon_online(&self, daemon_id: &str) {
@@ -661,6 +639,9 @@ async fn cleanup(world: &mut DaemonWorld) {
     // Stop the daemon first so it can't hold DB locks while we delete tasks
     // and workflows underneath it.
     world.stop_daemon().await;
+    if let Some(mut peer) = world.peer_daemon.take() {
+        peer.stop().await;
+    }
     for daemon_id in world.created_daemon_ids.iter() {
         world.wait_for_daemon_offline(daemon_id).await;
     }
