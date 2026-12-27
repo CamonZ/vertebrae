@@ -17,6 +17,7 @@ pub mod host_writes;
 pub mod local_api;
 pub mod local_chat;
 pub mod mocks;
+pub mod realtime_changes;
 pub mod review_discussions;
 pub mod sessions;
 pub mod setup;

@@ -210,6 +210,21 @@ describe("usePipelineSummary", () => {
     expect(getPipelineSummary).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps counts through a title edit without refetching", async () => {
+    getPipelineSummary.mockResolvedValue({ status: "ok", data: makeSummary(1) });
+    const { result } = renderHook(() => useSyncedSummary(), { wrapper });
+    await waitFor(() => { expect(stepAt(result.current.summary)?.task_counts.ticket).toBe(1); });
+
+    emitTask({
+      change_type: "Updated",
+      task: createMockTask({ id: "task-1", title: "Edited", current_step_id: "step-1", workflow_id: "workflow-1", level: "ticket" }),
+    });
+    // The later creation counts once, so the edit before it counted for nothing.
+    emitTask({ task_id: "task-2" });
+    await waitFor(() => { expect(stepAt(result.current.summary)?.task_counts.ticket).toBe(2); });
+    expect(getPipelineSummary).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves pure step movement to semantic event and refetches combined bucket+step updates", async () => {
     getPipelineSummary
       .mockResolvedValueOnce({ status: "ok", data: makeSummary(1, 0) })

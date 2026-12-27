@@ -144,6 +144,31 @@ the saved thread and conversation records, and how a discussion's agent is
 started and resumed. Each scenario restarts the daemon and reads the records
 back. The `selection_discussions_*` GUI features keep what needs the renderer:
 selection, markers, stale notes, drafts, Settings and reopening.
+`crates/daemon-acceptance/tests/features/realtime_changes.feature` subscribes
+before each task, workflow, step and TaskRun change made with the CLI, waits for
+the event of that project and entity, and compares it with fresh daemon and CLI
+reads. Pipeline counts are read only after the matching event, so a count that
+stays the same still needs an update to have arrived. `SacrumLink` relays a
+daemon's connection to Sacrum and can cut it to force a reconnect.
+
+Put new realtime checks in the cheapest suite that can fail for the reason:
+
+- What an event carries, and whether it agrees with stored state: the daemon
+  feature above.
+- How the list, board, pipeline or a detail panel shows an event:
+  `crates/gui/src/components/realtimeSurfaces.test.tsx`, which renders the real
+  views and replaces only daemon commands and events.
+- Whether events reach a view in the running app: one GUI journey per path. Do
+  not add one per change type.
+
+| GUI journey | Browser failure only it catches |
+|---|---|
+| `tasks_side_panel_delete` (delete) | A task created elsewhere never reaches the open list, or the panel's menu, confirmation and delete request fail in the webview |
+| `realtime_task_delete_board` | Task events stop reaching the mounted board, which reads through its own queries |
+| `pipeline_step_realtime` | The webview's layout worker does not redraw the canvas for a new workflow or step |
+| `pipeline_counts_realtime` | Live run events do not move the active count on the drawn canvas |
+| `realtime_step_panel_update` (name) | Step events do not reach an open Atlas panel opened by clicking the canvas |
+| `realtime_task_run_update_task_detail` | Run events do not swap the Run and Stop controls in an open task panel |
 
 `local_chat.feature` and `local_chat_titles.feature` use that driver with two
 projects and both provider mocks. They cover working directories, delayed
