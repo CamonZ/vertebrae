@@ -259,7 +259,7 @@ fn cdc_deduplication_follows_the_cache_and_is_bounded_to_one_observer() {
 #[test]
 fn replayed_cdc_recreates_a_reset_catalog_in_the_same_observer() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("catalog.json");
+    let path = directory.path().join(crate::account_catalog::TEST_DOCUMENT);
     let id = Uuid::new_v4();
     let entity = EntityKey::Thread(ThreadId(id));
     let key = (path.clone(), "project".into(), id);
@@ -267,7 +267,7 @@ fn replayed_cdc_recreates_a_reset_catalog_in_the_same_observer() {
 
     for (iteration, expected) in [true, false, true].into_iter().enumerate() {
         if iteration == 2 {
-            fs::remove_file(&path).unwrap();
+            save(&path, &Catalog::default()).unwrap();
         }
         let mut store = DurableCatalog::load(path.clone()).unwrap();
         let revision = store
@@ -333,7 +333,9 @@ async fn only_an_acknowledged_tombstone_releases_an_anchor() {
         .entry("project".into())
         .or_default()
         .insert(id, "/linked-checkout".into());
-    let catalog_path = project_directory.path().join("catalog.json");
+    let catalog_path = project_directory
+        .path()
+        .join(crate::account_catalog::TEST_DOCUMENT);
     let _ = enqueue_entity(&mut catalog, "project", &key, json!({"deleted": true}));
     save(&catalog_path, &catalog).unwrap();
     let mut store = DurableCatalog::load(catalog_path.clone()).unwrap();
@@ -392,7 +394,7 @@ async fn recovery_restores_paginated_threads_and_ignores_stale_or_duplicate_even
         project_id: "project".into(),
     });
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut store = DurableCatalog::load(path.clone()).unwrap();
 
     exchange(&client, "project", "machine", &mut store)
@@ -417,7 +419,9 @@ async fn recovery_restores_paginated_threads_and_ignores_stale_or_duplicate_even
         .unwrap()
         .tombstoned());
 
-    let before = fs::read(&path).unwrap();
+    let before = crate::account_catalog::transport_read(&path)
+        .unwrap()
+        .unwrap();
     for (id, revision) in [(live.clone(), 1), (live, 2), (deleted.clone(), 3)] {
         assert!(!apply_entry(
             &mut recovered,
@@ -430,7 +434,12 @@ async fn recovery_restores_paginated_threads_and_ignores_stale_or_duplicate_even
         )
         .unwrap());
     }
-    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(
+        crate::account_catalog::transport_read(&path)
+            .unwrap()
+            .unwrap(),
+        before
+    );
 
     let _ = recovered
         .apply(|catalog| enqueue_entity(catalog, "project", &deleted, json!({"deleted": false})));

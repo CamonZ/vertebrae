@@ -7,7 +7,7 @@ mod projects;
 mod sacrum;
 mod settings;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{RwLock, broadcast, watch};
@@ -36,6 +36,7 @@ pub struct LocalServerState {
     pub active_project_id: RwLock<Option<String>>,
     pub active_project_path: RwLock<Option<String>>,
     pub path_authorizer: PathAuthorizer,
+    realtime_connected: AtomicBool,
     pub realtime_tx: broadcast::Sender<RealtimeUpdate>,
     pub review_event_tx: broadcast::Sender<WsEventPayload>,
     auth_machine: Mutex<LocalServerAuthMachine>,
@@ -60,6 +61,7 @@ impl LocalServerState {
             active_project_id: RwLock::new(None),
             active_project_path: RwLock::new(None),
             path_authorizer,
+            realtime_connected: AtomicBool::new(false),
             realtime_tx,
             review_event_tx,
             auth_machine: Mutex::new(LocalServerAuthMachine::new()),
@@ -231,13 +233,24 @@ impl LocalServerState {
     }
 }
 
+pub async fn dispatch(
+    state: &LocalServerState,
+    request: LocalServerRequest,
+) -> LocalServerResponse {
+    vertebrae_chat_runtime::account_catalog::with_catalog_store(
+        state.local_host.manager().local_store(),
+        dispatch_inner(state, request),
+    )
+    .await
+}
+
 /// Dispatch a typed `LocalServerRequest` to its domain handler.
 #[expect(
     clippy::too_many_lines,
     clippy::cognitive_complexity,
     reason = "Flat exhaustive RPC dispatch table keeps wildcard_enum_match_arm enforced across every LocalServerRequest variant."
 )]
-pub async fn dispatch(
+async fn dispatch_inner(
     state: &LocalServerState,
     request: LocalServerRequest,
 ) -> LocalServerResponse {
@@ -424,7 +437,7 @@ pub async fn dispatch(
         LocalServerRequest::SetCurrentProject { project_id } => {
             projects::set_current_project(state, &project_id).await
         }
-        LocalServerRequest::RemoveProject { slug } => projects::remove_project(&slug),
+        LocalServerRequest::RemoveProject { slug } => projects::remove_project(state, &slug).await,
         LocalServerRequest::GetSacrumConfigStatus => projects::sacrum_config_status(),
         LocalServerRequest::SaveSacrumSettings { url, token } => {
             projects::save_sacrum_settings(state, &url, token.as_deref()).await
@@ -764,7 +777,7 @@ async fn realtime_status(state: &LocalServerState) -> Result<LocalServerResult, 
     let session = state.session_info().await;
     Ok(LocalServerResult::RealtimeStatus(RealtimeStatusPayload {
         workflow_host_phase: session.workflow_host_phase,
-        connected: wf.can_execute_workflows(),
+        connected: state.realtime_connected.load(Ordering::Acquire),
         daemon_id: wf.daemon_id().map(ToOwned::to_owned),
     }))
 }

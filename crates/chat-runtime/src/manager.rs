@@ -299,7 +299,7 @@ impl LocalChatSessionManager {
 
     /// Returns whether a SQLite WAL [`crate::store::LocalChatStore`] is attached.
     #[must_use]
-    pub(crate) fn local_store(&self) -> Option<crate::store::LocalChatStore> {
+    pub fn local_store(&self) -> Option<crate::store::LocalChatStore> {
         self.store.clone()
     }
 

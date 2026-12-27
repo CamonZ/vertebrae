@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
+import { localServerRpcResult } from "../../localServerClient";
 import {
   act,
   cleanup,
@@ -15,6 +15,10 @@ import type { Artifact } from "../../bindings";
 import { useUIStore } from "../../stores/uiStore";
 import { ArtifactPanelHost } from "./ArtifactPanelHost";
 
+vi.mock("../../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../localServerClient")>()),
+  localServerRpcResult: vi.fn(),
+}));
 vi.mock("../shared/PanelCode", () => ({
   PanelCode: ({
     source,
@@ -72,14 +76,17 @@ function respond(
 }
 
 function backend(created: Artifact | null = null) {
-  vi.mocked(invoke).mockImplementation((command, args) =>
-    Promise.resolve(respond(command, args as Record<string, unknown>, created))
+  vi.mocked(localServerRpcResult).mockImplementation((op, args) =>
+    Promise.resolve({
+      status: "ok" as const,
+      data: respond(op, args ?? {}, created),
+    })
   );
 }
 
 function invocations(command: string): Invocation[] {
   return vi
-    .mocked(invoke)
+    .mocked(localServerRpcResult)
     .mock.calls.filter(([name]) => name === command) as Invocation[];
 }
 
@@ -105,7 +112,7 @@ const saveButton = () => screen.getByTestId("artifact-save");
 
 describe("editing artifacts in the side panel", () => {
   beforeEach(() => {
-    vi.mocked(invoke).mockReset();
+    vi.mocked(localServerRpcResult).mockReset();
     useUIStore.getState().resetEntityPanel();
   });
 
@@ -140,7 +147,7 @@ describe("editing artifacts in the side panel", () => {
       expect(invocations("update_artifact")).toHaveLength(1);
     });
     expect(invocations("update_artifact")[0]?.[1]).toMatchObject({
-      artifactId: payload.id,
+      artifact_id: payload.id,
       body: '{"tree": {"leaf": true}}',
     });
     expect(screen.queryByTestId("artifact-unsaved")).not.toBeInTheDocument();
@@ -203,7 +210,7 @@ describe("editing artifacts in the side panel", () => {
     await waitFor(() => {
       expect(invocations("create_artifact")).toHaveLength(1);
     });
-    expect(invocations("create_artifact")[0]?.[1].artifact).toMatchObject({
+    expect(invocations("create_artifact")[0]?.[1]).toMatchObject({
       filename: "notes.md",
       body: "# Notes",
       attachment: { kind: "task", task_id: "ticket" },

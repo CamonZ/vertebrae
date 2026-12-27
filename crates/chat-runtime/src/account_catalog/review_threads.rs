@@ -219,7 +219,7 @@ async fn open_thread_change_store(
     ctx: &CatalogContext<'_>,
     connection_id: &str,
     change: &ReviewThreadChange,
-) -> Result<Option<(std::path::PathBuf, DurableCatalog)>, CommandError> {
+) -> Result<Option<(CatalogAccess, std::path::PathBuf, DurableCatalog)>, CommandError> {
     let Some(access) = CatalogAccess::open(ctx).await? else {
         return Ok(None);
     };
@@ -233,7 +233,7 @@ async fn open_thread_change_store(
         return Ok(None);
     };
     let store = DurableCatalog::load(path.clone())?;
-    Ok(Some((path, store)))
+    Ok(Some((access, path, store)))
 }
 
 pub async fn apply_review_thread_change(
@@ -243,7 +243,8 @@ pub async fn apply_review_thread_change(
     change: ReviewThreadChange,
     deleted: bool,
 ) -> Result<CatalogSideEffects, CommandError> {
-    let Some((path, mut store)) = open_thread_change_store(ctx, connection_id, &change).await?
+    let Some((_access, path, mut store)) =
+        open_thread_change_store(ctx, connection_id, &change).await?
     else {
         return Ok(CatalogSideEffects::default());
     };

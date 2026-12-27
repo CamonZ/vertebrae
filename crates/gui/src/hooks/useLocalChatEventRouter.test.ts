@@ -3,7 +3,20 @@ import { commands } from "../bindings";
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import { beforeEach, expect, it, vi, afterEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import { emit, listen } from "@tauri-apps/api/event";
+import { subscribeLocalServerEvent } from "../localServerClient";
+vi.mock("../localServerClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../localServerClient")>();
+  const subscribe = vi.fn();
+  return {
+    ...actual,
+    subscribeLocalServerEvent: subscribe,
+    makeLocalServerEvent: (name: string) => ({
+      listen: (cb: (event: { event: string; id: number; payload: unknown }) => void) =>
+        subscribe(name, cb) as Promise<() => void>,
+    }),
+  };
+});
+import { emit } from "@tauri-apps/api/event";
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(), emit: vi.fn().mockResolvedValue(undefined) }));
 import * as route from "./useLocalChatEventRouter";
 
@@ -92,11 +105,11 @@ it("routes scoped child tools, file edits, and questions/approvals with scope & 
 
 it("shares listener registrations, unwinds partial failures, and recovers with a fresh owner", async () => {
   const stop = vi.fn();
-  const listener = vi.mocked(listen).mockImplementation((name) => Promise.resolve(name === "local-chat-text-event" ? stop : () => {}));
+  const listener = vi.mocked(subscribeLocalServerEvent).mockImplementation((name) => Promise.resolve(name === "chat:text" ? stop : () => {}));
   const a = renderHook(route.useLocalChatEventRouter);
   const b = renderHook(route.useLocalChatEventRouter);
   await waitFor(() => { expect(emit).toHaveBeenCalledWith("local-chat-owners", [id]); });
-  expect(listener.mock.calls.filter(([name]) => name === "local-chat-text-event")).toHaveLength(1);
+  expect(listener.mock.calls.filter(([name]) => name === "chat:text")).toHaveLength(1);
   a.unmount();
   expect(stop).not.toHaveBeenCalled();
   b.unmount();
@@ -104,17 +117,17 @@ it("shares listener registrations, unwinds partial failures, and recovers with a
 
   stop.mockClear();
   const report = vi.spyOn(console, "error").mockImplementation(() => {});
-  listener.mockImplementation((name) => name === "local-chat-session-init-event" ? Promise.reject(new Error("offline")) : Promise.resolve(name === "local-chat-text-event" ? stop : () => {}));
+  listener.mockImplementation((name) => name === "chat:session_init" ? Promise.reject(new Error("offline")) : Promise.resolve(name === "chat:text" ? stop : () => {}));
   const failed = renderHook(route.useLocalChatEventRouter);
   await waitFor(() => { expect(report).toHaveBeenCalledWith("Could not subscribe to local chat", expect.any(Error)); });
   failed.unmount();
   expect(stop).toHaveBeenCalledTimes(1);
 
   stop.mockClear();
-  listener.mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(() => {});
+  listener.mockReset().mockImplementation(() => Promise.resolve(() => {})).mockRejectedValueOnce(new Error("offline"));
   const old = renderHook(route.useLocalChatEventRouter);
-  await waitFor(() => { expect(report).toHaveBeenCalledTimes(2); });
-  listener.mockImplementation((name) => Promise.resolve(name === "local-chat-text-event" ? stop : () => {}));
+  await waitFor(() => { expect(report.mock.calls.filter(([msg]) => msg === "Could not subscribe to local chat")).toHaveLength(2); });
+  listener.mockImplementation((name) => Promise.resolve(name === "chat:text" ? stop : () => {}));
   const next = renderHook(route.useLocalChatEventRouter);
   old.unmount();
   const shared = renderHook(route.useLocalChatEventRouter);
@@ -122,7 +135,7 @@ it("shares listener registrations, unwinds partial failures, and recovers with a
   expect(stop).not.toHaveBeenCalled();
   shared.unmount();
   await waitFor(() => { expect(stop).toHaveBeenCalledTimes(1); });
-  expect(listener.mock.calls.filter(([name]) => name === "local-chat-text-event")).toHaveLength(2);
+  expect(listener.mock.calls.filter(([name]) => name === "chat:text")).toHaveLength(2);
 });
 
 it("manages steering queue reservation, failure release, stale/newer turns, and duplicate rejection", async () => {

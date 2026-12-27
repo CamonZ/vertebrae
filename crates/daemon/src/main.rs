@@ -228,7 +228,7 @@ type RealtimeBridge = (
 );
 
 fn start_realtime_bridge(
-    realtime_tx: tokio::sync::broadcast::Sender<vertebrae_sacrum_realtime::RealtimeUpdate>,
+    state: Arc<vertebrae_daemon::local_server::LocalServerState>,
 ) -> Option<RealtimeBridge> {
     if matches!(
         vertebrae_daemon::enrollment_status(),
@@ -254,14 +254,17 @@ fn start_realtime_bridge(
     }
     let mut client = vertebrae_sacrum_realtime::AccountRealtimeClient::new(url, token);
     let mut rx = client.subscribe();
+    let observations = vertebrae_chat_runtime::account_catalog::ReviewThreadObservations::default();
     client.connect();
     let task = tokio::spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(update) => {
-                    let _ = realtime_tx.send(update);
+                    state.process_realtime(update, &observations).await;
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    state.recover_catalog().await
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
@@ -279,7 +282,13 @@ async fn bind_local_server(
     ),
     Box<dyn std::error::Error>,
 > {
-    let config = vertebrae_daemon::local_server::LocalServerConfig::new().with_data_dir(data_dir);
+    let mut config =
+        vertebrae_daemon::local_server::LocalServerConfig::new().with_data_dir(data_dir);
+    if let Ok(extra) = std::env::var("VTB_LOCAL_SERVER_ALLOWED_ORIGINS") {
+        for origin in extra.split(',').map(str::trim).filter(|o| !o.is_empty()) {
+            config = config.with_allowed_origin(origin);
+        }
+    }
     #[cfg(unix)]
     let authorizer = configured_project_authorizer();
     #[cfg(not(unix))]
@@ -291,7 +300,7 @@ async fn bind_local_server(
         authorizer,
     ));
     let _ = state.reload_sacrum_client(None).await;
-    let realtime_bridge = start_realtime_bridge(state.realtime_tx.clone());
+    let realtime_bridge = start_realtime_bridge(state.clone());
     let server = vertebrae_daemon::local_server::LocalServer::bind(state).await?;
     tracing::info!(
         http_url = %server.http_url(),

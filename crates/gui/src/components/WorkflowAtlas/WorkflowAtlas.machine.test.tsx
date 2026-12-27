@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import { invoke } from "@tauri-apps/api/core";
+import { localServerRpcResult } from "../../localServerClient";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PipelineStep, PipelineSummary } from "../../bindings";
 import { useUIStore } from "../../stores/uiStore";
@@ -7,6 +7,10 @@ import { fireEvent, render, screen, waitFor } from "../../test/test-utils";
 import { step, workflow } from "./adapter/machineFlow.fixture";
 import { WorkflowAtlas } from "./WorkflowAtlas";
 
+vi.mock("../../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../localServerClient")>()),
+  localServerRpcResult: vi.fn(),
+}));
 vi.mock("./RunConsole", () => ({ RunConsole: () => null }));
 vi.mock("../KanbanBoard", () => ({
   KanbanBoard: ({ factoryName }: { factoryName: unknown }) => (
@@ -71,7 +75,7 @@ beforeEach(() => {
   useUIStore.getState().resetPanelLayout();
   useUIStore.getState().resetEntityPanel();
   useUIStore.getState().setFactoryName(null);
-  vi.mocked(invoke).mockResolvedValue(null);
+  vi.mocked(localServerRpcResult).mockResolvedValue({ status: "ok", data: null });
   mockSummary.mockReturnValue({ summary: makeFactorySummary(), isLoading: false, error: null });
 });
 
@@ -213,10 +217,14 @@ describe("WorkflowAtlas machine integration", () => {
     mockSummary.mockReturnValue({ summary, isLoading: false, error: null });
 
     const settle = new Map<string, (value: unknown) => void>();
-    vi.mocked(invoke).mockImplementation((command, args) =>
-      command === "get_step"
-        ? new Promise((resolve) => { settle.set((args as { stepId: string }).stepId, resolve); })
-        : Promise.resolve(null),
+    vi.mocked(localServerRpcResult).mockImplementation((op, args) =>
+      op === "get_step"
+        ? new Promise((resolve) => {
+            settle.set((args as { step_id: string }).step_id, (value) => {
+              resolve({ status: "ok", data: value });
+            });
+          })
+        : Promise.resolve({ status: "ok", data: null }),
     );
 
     render(<WorkflowAtlas />);

@@ -62,20 +62,19 @@ async fn initialize_prepared_project_directory(world: &mut GuiWorld) {
         .execute_async(
             r#"
                 const done = arguments[arguments.length - 1];
-                const internals = window.__TAURI_INTERNALS__;
-                if (!internals || typeof internals.invoke !== "function") {
-                    done({ error: "Tauri invoke API was not available" });
-                    return;
-                }
-                internals.invoke("initialize_project", {
-                    path: arguments[0],
-                    name: null,
-                    numbering: { key_prefix: null, number_existing: false },
-                })
-                    .then(async project => {
-                        await internals.invoke("set_current_project", { slug: project.slug });
-                        done({ slug: project.slug });
-                    })
+                import("/src/localServerClient.ts")
+                    .then(({ localServerRpc }) =>
+                        localServerRpc("initialize_project", {
+                            path: arguments[0],
+                            name: null,
+                            numbering: { key_prefix: null, number_existing: false },
+                        }).then(async project => {
+                            await localServerRpc("set_current_project", {
+                                project_id: project.project_id,
+                            });
+                            done({ slug: project.slug });
+                        })
+                    )
                     .catch(error => done({ error: String(error) }));
             "#,
             vec![serde_json::Value::String(

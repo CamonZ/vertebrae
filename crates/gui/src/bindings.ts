@@ -5,6 +5,24 @@
 
 /** user-defined commands **/
 
+import {
+  localServerRpcResult,
+  localServerRpcWithFallback,
+  makeLocalServerEvent,
+  ensureLocalServerWebSocket,
+  stopLocalServerWebSocket,
+} from "./localServerClient";
+
+async function localServerReviewAnchorResult<T>(
+  op: string,
+  params?: Record<string, unknown>,
+): Promise<Result<T, ReviewAnchorError>> {
+  const res = await localServerRpcResult<T>(op, params);
+  if (res.status === "error") {
+    return { status: "error", error: res.error.message as ReviewAnchorError };
+  }
+  return res;
+}
 
 export const commands = {
 /**
@@ -18,47 +36,30 @@ async greet(name: string) : Promise<string> {
  * Get the list of saved projects
  */
 async getProjects() : Promise<Result<SavedProject[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_projects") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_projects", undefined) as Promise<Result<SavedProject[], CommandError>>;
 },
 /**
  * Read the shared Sacrum settings state without exposing the API token.
  */
 async sacrumConfigStatus() : Promise<Result<SacrumConfigStatus, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("sacrum_config_status") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcWithFallback(
+        "get_sacrum_config_status",
+        undefined,
+        () => TAURI_INVOKE("sacrum_config_status"),
+    ) as Result<SacrumConfigStatus, CommandError>;
 },
 async getSharedSettings() : Promise<Result<SharedSettings, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_shared_settings") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_shared_settings", undefined) as Promise<Result<SharedSettings, CommandError>>;
 },
 async saveSharedSettings(revision: string, edit: SettingsEdit) : Promise<Result<SharedSettings, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_shared_settings", { revision, edit }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_shared_settings", { revision: revision, edit: edit }) as Promise<Result<SharedSettings, CommandError>>;
 },
 async saveSacrumSettings(url: string, token: string) : Promise<Result<SacrumConfigStatus, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_sacrum_settings", { url, token }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcWithFallback(
+        "save_sacrum_settings",
+        { url: url, token: token },
+        () => TAURI_INVOKE("save_sacrum_settings", { url, token }),
+    ) as Result<SacrumConfigStatus, CommandError>;
 },
 /**
  * Provision or adopt the local Sacrum backend and persist its generated
@@ -96,44 +97,19 @@ async adoptLocalBackend(confirmed: boolean) : Promise<Result<LocalBackendAdoptio
  * Initialize a local project from the GUI without shelling out to `vtb init`.
  */
 async initializeProject(path: string, name: string | null, numbering: TicketNumbering) : Promise<Result<InitializeProjectResult, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("initialize_project", { path, name, numbering }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("initialize_project", { path: path, name: name, numbering: numbering }) as Promise<Result<InitializeProjectResult, CommandError>>;
 },
 async checkProjectName(path: string, name: string) : Promise<Result<ProjectNameCheck, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("check_project_name", { path, name }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("check_project_name", { path: path, name: name }) as Promise<Result<ProjectNameCheck, CommandError>>;
 },
 async listBackendProjects() : Promise<Result<BackendProject[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_backend_projects") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_backend_projects", undefined) as Promise<Result<BackendProject[], CommandError>>;
 },
 async getProjectNumbering(projectId: string) : Promise<Result<ProjectNumbering, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_project_numbering", { projectId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_project_numbering", { project_id: projectId }) as Promise<Result<ProjectNumbering, CommandError>>;
 },
 async setProjectKeyPrefix(projectId: string, keyPrefix: string | null) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_project_key_prefix", { projectId, keyPrefix }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("set_project_key_prefix", { project_id: projectId, key_prefix: keyPrefix }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Remove a project from the saved list
@@ -142,67 +118,58 @@ async setProjectKeyPrefix(projectId: string, keyPrefix: string | null) : Promise
  * is the currently selected project, clears the selection and services.
  */
 async removeProject(slug: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_project", { slug }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("remove_project", { slug: slug }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Get the currently selected project slug
  */
 async getCurrentProject() : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_current_project") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const res = await localServerRpcResult<{ slug: string } | null>("get_current_project");
+    if (res.status === "error") return res;
+    return { status: "ok", data: res.data ? res.data.slug : null };
 },
 /**
  * Read the authenticated selection atomically from the configured client.
  */
 async getCurrentProjectScope() : Promise<Result<ProjectScope | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_current_project_scope") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_current_project_scope", undefined) as Promise<Result<ProjectScope | null, CommandError>>;
 },
 /**
  * Get the currently selected project's git root path
  */
 async getCurrentProjectPath() : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_current_project_path") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_current_project_path", undefined) as Promise<Result<string | null, CommandError>>;
 },
 /**
  * Select a project and report whether it shares the previous authenticated connection.
  */
 async setCurrentProject(slug: string | null) : Promise<Result<ProjectSelection, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_current_project", { slug }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    if (!slug) {
+        return { status: "ok", data: { scope: null, same_connection: false } };
+    }
+    const prevScopeRes = await localServerRpcResult<ProjectScope | null>("get_current_project_scope");
+    const prevConn = prevScopeRes.status === "ok" ? (prevScopeRes.data?.connection_id ?? null) : null;
+    const listRes = await localServerRpcResult<{ slug: string; project_id: string }[]>("list_projects");
+    if (listRes.status === "error") return listRes;
+    const matched = listRes.data.find((p) => p.slug === slug || p.project_id === slug);
+    if (!matched) {
+        return { status: "error", error: { message: `Project not found: ${slug}` } };
+    }
+    const setRes = await localServerRpcResult("set_current_project", { project_id: matched.project_id });
+    if (setRes.status === "error") return setRes;
+    const scopeRes = await localServerRpcResult<ProjectScope | null>("get_current_project_scope");
+    if (scopeRes.status === "error") return scopeRes;
+    const nextConn = scopeRes.data?.connection_id ?? null;
+    return {
+        status: "ok",
+        data: { scope: scopeRes.data, same_connection: prevConn !== null && prevConn === nextConn },
+    };
 },
 /**
  * Check if a project is currently selected and database is connected
  */
 async hasProjectSelected() : Promise<Result<boolean, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("has_project_selected") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("has_project_selected", undefined) as Promise<Result<boolean, CommandError>>;
 },
 /**
  * List tasks with optional filters
@@ -210,12 +177,7 @@ async hasProjectSelected() : Promise<Result<boolean, CommandError>> {
  * Returns a list of task summaries matching the filter criteria.
  */
 async listTasks(filter: TaskFilterOptions | null, scope: ProjectScope | null) : Promise<Result<Task[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_tasks", { filter, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_tasks", undefined) as Promise<Result<Task[], CommandError>>;
 },
 /**
  * List tasks that are ready to be worked on.
@@ -225,133 +187,73 @@ async listTasks(filter: TaskFilterOptions | null, scope: ProjectScope | null) : 
  * out here, exactly as the CLI does.
  */
 async listReady() : Promise<Result<Task[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_ready") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_ready_tasks", undefined) as Promise<Result<Task[], CommandError>>;
 },
 /**
  * Get a single task by ID with its relations
  *
  * Returns the full task details.
  */
-async getTask(id: string, scope: ProjectScope | null) : Promise<Result<Task, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task", { id, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async getTask(id: string, _scope: ProjectScope | null) : Promise<Result<Task, CommandError>> {
+    return await localServerRpcResult("get_task", { task_id: id }) as Result<Task, CommandError>;
 },
 /**
  * List artifact files in the active project.
  */
 async listProjectArtifacts(scope: ProjectScope | null) : Promise<Result<Artifact[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_project_artifacts", { scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_project_artifacts", undefined) as Promise<Result<Artifact[], CommandError>>;
 },
-async createArtifact(artifact: NewArtifact, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_artifact", { artifact, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async createArtifact(artifact: NewArtifact, _scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
+    return await localServerRpcResult("create_artifact", { filename: artifact.filename, body: artifact.body, attachment: artifact.attachment, metadata: artifact.metadata, logical_name: null }) as Result<Artifact, CommandError>;
 },
 async updateArtifact(artifactId: string, body: string, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("update_artifact", { artifactId, body, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("update_artifact", { artifact_id: artifactId, body: body }) as Promise<Result<Artifact, CommandError>>;
 },
 /**
  * Promote a chat statechart fence to an artifact attached to its ticket.
  */
 async saveStatechartArtifact(body: string, ticketId: string, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_statechart_artifact", { body, ticketId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_statechart_artifact", { body: body, ticket_id: ticketId }) as Promise<Result<Artifact, CommandError>>;
 },
 /**
  * Promote a chat flow fence (JSON or YAML spec) to an artifact attached to
  * its ticket.
  */
 async saveFlowArtifact(body: string, ticketId: string, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_flow_artifact", { body, ticketId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_flow_artifact", { body: body, ticket_id: ticketId }) as Promise<Result<Artifact, CommandError>>;
 },
 /**
  * Read-only presentation projections for artifact entity links. Root artifact
  * reads have no attachment metadata, and Project.artifacts omits task links.
  */
 async listArtifactPresentations(scope: ProjectScope | null) : Promise<Result<Artifact[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_artifact_presentations", { scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_artifact_presentations", undefined) as Promise<Result<Artifact[], CommandError>>;
 },
 /**
  * Resolve a project or task attachment by ID in the active project.
  * Returns no artifact when the ID is missing from both associations.
  */
 async findArtifactPresentation(artifactId: string, scope: ProjectScope | null) : Promise<Result<Artifact | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("find_artifact_presentation", { artifactId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("find_artifact_presentation", { artifact_id: artifactId }) as Promise<Result<Artifact | null, CommandError>>;
 },
 /**
  * List artifact files attached to one task.
  */
 async listTaskArtifacts(taskId: string, scope: ProjectScope | null) : Promise<Result<Artifact[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_task_artifacts", { taskId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_task_artifacts", { task_id: taskId }) as Promise<Result<Artifact[], CommandError>>;
 },
 /**
  * Read one page of the active project's notification history, oldest first,
  * starting strictly after the `(after_inserted_at, after_id)` cursor.
  */
 async listProjectNotifications(afterInsertedAt: string | null, afterId: string | null, limit: number | null, unreadOnly: boolean) : Promise<Result<NotificationPage, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_project_notifications", { afterInsertedAt, afterId, limit, unreadOnly }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_notifications", { after_inserted_at: afterInsertedAt, after_id: afterId, limit: limit, unread_only: unreadOnly }) as Promise<Result<NotificationPage, CommandError>>;
 },
 /**
  * Mark notifications read in Sacrum and return the ones that are now read.
  */
 async markNotificationsRead(ids: string[]) : Promise<Result<Notification[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("mark_notifications_read", { ids }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("mark_notifications_read", { ids: ids }) as Promise<Result<Notification[], CommandError>>;
 },
 /**
  * Set the parent task
@@ -360,12 +262,7 @@ async markNotificationsRead(ids: string[]) : Promise<Result<Notification[], Comm
  * Validates that both tasks exist.
  */
 async setParent(scope: ProjectScope, taskId: string, parentId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_parent", { scope, taskId, parentId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("set_task_parent", { task_id: taskId, parent_id: parentId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Remove the parent task
@@ -373,12 +270,7 @@ async setParent(scope: ProjectScope, taskId: string, parentId: string) : Promise
  * Removes the parent relationship from the given task, making it a root task.
  */
 async removeParent(scope: ProjectScope, taskId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_parent", { scope, taskId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("remove_task_parent", { task_id: taskId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Add a dependency relationship
@@ -387,12 +279,7 @@ async removeParent(scope: ProjectScope, taskId: string) : Promise<Result<null, C
  * Validates that both tasks exist and that adding the dependency won't create a cycle.
  */
 async addDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("add_dependency", { scope, taskId, dependsOnId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("add_task_dependency", { task_id: taskId, blocker_id: dependsOnId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Remove a dependency relationship
@@ -400,12 +287,7 @@ async addDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : 
  * Removes a dependency from the given task (the task is no longer blocked by this dependency).
  */
 async removeDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_dependency", { scope, taskId, dependsOnId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("remove_task_dependency", { task_id: taskId, blocker_id: dependsOnId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Replace the full dependency set for a task
@@ -413,12 +295,7 @@ async removeDependency(scope: ProjectScope, taskId: string, dependsOnId: string)
  * Saves picker changes atomically instead of issuing one mutation per add/remove.
  */
 async syncDependencies(scope: ProjectScope, taskId: string, dependsOnIds: string[]) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("sync_dependencies", { scope, taskId, dependsOnIds }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("sync_dependencies", { task_id: taskId, depends_on_ids: dependsOnIds }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Create a new task with the given title, optional description, level, and parent task
@@ -426,26 +303,28 @@ async syncDependencies(scope: ProjectScope, taskId: string, dependsOnIds: string
  * Returns the ID of the newly created task.
  * Validates that parent task exists if specified.
  */
-async createTask(scope: ProjectScope, title: string, description: string | null, level: string | null, parentId: string | null) : Promise<Result<string, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_task", { scope, title, description, level, parentId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async createTask(_scope: ProjectScope, title: string, description: string | null, level: string | null, parentId: string | null) : Promise<Result<string, CommandError>> {
+    return await localServerRpcResult("create_task", {
+        request: { title, description, level, priority: null, tags: [], parent_id: parentId },
+    }) as Result<string, CommandError>;
 },
 /**
  * Update a task with multiple fields
  *
  * Specify only the fields you want to update. Omitted fields remain unchanged.
  */
-async updateTask(scope: ProjectScope, taskId: string, options: UpdateTaskOptions) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("update_task", { scope, taskId, options }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async updateTask(_scope: ProjectScope, taskId: string, options: UpdateTaskOptions) : Promise<Result<null, CommandError>> {
+    const request: Record<string, unknown> = {
+        title: options.title,
+        level: options.level,
+        archived: options.archived,
+        add_tags: options.add_tags ?? [],
+        remove_tags: options.remove_tags ?? [],
+        worktree: options.worktree,
+    };
+    if ("description" in options) request.description = options.description ?? null;
+    if ("priority" in options) request.priority = options.priority ?? null;
+    return await localServerRpcResult("update_task", { task_id: taskId, request }) as Result<null, CommandError>;
 },
 /**
  * Assign a workflow to a task
@@ -453,12 +332,7 @@ async updateTask(scope: ProjectScope, taskId: string, options: UpdateTaskOptions
  * Associates the given workflow with the task for workflow state management.
  */
 async assignWorkflow(scope: ProjectScope, taskId: string, workflowId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("assign_workflow", { scope, taskId, workflowId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("assign_workflow", { task_id: taskId, workflow_id: workflowId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Delete a task with optional cascade delete for child tasks
@@ -469,12 +343,7 @@ async assignWorkflow(scope: ProjectScope, taskId: string, workflowId: string) : 
  * This operation is atomic - either fully succeeds or fully fails.
  */
 async deleteTask(scope: ProjectScope, taskId: string, cascade: boolean) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_task", { scope, taskId, cascade }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("delete_task", { task_id: taskId, cascade: cascade }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Add a section to a task
@@ -484,12 +353,7 @@ async deleteTask(scope: ProjectScope, taskId: string, cascade: boolean) : Promis
  * The order is assigned by Sacrum.
  */
 async addSection(scope: ProjectScope, taskId: string, sectionType: string, content: string | null) : Promise<Result<Section, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("add_section", { scope, taskId, sectionType, content }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("add_task_section", { task_id: taskId, section_type: sectionType, content: content }) as Promise<Result<Section, CommandError>>;
 },
 /**
  * Edit a section's content by its ordinal (position)
@@ -497,28 +361,13 @@ async addSection(scope: ProjectScope, taskId: string, sectionType: string, conte
  * Updates the content of an existing section identified by its type and ordinal.
  */
 async editSection(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number, newContent: string) : Promise<Result<Section, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("edit_section", { scope, taskId, sectionType, ordinal, newContent }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("edit_section", { task_id: taskId, section_type: sectionType, ordinal: ordinal, new_content: newContent }) as Promise<Result<Section, CommandError>>;
 },
 async toggleSectionDone(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number) : Promise<Result<Section, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("toggle_section_done", { scope, taskId, sectionType, ordinal }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("toggle_task_section_done", { task_id: taskId, section_type: sectionType, order: ordinal }) as Promise<Result<Section, CommandError>>;
 },
-async swapSections(scope: ProjectScope, taskId: string, sectionType: string, ordinals: [number, number]) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("swap_sections", { scope, taskId, sectionType, ordinals }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async swapSections(_scope: ProjectScope, taskId: string, sectionType: string, ordinals: [number, number]) : Promise<Result<null, CommandError>> {
+    return await localServerRpcResult("swap_sections", { task_id: taskId, section_type: sectionType, first_ordinal: ordinals[0], second_ordinal: ordinals[1] }) as Result<null, CommandError>;
 },
 /**
  * Remove a section from a task by its ordinal (position)
@@ -527,12 +376,7 @@ async swapSections(scope: ProjectScope, taskId: string, sectionType: string, ord
  * Remaining sections of the same type are renumbered.
  */
 async removeSection(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number) : Promise<Result<Section, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_section", { scope, taskId, sectionType, ordinal }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("remove_task_section", { task_id: taskId, section_type: sectionType, order: ordinal }) as Promise<Result<Section, CommandError>>;
 },
 /**
  * Add a code reference to a testing criterion section
@@ -540,12 +384,7 @@ async removeSection(scope: ProjectScope, taskId: string, sectionType: string, or
  * Appends a code reference to an existing testing criterion section.
  */
 async addCriterionRef(scope: ProjectScope, taskId: string, sectionOrdinal: number, filePath: string, lineNumber: number | null, name: string | null) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("add_criterion_ref", { scope, taskId, sectionOrdinal, filePath, lineNumber, name }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("add_criterion_ref", { task_id: taskId, section_ordinal: sectionOrdinal, file_path: filePath, line_number: lineNumber, name: name }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Add a code reference to a task
@@ -553,12 +392,7 @@ async addCriterionRef(scope: ProjectScope, taskId: string, sectionOrdinal: numbe
  * Appends a code reference with optional line numbers and description.
  */
 async addCodeRef(scope: ProjectScope, taskId: string, reference: CodeRef) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("add_code_ref", { scope, taskId, reference }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("add_code_ref", { task_id: taskId, reference: reference }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Remove code references from a task
@@ -568,12 +402,7 @@ async addCodeRef(scope: ProjectScope, taskId: string, reference: CodeRef) : Prom
  * * `indices` - If provided, only these 0-based indices will be removed. Otherwise all are removed.
  */
 async removeCodeRefs(scope: ProjectScope, taskId: string, indices: number[] | null) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_code_refs", { scope, taskId, indices }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("remove_code_refs", { task_id: taskId, indices: indices }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Replace all code references for a task
@@ -581,12 +410,7 @@ async removeCodeRefs(scope: ProjectScope, taskId: string, indices: number[] | nu
  * Removes all existing code references and adds the provided ones.
  */
 async replaceCodeRefs(scope: ProjectScope, taskId: string, refs: CodeRef[]) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("replace_code_refs", { scope, taskId, refs }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("replace_code_refs", { task_id: taskId, refs: refs }) as Promise<Result<null, CommandError>>;
 },
 /**
  * List all workflows
@@ -594,12 +418,7 @@ async replaceCodeRefs(scope: ProjectScope, taskId: string, refs: CodeRef[]) : Pr
  * Returns a list of all workflows in the database.
  */
 async listWorkflows(scope: ProjectScope | null) : Promise<Result<Workflow[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_workflows", { scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_workflows", undefined) as Promise<Result<Workflow[], CommandError>>;
 },
 /**
  * Get a single workflow by ID
@@ -607,25 +426,15 @@ async listWorkflows(scope: ProjectScope | null) : Promise<Result<Workflow[], Com
  * Returns the full workflow details including steps.
  */
 async getWorkflow(id: string) : Promise<Result<Workflow, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_workflow", { id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_workflow", { workflow_id: id }) as Result<Workflow, CommandError>;
 },
 /**
  * Get a workflow with its associated tasks
  *
  * Returns the workflow along with all tasks that reference this workflow.
  */
-async getWorkflowWithTasks(id: string, scope: ProjectScope | null) : Promise<Result<WorkflowWithTasks, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_workflow_with_tasks", { id, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async getWorkflowWithTasks(id: string, _scope: ProjectScope | null) : Promise<Result<WorkflowWithTasks, CommandError>> {
+    return await localServerRpcResult("get_workflow_with_tasks", { workflow_id: id }) as Result<WorkflowWithTasks, CommandError>;
 },
 /**
  * Get a workflow with its associated tasks including full details and relations
@@ -635,12 +444,7 @@ async getWorkflowWithTasks(id: string, scope: ProjectScope | null) : Promise<Res
  * Uses optimized single-query database access via graph traversal.
  */
 async getWorkflowWithTaskDetails(id: string) : Promise<Result<WorkflowWithTasks, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_workflow_with_task_details", { id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_workflow_with_task_details", { workflow_id: id }) as Result<WorkflowWithTasks, CommandError>;
 },
 /**
  * Fetch the full pipeline summary in a single GraphQL round-trip.
@@ -654,13 +458,27 @@ async getWorkflowWithTaskDetails(id: string) : Promise<Result<WorkflowWithTasks,
  * summary after Sacrum websocket events that can change pipeline counts. It
  * does NOT issue a per-task execution query on mount.
  */
-async getPipelineSummary(scope: ProjectScope) : Promise<Result<PipelineSummary, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_pipeline_summary", { scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async getPipelineSummary(_scope: ProjectScope) : Promise<Result<PipelineSummary, CommandError>> {
+    const res = await localServerRpcResult<PipelineSummary>("get_pipeline_summary", undefined);
+    if (res.status === "error") return res;
+    return {
+        status: "ok",
+        data: {
+            workflows: res.data.workflows.map((wf) => ({
+                ...wf,
+                workflow_steps: wf.workflow_steps.map((step) => ({
+                    ...step,
+                    transition_sessions: (step as { transition_sessions?: PipelineStep["transition_sessions"] }).transition_sessions ?? {},
+                    pipeline_counts: (step as { pipeline_counts?: PipelineStep["pipeline_counts"] }).pipeline_counts ?? {
+                        epic: step.task_counts.epic,
+                        ticket: step.task_counts.ticket,
+                        task: step.task_counts.task,
+                        active: step.active_count,
+                    },
+                })),
+            })),
+        },
+    };
 },
 /**
  * List all workflow transitions
@@ -669,69 +487,42 @@ async getPipelineSummary(scope: ProjectScope) : Promise<Result<PipelineSummary, 
  * from the same workflow fetch.
  */
 async listWorkflowTransitions(scope: ProjectScope | null) : Promise<Result<WorkflowTransitionDetails[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_workflow_transitions", { scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_workflow_transitions", undefined) as Promise<Result<WorkflowTransitionDetails[], CommandError>>;
 },
 /**
  * Create a workflow-to-workflow transition. Sacrum broadcasts the change over the
  * project channel; clients refresh from the broadcast rather than this command.
  */
 async createWorkflowTransition(scope: ProjectScope, fromWorkflowId: string, toWorkflowId: string, label: string | null, targetStepId: string | null) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_workflow_transition", { scope, fromWorkflowId, toWorkflowId, label, targetStepId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("create_workflow_transition", { from_workflow_id: fromWorkflowId, to_workflow_id: toWorkflowId, label: label, target_step_id: targetStepId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Delete a workflow-to-workflow transition. Sacrum broadcasts the change.
  */
 async deleteWorkflowTransition(scope: ProjectScope, fromWorkflowId: string, toWorkflowId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_workflow_transition", { scope, fromWorkflowId, toWorkflowId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("delete_workflow_transition", { from_workflow_id: fromWorkflowId, to_workflow_id: toWorkflowId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Create a workflow without steps and return its ID. Sacrum broadcasts the change.
  */
-async createWorkflow(scope: ProjectScope, options: CreateWorkflowOptions) : Promise<Result<string, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_workflow", { scope, options }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async createWorkflow(_scope: ProjectScope, options: CreateWorkflowOptions) : Promise<Result<string, CommandError>> {
+    const res = await localServerRpcResult<{ id: string }>("create_workflow", { request: options });
+    if (res.status === "error") return res;
+    return { status: "ok", data: res.data.id };
 },
 /**
  * Update an existing workflow. Only fields that are Some will be updated.
  */
-async updateWorkflow(scope: ProjectScope, options: UpdateWorkflowOptions) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("update_workflow", { scope, options }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async updateWorkflow(_scope: ProjectScope, options: UpdateWorkflowOptions) : Promise<Result<null, CommandError>> {
+    const { workflow_id, ...request } = options;
+    return await localServerRpcResult("update_workflow", { workflow_id, request }) as Result<null, CommandError>;
 },
 /**
  * Delete a workflow with its steps and transitions. Sacrum leaves the tasks
  * that were assigned to it without a workflow and broadcasts the change.
  */
 async deleteWorkflow(scope: ProjectScope, workflowId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_workflow", { scope, workflowId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("delete_workflow", { workflow_id: workflowId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Get all step executions for a task
@@ -740,12 +531,7 @@ async deleteWorkflow(scope: ProjectScope, workflowId: string) : Promise<Result<n
  * This shows how the task has progressed through workflow steps over time.
  */
 async getTaskExecutions(taskId: string, scope: ProjectScope | null) : Promise<Result<StepExecution[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_executions", { taskId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_task_executions", { task_id: taskId }) as Promise<Result<StepExecution[], CommandError>>;
 },
 /**
  * Fetch a single step execution by ID with full detail.
@@ -755,12 +541,7 @@ async getTaskExecutions(taskId: string, scope: ProjectScope | null) : Promise<Re
  * or `None` when no execution matches the given ID.
  */
 async getExecution(executionId: string, scope: ProjectScope | null) : Promise<Result<StepExecution | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_execution", { executionId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_execution", { execution_id: executionId }) as Promise<Result<StepExecution | null, CommandError>>;
 },
 /**
  * Get all session logs for a step execution
@@ -769,42 +550,22 @@ async getExecution(executionId: string, scope: ProjectScope | null) : Promise<Re
  * This shows the content recorded during the step execution.
  */
 async getExecutionLogs(executionId: string, scope: ProjectScope | null) : Promise<Result<SessionLog[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_execution_logs", { executionId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_execution_logs", { execution_id: executionId }) as Promise<Result<SessionLog[], CommandError>>;
 },
 /**
  * Get the active TaskRun for a task, if one is currently active.
  */
 async getActiveRun(taskId: string) : Promise<Result<TaskRun | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_active_run", { taskId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_active_run", { task_id: taskId }) as Promise<Result<TaskRun | null, CommandError>>;
 },
 /**
  * List durable TaskRuns for a task.
  */
 async getTaskRuns(taskId: string, scope: ProjectScope | null) : Promise<Result<TaskRun[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_runs", { taskId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_task_runs", { task_id: taskId }) as Promise<Result<TaskRun[], CommandError>>;
 },
 async getTaskSubtreeExecutionSummary(taskId: string, scope: ProjectScope | null) : Promise<Result<TaskSubtreeExecutionSummary, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_subtree_execution_summary", { taskId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_task_subtree_execution_summary", { task_id: taskId }) as Promise<Result<TaskSubtreeExecutionSummary, CommandError>>;
 },
 /**
  * Page through the current project's run history in one request.
@@ -814,20 +575,10 @@ async getTaskSubtreeExecutionSummary(taskId: string, scope: ProjectScope | null)
  * out; `hidden_completed_count` counts only the finished runs of open tasks.
  */
 async getTaskRunHistory(includeCompleted: boolean, search: string | null, after: TaskRunHistoryCursor | null, limit: number | null, scope: ProjectScope) : Promise<Result<TaskRunHistoryPage, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_run_history", { includeCompleted, search, after, limit, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_task_run_history", { include_completed: includeCompleted, search: search, after: after, limit: limit }) as Promise<Result<TaskRunHistoryPage, CommandError>>;
 },
-async getRunLogPage(run: string, before: string | null, scope: ProjectScope | null) : Promise<Result<RunLogPage, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_run_log_page", { run, before, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async getRunLogPage(run: string, before: string | null, _scope: ProjectScope | null) : Promise<Result<RunLogPage, CommandError>> {
+    return await localServerRpcResult("get_run_log_page", { run_id: run, before }) as Result<RunLogPage, CommandError>;
 },
 /**
  * Get the trace for a single TaskRun.
@@ -835,47 +586,27 @@ async getRunLogPage(run: string, before: string | null, scope: ProjectScope | nu
  * `root_task_run_id` is a legacy parameter name; Sacrum accepts any TaskRun
  * id and returns that run's scoped trace.
  */
-async getTaskRunTrace(rootTaskRunId: string, scope: ProjectScope | null) : Promise<Result<TaskRunTrace, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_run_trace", { rootTaskRunId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async getTaskRunTrace(rootTaskRunId: string, _scope: ProjectScope | null) : Promise<Result<TaskRunTrace, CommandError>> {
+    return await localServerRpcResult("get_task_run_trace", { run_id: rootTaskRunId }) as Result<TaskRunTrace, CommandError>;
 },
 /**
  * Read the draft of a waiting human_input gate. `None` when the gate is not
  * draftable, which Sacrum decides from its `output_schema`.
  */
 async getHumanInputDraft(executionId: string) : Promise<Result<GateDraft | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_human_input_draft", { executionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_human_input_draft", { execution_id: executionId }) as Promise<Result<GateDraft | null, CommandError>>;
 },
 /**
  * Merge answers into a waiting gate's draft; a null value clears a field.
  */
 async setHumanInputDraft(executionId: string, values: JsonValue) : Promise<Result<GateDraft, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_human_input_draft", { executionId, values }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("set_human_input_draft", { execution_id: executionId, values: values }) as Promise<Result<GateDraft, CommandError>>;
 },
 /**
  * Resolve a waiting gate from its complete draft.
  */
 async submitHumanInputDraft(executionId: string) : Promise<Result<GateDraft, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("submit_human_input_draft", { executionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("submit_human_input_draft", { execution_id: executionId }) as Promise<Result<GateDraft, CommandError>>;
 },
 /**
  * List all steps for a workflow
@@ -883,12 +614,7 @@ async submitHumanInputDraft(executionId: string) : Promise<Result<GateDraft, Com
  * Returns all first-class Step entities associated with the given workflow ID.
  */
 async listStepsForWorkflow(workflowId: string) : Promise<Result<Step[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_steps_for_workflow", { workflowId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_steps_for_workflow", { workflow_id: workflowId }) as Promise<Result<Step[], CommandError>>;
 },
 /**
  * Get a single step by ID
@@ -896,12 +622,7 @@ async listStepsForWorkflow(workflowId: string) : Promise<Result<Step[], CommandE
  * Returns the Step entity with the given ID.
  */
 async getStep(stepId: string, scope: ProjectScope | null) : Promise<Result<Step | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_step", { stepId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_step", { step_id: stepId }) as Promise<Result<Step | null, CommandError>>;
 },
 /**
  * Create a new step for a workflow
@@ -909,25 +630,16 @@ async getStep(stepId: string, scope: ProjectScope | null) : Promise<Result<Step 
  * Creates a new first-class Step entity with the given properties.
  */
 async createStep(options: CreateStepOptions, scope: ProjectScope) : Promise<Result<Step, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_step", { options, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("create_step", { options: options }) as Promise<Result<Step, CommandError>>;
 },
 /**
  * Update an existing step
  *
  * Updates the step with the given ID. Only fields that are Some will be updated.
  */
-async updateStep(options: UpdateStepOptions, scope: ProjectScope) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("update_step", { options, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async updateStep(options: UpdateStepOptions, _scope: ProjectScope) : Promise<Result<null, CommandError>> {
+    const { step_id, ...request } = options;
+    return await localServerRpcResult("update_step", { step_id, request }) as Result<null, CommandError>;
 },
 /**
  * Delete a step
@@ -935,23 +647,13 @@ async updateStep(options: UpdateStepOptions, scope: ProjectScope) : Promise<Resu
  * Deletes the step with the given ID.
  */
 async deleteStep(stepId: string, scope: ProjectScope) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_step", { stepId, scope }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("delete_step", { step_id: stepId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Start or schedule a durable TaskRun workflow via Sacrum.
  */
 async runWorkflow(taskId: string, maxConcurrency: number | null) : Promise<Result<TaskRun, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("run_workflow", { taskId, maxConcurrency }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("run_workflow", { task_id: taskId, max_concurrency: maxConcurrency }) as Promise<Result<TaskRun, CommandError>>;
 },
 /**
  * Stop a durable TaskRun by explicit run ID or by active task ID.
@@ -959,12 +661,15 @@ async runWorkflow(taskId: string, maxConcurrency: number | null) : Promise<Resul
  * If both IDs are provided, `task_run_id` takes precedence.
  */
 async stopRun(request: StopRunRequest) : Promise<Result<TaskRun | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("stop_run", { request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const target = request.task_run_id
+        ? { kind: "task_run", id: request.task_run_id }
+        : request.task_id
+            ? { kind: "task", id: request.task_id }
+            : null;
+    if (!target) {
+        return { status: "error", error: { message: "stopRun requires task_run_id or task_id" } };
+    }
+    return await localServerRpcResult("stop_run", { target }) as Result<TaskRun | null, CommandError>;
 },
 /**
  * Orchestrate a task through its entire workflow via the TaskRun path.
@@ -973,12 +678,7 @@ async stopRun(request: StopRunRequest) : Promise<Result<TaskRun | null, CommandE
  * `run_workflow`, which returns the durable TaskRun.
  */
 async orchestrateTask(taskId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("orchestrate_task", { taskId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("orchestrate_task", { task_id: taskId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Stop the running TaskRun for a task via Sacrum.
@@ -988,45 +688,36 @@ async orchestrateTask(taskId: string) : Promise<Result<null, CommandError>> {
  * event and terminates any in-flight child process.
  */
 async stopOrchestrator(taskId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("stop_orchestrator", { taskId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("stop_orchestrator", { task_id: taskId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Return the current daemon UDS connection state.
  */
 async getDaemonConnectionState() : Promise<Result<DaemonConnectionState, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_daemon_connection_state") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    ensureLocalServerWebSocket();
+    const res = await localServerRpcResult<{ connected?: boolean }>("realtime_status");
+    if (res.status === "ok") return { status: "ok", data: { kind: "connected", epoch: 1 } };
+    return { status: "ok", data: { kind: "reconnecting", attempt: 1, reason: res.error.message } };
 },
 /**
  * Trigger an immediate daemon UDS reconnect attempt and return the resulting state.
  */
 async reconnectDaemonChatRuntime() : Promise<Result<DaemonConnectionState, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("reconnect_daemon_chat_runtime") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    stopLocalServerWebSocket();
+    ensureLocalServerWebSocket();
+    const res = await localServerRpcResult<{ connected?: boolean }>("realtime_status");
+    if (res.status === "ok") return { status: "ok", data: { kind: "connected", epoch: 1 } };
+    return { status: "ok", data: { kind: "reconnecting", attempt: 1, reason: res.error.message } };
 },
 /**
  * List supported local chat harnesses for provider-neutral local sessions.
  */
 async getSupportedLocalChatHarnesses() : Promise<Result<LocalChatHarnessCatalog, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_supported_local_chat_harnesses") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcWithFallback(
+        "get_supported_local_chat_harnesses",
+        undefined,
+        () => TAURI_INVOKE("get_supported_local_chat_harnesses"),
+    ) as Result<LocalChatHarnessCatalog, CommandError>;
 },
 /**
  * Return applications and known editor commands that can open local files.
@@ -1066,12 +757,7 @@ async getLocalFileRoots(projectRoot: string) : Promise<Result<string[], CommandE
  * Read a recorded turn's file without applying anything to the working directory.
  */
 async readChatHistoryFile(sessionId: string, turnId: string, path: string) : Promise<Result<HistoryRead, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("read_chat_history_file", { sessionId, turnId, path }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("read_chat_history_file", { session_id: sessionId, turn_id: turnId, path: path }) as Promise<Result<HistoryRead, CommandError>>;
 },
 /**
  * A metadata-only availability check for editor actions.
@@ -1117,23 +803,13 @@ async getMainChatWorktree(projectRoot: string) : Promise<AssociationWorktree | n
  * Publish syntax independently of optional decision inference.
  */
 async analyzeToolActivities(calls: ActivityInput[]) : Promise<Result<(ActivityAnalysis | null)[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("analyze_tool_activities", { calls }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("analyze_tool_activities", { calls: calls }) as Promise<Result<(ActivityAnalysis | null)[], CommandError>>;
 },
 /**
  * Classify syntax-separated invocations using the configured decision role.
  */
 async classifyToolOperations(commands: string[], projectPath: string | null, sessionId: string | null) : Promise<Result<string[][], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("classify_tool_operations", { commands, projectPath, sessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("classify_tool_operations", { commands: commands, project_path: projectPath, session_id: sessionId }) as Promise<Result<string[][], CommandError>>;
 },
 /**
  * Judge a completed root turn, reusing the chat catalog's stored answer for
@@ -1141,12 +817,7 @@ async classifyToolOperations(commands: string[], projectPath: string | null, ses
  * with a diagnostic under the `chat_attention` log target.
  */
 async classifyChatTurnAttention(input: TurnAttentionInput) : Promise<Result<TurnAttention, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("classify_chat_turn_attention", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("classify_chat_turn_attention", { input: input }) as Promise<Result<TurnAttention, CommandError>>;
 },
 async openLocalFile(input: OpenLocalFileInput) : Promise<Result<null, CommandError>> {
     try {
@@ -1160,12 +831,7 @@ async openLocalFile(input: OpenLocalFileInput) : Promise<Result<null, CommandErr
  * Create a provider-neutral local chat session.
  */
 async createLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Result<QueueView | null, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_local_chat_session", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("create_local_chat_session", { input: input }) as Promise<Result<QueueView | null, LocalChatSessionError>>;
 },
 /**
  * Start a local chat session ahead of its first turn. Returns whether one
@@ -1173,23 +839,13 @@ async createLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Resul
  * backend session id.
  */
 async prewarmLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Result<boolean, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("prewarm_local_chat_session", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("prewarm_local_chat_session", { input: input }) as Promise<Result<boolean, LocalChatSessionError>>;
 },
 /**
  * Give up the session standing by for a chat whose draft went away.
  */
 async releaseLocalChatStandby(chatSessionId: string) : Promise<Result<null, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("release_local_chat_standby", { chatSessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("release_local_chat_standby", { chat_session_id: chatSessionId }) as Promise<Result<null, LocalChatSessionError>>;
 },
 /**
  * Rebind a live gate chat to the currently waiting execution and send the
@@ -1197,12 +853,7 @@ async releaseLocalChatStandby(chatSessionId: string) : Promise<Result<null, Loca
  * chat already bound to that execution receives nothing.
  */
 async refreshLocalChatSessionGate(backendSessionId: string, gate: LocalChatGateBinding) : Promise<Result<boolean, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("refresh_local_chat_session_gate", { backendSessionId, gate }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("refresh_local_chat_session_gate", { backend_session_id: backendSessionId, gate: gate }) as Promise<Result<boolean, LocalChatSessionError>>;
 },
 /**
  * Top-level `output_schema` properties of a human input gate, in schema
@@ -1210,70 +861,86 @@ async refreshLocalChatSessionGate(backendSessionId: string, gate: LocalChatGateB
  * derivation; gate chat bindings carry the same fields.
  */
 async humanInputGateFields(outputSchema: JsonValue) : Promise<GateField[]> {
-    return await TAURI_INVOKE("human_input_gate_fields", { outputSchema });
+    if (!outputSchema || typeof outputSchema !== "object" || Array.isArray(outputSchema)) return [];
+    const schema = outputSchema as Record<string, unknown>;
+    if (!schema.properties || typeof schema.properties !== "object" || Array.isArray(schema.properties)) return [];
+    const props = schema.properties as Record<string, Record<string, unknown>>;
+    const required = new Set(Array.isArray(schema.required) ? schema.required.filter((n): n is string => typeof n === "string") : []);
+    const stringChoices = (prop: Record<string, unknown> | undefined): string[] | null => {
+      if (!prop || !Array.isArray(prop.enum) || prop.enum.length === 0) return null;
+      return prop.enum.every((v) => typeof v === "string") ? prop.enum as string[] : null;
+    };
+    const describeType = (prop: Record<string, unknown>): string => {
+      const choices = stringChoices(prop);
+      if (choices) return choices.map((c) => JSON.stringify(c)).join(" | ");
+      const items = prop.items && typeof prop.items === "object" && !Array.isArray(prop.items)
+        ? prop.items as Record<string, unknown>
+        : undefined;
+      if (prop.type === "array" && items) {
+        const itemChoices = stringChoices(items);
+        if (itemChoices) return `(${itemChoices.map((c) => JSON.stringify(c)).join(" | ")})[]`;
+        if (typeof items.type === "string") return `${items.type}[]`;
+      }
+      return typeof prop.type === "string" ? prop.type : "any";
+    };
+    return Object.entries(props).map(([name, def]) => {
+      const prop = def && typeof def === "object" && !Array.isArray(def) ? def : {};
+      const items = prop.items && typeof prop.items === "object" && !Array.isArray(prop.items)
+        ? prop.items as Record<string, unknown>
+        : undefined;
+      const itemChoices = items ? stringChoices(items) : null;
+      const multiple = prop.type === "array" && itemChoices !== null;
+      const desc = typeof prop.description === "string" && prop.description.trim().length > 0
+        ? prop.description
+        : null;
+      const directChoices = stringChoices(prop);
+      const valueType = typeof prop.type === "string"
+        ? prop.type
+        : (directChoices ? "string" : null);
+      return {
+        name,
+        required: required.has(name),
+        type: describeType(prop),
+        question: desc,
+        value_type: valueType,
+        choices: multiple ? itemChoices : directChoices,
+        multiple,
+        format: typeof prop.format === "string" ? prop.format : null,
+      };
+    });
 },
 /**
  * Send a message to a provider-neutral local chat session.
  */
 async sendLocalChatMessage(backendSessionId: string, content: string, settings: LocalChatTurnSettings | null) : Promise<Result<boolean, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("send_local_chat_message", { backendSessionId, content, settings }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("send_local_chat_message", { backend_session_id: backendSessionId, content: content, settings: settings }) as Promise<Result<boolean, LocalChatSessionError>>;
 },
 async localChatDeliveryQueue(backendSessionId: string, action: QueueAction) : Promise<Result<QueueView, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("local_chat_delivery_queue", { backendSessionId, action }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("local_chat_delivery_queue", { backend_session_id: backendSessionId, action: action }) as Promise<Result<QueueView, LocalChatSessionError>>;
 },
 /**
  * Compact an idle local conversation, waiting for provider completion.
  */
 async compactLocalChatSession(backendSessionId: string) : Promise<Result<null, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("compact_local_chat_session", { backendSessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("compact_local_chat_session", { backend_session_id: backendSessionId }) as Promise<Result<null, LocalChatSessionError>>;
 },
 /**
  * Interrupt a local chat session's in-flight turn; the session stays open.
  */
 async interruptLocalChatTurn(backendSessionId: string, expectedTurnId: string | null) : Promise<Result<null, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("interrupt_local_chat_turn", { backendSessionId, expectedTurnId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("interrupt_local_chat_turn", { backend_session_id: backendSessionId, expected_turn_id: expectedTurnId }) as Promise<Result<null, LocalChatSessionError>>;
 },
 /**
  * Deliver a message to the expected active turn.
  */
 async steerLocalChatTurn(backendSessionId: string, expectedTurnId: string, content: string) : Promise<Result<string, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("steer_local_chat_turn", { backendSessionId, expectedTurnId, content }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("steer_local_chat_turn", { backend_session_id: backendSessionId, expected_turn_id: expectedTurnId, content: content }) as Promise<Result<string, LocalChatSessionError>>;
 },
 /**
  * Close a provider-neutral local chat session.
  */
 async closeLocalChatSession(backendSessionId: string) : Promise<Result<null, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("close_local_chat_session", { backendSessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("close_local_chat_session", { backend_session_id: backendSessionId }) as Promise<Result<null, LocalChatSessionError>>;
 },
 /**
  * Set, replace or clear the Git worktree whose per-tool-call changes a live
@@ -1281,171 +948,91 @@ async closeLocalChatSession(backendSessionId: string) : Promise<Result<null, Loc
  * one of its Git worktrees; otherwise recording stays off.
  */
 async setLocalChatRecordingWorktree(backendSessionId: string, worktreePath: string | null, intendedBranch: string | null) : Promise<Result<null, LocalChatSessionError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_local_chat_recording_worktree", { backendSessionId, worktreePath, intendedBranch }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("set_local_chat_recording_worktree", { backend_session_id: backendSessionId, worktree_path: worktreePath, intended_branch: intendedBranch }) as Promise<Result<null, LocalChatSessionError>>;
 },
 /**
  * Infer a concise display title for a local chat from its initial prompt.
  */
 async inferLocalChatSessionTitle(input: InferLocalChatSessionTitleInput) : Promise<Result<InferLocalChatSessionTitleOutput, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("infer_local_chat_session_title", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("infer_local_chat_session_title", { input: input }) as Promise<Result<InferLocalChatSessionTitleOutput, CommandError>>;
 },
 /**
  * Load the app-managed local chat metadata index from local state only.
  */
 async loadLocalChatSessionIndex() : Promise<Result<LocalChatSessionIndexEntry[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_chat_session_index") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_local_chat_session_index", undefined) as Promise<Result<LocalChatSessionIndexEntry[], CommandError>>;
 },
 /**
  * Reload the index after a full catalog recovery. Reserved for migration and
  * repair; ordinary loads use [`load_local_chat_session_index`].
  */
 async recoverLocalChatSessionIndex() : Promise<Result<LocalChatSessionIndexEntry[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("recover_local_chat_session_index") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("recover_local_chat_session_index", undefined) as Promise<Result<LocalChatSessionIndexEntry[], CommandError>>;
 },
 /**
  * Read one project's history without reconciling missing rows as deletions.
  * `include_completed: false` hides chats linked to completed tasks.
  */
 async loadLocalChatProjectHistory(projectId: string, includeCompleted: boolean) : Promise<Result<LocalChatProjectHistory, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_chat_project_history", { projectId, includeCompleted }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_local_chat_project_history", { project_id: projectId, include_completed: includeCompleted }) as Promise<Result<LocalChatProjectHistory, CommandError>>;
 },
 /**
  * Chats the last active-only history read hid, read from disk without
  * contacting Sacrum. Empty until the project's first history read.
  */
 async loadCachedLocalChatProjectExclusions(projectId: string) : Promise<Result<string[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_cached_local_chat_project_exclusions", { projectId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_cached_local_chat_project_exclusions", { project_id: projectId }) as Promise<Result<string[], CommandError>>;
 },
 async moveLocalChat(chatId: string, sourcePath: string, destinationId: string, mutationId: string) : Promise<Result<LocalChatSessionIndexEntry[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("move_local_chat", { chatId, sourcePath, destinationId, mutationId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("move_local_chat", { chat_id: chatId, source_path: sourcePath, destination_id: destinationId, mutation_id: mutationId }) as Promise<Result<LocalChatSessionIndexEntry[], CommandError>>;
 },
 /**
  * Write the reconciliation diagnostic `chat-catalog-<scope>.expected.json` on
  * demand for external verification (for example `scripts/verify_chat_catalog.py`).
  */
 async exportLocalChatCatalogDiagnostic() : Promise<Result<string, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("export_local_chat_catalog_diagnostic") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("export_local_chat_catalog_diagnostic", undefined) as Promise<Result<string, CommandError>>;
 },
 /**
  * Save the app-managed local chat metadata index atomically.
  */
 async saveLocalChatSessionIndex(input: SaveLocalChatSessionIndexInput) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_local_chat_session_index", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_local_chat_session_index", { input: input }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Persist unsent input independently of the chat catalog. Catalog sync may
  * be offline or contended by another instance while a live chat is usable.
  */
 async saveLocalChatQueue(sessionId: string, session: LocalChatSessionIndexEntry | null) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("save_local_chat_queue", { sessionId, session }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("save_local_chat_queue", { session_id: sessionId, session: session }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Return only outstanding queues. These snapshots can restore a paused
  * conversation even when its normal catalog row is temporarily inaccessible.
  */
 async loadLocalChatQueues() : Promise<Result<LocalChatSessionIndexEntry[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_chat_queues") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_local_chat_queues", undefined) as Promise<Result<LocalChatSessionIndexEntry[], CommandError>>;
 },
 /**
  * ACP transcript bodies are machine-local and stay outside the shared catalog.
  */
 async loadAcpTranscript(sessionId: string) : Promise<Result<JsonValue[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_acp_transcript", { sessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_acp_transcript", { session_id: sessionId }) as Promise<Result<JsonValue[], CommandError>>;
 },
 /**
  * Recover text for catalog entries created before local ACP transcripts existed.
  */
 async recoverAcpTranscript(providerId: string, providerResumeId: string, workingDir: string) : Promise<Result<RecoveredAcpMessage[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("recover_acp_transcript", { providerId, providerResumeId, workingDir }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("recover_acp_transcript", { provider_id: providerId, provider_resume_id: providerResumeId, working_dir: workingDir }) as Promise<Result<RecoveredAcpMessage[], CommandError>>;
 },
 async checkReviewAnchorWorktree(worktree: string) : Promise<Result<null, ReviewAnchorError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("check_review_anchor_worktree", { worktree }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerReviewAnchorResult("check_review_anchor_worktree", { worktree: worktree });
 },
 async captureReviewAnchor(request: ReviewAnchorRequest) : Promise<Result<CapturedReviewAnchor, ReviewAnchorError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("capture_review_anchor", { request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerReviewAnchorResult("capture_review_anchor", { request: request });
 },
 async mapReviewThreads(worktree: string, threads: ReviewMappingRequest[]) : Promise<Result<MappedReviewThread[], ReviewAnchorError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("map_review_threads", { worktree, threads }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerReviewAnchorResult("map_review_threads", { worktree: worktree, threads: threads });
 },
 /**
  * Moves a worktree discussion's anchor onto the lines its own latest edit
@@ -1453,12 +1040,7 @@ async mapReviewThreads(worktree: string, threads: ReviewMappingRequest[]) : Prom
  * on the code it changed rather than turning outdated. Whether it moved.
  */
 async followDiscussionEdit(request: DiscussionEditRequest) : Promise<Result<boolean, ReviewAnchorError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("follow_discussion_edit", { request }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerReviewAnchorResult("follow_discussion_edit", { request: request });
 },
 /**
  * Where lines `range` of the shown worktree `from` are in `onto` (such as
@@ -1466,47 +1048,22 @@ async followDiscussionEdit(request: DiscussionEditRequest) : Promise<Result<bool
  * saved.
  */
 async mapReviewSelection(worktree: string, from: ReviewAnchorLocation, range: ReviewLineRange, onto: ReviewAnchorLocation) : Promise<Result<MappedReviewRange, ReviewAnchorError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("map_review_selection", { worktree, from, range, onto }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerReviewAnchorResult("map_review_selection", { worktree: worktree, from: from, range: range, onto: onto });
 },
 async readReviewAnchor(worktree: string, threadId: string, range: ReviewLineRange) : Promise<Result<string, ReviewAnchorError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("read_review_anchor", { worktree, threadId, range }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerReviewAnchorResult("read_review_anchor", { worktree: worktree, thread_id: threadId, range: range });
 },
 async listReviewThreads(projectId: string) : Promise<Result<ReviewThread[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_review_threads", { projectId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_review_threads", { project_id: projectId }) as Promise<Result<ReviewThread[], CommandError>>;
 },
 async putReviewThread(projectId: string, threadId: string, payload: ReviewThreadUpdate) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("put_review_thread", { projectId, threadId, payload }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("put_review_thread", { project_id: projectId, thread_id: threadId, payload: payload }) as Promise<Result<null, CommandError>>;
 },
 /**
  * A known tombstone makes deletion idempotent. An unknown ID is an error.
  */
 async tombstoneReviewThread(projectId: string, threadId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("tombstone_review_thread", { projectId, threadId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("tombstone_review_thread", { project_id: projectId, thread_id: threadId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Discover and replay a persisted provider transcript through the
@@ -1514,31 +1071,16 @@ async tombstoneReviewThread(projectId: string, threadId: string) : Promise<Resul
  * JSON and never needs to know the Claude or Codex file layout.
  */
 async loadLocalChatSessionReplay(input: LoadLocalChatSessionReplayInput) : Promise<Result<LoadLocalChatSessionReplayOutput, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_chat_session_replay", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_local_chat_session_replay", { input: input }) as Promise<Result<LoadLocalChatSessionReplayOutput, CommandError>>;
 },
 async discoverLocalChatChildSessions(input: LoadLocalChatSessionReplayInput) : Promise<Result<LocalChatChildSession[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("discover_local_chat_child_sessions", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("discover_local_chat_child_sessions", { input: input }) as Promise<Result<LocalChatChildSession[], CommandError>>;
 },
 /**
  * Load the Vertebrae-owned tool-call annotations of one chat session.
  */
 async loadLocalChatAnnotations(sessionId: string) : Promise<Result<LocalChatAnnotation[], CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("load_local_chat_annotations", { sessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("load_local_chat_annotations", { session_id: sessionId }) as Promise<Result<LocalChatAnnotation[], CommandError>>;
 },
 async watchWorktree(worktreePath: string) : Promise<Result<string, CommandError>> {
     try {
@@ -1904,122 +1446,62 @@ async saveWorktreeFile(worktreePath: string, path: string, contents: string, exp
  * Delete a chat session's annotations; deleting absent annotations succeeds.
  */
 async deleteLocalChatAnnotations(sessionId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_local_chat_annotations", { sessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("delete_local_chat_annotations", { session_id: sessionId }) as Promise<Result<null, CommandError>>;
 },
 /**
  * Resolve a local chat permission request shown in the GUI.
  */
 async resolvePermissionRequest(input: ResolvePermissionRequestInput) : Promise<Result<JsonValue, ResolvePermissionRequestError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resolve_permission_request", { input }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("resolve_permission_request", {
+        request_id: input.request_id,
+        decision: {
+            behavior: input.behavior,
+            message: input.message,
+            updatedInput: input.updated_input,
+        },
+    }) as Result<JsonValue, ResolvePermissionRequestError>;
 },
 /**
  * Get the current WebSocket connection status
  */
 async getWebsocketStatus() : Promise<Result<string, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_websocket_status") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    const res = await localServerRpcResult<{ connected?: boolean; status?: string }>("realtime_status");
+    if (res.status === "error") return res;
+    const status = typeof res.data?.status === "string" ? res.data.status : (res.data?.connected ? "connected" : "disconnected");
+    return { status: "ok", data: status };
 },
 async getSacrumConnectionIdentity() : Promise<Result<string | null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_sacrum_connection_identity") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_sacrum_connection_identity", undefined) as Promise<Result<string | null, CommandError>>;
 },
 async listDaemonFleet(connectionId: string) : Promise<Result<DaemonFleetSnapshot, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("list_daemon_fleet", { connectionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("list_daemon_fleet", { connection_id: connectionId }) as Promise<Result<DaemonFleetSnapshot, DaemonCommandError>>;
 },
 async getDaemon(connectionId: string, daemonId: string) : Promise<Result<DaemonDetailSnapshot, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_daemon", { connectionId, daemonId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_daemon", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonDetailSnapshot, DaemonCommandError>>;
 },
 async getDaemonEnrollmentMetadata(connectionId: string, daemonId: string) : Promise<Result<DaemonEnrollmentSnapshot, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_daemon_enrollment_metadata", { connectionId, daemonId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("get_daemon_enrollment_metadata", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonEnrollmentSnapshot, DaemonCommandError>>;
 },
 async createDaemon(connectionId: string, name: string | null) : Promise<Result<DaemonBootstrapResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("create_daemon", { connectionId, name }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("create_daemon", { connection_id: connectionId, name: name }) as Promise<Result<DaemonBootstrapResult, DaemonCommandError>>;
 },
 async renameDaemon(connectionId: string, daemonId: string, name: DaemonNameUpdate) : Promise<Result<DaemonMutationResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("rename_daemon", { connectionId, daemonId, name }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("rename_daemon", { connection_id: connectionId, daemon_id: daemonId, name: name }) as Promise<Result<DaemonMutationResult, DaemonCommandError>>;
 },
 async setDaemonMaxConcurrency(connectionId: string, daemonId: string, maxConcurrency: number) : Promise<Result<DaemonMutationResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("set_daemon_max_concurrency", { connectionId, daemonId, maxConcurrency }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("set_daemon_max_concurrency", { connection_id: connectionId, daemon_id: daemonId, max_concurrency: maxConcurrency }) as Promise<Result<DaemonMutationResult, DaemonCommandError>>;
 },
 async clearDaemonMaxConcurrency(connectionId: string, daemonId: string) : Promise<Result<DaemonMutationResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("clear_daemon_max_concurrency", { connectionId, daemonId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("clear_daemon_max_concurrency", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonMutationResult, DaemonCommandError>>;
 },
 async revokeDaemon(connectionId: string, daemonId: string) : Promise<Result<DaemonMutationResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("revoke_daemon", { connectionId, daemonId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("revoke_daemon", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonMutationResult, DaemonCommandError>>;
 },
 async unregisterDaemon(connectionId: string, daemonId: string) : Promise<Result<DaemonMutationResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("unregister_daemon", { connectionId, daemonId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("unregister_daemon", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonMutationResult, DaemonCommandError>>;
 },
 async rotateDaemonCredentials(connectionId: string, daemonId: string) : Promise<Result<DaemonBootstrapResult, DaemonCommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("rotate_daemon_credentials", { connectionId, daemonId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+    return await localServerRpcResult("rotate_daemon_credentials", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonBootstrapResult, DaemonCommandError>>;
 },
 /**
  * Quit the application.
@@ -2226,94 +1708,62 @@ async setVertebraeModelPath(path: string | null) : Promise<Result<null, CommandE
 
 /** user-defined events **/
 
-
-export const events = __makeEvents__<{
-artifactChangedEvent: ArtifactChangedEvent,
-daemonChangedEvent: DaemonChangedEvent,
-daemonConnectionStateEvent: DaemonConnectionStateEvent,
-daemonMetricsEvent: DaemonMetricsEvent,
+const tauriEvents = __makeEvents__<{
 localBackendProgressEvent: LocalBackendProgressEvent,
-localChatAnnotationEvent: LocalChatAnnotationEvent,
-localChatBackgroundRosterEvent: LocalChatBackgroundRosterEvent,
-localChatBackgroundWorkEvent: LocalChatBackgroundWorkEvent,
-localChatCompactionEvent: LocalChatCompactionEvent,
-localChatFileChangeEvent: LocalChatFileChangeEvent,
-localChatSessionEndEvent: LocalChatSessionEndEvent,
-localChatSessionErrorEvent: LocalChatSessionErrorEvent,
-localChatSessionInitEvent: LocalChatSessionInitEvent,
-localChatSessionTitleEvent: LocalChatSessionTitleEvent,
-localChatSessionUsageEvent: LocalChatSessionUsageEvent,
-localChatSessionWarningEvent: LocalChatSessionWarningEvent,
-localChatSteeringInputEvent: LocalChatSteeringInputEvent,
-localChatTextEvent: LocalChatTextEvent,
-localChatToolCallEvent: LocalChatToolCallEvent,
-localChatToolResultEvent: LocalChatToolResultEvent,
-localChatTurnStartedEvent: LocalChatTurnStartedEvent,
-notificationChangedEvent: NotificationChangedEvent,
-permissionRequestEvent: PermissionRequestEvent,
 reviewStoryProgress: ReviewStoryProgress,
-reviewThreadCatalogRecovered: ReviewThreadCatalogRecovered,
-reviewThreadCatalogRecoveryNeeded: ReviewThreadCatalogRecoveryNeeded,
-reviewThreadChanged: ReviewThreadChanged,
-sectionChangedEvent: SectionChangedEvent,
-sessionLogCreatedEvent: SessionLogCreatedEvent,
-sessionLogUpdatedEvent: SessionLogUpdatedEvent,
-stepChangedEvent: StepChangedEvent,
-stepExecutionChangedEvent: StepExecutionChangedEvent,
-stepTransitionChangedEvent: StepTransitionChangedEvent,
-taskChangedEvent: TaskChangedEvent,
-taskRelationsChangedEvent: TaskRelationsChangedEvent,
-taskRunChangedEvent: TaskRunChangedEvent,
-taskRunStepChangedEvent: TaskRunStepChangedEvent,
-taskStepChangedEvent: TaskStepChangedEvent,
 vertebraeModelSnapshot: VertebraeModelSnapshot,
-workflowChangedEvent: WorkflowChangedEvent,
-workflowTransitionChangedEvent: WorkflowTransitionChangedEvent,
 worktreeChangedEvent: WorktreeChangedEvent
 }>({
-artifactChangedEvent: "artifact-changed-event",
-daemonChangedEvent: "daemon-changed-event",
-daemonConnectionStateEvent: "daemon-connection-state-event",
-daemonMetricsEvent: "daemon-metrics-event",
 localBackendProgressEvent: "local-backend-progress-event",
-localChatAnnotationEvent: "local-chat-annotation-event",
-localChatBackgroundRosterEvent: "local-chat-background-roster-event",
-localChatBackgroundWorkEvent: "local-chat-background-work-event",
-localChatCompactionEvent: "local-chat-compaction-event",
-localChatFileChangeEvent: "local-chat-file-change-event",
-localChatSessionEndEvent: "local-chat-session-end-event",
-localChatSessionErrorEvent: "local-chat-session-error-event",
-localChatSessionInitEvent: "local-chat-session-init-event",
-localChatSessionTitleEvent: "local-chat-session-title-event",
-localChatSessionUsageEvent: "local-chat-session-usage-event",
-localChatSessionWarningEvent: "local-chat-session-warning-event",
-localChatSteeringInputEvent: "local-chat-steering-input-event",
-localChatTextEvent: "local-chat-text-event",
-localChatToolCallEvent: "local-chat-tool-call-event",
-localChatToolResultEvent: "local-chat-tool-result-event",
-localChatTurnStartedEvent: "local-chat-turn-started-event",
-notificationChangedEvent: "notification-changed-event",
-permissionRequestEvent: "permission-request-event",
 reviewStoryProgress: "review-story-progress",
-reviewThreadCatalogRecovered: "review-thread-catalog-recovered",
-reviewThreadCatalogRecoveryNeeded: "review-thread-catalog-recovery-needed",
-reviewThreadChanged: "review-thread-changed",
-sectionChangedEvent: "section-changed-event",
-sessionLogCreatedEvent: "session-log-created-event",
-sessionLogUpdatedEvent: "session-log-updated-event",
-stepChangedEvent: "step-changed-event",
-stepExecutionChangedEvent: "step-execution-changed-event",
-stepTransitionChangedEvent: "step-transition-changed-event",
-taskChangedEvent: "task-changed-event",
-taskRelationsChangedEvent: "task-relations-changed-event",
-taskRunChangedEvent: "task-run-changed-event",
-taskRunStepChangedEvent: "task-run-step-changed-event",
-taskStepChangedEvent: "task-step-changed-event",
 vertebraeModelSnapshot: "vertebrae-model-snapshot",
-workflowChangedEvent: "workflow-changed-event",
-workflowTransitionChangedEvent: "workflow-transition-changed-event",
 worktreeChangedEvent: "worktree-changed-event"
-})
+});
+
+export const events = {
+  localBackendProgressEvent: tauriEvents.localBackendProgressEvent,
+  reviewStoryProgress: tauriEvents.reviewStoryProgress,
+  vertebraeModelSnapshot: tauriEvents.vertebraeModelSnapshot,
+  worktreeChangedEvent: tauriEvents.worktreeChangedEvent,
+  artifactChangedEvent: makeLocalServerEvent<ArtifactChangedEvent>("realtime:artifact_changed"),
+  daemonChangedEvent: makeLocalServerEvent<DaemonChangedEvent>("realtime:daemon_changed"),
+  daemonConnectionStateEvent: makeLocalServerEvent<DaemonConnectionStateEvent>("daemon-connection-state-event"),
+  daemonMetricsEvent: makeLocalServerEvent<DaemonMetricsEvent>("realtime:daemon_metrics"),
+  localChatAnnotationEvent: makeLocalServerEvent<LocalChatAnnotationEvent>("chat:annotation"),
+  localChatBackgroundRosterEvent: makeLocalServerEvent<LocalChatBackgroundRosterEvent>("chat:background_roster"),
+  localChatBackgroundWorkEvent: makeLocalServerEvent<LocalChatBackgroundWorkEvent>("chat:background_work"),
+  localChatCompactionEvent: makeLocalServerEvent<LocalChatCompactionEvent>("chat:compaction"),
+  localChatFileChangeEvent: makeLocalServerEvent<LocalChatFileChangeEvent>("chat:file_change"),
+  localChatSessionEndEvent: makeLocalServerEvent<LocalChatSessionEndEvent>("chat:session_end"),
+  localChatSessionErrorEvent: makeLocalServerEvent<LocalChatSessionErrorEvent>("chat:session_error"),
+  localChatSessionInitEvent: makeLocalServerEvent<LocalChatSessionInitEvent>("chat:session_init"),
+  localChatSessionTitleEvent: makeLocalServerEvent<LocalChatSessionTitleEvent>("chat:session_title"),
+  localChatSessionUsageEvent: makeLocalServerEvent<LocalChatSessionUsageEvent>("chat:session_usage"),
+  localChatSessionWarningEvent: makeLocalServerEvent<LocalChatSessionWarningEvent>("chat:session_warning"),
+  localChatSteeringInputEvent: makeLocalServerEvent<LocalChatSteeringInputEvent>("chat:steering_input"),
+  localChatTextEvent: makeLocalServerEvent<LocalChatTextEvent>("chat:text"),
+  localChatToolCallEvent: makeLocalServerEvent<LocalChatToolCallEvent>("chat:tool_call"),
+  localChatToolResultEvent: makeLocalServerEvent<LocalChatToolResultEvent>("chat:tool_result"),
+  localChatTurnStartedEvent: makeLocalServerEvent<LocalChatTurnStartedEvent>("chat:turn_started"),
+  notificationChangedEvent: makeLocalServerEvent<NotificationChangedEvent>("realtime:notification_changed"),
+  permissionRequestEvent: makeLocalServerEvent<PermissionRequestEvent>("chat:permission_request"),
+  reviewThreadCatalogRecovered: makeLocalServerEvent<ReviewThreadCatalogRecovered>("review-thread-catalog-recovered"),
+  reviewThreadCatalogRecoveryNeeded: makeLocalServerEvent<ReviewThreadCatalogRecoveryNeeded>("review-thread-catalog-recovery-needed"),
+  reviewThreadChanged: makeLocalServerEvent<ReviewThreadChanged>("review-thread-changed"),
+  sectionChangedEvent: makeLocalServerEvent<SectionChangedEvent>("realtime:section_changed"),
+  sessionLogCreatedEvent: makeLocalServerEvent<SessionLogCreatedEvent>("realtime:session_log_created"),
+  sessionLogUpdatedEvent: makeLocalServerEvent<SessionLogUpdatedEvent>("realtime:session_log_updated"),
+  stepChangedEvent: makeLocalServerEvent<StepChangedEvent>("realtime:step_changed"),
+  stepExecutionChangedEvent: makeLocalServerEvent<StepExecutionChangedEvent>("realtime:step_execution_changed"),
+  stepTransitionChangedEvent: makeLocalServerEvent<StepTransitionChangedEvent>("realtime:step_transition_changed"),
+  taskChangedEvent: makeLocalServerEvent<TaskChangedEvent>("realtime:task_changed"),
+  taskRelationsChangedEvent: makeLocalServerEvent<TaskRelationsChangedEvent>("realtime:task_relations_changed"),
+  taskRunChangedEvent: makeLocalServerEvent<TaskRunChangedEvent>("realtime:task_run_changed"),
+  taskRunStepChangedEvent: makeLocalServerEvent<TaskRunStepChangedEvent>("realtime:task_run_step_changed"),
+  taskStepChangedEvent: makeLocalServerEvent<TaskStepChangedEvent>("realtime:task_step_changed"),
+  workflowChangedEvent: makeLocalServerEvent<WorkflowChangedEvent>("realtime:workflow_changed"),
+  workflowTransitionChangedEvent: makeLocalServerEvent<WorkflowTransitionChangedEvent>("realtime:workflow_transition_changed"),
+};
 
 /** user-defined constants **/
 

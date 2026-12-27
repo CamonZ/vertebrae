@@ -1,6 +1,6 @@
 import { PaneFrame } from "../test/PaneFrame";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
+import { localServerRpcResult } from "../localServerClient";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,10 @@ const { useProjectArtifacts, useTaskArtifacts } = vi.hoisted(() => ({
   useTaskArtifacts: vi.fn(),
 }));
 
+vi.mock("../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../localServerClient")>()),
+  localServerRpcResult: vi.fn(),
+}));
 vi.mock("../hooks/useProjectArtifacts", () => ({ useProjectArtifacts }));
 vi.mock("../hooks/useTaskArtifacts", () => ({ useTaskArtifacts }));
 vi.mock("../hooks/useShellHeader", () => ({ useShellHeader: vi.fn() }));
@@ -42,11 +46,11 @@ describe("ArtifactsPage", () => {
 
   beforeEach(() => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.mocked(invoke).mockImplementation((command, args) => {
-      if (command !== "find_artifact_presentation") return Promise.resolve([]);
+    vi.mocked(localServerRpcResult).mockImplementation((op, args) => {
+      if (op !== "find_artifact_presentation") return Promise.resolve({ status: "ok", data: [] });
       const list = (useProjectArtifacts() as { artifacts: Artifact[] }).artifacts;
-      const targetId = (args as { artifactId: string }).artifactId;
-      return Promise.resolve(list.find((f) => f.id === targetId) ?? null);
+      const targetId = (args as { artifact_id: string }).artifact_id;
+      return Promise.resolve({ status: "ok", data: list.find((f) => f.id === targetId) ?? null });
     });
     useProjectArtifacts.mockReset().mockReturnValue({ artifacts: [mkArtifact("a-1", "First"), mkArtifact("a-2", "Second")], isLoading: false, error: null });
     useTaskArtifacts.mockReset().mockReturnValue({ artifacts: [], isLoading: false, error: null, refetch: vi.fn() });
@@ -58,7 +62,7 @@ describe("ArtifactsPage", () => {
     client.clear();
     useUIStore.getState().resetEntityPanel();
     useUIStore.getState().resetPanelFocus();
-    vi.mocked(invoke).mockReset();
+    vi.mocked(localServerRpcResult).mockReset();
   });
 
   it("opens, navigates by keyboard, and closes the artifact inspector", async () => {
@@ -76,7 +80,7 @@ describe("ArtifactsPage", () => {
 
   it("resolves legacy artifactId URL and renders loading/empty/error states", async () => {
     useProjectArtifacts.mockReturnValue({ artifacts: [], isLoading: true, error: null });
-    vi.mocked(invoke).mockResolvedValue(mkArtifact("a-2", "Second"));
+    vi.mocked(localServerRpcResult).mockResolvedValue({ status: "ok", data: mkArtifact("a-2", "Second") });
     const { rerender } = renderPage("/artifacts?artifactId=a-2");
     expect(screen.getByLabelText("Loading artifacts")).toBeInTheDocument();
     await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("Second"); });

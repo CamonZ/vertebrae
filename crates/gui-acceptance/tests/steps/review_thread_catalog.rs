@@ -31,9 +31,95 @@ async fn ipc_reply(client: &Client, command: &str, args: Value) -> Value {
         .execute_async(
             r#"
             const [command, args, done] = arguments;
-            window.__TAURI_INTERNALS__.invoke(command, args)
+            const localOps = {
+              get_websocket_status: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("realtime_status").then(r =>
+                    typeof r?.status === "string" ? r.status : (r?.connected ? "connected" : "disconnected")
+                  )
+                ),
+              select_peer_project: async () => {
+                const { localServerRpc } = await import("/src/localServerClient.ts");
+                const projects = await localServerRpc("list_projects");
+                const project = projects.find(p => p.slug === args.slug);
+                return localServerRpc("set_current_project", { project_id: project.project_id });
+              },
+              get_projects: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("list_projects")
+                ),
+              load_local_chat_session_index: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("load_local_chat_session_index")
+                ),
+              save_local_chat_session_index: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("save_local_chat_session_index", args)
+                ),
+              recover_local_chat_session_index: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("recover_local_chat_session_index")
+                ),
+              export_local_chat_catalog_diagnostic: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("export_local_chat_catalog_diagnostic")
+                ),
+              list_review_threads: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("list_review_threads", { project_id: args.projectId })
+                ),
+              put_review_thread: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("put_review_thread", {
+                    project_id: args.projectId,
+                    thread_id: args.threadId,
+                    payload: args.payload,
+                  })
+                ),
+              tombstone_review_thread: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("tombstone_review_thread", {
+                    project_id: args.projectId,
+                    thread_id: args.threadId,
+                  })
+                ),
+              capture_review_anchor: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("capture_review_anchor", { request: args.request })
+                ),
+              map_review_threads: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("map_review_threads", {
+                    worktree: args.worktree,
+                    threads: args.threads,
+                  })
+                ),
+              read_review_anchor: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("read_review_anchor", {
+                    worktree: args.worktree,
+                    thread_id: args.threadId,
+                    range: args.range,
+                  })
+                ),
+              load_local_chat_annotations: () =>
+                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
+                  localServerRpc("load_local_chat_annotations", { session_id: args.sessionId })
+                ),
+            };
+            const call = localOps[command]
+              ? localOps[command]()
+              : window.__TAURI_INTERNALS__.invoke(command, args);
+            call
               .then(data => done({data}))
-              .catch(error => done({error}));
+              .catch(error => {
+                const message = error instanceof Error ? error.message : String(error);
+                if (command === "capture_review_anchor" || command === "read_review_anchor") {
+                  done({ error: message });
+                } else {
+                  done({ error: { message } });
+                }
+              });
             "#,
             vec![json!(command), args],
         )
@@ -110,7 +196,12 @@ fn peer_home() -> tempfile::TempDir {
     let isolated_config = home.path().join(".config/vertebrae");
     fs::create_dir_all(&isolated_config).unwrap();
     fs::copy(&config, isolated_config.join("config.toml")).unwrap();
-    let enrollment = config.with_file_name("daemon.toml");
+    let enrollment = std::env::var_os("GUI_ACCEPTANCE_DESKTOP_CONFIG")
+        .map(std::path::PathBuf::from)
+        .map_or_else(
+            || config.with_file_name("daemon.toml"),
+            |dir| dir.join("daemon.toml"),
+        );
     if enrollment.is_file() {
         fs::copy(enrollment, isolated_config.join("daemon.toml")).unwrap();
     }
@@ -131,13 +222,7 @@ fn peer_home() -> tempfile::TempDir {
     home
 }
 
-async fn peer_client(address: &str, home: &Path, slug: &str) -> Client {
-    fs::write(
-        data_dir(home).join("app-state.json"),
-        json!({"current_project_slug": slug}).to_string(),
-    )
-    .unwrap();
-
+async fn peer_client(address: &str, slug: &str) -> Client {
     let options = json!({
         "tauri:options": {
             "application": std::env::var("GUI_BINARY").unwrap_or_else(|_| gui_acceptance::GUI_BINARY.into())
@@ -148,6 +233,19 @@ async fn peer_client(address: &str, home: &Path, slug: &str) -> Client {
         .connect(address)
         .await
         .expect("launch isolated review catalog GUI");
+    gui_acceptance::wait_for_js(
+        &client,
+        "peer shell ready",
+        "return !!window.__TAURI_INTERNALS__ && document.readyState === 'complete';",
+        vec![],
+        TIMEOUT,
+    )
+    .await;
+    ipc(&client, "select_peer_project", json!({"slug":slug})).await;
+    client
+        .goto(&gui_acceptance::tauri_base_url())
+        .await
+        .unwrap();
     gui_acceptance::open_tasks_from_landing(&client, Some(slug)).await;
     client
 }
@@ -190,20 +288,14 @@ async fn listen_to_threads(client: &Client) {
         .execute_async(
             r#"
             const done = arguments[0];
-            const ipc = window.__TAURI_INTERNALS__;
             window.reviewCatalogEvents = [];
             window.reviewCatalogRecoveries = [];
-            function listen(event, received) {
-              return ipc.invoke("plugin:event|listen", {
-                event,
-                target: { kind: "Any" },
-                handler: ipc.transformCallback(message => received.push(message.payload)),
-              });
-            }
-            Promise.all([
-              listen("review-thread-changed", window.reviewCatalogEvents),
-              listen("review-thread-catalog-recovered", window.reviewCatalogRecoveries),
-            ]).then(() => done(true), () => done(false));
+            import("/src/bindings.ts")
+              .then(({ events }) => Promise.all([
+                events.reviewThreadChanged.listen(message => window.reviewCatalogEvents.push(message.payload)),
+                events.reviewThreadCatalogRecovered.listen(message => window.reviewCatalogRecoveries.push(message.payload)),
+              ]))
+              .then(() => done(true), () => done(false));
             "#,
             vec![],
         )
@@ -252,7 +344,7 @@ async fn cascade_updates_open_changes(world: &mut GuiWorld) {
     peer_store.save_catalog_document(&scope, &snapshot).unwrap();
     drop(peer_store);
     let (_driver, address) = peer_driver(home.path(), &world.env["VTB_URL"]).await;
-    let peer = peer_client(&address, home.path(), slug).await;
+    let peer = peer_client(&address, slug).await;
     listen_to_threads(&peer).await;
     ipc(&peer, "load_local_chat_session_index", json!({})).await;
     let peer_rows = threads(&peer, project).await;
@@ -333,7 +425,7 @@ async fn review_thread_cdc_and_recovery(world: &mut GuiWorld) {
     let home = peer_home();
     let relay = backend_relay(backend).await;
     let (_driver, address) = peer_driver(home.path(), &relay.endpoint).await;
-    let peer = peer_client(&address, home.path(), slug).await;
+    let peer = peer_client(&address, slug).await;
     ipc(&peer, "recover_local_chat_session_index", json!({})).await;
     assert_eq!(read_catalog(home.path(), false)["version"], 3);
     assert_eq!(threads(&peer, project).await, json!([]));
@@ -367,7 +459,7 @@ async fn review_thread_cdc_and_recovery(world: &mut GuiWorld) {
     );
     drop(database);
 
-    let peer = peer_client(&address, home.path(), slug).await;
+    let peer = peer_client(&address, slug).await;
     listen_to_threads(&peer).await;
     ipc(&peer, "recover_local_chat_session_index", json!({})).await;
     gui_acceptance::wait_for_js(
@@ -633,7 +725,7 @@ async fn review_thread_outbox_reconnect(world: &mut GuiWorld) {
     let home = peer_home();
     let relay = backend_relay(&world.env["VTB_URL"]).await;
     let (_driver, address) = peer_driver(home.path(), &relay.endpoint).await;
-    let peer = peer_client(&address, home.path(), slug).await;
+    let peer = peer_client(&address, slug).await;
     ipc(&peer, "load_local_chat_session_index", json!({})).await;
 
     let projects = ipc(&peer, "get_projects", json!({})).await;

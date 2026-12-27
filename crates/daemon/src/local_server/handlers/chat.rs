@@ -136,8 +136,15 @@ pub(super) async fn release_standby(
 
 pub(super) async fn create_session(
     state: &LocalServerState,
-    input: CreateLocalChatSessionInput,
+    mut input: CreateLocalChatSessionInput,
 ) -> Result<LocalServerResult, ApiError> {
+    if let Some(gate) = input.gate.take() {
+        input.gate = Some(
+            vertebrae_chat_runtime::gate::validate_gate_binding(gate, input.project_id.as_deref())
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?,
+        );
+    }
     match state
         .local_host
         .client()
@@ -162,6 +169,9 @@ pub(super) async fn refresh_gate(
     backend_session_id: String,
     gate: LocalChatGateBinding,
 ) -> Result<LocalServerResult, ApiError> {
+    let gate = vertebrae_chat_runtime::gate::validate_gate_binding(gate, None)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     let out = state
         .local_host
         .client()

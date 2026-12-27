@@ -61,7 +61,12 @@ fn make_session(project_path: &str, id: &str, label: &str) -> LocalChatSessionIn
 /// Independent oracle reconstructing the expected reconciliation diagnostic
 /// directly from the raw persisted JSON catalog file on disk.
 fn independent_diagnostic_oracle(root: &Path, catalog_path: &Path) -> Value {
-    let raw: Value = serde_json::from_slice(&fs::read(catalog_path).unwrap()).unwrap();
+    let raw: Value = serde_json::from_slice(
+        &crate::account_catalog::transport_read(catalog_path)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     let mut projects = Vec::new();
     let mut pending = Vec::new();
     let mut conflicted = Vec::new();
@@ -147,7 +152,7 @@ fn independent_diagnostic_oracle(root: &Path, catalog_path: &Path) -> Value {
 #[hegel::test]
 fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("chat-catalog-model.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     super::save(&path, &super::Catalog::default()).unwrap();
     let mut store = DurableCatalog::load(path.clone()).unwrap();
 
@@ -466,7 +471,7 @@ fn batched_delivery_bounds_writes_and_recovers_from_lost_ack_crash(tc: TestCase)
         });
 
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("chat-catalog-batch.json");
+        let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
         let mut store = DurableCatalog::load(path.clone()).unwrap();
 
         let mut expected_payloads = BTreeMap::new();
@@ -483,7 +488,9 @@ fn batched_delivery_bounds_writes_and_recovers_from_lost_ack_crash(tc: TestCase)
             expected_payloads.insert(chat_id, p);
         }
         store.commit(SaveTrigger::LocalEdit).unwrap();
-        let pre_delivery_bytes = fs::read(&path).unwrap();
+        let pre_delivery_bytes = crate::account_catalog::transport_read(&path)
+            .unwrap()
+            .unwrap();
         let _ = store.take_saves();
 
         // Deliver the entire batch: must perform at most 1 catalog replacement.
@@ -499,7 +506,7 @@ fn batched_delivery_bounds_writes_and_recovers_from_lost_ack_crash(tc: TestCase)
         if simulate_crash {
             // Simulate a crash after Sacrum committed all mutations but before
             // the client persisted the DeliveryBatch replacement.
-            fs::write(&path, &pre_delivery_bytes).unwrap();
+            crate::account_catalog::transport_write(&path, &pre_delivery_bytes).unwrap();
             store.reload().unwrap();
             let _ = store.take_saves();
 
@@ -579,7 +586,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("chat-catalog-workload.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
 
     // Seed a realistic 5-project catalog with 40 chats per project (200 chats total).
     let mut store = DurableCatalog::load(path.clone()).unwrap();
@@ -636,7 +643,10 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
     store.commit(SaveTrigger::LocalEdit).unwrap();
     let _ = store.take_saves();
 
-    let catalog_bytes = fs::metadata(&path).unwrap().len() as usize;
+    let catalog_bytes = crate::account_catalog::transport_read(&path)
+        .unwrap()
+        .unwrap()
+        .len();
     let expected_bytes =
         serde_json::to_vec(&expected_diagnostic(dir.path(), store.catalog()).unwrap())
             .unwrap()
@@ -762,7 +772,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
 #[hegel::test]
 fn latest_chat_revision_owns_the_session_across_restarts(tc: TestCase) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("catalog.json");
+    let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     let mut store = DurableCatalog::load(path.clone()).unwrap();
     let session = make_session("/a", "chat", "original");
     let mut latest = 0;

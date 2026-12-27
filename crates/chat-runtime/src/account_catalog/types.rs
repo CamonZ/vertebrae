@@ -179,17 +179,7 @@ impl IndexFile {
 }
 
 pub fn remove_index(path: &Path) -> Result<(), super::CommandError> {
-    #[cfg(not(test))]
-    if super::has_daemon_socket() {
-        return super::transport_write(path, b"[]");
-    }
-    match std::fs::remove_file(path) {
-        Ok(()) => std::fs::File::open(path.parent().ok_or_else(invalid_session_index)?)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| invalid_session_index()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(invalid_session_index()),
-    }
+    super::transport_write(path, b"[]")
 }
 
 fn invalid_session_index() -> super::CommandError {
@@ -210,6 +200,7 @@ pub struct CatalogChange {
 /// Visible result of a merged CDC entry; `session` is `None` for a tombstone.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CatalogEntryChanged {
     pub session_id: String,
     pub session: Option<LocalChatSessionIndexEntry>,

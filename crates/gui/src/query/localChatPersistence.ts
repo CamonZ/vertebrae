@@ -222,13 +222,16 @@ export async function hydrateLocalChatSessionIndex() {
   return { sessions: readSessions() };
 }
 
-export async function refreshLocalChatSessionIndex(isCurrent: () => boolean) {
+export async function refreshLocalChatSessionIndex(
+  isCurrent: () => boolean,
+  command: "loadLocalChatSessionIndex" | "recoverLocalChatSessionIndex" = "recoverLocalChatSessionIndex",
+) {
   await hydrateSessionIndexCache();
   await indexSavePromise;
   if (!isCurrent()) return null;
 
   const before = readSessions();
-  const { sessions: merged, hydrated } = await readIndex("recoverLocalChatSessionIndex");
+  const { sessions: merged, hydrated } = await readIndex(command);
   if (!isCurrent() || !hydrated) return null;
 
   const current: Partial<Record<string, ChatSession>> = readSessions();

@@ -1,6 +1,6 @@
 //! Thin Tauri command wrappers over `vertebrae_review_engine::comparison_scoring`.
 
-use crate::commands::{require_active_task, AppState};
+use crate::commands::{current_sacrum_client, require_active_task};
 use crate::install::SCORER_BIN;
 use crate::vertebrae_model::VertebraeModel;
 use std::path::PathBuf;
@@ -16,23 +16,10 @@ pub use vertebrae_review_engine::comparison_scoring::{
 };
 
 async fn resolve_target(
-    state: &AppState,
     target: &ScoreTarget,
 ) -> Result<(String, std::sync::Arc<GraphqlClient>), String> {
-    let services = {
-        let guard = state.services.read().await;
-        guard.clone().ok_or("No project selected")?
-    };
-    let project_id = {
-        let clients = state.sacrum_client.read().await;
-        clients
-            .as_ref()
-            .ok_or("No project selected")?
-            .project_id()
-            .to_owned()
-    };
-
-    let task = require_active_task(&services, &project_id, target.task_id(), "Code scores")
+    let services = std::sync::Arc::new(current_sacrum_client().ok_or("No project selected")?);
+    let task = require_active_task(&services, target.task_id(), "Code scores")
         .await
         .map_err(|e| e.message)?;
 
@@ -71,7 +58,7 @@ pub async fn start_comparison_scoring(
 
     let (title, services) = match &target {
         Some(target) => {
-            let (title, services) = resolve_target(&app.state::<AppState>(), target).await?;
+            let (title, services) = resolve_target(target).await?;
             (title, Some(services))
         }
         None => (String::new(), None),

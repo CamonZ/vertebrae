@@ -130,7 +130,14 @@ export MOCK_CAPTURE_DIR=/tmp/gui-acceptance-harness-capture
 
 # Start tauri-driver in the background on port 4444
 echo "==> Starting tauri-driver on port 4444..."
-tauri-driver --port 4444 &
+# Desktop enrollment must not turn the chat-only daemon into a second
+# workflow runner. Only the desktop reads through this link. Both writers
+# (the scenario CLI and local-server) share the real config directory.
+desktop_config=$(mktemp -d)
+mkdir -p "$desktop_config/vertebrae"
+ln -s "$HOME/.config/vertebrae/config.toml" "$desktop_config/vertebrae/config.toml"
+export GUI_ACCEPTANCE_DESKTOP_CONFIG="$desktop_config/vertebrae"
+XDG_CONFIG_HOME="$desktop_config" tauri-driver --port 4444 &
 TAURI_DRIVER_PID=$!
 
 # Check the listening socket instead of paying a fixed startup delay.
@@ -151,11 +158,9 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
 fi
 status=0
 if [ "${GUI_ACCEPTANCE_PODMAN_ONLY:-0}" != 1 ]; then
-    chat_config=$(mktemp -d)
-    mkdir -p "$chat_config/vertebrae"
-    ln -s "$HOME/.config/vertebrae/config.toml" "$chat_config/vertebrae/config.toml"
-
-    XDG_CONFIG_HOME="$chat_config" vtb-daemon > /tmp/gui-chat-daemon.log 2>&1 &
+    # Share the container's disposable config directory. Atomic project writes
+    # replace config.toml, which would sever a symlink to the individual file.
+    vtb-daemon > /tmp/gui-chat-daemon.log 2>&1 &
     CHAT_DAEMON_PID=$!
     for attempt in $(seq 1 100); do
         if [ -S "$HOME/.local/share/vertebrae/ipc/chat-runtime.sock" ]; then break; fi

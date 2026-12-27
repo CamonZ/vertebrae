@@ -4,7 +4,7 @@ import {
   listenUntilDisposed,
 } from "../stores/projectSelection";
 import { useState, useEffect } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { makeLocalServerEvent } from "../localServerClient";
 import { commands } from "../bindings";
 
 /** WebSocket connection states */
@@ -15,7 +15,7 @@ export type WebSocketStatus =
   | "reconnecting";
 
 /**
- * Hook that listens to WebSocket connection state changes from the Tauri backend.
+ * Hook that listens to WebSocket connection state changes from the account realtime bridge.
  * Fetches initial status on mount and updates on state change events.
  */
 export function useWebSocketStatus(): WebSocketStatus {
@@ -32,9 +32,7 @@ export function useWebSocketStatus(): WebSocketStatus {
         setSnapshot({ connection, status });
     };
     const stop = listenUntilDisposed<WebSocketStatus>(
-      {
-        listen: (callback) => listen("websocket-state-changed", callback),
-      },
+      makeLocalServerEvent<WebSocketStatus>("websocket-state-changed"),
       ({ payload }) => {
         receivedEvent = true;
         publish(payload);

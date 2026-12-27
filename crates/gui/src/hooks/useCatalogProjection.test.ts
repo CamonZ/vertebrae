@@ -14,11 +14,14 @@ vi.mock("../bindings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../bindings")>()),
   commands: { deliverLocalChatCatalogOutbox: mocks.deliver },
 }));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: (name: string, handler: (event: { payload: unknown }) => void) => {
-    mocks.handlers.set(name, handler);
-    return Promise.resolve(mocks.unlisten);
-  },
+vi.mock("../localServerClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../localServerClient")>()),
+  makeLocalServerEvent: (name: string) => ({
+    listen: (handler: (event: { payload: unknown }) => void) => {
+      mocks.handlers.set(name, handler);
+      return Promise.resolve(mocks.unlisten);
+    },
+  }),
 }));
 vi.mock("../query/localChatSessionQueries", () => ({
   recoverCatalog: mocks.refresh,
@@ -52,18 +55,19 @@ describe("useCatalogProjection", () => {
     expect(mocks.deliver).not.toHaveBeenCalled();
     expect(mocks.refresh).not.toHaveBeenCalled();
 
-    emit("websocket-state-changed", "connected");
+    emit("daemon-connection-state-event", { kind: "connected" });
     expect(mocks.deliver).not.toHaveBeenCalled();
     expect(mocks.refresh).not.toHaveBeenCalled();
 
-    emit("websocket-state-changed", "reconnecting");
-    emit("websocket-state-changed", "connected");
+    emit("daemon-connection-state-event", { kind: "reconnecting" });
+    emit("daemon-connection-state-event", { kind: "connected" });
     await waitFor(() => { expect(warn).toHaveBeenCalledWith("[ChatCatalogSync] recovery_failed"); });
 
     emit("chat-catalog-changed", "");
     await waitFor(() => { expect(mocks.refresh).toHaveBeenCalledTimes(2); });
     emit("review-thread-catalog-recovery-needed", { projectId: "project" });
     await waitFor(() => { expect(mocks.refresh).toHaveBeenCalledTimes(3); });
+    expect(mocks.refresh).toHaveBeenLastCalledWith(expect.any(Function), "loadLocalChatSessionIndex");
     warn.mockRestore();
   });
 
