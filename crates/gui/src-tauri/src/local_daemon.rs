@@ -146,7 +146,7 @@ pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_insta
 }
 
 /// Read the loopback discovery descriptor written by `vtb-daemon` at
-/// `<data_dir>/ipc/local-server.json`.
+/// `<daemon_data_dir>/ipc/local-server.json`.
 #[tauri::command]
 #[specta::specta]
 pub fn get_local_server_connection() -> Result<LocalServerConnection, CommandError> {

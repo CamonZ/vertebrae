@@ -6,10 +6,7 @@
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-/// Optional environment variable overriding the daemon data directory in dev
-/// worktrees so multiple worktree daemons do not collide with the user's primary
-/// `vertebrae_installer::data_dir()`.
-pub const WORKTREE_DAEMON_DIR_ENV: &str = "VTB_WORKTREE_DAEMON_DIR";
+pub use vertebrae_installer::daemon_control::WORKTREE_DAEMON_DIR_ENV;
 
 const DAEMON_INSTANCE_LOCK_FILENAME: &str = "vtb-daemon.lock";
 
@@ -35,15 +32,11 @@ pub enum HostLockError {
 
 /// Resolve the data directory for this daemon instance.
 ///
-/// Uses `VTB_WORKTREE_DAEMON_DIR` when set to a non-empty path; otherwise falls
-/// back to `vertebrae_installer::data_dir()`.
+/// Shares `vertebrae_installer::daemon_control::daemon_data_dir()` with the GUI
+/// so both look for the daemon's files in the same place.
 pub fn resolve_daemon_data_dir() -> Result<PathBuf, HostLockError> {
-    if let Some(override_dir) = std::env::var_os(WORKTREE_DAEMON_DIR_ENV)
-        && !override_dir.is_empty()
-    {
-        return Ok(PathBuf::from(override_dir));
-    }
-    vertebrae_installer::data_dir().map_err(|error| HostLockError::ResolveDir(error.to_string()))
+    vertebrae_installer::daemon_control::daemon_data_dir()
+        .map_err(|error| HostLockError::ResolveDir(error.to_string()))
 }
 
 /// Exclusive daemon-lifetime lock held on `<data_dir>/vtb-daemon.lock`.
