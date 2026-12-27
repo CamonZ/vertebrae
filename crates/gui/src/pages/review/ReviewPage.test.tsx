@@ -1,14 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AllChangesViewProps } from "../../components/ChatWindow/workspace/AllChangesView";
 import { emitLocalServerEvent, localServerRpcResult } from "../../localServerClient";
-import { reviewPath } from "../../reviewRoutes";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { Daemon, type Files } from "../../test/fakeReviews";
-import { PaneFrame } from "../../test/PaneFrame";
+import { openReviewPage as open } from "../../test/openReviewPage";
 import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
 
@@ -26,29 +23,7 @@ vi.mock("../../components/ChatWindow/workspace/AllChangesView", () => ({
   },
 }));
 
-import { ReviewPage } from "./ReviewPage";
-
 const FILES: Files = { "a.rs": ["one", "two"], "b.rs": ["three"] };
-
-function open(daemon: Daemon, ready: Promise<void> = Promise.resolve()) {
-  vi.mocked(localServerRpcResult).mockImplementation(async (op, params = {}) => {
-    await ready;
-    const message = daemon.failing.get(op);
-    return message ? { status: "error", error: { message } } : { status: "ok", data: daemon.answer(op, params) as never };
-  });
-  return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })}>
-      <MemoryRouter initialEntries={[reviewPath("r1")]}>
-        <PaneFrame>
-          <Routes>
-            <Route path="/reviews" element={<p>All reviews</p>} />
-            <Route path={reviewPath(":reviewId")} element={<ReviewPage />} />
-          </Routes>
-        </PaneFrame>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-}
 
 const position = () => screen.getByText(/^Hunk \d/).textContent;
 const read = (text: string) => screen.findByText(text);

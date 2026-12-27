@@ -279,18 +279,50 @@ export interface StoryPlace {
   entry: StoryEntry;
 }
 
-export interface StoryWalk {
-  explanation: string;
+/** Chapters as a walk of their steps. */
+export interface ChapterWalk {
   /** Every chapter with a step in it, in the story's order, the app's last. */
   chapters: WalkChapter[];
+  byStep: ReadonlyMap<string, StoryPlace>;
+  order: WalkOrder;
+}
+
+export interface StoryWalk extends ChapterWalk {
+  explanation: string;
   /** The story's refs that name no current step (bad, repeated or gone). */
   dropped: number;
   /** The story without those refs (and the chapters they leave empty). */
   live: ReviewStory;
   /** Steps the app placed: what an amendment would place. */
   unplaced: WalkStep[];
-  byStep: ReadonlyMap<string, StoryPlace>;
-  order: WalkOrder;
+}
+
+/** `chapters` as walked: the empty ones left out, the story's numbered. */
+export function chapterWalk(
+  chapters: readonly Omit<WalkChapter, "number">[]
+): ChapterWalk {
+  let told = 0;
+  const shown = chapters
+    .filter((chapter) => chapter.entries.length)
+    .map((chapter) => ({
+      ...chapter,
+      number: chapter.kind === "story" ? ++told : null,
+    }));
+  const byStep = new Map<string, StoryPlace>();
+  shown.forEach((chapter, c) =>
+    { chapter.entries.forEach((entry, position) =>
+      byStep.set(entry.step.id, { chapter: c, position, entry })
+    ); }
+  );
+  return {
+    chapters: shown,
+    byStep,
+    order: {
+      key: "story",
+      steps: shown.flatMap((chapter) => chapter.entries.map((e) => e.step)),
+      groupOf: (step) => String(byStep.get(step.id)?.chapter ?? -1),
+    },
+  };
 }
 
 /**
@@ -344,10 +376,9 @@ export function storyWalk(
   });
 
   let next = 0;
-  const chapters: WalkChapter[] = story.chapters.map((chapter) => ({
+  const chapters: Omit<WalkChapter, "number">[] = story.chapters.map((chapter) => ({
     title: chapter.title,
     summary: chapter.summary,
-    number: null,
     kind: "story",
     entries: chapter.refs.flatMap((ref) => {
       const found = taken.get(next++);
@@ -361,22 +392,9 @@ export function storyWalk(
     summary: moved
       ? "These hunks are new since the story was written; update the story to place them."
       : "The story left these hunks out; the app added them here.",
-    number: null,
     kind: moved ? "new" : "unplaced",
     entries: unplaced.map((step) => ({ step, why: null, changed: false })),
   });
-  let told = 0;
-  const shown = chapters
-    .filter((chapter) => chapter.entries.length)
-    .map((chapter) =>
-      chapter.kind === "story" ? { ...chapter, number: ++told } : chapter
-    );
-  const byStep = new Map<string, StoryPlace>();
-  shown.forEach((chapter, c) =>
-    { chapter.entries.forEach((entry, position) =>
-      byStep.set(entry.step.id, { chapter: c, position, entry })
-    ); }
-  );
   let at = 0;
   const live = {
     ...story,
@@ -387,16 +405,10 @@ export function storyWalk(
   };
   return {
     explanation: story.explanation,
-    chapters: shown,
+    ...chapterWalk(chapters),
     dropped: refs.length - taken.size,
     live,
     unplaced,
-    byStep,
-    order: {
-      key: "story",
-      steps: shown.flatMap((chapter) => chapter.entries.map((e) => e.step)),
-      groupOf: (step) => String(byStep.get(step.id)?.chapter ?? -1),
-    },
   };
 }
 

@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use vertebrae_chat_runtime::store::ReviewDiscussionAnchor;
+use vertebrae_chat_runtime::store::{ReviewDiscussionAnchor, StoryMode};
 use vertebrae_review_engine::github::PrBranch;
 
 use crate::local_server::handlers::{LocalServerState, github::github_lookup};
 use crate::local_server::protocol::{ApiError, LocalServerResult};
 use crate::reviews::{OpenReviewRequest, ReviewError, ReviewService, SyncBranch};
+use crate::story_run::DiscussionModelDto;
 
 type Handled = Result<LocalServerResult, ApiError>;
 
@@ -110,6 +111,29 @@ pub(super) async fn start_discussion(
 pub(super) async fn delete_discussion(state: &LocalServerState, discussion_id: String) -> Handled {
     service(state)?
         .delete_discussion(discussion_id)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
+pub(super) async fn update_story(
+    state: &LocalServerState,
+    review_id: String,
+    mode: StoryMode,
+    model: Option<DiscussionModelDto>,
+) -> Handled {
+    service(state)?
+        .update_story(review_id, mode, model)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
+pub(super) async fn stop_story(state: &LocalServerState, review_id: String) -> Handled {
+    service(state)?
+        .stop_story(review_id)
         .await
         .map_err(failed)?;
 

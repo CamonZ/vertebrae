@@ -281,3 +281,33 @@ test("a question that could not be asked keeps its text and says why", async () 
   expect(input).toHaveValue("Why?");
   act(() => { input.focus(); });
 });
+
+test("a story that lands on someone picking lines leaves them there", async () => {
+  const daemon = new Daemon(FILES);
+  open(daemon);
+  await reading();
+  await userEvent.keyboard("c");
+
+  daemon.tell({ Spinning: [2, 0, 1] });
+  daemon.push("updated");
+
+  await waitFor(() => { expect(screen.getByRole("radio", { name: "File order" })).toBeChecked(); });
+  expect(seen.selected).toEqual(line("a.rs", 1, "deletions"));
+  expect(screen.getByText("Hunk 1 of 3 · 0 reviewed")).toBeVisible();
+});
+
+test("in story order the cursor follows the story, and a new story keeps the discussion", async () => {
+  const daemon = new Daemon(FILES);
+  daemon.tell({ Spinning: [2, 0], Rest: [1] });
+  const user = await askOnFirstLine(daemon, "Why three?");
+  expect(daemon.discussions[0]?.discussion.anchor.path).toBe("b.rs");
+  await user.click(screen.getByRole("button", { name: "Close discussion" }));
+  await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
+  expect(seen.selected).toEqual(line("a.rs", 1, "deletions"));
+
+  daemon.tell({ Anew: [0, 1, 2] });
+  daemon.push("updated");
+  await waitFor(() => { expect(screen.queryByText("Rest")).toBeNull(); });
+  expect(within(list()).getByRole("button", { name: /^Why three/ })).toBeVisible();
+  expect(seen.selected).toEqual(line("a.rs", 1, "deletions"));
+});

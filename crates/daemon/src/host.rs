@@ -29,7 +29,7 @@ use crate::config::ProjectEntry;
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
 use crate::renewal::ReenrollmentReason;
 use crate::reviews::{
-    BranchReviewChanged, EVENT_CAPACITY, EndConversation, Projects, ReviewService,
+    BranchReviewChanged, EVENT_CAPACITY, EndConversation, Projects, ReviewService, ask_through,
 };
 
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
@@ -240,6 +240,7 @@ impl LocalHost {
             store.clone(),
             projects,
             end_conversation,
+            ask_through(Arc::clone(&host.manager)),
             host.review_events.clone(),
         );
         let intelligence = Arc::new(ChatIntelligenceSubscriber::with_defaults(Arc::new(store)));

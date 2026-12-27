@@ -9,8 +9,9 @@ import { useSelectedProjectScope } from "../../stores/projectSelection";
 import { BackToReviews, ReviewHeader } from "./ReviewHeader";
 import { BranchBar } from "./BranchBar";
 import { ReviewReading } from "./ReviewReading";
-import type { Revision } from "./revision";
+import { StoryNotice } from "./StoryNotice";
 import { useCheckOut, useReview } from "./useReview";
+import type { Subject } from "./useReviewPlace";
 import { useReviewRemote } from "./useReviewRemote";
 import "./review.css";
 
@@ -102,12 +103,12 @@ const Loading = ({ what }: { what: string }) => (
 
 function LoadedReview({
   detail,
-  revision,
+  subject,
   error,
   retry,
 }: {
   detail: BranchReviewDetail;
-  revision: Revision | undefined;
+  subject: Subject | undefined;
   error: Error | null;
   retry: () => void;
 }) {
@@ -121,7 +122,7 @@ function LoadedReview({
   return (
     <Frame
       header={<ReviewHeader detail={detail} />}
-      reading={!!revision?.steps.length}
+      reading={!!subject?.revision.steps.length}
       pane={pane}
     >
       <BranchBar
@@ -133,10 +134,11 @@ function LoadedReview({
       />
       {!detail.worktree && <NotCheckedOut review={detail.review} />}
       {error && <LoadFailure error={error} retry={retry} />}
-      {revision ? (
+      <StoryNotice detail={detail} />
+      {subject ? (
         <ReviewReading
           detail={detail}
-          latest={revision}
+          latest={subject}
           remote={remote}
           pane={pane}
           commentsOpen={commentsOpen}
@@ -150,7 +152,7 @@ function LoadedReview({
 }
 
 function Review({ reviewId }: { reviewId: string }) {
-  const { detail, revision, deleted, error, retry } = useReview(reviewId);
+  const { detail, subject, deleted, error, retry } = useReview(reviewId);
 
   if (deleted)
     return nothingToShow(
@@ -178,7 +180,7 @@ function Review({ reviewId }: { reviewId: string }) {
   return (
     <LoadedReview
       detail={detail}
-      revision={revision}
+      subject={subject}
       error={error}
       retry={retry}
     />

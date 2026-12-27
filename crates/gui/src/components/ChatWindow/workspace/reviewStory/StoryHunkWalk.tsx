@@ -26,6 +26,7 @@ export default function StoryHunkWalk({
         told?.story &&
         told.walk && (
           <StoryStepLead
+            about="About this PR"
             explanation={told.story.explanation}
             walk={told.walk}
             step={step}

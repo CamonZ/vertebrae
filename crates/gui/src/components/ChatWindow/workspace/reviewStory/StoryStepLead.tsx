@@ -1,6 +1,6 @@
 import { MarkdownContent } from "../../../shared/MarkdownContent";
 import type { WalkStep } from "../hunkWalk/walkSteps";
-import type { StoryWalk } from "./reviewStory";
+import type { ChapterWalk, WalkChapter } from "./reviewStory";
 
 const CHANGED =
   "Changed since the story was written: the why may be out of date.";
@@ -8,7 +8,7 @@ const CHANGED =
 function ChapterSummary({
   chapter,
 }: {
-  chapter: StoryWalk["chapters"][number];
+  chapter: WalkChapter;
 }) {
   if (chapter.kind !== "story") {
     return <p className="review-story-summary">{chapter.summary}</p>;
@@ -22,19 +22,22 @@ function ChapterSummary({
 }
 
 /**
- * What the story says around the walk's step, above it: the PR's
+ * What the story says around the walk's step, above it: the change's
  * explanation (markdown, open on the walk's first step only), then the step's
  * chapter (numbered as the outline numbers it, with the step's place in
  * it; its summary open on the chapter's first step only).
  */
 export function StoryStepLead({
+  about,
   explanation,
   walk,
   step,
   first,
 }: {
+  /** What the explanation is of, as its heading. */
+  about: string;
   explanation: string;
-  walk: StoryWalk;
+  walk: Pick<ChapterWalk, "chapters" | "byStep">;
   step: WalkStep;
   /** The walk's first step. */
   first: boolean;
@@ -55,7 +58,7 @@ export function StoryStepLead({
           className="review-story-about"
           open={first || undefined}
         >
-          <summary>About this PR</summary>
+          <summary>{about}</summary>
           <div className="review-story-prose">
             <MarkdownContent text={explanation} />
           </div>
@@ -90,7 +93,7 @@ export function StoryStepWhy({
   walk,
   step,
 }: {
-  walk: StoryWalk;
+  walk: Pick<ChapterWalk, "chapters" | "byStep">;
   step: WalkStep;
 }) {
   const entry = walk.byStep.get(step.id)?.entry;

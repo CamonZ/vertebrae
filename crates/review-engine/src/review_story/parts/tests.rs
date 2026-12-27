@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use hegel::generators as gs;
 use serde_json::{json, Value};
 
-use super::super::prompt::{Brief, COMPOSE_RULES};
+use super::super::prompt::{Brief, Subject, COMPOSE_RULES};
 use super::super::{ChapterOutline, DraftRef, PlacedRef, ReviewStoryPr};
 use super::*;
 
@@ -437,7 +437,7 @@ impl Fake {
                 None => chapters.push(json!({ "title": path, "summary": "", "refs": [r] })),
             }
         }
-        Ok(json!({ "explanation": "Part.", "chapters": chapters }))
+        Ok(json!({ "title": "", "explanation": "Part.", "chapters": chapters }))
     }
 
     fn compose(&self, prompt: &str) -> Result<Value, StoryRunFailure> {
@@ -451,13 +451,15 @@ impl Fake {
                 let mut named: Vec<&str> = sections.iter().rev().copied().collect();
                 named.push("s999");
                 named.extend(sections.first());
-                Ok(json!({ "explanation": "Whole.", "chapters": [
+                Ok(json!({ "title": "", "explanation": "Whole.", "chapters": [
                     { "title": "All", "summary": "", "sections": named }
                 ] }))
             }
-            Composer::FirstHalfOnly => Ok(json!({ "explanation": "Whole.", "chapters": [
+            Composer::FirstHalfOnly => {
+                Ok(json!({ "title": "", "explanation": "Whole.", "chapters": [
                 { "title": "Half", "summary": "", "sections": &sections[..sections.len() / 2] }
-            ] })),
+            ] }))
+            }
         }
     }
 }
@@ -535,8 +537,11 @@ fn a_story_holds_exactly_the_hunks_its_runs_returned(tc: hegel::TestCase) {
     let stop = StoryStop::default();
     let asking = Asking {
         brief: Brief {
-            pr: &pr,
-            pr_title: Some("Add widgets"),
+            subject: Subject::PullRequest {
+                pr: &pr,
+                title: Some("Add widgets"),
+            },
+            told: &[],
             hunks: &hunks,
             scores: None,
             ticket: None,
@@ -688,8 +693,11 @@ async fn stopping_a_request_stops_every_part_in_flight_and_asks_no_more() {
     };
     let asking = Asking {
         brief: Brief {
-            pr: &pr,
-            pr_title: Some("Add widgets"),
+            subject: Subject::PullRequest {
+                pr: &pr,
+                title: Some("Add widgets"),
+            },
+            told: &[],
             hunks: &hunks,
             scores: None,
             ticket: None,
@@ -725,8 +733,11 @@ async fn a_run_that_cannot_be_asked_again_stops_the_other_parts() {
     };
     let asking = Asking {
         brief: Brief {
-            pr: &pr,
-            pr_title: Some("Add widgets"),
+            subject: Subject::PullRequest {
+                pr: &pr,
+                title: Some("Add widgets"),
+            },
+            told: &[],
             hunks: &hunks,
             scores: None,
             ticket: None,

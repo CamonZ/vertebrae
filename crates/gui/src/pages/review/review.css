@@ -16,9 +16,17 @@
   padding: 8px 16px;
 }
 
-/* The branch gives way first: the rest of the line stays whole. */
-.review-header > :not(h1) {
+/* The branch gives way first, then the title: the rest of the line stays whole. */
+.review-header > :not(h1, .review-branch) {
   flex-shrink: 0;
+}
+
+.review-branch {
+  flex: 0 4 auto;
+  min-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .review-header h1 {
@@ -31,6 +39,7 @@
   white-space: nowrap;
 }
 
+.review-branch,
 .review-commits {
   font: 400 var(--text-meta) / 1.5 var(--font-mono);
   color: var(--color-fg-mute);
@@ -100,6 +109,11 @@
   color: var(--color-fg-soft);
 }
 
+/* Clear of the line under the bar. */
+.review-bar + .review-notice {
+  padding-top: 8px;
+}
+
 .review-notice p {
   margin: 0;
 }
@@ -107,6 +121,24 @@
 .review-notice [role="alert"],
 .review-notice[role="alert"] {
   color: var(--color-err);
+}
+
+.review-story-notice {
+  min-height: 34px;
+}
+
+.review-story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+
+.review-order {
+  align-self: flex-start;
+  width: fit-content;
 }
 
 .review-empty {

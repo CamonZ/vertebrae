@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Current storage schema version (must match `vertebrae_chat_runtime::store::CURRENT_SCHEMA_VERSION`).
-pub const STORAGE_SCHEMA_VERSION: u32 = 6;
+pub const STORAGE_SCHEMA_VERSION: u32 = 7;
 
 /// Maximum allowed frame payload size (32 MiB).
 const MAX_FRAME_BYTES: u32 = 32 * 1024 * 1024;

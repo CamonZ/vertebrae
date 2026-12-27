@@ -8,15 +8,20 @@ import type {
   BranchStanding,
   BranchSync,
   BranchUpdate,
+  ChangeChunk,
   GithubPrCheck,
   GithubPullRequest,
   GithubReviewThread,
   GithubThreadPlacement,
+  LocalChatHarnessCatalog,
+  Placement,
+  StoryState,
   WorktreeChange,
 } from "../bindings";
 import { emitLocalServerEvent, localServerRpcResult } from "../localServerClient";
 import { testProjectScope } from "./projectScope";
 import { required } from "./required";
+import { fnv1a64 } from "../utils/fnv1a64";
 
 /** Each file's hunks, by their text. */
 export type Files = Record<string, string[]>;
@@ -48,6 +53,19 @@ const binary = (path: string): WorktreeChange => ({
   patch: "",
   content: "old..new",
 });
+const chunksOf = (files: Files): ChangeChunk[] =>
+  Object.entries(files).flatMap(([path, hunks]) =>
+    hunks.map((text) => ({ path, fingerprint: fnv1a64([path, "-old", `+${text}`].join("\n")), scope: "", lines: null })));
+
+/** One provider with one model, which writes the stories. */
+export const CATALOG: LocalChatHarnessCatalog = {
+  default_harness: "claude",
+  default_provider: "anthropic",
+  providers: [{ id: "anthropic", label: "Anthropic", harness: "claude", custom: false, available: true, unavailable_reason: null, default_model_id: "sonnet", models: [{ id: "sonnet", label: "Sonnet", description: null }] }],
+  harnesses: [{ harness: "claude", label: "Claude", available: true, unavailable_reason: null, default_model_id: "sonnet", reasoning_efforts: [], permission_modes: [], models: [{ id: "sonnet", label: "Sonnet", description: null }] }],
+} as unknown as LocalChatHarnessCatalog;
+export const STORY_MODEL = { harness: "claude", providerId: "anthropic", modelId: "sonnet", reasoningEffort: null };
+export const NO_STORY: StoryState = { status: { kind: "none" }, title: null, stale: null };
 
 export const PR_HEAD = "d".repeat(40);
 
@@ -139,6 +157,8 @@ export class Daemon {
   revisions: Files[] = [];
   outside = new Outside();
   discussions: ReviewDiscussion[] = [];
+  story: StoryState = NO_STORY;
+  told: BranchReviewDetail["told"] = null;
 
   constructor(files: Files) {
     this.revisions.push(files);
@@ -168,7 +188,9 @@ export class Daemon {
         },
       },
       worktree: this.worktree,
-      chunks: [],
+      story: this.story,
+      told: this.told,
+      chunks: chunksOf(files),
       reviewed: [...this.marks],
       discussions: this.discussions,
     };
@@ -189,19 +211,8 @@ export class Daemon {
         return { files: 1, chunks: 1, uncommitted: 0 };
       case "get_review":
         return this.detail();
-      case "get_review_changes": {
-        const files = required(this.revisions[Number(String(params.revision_id).slice(4)) - 1]);
-        return {
-          root: "/repo",
-          changes: {
-            base_branch: null,
-            base_unavailable: null,
-            files: Object.entries(files).map(([path, hunks]) => (this.binary.has(path) ? binary(path) : modified(path, hunks))),
-            comparison: { base_commit: "a", selected_base_commit: "a", target_commit: "b", working_tree: false, merge_base: false },
-            totals: { additions: 0, deletions: 0, binary_files: 0 },
-          },
-        };
-      }
+      case "get_review_changes":
+        return this.changes(params);
       case "set_chunk_reviewed": {
         const fingerprint = String(params.fingerprint);
         if (params.reviewed) this.marks.add(fingerprint);
@@ -224,6 +235,21 @@ export class Daemon {
         this.discussions = this.discussions.filter(({ discussion }) => discussion.id !== params.discussion_id);
         return undefined;
       default:
+        return this.storyAnswer(op, params);
+    }
+  }
+
+  private storyAnswer(op: string, params: Record<string, unknown>): unknown {
+    switch (op) {
+      case "get_supported_local_chat_harnesses":
+        return CATALOG;
+      case "update_branch_story":
+        this.story = { ...this.story, status: { kind: "writing", mode: params.mode as "fit" | "rewrite" } };
+        return null;
+      case "stop_branch_story":
+        this.story = { ...this.story, status: { kind: this.told ? "ready" : "none" } };
+        return null;
+      default:
         return this.outside.reply(op, params);
     }
   }
@@ -243,6 +269,32 @@ export class Daemon {
     };
     this.discussions = [...this.discussions, started];
     return started;
+  }
+
+  private changes(params: Record<string, unknown>) {
+    const files = required(this.revisions[Number(String(params.revision_id).slice(4)) - 1]);
+    return {
+      root: "/repo",
+      changes: {
+        base_branch: null,
+        base_unavailable: null,
+        files: Object.entries(files).map(([path, hunks]) => (this.binary.has(path) ? binary(path) : modified(path, hunks))),
+        comparison: { base_commit: "a", selected_base_commit: "a", target_commit: "b", working_tree: false, merge_base: false },
+        totals: { additions: 0, deletions: 0, binary_files: 0 },
+      },
+    };
+  }
+
+  /** The story is there, or placed anew: `chapters` name their chunks by position. */
+  tell(chapters: Record<string, number[]>, rest: Partial<Placement> & Partial<StoryState> = {}) {
+    const { left_out = [], new: added = [], gone = 0, stale = null, status = { kind: "ready" } } = rest;
+    const placed = Object.entries(chapters).map(([title, at]) => ({
+      title,
+      summary: "",
+      chunks: at.map((chunk) => ({ chunk, why: `why ${String(chunk)}`, changed: false })),
+    }));
+    this.story = { status, title: "Spin the widgets", stale };
+    this.told = { explanation: "Widgets spin.", model: "sonnet", written_at: "", placement: { chapters: placed, left_out, new: added, gone } };
   }
 
   move(files: Files) {

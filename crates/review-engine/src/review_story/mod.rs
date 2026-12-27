@@ -1,9 +1,11 @@
 //! Tauri-free PR review-story orchestration: hunk partitioning, prompting,
-//! multi-part composition, local disk storage, and Sacrum artifact metadata.
+//! multi-part composition, a review's stories, and the older per-PR ones in
+//! files and Sacrum artifacts.
 
 pub mod local;
 pub mod parts;
 pub mod prompt;
+pub mod told;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,7 +18,7 @@ pub use parts::{
 };
 pub use prompt::{
     amend_schema, compose_prompt, compose_schema, preamble, story_schema, Ask, Brief, ComposePart,
-    ComposeSection, TicketContext, COMPOSE_RULES, INSTRUCTIONS, WHY_RULE,
+    ComposeSection, Subject, TicketContext, ToldHunk, COMPOSE_RULES, INSTRUCTIONS, WHY_RULE,
 };
 
 /// A hunk's patch is cut to this many bytes in the prompt.
@@ -121,6 +123,8 @@ pub struct DraftRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReviewStoryDraft {
+    /// What the change does, in a few words.
+    pub title: String,
     pub explanation: String,
     pub chapters: Vec<DraftChapter>,
 }

@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -296,6 +296,25 @@ BEGIN
 END;
 "#;
 
+const SCHEMA_V7: &str = r#"
+CREATE TABLE IF NOT EXISTS review_stories (
+    review_id TEXT PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE,
+    id TEXT NOT NULL UNIQUE,
+    revision_id TEXT NOT NULL REFERENCES review_revisions(id) ON DELETE CASCADE,
+    model TEXT,
+    story_json TEXT NOT NULL,
+    written_at TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS review_story_writes (
+    review_id TEXT PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE,
+    id TEXT NOT NULL UNIQUE,
+    mode TEXT NOT NULL CHECK (mode IN ('fit', 'rewrite')),
+    started_at TEXT NOT NULL,
+    error TEXT
+) WITHOUT ROWID;
+"#;
+
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
@@ -353,6 +372,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA_V6)?;
         tx.pragma_update(None, "user_version", 6_u32)?;
+        tx.commit()?;
+    }
+
+    if current < 7 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA_V7)?;
+        tx.pragma_update(None, "user_version", 7_u32)?;
         tx.commit()?;
     }
 

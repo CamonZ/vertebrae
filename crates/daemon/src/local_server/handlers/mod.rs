@@ -1026,6 +1026,14 @@ async fn dispatch_inner(
         LocalServerRequest::DeleteReviewDiscussion { discussion_id } => {
             reviews::delete_discussion(state, discussion_id).await
         }
+        LocalServerRequest::UpdateBranchStory {
+            review_id,
+            mode,
+            model,
+        } => reviews::update_story(state, review_id, mode, model).await,
+        LocalServerRequest::StopBranchStory { review_id } => {
+            reviews::stop_story(state, review_id).await
+        }
         LocalServerRequest::DeleteReview { review_id } => reviews::delete(state, review_id).await,
         LocalServerRequest::RemoveReviewWorktree {
             review_id,

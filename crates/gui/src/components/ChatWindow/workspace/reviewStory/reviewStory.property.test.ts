@@ -91,6 +91,7 @@ test("storyFromDraft and amendStory deduplicate, preserve chapters, cover all hu
     const hunks = drawHunks(tc); const steps = stepsOf(hunks); const scopeOf = scopeIn(hunks);
     const sent = storyHunks(steps, scopeOf); const ids = [...sent.map((h) => h.id), "h0", "nope"];
     const draft = {
+      title: "Title",
       explanation: " Summary ",
       chapters: Array.from({ length: tc.draw(gs.integers({ minValue: 0, maxValue: 3 })) }, (_, c) => ({
         title: `c${String(c)}`, summary: "s",

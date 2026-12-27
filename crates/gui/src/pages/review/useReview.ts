@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   skipToken,
   useMutation,
@@ -12,7 +12,9 @@ import {
   listenUntilDisposed,
   useSelectedProjectScope,
 } from "../../stores/projectSelection";
-import { loadRevision, type Revision } from "./revision";
+import { loadRevision } from "./revision";
+import { toldStory } from "./story";
+import type { Subject } from "./useReviewPlace";
 
 /** Reads the review again when its branch moves, or the daemon comes back. */
 function useReviewEvents(reviewId: string, refresh: () => void) {
@@ -43,9 +45,9 @@ function useReviewEvents(reviewId: string, refresh: () => void) {
 }
 
 /**
- * A review and what its current revision changed. `revision` stays the last
- * one read while the next loads, or fails to: the page never goes blank as
- * the branch moves.
+ * A review, and what its current revision changed with the story over it.
+ * `subject` stays the last one read while the next loads, or fails to: the
+ * page never goes blank as the branch moves.
  */
 export function useReview(reviewId: string) {
   const scope = useSelectedProjectScope();
@@ -66,12 +68,22 @@ export function useReview(reviewId: string) {
       : skipToken,
     structuralSharing: false,
   });
-  const [read, setRead] = useState<Revision>();
-  if (revision.data && revision.data !== read) setRead(revision.data);
+  const { told, chunks } = detail.data ?? {};
+  const loaded = revision.data;
+  const latest = useMemo(
+    (): Subject | undefined =>
+      loaded && {
+        revision: loaded,
+        story: told && chunks ? toldStory(told, chunks, loaded.steps) : null,
+      },
+    [loaded, told, chunks]
+  );
+  const [read, setRead] = useState<Subject>();
+  if (latest && latest !== read) setRead(latest);
 
   return {
     detail: detail.data,
-    revision: read,
+    subject: read,
     deleted,
     error: detail.error ?? revision.error,
     retry: () => {

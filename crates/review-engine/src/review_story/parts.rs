@@ -223,6 +223,9 @@ impl Answer for ReviewStoryDraft {
     }
 
     fn join(&mut self, later: Self, _existing: usize) {
+        if self.title.trim().is_empty() {
+            self.title = later.title;
+        }
         if self.explanation.trim().is_empty() {
             self.explanation = later.explanation;
         }
@@ -273,7 +276,7 @@ pub fn plan(
     }
     if count > limits.most_hunks {
         return Err(invalid(&format!(
-            "This PR has {count} hunks; a story can be written for at most {}.",
+            "This change has {count} hunks; a story can be written for at most {}.",
             limits.most_hunks
         )));
     }
@@ -283,7 +286,7 @@ pub fn plan(
         .saturating_sub(preamble);
     if sizes.iter().any(|&size| size > budget) {
         return Err(invalid(
-            "This PR is too large to write a story for, even in parts.",
+            "This change is too large to write a story for, even in parts.",
         ));
     }
     let bytes: usize = sizes.iter().sum();
@@ -573,6 +576,7 @@ where
         };
         Ok(match composed {
             Some(composed) => ReviewStoryDraft {
+                title: composed.title,
                 explanation: if composed.explanation.trim().is_empty() {
                     explanation
                 } else {
@@ -581,6 +585,8 @@ where
                 chapters: joined(composed.chapters, sections),
             },
             None => ReviewStoryDraft {
+                // No part's title names the whole.
+                title: String::new(),
                 explanation,
                 chapters: joined(Vec::new(), sections),
             },
@@ -649,6 +655,7 @@ where
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Composed {
+    pub title: String,
     pub explanation: String,
     pub chapters: Vec<ComposedChapter>,
 }

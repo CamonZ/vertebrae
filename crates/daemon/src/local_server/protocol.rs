@@ -35,7 +35,7 @@ use vertebrae_chat_runtime::store::ReviewDiscussionAnchor;
 use vertebrae_chat_runtime::store::{
     ChatDraftSaveOutcome, ChatWorkspaceSaveOutcome, ChatWorkspaceScope, ClearChatDraftInput,
     PersistedChatDraft, PersistedChatWorkspaceSnapshot, PersistedProjectScope,
-    PersistedWorkspacePane, SaveChatDraftInput, SaveChatWorkspaceInput,
+    PersistedWorkspacePane, SaveChatDraftInput, SaveChatWorkspaceInput, StoryMode,
 };
 use vertebrae_chat_runtime::title_inference::{
     InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
@@ -44,7 +44,7 @@ use vertebrae_chat_runtime::turn_delivery::{QueueAction, QueueView};
 use vertebrae_chat_runtime::{
     ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent, ChatRuntimeSnapshot,
     ChatRuntimeSnapshotQuery, CreateLocalChatSessionInput, LocalChatHarnessCatalog,
-    LocalChatHarnessKind, LocalChatTurnSettings, RunProgress,
+    LocalChatTurnSettings, RunProgress,
 };
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
@@ -91,6 +91,7 @@ use crate::reviews::{
     OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, SyncBranch,
     WorktreeRemoval,
 };
+pub use crate::story_run::DiscussionModelDto;
 
 /// Current local-server wire protocol version.
 pub const LOCAL_SERVER_PROTOCOL_VERSION: u32 = 1;
@@ -1513,6 +1514,19 @@ pub enum LocalServerRequest {
     DeleteReviewDiscussion {
         discussion_id: String,
     },
+    /// Fit a review's story to the code, or write a new one. Returns once
+    /// that has begun.
+    UpdateBranchStory {
+        review_id: String,
+        mode: StoryMode,
+        #[serde(default)]
+        #[specta(optional)]
+        model: Option<DiscussionModelDto>,
+    },
+    /// Stop writing a review's story; the one before stays.
+    StopBranchStory {
+        review_id: String,
+    },
     /// Delete a review and its discussions; its branch and worktree stay.
     DeleteReview {
         review_id: String,
@@ -1724,19 +1738,6 @@ impl From<vertebrae_review_engine::comparison_scoring::ComparisonScore> for Comp
 pub struct ComparisonScoreEventDto {
     pub job_id: String,
     pub score: ComparisonScoreDto,
-}
-
-/// The discussion model used to write or amend a review story.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscussionModelDto {
-    pub harness: LocalChatHarnessKind,
-    #[specta(optional)]
-    pub provider_id: Option<String>,
-    #[specta(optional)]
-    pub model_id: Option<String>,
-    #[specta(optional)]
-    pub reasoning_effort: Option<String>,
 }
 
 /// Input payload for `generate_review_story` and `amend_review_story`.

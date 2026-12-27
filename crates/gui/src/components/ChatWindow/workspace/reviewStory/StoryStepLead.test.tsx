@@ -36,6 +36,7 @@ test("the explanation, a chapter's summary and a why render as markdown", () => 
   render(
     <>
       <StoryStepLead
+        about="About this PR"
         explanation="See [the ticket](https://example.com)"
         walk={walk}
         step={step}
@@ -61,7 +62,7 @@ test("the app's chapters explain themselves in plain text", () => {
     },
     null
   );
-  render(<StoryStepLead explanation="" walk={walk} step={step} first />);
+  render(<StoryStepLead about="About this PR" explanation="" walk={walk} step={step} first />);
   expect(
     screen.getByText("The story left these hunks out; the app added them here.")
   ).toBeInTheDocument();

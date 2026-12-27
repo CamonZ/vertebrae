@@ -7,49 +7,113 @@ import {
   type WalkStep,
 } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
 import type { ViewportAnchor } from "../../components/ChatWindow/workspace/viewportAnchor";
+import { discussionsOf } from "./discussionSessions";
 import { lineAfterMove, stepAfterMove } from "./reviewPlace";
 import type { Revision } from "./revision";
+import type { ToldStory } from "./story";
 
-interface Reading {
+/** A revision, and its story once it has one. */
+export interface Subject {
   revision: Revision;
-  /** The chunk being read; null is the first. */
+  story: ToldStory | null;
+}
+
+export type Order = "story" | "file";
+
+interface Reading extends Subject {
+  /** The order chosen; without a story it is by file whatever this says. */
+  order: Order;
+  /** The chunk being read; null is the order's first. */
   place: WalkPlace | null;
   /** Where the diff was last told to scroll. */
   jump: JumpTarget | null;
+  /** The reader went to a chunk or a comment, or chose an order. */
+  moved: boolean;
+}
+
+const inOrder = ({ revision, story, order }: Reading) =>
+  (order === "story" && story?.order.steps) || revision.steps;
+
+function currentStep(reading: Reading): WalkStep | undefined {
+  const { revision: { steps }, place } = reading;
+  return place ? steps.at(stepAt(steps, place)) : inOrder(reading).at(0);
+}
+
+/** The current chunk held by its place, so that another order keeps it. */
+const inPlace = (reading: Reading): Reading => ({
+  ...reading,
+  place: currentStep(reading)?.anchor ?? null,
+});
+
+/** From the top: of the story when there is one. */
+function opened(subject: Subject, nonce: number): Reading {
+  const first = subject.story?.order.steps.at(0);
+  const isAtTop = !first || first === subject.revision.steps.at(0);
+
+  return {
+    ...subject,
+    order: subject.story ? "story" : "file",
+    place: null,
+    jump: isAtTop ? null : { ...stepStart(first), nonce, keep: true },
+    moved: false,
+  };
+}
+
+/** Lines are picked to ask about, or a discussion is open. */
+function isAsking(reviewId: string) {
+  const { selection, activeId } = discussionsOf(reviewId).getSnapshot();
+  return selection !== null || activeId !== null;
+}
+
+/** Nobody has read on from where the page opened, scrolling included. */
+function isUntouched(shown: Reading, seen: ViewportAnchor | null) {
+  const { steps } = shown.revision;
+  return (
+    !shown.moved && (!seen || steps.at(stepAt(steps, seen)) === currentStep(shown))
+  );
 }
 
 function carriedOver(
-  { revision: { steps: before }, place }: Reading,
-  revision: Revision,
+  shown: Reading,
+  latest: Subject,
   seen: ViewportAnchor | null,
   nonce: number
 ): Reading {
-  const after = revision.steps;
-  const step = before.at(place ? stepAt(before, place) : 0);
-  const next = step ? stepAfterMove(before, step, after) : null;
-  if (!next) return { revision, place: null, jump: null };
+  const isFirstStory = !shown.story && latest.story !== null;
+  if (isFirstStory && isUntouched(shown, seen)) return opened(latest, nonce);
 
-  const top = (seen && lineAfterMove(before, seen, after)) ?? stepStart(next);
-  return {
-    revision,
-    place: next.anchor,
-    jump: { ...top, nonce, keep: true },
-  };
+  const pinned = { ...inPlace(shown), ...latest };
+  if (shown.revision === latest.revision) return pinned;
+  return { ...pinned, ...onNewCode(shown, latest, seen, nonce) };
+}
+
+/** Where the reader's chunk, and line, went in another revision. */
+function onNewCode(
+  shown: Reading,
+  latest: Subject,
+  seen: ViewportAnchor | null,
+  nonce: number
+): Pick<Reading, "place" | "jump"> {
+  const before = shown.revision.steps;
+  const after = latest.revision.steps;
+  const step = currentStep(shown);
+  const to = step ? stepAfterMove(before, step, after) : null;
+  if (!to) return { place: null, jump: null };
+
+  const top = (seen && lineAfterMove(before, seen, after)) ?? stepStart(to);
+  return { place: to.anchor, jump: { ...top, nonce, keep: true } };
 }
 
 export type ReviewPlace = ReturnType<typeof useReviewPlace>;
 
 /**
- * Where the reader is in a review. A new revision takes the shown one's
- * place in one step, with the reader still on the chunk, and the line, they
- * were on.
+ * Where the reader is in a review. A new revision or story takes the shown
+ * one's place in one step, with the reader still on the chunk, and the line,
+ * they were on. The first story is the exception: a reader who has not read
+ * on yet, or asked anything, starts at its first chunk.
  */
-export function useReviewPlace(latest: Revision) {
-  const [reading, setReading] = useState<Reading>({
-    revision: latest,
-    place: null,
-    jump: null,
-  });
+export function useReviewPlace(reviewId: string, latest: Subject) {
+  const [reading, setReading] = useState<Reading>(() => opened(latest, 0));
   /** Reads the diff's first line in view. */
   const viewport = useRef<(() => ViewportAnchor | null) | null>(null);
   const nonce = useRef(0);
@@ -58,10 +122,18 @@ export function useReviewPlace(latest: Revision) {
     // Read while the old revision is still drawn.
     const seen = viewport.current?.() ?? null;
     const next = ++nonce.current;
+    const asking = isAsking(reviewId);
     setReading((shown) =>
-      shown.revision === latest ? shown : carriedOver(shown, latest, seen, next)
+      shown.revision === latest.revision && shown.story === latest.story
+        ? shown
+        : carriedOver(
+            { ...shown, moved: shown.moved || asking },
+            latest,
+            seen,
+            next
+          )
     );
-  }, [latest]);
+  }, [latest, reviewId]);
 
   /** Goes to a step's start, or to `line` in it. */
   const goTo = (step: WalkStep, line?: WalkPlace) => {
@@ -70,14 +142,23 @@ export function useReviewPlace(latest: Revision) {
       nonce: ++nonce.current,
       smooth: true,
     };
-    setReading((shown) => ({ ...shown, place: step.anchor, jump }));
+    setReading((shown) => ({ ...shown, place: step.anchor, jump, moved: true }));
+  };
+  /** The current chunk stays, and in view: what the story says takes room. */
+  const setOrder = (order: Order) => {
+    const next = ++nonce.current;
+    setReading((shown) => {
+      const step = currentStep(shown);
+      const jump = step && { ...stepStart(step), nonce: next, keep: true as const };
+      return { ...inPlace(shown), order, jump: jump ?? null, moved: true };
+    });
   };
 
   /** Show a place in the diff that is no chunk's start, such as a comment. */
   const show = (at: Omit<JumpTarget, "nonce">) => {
     const jump = { ...at, nonce: ++nonce.current };
-    setReading((shown) => ({ ...shown, jump }));
+    setReading((shown) => ({ ...shown, jump, moved: true }));
   };
 
-  return { ...reading, viewport, goTo, show };
+  return { ...reading, viewport, goTo, show, setOrder };
 }

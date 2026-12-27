@@ -11,8 +11,7 @@ import { useWorktreeReview } from "../../components/ChatWindow/workspace/githubR
 import { openThreadCount } from "../../query/githubPrView";
 import { shortRef } from "../../utils/gitRef";
 import { ReviewWalk } from "./ReviewWalk";
-import type { Revision } from "./revision";
-import { useReviewPlace, type ReviewPlace } from "./useReviewPlace";
+import { useReviewPlace, type ReviewPlace, type Subject } from "./useReviewPlace";
 import type { ReviewRemote } from "./useReviewRemote";
 
 /** The branch alone says which pull request is its own: no link can change. */
@@ -21,7 +20,7 @@ const noFileList = () => undefined;
 
 interface ReviewReadingProps {
   detail: BranchReviewDetail;
-  latest: Revision;
+  latest: Subject;
   remote: ReviewRemote;
   /** The whole page, whose bar opens the list of comments. */
   pane: RefObject<HTMLElement | null>;
@@ -68,7 +67,7 @@ function useComments(
 export function ReviewReading(props: ReviewReadingProps) {
   const { detail, remote, latest } = props;
   const { id, branch, base } = detail.review;
-  const reading = useReviewPlace(latest);
+  const reading = useReviewPlace(id, latest);
   const comments = useComments(props, reading);
   const writes = useGithubWritesValue(
     useThreadWritesStore(id), remote.root, branch, remote.pr, remote.entry.reviewThreads.data, alwaysLinked
