@@ -1,6 +1,9 @@
+import { render, screen } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands, events } from "./bindings";
 import { unwrapAnchor } from "./components/ChatWindow/reviewAnchors";
+import { GithubFailureText } from "./components/ChatWindow/workspace/PrFailure";
 import {
   resetLocalServerClientForTests,
   setLocalServerConnectionForTests,
@@ -152,5 +155,69 @@ describe("bindings desktop-shell and local-server adapters", () => {
         unwrapAnchor(commands.captureReviewAnchor(request)),
       ).rejects.toThrow(expectedMessage);
     }
+  });
+
+  it("preserves camelCase retryAfterSecs on GithubFailure errors and renders wait text", async () => {
+    const rateLimitedPayload = JSON.stringify({
+      kind: "rate_limited",
+      message: "API rate limit exceeded",
+      retryAfterSecs: 40,
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            status: "error",
+            error: { code: "github_failure", message: rateLimitedPayload },
+          }),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            status: "error",
+            error: { code: "internal_error", message: "transport failed" },
+          }),
+      });
+    setLocalServerConnectionForTests(
+      {
+        protocolVersion: 1,
+        host: "127.0.0.1",
+        port: 9999,
+        httpUrl: "http://127.0.0.1:9999",
+        wsUrl: "ws://127.0.0.1:9999/ws",
+        bootEpoch: 1,
+        pid: 1,
+        bearerToken: "tok",
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+
+    const parsed = await commands.getGithubPr("/tmp/repo", "main", null, 1);
+    expect(parsed).toEqual({
+      status: "error",
+      error: {
+        kind: "rate_limited",
+        message: "API rate limit exceeded",
+        retryAfterSecs: 40,
+      },
+    });
+    if (parsed.status === "error") {
+      render(createElement(GithubFailureText, { failure: parsed.error }));
+      expect(screen.getByText(/try again in 40s/i)).toBeInTheDocument();
+      expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
+    }
+
+    const fallback = await commands.getGithubPr("/tmp/repo", "main", null, 1);
+    expect(fallback).toEqual({
+      status: "error",
+      error: {
+        kind: "other",
+        message: "transport failed",
+        retryAfterSecs: null,
+      },
+    });
   });
 });

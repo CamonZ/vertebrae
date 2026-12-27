@@ -140,7 +140,7 @@ pub struct GithubPrReviewThreads {
 }
 
 /// One write to a PR's review threads, as the user asked for it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GithubThreadWrite {
@@ -192,7 +192,7 @@ impl From<GithubThreadWrite> for ReviewThreadWrite {
 
 /// What a write put on GitHub: the thread it wrote and, for a reply, the
 /// comment GitHub posted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GithubThreadWritten {
@@ -209,7 +209,7 @@ impl From<WrittenReviewThread> for GithubThreadWritten {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GithubAnchoredThread {
@@ -218,7 +218,7 @@ pub struct GithubAnchoredThread {
 }
 
 /// The published commits and the comparison Changes shows.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GithubThreadMappingRequest {
@@ -231,7 +231,7 @@ pub struct GithubThreadMappingRequest {
     pub threads: Vec<GithubAnchoredThread>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GithubSnippetLine {
@@ -241,7 +241,7 @@ pub struct GithubSnippetLine {
     pub focus: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum GithubUnplaceableReason {
@@ -251,7 +251,7 @@ pub enum GithubUnplaceableReason {
     Unreadable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GithubThreadPlacement {
@@ -301,7 +301,7 @@ pub enum GithubThreadPlacement {
     NotShown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GithubThreadPosition {

@@ -2,12 +2,12 @@
 //! PR head. Classified by absolute line numbers in each file, so the three
 //! comparisons involved never need to agree on hunk boundaries.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use vertebrae_worktree_changes::comparison::{WorktreeChange, WorktreeChanges};
 
 /// An inclusive run of line numbers on one side of a file's diff.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LineRange {
     pub start: u32,
@@ -15,7 +15,7 @@ pub struct LineRange {
 }
 
 /// One file's local-only lines in the PR view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LocalLines {
     /// The file's path in the PR view (its new path).

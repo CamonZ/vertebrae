@@ -958,3 +958,102 @@ async fn account_realtime_status_is_independent_of_workflow_enrollment() {
     }
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn github_error_and_review_story_progress_round_trip() {
+    use vertebrae_chat_runtime::{RunActivity, RunProgress};
+    use vertebrae_daemon::local_server::protocol::ReviewStoryProgressDto;
+    use vertebrae_review_engine::review_story::ReviewStoryPhase;
+
+    let data_dir = tempfile::tempdir().expect("data dir");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (server, state, _local_host) = spawn_chat_server(data_dir.path(), workspace.path()).await;
+    let http = reqwest::Client::new();
+
+    // 1. Migrated GitHub RPC error encodes GithubFailure with camelCase keys.
+    match post_rpc(
+        &http,
+        &server,
+        &LocalServerRequest::GetGithubPr {
+            worktree_path: workspace.path().display().to_string(),
+            branch: "main".to_string(),
+            repo: None,
+            pr_number: 0,
+        },
+    )
+    .await
+    {
+        LocalServerResponse::Error { error } => {
+            assert_eq!(error.code, "github_failure");
+            let body: serde_json::Value =
+                serde_json::from_str(&error.message).expect("parse GithubFailure JSON");
+            assert_eq!(body["kind"], "other");
+            assert_eq!(
+                body["message"],
+                "Pull request number must be greater than zero"
+            );
+            assert!(
+                body.get("retryAfterSecs").is_some(),
+                "expected camelCase retryAfterSecs key in {body}"
+            );
+            assert!(body["retryAfterSecs"].is_null());
+            assert!(
+                body.get("retry_after_secs").is_none(),
+                "unexpected snake_case retry_after_secs key in {body}"
+            );
+        }
+        other => panic!("expected github_failure error, got {other:?}"),
+    }
+
+    // 2. ReviewStoryProgress publishes over WebSocket to WsTopic::Realtime.
+    let (mut ws, _) = tokio_tungstenite::connect_async(server.ws_url())
+        .await
+        .expect("connect ws");
+    let auth = serde_json::to_string(&WsClientFrame::Auth {
+        token: server.bearer_token().to_string(),
+    })
+    .expect("serialize auth");
+    ws.send(Message::Text(auth.into()))
+        .await
+        .expect("send auth");
+    let _ = ws.next().await.expect("auth ok").expect("ok");
+
+    let sub = serde_json::to_string(&WsClientFrame::Subscribe {
+        topic: WsTopic::Realtime,
+    })
+    .expect("serialize sub");
+    ws.send(Message::Text(sub.into())).await.expect("send sub");
+    let reply = ws.next().await.expect("sub reply").expect("ok");
+    let frame: WsServerFrame = serde_json::from_str(reply.to_text().expect("text")).expect("parse");
+    assert!(matches!(
+        frame,
+        WsServerFrame::Subscribed {
+            topic: WsTopic::Realtime
+        }
+    ));
+
+    state.publish_review_event(WsEventPayload::ReviewStoryProgress(
+        ReviewStoryProgressDto {
+            request_id: "story-req-1".to_string(),
+            phase: ReviewStoryPhase::Reading { done: 1, parts: 3 },
+            progress: RunProgress {
+                tools: 2,
+                activity: RunActivity::Starting,
+            },
+        },
+    ));
+    let raw = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("timeout")
+        .expect("ws frame")
+        .expect("ws ok");
+    let json: serde_json::Value =
+        serde_json::from_str(raw.to_text().expect("text")).expect("parse frame JSON");
+    assert_eq!(json["type"], "event");
+    assert_eq!(json["event"]["topic"], "review_story_progress");
+    assert_eq!(json["event"]["payload"]["requestId"], "story-req-1");
+    assert_eq!(json["event"]["payload"]["phase"]["kind"], "reading");
+    assert_eq!(json["event"]["payload"]["progress"]["tools"], 2);
+
+    server.shutdown().await;
+}

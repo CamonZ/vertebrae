@@ -139,4 +139,21 @@ describe("localServerWs event decoding", () => {
     ).toBe(true);
     unlisten();
   });
+
+  it("delivers review_story_progress payloads to events.reviewStoryProgress listeners", async () => {
+    const received: unknown[] = [];
+    const unlisten = await events.reviewStoryProgress.listen((e) => {
+      received.push(e.payload);
+    });
+
+    const payload = {
+      requestId: "story-req-1",
+      phase: { kind: "reading", done: 1, parts: 3 },
+      progress: { tools: 2, activity: { kind: "thinking" } },
+    };
+    dispatchWsEventPayload({ topic: "review_story_progress", payload });
+
+    expect(received).toEqual([payload]);
+    unlisten();
+  });
 });

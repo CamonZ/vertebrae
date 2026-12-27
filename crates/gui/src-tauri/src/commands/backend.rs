@@ -227,6 +227,22 @@ pub async fn save_sacrum_settings(
     sacrum_config_status().await
 }
 
+/// Non-persistent runtime kept for pre-daemon harness catalog discovery.
+#[derive(Clone)]
+pub struct StructuredRunRuntime {
+    manager: std::sync::Arc<vertebrae_chat_runtime::LocalChatSessionManager>,
+}
+
+impl StructuredRunRuntime {
+    pub fn new(manager: std::sync::Arc<vertebrae_chat_runtime::LocalChatSessionManager>) -> Self {
+        Self { manager }
+    }
+
+    pub fn manager(&self) -> &std::sync::Arc<vertebrae_chat_runtime::LocalChatSessionManager> {
+        &self.manager
+    }
+}
+
 /// Pre-daemon fallback for discovering supported chat harnesses on first-run setup.
 #[tauri::command]
 #[specta::specta]

@@ -65,13 +65,11 @@ mod backend;
 mod chat_association;
 mod external_editor;
 mod fonts;
-mod github;
 
 pub use backend::*;
 pub use chat_association::*;
 pub use external_editor::*;
 pub use fonts::*;
-pub use github::*;
 
 #[cfg(test)]
 mod tests {

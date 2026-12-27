@@ -7,12 +7,15 @@
 mod binary;
 mod claude_plugin_dir;
 pub mod components;
+pub mod daemon_control;
 pub mod disk;
 mod error;
+pub mod external_editor;
 mod installation;
 pub mod manifest;
 mod paths;
 mod service;
+pub mod update_channels;
 pub mod update_machine;
 
 #[cfg(any(target_os = "linux", test))]
