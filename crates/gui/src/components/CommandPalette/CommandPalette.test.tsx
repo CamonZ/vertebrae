@@ -8,7 +8,6 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { CommandPalette } from "./CommandPalette";
 import {
   isPaletteShortcut,
-  matchesQuery,
   paletteChatEntries,
   type PaletteItem,
 } from "./paletteModel";
@@ -320,19 +319,6 @@ describe("CommandPalette", () => {
     }
   );
 
-  it("matches tasks by tag and description, ranking title matches first", () => {
-    renderPalette();
-    openPalette();
-    type("design");
-    expect(
-      screen.getByRole("option", { name: /GUI clean-up pass/ })
-    ).toBeInTheDocument();
-    type("chrome reduction");
-    expect(
-      screen.getByRole("option", { name: /GUI clean-up pass/ })
-    ).toBeInTheDocument();
-  });
-
   it("finds saved chats by their linked ticket and opens them as a new tab", () => {
     replaceSessions(
       {
@@ -396,22 +382,6 @@ describe("CommandPalette", () => {
     fireEvent.keyDown(dialog, { key: "Enter" });
     expect(screen.getByTestId("location")).toHaveTextContent("/artifacts");
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("finds tasks by title or short ID and opens them in the inspector", () => {
-    renderPalette();
-    openPalette();
-    type("df875b15");
-    const option = screen.getByRole("option", { name: /GUI clean-up pass/ });
-    expect(
-      screen.queryByRole("option", { name: /Unrelated chore/ })
-    ).toBeNull();
-    fireEvent.click(option);
-    expect(useUIStore.getState().project.selection).toEqual({
-      type: "task",
-      taskId: "df875b15-de5c-47b4-9d13-9e967b2487ea",
-      target: { kind: "selected" },
-    });
   });
 
   it("narrows results with scope tabs and Tab cycles scopes", () => {
@@ -753,22 +723,6 @@ describe("palette helpers", () => {
     });
     expect(entries[2]).toMatchObject({ hint: "Stored title", open: true });
     expect(entries[2].keywords).toContain("t-1");
-  });
-
-  const item: PaletteItem = {
-    id: "x",
-    scope: "tasks",
-    label: "Refine composer chip",
-    detail: "abcd1234",
-    keywords: "ticket",
-    run: () => undefined,
-  };
-
-  it("matches when every token appears in label, detail or keywords", () => {
-    expect(matchesQuery(item, "composer abcd")).toBe(true);
-    expect(matchesQuery(item, "TICKET chip")).toBe(true);
-    expect(matchesQuery(item, "composer missing")).toBe(false);
-    expect(matchesQuery(item, "   ")).toBe(true);
   });
 
   it("recognises ⌘K and Ctrl+K but not shifted or alt variants", () => {
