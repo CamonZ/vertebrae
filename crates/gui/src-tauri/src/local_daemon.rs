@@ -156,22 +156,10 @@ async fn create_named_daemon(
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn replacement_reloader(
-) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
-    vertebrae_installer::relaunch_service_if_registered
-}
-
-#[cfg(not(target_os = "macos"))]
 pub(crate) fn replacement_reloader_for(
     _registration: vertebrae_installer::StartupDaemonRegistration,
 ) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
     vertebrae_installer::relaunch_service_if_registered
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn replacement_reloader(
-) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
-    replacement_reloader_for(vertebrae_installer::StartupDaemonRegistration::Loaded)
 }
 
 #[cfg(target_os = "macos")]

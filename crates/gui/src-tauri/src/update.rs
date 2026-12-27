@@ -16,11 +16,13 @@ use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 use vertebrae_installer::update_channels::{self, http as update_http, GUI_UPDATE_CHANNELS};
 use vertebrae_installer::{
-    empty_result, execute_approved_update_transaction, failed_result, inspect_daemon_registration,
-    make_staging_dir, managed_daemon_artifact_changed, remove_staging_dir,
-    require_explicit_approval, service_status, validate_preflight, verify_artifact,
-    verify_managed_component_links, ApprovedUpdateCallbacks, ApprovedUpdateContext,
-    BinaryTransaction, InstallerError, ReleaseManifest, COMPONENT_ORDER, GUI_COMPONENT_KEY,
+    consume_restart_reservation, default_update_journal_dir, empty_result,
+    execute_approved_update_transaction, failed_result, inspect_startup_daemon_registration,
+    make_staging_dir, managed_daemon_artifact_changed, reconcile_post_restart_journal,
+    remove_staging_dir, require_explicit_approval, service_status, validate_preflight,
+    verify_artifact, verify_managed_component_links, ApprovedUpdateCallbacks,
+    ApprovedUpdateContext, BinaryTransaction, InstallerError, ReleaseManifest,
+    StartupDaemonRegistration, UpdateRecoveryNotice, COMPONENT_ORDER, GUI_COMPONENT_KEY,
     GUI_PROGRESS,
 };
 
@@ -32,6 +34,24 @@ pub use vertebrae_installer::{
 use crate::commands::CommandError;
 
 const TARGET_TRIPLE: &str = env!("TAURI_ENV_TARGET_TRIPLE");
+static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct UpdateInFlightGuard;
+
+impl UpdateInFlightGuard {
+    fn try_acquire() -> Option<Self> {
+        UPDATE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for UpdateInFlightGuard {
+    fn drop(&mut self) {
+        UPDATE_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
 
 struct StagedUpdate {
     gui_update: tauri_plugin_updater::Update,
@@ -56,6 +76,11 @@ pub async fn apply_approved_component_update(
             "Rebuild this worktree with scripts/gui-macos.sh to update it.",
         ));
     }
+    let Some(_in_flight) = UpdateInFlightGuard::try_acquire() else {
+        return Err(update_error(
+            "Another update is already in progress. Wait for it to finish before starting a new one.",
+        ));
+    };
 
     let expected_build = build.filter(|value| !value.trim().is_empty());
     let mut result = empty_result(&channel, &version, expected_build.as_deref());
@@ -86,6 +111,47 @@ pub async fn apply_approved_component_update(
 #[specta::specta]
 pub async fn relaunch_application(app_handle: AppHandle) -> Result<(), CommandError> {
     app_handle.restart();
+}
+
+/// Atomically consume the durable restart reservation for `transaction_id` and
+/// relaunch the GUI at most once per update attempt.
+#[tauri::command]
+#[specta::specta]
+pub async fn relaunch_for_update(
+    app_handle: AppHandle,
+    transaction_id: String,
+) -> Result<(), CommandError> {
+    let journal_root = default_update_journal_dir().map_err(installer_error)?;
+    let authorized = consume_restart_reservation(&journal_root, Some(&transaction_id))
+        .map_err(installer_error)?;
+    if !authorized {
+        return Err(update_error(
+            "Automatic restart for this update has already been attempted or is no longer reserved. Restart Vertebrae manually to finish applying the update.",
+        ));
+    }
+    app_handle.restart();
+}
+
+/// Reconcile the durable update journal on startup without triggering any
+/// automatic relaunch.
+#[tauri::command]
+#[specta::specta]
+pub async fn reconcile_update_after_restart(
+    app_handle: AppHandle,
+    expected_version: Option<String>,
+    workspace_restored: bool,
+    ipc_connected: bool,
+) -> Result<Option<UpdateRecoveryNotice>, CommandError> {
+    let journal_root = default_update_journal_dir().map_err(installer_error)?;
+    let actual_version = app_handle.package_info().version.to_string();
+    reconcile_post_restart_journal(
+        &journal_root,
+        &actual_version,
+        expected_version.as_deref(),
+        workspace_restored,
+        ipc_connected,
+    )
+    .map_err(installer_error)
 }
 
 pub(crate) fn gui_manifest_url(channel: &str) -> Result<String, CommandError> {
@@ -145,6 +211,10 @@ async fn prepare_and_stage_update(
     })
 }
 
+fn should_drain_detached(registration: StartupDaemonRegistration) -> bool {
+    matches!(registration, StartupDaemonRegistration::InstalledUnloaded)
+}
+
 async fn activate_and_reconcile_update(
     app_handle: &AppHandle,
     staged: StagedUpdate,
@@ -168,10 +238,11 @@ async fn activate_and_reconcile_update(
         remove_staging_dir(&staging_dir);
         (installer_error(error), true)
     })?;
-    let daemon_was_registered = inspect_daemon_registration(daemon_changed).map_err(|error| {
+    let registration = inspect_startup_daemon_registration(daemon_changed).map_err(|error| {
         remove_staging_dir(&staging_dir);
         (installer_error(error), true)
     })?;
+    let daemon_was_registered = !matches!(registration, StartupDaemonRegistration::NotRegistered);
 
     let ctx = ApprovedUpdateContext::for_production(daemon_changed, daemon_was_registered)
         .map_err(|error| {
@@ -180,11 +251,16 @@ async fn activate_and_reconcile_update(
         })?;
 
     let mut gui_payload = Some((gui_update, gui_bytes));
-    let reload = crate::local_daemon::replacement_reloader();
+    let reload = crate::local_daemon::replacement_reloader_for(registration);
+    let drain_detached = should_drain_detached(registration);
     let mut callbacks = ApprovedUpdateCallbacks {
         activate_binaries: Box::new(|| BinaryTransaction::activate(&activation_sources)),
         verify_links: Box::new(verify_managed_component_links),
-        drain_detached_daemon: Box::new(|| Ok(())),
+        drain_detached_daemon: if drain_detached {
+            Box::new(crate::local_daemon::drain_detached_daemon_for_recovery)
+        } else {
+            Box::new(|| Ok(()))
+        },
         reload_daemon: Box::new(reload),
         query_service_status: Box::new(service_status),
         install_gui: Box::new(move || {
@@ -474,5 +550,16 @@ mod tests {
             validate_manifest("master", "1.2.3", Some("build-7"), TARGET_TRIPLE, &tampered)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn detached_daemon_drain_runs_only_for_installed_unloaded_registration() {
+        assert!(!should_drain_detached(
+            StartupDaemonRegistration::NotRegistered
+        ));
+        assert!(!should_drain_detached(StartupDaemonRegistration::Loaded));
+        assert!(should_drain_detached(
+            StartupDaemonRegistration::InstalledUnloaded
+        ));
     }
 }

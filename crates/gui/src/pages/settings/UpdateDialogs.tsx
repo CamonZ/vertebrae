@@ -80,7 +80,14 @@ export function ReviewUpdateDialog({ update, stale, onApprove, onClose }: {
       <div className="space-y-5">
         <div>
           <p className="text-content leading-6 text-[var(--color-fg-soft)]">
-            Review the verified release before approving it. This screen does not download, install, restart, or relaunch anything.
+            Review the verified release before continuing. Approving will download, verify, and install the release, restart the managed daemon if needed, and restart Vertebrae.
+          </p>
+          <p
+            className="mt-3 rounded-[var(--radius-md)] border border-[var(--color-warn)]/30 bg-[var(--color-warn-wash)] px-3 py-2 text-secondary text-[var(--color-warn)]"
+            data-testid="settings-update-interruption-warning"
+            role="note"
+          >
+            Running chats and workflow steps may be interrupted during update and restart. Stop any work you want to preserve before continuing. Saved workspace tabs and unsent drafts will be flushed before restart.
           </p>
           {stale && (
             <p className="mt-3 rounded-[var(--radius-md)] border border-[var(--color-warn)]/30 bg-[var(--color-warn-wash)] px-3 py-2 text-secondary text-[var(--color-warn)]" data-testid="settings-review-stale" role="status">
@@ -110,7 +117,7 @@ export function ReviewUpdateDialog({ update, stale, onApprove, onClose }: {
         </section>
         <DialogFooter
           onCancel={onClose} onConfirm={() => { onApprove?.(update); onClose(); }}
-          cancelTestId="settings-review-update-cancel" confirmTestId="settings-review-update-approve" confirmLabel="Approve update"
+          cancelTestId="settings-review-update-cancel" confirmTestId="settings-review-update-approve" confirmLabel="Update and Restart"
         />
       </div>
     </Modal>

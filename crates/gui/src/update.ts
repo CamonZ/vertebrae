@@ -5,6 +5,7 @@ import {
   type LocalBackendAdoptionResult,
   type LocalBackendUpdateStatus,
 } from "./bindings";
+import { flushChatWorkspacePersistence } from "./chat/chatWorkspacePersistence";
 import { errorMessage, unwrapCommand } from "./query/commandResult";
 import { useNotificationStore } from "./stores/notificationStore";
 import {
@@ -41,12 +42,19 @@ function applyStateForResult(result: GuiUpdateTransactionResult) {
 export async function applyApprovedGuiUpdate(
   update: GuiUpdateInfo
 ): Promise<GuiUpdateTransactionResult | null> {
+  if (useGuiUpdateStore.getState().apply.status === "applying") {
+    return null;
+  }
+
   useGuiUpdateStore.setState((state) => ({
     ...state,
     apply: { status: "applying", result: null },
   }));
 
   try {
+    // Flush pending chat workspace layout and drafts while the current daemon
+    // is still running, before apply_approved_component_update restarts it.
+    await flushChatWorkspacePersistence();
     const result = await invoke<GuiUpdateTransactionResult>(
       "apply_approved_component_update",
       {
@@ -57,6 +65,29 @@ export async function applyApprovedGuiUpdate(
       }
     );
     const status = applyStateForResult(result);
+    if (
+      status === "success" &&
+      result.state === "deferred_relaunch" &&
+      result.transaction_id
+    ) {
+      await flushChatWorkspacePersistence();
+      try {
+        await invoke("relaunch_for_update", {
+          transactionId: result.transaction_id,
+        });
+      } catch (relaunchReason) {
+        const message = updateCheckErrorMessage(relaunchReason);
+        const recoveryResult: GuiUpdateTransactionResult = {
+          ...result,
+          recovery_action: `The update installed, but automatic restart did not complete (${message}). Restart Vertebrae manually to open the installed version.`,
+        };
+        useGuiUpdateStore.setState((state) => ({
+          ...state,
+          apply: { status: "success", result: recoveryResult },
+        }));
+        return recoveryResult;
+      }
+    }
     useGuiUpdateStore.setState((state) => ({
       ...state,
       apply: { status, result },
@@ -122,7 +153,74 @@ export async function applyApprovedLocalBackendUpdate(
 }
 
 export async function relaunchGuiApplication(): Promise<void> {
+  await flushChatWorkspacePersistence();
   await invoke("relaunch_application");
+}
+
+export interface UpdateRecoveryNotice {
+  transaction_id: string;
+  phase: string;
+  message: string;
+  recovery_steps: string[];
+}
+
+export interface ReconcileUpdateOptions {
+  expectedVersion?: string | null;
+  workspaceRestored?: boolean;
+  ipcConnected?: boolean;
+}
+
+const notifiedUpdateRecoveryIds = new Set<string>();
+
+export function resetUpdateRecoveryNotificationDeduplication(): void {
+  notifiedUpdateRecoveryIds.clear();
+}
+
+/**
+ * Reconcile the durable update journal on startup without triggering any
+ * automatic relaunch. Surfaces actionable recovery steps via notifications
+ * when a previous update was interrupted or failed verification.
+ */
+export async function reconcileUpdateAfterRestart(
+  options: ReconcileUpdateOptions = {}
+): Promise<UpdateRecoveryNotice | null> {
+  try {
+    const notice = await invoke<UpdateRecoveryNotice | null>(
+      "reconcile_update_after_restart",
+      {
+        expectedVersion: options.expectedVersion ?? null,
+        workspaceRestored: options.workspaceRestored ?? true,
+        ipcConnected: options.ipcConnected ?? true,
+      }
+    );
+    if (!notice) return null;
+
+    const entityId = `update-recovery-${notice.transaction_id}`;
+    const { notifications, addNotification } = useNotificationStore.getState();
+    if (
+      !notifiedUpdateRecoveryIds.has(entityId) &&
+      !notifications.some(
+        (notification) =>
+          notification.entity === "application" &&
+          notification.entityId === entityId
+      )
+    ) {
+      const steps =
+        notice.recovery_steps.length > 0
+          ? ` ${notice.recovery_steps.join(" ")}`
+          : "";
+      addNotification({
+        message: `${notice.message}${steps}`,
+        type: "warning",
+        entity: "application",
+        entityId,
+      });
+      notifiedUpdateRecoveryIds.add(entityId);
+    }
+    return notice;
+  } catch {
+    return null;
+  }
 }
 
 /**
