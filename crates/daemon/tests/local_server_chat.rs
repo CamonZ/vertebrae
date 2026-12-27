@@ -760,6 +760,14 @@ async fn load_acp_transcript_falls_back_to_legacy_json_file() {
     // Clean up legacy file even if assertions fail.
     let _ = vertebrae_chat_runtime::acp_transcript::save(session_id, Vec::new()).await;
 
+    // The GUI consumes this same response through its real RPC decoder.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/acp-transcript.json")).expect("RPC fixture");
+    assert_eq!(
+        serde_json::to_value(&result).expect("RPC response"),
+        fixture
+    );
+
     match result {
         LocalServerResponse::Ok { data } => match *data {
             LocalServerResult::ChatSnapshot(ChatRuntimeSnapshot::AcpTranscript(entries)) => {

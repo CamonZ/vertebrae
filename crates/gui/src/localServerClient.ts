@@ -158,6 +158,20 @@ async function postRpcOnce(
   }
 }
 
+// LoadAcpTranscript uses a tagged ChatRuntimeSnapshot inside the RPC
+// envelope. The GUI command contract exposes only the transcript entries.
+function decodeAcpTranscript(kind: string, snapshot: unknown): unknown[] {
+  if (
+    kind === "chat_snapshot" &&
+    typeof snapshot === "object" && snapshot !== null &&
+    "kind" in snapshot && snapshot.kind === "acp_transcript" &&
+    "data" in snapshot && Array.isArray(snapshot.data)
+  ) {
+    return snapshot.data;
+  }
+  throw new LocalServerRpcError("Invalid ACP transcript snapshot", "invalid_acp_transcript");
+}
+
 function unwrapRpcBody(
   op: string,
   body: LocalServerResponseEnvelope,
@@ -167,6 +181,9 @@ function unwrapRpcBody(
       body.error.message || `RPC ${op} failed`,
       body.error.code,
     );
+  }
+  if (op === "load_acp_transcript") {
+    return decodeAcpTranscript(body.data.kind, "value" in body.data ? body.data.value : undefined);
   }
   if (body.data.kind === "unit") {
     return undefined;
