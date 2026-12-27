@@ -6,6 +6,7 @@
 //! Every surface that splits or scores a worktree (the GUI, vtb-daemon)
 //! goes through this crate, so they cut, route and reuse alike. It links
 //! neither llama.cpp nor tauri: callers bring the model runtime.
+pub mod branches;
 pub mod capture;
 pub mod checkouts;
 pub mod chunks;

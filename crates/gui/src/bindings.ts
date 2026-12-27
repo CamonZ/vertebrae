@@ -1322,6 +1322,25 @@ async listReviews(projectId: string) : Promise<Result<BranchReview[], CommandErr
     return await localServerRpcResult<BranchReview[]>("list_reviews", { project_id: projectId });
 },
 /**
+ * The branches a review can start from, as of the last fetch.
+ */
+async listReviewBranches(projectId: string) : Promise<Result<ReviewBranches, CommandError>> {
+    return await localServerRpcResult<ReviewBranches>("list_review_branches", { project_id: projectId });
+},
+/**
+ * Fetch every remote, then list the branches.
+ */
+async fetchReviewBranches(projectId: string) : Promise<Result<ReviewBranches, CommandError>> {
+    return await localServerRpcResult<ReviewBranches>("fetch_review_branches", { project_id: projectId });
+},
+/**
+ * How much a branch changes; `remote` names where it is when it is not
+ * local.
+ */
+async measureReviewBranch(projectId: string, branch: string, remote: string | null) : Promise<Result<BranchSize, CommandError>> {
+    return await localServerRpcResult<BranchSize>("measure_review_branch", { project_id: projectId, branch, remote });
+},
+/**
  * The project's review of a branch, made if there is none, with the branch
  * checked out.
  */
@@ -1879,6 +1898,14 @@ export type BranchReviewChanged = { projectId: string; reviewId: string; change:
  * A review with its current revision's chunks.
  */
 export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktree | null; chunks: ChangeChunk[] }
+/**
+ * How much there is to review on a branch.
+ */
+export type BranchSize = { files: number; chunks: number;
+/**
+ * Files with uncommitted work, which `files` and `chunks` include.
+ */
+uncommitted: number }
 /**
  * One call site.
  */
@@ -3349,6 +3376,24 @@ export type ReviewAnchorSource = { kind: "worktree"; commit: string | null } | {
  */
 export type ReviewAnchorSubject = { kind: "selection"; selectedText: string } | { kind: "code_entity"; selectedText: string; entity: ReviewCodeEntity } | { kind: "github_thread"; githubThreadId: string }
 export type ReviewAnchorTurn = { sessionId: string; turnId: string }
+export type ReviewBranch = { name: string;
+/**
+ * The remote it is on; none for a local branch.
+ */
+remote: string | null;
+/**
+ * When its last commit was made.
+ */
+committed_at: string | null }
+/**
+ * A project's branches, last committed to first. One that is both local and
+ * on a remote is only in `local`.
+ */
+export type ReviewBranches = { local: ReviewBranch[]; remote: ReviewBranch[]; remotes: string[];
+/**
+ * When the remotes were last fetched, if that is known.
+ */
+fetched_at: string | null }
 export type ReviewCodeEntity = { kind: "function"; path: string; name: string | null; start: number; end: number } | { kind: "block"; path: string; start: number; end: number } | { kind: "file"; path: string } | { kind: "diff"; path: string }
 /**
  * Lines `start_line..=line`, 1-based.

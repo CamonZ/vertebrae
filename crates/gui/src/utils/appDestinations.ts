@@ -1,7 +1,8 @@
 import type { NavigateFunction } from "react-router-dom";
+import { REVIEWS_PATH } from "../reviewRoutes";
 import { applyChatIntent } from "./chatVisibility";
 
-export type AppDestinationId = "attention" | "tasks" | "artifacts" | "daemons" | "design" | "chat" | "settings";
+export type AppDestinationId = "attention" | "tasks" | "artifacts" | "daemons" | "design" | "chat" | "reviews" | "settings";
 
 interface DestinationBase {
   id: AppDestinationId;
@@ -21,6 +22,7 @@ export const RAIL_DESTINATIONS: readonly AppDestination[] = [
   { kind: "page", id: "artifacts", label: "Artifacts", key: "3", route: "/artifacts", projectScoped: true },
   { kind: "page", id: "design", label: "Workflows", key: "4", route: "/design", projectScoped: true },
   { kind: "chat", id: "chat", label: "Conversations", key: "5" },
+  { kind: "page", id: "reviews", label: "Reviews", key: "6", route: REVIEWS_PATH, projectScoped: true },
   { kind: "page", id: "daemons", label: "Daemons", key: null, route: "/daemons", projectScoped: true },
 ];
 

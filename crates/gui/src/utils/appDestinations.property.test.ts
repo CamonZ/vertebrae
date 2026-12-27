@@ -16,6 +16,7 @@ const EXPECTED: Record<string, string> = {
   3: "artifacts",
   4: "design",
   5: "chat",
+  6: "reviews",
   Comma: "settings",
 };
 
@@ -26,6 +27,7 @@ test("rail slots and bare Command shortcuts match the slot table", () => {
     ["Artifacts", "3"],
     ["Workflows", "4"],
     ["Conversations", "5"],
+    ["Reviews", "6"],
     ["Daemons", null],
   ]);
   expect(SETTINGS_DESTINATION.key).toBe(",");

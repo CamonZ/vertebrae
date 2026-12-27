@@ -15,6 +15,7 @@ import {
   useWorkflowTransitionChangeListener,
   usePipelineSummarySync,
 } from "../hooks";
+import { useReviewChangeListener } from "../hooks/useReviews";
 import { useGateChatSync } from "../hooks/useGateChatSync";
 import { useAccountReconnect } from "../hooks/useAccountReconnect";
 import { useLocalChatEventRouter } from "../hooks/useLocalChatEventRouter";
@@ -50,6 +51,7 @@ export function GlobalListeners() {
   usePipelineSummarySync();
   useLocalChatEventRouter();
   useGateChatSync();
+  useReviewChangeListener();
 
   return (
     <>

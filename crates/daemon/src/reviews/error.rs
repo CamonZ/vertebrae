@@ -20,6 +20,8 @@ pub enum ReviewError {
         branch: String,
         reason: String,
     },
+    #[error("Could not fetch from {remote}: {reason}")]
+    FetchRemote { remote: String, reason: String },
     #[error("Could not check out {branch}: {reason}")]
     Checkout { branch: String, reason: String },
 }
@@ -31,7 +33,7 @@ impl ReviewError {
             Self::Invalid(_) => "invalid",
             Self::NotFound(_) => "not_found",
             Self::Unavailable(_) => "unavailable",
-            Self::Fetch { .. } => "fetch_failed",
+            Self::Fetch { .. } | Self::FetchRemote { .. } => "fetch_failed",
             Self::Checkout { .. } => "checkout_failed",
         }
     }

@@ -21,6 +21,7 @@
 @import "./components/CommandPalette/command-palette.css" layer(hearth.surfaces);
 @import "./components/ProjectSwitcher/project-switcher.css" layer(hearth.surfaces);
 @import "./pages/artifacts.css" layer(hearth.surfaces);
+@import "./pages/reviews/reviews.css" layer(hearth.surfaces);
 @import "./pages/daemons.css" layer(hearth.surfaces);
 @import "./pages/settings.css" layer(hearth.surfaces);
 @import "./styles/utilities.css" layer(hearth.overrides);

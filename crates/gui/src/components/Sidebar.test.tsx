@@ -37,12 +37,12 @@ describe("Sidebar Traces nav", () => {
     const shortcuts = Array.from(nav.querySelectorAll("[aria-keyshortcuts]"));
     expect(
       shortcuts.map((item) => item.getAttribute("aria-keyshortcuts"))
-    ).toEqual(["Meta+1", "Meta+2", "Meta+3", "Meta+4", "Meta+5"]);
+    ).toEqual(["Meta+1", "Meta+2", "Meta+3", "Meta+4", "Meta+5", "Meta+6"]);
     expect(
       within(nav)
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
-    ).toEqual(["/attention", "/tasks", "/artifacts", "/design", "/daemons"]);
+    ).toEqual(["/attention", "/tasks", "/artifacts", "/design", "/reviews", "/daemons"]);
     expect(within(nav).getByRole("button", { name: "Conversations" })).toBeVisible();
     expect(within(nav).getByRole("link", { name: "Tasks" })).toHaveAttribute(
       "aria-current",
