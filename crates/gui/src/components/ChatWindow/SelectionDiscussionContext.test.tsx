@@ -94,7 +94,7 @@ function Controls({ showThreads = true }: { showThreads?: boolean }) {
       <button onClick={() => { if (context.selection) void context.discuss(context.selection, ""); }}>
         Open mini
       </button>
-      <button onClick={() => { context.attach(anchor); }}>Attach fixture</button>
+      <button onClick={() => { context.attach?.(anchor); }}>Attach fixture</button>
       {showThreads && context.threads.map((t) => <InlineSelectionDiscussion key={t.id} threadId={t.id} />)}
     </>
   );

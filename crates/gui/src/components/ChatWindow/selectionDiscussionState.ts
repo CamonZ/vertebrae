@@ -51,7 +51,8 @@ export interface DiscussionActions {
   discussGithub(placed: PlacedThread): Promise<GithubDiscussResult>;
   /** The discussions linked to a GitHub thread, in creation order. */
   linkedTo(githubThreadId: string): SelectionThread[];
-  attach(anchor: CodeSelection, outdated?: boolean, question?: string): void;
+  /** Send a selection to the main chat; absent where there is none. */
+  attach?: (anchor: CodeSelection, outdated?: boolean, question?: string) => void;
   /**
    * Where a selection in the worktree's Changes reads its lines (the shown
    * comparison's side); null for any other selection.
@@ -59,9 +60,9 @@ export interface DiscussionActions {
   locate?(anchor: CodeSelection): ReviewAnchorLocation | null;
   /**
    * Send to main chat: a discussion's selection, or, when it reads a GitHub
-   * thread, that thread with the discussion.
+   * thread, that thread with the discussion. Absent without a main chat.
    */
-  attachThread(id: string, question: string): void;
+  attachThread?: (id: string, question: string) => void;
   commentToMain?:
     | ((id: string, quote: TextSelectionAnchor, body: string) => void)
     | undefined;
@@ -73,10 +74,10 @@ export interface DiscussionActions {
    * `focus` puts the caret in the opened discussion's composer. `inPlace`
    * opens it where it is listed instead of showing its anchor in Changes.
    */
-  reopen(
+  reopen: (
     id: string | null,
     options?: { focus?: boolean; inPlace?: boolean }
-  ): void;
+  ) => void;
   send(id: string, text: string): void;
   cancel(id: string): void;
   deleteDiscussion(id: string): Promise<void>;
@@ -116,6 +117,12 @@ export type DiscussionValue = DiscussionState &
 
 export const SelectionDiscussionActionsContext =
   createContext<DiscussionActions | null>(null);
+
+/** Without a main chat no comment is left for it: lines are only asked about. */
+export function useAsksOnly(): boolean {
+  const actions = useContext(SelectionDiscussionActionsContext);
+  return actions !== null && !actions.attach;
+}
 
 export const SelectionDiscussionAnchorsContext = createContext<
   readonly ThreadAnchor[]

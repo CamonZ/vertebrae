@@ -1425,6 +1425,19 @@ saved by the daemon (`useReviewMarks`).
 - **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark, as in the panel.
   ↑/↓, Page Up/Down and Space scroll the diff. The page takes focus when it is
   ready, so none of them needs a click first.
+- **Asking on a line.** c puts the diff's line cursor on the chunk
+  (`lineCursor.ts`). There ↑/↓ move it, ⇧ extends the lines, c asks, o opens
+  the discussion on the line and Esc goes back to reading. With the mouse:
+  select lines and press the gutter's button.
+- **Discussions belong to the review.** `ReviewDiscussions` gives the diff the
+  same contexts a chat's `SelectionDiscussionProvider` does, without a main
+  chat: `DiscussionActions.attach` is absent, so nothing offers to send there.
+  The daemon keeps the discussions and says where their lines are on the
+  current revision; `discussionPlaces.ts` draws them. One whose code is gone
+  stays in the list under the changed files and opens above the diff.
+  Its `ChatSession` has the discussion's ID and a `ReviewDiscussionBinding`,
+  which keeps it out of the chat lists, and out of the session index that syncs.
+  Closing the page lets an answer finish (`discussionSessions.ts`).
 - **When the branch moves,** `branch_review_changed` reads the review again. The
   shown revision stays until the next is cut and parsed, then they are swapped
   in one step. `reviewPlace.ts` keeps the reader on the same chunk and line.

@@ -90,7 +90,7 @@ export function InlineSelectionDiscussion({
       aria-keyshortcuts={DISCUSSION_OPEN_KEY}
       onClick={() => { discussion.reopen(thread.id, { focus: true, inPlace: true }); }}
     >
-      Discussion · {selectionLabel(thread.anchor)}
+      Discussion · {thread.question ?? selectionLabel(thread.anchor)}
       {notice && ` · ${notice.marker}`}
     </button>
   );
@@ -142,6 +142,11 @@ export function MiniThread({
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         focus();
+        // WebKit focuses a box the diff has yet to place without giving it a
+        // caret, and then drops what is typed.
+        const composer = composerRef.current;
+        if (composer && document.activeElement === composer)
+          composer.setSelectionRange(composer.selectionStart, composer.selectionEnd);
         focusTaken(thread.id);
       });
     });
@@ -186,11 +191,14 @@ export function MiniThread({
       ? (anchor: TextSelectionAnchor, body: string) => { discussion.commentToMain?.(thread.id, anchor, body); }
       : undefined;
 
-  const sendToMain = () => {
-    if (unreadable) return;
-    discussion.attachThread(thread.id, question);
-    if (!github) setDraft({ ...draft, question: "" });
-  };
+  const { attachThread } = discussion;
+  const sendToMain =
+    attachThread &&
+    (() => {
+      if (unreadable) return;
+      attachThread(thread.id, question);
+      if (!github) setDraft({ ...draft, question: "" });
+    });
 
   const anchorLabel = selectionLabel(thread.anchor);
 
@@ -340,7 +348,7 @@ export function MiniThread({
               if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
               event.preventDefault();
               if (event.repeat) return;
-              if (event.shiftKey) sendToMain();
+              if (event.shiftKey) sendToMain?.();
               else ask();
             }}
           />
@@ -356,15 +364,17 @@ export function MiniThread({
             </button>
           )}
           {githubWrite.action}
-          <button
-            type="button"
-            disabled={unreadable}
-            title={`Send to main chat (${sendKeys})`}
-            aria-keyshortcuts="Meta+Shift+Enter"
-            onClick={sendToMain}
-          >
-            Send to main chat
-          </button>
+          {sendToMain && (
+            <button
+              type="button"
+              disabled={unreadable}
+              title={`Send to main chat (${sendKeys})`}
+              aria-keyshortcuts="Meta+Shift+Enter"
+              onClick={sendToMain}
+            >
+              Send to main chat
+            </button>
+          )}
           <button type="submit" data-primary disabled={!canAsk} title={`Ask (${askKeys})`} aria-keyshortcuts="Meta+Enter">
             Ask
           </button>

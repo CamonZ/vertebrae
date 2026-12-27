@@ -9,6 +9,7 @@
 mod catalog;
 pub mod importer;
 mod ops;
+pub mod review_discussions;
 pub mod reviews;
 pub mod schema;
 pub mod types;
@@ -22,6 +23,10 @@ use rusqlite::Connection;
 
 pub use importer::{import_legacy_data_dir, import_legacy_data_dir_with_hook, LegacyImportOptions};
 pub use ops::{DispatchQueuedTurn, QuarantineEntry, TransitionWithTranscript};
+pub use review_discussions::{
+    is_review_discussion, new_review_discussion_id, NewReviewDiscussion, ReviewDiscussionAgent,
+    ReviewDiscussionAnchor, ReviewDiscussionRecord,
+};
 pub use reviews::{NewReview, NewRevision, ReviewRecord, ReviewRevision, RevisionHolder};
 pub use schema::CURRENT_SCHEMA_VERSION;
 pub use types::{

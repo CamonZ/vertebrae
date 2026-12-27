@@ -458,7 +458,8 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
 through the local server (`list_reviews`, `open_review`, `get_review`,
-`get_review_changes`, `set_chunk_reviewed`, `delete_review`,
+`get_review_changes`, `set_chunk_reviewed`, `start_review_discussion`,
+`delete_review_discussion`, `delete_review`,
 `remove_review_worktree`, `list_review_branches`, `fetch_review_branches`,
 `measure_review_branch`, `get_branch_prs`, `get_branch_standings`,
 `fetch_review_branch`, `update_review_branch`, and the `branch_review_changed`
@@ -491,6 +492,22 @@ one review per branch, and opening it again returns it.
   Marks are kept when their chunk goes, so a chunk that comes back, after a
   revert or a stash, is still read. `ReviewRecord.reviewed_count` counts the
   current revision's chunks that are marked.
+- **Discussions** (`review_discussions`) are owned by the review; a chat's are
+  in the account catalog, and none is in both. The row holds the lines as they
+  were read, the revision they were read in (which it keeps), what was first
+  asked and what the agent ran on. Its ID, `review-discussion-<uuid>`, is also
+  its conversation's, so the transcript is an ordinary one. Deleting a review
+  ends its sessions and removes its discussions with their conversations. They
+  stay on this machine: Sacrum's catalog holds chats, and a review's discussion
+  is refused there (`save_local_chat_session_index`).
+  - *Asking only reads.* The manager starts such a session from the row alone:
+    read-only, with the lines, their reason and finding in the agent's
+    instructions, whatever permission the caller sent. Claude gets only its
+    reading tools, Codex a read-only sandbox. An ACP agent has no such limit
+    we can set, so it is refused. A conversation without its row does not start.
+  - *Following the code.* `get_review` places each on the current revision from
+    the one it was read in: through edits around it, renames, and a move whose
+    chunk has the same fingerprint. Lines that were changed have no place.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<project slug>-<ticket short id>` when the branch names a ticket

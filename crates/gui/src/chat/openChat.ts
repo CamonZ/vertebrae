@@ -224,11 +224,13 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
     openReviewSession: (path, place) => open("New Chat", path, place, (session) => worksIn(session, place), true),
     startFreshSessionInNewTab: (label, path, worktree) => fresh(label, path, worktree),
     selectPersistedSession: (id, pane) => Promise.resolve(select(id, pane)),
-    openDiscussionSession: ({ harness, providerId, projectPath, discussionBinding }) => {
+    openDiscussionSession: ({ id, harness, providerId, providerResumeId, projectPath, discussionBinding }) => {
       const session: ChatSession = {
         ...createLocalSession("Selection discussion", projectPath),
+        ...(id !== undefined && { id }),
         harness,
         providerId: providerId ?? null,
+        providerResumeId: providerResumeId ?? null,
         discussion: discussionBinding
       };
 

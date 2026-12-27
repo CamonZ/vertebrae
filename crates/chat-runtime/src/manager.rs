@@ -14,8 +14,10 @@ use crate::binaries::ProviderBinaries;
 use crate::harnesses::claude::{ClaudeLocalChatHarness, ClaudeStartupCapabilities};
 use crate::harnesses::codex::CodexLocalChatHarness;
 use crate::permissions::{LocalPermissionDecision, PermissionBridge, PermissionBridgeError};
+use crate::review::ReviewAsk;
 use crate::shell_environment::user_shell_environment;
 use crate::standby::{Standby, StandbyPool};
+use crate::store::{is_review_discussion, ReviewDiscussionAgent};
 use crate::{
     CreateLocalChatSessionInput, LocalChatAnnotationStore, LocalChatHarness,
     LocalChatHarnessCatalog, LocalChatHarnessKind, LocalChatProviderSelection, LocalChatRuntime,
@@ -454,6 +456,7 @@ impl LocalChatSessionManager {
                         }
                     }
                 }
+                name_discussion_conversation(store_for_events.as_ref(), &chat_session_id, &event);
                 // Route turn lifecycle events into the owning ConversationActor so
                 // Rust drains the next queued turn automatically without React.
                 if let Some(owner) = binding.get() {
@@ -571,25 +574,30 @@ impl LocalChatSessionManager {
         }
         let (harness, provider) = self.resolve_launch(&input).await?;
         let backend_session_id = input.backend_session_id.clone();
+        let ask = if is_review_discussion(&input.chat_session_id) {
+            Some(self.review_ask(&mut input)?)
+        } else {
+            if let Some(store) = &self.store {
+                let harness_name = match input.harness {
+                    LocalChatHarnessKind::Claude => "claude",
+                    LocalChatHarnessKind::Codex => "codex",
+                    LocalChatHarnessKind::Acp => "acp",
+                };
+                store
+                    .ensure_conversation(
+                        &input.chat_session_id,
+                        harness_name,
+                        &chrono::Utc::now().to_rfc3339(),
+                    )
+                    .map_err(|error| LocalChatSessionError::StartFailed(error.to_string()))?;
+            }
+            None
+        };
         let gate_for_actor = input.gate.clone();
         let recording_worktree_for_actor = input
             .recording_worktree
             .clone()
             .map(std::path::PathBuf::from);
-        if let Some(store) = &self.store {
-            let harness_name = match input.harness {
-                LocalChatHarnessKind::Claude => "claude",
-                LocalChatHarnessKind::Codex => "codex",
-                LocalChatHarnessKind::Acp => "acp",
-            };
-            store
-                .ensure_conversation(
-                    &input.chat_session_id,
-                    harness_name,
-                    &chrono::Utc::now().to_rfc3339(),
-                )
-                .map_err(|error| LocalChatSessionError::StartFailed(error.to_string()))?;
-        }
         // A prompt sent inside harness creation would be invisible to the
         // ledger. Start the session first, then submit it like any other turn.
         let initial_turn = self.store.as_ref().and_then(|_| {
@@ -676,7 +684,7 @@ impl LocalChatSessionManager {
                     );
                     self.write_actors()
                         .insert(backend_session_id.clone(), handle.clone());
-                    self.start_session(input, harness, provider, runtime, &handle)
+                    self.start_session(input, harness, provider, ask, runtime, &handle)
                         .await
                 }
                 // Its process may have the first turn: starting another
@@ -684,7 +692,7 @@ impl LocalChatSessionManager {
                 Adoption::Failed(error) => Err(error),
             },
             None => {
-                self.start_session(input, harness, provider, runtime, &handle)
+                self.start_session(input, harness, provider, ask, runtime, &handle)
                     .await
             }
         };
@@ -707,6 +715,68 @@ impl LocalChatSessionManager {
         started
     }
 
+    /// What a review's discussion is about, and `input` as its agent starts:
+    /// it goes on where it was, and nothing the caller sent lets it write.
+    fn review_ask(
+        &self,
+        input: &mut CreateLocalChatSessionInput,
+    ) -> Result<ReviewAsk, LocalChatSessionError> {
+        let failed = |reason: String| LocalChatSessionError::StartFailed(reason);
+        let gone = || failed("This discussion was deleted".into());
+        let store = self
+            .store
+            .as_ref()
+            .ok_or_else(|| failed("Reviews need the local chat store".into()))?;
+        let agent = ReviewDiscussionAgent {
+            harness: input.harness,
+            provider_id: input.provider_id.clone(),
+            model_id: input.model_id.clone(),
+            reasoning_effort: input.reasoning_effort.clone(),
+            speed_tier: input.speed_tier.clone(),
+            working_dir: input.working_dir.clone(),
+            provider_resume_id: None,
+        };
+        let discussion = store
+            .start_review_discussion_agent(
+                &input.chat_session_id,
+                &agent,
+                &chrono::Utc::now().to_rfc3339(),
+            )
+            .map_err(|error| failed(error.to_string()))?
+            .ok_or_else(gone)?;
+        let review = store
+            .review(&discussion.review_id)
+            .map_err(|error| failed(error.to_string()))?
+            .ok_or_else(gone)?;
+
+        input.provider_resume_id = discussion
+            .agent
+            .as_ref()
+            .and_then(|agent| agent.provider_resume_id.clone());
+        input.permission_mode = None;
+        input.gate = None;
+        input.review = None;
+        input.recording_worktree = None;
+        input.recording_branch = None;
+
+        Ok(ReviewAsk { review, discussion })
+    }
+
+    /// Ends a conversation's live session, if it has one.
+    pub async fn close_conversation(&self, chat_session_id: &str) {
+        let live = self
+            .read_actors()
+            .iter()
+            .find(|(_, actor)| actor.conversation_id == chat_session_id)
+            .map(|(backend, _)| backend.clone());
+        let Some(backend) = live else {
+            return;
+        };
+        if let Err(error) = self.close_session(&backend).await {
+            log::warn!("[LOCAL_CHAT] session {backend} did not close: {error}");
+        }
+    }
+
     pub async fn prewarm_session_with_runtime_sinks(
         &self,
         input: CreateLocalChatSessionInput,
@@ -722,7 +792,8 @@ impl LocalChatSessionManager {
     /// launch. Returns whether one now stands by: harnesses that gain
     /// nothing from an early start get none, and neither do gate chats,
     /// whose binding is validated against the waiting execution only when
-    /// the chat starts.
+    /// the chat starts, nor discussions of a review, which exist only once
+    /// asked.
     pub(crate) async fn prewarm_session_with_runtime(
         &self,
         input: CreateLocalChatSessionInput,
@@ -731,6 +802,7 @@ impl LocalChatSessionManager {
         let _lifecycle = self.lifecycle_gate.read().await;
         if self.shutdown_started.load(Ordering::Acquire)
             || input.gate.is_some()
+            || is_review_discussion(&input.chat_session_id)
             || !self.harness(input.harness)?.starts_sessions_ahead()
         {
             return Ok(false);
@@ -825,6 +897,7 @@ impl LocalChatSessionManager {
         input: CreateLocalChatSessionInput,
         harness: Arc<dyn LocalChatHarness>,
         provider: Option<LocalChatProviderSelection>,
+        ask: Option<ReviewAsk>,
         runtime: LocalChatRuntime,
         handle: &crate::actor::ConversationHandle,
     ) -> Result<(), LocalChatSessionError> {
@@ -847,7 +920,7 @@ impl LocalChatSessionManager {
             }
         }
         harness
-            .create_session(input.into_harness_input(provider), runtime)
+            .create_session(input.into_harness_input(provider, ask), runtime)
             .await
     }
 
@@ -1462,6 +1535,26 @@ fn route_delivery_event_to_actor(
 fn insert_opt(map: &mut serde_json::Map<String, serde_json::Value>, key: &str, val: Option<&str>) {
     if let Some(v) = val {
         map.insert(key.into(), serde_json::Value::String(v.into()));
+    }
+}
+
+/// Keep the provider's name for a review discussion's conversation, by which it
+/// goes on after a restart.
+fn name_discussion_conversation(
+    store: Option<&crate::store::LocalChatStore>,
+    id: &str,
+    event: &crate::events::LocalChatEvent,
+) {
+    let crate::events::LocalChatEvent::Init(init) = event else {
+        return;
+    };
+    let (Some(store), Some(resume), true) =
+        (store, &init.provider_resume_id, is_review_discussion(id))
+    else {
+        return;
+    };
+    if let Err(error) = store.name_review_discussion_conversation(id, resume) {
+        log::warn!("[LOCAL_CHAT] discussion {id} cannot go on after a restart: {error}");
     }
 }
 

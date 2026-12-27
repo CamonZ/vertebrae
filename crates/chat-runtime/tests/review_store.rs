@@ -3,10 +3,12 @@
 use rusqlite::Connection;
 use tempfile::TempDir;
 use vertebrae_chat_runtime::store::{
-    ConversationRecord, LocalChatStore, NewReview, NewRevision, RevisionHolder,
-    CURRENT_SCHEMA_VERSION,
+    new_review_discussion_id, ConversationRecord, LocalChatStore, NewReview, NewReviewDiscussion,
+    NewRevision, ReviewDiscussionAnchor, RevisionHolder, CURRENT_SCHEMA_VERSION,
 };
+use vertebrae_review_engine::review_anchors::ReviewLineRange;
 use vertebrae_review_engine::review_story::ReviewStoryPr;
+use vertebrae_review_engine::review_threads::ReviewThreadSide;
 use vertebrae_syntax::semantic::LineSpan;
 use vertebrae_worktree_changes::capture::{Capture, OmittedFile};
 use vertebrae_worktree_changes::chunks::ChangeChunk;
@@ -219,7 +221,8 @@ fn a_version_3_database_opens_with_its_conversations() {
     store(&dir).upsert_conversation(&conversation).unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_marks;
+        "DROP TABLE review_discussions;
+         DROP TABLE review_marks;
          DROP TABLE review_revision_holders;
          DROP TABLE review_chunks;
          DROP TABLE review_revisions;
@@ -248,8 +251,10 @@ fn a_version_4_database_opens_with_its_reviews() {
         .create_review(&new_review("r", "p", "b"), &new_revision("v"), &at(1))
         .unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
-    conn.execute_batch("DROP TABLE review_marks; PRAGMA user_version = 4;")
-        .unwrap();
+    conn.execute_batch(
+        "DROP TABLE review_discussions; DROP TABLE review_marks; PRAGMA user_version = 4;",
+    )
+    .unwrap();
     drop(conn);
 
     let store = store(&dir);
@@ -292,4 +297,154 @@ fn marks_belong_to_one_review_and_count_only_current_chunks() {
     store.delete_review("r1").unwrap();
     assert!(store.review_marks("r1").unwrap().is_empty());
     assert!(store.set_review_mark("r1", "r1-v1-a.rs", true).is_err());
+}
+
+fn anchor(revision: &str) -> ReviewDiscussionAnchor {
+    ReviewDiscussionAnchor {
+        revision_id: revision.into(),
+        path: "z.rs".into(),
+        side: ReviewThreadSide::Right,
+        range: ReviewLineRange {
+            start_line: 3,
+            line: 4,
+        },
+        code: "a\nb".into(),
+        chunk: "0123456789abcdef".into(),
+        reason: None,
+        finding: None,
+    }
+}
+
+#[test]
+fn a_discussion_is_refused_on_another_reviews_revision() {
+    let dir = TempDir::new().unwrap();
+    let store = store(&dir);
+    for id in ["r1", "r2"] {
+        let first = new_revision(&format!("{id}-v"));
+        store
+            .create_review(&new_review(id, "p", id), &first, &at(1))
+            .unwrap();
+    }
+
+    for (id, review, revision) in [
+        (new_review_discussion_id(), "r1", "r2-v"),
+        (new_review_discussion_id(), "gone", "r1-v"),
+        ("chat-1".into(), "r1", "r1-v"),
+    ] {
+        let refused = store.create_review_discussion(
+            NewReviewDiscussion {
+                id: &id,
+                review_id: review,
+                anchor: &anchor(revision),
+                question: "Why?",
+            },
+            &at(2),
+        );
+        assert!(refused.is_err(), "{id} {review} {revision}");
+        assert_eq!(store.review_discussion(&id).unwrap(), None);
+    }
+}
+
+/// Each discussion belongs to one review or to one chat, and goes with its
+/// owner alone, whatever order reviews move, are deleted and discussed in.
+#[hegel::test(test_cases = 60)]
+fn every_discussion_has_one_owner_and_goes_only_with_it(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    use std::collections::BTreeMap;
+
+    let dir = TempDir::new().unwrap();
+    let store = store(&dir);
+    let names = ["r0", "r1", "r2"];
+    // The revisions of each review there is, newest last.
+    let mut reviews: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    // The review and revision of each discussion one owns.
+    let mut owned: BTreeMap<String, (&str, String)> = BTreeMap::new();
+    let mut chats: Vec<String> = Vec::new();
+
+    let steps = tc.draw(gs::integers::<u32>().min_value(1).max_value(25));
+    for step in 0..steps {
+        let review = tc.draw(gs::sampled_from(&names[..]));
+        let now = at(step);
+        match tc.draw(gs::integers::<u32>().min_value(0).max_value(6)) {
+            0 | 1 => {
+                let revision = format!("v{step}");
+                let next = new_revision(&revision);
+                if let Some(revisions) = reviews.get_mut(review) {
+                    store.add_review_revision(review, &next, &now).unwrap();
+                    revisions.push(revision);
+                } else {
+                    store
+                        .create_review(&new_review(review, "p", review), &next, &now)
+                        .unwrap();
+                    reviews.insert(review, vec![revision]);
+                }
+            }
+            2 | 3 => {
+                let Some(revision) = reviews.get(review).and_then(|all| all.last()) else {
+                    continue;
+                };
+                let id = new_review_discussion_id();
+                store
+                    .create_review_discussion(
+                        NewReviewDiscussion {
+                            id: &id,
+                            review_id: review,
+                            anchor: &anchor(revision),
+                            question: "Why?",
+                        },
+                        &now,
+                    )
+                    .unwrap();
+                // Its transcript is an ordinary conversation.
+                store.ensure_conversation(&id, "claude", &now).unwrap();
+                owned.insert(id, (review, revision.clone()));
+            }
+            4 => {
+                let id = format!("chat-{step}");
+                let mut chat = ConversationRecord::new(&id, "claude", &now);
+                chat.discussion_binding_json =
+                    Some(serde_json::json!({ "parentChatId": "chat", "reviewThreadId": id }));
+                store.upsert_conversation(&chat).unwrap();
+                chats.push(id);
+            }
+            5 => {
+                assert_eq!(
+                    store.delete_review(review).unwrap(),
+                    reviews.remove(review).is_some()
+                );
+                owned.retain(|_, (owner, _)| *owner != review);
+            }
+            _ => {
+                let Some(id) = owned.keys().next().cloned() else {
+                    continue;
+                };
+                assert!(store.delete_review_discussion(&id).unwrap());
+                owned.remove(&id);
+            }
+        }
+        for review in reviews.keys() {
+            store.prune_review_revisions(review, &now).unwrap();
+        }
+
+        let mut listed = BTreeMap::new();
+        for review in names {
+            for discussion in store.review_discussions(review).unwrap() {
+                assert_eq!(discussion.review_id, review);
+                let revision = discussion.anchor.revision_id;
+                assert!(store.review_revision(&revision).unwrap().is_some());
+                assert!(listed.insert(discussion.id, (review, revision)).is_none());
+            }
+        }
+        assert_eq!(listed, owned);
+        let mut conversations: Vec<String> = store
+            .list_conversations()
+            .unwrap()
+            .into_iter()
+            .map(|conversation| conversation.id)
+            .collect();
+        conversations.sort();
+        let mut expected: Vec<String> = chats.iter().chain(owned.keys()).cloned().collect();
+        expected.sort();
+        assert_eq!(conversations, expected);
+    }
 }

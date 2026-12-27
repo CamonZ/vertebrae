@@ -3,6 +3,8 @@ import { vi } from "vitest";
 import type {
   BranchPr,
   BranchReviewDetail,
+  ReviewDiscussion,
+  ReviewDiscussionAnchor,
   BranchStanding,
   BranchSync,
   BranchUpdate,
@@ -136,6 +138,7 @@ export class Daemon {
   failing = new Map<string, string>();
   revisions: Files[] = [];
   outside = new Outside();
+  discussions: ReviewDiscussion[] = [];
 
   constructor(files: Files) {
     this.revisions.push(files);
@@ -167,6 +170,7 @@ export class Daemon {
       worktree: this.worktree,
       chunks: [],
       reviewed: [...this.marks],
+      discussions: this.discussions,
     };
   }
 
@@ -208,8 +212,37 @@ export class Daemon {
         this.worktree = { path: "/w/feature", main: false, rebasing: false };
         return this.detail();
       default:
+        return this.answerDiscussion(op, params);
+    }
+  }
+
+  private answerDiscussion(op: string, params: Record<string, unknown>): unknown {
+    switch (op) {
+      case "start_review_discussion":
+        return this.start(params.anchor as ReviewDiscussionAnchor, String(params.question));
+      case "delete_review_discussion":
+        this.discussions = this.discussions.filter(({ discussion }) => discussion.id !== params.discussion_id);
+        return undefined;
+      default:
         return this.outside.reply(op, params);
     }
+  }
+
+  start(anchor: ReviewDiscussionAnchor, question: string): ReviewDiscussion {
+    const { path, range } = anchor;
+    const started: ReviewDiscussion = {
+      discussion: {
+        id: `review-discussion-${String(this.discussions.length + 1)}`,
+        review_id: "r1",
+        anchor,
+        question,
+        agent: null,
+        created_at: "",
+      },
+      lines: { path, range },
+    };
+    this.discussions = [...this.discussions, started];
+    return started;
   }
 
   move(files: Files) {

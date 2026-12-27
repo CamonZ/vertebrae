@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use vertebrae_chat_runtime::store::ReviewDiscussionAnchor;
 use vertebrae_review_engine::github::PrBranch;
 
 use crate::local_server::handlers::{LocalServerState, github::github_lookup};
@@ -85,6 +86,30 @@ pub(super) async fn set_reviewed(
 ) -> Handled {
     service(state)?
         .set_reviewed(review_id, fingerprint, reviewed)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
+pub(super) async fn start_discussion(
+    state: &LocalServerState,
+    review_id: String,
+    anchor: ReviewDiscussionAnchor,
+    question: String,
+) -> Handled {
+    let started = service(state)?
+        .start_discussion(review_id, anchor, question)
+        .await;
+
+    Ok(LocalServerResult::ReviewDiscussion(Box::new(
+        started.map_err(failed)?,
+    )))
+}
+
+pub(super) async fn delete_discussion(state: &LocalServerState, discussion_id: String) -> Handled {
+    service(state)?
+        .delete_discussion(discussion_id)
         .await
         .map_err(failed)?;
 

@@ -1018,6 +1018,14 @@ async fn dispatch_inner(
             fingerprint,
             reviewed,
         } => reviews::set_reviewed(state, review_id, fingerprint, reviewed).await,
+        LocalServerRequest::StartReviewDiscussion {
+            review_id,
+            anchor,
+            question,
+        } => reviews::start_discussion(state, review_id, anchor, question).await,
+        LocalServerRequest::DeleteReviewDiscussion { discussion_id } => {
+            reviews::delete_discussion(state, discussion_id).await
+        }
         LocalServerRequest::DeleteReview { review_id } => reviews::delete(state, review_id).await,
         LocalServerRequest::RemoveReviewWorktree {
             review_id,

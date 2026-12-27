@@ -86,6 +86,7 @@ fn input() -> Input {
         provider: None,
         gate: None,
         review: None,
+        ask: None,
     }
 }
 
@@ -179,6 +180,85 @@ fn settings_respect_provider_defaults(tc: hegel::TestCase) {
         assert_eq!(settings.speed_tier, Some(SpeedTier::Fast));
         assert_eq!(settings.model.is_some(), policy.kind == Kind::Acp);
     }
+}
+
+/// Whatever the chat's settings ask, a review's agent is launched to read
+/// only, and no turn chooses a permission mode afterwards.
+#[hegel::test(test_cases = 25)]
+fn an_ask_is_read_only_whatever_is_asked_of_it(tc: hegel::TestCase) {
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("agent");
+    std::fs::write(&executable, "").unwrap();
+    let resolved = || vertebrae_harness::ExecutableState::Resolved(executable.clone());
+    let factory = || HarnessFactoryConfig {
+        claude: vertebrae_harness::ClaudeSettings {
+            executable: resolved(),
+            ..Default::default()
+        },
+        codex: vertebrae_harness::CodexSettings {
+            executable: resolved(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let input = Input {
+        ask: Some(crate::review::ask_for_tests()),
+        working_dir: Some(dir.path().to_string_lossy().into_owned()),
+        personality: None,
+        ..crate::harness::generated_chat_input(&tc)
+    };
+    let runtime = Runtime::inert_with_permission_bridge_for_tests(PermissionBridge::new());
+    let build = |provider| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(Launch::build(
+                factory(),
+                &input,
+                provider,
+                RequestConfig::default(),
+            ))
+            .unwrap()
+    };
+
+    for (provider, policy) in [
+        (ProviderId::openai(), &CodexLocalChatHarness::POLICY),
+        (ProviderId::anthropic(), &ClaudeLocalChatHarness::POLICY),
+    ] {
+        let launch = build(provider);
+        assert!(launch.request.config.read_only);
+        let told = launch.request.config.developer_instructions.unwrap();
+        assert!(told.contains("You can only read here"), "{told}");
+
+        let session = Sessions::default()
+            .reserve(&input, &runtime, policy)
+            .unwrap();
+        let settings = Settings {
+            permission_mode: input.permission_mode.clone(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            session.turn_settings(settings).unwrap().permission_mode,
+            None
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_be_held_to_reading_is_not_asked() {
+    let provider = AcpLocalChatHarness::new(None);
+    let input = Input {
+        ask: Some(crate::review::ask_for_tests()),
+        ..input()
+    };
+
+    let refused = start(&provider, input, Runtime::inert_for_tests()).await;
+
+    let Err(Error::StartFailed(reason)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("cannot be kept from changing code"));
 }
 
 #[test]

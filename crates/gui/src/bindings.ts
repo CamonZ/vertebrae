@@ -1364,7 +1364,21 @@ async setChunkReviewed(reviewId: string, fingerprint: string, reviewed: boolean)
     return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
- * Delete a review; its branch and worktree stay.
+ * Start a discussion a review owns. Its agent, started by creating the chat
+ * session of the same ID, only reads.
+ */
+async startReviewDiscussion(reviewId: string, anchor: ReviewDiscussionAnchor, question: string) : Promise<Result<ReviewDiscussion, CommandError>> {
+    return await localServerRpcResult<ReviewDiscussion>("start_review_discussion", { review_id: reviewId, anchor, question });
+},
+/**
+ * Delete a review's discussion and its conversation.
+ */
+async deleteReviewDiscussion(discussionId: string) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("delete_review_discussion", { discussion_id: discussionId });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
+ * Delete a review and its discussions; its branch and worktree stay.
  */
 async deleteReview(reviewId: string) : Promise<Result<null, CommandError>> {
     const res = await localServerRpcResult<undefined>("delete_review", { review_id: reviewId });
@@ -1940,7 +1954,11 @@ export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktre
  * Fingerprints of the chunks marked reviewed, those whose content the
  * branch no longer has included.
  */
-reviewed: string[] }
+reviewed: string[];
+/**
+ * Oldest first, also those whose lines are gone.
+ */
+discussions: ReviewDiscussion[] }
 /**
  * How much there is to review on a branch.
  */
@@ -2311,6 +2329,7 @@ path: string;
  */
 kind: EntryKind; symlink: boolean }
 export type DirectoryListing = { path: string; entries: DirectoryEntry[]; truncated: boolean }
+export type DiscussedLines = { path: string; range: ReviewLineRange }
 /**
  * A discussion (chat session `session_id`) on `thread`, in `worktree`.
  */
@@ -3566,6 +3585,61 @@ updated_at: string }
  * What a revision changed, and the checkout its files can be read from.
  */
 export type ReviewChanges = { root: string; changes: WorktreeChanges }
+/**
+ * A discussion a review owns, and where its lines are now: `null` once they
+ * were changed or removed.
+ */
+export type ReviewDiscussion = { discussion: ReviewDiscussionRecord; lines: DiscussedLines | null }
+/**
+ * What a discussion's agent runs on, as it last started.
+ */
+export type ReviewDiscussionAgent = { harness: LocalChatHarnessKind; provider_id: string | null; model_id: string | null; reasoning_effort: string | null; speed_tier: string | null;
+/**
+ * The checkout it reads, under which Claude keeps the conversation.
+ */
+working_dir: string | null;
+/**
+ * The provider's own name for the conversation, once it has one.
+ */
+provider_resume_id: string | null }
+/**
+ * The lines a discussion was started on. Never changes: where they are now
+ * is worked out from the revision they were read in.
+ */
+export type ReviewDiscussionAnchor = {
+/**
+ * The revision the lines were read in, which is kept meanwhile.
+ */
+revision_id: string;
+/**
+ * The file on `side`.
+ */
+path: string; side: ReviewThreadSide; range: ReviewLineRange; code: string;
+/**
+ * The fingerprint of the chunk they were read in.
+ */
+chunk: string;
+/**
+ * Why the review's story says these lines changed.
+ */
+reason: string | null;
+/**
+ * What a finding on these lines says.
+ */
+finding: string | null }
+export type ReviewDiscussionRecord = {
+/**
+ * Also its conversation's ID.
+ */
+id: string; review_id: string; anchor: ReviewDiscussionAnchor;
+/**
+ * What was first asked, which names the discussion.
+ */
+question: string;
+/**
+ * `null` until an agent has started.
+ */
+agent: ReviewDiscussionAgent | null; created_at: string }
 /**
  * What a review's branch held at one moment. Never changes.
  */

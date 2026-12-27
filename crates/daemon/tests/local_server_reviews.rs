@@ -199,6 +199,34 @@ async fn reviews_are_served_and_their_changes_pushed() {
         json!({ "kind": "refused", "reason": { "kind": "not_behind" } })
     );
 
+    let reopen = json!({ "project_id": "p1", "request": { "branch": "feature" } });
+    let current = rpc(&server, "open_review", reopen).await;
+    let ask = json!({ "review_id": review_id, "question": "Why?", "anchor": {
+        "revision_id": current["data"]["value"]["review"]["revision"]["id"],
+        "path": "new.txt", "side": "RIGHT", "range": { "startLine": 1, "line": 1 },
+        "code": "new", "chunk": fingerprint, "reason": null, "finding": null
+    } });
+    let started = rpc(&server, "start_review_discussion", ask).await;
+    let started = &started["data"]["value"];
+    let detail = rpc(&server, "get_review", by_id.clone()).await;
+    assert_eq!(detail["data"]["value"]["discussions"], json!([started]));
+    let id = &started["discussion"]["id"];
+    let row = json!({
+        "id": id, "label": "Discussion", "status": "open", "harness": "claude",
+        "titleUserMessageCount": 0, "messageCount": 0, "lifecycle": "idle",
+        "createdAt": "2026-12-27T00:00:00Z", "updatedAt": "2026-12-27T00:00:00Z"
+    });
+    let kept = json!({ "input": { "sessions": [row] } });
+    let kept = rpc(&server, "save_local_chat_session_index", kept).await;
+    assert_eq!(
+        kept["error"]["message"],
+        "A review's discussion is not kept with the chats"
+    );
+    let gone = json!({ "discussion_id": id });
+    rpc(&server, "delete_review_discussion", gone).await;
+    let detail = rpc(&server, "get_review", by_id.clone()).await;
+    assert_eq!(detail["data"]["value"]["discussions"], json!([]));
+
     let removed = rpc(&server, "remove_review_worktree", remove(true)).await;
     assert_eq!(removed["data"]["value"], json!({ "kind": "removed" }));
 
@@ -228,6 +256,8 @@ fn the_typescript_export_has_the_review_types() {
         "BranchReviewDetail",
         "BranchReviewChanged",
         "ReviewChanges",
+        "ReviewDiscussion",
+        "ReviewDiscussionAnchor",
         "LocalChatReviewContext",
         "OpenReviewRequest",
         "WorktreeRemoval",

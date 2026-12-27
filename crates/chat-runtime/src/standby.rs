@@ -140,7 +140,10 @@ impl StandbyPool {
         }
         let runtime = runtime.holding_events();
         harness
-            .create_session(launch.clone().into_harness_input(provider), runtime.clone())
+            .create_session(
+                launch.clone().into_harness_input(provider, None),
+                runtime.clone(),
+            )
             .await?;
         *standing = Some(Standby {
             _expiry: self.expiry(&launch),

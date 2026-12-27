@@ -52,6 +52,8 @@ export interface SelectionThread {
   sessionId: string | null;
   links: readonly DiscussionLink[];
   entity?: CodeEntity;
+  /** What was first asked, where the owner keeps it. */
+  question?: string;
 }
 
 export type DiscussionLink = {

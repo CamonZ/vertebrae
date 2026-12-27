@@ -73,7 +73,7 @@ export type DiscussionModel = DiscussionModelChoice & {
 
 const invalidChoice = (reason: string): DiscussionModelChoice => ({
   label: "Inline discussion unavailable",
-  error: `${reason} Open Settings → Diffs & code editor → Inline discussions to choose an available provider and model, or follow the main conversation.`,
+  error: `${reason} Open Settings → Diffs & code editor → Inline discussions to choose an available provider and model.`,
 });
 
 function validateOptionLabels(
@@ -93,7 +93,7 @@ function validateOptionLabels(
   if (personality) {
     const style = personalityOptionsForModel(info, model.id).find((c) => c.id === personality);
     if (!style) {
-      return { error: invalidChoice(`The main conversation's style ${personality} is unavailable for ${model.label}.`) };
+      return { error: invalidChoice(`Style ${personality} is unavailable for ${model.label}.`) };
     }
     labels.push(`Style: ${style.label}`);
   }
@@ -110,7 +110,7 @@ function resolveProvider(
   const provider = catalog.providers.find((i) => i.id === providerId);
   if (!provider?.available) return { ok: false as const, error: invalidChoice(`Provider ${providerId} is unavailable or removed.`) };
   if (!dedicated && provider.harness !== main.harness) {
-    return { ok: false as const, error: invalidChoice("The main conversation's provider configuration has changed.") };
+    return { ok: false as const, error: invalidChoice("The provider's configuration has changed.") };
   }
   const info = providerHarnessInfo(catalog, provider);
   if (!info) return { ok: false as const, error: invalidChoice(`Provider ${providerId} has no model catalog.`) };
@@ -128,7 +128,7 @@ function resolveModelFor(
   return {
     ok: false as const,
     error: invalidChoice(
-      `Model ${modelId || "default"} is unavailable for ${providerLabel}. Select an explicit model in the main conversation or Settings.`
+      `Model ${modelId || "default"} is unavailable for ${providerLabel}. Select an explicit model.`
     ),
   };
 }

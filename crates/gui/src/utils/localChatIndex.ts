@@ -114,7 +114,7 @@ export const isAutomaticLocalChatLabel = (label: string): boolean => {
 export function discussedChatIds(sessions: Iterable<ChatSession>): ReadonlySet<string> {
   const parents = new Set<string>();
   for (const { discussion } of sessions) {
-    if (discussion) parents.add(discussion.parentChatId);
+    if (discussion?.parentChatId) parents.add(discussion.parentChatId);
   }
   return parents;
 }
@@ -188,6 +188,10 @@ export function serializeSession(session: ChatSession, previous?: ChatSession | 
   };
 }
 
+// Only a chat's discussion is indexed: a review keeps its own.
+const discussionField = ({ discussion }: ChatSession) =>
+  discussion?.parentChatId ? { discussionBinding: discussion } : {};
+
 export function toIndexEntry(session: ChatSession): LocalChatSessionIndexEntry {
   return {
     ...summarizeLocalChatSession(session),
@@ -200,7 +204,7 @@ export function toIndexEntry(session: ChatSession): LocalChatSessionIndexEntry {
     status: session.status,
     ...(session.gate && { gate: session.gate }),
     ...(session.steeringTurnIds && { steeringTurnIds: session.steeringTurnIds }),
-    ...(session.discussion && { discussionBinding: session.discussion }),
+    ...discussionField(session),
   };
 }
 

@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -260,6 +260,42 @@ CREATE TABLE IF NOT EXISTS review_marks (
 ) WITHOUT ROWID;
 "#;
 
+// The trigger also fires for rows a deleted review cascades to.
+const SCHEMA_V6: &str = r#"
+CREATE UNIQUE INDEX IF NOT EXISTS idx_review_revisions_owner
+    ON review_revisions (id, review_id);
+
+CREATE TABLE IF NOT EXISTS review_discussions (
+    id TEXT PRIMARY KEY CHECK (id LIKE 'review-discussion-%'),
+    review_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    side TEXT NOT NULL CHECK (side IN ('LEFT', 'RIGHT')),
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    chunk TEXT NOT NULL,
+    reason TEXT,
+    finding TEXT,
+    question TEXT NOT NULL,
+    agent_json TEXT,
+    provider_resume_id TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (review_id) REFERENCES reviews (id) ON DELETE CASCADE,
+    FOREIGN KEY (revision_id, review_id) REFERENCES review_revisions (id, review_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_discussions_review
+    ON review_discussions (review_id, created_at);
+
+CREATE TRIGGER IF NOT EXISTS review_discussions_take_their_conversation
+    AFTER DELETE ON review_discussions
+BEGIN
+    DELETE FROM conversations WHERE id = OLD.id;
+    DELETE FROM review_revision_holders WHERE kind = 'discussion' AND holder_id = OLD.id;
+END;
+"#;
+
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
@@ -310,6 +346,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA_V5)?;
         tx.pragma_update(None, "user_version", 5_u32)?;
+        tx.commit()?;
+    }
+
+    if current < 6 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA_V6)?;
+        tx.pragma_update(None, "user_version", 6_u32)?;
         tx.commit()?;
     }
 

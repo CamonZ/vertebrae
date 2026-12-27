@@ -13,7 +13,7 @@ import {
   diffCommentLocation,
   type PendingDiffComment,
 } from "../../ChatWindow/assistantTextComments";
-import { SelectionDiscussionModelContext } from "../../ChatWindow/selectionDiscussionState";
+import { SelectionDiscussionModelContext, useAsksOnly } from "../../ChatWindow/selectionDiscussionState";
 import type { CodeSelection, DiscussionLink } from "../../ChatWindow/selectionDiscussions";
 import { Chip } from "../../atoms/Chip";
 import {
@@ -243,7 +243,7 @@ export function DiffCommentThread({
   onDiscussionClosed?: (anchor: CodeSelection) => void;
 }): ReactNode {
   const review = useContext(DiffReviewContext);
-  const choice = useContext(SelectionDiscussionModelContext);
+  const [choice, asksOnly] = [useContext(SelectionDiscussionModelContext), useAsksOnly()];
   const model = useContext(GithubReviewModelContext);
   const [draft, setDraft] = useState("");
   const [toggled, setToggled] = useState<{ anchor: CodeSelection | null; ids: ReadonlySet<string> }>({ anchor: null, ids: new Set() });
@@ -274,7 +274,7 @@ export function DiffCommentThread({
         <CommentCard key={comment.id} comment={comment} focus={review?.focus?.commentId === comment.id ? review.focus : null} />
       ))}
       {annotation.draft ? (
-        <div role="dialog" aria-label={onSaveDraft ? "Comment on selected code" : "Discuss selected code"}>
+        <div role="dialog" aria-label={onSaveDraft && !asksOnly ? "Comment on selected code" : "Discuss selected code"}>
           {onDiscussDraft && <DiscussionModelNotice />}
           {offered.length > 0 && (
             <div className="selection-include-threads" role="group" aria-label="GitHub threads on these lines">
@@ -287,14 +287,14 @@ export function DiffCommentThread({
           )}
           <CommentEditor
             disabled={Boolean(onDiscussDraft && choice?.error)}
-            label={onSaveDraft ? "New diff comment" : "New selection discussion"}
+            label={onSaveDraft && !asksOnly ? "New diff comment" : "New selection discussion"}
             placeholder={onDiscussDraft ? "Ask about selected code…" : "Write a comment…"}
             value={draft}
             onChange={setDraft}
-            submitLabel={onDiscussDraft ? "Discuss inline" : "Add comment"}
+            submitLabel={onDiscussDraft ? (asksOnly ? "Ask" : "Discuss inline") : "Add comment"}
             testIdPrefix="diff-comment-draft"
             onSubmit={submitDraft}
-            onSendToMain={onAttachDraft ? () => { onAttachDraft(draft.trim()); } : undefined}
+            onSendToMain={onAttachDraft && !asksOnly ? () => { onAttachDraft(draft.trim()); } : undefined}
             actions={github.action}
             onPostToGithub={github.action ? github.post : undefined}
             githubTarget={github.target}

@@ -10,6 +10,7 @@
 
 mod branches;
 mod checkout;
+mod discussions;
 mod error;
 mod git;
 mod locks;
@@ -20,13 +21,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{SecondsFormat, TimeDelta, Utc};
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 use vertebrae_chat_intelligence::association::get_main_chat_worktree;
 use vertebrae_chat_runtime::store::{
-    LocalChatStore, NewReview, NewRevision, ReviewRecord, ReviewRevision,
+    LocalChatStore, NewReview, NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor,
+    ReviewRecord, ReviewRevision, new_review_discussion_id,
 };
 use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_worktree_changes::capture::{self, Capture};
@@ -38,6 +41,7 @@ use vertebrae_worktree_changes::git::{GitError, Limits, status};
 use crate::config::ProjectEntry;
 
 pub use branches::{ReviewBranch, ReviewBranches};
+pub use discussions::ReviewDiscussion;
 pub use error::ReviewError;
 use error::blocking;
 use locks::{Locks, Turn};
@@ -53,6 +57,9 @@ const PATHS_NAMED: usize = 20;
 
 /// Finds a configured project by its ID.
 pub type Projects = Arc<dyn Fn(&str) -> Option<ProjectEntry> + Send + Sync>;
+
+/// Ends the live session of a conversation, given its ID, if it has one.
+pub type EndConversation = Arc<dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// A project whose branches are reviewed.
 #[derive(Debug, Clone)]
@@ -108,6 +115,8 @@ pub struct BranchReviewDetail {
     pub chunks: Vec<ChangeChunk>,
     /// Fingerprints marked reviewed. Some may have no chunk now.
     pub reviewed: Vec<String>,
+    /// Oldest first, also those whose lines are gone.
+    pub discussions: Vec<ReviewDiscussion>,
 }
 
 /// What a revision changes, as the Changes view reads it. A revision's
@@ -144,8 +153,8 @@ pub enum RemovalRefusal {
     Git { message: String },
 }
 
-/// Pushed when a review is opened, gets a revision, a worktree or a mark, or
-/// goes.
+/// Pushed when a review is opened, gets a revision, a worktree, a mark or a
+/// discussion, or goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchReviewChanged {
@@ -165,6 +174,7 @@ pub enum BranchReviewChange {
 pub struct ReviewService {
     store: LocalChatStore,
     projects: Projects,
+    end_conversation: EndConversation,
     locks: Locks,
     events: broadcast::Sender<BranchReviewChanged>,
 }
@@ -173,11 +183,13 @@ impl ReviewService {
     pub fn new(
         store: LocalChatStore,
         projects: Projects,
+        end_conversation: EndConversation,
         events: broadcast::Sender<BranchReviewChanged>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             projects,
+            end_conversation,
             locks: Locks::default(),
             events,
         })
@@ -361,12 +373,20 @@ impl ReviewService {
         })
         .await?;
         let checkouts = self.checkouts(&review.project_id).await;
+        let main = self.main_checkout(&review.project_id).await.ok();
+        let store = self.store.clone();
+        let (review, chunks, discussions) = blocking(move || {
+            let placed = discussions::placed(&store, main.as_deref(), &review, &chunks)?;
+            Ok::<_, ReviewError>((review, chunks, placed))
+        })
+        .await?;
 
         Ok(BranchReviewDetail {
             worktree: checkouts.of(&review.branch).map(worktree),
             review,
             chunks,
             reviewed,
+            discussions,
         })
     }
 
@@ -395,18 +415,14 @@ impl ReviewService {
     pub async fn set_reviewed(
         &self,
         review_id: String,
-        fingerprint: String,
+        chunk: String,
         reviewed: bool,
     ) -> Result<(), ReviewError> {
-        if fingerprint.len() != 16 || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(ReviewError::Invalid(format!(
-                "Not a chunk's fingerprint: {fingerprint}"
-            )));
-        }
+        fingerprint(&chunk)?;
         let store = self.store.clone();
         let (review, moved) = blocking(move || {
             let review = known(&store, &review_id)?;
-            let moved = store.set_review_mark(&review_id, &fingerprint, reviewed)?;
+            let moved = store.set_review_mark(&review_id, &chunk, reviewed)?;
             Ok::<_, ReviewError>((review, moved))
         })
         .await?;
@@ -417,12 +433,92 @@ impl ReviewService {
         Ok(())
     }
 
-    /// Delete a review and its revisions. Its branch and worktree stay.
+    /// Start a discussion on lines of a revision. Its agent starts when the
+    /// session of the same ID is created, and only reads.
+    pub async fn start_discussion(
+        &self,
+        review_id: String,
+        anchor: ReviewDiscussionAnchor,
+        question: String,
+    ) -> Result<ReviewDiscussion, ReviewError> {
+        fingerprint(&anchor.chunk)?;
+        if question.trim().is_empty() {
+            return Err(ReviewError::Invalid(
+                "A discussion starts with a question".into(),
+            ));
+        }
+        let store = self.store.clone();
+        let (review, revision, anchor) = blocking(move || {
+            let review = known(&store, &review_id)?;
+            let revision = store
+                .review_revision(&anchor.revision_id)?
+                .filter(|revision| revision.review_id == review.id)
+                .ok_or_else(|| {
+                    ReviewError::NotFound("The branch moved on; select the lines again".into())
+                })?;
+            Ok::<_, ReviewError>((review, revision, anchor))
+        })
+        .await?;
+        let main = self.main_checkout(&review.project_id).await?;
+        let store = self.store.clone();
+        let (review, started) = blocking(move || {
+            discussions::check(&main, &revision, &anchor)?;
+            let id = new_review_discussion_id();
+            let now = timestamp(Utc::now());
+            let discussion = store.create_review_discussion(
+                NewReviewDiscussion {
+                    id: &id,
+                    review_id: &review.id,
+                    anchor: &anchor,
+                    question: question.trim(),
+                },
+                &now,
+            )?;
+            let lines = Some(discussions::read_on(&anchor));
+            Ok::<_, ReviewError>((review, ReviewDiscussion { discussion, lines }))
+        })
+        .await?;
+        self.changed(&review, BranchReviewChange::Updated);
+
+        Ok(started)
+    }
+
+    /// Delete a discussion and its conversation, ending its agent.
+    pub async fn delete_discussion(
+        self: &Arc<Self>,
+        discussion_id: String,
+    ) -> Result<(), ReviewError> {
+        let service = Arc::clone(self);
+        to_the_end(async move {
+            let (store, id) = (service.store.clone(), discussion_id.clone());
+            let review = blocking(move || {
+                let discussion = store
+                    .review_discussion(&id)?
+                    .ok_or_else(|| ReviewError::NotFound(format!("No discussion {id}")))?;
+                known(&store, &discussion.review_id)
+            })
+            .await?;
+            (service.end_conversation)(discussion_id.clone()).await;
+            let store = service.store.clone();
+            blocking(move || store.delete_review_discussion(&discussion_id)).await?;
+            service.changed(&review, BranchReviewChange::Updated);
+
+            Ok(())
+        })
+        .await
+    }
+
+    /// Delete a review with its revisions and discussions. Its branch and
+    /// worktree stay.
     pub async fn delete(self: &Arc<Self>, review_id: String) -> Result<(), ReviewError> {
         let service = Arc::clone(self);
         to_the_end(async move {
             let (review, _turn) = service.in_turn(review_id).await?;
             let main = service.main_checkout(&review.project_id).await.ok();
+            let (store, id) = (service.store.clone(), review.id.clone());
+            for owned in blocking(move || store.review_discussions(&id)).await? {
+                (service.end_conversation)(owned.id).await;
+            }
             let (store, id) = (service.store.clone(), review.id.clone());
             blocking(move || {
                 store.delete_review(&id)?;
@@ -567,6 +663,17 @@ fn known(store: &LocalChatStore, review_id: &str) -> Result<ReviewRecord, Review
     store
         .review(review_id)?
         .ok_or_else(|| ReviewError::NotFound(format!("No review {review_id}")))
+}
+
+/// Fails unless `chunk` could be a chunk's fingerprint.
+fn fingerprint(chunk: &str) -> Result<(), ReviewError> {
+    if chunk.len() == 16 && chunk.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+
+    Err(ReviewError::Invalid(format!(
+        "Not a chunk's fingerprint: {chunk}"
+    )))
 }
 
 fn worktree(checkout: &Checkout) -> ReviewWorktree {

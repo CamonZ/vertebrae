@@ -1,5 +1,5 @@
 import {
-  useCallback, useContext, useMemo, useRef, useState,
+  useCallback, useContext, useEffect, useMemo, useRef, useState,
   type Dispatch, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction,
 } from "react";
 import type { SelectedLineRange, SelectionSide } from "@pierre/diffs";
@@ -247,7 +247,7 @@ export function useDiffComments(
             : {})}
           onGithubPosted={() => { if (currentDraft.current === draft) clearDraft(); }}
           {...(discussion && draft
-            ? { onAttachDraft: (body) => { discussion.attach(draft.anchor, false, body); clearDraft(); onExit?.(); } }
+            ? { onAttachDraft: (body) => { discussion.attach?.(draft.anchor, false, body); clearDraft(); onExit?.(); } }
             : {})}
           onSaveDraft={(body) => {
             if (!draft || !body) return;
@@ -259,6 +259,9 @@ export function useDiffComments(
     },
     [review, draft, discussion, onExit, setSelection],
   );
+
+  // A cursor placed from outside (`selectionState`) leaves the gap it was on.
+  useEffect(() => { if (selection) setGapCursor(null); }, [selection]);
 
   const { selectedFile, anchor, currentCursor } = deriveSelectionMeta(files, selection, gapCursor, home);
   const sharedRange = useMemo<SelectedLineRange | null>(

@@ -1,3 +1,4 @@
+import { isReviewDiscussion } from "../chat/chatSession";
 import { normalizeProjectPath } from "../utils/localChatCatalog";
 export * from "../utils/localChatPersistence";
 import {
@@ -257,6 +258,7 @@ export function loadPersistedLocalChatSession(sessionId: string): ChatSession | 
 }
 
 export function persistLocalChatSession(session: ChatSession): Promise<boolean> {
+  if (isReviewDiscussion(session)) return Promise.resolve(true);
   const sessions = readSessions();
   const previous = catalogSession(session.id);
   if (isDisposableClosedLocalChatSession(session)) {

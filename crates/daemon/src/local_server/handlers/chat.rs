@@ -20,7 +20,7 @@ use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
 use vertebrae_chat_runtime::replay::{self, LoadLocalChatSessionReplayInput};
 use vertebrae_chat_runtime::store::{
     ChatWorkspaceScope, ClearChatDraftInput, LocalChatStore, SaveChatDraftInput,
-    SaveChatWorkspaceInput,
+    SaveChatWorkspaceInput, is_review_discussion,
 };
 use vertebrae_chat_runtime::title_inference::{
     InferLocalChatSessionTitleInput, infer_session_title,
@@ -565,6 +565,17 @@ pub(super) async fn save_session_index(
     state: &LocalServerState,
     input: SaveLocalChatSessionIndexInput,
 ) -> Result<LocalServerResult, ApiError> {
+    // The index is what syncs, and lists what no review owns.
+    if input
+        .sessions
+        .iter()
+        .any(|row| is_review_discussion(&row.id))
+    {
+        return Err(ApiError::new(
+            "invalid",
+            "A review's discussion is not kept with the chats",
+        ));
+    }
     let _index_guard = INDEX_SERIAL.lock().await;
     let (path, _index_file, mut index) = open_session_index(state).await?;
     let ctx = chat_catalog::catalog_ctx(state);

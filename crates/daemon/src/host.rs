@@ -28,7 +28,9 @@ use vertebrae_sacrum_client::{VertebraeConfigFile, load_config_file};
 use crate::config::ProjectEntry;
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
 use crate::renewal::ReenrollmentReason;
-use crate::reviews::{BranchReviewChanged, EVENT_CAPACITY, Projects, ReviewService};
+use crate::reviews::{
+    BranchReviewChanged, EVENT_CAPACITY, EndConversation, Projects, ReviewService,
+};
 
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
 ///
@@ -229,7 +231,17 @@ impl LocalHost {
             .with_store(store.clone());
         let mut host = Self::with_manager(Arc::new(manager));
         let _ = deferred_sink.set(host.client.event_sink());
-        let reviews = ReviewService::new(store.clone(), projects, host.review_events.clone());
+        let manager = Arc::clone(&host.manager);
+        let end_conversation: EndConversation = Arc::new(move |id| {
+            let manager = Arc::clone(&manager);
+            Box::pin(async move { manager.close_conversation(&id).await })
+        });
+        let reviews = ReviewService::new(
+            store.clone(),
+            projects,
+            end_conversation,
+            host.review_events.clone(),
+        );
         let intelligence = Arc::new(ChatIntelligenceSubscriber::with_defaults(Arc::new(store)));
         if tokio::runtime::Handle::try_current().is_ok() {
             let rx = host.client.subscribe_events();
