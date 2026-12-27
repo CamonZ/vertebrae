@@ -10,7 +10,7 @@ import { openingRow, rowTargetMark } from "../../panes/rows";
 import { NEW_REVIEW_PATH, reviewPath } from "../../reviewRoutes";
 import { formatRelative } from "../../utils/formatRelative";
 import { Notice } from "./Notice";
-import { reviewedCount, reviewTitle } from "./reviewRows";
+import { reviewTitle } from "./reviewRows";
 
 function NewReviewButton() {
   const navigate = useNavigate();
@@ -20,7 +20,7 @@ function NewReviewButton() {
 
 function ReviewRow({ item, now }: { item: BranchReview; now: Date }) {
   const navigate = useNavigate();
-  const { id, branch, revision, updated_at } = item.review;
+  const { id, branch, revision, reviewed_count, updated_at } = item.review;
 
   return (
     <li className="reviews-row" {...openingRow(id)}>
@@ -28,7 +28,7 @@ function ReviewRow({ item, now }: { item: BranchReview; now: Date }) {
         {reviewTitle(item)}
       </button>
       <span className="reviews-data" title={branch}>{branch}</span>
-      <span className="reviews-data reviews-end">{reviewedCount()}/{revision.chunk_count}</span>
+      <span className="reviews-data reviews-end">{reviewed_count}/{revision.chunk_count}</span>
       <span className="reviews-data reviews-end">{formatRelative(updated_at, now)}</span>
     </li>
   );

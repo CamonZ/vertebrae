@@ -45,7 +45,7 @@ const ok = <T,>(data: T): Answer<T> => ({ status: "ok", data });
 const failure = (message: string): Answer<never> => ({ status: "error", error: { message } });
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000 - 5_000).toISOString();
 
-function review(branch: string, chunks = 3): BranchReview {
+function review(branch: string, chunks = 3, reviewed = 0): BranchReview {
   const at = minutesAgo(4);
   const capture = { merge_base: "a", head: "b", snapshot: null, omitted: [] };
   const id = `id-${branch}`;
@@ -53,7 +53,7 @@ function review(branch: string, chunks = 3): BranchReview {
     review: {
       id, project_id: testProjectScope.project_id, branch, base: "refs/remotes/origin/master", ticket_id: null, pr: null,
       revision: { id: "rev", review_id: id, number: 1, capture, chunk_count: chunks, created_at: at },
-      reviewed_count: 0, created_at: at, updated_at: at,
+      reviewed_count: reviewed, created_at: at, updated_at: at,
     },
     worktree: null,
   };
@@ -92,7 +92,7 @@ const rowOf = async (name: string) => within((await button(name)).closest("li") 
 
 beforeEach(() => {
   useProjectScopeStore.setState({ scope: testProjectScope });
-  daemon.listReviews.mockReset().mockResolvedValue(ok([review("first"), review("reviewed", 7)]));
+  daemon.listReviews.mockReset().mockResolvedValue(ok([review("first"), review("reviewed", 7, 2)]));
   daemon.getReview.mockReset().mockImplementation((id: string) =>
     Promise.resolve(ok({ ...review(id.slice(3)), chunks: [{ path: "src/a.rs", fingerprint: "f", scope: "", lines: null }] })));
   daemon.listReviewBranches.mockReset().mockResolvedValue(ok(BRANCHES));
@@ -105,11 +105,17 @@ describe("Reviews", () => {
   it("shows a row for each review and follows its changes", async () => {
     open(REVIEWS_PATH);
     const row = await rowOf("reviewed");
-    expect(row.getByText("0/7")).toBeVisible();
+    expect(row.getByText("2/7")).toBeVisible();
     expect(row.getByText("4m ago")).toBeVisible();
 
+    const push = () => { act(() => { daemon.push({ projectId: testProjectScope.project_id, reviewId: "id-reviewed", change: "updated" }); }); };
+    // A chunk is marked, then the branch moves.
+    daemon.listReviews.mockResolvedValue(ok([review("first"), review("reviewed", 7, 3)]));
+    push();
+    expect(await screen.findByText("3/7")).toBeVisible();
+
     daemon.listReviews.mockResolvedValue(ok([review("reviewed", 8)]));
-    act(() => { daemon.push({ projectId: testProjectScope.project_id, reviewId: "id-reviewed", change: "updated" }); });
+    push();
 
     expect(await screen.findByText("0/8")).toBeVisible();
     expect(screen.queryByRole("button", { name: "first" })).toBeNull();

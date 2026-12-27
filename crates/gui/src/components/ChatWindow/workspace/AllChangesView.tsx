@@ -15,7 +15,7 @@ import { hasReviewContent, type ReviewAnnotation } from "../../thread/toolChange
 import { DiffReviewContext } from "../../thread/toolChange/DiffReviewContext";
 import type { BackgroundOutputs } from "../../../background/types";
 import { patchesByPathOf, withHeads, type HeadedPatch } from "./headedPatches";
-import { MARKER_TEXT } from "../../thread/toolChange/worktreeDelta";
+import { noDiffText } from "./diffOrder";
 import { CHANGES_CURSOR_CSS, changesCursorScrollBehavior, useChangesCursorOverlay } from "./useChangesCursorOverlay";
 import { COMMENTED_LINES_CSS, useCommentedLines } from "../../thread/toolChange/commentedLines";
 import { diffWorkerPool } from "../../thread/toolChange/diffWorkerPool";
@@ -125,11 +125,10 @@ function buildCodeViewItems(files: readonly WorktreeChange[], parsedPatches: Bac
   const fallbacks: { file: WorktreeChange; text: string }[] = [];
   const itemPaths = new Map<string, string>();
   for (const [fileIndex, file] of files.entries()) {
-    if (file.marker) { fallbacks.push({ file, text: MARKER_TEXT[file.marker] }); continue; }
-    const diffs = parsedPatches.at(fileIndex)?.files;
-    if (!diffs) { fallbacks.push({ file, text: "Diff could not be displayed" }); continue; }
-    if (diffs.length === 0) { fallbacks.push({ file, text: "No text hunks (mode or metadata change)." }); continue; }
-    diffs.forEach((fileDiff, index) => {
+    const parsed = parsedPatches.at(fileIndex);
+    const text = noDiffText(file, parsed);
+    if (text !== null) { fallbacks.push({ file, text }); continue; }
+    parsed?.files?.forEach((fileDiff, index) => {
       const id = index === 0 ? file.path : `${file.path}#${String(index)}`;
       itemPaths.set(id, file.path);
       items.push({ id, type: "diff", fileDiff });
