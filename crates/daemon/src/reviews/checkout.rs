@@ -1,9 +1,9 @@
 //! Where a project's branches are checked out, and checking one out.
 //!
-//! A new worktree goes beside the main checkout, named as this project's
-//! worktrees already are: `<repository>-<ticket short id>` for a branch that
-//! names a ticket, else `<repository>-<branch>`. An operation that fails
-//! takes back every worktree and branch it made.
+//! A new worktree goes beside the main checkout, named after the project's
+//! slug and not that checkout's directory: `<project slug>-<ticket short id>`
+//! for a branch that names a ticket, else `<project slug>-<branch>`. An
+//! operation that fails takes back every worktree and branch it made.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use vertebrae_worktree_changes::checkouts::{self, BranchSources, Checkout, Checkouts};
 
 use super::error::{ReviewError, blocking};
-use super::git;
+use super::{Project, git};
 
 const FETCH_LIMIT: Duration = Duration::from_secs(120);
 /// Covers the user's own `post-checkout` hook.
@@ -95,10 +95,11 @@ async fn undo_branch(main: &Path, branch: MadeBranch) {
 /// Where `branch` is checked out, after checking it out if it is nowhere. A
 /// branch that is only on a remote is fetched and made local first.
 pub(super) async fn ensure(
-    main: &Path,
+    project: &Project,
     branch: &str,
     remote: Option<&str>,
 ) -> Result<Ready, ReviewError> {
+    let main = project.main.as_path();
     let root = main.to_owned();
     let checkouts = blocking(move || Checkouts::read(&root)).await?;
     if let Some(checkout) = checkouts.of(branch) {
@@ -111,7 +112,7 @@ pub(super) async fn ensure(
     let mut made = Made::default();
     // Forced only past a registered worktree whose directory is missing.
     let force = checkouts.is_missing(branch);
-    match make(main, branch, remote, force, &mut made).await {
+    match make(project, branch, remote, force, &mut made).await {
         Ok(path) => Ok(Ready {
             checkout: Checkout {
                 path,
@@ -130,12 +131,13 @@ pub(super) async fn ensure(
 /// Check `branch` out in a new worktree, noting in `made` each thing as soon
 /// as it exists.
 async fn make(
-    main: &Path,
+    project: &Project,
     branch: &str,
     remote: Option<&str>,
     force: bool,
     made: &mut Made,
 ) -> Result<PathBuf, ReviewError> {
+    let main = project.main.as_path();
     let (root, name) = (main.to_owned(), branch.to_owned());
     let sources = blocking(move || checkouts::branch_sources(&root, &name)).await?;
     if !sources.local {
@@ -144,8 +146,8 @@ async fn make(
         made.branch = Some(track(main, &remote, branch).await?);
     }
 
-    let (root, name) = (main.to_owned(), branch.to_owned());
-    let path = blocking(move || reserve(&root, &name)).await?;
+    let (owner, name) = (project.clone(), branch.to_owned());
+    let path = blocking(move || reserve(&owner, &name)).await?;
     made.path = Some(path.clone());
     add_worktree(main, &path, branch, force)
         .await
@@ -269,18 +271,15 @@ async fn add_worktree(main: &Path, path: &Path, branch: &str, force: bool) -> Re
 
 /// Create the empty directory a new worktree goes in. Creating it is what
 /// claims the name, so a directory someone else has is never touched.
-fn reserve(main: &Path, branch: &str) -> Result<PathBuf, ReviewError> {
+fn reserve(project: &Project, branch: &str) -> Result<PathBuf, ReviewError> {
     let failed = |reason| not_checked_out(branch, reason);
-    let (Some(parent), Some(repository)) = (
-        main.parent(),
-        main.file_name().and_then(|name| name.to_str()),
-    ) else {
+    let Some(parent) = project.main.parent() else {
         return Err(failed(
             "the main checkout has no directory beside it".into(),
         ));
     };
 
-    for name in names(repository, branch).take(NAME_ATTEMPTS) {
+    for name in names(&project.slug, branch).take(NAME_ATTEMPTS) {
         let path = parent.join(name);
         match std::fs::create_dir(&path) {
             Ok(()) => return Ok(path),
@@ -296,37 +295,40 @@ fn reserve(main: &Path, branch: &str) -> Result<PathBuf, ReviewError> {
 
     Err(failed(format!(
         "every name for its directory beside {} is taken",
-        main.display()
+        project.main.display()
     )))
 }
 
 /// Directory names for `branch`'s worktree, best first.
-fn names(repository: &str, branch: &str) -> impl Iterator<Item = String> {
-    let mut slug = slug::slugify(branch);
-    if let Some(rest) = slug.strip_prefix(&format!("{}-", slug::slugify(repository))) {
-        slug = rest.to_owned();
+fn names(project_slug: &str, branch: &str) -> impl Iterator<Item = String> {
+    // A slug is a key the user may have written by hand. As part of a
+    // directory's name it must not lead out of the parent.
+    let project = project_slug.replace(['/', '\\'], "-");
+    let mut rest = slug::slugify(branch);
+    if let Some(unprefixed) = rest.strip_prefix(&format!("{}-", slug::slugify(&project))) {
+        rest = unprefixed.to_owned();
     }
-    slug.truncate(NAME_LIMIT);
-    let slug = match slug.trim_end_matches('-') {
+    rest.truncate(NAME_LIMIT);
+    let rest = match rest.trim_end_matches('-') {
         "" => "review",
-        slug => slug,
+        rest => rest,
     };
-    let full = format!("{repository}-{slug}");
+    let full = format!("{project}-{rest}");
     let numbered = full.clone();
 
-    ticket_short_id(repository, branch)
-        .map(|ticket| format!("{repository}-{ticket}"))
+    ticket_short_id(&project, branch)
+        .map(|ticket| format!("{project}-{ticket}"))
         .into_iter()
         .chain([full])
         .chain((2..).map(move |number| format!("{numbered}-{number}")))
 }
 
 /// The ticket a branch names: `ticket/1a2b3c4d-title`, `1a2b3c4d-title` or
-/// `<repository>-1a2b3c4d`. All digits reads as a date, not a ticket.
-fn ticket_short_id<'a>(repository: &str, branch: &'a str) -> Option<&'a str> {
+/// `<project slug>-1a2b3c4d`. All digits reads as a date, not a ticket.
+fn ticket_short_id<'a>(project: &str, branch: &'a str) -> Option<&'a str> {
     branch.split('/').find_map(|part| {
         let part = part
-            .strip_prefix(repository)
+            .strip_prefix(project)
             .and_then(|rest| rest.strip_prefix('-'))
             .unwrap_or(part);
         let id = part.split('-').next()?;
@@ -356,7 +358,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn worktrees_are_named_as_the_projects_already_are() {
+    fn worktrees_are_named_after_the_projects_slug() {
         let first = |branch: &str| names("vertebrae", branch).next().unwrap();
 
         assert_eq!(first("vertebrae-7765cee8"), "vertebrae-7765cee8");
@@ -383,5 +385,14 @@ mod tests {
                 "app-ticket-55009ce4-x-3"
             ]
         );
+    }
+
+    #[test]
+    fn a_slug_written_as_a_path_still_names_one_directory() {
+        for slug in ["../up", "/abs", "a/b", "a\\b"] {
+            for name in names(slug, "ticket/55009ce4-x").take(3) {
+                assert!(!name.contains(['/', '\\']), "{slug}: {name}");
+            }
+        }
     }
 }

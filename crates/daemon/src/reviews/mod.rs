@@ -33,6 +33,8 @@ use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
 use vertebrae_worktree_changes::chunks::{ChangeChunk, chunks};
 use vertebrae_worktree_changes::git::{GitError, Limits, status};
 
+use crate::config::ProjectEntry;
+
 pub use branches::{ReviewBranch, ReviewBranches};
 pub use error::ReviewError;
 use error::blocking;
@@ -46,8 +48,16 @@ const REPLACED_KEPT: TimeDelta = TimeDelta::hours(2);
 /// Uncommitted paths named when a removal is refused.
 const PATHS_NAMED: usize = 20;
 
-/// Finds a project's directory by the project's ID.
-pub type ProjectRoots = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+/// Finds a configured project by its ID.
+pub type Projects = Arc<dyn Fn(&str) -> Option<ProjectEntry> + Send + Sync>;
+
+/// A project whose branches are reviewed.
+#[derive(Debug, Clone)]
+struct Project {
+    /// The key in `[projects.<slug>]`, which names its worktrees.
+    slug: String,
+    main: PathBuf,
+}
 
 /// The branch to review. `remote`, `base`, `ticket_id` and `pr` only matter
 /// to a new review.
@@ -138,7 +148,7 @@ pub enum BranchReviewChange {
 
 pub struct ReviewService {
     store: LocalChatStore,
-    projects: ProjectRoots,
+    projects: Projects,
     locks: Locks,
     events: broadcast::Sender<BranchReviewChanged>,
 }
@@ -146,7 +156,7 @@ pub struct ReviewService {
 impl ReviewService {
     pub fn new(
         store: LocalChatStore,
-        projects: ProjectRoots,
+        projects: Projects,
         events: broadcast::Sender<BranchReviewChanged>,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -182,13 +192,13 @@ impl ReviewService {
         if !checkouts::is_branch_name(&branch) {
             return Err(ReviewError::Invalid(format!("Not a branch name: {branch}")));
         }
-        let main = self.main_checkout(project_id).await?;
+        let project = self.project(project_id).await?;
         let _turn = self.locks.turn(project_id, &branch).await;
 
-        let (store, project, name) = (self.store.clone(), project_id.to_owned(), branch);
-        match blocking(move || store.review_of_branch(&project, &name)).await? {
-            Some(existing) => Ok(self.reopen(&main, existing, request.remote).await),
-            None => self.create(&main, project_id, request).await,
+        let (store, id, name) = (self.store.clone(), project_id.to_owned(), branch);
+        match blocking(move || store.review_of_branch(&id, &name)).await? {
+            Some(existing) => Ok(self.reopen(&project, existing, request.remote).await),
+            None => self.create(&project, project_id, request).await,
         }
     }
 
@@ -196,18 +206,18 @@ impl ReviewService {
     /// worktree it says so.
     async fn reopen(
         &self,
-        main: &Path,
+        project: &Project,
         review: ReviewRecord,
         remote: Option<String>,
     ) -> BranchReview {
-        let checkout = match checkout::ensure(main, &review.branch, remote.as_deref()).await {
+        let checkout = match checkout::ensure(project, &review.branch, remote.as_deref()).await {
             Ok(ready) => Some(ready.checkout),
             Err(error) => {
                 tracing::warn!(%error, review = review.id, "review branch not checked out");
                 None
             }
         };
-        let review = match self.refresh_in_turn(main, review.clone()).await {
+        let review = match self.refresh_in_turn(&project.main, review.clone()).await {
             Ok(refreshed) => refreshed,
             Err(error) => {
                 tracing::warn!(%error, review = review.id, "review not brought up to date");
@@ -223,10 +233,11 @@ impl ReviewService {
 
     async fn create(
         &self,
-        main: &Path,
+        project: &Project,
         project_id: &str,
         request: OpenReviewRequest,
     ) -> Result<BranchReview, ReviewError> {
+        let main = project.main.as_path();
         let (root, asked) = (main.to_owned(), request.base);
         let base = blocking(move || {
             checkouts::base_ref(&root, asked.as_deref())?.ok_or_else(|| {
@@ -237,7 +248,7 @@ impl ReviewService {
             })
         })
         .await?;
-        let ready = checkout::ensure(main, &request.branch, request.remote.as_deref()).await?;
+        let ready = checkout::ensure(project, &request.branch, request.remote.as_deref()).await?;
         if ready.checkout.rebasing {
             return Err(ReviewError::Unavailable(format!(
                 "{} is being rebased",
@@ -421,21 +432,24 @@ impl ReviewService {
     }
 
     async fn main_checkout(&self, project_id: &str) -> Result<PathBuf, ReviewError> {
+        Ok(self.project(project_id).await?.main)
+    }
+
+    async fn project(&self, project_id: &str) -> Result<Project, ReviewError> {
         let (projects, id) = (Arc::clone(&self.projects), project_id.to_owned());
-        let root = blocking(move || {
+        let ProjectEntry { slug, path, .. } = blocking(move || {
             projects(&id).ok_or_else(|| ReviewError::NotFound(format!("No project {id}")))
         })
         .await?;
 
-        get_main_chat_worktree(root.to_string_lossy().into_owned())
-            .await
-            .map(|main| PathBuf::from(main.path))
-            .ok_or_else(|| {
-                ReviewError::Invalid(format!(
-                    "{} does not hold exactly one Git repository",
-                    root.display()
-                ))
-            })
+        let main = get_main_chat_worktree(path.clone()).await.ok_or_else(|| {
+            ReviewError::Invalid(format!("{path} does not hold exactly one Git repository"))
+        })?;
+
+        Ok(Project {
+            slug,
+            main: PathBuf::from(main.path),
+        })
     }
 
     /// Where the project's branches are checked out. A project whose

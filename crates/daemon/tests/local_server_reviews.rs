@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use vertebrae_chat_runtime::PathAuthorizer;
+use vertebrae_daemon::ProjectEntry;
 use vertebrae_daemon::host::{LocalHost, WorkflowHostState};
 use vertebrae_daemon::local_server::{
     LocalServer, LocalServerConfig, LocalServerState, export_typescript_bindings,
@@ -55,7 +56,12 @@ async fn serve(root: &Path) -> LocalServer {
 
     let data_dir = root.join("data");
     std::fs::create_dir(&data_dir).expect("data dir");
-    let projects = Arc::new(move |id: &str| (id == "p1").then(|| app.clone()));
+    let project = ProjectEntry {
+        slug: "atlas".into(),
+        project_id: "p1".into(),
+        path: app.to_str().expect("UTF-8 path").into(),
+    };
+    let projects = Arc::new(move |id: &str| (id == project.project_id).then(|| project.clone()));
     let host = LocalHost::in_data_dir_with_projects(&data_dir, projects).expect("host");
     let (_, workflow) = watch::channel(WorkflowHostState::Unenrolled);
     let state = LocalServerState::new(
@@ -137,7 +143,7 @@ async fn reviews_are_served_and_their_changes_pushed() {
     .await;
     let opened = &opened["data"]["value"];
     let review_id = opened["review"]["id"].as_str().expect("id");
-    let path = root.join("app-feature");
+    let path = root.join("atlas-feature");
     assert_eq!(opened["worktree"]["path"], json!(path));
     let pushed = next("event").await;
     assert_eq!(

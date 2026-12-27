@@ -7,6 +7,8 @@ use proptest::prelude::*;
 use super::*;
 
 const PROJECT: &str = "p1";
+/// Not what the main checkout's directory is called.
+const SLUG: &str = "atlas";
 
 /// A project's main checkout on `main`, cloned from a remote holding
 /// `main` and `remote-only`, with a local branch `feature`.
@@ -21,7 +23,11 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let store = LocalChatStore::open(root.join("local-chat.db")).unwrap();
-        let project = root.join("app");
+        let project = ProjectEntry {
+            slug: SLUG.into(),
+            project_id: PROJECT.into(),
+            path: root.join("app").to_str().unwrap().into(),
+        };
         let (events, receiver) = broadcast::channel(EVENT_CAPACITY);
         let world = Self {
             service: ReviewService::new(
@@ -152,13 +158,55 @@ async fn a_branch_checked_out_nowhere_gets_a_worktree_beside_the_main_checkout()
 
     let opened = world.open("feature").await.unwrap();
 
-    assert_eq!(path_of(&opened), world.root().join("app-feature"));
+    assert_eq!(path_of(&opened), world.root().join("atlas-feature"));
     assert_eq!(
         git(&path_of(&opened), &["branch", "--show-current"]),
         "feature"
     );
     assert_eq!(opened.review.base, "refs/heads/main");
     assert_eq!(opened.review.revision.number, 1);
+}
+
+#[tokio::test]
+async fn a_tickets_worktree_is_named_after_the_slug_once() {
+    let world = World::new();
+
+    for (branch, directory) in [
+        ("ticket/7765cee8-title", "atlas-7765cee8"),
+        ("atlas-55009ce4", "atlas-55009ce4"),
+        ("atlas-plain", "atlas-plain"),
+    ] {
+        git(&world.app(), &["branch", branch]);
+        let opened = world.open(branch).await.unwrap();
+        assert_eq!(path_of(&opened), world.root().join(directory));
+
+        let made = world.traces();
+        let again = world.open(branch).await.unwrap();
+        assert_eq!(path_of(&again), path_of(&opened));
+        assert_eq!(world.traces(), made);
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_named_after_the_directory_is_kept() {
+    let world = World::new();
+    let old = world.root().join("app-7765cee8");
+    git(
+        &world.app(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "ticket/7765cee8-title",
+            old.to_str().unwrap(),
+        ],
+    );
+
+    let opened = world.open("ticket/7765cee8-title").await.unwrap();
+
+    assert_eq!(path_of(&opened), old);
+    assert!(!world.root().join("atlas-7765cee8").exists());
 }
 
 #[tokio::test]
@@ -172,7 +220,7 @@ async fn a_branch_only_on_the_remote_is_fetched_and_made_local() {
     let opened = world.open("remote-only").await.unwrap();
 
     let path = path_of(&opened);
-    assert_eq!(path, world.root().join("app-remote-only"));
+    assert_eq!(path, world.root().join("atlas-remote-only"));
     assert_eq!(git(&path, &["rev-parse", "HEAD"]), theirs);
     assert_eq!(
         git(&path, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
