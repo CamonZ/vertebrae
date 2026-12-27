@@ -20,6 +20,7 @@ import { useAccountReconnect } from "../hooks/useAccountReconnect";
 import { useLocalChatEventRouter } from "../hooks/useLocalChatEventRouter";
 import { ChatAssociationDrivers } from "./ChatAssociationDrivers";
 import { useCatalogProjection } from "../hooks/useCatalogProjection";
+import { useChatWorkspacePersistence } from "../hooks/useChatWorkspacePersistence";
 
 /**
  * Invisible component that activates app-level realtime listeners at the root.
@@ -32,6 +33,7 @@ import { useCatalogProjection } from "../hooks/useCatalogProjection";
  */
 export function GlobalListeners() {
   useCatalogProjection();
+  useChatWorkspacePersistence();
   useArtifactChangeListener();
   useDaemonChangeListener();
   useTaskChangeListener();

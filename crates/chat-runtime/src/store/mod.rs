@@ -11,6 +11,7 @@ pub mod importer;
 mod ops;
 pub mod schema;
 pub mod types;
+pub mod workspace;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,11 @@ pub use types::{
     AcpTranscriptEntry, AnnotationRecord, CatalogEntryRecord, ConversationRecord, ImportReport,
     ImportStage, PendingPermissionRecord, QuarantinedRecord, QueuedMessageRecord, StoreError,
     TurnAttemptRecord, TurnAttemptState, ValidationSummary,
+};
+pub use workspace::{
+    ChatDraftSaveOutcome, ChatWorkspaceSaveOutcome, ChatWorkspaceScope, ClearChatDraftInput,
+    PersistedChatDraft, PersistedChatWorkspaceSnapshot, PersistedProjectScope,
+    PersistedWorkspacePane, SaveChatDraftInput, SaveChatWorkspaceInput,
 };
 
 /// Default database filename under `vertebrae_installer::data_dir()`.

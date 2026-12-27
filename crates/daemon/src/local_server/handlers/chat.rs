@@ -18,6 +18,10 @@ use vertebrae_chat_runtime::file_history;
 use vertebrae_chat_runtime::gate::LocalChatGateBinding;
 use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
 use vertebrae_chat_runtime::replay::{self, LoadLocalChatSessionReplayInput};
+use vertebrae_chat_runtime::store::{
+    ChatWorkspaceScope, ClearChatDraftInput, LocalChatStore, SaveChatDraftInput,
+    SaveChatWorkspaceInput,
+};
 use vertebrae_chat_runtime::title_inference::{
     InferLocalChatSessionTitleInput, infer_session_title,
 };
@@ -56,6 +60,14 @@ fn require_annotation_store(
         .annotation_store()
         .cloned()
         .ok_or_else(|| ApiError::internal("Local chat annotation store is unavailable"))
+}
+
+fn require_local_store(state: &LocalServerState) -> Result<LocalChatStore, ApiError> {
+    state
+        .local_host
+        .manager()
+        .local_store()
+        .ok_or_else(|| ApiError::internal("Local chat SQLite store is unavailable"))
 }
 
 pub(super) async fn handle_command(
@@ -788,4 +800,80 @@ pub(super) async fn recover_acp_transcript(
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(LocalServerResult::RecoveredAcpMessages(messages))
+}
+
+pub(super) async fn load_chat_workspace(
+    state: &LocalServerState,
+    scope: ChatWorkspaceScope,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    let snapshot = store
+        .load_chat_workspace(&scope)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(LocalServerResult::ChatWorkspaceSnapshot(snapshot))
+}
+
+pub(super) async fn save_chat_workspace(
+    state: &LocalServerState,
+    input: SaveChatWorkspaceInput,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    let outcome = store
+        .save_chat_workspace(&input)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok(LocalServerResult::ChatWorkspaceSaveOutcome(outcome))
+}
+
+pub(super) async fn load_chat_drafts(
+    state: &LocalServerState,
+    scope: ChatWorkspaceScope,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    let drafts = store
+        .load_chat_drafts(&scope)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(LocalServerResult::ChatDrafts(drafts))
+}
+
+pub(super) async fn load_chat_draft_revisions(
+    state: &LocalServerState,
+    scope: ChatWorkspaceScope,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    let revisions = store
+        .load_chat_draft_revisions(&scope)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(LocalServerResult::ChatDraftRevisions(revisions))
+}
+
+pub(super) async fn save_chat_draft(
+    state: &LocalServerState,
+    input: SaveChatDraftInput,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    let outcome = store
+        .save_chat_draft(&input)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok(LocalServerResult::ChatDraftSaveOutcome(outcome))
+}
+
+pub(super) async fn clear_chat_draft(
+    state: &LocalServerState,
+    input: ClearChatDraftInput,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    let outcome = store
+        .clear_chat_draft(&input)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok(LocalServerResult::ChatDraftSaveOutcome(outcome))
+}
+
+pub(super) async fn flush_chat_persistence(
+    state: &LocalServerState,
+) -> Result<LocalServerResult, ApiError> {
+    let store = require_local_store(state)?;
+    store
+        .flush_chat_persistence()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(LocalServerResult::Unit)
 }
