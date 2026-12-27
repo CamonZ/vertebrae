@@ -229,32 +229,29 @@ describe("localServerClient", () => {
     });
   });
 
-  it("falls back to pre-daemon desktop-shell commands ONLY when local-server is unavailable", async () => {
+  it("routes sacrumConfigStatus, saveSacrumSettings, and getSupportedLocalChatHarnesses through local-server without Tauri fallback", async () => {
     const { invoke } = await import("@tauri-apps/api/core");
-    const status = {
-      config_path: "/tmp/config.toml",
-      config_exists: false,
-      url: "https://example.com",
-      has_token: true,
-    };
-    const catalog = { default_harness: "claude", harnesses: [] };
-    vi.mocked(invoke).mockImplementation((cmd: string) => {
-      if (cmd === "sacrum_config_status") return Promise.resolve(status);
-      if (cmd === "save_sacrum_settings") return Promise.resolve(status);
-      if (cmd === "get_supported_local_chat_harnesses") return Promise.resolve(catalog);
-      return Promise.reject(new Error("Local server descriptor unavailable"));
-    });
+    const invokeMock = vi.mocked(invoke).mockClear();
     setLocalServerConnectionForTests(null);
 
-    expect(await commands.sacrumConfigStatus()).toEqual({ status: "ok", data: status });
+    expect(await commands.sacrumConfigStatus()).toEqual({
+      status: "error",
+      error: { message: "Local server connection unavailable" },
+    });
     expect(await commands.saveSacrumSettings("https://example.com", "valid-tok")).toEqual({
-      status: "ok",
-      data: status,
+      status: "error",
+      error: { message: "Local server connection unavailable" },
     });
     expect(await commands.getSupportedLocalChatHarnesses()).toEqual({
-      status: "ok",
-      data: catalog,
+      status: "error",
+      error: { message: "Local server connection unavailable" },
     });
+    expect(invokeMock).not.toHaveBeenCalledWith("sacrum_config_status", expect.anything());
+    expect(invokeMock).not.toHaveBeenCalledWith("save_sacrum_settings", expect.anything());
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "get_supported_local_chat_harnesses",
+      expect.anything(),
+    );
   });
 
   it("does NOT fall back to Tauri invoke when a running local-server returns a validation error", async () => {

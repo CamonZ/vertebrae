@@ -11,6 +11,7 @@ pub mod local_server;
 pub mod output_validator;
 pub mod phoenix;
 pub mod provider;
+pub mod registration;
 pub mod renewal;
 mod script_host;
 pub mod script_worker;

@@ -24,16 +24,10 @@ path = "src/bin/generate-types.rs"
 tauri-build = { version = "2.5.3", features = [] }
 
 [dependencies]
-vertebrae-code-scoring = { path = "../../code-scoring" }
-vertebrae-worktree-changes = { path = "../../worktree-changes" }
-vertebrae-syntax = { path = "../../syntax", features = ["specta"] }
-vertebrae-credentials = { path = "../../credentials" }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 whoami = "2.1"
 serde = { version = "1.0", features = ["derive"] }
 semver = "1"
-git2 = { version = "0.21", default-features = false }
-notify = "8"
 log = "0.4"
 thiserror = "2"
 tauri = { version = "2.11.5", features = ["macos-private-api", "specta"] }
@@ -57,36 +51,18 @@ tracing = "0.1"
 futures = "0.3"
 
 # Workspace dependencies
-vertebrae-chat-intelligence = { path = "../../chat-intelligence", features = ["specta"] }
-vertebrae-chat-runtime = { path = "../../chat-runtime", features = ["specta", "otel"] }
 vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] }
-vertebrae-review-engine = { path = "../../review-engine", features = ["specta"] }
 vertebrae-core = { path = "../../core", features = ["specta"] }
-vertebrae-github = { path = "../../github" }
-vertebrae-harness = { path = "../../harness" }
-vertebrae-sacrum-client = { path = "../../sacrum-client" }
 vertebrae-sacrum-realtime = { path = "../../sacrum-realtime", features = ["specta"] }
 vertebrae-installer = { path = "../../installer", features = ["specta", "http"] }
 vertebrae-skills-assets = { path = "../../skills-assets" }
 vertebrae-agent-context = { path = "../../agent-context" }
-slug = "0.1"
-
-# Async trait support for testing
-async-trait = "0.1"
 
 # Date/time handling
 chrono = { version = "0.4", features = ["serde"] }
 
-# PTY for terminal emulation
-portable-pty = "0.8"
-
-# Base64 encoding for PTY data transfer
+# Base64 encoding for update verification
 base64 = "0.22"
-ed25519-dalek = "2"
-fs2 = "0.4"
-getrandom = "0.2"
-sha2 = "0.10"
-zeroize = "1"
 
 url = "2.5"
 uuid = { version = "1.0", features = ["v4", "serde"] }
@@ -98,14 +74,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 
 [dev-dependencies]
-vertebrae-sacrum-client = { path = "../../sacrum-client", features = ["test-support"] }
 vertebrae-core = { path = "../../core", features = ["specta", "test-support"] }
+ed25519-dalek = "2"
 tauri = { version = "2.11.5", features = ["test"] }
 tokio = { version = "1", features = ["test-util"] }
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 tempfile = "3"
 serial_test = "3"
-wiremock = "0.6"
 toml = "0.9"
 hegeltest = "0.50.3"
 

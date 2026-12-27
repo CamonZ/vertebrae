@@ -10,14 +10,14 @@ pub mod machine_assets;
 pub mod update;
 pub mod vertebrae_model;
 
-/// Thin Tauri wiring over `vertebrae_chat_runtime::worktree_watch`.
+/// Thin Tauri wiring over `vertebrae_installer::worktree_watch`.
 pub mod worktree_watch {
     use std::{collections::HashMap, path::Path, sync::Mutex, time::Duration};
 
     use serde::{Deserialize, Serialize};
     use tauri::{Manager, State};
     use tauri_specta::Event;
-    use vertebrae_chat_runtime::worktree_watch::{subscribe_on, Subscription};
+    use vertebrae_installer::worktree_watch::{subscribe, Subscription};
 
     use crate::commands::CommandError;
 
@@ -53,22 +53,25 @@ pub mod worktree_watch {
         let id = uuid::Uuid::new_v4().to_string();
         let watch_id = id.clone();
         let event_app = app.clone();
-        let handle = tauri::async_runtime::handle();
-        let subscription = subscribe_on(
-            handle.inner(),
-            Path::new(&worktree_path),
-            Duration::from_millis(150),
-            move || {
-                if let Err(error) = (WorktreeChangedEvent {
-                    watch_id: watch_id.clone(),
-                })
-                .emit(&event_app)
-                {
-                    log::warn!("could not emit worktree change: {error}");
-                }
-            },
-        )
+        let subscription = tauri::async_runtime::spawn_blocking(move || {
+            subscribe(
+                Path::new(&worktree_path),
+                Duration::from_millis(150),
+                move || {
+                    if let Err(error) = (WorktreeChangedEvent {
+                        watch_id: watch_id.clone(),
+                    })
+                    .emit(&event_app)
+                    {
+                        log::warn!("could not emit worktree change: {error}");
+                    }
+                },
+            )
+        })
         .await
+        .map_err(|error| CommandError {
+            message: error.to_string(),
+        })?
         .map_err(|message| CommandError { message })?;
         let mut registry = watches.0.lock().map_err(|error| CommandError {
             message: error.to_string(),
@@ -104,7 +107,7 @@ pub mod worktree_watch {
             })?
             .remove(&watch_id);
         if let Some(watch) = watch {
-            watch.subscription.stop().await;
+            let _ = tauri::async_runtime::spawn_blocking(move || watch.subscription.stop()).await;
         }
         Ok(())
     }
@@ -113,7 +116,6 @@ pub mod worktree_watch {
 use specta_typescript::Typescript;
 use tauri::{Manager, RunEvent};
 use tauri_specta::{collect_events, Builder};
-use vertebrae_chat_runtime::{ClaudeStartupCapabilities, LocalChatSessionManager};
 
 /// Example command exported with type definitions.
 #[tauri::command]
@@ -138,22 +140,11 @@ pub fn export_bindings() -> Result<(), Box<dyn std::error::Error>> {
         ),
         "../src/tauriBindings.ts",
     )?;
-    std::fs::write(PROBE_CATALOG_MODULE, probe_catalog_module()?)?;
     Ok(())
 }
 
 fn typescript_exporter() -> Typescript {
     Typescript::default()
-}
-
-const PROBE_CATALOG_MODULE: &str = "../src/probeCatalog.generated.ts";
-
-fn probe_catalog_module() -> serde_json::Result<String> {
-    Ok(format!(
-        "// Generated from vertebrae_code_scoring::CATALOG by generate-types. Do not edit.\n\
-         export const PROBE_CATALOG = {} as const;\n",
-        serde_json::to_string_pretty(&vertebrae_code_scoring::CATALOG)?
-    ))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -167,9 +158,6 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         commands::adopt_local_backend,
         commands::check_local_backend_update,
         commands::apply_approved_local_backend_update,
-        commands::sacrum_config_status,
-        commands::save_sacrum_settings,
-        commands::get_supported_local_chat_harnesses,
         commands::get_local_file_editors,
         commands::get_local_font_families,
         commands::open_local_file,
@@ -210,7 +198,6 @@ fn create_builder() -> Builder {
     Builder::<tauri::Wry>::new()
         .commands(registered_commands())
         .events(registered_events!())
-        .typ::<vertebrae_code_scoring::catalog::ProbeCatalog>()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -280,7 +267,6 @@ fn setup_application(
         );
     }
 
-    let provider_profiles = init_startup_telemetry_and_providers(app);
     app.manage(machine_assets::MachineAssetsState::provisioned());
 
     if let Err(error) =
@@ -288,17 +274,6 @@ fn setup_application(
     {
         log::warn!("[STARTUP] Failed to ensure the configured local backend: {error}");
     }
-
-    let claude_startup_capabilities = ClaudeStartupCapabilities::resolve();
-    if let Some(diagnostic) = &claude_startup_capabilities.shell_environment.diagnostic {
-        log::warn!("[STARTUP] Using the GUI environment after shell startup failure: {diagnostic}");
-    }
-    let structured_run_manager =
-        std::sync::Arc::new(LocalChatSessionManager::with_claude_startup_capabilities(
-            claude_startup_capabilities,
-            provider_profiles,
-        ));
-    app.manage(commands::StructuredRunRuntime::new(structured_run_manager));
 
     match vertebrae_model::VertebraeModel::for_app(app.handle().clone()) {
         Ok(model) => {
@@ -315,36 +290,6 @@ fn setup_application(
     Ok(())
 }
 
-fn init_startup_telemetry_and_providers(
-    app: &tauri::App,
-) -> std::collections::BTreeMap<vertebrae_core::ProviderId, vertebrae_core::ProviderProfile> {
-    let (observability_config, provider_profiles) = match vertebrae_sacrum_client::load_config_file(
-    ) {
-        Ok(config) => (config.observability, config.providers),
-        Err(error) => {
-            log::warn!("Failed to load config.toml; OpenTelemetry collection and custom providers are disabled: {error}");
-            (
-                vertebrae_sacrum_client::ObservabilityConfig::default(),
-                Default::default(),
-            )
-        }
-    };
-    for (id, profile) in &provider_profiles {
-        match profile.validate(id) {
-            Ok(()) => log::info!(
-                "[STARTUP] Custom provider '{id}' configured for the {} harness",
-                profile.harness
-            ),
-            Err(error) => log::warn!("[STARTUP] Ignoring invalid custom provider: {error}"),
-        }
-    }
-    let telemetry_guard = tauri::async_runtime::block_on(async move {
-        vertebrae_chat_runtime::telemetry::TelemetryGuard::initialize(observability_config)
-    });
-    app.manage(telemetry_guard);
-    provider_profiles
-}
-
 fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
     #[cfg(target_os = "macos")]
     if let RunEvent::Reopen {
@@ -354,31 +299,13 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
     {
         app_menu::reopen(app_handle);
     }
-
-    if !matches!(event, RunEvent::ExitRequested { .. }) {
-        return;
-    }
-
-    if let Some(telemetry) =
-        app_handle.try_state::<vertebrae_chat_runtime::telemetry::TelemetryGuard>()
-    {
-        log::info!("[SHUTDOWN] Flushing configured OpenTelemetry exporters");
-        telemetry.shutdown();
-    }
+    let _ = app_handle;
+    let _ = event;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn committed_probe_catalog_module_matches_the_catalog() {
-        assert_eq!(
-            include_str!("../../src/probeCatalog.generated.ts"),
-            probe_catalog_module().expect("serialize catalog"),
-            "run `bun run generate:types` in crates/gui"
-        );
-    }
 
     #[test]
     fn builder_exports_desktop_shell_bindings() {
@@ -392,5 +319,8 @@ mod tests {
         assert!(generated.contains("getLocalServerConnection"));
         assert!(!generated.contains("listTasks"));
         assert!(!generated.contains("createLocalChatSession"));
+        assert!(!generated.contains("sacrumConfigStatus"));
+        assert!(!generated.contains("saveSacrumSettings"));
+        assert!(!generated.contains("getSupportedLocalChatHarnesses"));
     }
 }

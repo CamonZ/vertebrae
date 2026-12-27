@@ -119,6 +119,64 @@ pub fn worktree_command(
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Result reported by `vtb-daemon register`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisteredDaemon {
+    pub daemon_id: String,
+    pub endpoint: String,
+    pub display_name: String,
+}
+
+#[derive(Deserialize)]
+struct RegisteredDaemonNameResponse {
+    registered_name: Option<String>,
+}
+
+/// Register and enroll this computer via `vtb-daemon register`.
+pub fn register_daemon(
+    binary: &Path,
+    computer: &str,
+    replace_existing: bool,
+) -> Result<RegisteredDaemon, String> {
+    let mut command = Command::new(binary);
+    command.args(["register", "--computer", computer]);
+    if replace_existing {
+        command.arg("--replace-existing");
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("Could not run vtb-daemon: {error}"))?;
+    if output.status.code() == Some(USAGE_ERROR) {
+        return Err(OUTDATED_DAEMON.to_string());
+    }
+    if !output.status.success() {
+        return Err(error_line(
+            &output.stderr,
+            "vtb-daemon could not register this computer",
+        ));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| {
+        format!(
+            "vtb-daemon reported an unreadable registration: {error} (stdout {} bytes, stderr {} bytes)",
+            output.stdout.len(),
+            output.stderr.len()
+        )
+    })
+}
+
+/// Ask `vtb-daemon` to look up the backend display name for `daemon_id`.
+pub fn registered_name(binary: &Path, daemon_id: &str) -> Option<String> {
+    let output = Command::new(binary)
+        .args(["registered-name", "--daemon-id", daemon_id])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let parsed: RegisteredDaemonNameResponse = serde_json::from_slice(&output.stdout).ok()?;
+    parsed.registered_name
+}
+
 pub fn enrollment_status(binary: &Path) -> Result<DaemonEnrollment, String> {
     let output = Command::new(binary)
         .arg("enrollment-status")

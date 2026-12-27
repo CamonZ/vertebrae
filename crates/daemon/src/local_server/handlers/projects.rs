@@ -175,6 +175,11 @@ pub(super) async fn save_sacrum_settings(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(ApiError::bad_request("Sacrum URL must use http or https"));
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ApiError::bad_request(
+            "Sacrum URL must not contain embedded credentials",
+        ));
+    }
 
     let mut config = load_config_file().map_err(|e| ApiError::internal(e.to_string()))?;
     let existing_token = config
@@ -185,6 +190,13 @@ pub(super) async fn save_sacrum_settings(
         .filter(|t| !t.is_empty());
 
     let provided_token = token.map(str::trim).filter(|t| !t.is_empty());
+    if let Some(new_token) = provided_token
+        && new_token.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err(ApiError::bad_request(
+            "Backend API token must not contain control characters",
+        ));
+    }
     if provided_token.is_none() && existing_token.is_none() {
         return Err(ApiError::bad_request("Backend API token is required"));
     }

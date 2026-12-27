@@ -204,9 +204,70 @@ async fn saved_identity(world: &mut GuiWorld) {
     assert!(!world.backend_token.as_ref().unwrap().is_empty());
 }
 
+async fn local_server_rpc(world: &mut GuiWorld, op: &str) -> Value {
+    let conn = invoke(world, "get_local_server_connection", json!({})).await;
+    assert_eq!(
+        conn["ok"], true,
+        "read local-server connection descriptor failed: {conn}"
+    );
+    let http_url = conn["value"]["httpUrl"]
+        .as_str()
+        .expect("local-server httpUrl");
+    let bearer_token = conn["value"]["bearerToken"]
+        .as_str()
+        .expect("local-server bearerToken");
+    let wd = world.wd();
+    let client = wd.lock().await;
+    client
+        .execute(
+            r#"
+        window.__podmanAcceptanceResult = null;
+        fetch(arguments[0] + '/api/v1/rpc', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + arguments[1],
+          },
+          body: JSON.stringify({ op: arguments[2] }),
+        })
+          .then(async response => {
+            const body = await response.json();
+            if (body && body.status === 'ok') {
+              const value = body.data && body.data.kind === 'unit' ? null : body.data?.value;
+              window.__podmanAcceptanceResult = { ok: true, value };
+            } else {
+              window.__podmanAcceptanceResult = {
+                ok: false,
+                error: String(body?.error?.message ?? ('HTTP ' + response.status)),
+              };
+            }
+          })
+          .catch(error => {
+            window.__podmanAcceptanceResult = { ok: false, error: String(error?.message ?? error) };
+          });
+        return true;
+    "#,
+            vec![http_url.into(), bearer_token.into(), op.into()],
+        )
+        .await
+        .expect("invoke local-server RPC");
+    gui_acceptance::wait_for_js(
+        &client,
+        "local-server RPC completed",
+        "return window.__podmanAcceptanceResult !== null;",
+        vec![],
+        Duration::from_secs(30),
+    )
+    .await;
+    client
+        .execute("return window.__podmanAcceptanceResult;", vec![])
+        .await
+        .expect("read local-server RPC result")
+}
+
 #[then("the local backend should accept authenticated requests using the saved GUI settings")]
 async fn authenticated_backend(world: &mut GuiWorld) {
-    let result = invoke(world, "sacrum_config_status", json!({})).await;
+    let result = local_server_rpc(world, "get_sacrum_config_status").await;
     assert_eq!(result["ok"], true, "read GUI settings failed: {result}");
     assert_eq!(result["value"]["has_token"], true);
     let config = vertebrae_sacrum_client::load_config_file().expect("saved GUI settings");

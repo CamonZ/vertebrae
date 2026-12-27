@@ -41,6 +41,24 @@ enum DaemonCommand {
     Enroll(EnrollArgs),
     /// Print this machine's enrollment as JSON, without credentials.
     EnrollmentStatus,
+    /// Create a daemon record in Sacrum (retrying on name collisions) and enroll this machine.
+    Register(RegisterArgs),
+    /// Print the backend-assigned display name for a daemon ID as JSON.
+    RegisteredName(RegisteredNameArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct RegisterArgs {
+    #[arg(long)]
+    computer: String,
+    #[arg(long)]
+    replace_existing: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct RegisteredNameArgs {
+    #[arg(long)]
+    daemon_id: String,
 }
 
 #[derive(Debug, clap::Args)]
@@ -63,6 +81,7 @@ fn init_logging() {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(env_filter)
         .with_target(true)
         .with_level(true)
@@ -145,18 +164,48 @@ fn build_startup_capabilities(
     capabilities
 }
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let cli = DaemonCli::parse();
-    match cli.command {
-        Some(DaemonCommand::Enroll(args)) => return enroll(args).await,
-        Some(DaemonCommand::EnrollmentStatus) => {
+async fn handle_cli_command(command: DaemonCommand) -> Result<(), Box<dyn std::error::Error>> {
+    match command {
+        DaemonCommand::Enroll(args) => enroll(args).await,
+        DaemonCommand::EnrollmentStatus => {
             println!(
                 "{}",
                 serde_json::to_string(&vertebrae_daemon::enrollment_status()?)?
             );
-            return Ok(());
+            Ok(())
         }
-        None => {}
+        DaemonCommand::Register(args) => {
+            let registered = vertebrae_daemon::registration::register_local_daemon(
+                &args.computer,
+                args.replace_existing,
+            )
+            .await?;
+            println!("{}", serde_json::to_string(&registered)?);
+            Ok(())
+        }
+        DaemonCommand::RegisteredName(args) => {
+            let registered_name = match vertebrae_sacrum_client::SacrumConfig::load_account() {
+                Ok(config) => {
+                    vertebrae_daemon::registration::lookup_registered_name(config, &args.daemon_id)
+                        .await
+                }
+                Err(_) => None,
+            };
+            println!(
+                "{}",
+                serde_json::to_string(&vertebrae_daemon::registration::RegisteredDaemonName {
+                    registered_name,
+                })?
+            );
+            Ok(())
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = DaemonCli::parse();
+    if let Some(command) = cli.command {
+        return handle_cli_command(command).await;
     }
 
     // Acquire the daemon-lifetime lock and boot LocalHost unconditionally,

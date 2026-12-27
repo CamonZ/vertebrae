@@ -390,3 +390,129 @@ async fn enroll_replace_existing_succeeds_for_active_and_retired_different_daemo
     assert!(!saved.contains("retired = true"));
     server.verify().await;
 }
+
+#[tokio::test]
+async fn json_cli_subcommands_emit_clean_stdout_with_info_logging() {
+    use wiremock::matchers::{body_string_contains, path};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = config_dir(home.path());
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("createDaemon"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": { "createDaemon": {
+                "daemon": {
+                    "id": FIRST_ID,
+                    "status": "pending",
+                    "name": "Test Box",
+                    "display_name": "Test Box",
+                    "inserted_at": "2026-09-05T10:00:00Z",
+                    "updated_at": "2026-09-05T10:00:00Z"
+                },
+                "enrollment_token": "one-time-token",
+                "expires_at": "2026-09-05T12:00:00Z"
+            }}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/daemon/exchange"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "daemon_id": FIRST_ID,
+            "access_token": "access-tok",
+            "access_token_expires_at": "2099-01-01T00:00:00Z",
+            "refresh_token": "refresh-tok",
+            "refresh_token_expires_at": "2099-01-01T00:00:00Z"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("GetDaemon"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": { "daemon": {
+                "id": FIRST_ID,
+                "status": "online",
+                "name": "Test Box",
+                "display_name": "Test Box",
+                "inserted_at": "2026-09-05T10:00:00Z",
+                "updated_at": "2026-09-05T10:00:00Z"
+            }}
+        })))
+        .mount(&server)
+        .await;
+
+    std::fs::write(
+        dir.join("config.toml"),
+        format!(
+            "[sacrum]\nurl = \"{}\"\ntoken = \"account-token\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+
+    // 1. register with RUST_LOG=info must emit pure JSON on stdout.
+    let reg_out = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+        .args(["register", "--computer", "Test Box"])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env_remove("VTB_TOKEN")
+        .env_remove("VTB_URL")
+        .env("RUST_LOG", "info")
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        reg_out.status.success(),
+        "register failed: {}",
+        String::from_utf8_lossy(&reg_out.stderr)
+    );
+    let registered: vertebrae_installer::daemon_control::RegisteredDaemon =
+        serde_json::from_slice(&reg_out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "register stdout must be clean JSON ({e}): {:?}",
+                String::from_utf8_lossy(&reg_out.stdout)
+            )
+        });
+    assert_eq!(registered.daemon_id, FIRST_ID);
+    assert_eq!(registered.display_name, "Test Box");
+
+    // 2. enrollment-status with RUST_LOG=info must emit pure JSON on stdout.
+    let status_out = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+        .arg("enrollment-status")
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env_remove("VTB_TOKEN")
+        .env_remove("VTB_URL")
+        .env("RUST_LOG", "info")
+        .output()
+        .await
+        .unwrap();
+    assert!(status_out.status.success());
+    let status: vertebrae_installer::daemon_control::DaemonEnrollment =
+        serde_json::from_slice(&status_out.stdout).expect("enrollment-status stdout JSON");
+    assert!(matches!(
+        status,
+        vertebrae_installer::daemon_control::DaemonEnrollment::Enrolled { .. }
+    ));
+
+    // 3. registered-name with RUST_LOG=info must emit pure JSON on stdout.
+    let name_out = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+        .args(["registered-name", "--daemon-id", FIRST_ID])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env_remove("VTB_TOKEN")
+        .env_remove("VTB_URL")
+        .env("RUST_LOG", "info")
+        .output()
+        .await
+        .unwrap();
+    assert!(name_out.status.success());
+    let name_json: serde_json::Value =
+        serde_json::from_slice(&name_out.stdout).expect("registered-name stdout JSON");
+    assert_eq!(name_json["registered_name"], "Test Box");
+}

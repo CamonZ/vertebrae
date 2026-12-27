@@ -7,7 +7,6 @@
 
 import {
   localServerRpcResult,
-  localServerRpcWithFallback,
   makeLocalServerEvent,
   ensureLocalServerWebSocket,
   stopLocalServerWebSocket,
@@ -97,11 +96,7 @@ async getProjects() : Promise<Result<SavedProject[], CommandError>> {
  * Read the shared Sacrum settings state without exposing the API token.
  */
 async sacrumConfigStatus() : Promise<Result<SacrumConfigStatus, CommandError>> {
-    return await localServerRpcWithFallback(
-        "get_sacrum_config_status",
-        undefined,
-        () => TAURI_INVOKE("sacrum_config_status"),
-    ) as Result<SacrumConfigStatus, CommandError>;
+    return await localServerRpcResult("get_sacrum_config_status", undefined) as Result<SacrumConfigStatus, CommandError>;
 },
 async getSharedSettings() : Promise<Result<SharedSettings, CommandError>> {
     return await localServerRpcResult("get_shared_settings", undefined) as Promise<Result<SharedSettings, CommandError>>;
@@ -110,11 +105,7 @@ async saveSharedSettings(revision: string, edit: SettingsEdit) : Promise<Result<
     return await localServerRpcResult("save_shared_settings", { revision: revision, edit: edit }) as Promise<Result<SharedSettings, CommandError>>;
 },
 async saveSacrumSettings(url: string, token: string) : Promise<Result<SacrumConfigStatus, CommandError>> {
-    return await localServerRpcWithFallback(
-        "save_sacrum_settings",
-        { url: url, token: token },
-        () => TAURI_INVOKE("save_sacrum_settings", { url, token }),
-    ) as Result<SacrumConfigStatus, CommandError>;
+    return await localServerRpcResult("save_sacrum_settings", { url: url, token: token }) as Result<SacrumConfigStatus, CommandError>;
 },
 /**
  * Provision or adopt the local Sacrum backend and persist its generated
@@ -768,11 +759,7 @@ async reconnectDaemonChatRuntime() : Promise<Result<DaemonConnectionState, Comma
  * List supported local chat harnesses for provider-neutral local sessions.
  */
 async getSupportedLocalChatHarnesses() : Promise<Result<LocalChatHarnessCatalog, CommandError>> {
-    return await localServerRpcWithFallback(
-        "get_supported_local_chat_harnesses",
-        undefined,
-        () => TAURI_INVOKE("get_supported_local_chat_harnesses"),
-    ) as Result<LocalChatHarnessCatalog, CommandError>;
+    return await localServerRpcResult("get_supported_local_chat_harnesses", undefined) as Result<LocalChatHarnessCatalog, CommandError>;
 },
 /**
  * Return applications and known editor commands that can open local files.

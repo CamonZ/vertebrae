@@ -583,6 +583,54 @@ async fn initializes_and_reloads_sacrum_client_from_settings_and_project_selecti
         other => panic!("expected no_project_selected, got {other:?}"),
     }
 
+    // First-run GetSacrumConfigStatus and GetSupportedLocalChatHarnesses work before Sacrum is configured.
+    match post_rpc(&http, &server, &LocalServerRequest::GetSacrumConfigStatus).await {
+        LocalServerResponse::Ok { data } => match *data {
+            LocalServerResult::SacrumConfigStatus(status) => {
+                assert!(!status.has_token);
+            }
+            other => panic!("expected SacrumConfigStatus, got {other:?}"),
+        },
+        other => panic!("expected Ok, got {other:?}"),
+    }
+    match post_rpc(
+        &http,
+        &server,
+        &LocalServerRequest::GetSupportedLocalChatHarnesses,
+    )
+    .await
+    {
+        LocalServerResponse::Ok { data } => match *data {
+            LocalServerResult::LocalChatHarnessCatalog(_) => {}
+            other => panic!("expected LocalChatHarnessCatalog, got {other:?}"),
+        },
+        other => panic!("expected Ok, got {other:?}"),
+    }
+
+    // SaveSacrumSettings rejects invalid URLs (empty, non-http, embedded credentials) and control-char tokens.
+    for (url, token) in [
+        ("", Some("tok")),
+        ("ftp://evil.example", Some("tok")),
+        ("https://user:pass@evil.example", Some("tok")),
+        ("https://example.com", None),
+        ("https://example.com", Some("bad\ntok")),
+        ("https://example.com", Some("bad\x7ftok")),
+    ] {
+        match post_rpc(
+            &http,
+            &server,
+            &LocalServerRequest::SaveSacrumSettings {
+                url: url.to_string(),
+                token: token.map(str::to_string),
+            },
+        )
+        .await
+        {
+            LocalServerResponse::Error { error } => assert_eq!(error.code, "bad_request"),
+            other => panic!("expected bad_request for ({url:?}, {token:?}), got {other:?}"),
+        }
+    }
+
     // Save Sacrum settings -> writes config and initializes state.sacrum_client.
     match post_rpc(
         &http,

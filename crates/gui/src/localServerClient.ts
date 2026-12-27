@@ -208,48 +208,6 @@ export async function localServerRpcResult<T = unknown>(
   }
 }
 
-function extractErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof (error as { message: unknown }).message === "string"
-  ) {
-    return (error as { message: string }).message;
-  }
-  return String(error);
-}
-
-/**
- * Send a typed RPC request, falling back ONLY when `local-server` is
- * unavailable (missing descriptor, connection refused, or network error).
- * Application/validation errors from a running `local-server` are returned
- * directly and never trigger the pre-daemon fallback.
- */
-export async function localServerRpcWithFallback<T = unknown>(
-  op: string,
-  params: Record<string, unknown> | undefined,
-  fallback: () => Promise<T>,
-): Promise<LocalServerResult<T>> {
-  try {
-    return { status: "ok", data: await localServerRpc<T>(op, params) };
-  } catch (error) {
-    if (!(error instanceof LocalServerUnavailableError)) {
-      return { status: "error", error: { message: extractErrorMessage(error) } };
-    }
-  }
-  try {
-    return { status: "ok", data: await fallback() };
-  } catch (fallbackError) {
-    if (fallbackError instanceof Error) throw fallbackError;
-    return {
-      status: "error",
-      error: { message: extractErrorMessage(fallbackError) },
-    };
-  }
-}
-
 export {
   dispatchWsEventPayload,
   emitLocalServerEvent,
