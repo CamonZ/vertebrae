@@ -12,7 +12,7 @@ import { ProjectSwitcher } from "../ProjectSwitcher/ProjectSwitcher";
 const NOTES: SavedProject = { slug: "orchard-notes", project_id: "notes-id", path: "/Users/dev/orchard-notes" };
 
 const backend = vi.hoisted(() => ({
-  numbering: { key_prefix: null, ticket_count: 0 } as ProjectNumbering,
+  numbering: { key_prefix: null, key_prefix_locked: false, ticket_count: 0 } as ProjectNumbering,
   failure: null as string | null,
   saved: [] as (string | null)[],
 }));
@@ -31,6 +31,9 @@ vi.mock("../../bindings", () => {
         if (backend.failure) return Promise.resolve({ status: "error", error: { message: backend.failure } });
 
         backend.numbering.key_prefix = prefix;
+        if (prefix !== null && backend.numbering.ticket_count > 0) {
+          backend.numbering.key_prefix_locked = true;
+        }
         return ok(null);
       },
     },
@@ -65,7 +68,7 @@ describe("the project panel", () => {
   });
 
   it("opens from the project's row in ⌘O without switching to it", async () => {
-    backend.numbering = { key_prefix: null, ticket_count: 0 };
+    backend.numbering = { key_prefix: null, key_prefix_locked: false, ticket_count: 0 };
     renderPanel();
 
     await userEvent.keyboard("{Meta>}o{/Meta}");
@@ -77,7 +80,7 @@ describe("the project panel", () => {
   });
 
   it("saves at once while there are no tickets, and lets the prefix change again", async () => {
-    openPanel({ key_prefix: null, ticket_count: 0 });
+    openPanel({ key_prefix: null, key_prefix_locked: false, ticket_count: 0 });
     await prefixField();
     await userEvent.click(save());
     expect(await screen.findByText("Prefix saved")).toBeInTheDocument();
@@ -90,7 +93,7 @@ describe("the project panel", () => {
   });
 
   it("confirms before numbering existing tickets, then locks the prefix", async () => {
-    openPanel({ key_prefix: null, ticket_count: 12 });
+    openPanel({ key_prefix: null, key_prefix_locked: false, ticket_count: 12 });
     await prefixField();
     await userEvent.click(save());
 
@@ -107,7 +110,7 @@ describe("the project panel", () => {
   });
 
   it("asks again when the prefix is edited after the confirmation opened", async () => {
-    openPanel({ key_prefix: null, ticket_count: 2 });
+    openPanel({ key_prefix: null, key_prefix_locked: false, ticket_count: 2 });
     await prefixField();
     await userEvent.click(save());
     await screen.findByTestId("confirm-numbering");
@@ -119,18 +122,57 @@ describe("the project panel", () => {
   });
 
   it("shows a prefix that tickets already use as locked", async () => {
-    openPanel({ key_prefix: "VTB", ticket_count: 3 });
+    openPanel({ key_prefix: "VTB", key_prefix_locked: true, ticket_count: 3 });
 
     expect(await prefixField()).toHaveValue("VTB");
     expect(await prefixField()).toHaveAttribute("readonly");
     expect(screen.queryByTestId("project-prefix-save")).not.toBeInTheDocument();
   });
 
+  it("allows replacing and clearing a saved prefix when zero tasks and unlocked", async () => {
+    openPanel({ key_prefix: "ON", key_prefix_locked: false, ticket_count: 0 });
+    const field = await prefixField();
+    expect(field).not.toHaveAttribute("readonly");
+
+    await userEvent.clear(field);
+    await userEvent.type(field, "ORC");
+    await userEvent.click(save());
+    await waitFor(() => { expect(backend.saved).toEqual(["ORC"]); });
+    expect(await screen.findByText("Prefix saved")).toBeInTheDocument();
+
+    // Simulate reload after replace
+    queryClient.clear();
+    await waitFor(async () => { expect(await prefixField()).toHaveValue("ORC"); });
+
+    await userEvent.clear(await prefixField());
+    await userEvent.click(save());
+    await waitFor(() => { expect(backend.saved).toEqual(["ORC", null]); });
+    expect(await screen.findByText("Prefix saved")).toBeInTheDocument();
+
+    // Simulate reload after clear
+    queryClient.clear();
+    await waitFor(async () => { expect(await prefixField()).toHaveValue(""); });
+  });
+
+  it("explains the lock and prevents editing or clearing when zero tasks and locked", async () => {
+    openPanel({ key_prefix: "ON", key_prefix_locked: true, ticket_count: 0 });
+    const field = await prefixField();
+
+    expect(field).toHaveValue("ON");
+    expect(field).toHaveAttribute("readonly");
+    expect(screen.queryByTestId("project-prefix-save")).not.toBeInTheDocument();
+    expect(screen.getByText(/prefix is locked because task identifiers have already been issued/i)).toBeInTheDocument();
+
+    await userEvent.type(field, "{Backspace}X");
+    expect(field).toHaveValue("ON");
+    expect(backend.saved).toEqual([]);
+  });
+
   it("reports a refusal and locks when tickets appeared in the meantime", async () => {
-    openPanel({ key_prefix: "ON", ticket_count: 0 });
+    openPanel({ key_prefix: "ON", key_prefix_locked: false, ticket_count: 0 });
     await userEvent.type(await prefixField(), "X");
     backend.failure = "key_prefix cannot be changed after task identifiers have been issued";
-    backend.numbering.ticket_count = 1;
+    backend.numbering.key_prefix_locked = true;
     await userEvent.click(save());
 
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot be changed");
@@ -139,7 +181,7 @@ describe("the project panel", () => {
   });
 
   it("asks before Escape discards a typed prefix", async () => {
-    openPanel({ key_prefix: null, ticket_count: 0 });
+    openPanel({ key_prefix: null, key_prefix_locked: false, ticket_count: 0 });
     await userEvent.type(await prefixField(), "X");
 
     await userEvent.keyboard("{Escape}");
@@ -150,7 +192,7 @@ describe("the project panel", () => {
   });
 
   it("clears an unused prefix and persists the empty value", async () => {
-    openPanel({ key_prefix: "ON", ticket_count: 0 });
+    openPanel({ key_prefix: "ON", key_prefix_locked: false, ticket_count: 0 });
     const field = await prefixField();
     expect(field).toHaveValue("ON");
 
@@ -163,7 +205,7 @@ describe("the project panel", () => {
   });
 
   it("shows invalid and immutable backend prefix errors inline at the field and preserves the draft", async () => {
-    openPanel({ key_prefix: "ON", ticket_count: 0 });
+    openPanel({ key_prefix: "ON", key_prefix_locked: false, ticket_count: 0 });
     const field = await prefixField();
 
     await userEvent.clear(field);
@@ -196,7 +238,7 @@ describe("the project panel", () => {
     queryClient.setQueryData(detailKey, { id: "task-1" });
     queryClient.setQueryData(queryKeys.backendProjects(), [{ slug: NOTES.slug, key_prefix: null }]);
 
-    openPanel({ key_prefix: null, ticket_count: 2 });
+    openPanel({ key_prefix: null, key_prefix_locked: false, ticket_count: 2 });
     await prefixField();
     await userEvent.click(save());
     await userEvent.click(await screen.findByTestId("confirm-numbering-submit"));

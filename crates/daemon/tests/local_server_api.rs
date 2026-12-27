@@ -551,7 +551,8 @@ async fn initializes_and_reloads_sacrum_client_from_settings_and_project_selecti
                         "id": "proj-1",
                         "name": "Demo Project",
                         "slug": "demo",
-                        "keyPrefix": "DEMO"
+                        "keyPrefix": "DEMO",
+                        "keyPrefixLocked": false
                     }
                 ]
             }

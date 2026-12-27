@@ -1398,7 +1398,8 @@ async fn pipeline_numbering_and_execution_rpcs_round_trip() {
                     "name": "Alpha",
                     "slug": "alpha",
                     "description": null,
-                    "keyPrefix": "ALP"
+                    "keyPrefix": "ALP",
+                    "keyPrefixLocked": true
                 }]
             }
         })))
@@ -1426,7 +1427,8 @@ async fn pipeline_numbering_and_execution_rpcs_round_trip() {
                     "name": "Alpha",
                     "slug": "alpha",
                     "description": null,
-                    "keyPrefix": "ALP"
+                    "keyPrefix": "ALP",
+                    "keyPrefixLocked": true
                 }
             }
         })))
@@ -1463,6 +1465,7 @@ async fn pipeline_numbering_and_execution_rpcs_round_trip() {
         LocalServerResponse::Ok { data } => match *data {
             LocalServerResult::ProjectNumbering(n) => {
                 assert_eq!(n.key_prefix.as_deref(), Some("ALP"));
+                assert!(n.key_prefix_locked);
                 assert_eq!(n.ticket_count, 3);
             }
             other => panic!("expected ProjectNumbering, got {other:?}"),
@@ -1520,4 +1523,10 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
             "exported TypeScript missing `{expected}`"
         );
     }
+    assert!(
+        ts.contains(
+            "export type ProjectNumberingDto = { key_prefix: string | null; key_prefix_locked: boolean; ticket_count: number }"
+        ),
+        "exported TypeScript ProjectNumberingDto missing key_prefix_locked: boolean"
+    );
 }
