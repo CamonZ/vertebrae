@@ -138,6 +138,13 @@ browser. Its driver is meant for other scenarios too:
 Run only this feature with
 `VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{local_api.feature}' python3 scripts/acceptance.py daemon`.
 
+`crates/daemon-acceptance/tests/features/review_discussions.feature` uses that
+driver for the daemon's part of review discussions: anchors and their positions,
+the saved thread and conversation records, and how a discussion's agent is
+started and resumed. Each scenario restarts the daemon and reads the records
+back. The `selection_discussions_*` GUI features keep what needs the renderer:
+selection, markers, stale notes, drafts, Settings and reopening.
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

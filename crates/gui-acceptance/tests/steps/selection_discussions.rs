@@ -1117,45 +1117,19 @@ async fn persisted_before_restart(world: &mut GuiWorld) {
         .unwrap();
     assert_eq!(saved, true);
 
-    let project = world.project_id.as_deref().unwrap();
-    let installation = std::fs::read_to_string(
-        std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
-            .join(".local/share/vertebrae/chat-installation-id"),
-    )
-    .unwrap();
-    let graphql = world.graphql_client.as_ref().unwrap();
-    let scope = json!({"project": project, "installation": installation.trim()});
-    let result: Value = graphql.execute(
-        "query($project:Uuid4!,$installation:Uuid4!){chatCatalog(projectId:$project,installationId:$installation,includeCompleted:true){entries{chatId payload}}}",
-        scope.clone(),
-        "chatCatalog",
-    ).await.unwrap();
+    // Daemon acceptance checks how these records reach Sacrum. The desktop app
+    // names the parent twice, when capturing the anchor and when saving the
+    // conversation, so check that it named the same one.
     let binding = &updated["discussionBinding"];
-    let entries: Vec<_> = result["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|entry| {
-            entry["payload"]["review_thread_id"] == binding["reviewThreadId"]
-                && entry["payload"]["deleted"] == false
-        })
-        .collect();
-    assert_eq!(entries.len(), 1);
-    let entry = entries[0];
-    assert_eq!(entry["chatId"], updated["id"]);
-    assert_eq!(entry["payload"]["parent_chat_id"], binding["parentChatId"]);
-    assert!(entry["payload"]["task_id"].is_null());
-    assert_eq!(entry["payload"]["metadata"]["kind"], "discussion");
-    assert_eq!(entry["payload"]["metadata"]["title"], updated["title"]);
-    assert_eq!(entry["payload"]["metadata"]["threadTotalTokens"], 34);
-    let threads: Value = graphql.execute(
-        "query($project:Uuid4!,$installation:Uuid4!){reviewThreads(projectId:$project,installationId:$installation){entries{threadId payload}}}",
-        scope,
-        "reviewThreads",
-    ).await.unwrap();
-    assert!(threads["entries"].as_array().unwrap().iter().any(|entry| {
-        entry["threadId"] == binding["reviewThreadId"]
-            && entry["payload"]["parent_chat_id"] == binding["parentChatId"]
+    let threads = review_ipc(
+        &client,
+        "list_review_threads",
+        json!({"projectId": world.project_id}),
+    )
+    .await;
+    assert!(threads.as_array().unwrap().iter().any(|thread| {
+        thread["threadId"] == binding["reviewThreadId"]
+            && thread["payload"]["parentChatId"] == binding["parentChatId"]
     }));
 }
 
@@ -1900,44 +1874,18 @@ async fn read_tool_rendered(world: &mut GuiWorld) {
     world.screenshot(&client, "inline-read-tool").await;
 }
 
-#[then("the discussion launch has the main chat's tools and permissions")]
+#[then("the discussion launch has the main chat's permissions")]
 async fn discussion_launch_matches_main(_world: &mut GuiWorld) {
     let launches = discussion_launches();
 
     assert_eq!(launches.len(), 1, "discussion launches: {launches:#?}");
 
-    let discussion = &launches[0];
-    let main = main_chat_launch();
-
-    for flag in [
-        "--permission-mode",
-        "--setting-sources",
-        "--tools",
-        "--plugin-dir",
-    ] {
-        assert_eq!(
-            flag_values(discussion, flag),
-            flag_values(&main, flag),
-            "{flag}: discussion {discussion:?}, main {main:?}"
-        );
-    }
-    for flag in ["--mcp-config", "--permission-prompt-tool", "--safe-mode"] {
-        assert_eq!(
-            discussion.iter().any(|arg| arg == flag),
-            main.iter().any(|arg| arg == flag),
-            "{flag}: discussion {discussion:?}, main {main:?}"
-        );
-    }
-
-    let instructions = flag_values(discussion, "--append-system-prompt");
-    let main_instructions = flag_values(&main, "--append-system-prompt");
-
-    assert!(
-        instructions.iter().any(|text| {
-            text.contains("# Selection discussion")
-                && main_instructions.iter().all(|main| text.starts_with(main))
-        }),
-        "discussion instructions: {instructions:?}, main: {main_instructions:?}"
+    // The app chooses the permission mode. The daemon derives the tools and
+    // instructions, which daemon acceptance compares.
+    assert_eq!(
+        flag_values(&launches[0], "--permission-mode"),
+        flag_values(&main_chat_launch(), "--permission-mode"),
+        "discussion launch: {launches:#?}"
     );
 }
 
@@ -2597,7 +2545,6 @@ async fn expand_tool_patch(client: &fantoccini::Client) {
 async fn capture_sessionless_tool_thread(world: &mut GuiWorld) {
     let client = world.webdriver.as_ref().unwrap().lock().await;
     let path = world.temp_dir.as_deref().unwrap();
-    let project = world.project_id.as_deref().unwrap();
     let sessions = review_ipc(&client, "load_local_chat_session_index", json!({})).await;
     let parent_session = sessions
         .as_array()
@@ -2652,22 +2599,6 @@ async fn capture_sessionless_tool_thread(world: &mut GuiWorld) {
         }}),
     )
     .await;
-    let rows = review_ipc(
-        &client,
-        "list_review_threads",
-        json!({"projectId": project}),
-    )
-    .await;
-    assert_eq!(rows[0]["threadId"], json!(id));
-    assert_eq!(rows[0]["payload"]["toolUseId"], tool["tool_id"]);
-    let sessions = review_ipc(&client, "load_local_chat_session_index", json!({})).await;
-    assert!(
-        !sessions
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|session| session["discussionBinding"]["reviewThreadId"] == json!(id))
-    );
 }
 
 #[then("I can start the restored discussion on the recorded tool patch")]

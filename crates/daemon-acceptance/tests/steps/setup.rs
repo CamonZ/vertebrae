@@ -5,12 +5,17 @@ use crate::DaemonWorld;
 
 #[given("a configured daemon test environment")]
 pub async fn configured_daemon_environment(world: &mut DaemonWorld) {
+    configured_daemon_for(world, "/app").await;
+}
+
+/// Create the scenario project at `project_path` and start its daemon.
+pub async fn configured_daemon_for(world: &mut DaemonWorld, project_path: &str) {
     let (daemon_id, enrollment_token, project_id) = create_project_and_daemon(world).await;
     world
         .start_standalone_daemon_with_projects(
             &daemon_id,
             &enrollment_token,
-            &[(&project_id, "/app")],
+            &[(&project_id, project_path)],
         )
         .await;
     world.wait_for_daemon_online(&daemon_id).await;
