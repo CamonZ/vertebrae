@@ -15,6 +15,7 @@ mod error;
 mod git;
 mod locks;
 mod remote;
+mod stories;
 mod watcher;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +47,10 @@ pub use error::ReviewError;
 use error::blocking;
 use locks::{Locks, Turn};
 pub use remote::{BranchPrs, BranchStanding, BranchUpdate, SyncBranch, UpdateRefusal};
+use stories::Writes;
+pub use stories::{
+    Answer, AskModel, ModelRun, NewStory, ReviewStory, StoryState, StoryStatus, ask_through,
+};
 
 /// Changes a slow subscriber may fall behind by.
 pub const EVENT_CAPACITY: usize = 128;
@@ -70,7 +75,7 @@ struct Project {
 }
 
 /// The branch to review. `remote`, `base`, `ticket_id` and `pr` only matter
-/// to a new review.
+/// to a new review, and `story` to one without a story.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct OpenReviewRequest {
     pub branch: String,
@@ -88,6 +93,10 @@ pub struct OpenReviewRequest {
     #[serde(default)]
     #[specta(optional)]
     pub pr: Option<ReviewStoryPr>,
+    /// Start writing its story, without waiting for it.
+    #[serde(default)]
+    #[specta(optional)]
+    pub story: Option<NewStory>,
 }
 
 /// Where a review's branch is checked out.
@@ -105,6 +114,7 @@ pub struct ReviewWorktree {
 pub struct BranchReview {
     pub review: ReviewRecord,
     pub worktree: Option<ReviewWorktree>,
+    pub story: StoryState,
 }
 
 /// A review with its current revision's chunks.
@@ -117,6 +127,9 @@ pub struct BranchReviewDetail {
     pub reviewed: Vec<String>,
     /// Oldest first, also those whose lines are gone.
     pub discussions: Vec<ReviewDiscussion>,
+    pub story: StoryState,
+    /// The story there is, over `chunks`.
+    pub told: Option<ReviewStory>,
 }
 
 /// What a revision changes, as the Changes view reads it. A revision's
@@ -154,7 +167,7 @@ pub enum RemovalRefusal {
 }
 
 /// Pushed when a review is opened, gets a revision, a worktree, a mark or a
-/// discussion, or goes.
+/// discussion, its story is begun or ends, or it goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchReviewChanged {
@@ -176,6 +189,8 @@ pub struct ReviewService {
     projects: Projects,
     end_conversation: EndConversation,
     locks: Locks,
+    ask: AskModel,
+    writes: Writes,
     events: broadcast::Sender<BranchReviewChanged>,
 }
 
@@ -184,13 +199,17 @@ impl ReviewService {
         store: LocalChatStore,
         projects: Projects,
         end_conversation: EndConversation,
+        ask: AskModel,
         events: broadcast::Sender<BranchReviewChanged>,
     ) -> Arc<Self> {
+        stories::interrupt(&store);
         Arc::new(Self {
             store,
             projects,
             end_conversation,
             locks: Locks::default(),
+            ask,
+            writes: Writes::default(),
             events,
         })
     }
@@ -216,10 +235,11 @@ impl ReviewService {
     }
 
     async fn open_now(
-        &self,
+        self: &Arc<Self>,
         project_id: &str,
-        request: OpenReviewRequest,
+        mut request: OpenReviewRequest,
     ) -> Result<BranchReview, ReviewError> {
+        let story = request.story.take();
         let branch = request.branch.clone();
         if !checkouts::is_branch_name(&branch) {
             return Err(ReviewError::Invalid(format!("Not a branch name: {branch}")));
@@ -228,10 +248,17 @@ impl ReviewService {
         let _turn = self.locks.turn(project_id, &branch).await;
 
         let (store, id, name) = (self.store.clone(), project_id.to_owned(), branch);
-        match blocking(move || store.review_of_branch(&id, &name)).await? {
-            Some(existing) => Ok(self.reopen(&project, existing, request.remote).await),
-            None => self.create(&project, project_id, request).await,
+        let (review, worktree) = match blocking(move || store.review_of_branch(&id, &name)).await? {
+            Some(existing) => self.reopen(&project, existing, request.remote).await,
+            None => self.create(&project, project_id, request).await?,
+        };
+        if let (Some(story), Some(worktree)) = (story, &worktree) {
+            self.start_story(&project.main, Path::new(&worktree.path), &review, story)
+                .await;
         }
+
+        let store = self.store.clone();
+        blocking(move || with_story(&store, review, worktree)).await
     }
 
     /// An existing review opens whatever became of its branch; without a
@@ -241,7 +268,7 @@ impl ReviewService {
         project: &Project,
         review: ReviewRecord,
         remote: Option<String>,
-    ) -> BranchReview {
+    ) -> (ReviewRecord, Option<ReviewWorktree>) {
         let ready = checkout::ensure(project, &review.branch, remote.as_deref())
             .await
             .inspect_err(|error| {
@@ -254,10 +281,7 @@ impl ReviewService {
             self.refresh_or_keep(&project.main, review).await
         };
 
-        BranchReview {
-            review,
-            worktree: ready.map(|ready| worktree(&ready.checkout)),
-        }
+        (review, ready.map(|ready| worktree(&ready.checkout)))
     }
 
     async fn create(
@@ -265,7 +289,7 @@ impl ReviewService {
         project: &Project,
         project_id: &str,
         request: OpenReviewRequest,
-    ) -> Result<BranchReview, ReviewError> {
+    ) -> Result<(ReviewRecord, Option<ReviewWorktree>), ReviewError> {
         let main = project.main.as_path();
         let (root, asked) = (main.to_owned(), request.base);
         let base = blocking(move || {
@@ -296,10 +320,7 @@ impl ReviewService {
         match self.record(main, &ready.checkout, new).await {
             Ok(review) => {
                 self.changed(&review, BranchReviewChange::Opened);
-                Ok(BranchReview {
-                    review,
-                    worktree: Some(worktree(&ready.checkout)),
-                })
+                Ok((review, Some(worktree(&ready.checkout))))
             }
             Err(error) => {
                 ready.made.undo(main).await;
@@ -354,22 +375,28 @@ impl ReviewService {
         }
         let checkouts = self.checkouts(&project_id).await;
 
-        Ok(reviews
-            .into_iter()
-            .map(|review| BranchReview {
-                worktree: checkouts.of(&review.branch).map(worktree),
-                review,
-            })
-            .collect())
+        let store = self.store.clone();
+
+        blocking(move || {
+            reviews
+                .into_iter()
+                .map(|review| {
+                    let worktree = checkouts.of(&review.branch).map(worktree);
+                    with_story(&store, review, worktree)
+                })
+                .collect::<Result<_, _>>()
+        })
+        .await
     }
 
     pub async fn get(&self, review_id: String) -> Result<BranchReviewDetail, ReviewError> {
         let store = self.store.clone();
-        let (review, chunks, reviewed) = blocking(move || {
+        let (review, chunks, reviewed, (story, told)) = blocking(move || {
             let review = known(&store, &review_id)?;
             let chunks = store.review_chunks(&review.revision.id)?;
             let reviewed = store.review_marks(&review_id)?;
-            Ok::<_, ReviewError>((review, chunks, reviewed))
+            let story = stories::read(&store, &review)?;
+            Ok::<_, ReviewError>((review, chunks, reviewed, story))
         })
         .await?;
         let checkouts = self.checkouts(&review.project_id).await;
@@ -387,6 +414,8 @@ impl ReviewService {
             chunks,
             reviewed,
             discussions,
+            story,
+            told,
         })
     }
 
@@ -528,6 +557,7 @@ impl ReviewService {
                 Ok::<_, ReviewError>(())
             })
             .await?;
+            service.writes.stop(&review.id);
             service.changed(&review, BranchReviewChange::Deleted);
 
             Ok(())
@@ -674,6 +704,20 @@ fn fingerprint(chunk: &str) -> Result<(), ReviewError> {
     Err(ReviewError::Invalid(format!(
         "Not a chunk's fingerprint: {chunk}"
     )))
+}
+
+fn with_story(
+    store: &LocalChatStore,
+    review: ReviewRecord,
+    worktree: Option<ReviewWorktree>,
+) -> Result<BranchReview, ReviewError> {
+    let (story, _) = stories::read(store, &review)?;
+
+    Ok(BranchReview {
+        review,
+        worktree,
+        story,
+    })
 }
 
 fn worktree(checkout: &Checkout) -> ReviewWorktree {

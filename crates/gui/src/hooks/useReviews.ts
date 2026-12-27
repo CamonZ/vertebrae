@@ -9,6 +9,7 @@ import {
   useSelectedProjectScope,
 } from "../stores/projectSelection";
 import { inTurn } from "../utils/inTurn";
+import { reviewStoryModel } from "../utils/reviewStoryModel";
 
 /** Files change unannounced, so a visit measures again; filtering the rows does not. */
 const SIZE_STALE_TIME_MS = 10_000;
@@ -89,14 +90,18 @@ export function useFetchBranches() {
   });
 }
 
-/** Open a branch's review, making it and checking the branch out if needed. */
+/** Open a branch's review, making it, checking the branch out and starting its story if needed. */
 export function useOpenReview() {
   const scope = useSelectedProjectScope();
 
   return useMutation({
     mutationKey: [...queryKeys.project(scope), "openReview"],
-    mutationFn: ({ name, remote }: ReviewBranch) =>
-      unwrapCommand(commands.openReview(requireProjectScope(scope).project_id, { branch: name, remote })),
+    mutationFn: async ({ name, remote }: ReviewBranch) => {
+      const { project_id } = requireProjectScope(scope);
+      // Without a model the review still opens; its page offers the story and says what is missing.
+      const model = await reviewStoryModel().catch(() => null);
+      return unwrapCommand(commands.openReview(project_id, { branch: name, remote, story: model && { model } }));
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.reviews.list(scope) }),
   });
 }

@@ -11,6 +11,7 @@ use vertebrae_review_engine::review_threads::ReviewThreadSide;
 use super::*;
 
 mod remote;
+mod stories;
 
 const PROJECT: &str = "p1";
 /// Not what the main checkout's directory is called.
@@ -32,6 +33,7 @@ struct World {
     events: broadcast::Receiver<BranchReviewChanged>,
     /// The conversations whose live sessions were ended.
     ended: Arc<Mutex<Vec<String>>>,
+    model: Arc<stories::Model>,
 }
 
 impl World {
@@ -43,6 +45,7 @@ impl World {
         let (events, receiver) = broadcast::channel(EVENT_CAPACITY);
         let ended = Arc::new(Mutex::new(Vec::new()));
         let ending = Arc::clone(&ended);
+        let model = Arc::new(stories::Model::default());
         let world = Self {
             service: ReviewService::new(
                 store,
@@ -51,9 +54,11 @@ impl World {
                     ending.lock().unwrap().push(id);
                     Box::pin(async {})
                 }),
+                stories::ask(&model),
                 events,
             ),
             ended,
+            model,
             events: receiver,
             dir,
         };
@@ -97,6 +102,7 @@ impl World {
             LocalChatStore::open(self.root().join("local-chat.db")).unwrap(),
             Arc::new(move |_| Some(project.clone())),
             Arc::new(|_| Box::pin(async {})),
+            stories::ask(&self.model),
             broadcast::channel(EVENT_CAPACITY).0,
         )
     }

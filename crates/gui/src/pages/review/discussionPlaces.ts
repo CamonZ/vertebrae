@@ -39,8 +39,7 @@ export function stepOf(
 
 /**
  * What the daemon keeps of the lines asked about; null when no revision was
- * read. A change's reason and findings are filled in by what makes them:
- * there is nothing that does yet.
+ * read. A change's reason and findings are not passed on yet.
  */
 export function anchorOf(
   selection: CodeSelection,

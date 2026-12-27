@@ -462,8 +462,8 @@ through the local server (`list_reviews`, `open_review`, `get_review`,
 `delete_review_discussion`, `delete_review`,
 `remove_review_worktree`, `list_review_branches`, `fetch_review_branches`,
 `measure_review_branch`, `get_branch_prs`, `get_branch_standings`,
-`fetch_review_branch`, `update_review_branch`, and the `branch_review_changed`
-event). A project has
+`fetch_review_branch`, `update_review_branch`, `update_branch_story`,
+`stop_branch_story`, and the `branch_review_changed` event). A project has
 one review per branch, and opening it again returns it.
 
 - **Revisions** hold the merge base, HEAD, a snapshot of uncommitted work and
@@ -508,6 +508,18 @@ one review per branch, and opening it again returns it.
   - *Following the code.* `get_review` places each on the current revision from
     the one it was read in: through edits around it, renames, and a move whose
     chunk has the same fingerprint. Lines that were changed have no place.
+- **Stories** (`reviews/stories.rs`, `review_stories`) belong to the review and
+  are written over one revision, which each holds. `open_review` starts one
+  when asked to and the review has none, and answers without waiting for it.
+  `Story::place` (`crates/review-engine`) lays a story over the current
+  revision's chunks: each is told, left out by the story, or new, and in one of
+  those only. It finds a chunk by its content, then by its declaration (told,
+  but changed). Staleness is counted from that placement and never stored, so
+  a rebase that changes no chunk leaves a story current. `update_branch_story`
+  either fits (`fit`) the story, asking the model about new and changed chunks
+  only, or writes another (`rewrite`). There is one write per review at a time,
+  kept in `review_story_writes`. The story it replaces stays until it succeeds,
+  and one that fails, is stopped or is cut off by a restart changes nothing.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<project slug>-<ticket short id>` when the branch names a ticket

@@ -12,10 +12,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use vertebrae_chat_runtime::shell_environment::{ShellEnvironment, user_shell_environment};
-use vertebrae_chat_runtime::{
-    LocalChatSessionError, LocalChatSessionManager, RunActivity, RunProgress, RunProgressSink,
-    RunStop, StructuredRunInput,
-};
+use vertebrae_chat_runtime::{LocalChatSessionManager, RunActivity, RunProgress, RunStop};
 use vertebrae_github::GhCliAuth;
 use vertebrae_review_engine::github::{
     GitHubLookup, GithubFailure, GithubPrPollRequest, GithubPullRequest,
@@ -24,9 +21,9 @@ use vertebrae_review_engine::github::{
     resolve_checkout_github, write_review_thread,
 };
 use vertebrae_review_engine::review_story::{
-    Asking, Brief, INSTRUCTIONS, LIMITS, Progress, Question, RUN_TIMEOUT, ReviewStoryMeta,
-    ReviewStoryPr, StoryError, StoryOutline, StoryRunFailure, StoryRunProgress, StoryStop,
-    TicketContext, address, local, story_metadata, validate_story_body,
+    Asking, Brief, LIMITS, Progress, Question, ReviewStoryMeta, ReviewStoryPr, StoryError,
+    StoryOutline, StoryRunFailure, StoryStop, Subject, TicketContext, address, local,
+    story_metadata, validate_story_body,
 };
 use vertebrae_sacrum_client::GraphqlClient;
 
@@ -34,6 +31,7 @@ use crate::local_server::handlers::LocalServerState;
 use crate::local_server::protocol::{
     ApiError, LocalServerResult, ReviewStoryProgressDto, ReviewStoryRequestDto, WsEventPayload,
 };
+use crate::story_run::{self, StoryRun};
 
 fn find_gh_binary(shell: &ShellEnvironment) -> Result<PathBuf, String> {
     if let Some(raw_path) = std::env::var("GH_CLI_PATH")
@@ -291,17 +289,6 @@ pub(super) async fn map_worktree_pr_review_threads(
 
 // --- Review stories ---
 
-fn to_story_failure(error: LocalChatSessionError) -> StoryRunFailure {
-    let message = StoryError {
-        message: error.to_string(),
-    };
-    if matches!(error, LocalChatSessionError::RunFailed(_)) {
-        StoryRunFailure::Transient(message)
-    } else {
-        StoryRunFailure::Final(message)
-    }
-}
-
 async fn ticket_context(
     client: Option<&GraphqlClient>,
     ticket_id: Option<&str>,
@@ -387,33 +374,14 @@ fn asking<'a>(
             },
         ));
     });
-    let model = &request.model;
     let ask = move |question: Question<RunActivity>| -> RunFuture<'a> {
-        let sink = question.progress;
-        let run_progress = RunProgressSink::new(move |progress: RunProgress| {
-            sink.report(StoryRunProgress {
-                tools: progress.tools,
-                activity: progress.activity,
-            });
-        });
-        let fut = manager.run_structured(
-            &request.request_id,
-            model.harness,
-            model.provider_id.as_deref(),
-            StructuredRunInput {
-                working_dir: working_dir.clone(),
-                provider: None,
-                model_id: model.model_id.clone(),
-                reasoning_effort: model.reasoning_effort.clone(),
-                instructions: INSTRUCTIONS.into(),
-                prompt: question.prompt,
-                output_schema: question.schema,
-                timeout: RUN_TIMEOUT,
-                progress: run_progress,
-                stop: run_stop.clone(),
-            },
-        );
-        Box::pin(async move { fut.await.map_err(to_story_failure) })
+        let run = StoryRun {
+            request_id: &request.request_id,
+            model: &request.model,
+            working_dir: working_dir.clone(),
+            stop: run_stop.clone(),
+        };
+        Box::pin(story_run::ask(manager, run, question))
     };
     Ok(Asking {
         brief,
@@ -444,8 +412,11 @@ pub(super) async fn generate_review_story(
     request.pr.validate().map_err(story_err)?;
     let (scores, ticket) = story_context(state, &request).await;
     let brief = Brief {
-        pr: &request.pr,
-        pr_title: request.pr_title.as_deref(),
+        subject: Subject::PullRequest {
+            pr: &request.pr,
+            title: request.pr_title.as_deref(),
+        },
+        told: &[],
         hunks: &request.hunks,
         scores: scores.as_ref(),
         ticket: ticket.as_ref(),
@@ -477,8 +448,11 @@ pub(super) async fn amend_review_story(
     request.pr.validate().map_err(story_err)?;
     let (scores, ticket) = story_context(state, &request).await;
     let brief = Brief {
-        pr: &request.pr,
-        pr_title: request.pr_title.as_deref(),
+        subject: Subject::PullRequest {
+            pr: &request.pr,
+            title: request.pr_title.as_deref(),
+        },
+        told: &[],
         hunks: &request.hunks,
         scores: scores.as_ref(),
         ticket: ticket.as_ref(),

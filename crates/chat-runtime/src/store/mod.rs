@@ -10,6 +10,7 @@ mod catalog;
 pub mod importer;
 mod ops;
 pub mod review_discussions;
+pub mod review_stories;
 pub mod reviews;
 pub mod schema;
 pub mod types;
@@ -27,6 +28,7 @@ pub use review_discussions::{
     is_review_discussion, new_review_discussion_id, NewReviewDiscussion, ReviewDiscussionAgent,
     ReviewDiscussionAnchor, ReviewDiscussionRecord,
 };
+pub use review_stories::{FinishedStory, StoryMode, StoryRecord, StoryWrite};
 pub use reviews::{NewReview, NewRevision, ReviewRecord, ReviewRevision, RevisionHolder};
 pub use schema::CURRENT_SCHEMA_VERSION;
 pub use types::{

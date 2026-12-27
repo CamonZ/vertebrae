@@ -13,7 +13,7 @@ use crate::comparison::{
 use crate::git::{self, GitError, MarkerReason};
 use crate::patch::FileStatus;
 use crate::sides;
-use crate::walk::{self, ChangedLine};
+use crate::walk::{self, ChangedLine, StepKind};
 
 /// One step of the walk, named by what survives a rebase.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -48,6 +48,17 @@ pub fn changes(root: &Path, capture: &Capture) -> Result<WorktreeChanges, GitErr
 
 /// Every chunk of the capture's changes, in walk order.
 pub fn chunks(root: &Path, capture: &Capture) -> Result<Vec<ChangeChunk>, GitError> {
+    let read = chunks_with_text(root, capture)?;
+
+    Ok(read.into_iter().map(|(chunk, _)| chunk).collect())
+}
+
+/// [`chunks`], each with the lines it shows, as a patch writes them. A file
+/// without text has none.
+pub fn chunks_with_text(
+    root: &Path,
+    capture: &Capture,
+) -> Result<Vec<(ChangeChunk, String)>, GitError> {
     let changes = changes(root, capture)?;
 
     Ok(changes
@@ -131,7 +142,7 @@ fn file_chunks(
     root: &Path,
     comparison: &ComparisonSnapshot,
     change: &WorktreeChange,
-) -> Vec<ChangeChunk> {
+) -> Vec<(ChangeChunk, String)> {
     let steps = walk::steps(change);
     let semantic = change.marker.is_none().then(|| {
         sides::load(
@@ -151,11 +162,19 @@ fn file_chunks(
 
     steps
         .into_iter()
-        .map(|step| ChangeChunk {
-            path: change.path.clone(),
-            scope: scope(&declarations, &step.changed_lines()),
-            lines: step.new_lines(),
-            fingerprint: step.fingerprint,
+        .map(|step| {
+            let chunk = ChangeChunk {
+                path: change.path.clone(),
+                scope: scope(&declarations, &step.changed_lines()),
+                lines: step.new_lines(),
+                fingerprint: step.fingerprint,
+            };
+            let text = match step.kind {
+                StepKind::WholeFile => String::new(),
+                StepKind::Hunk { hunk, .. } | StepKind::Piece { hunk, .. } => hunk,
+            };
+
+            (chunk, text)
         })
         .collect()
 }

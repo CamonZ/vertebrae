@@ -161,6 +161,18 @@ async fn reviews_are_served_and_their_changes_pushed() {
     assert_eq!(detail["data"]["value"]["review"], opened["review"]);
     assert_eq!(detail["data"]["value"]["chunks"], json!([]));
 
+    assert_eq!(
+        opened["story"],
+        json!({ "status": { "kind": "none" }, "title": null, "stale": null })
+    );
+    assert_eq!(detail["data"]["value"]["story"], opened["story"]);
+    assert_eq!(detail["data"]["value"]["told"], json!(null));
+    let update = json!({ "review_id": review_id, "mode": "rewrite" });
+    let nothing = rpc(&server, "update_branch_story", update).await;
+    assert_eq!(nothing["error"]["code"], "invalid", "{nothing}");
+    let stopped = rpc(&server, "stop_branch_story", by_id.clone()).await;
+    assert_eq!(stopped["status"], "ok");
+
     std::fs::write(path.join("new.txt"), "new\n").expect("edit");
     let remove = |discard: bool| json!({ "review_id": review_id, "discard_uncommitted": discard });
     let refused = rpc(&server, "remove_review_worktree", remove(false)).await;
@@ -273,6 +285,13 @@ fn the_typescript_export_has_the_review_types() {
         "ReviewRecord",
         "ReviewRevision",
         "ChangeChunk",
+        "NewStory",
+        "StoryMode",
+        "StoryState",
+        "StoryStatus",
+        "ReviewStory",
+        "Placement",
+        "Staleness",
     ] {
         assert!(
             exported.contains(&format!("export type {name} =")),

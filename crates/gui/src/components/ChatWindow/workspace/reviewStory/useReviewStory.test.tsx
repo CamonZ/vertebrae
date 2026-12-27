@@ -47,6 +47,7 @@ const open = (ticketId: string | null, pr: PublishedPr = PR) => renderHook(
   { wrapper, initialProps: { pr } }
 );
 const draft = {
+  title: "Widgets",
   explanation: "Widgets spin.",
   chapters: [
     { title: "Spin", summary: "How.", refs: [{ hunk: "h2", why: "b" }, { hunk: "h2", why: "again" }] },

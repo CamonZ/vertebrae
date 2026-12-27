@@ -20,6 +20,7 @@ pub mod session_log_event_sink;
 pub mod settings_synthesis;
 pub mod startup_gate;
 pub mod step_dispatch;
+mod story_run;
 pub mod telemetry;
 pub mod workflow_host;
 

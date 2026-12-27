@@ -94,7 +94,10 @@ const SELECT_REVIEW: &str = ", r.id, r.project_id, r.branch, r.base, r.ticket_id
      JOIN review_revisions v ON v.review_id = r.id
       AND v.number = (SELECT MAX(number) FROM review_revisions WHERE review_id = r.id)";
 
-fn json_column<T: serde::de::DeserializeOwned>(index: usize, raw: &str) -> rusqlite::Result<T> {
+pub(super) fn json_column<T: serde::de::DeserializeOwned>(
+    index: usize,
+    raw: &str,
+) -> rusqlite::Result<T> {
     serde_json::from_str(raw).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
     })

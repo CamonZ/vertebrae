@@ -11,7 +11,7 @@ import { queryClient } from "../../query/queryClient";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { useProjectScopeStore } from "../../stores/projectSelection";
 import { useUIStore } from "../../stores/uiStore";
-import { check, pullRequest } from "../../test/fakeReviews";
+import { CATALOG, check, NO_STORY, pullRequest, STORY_MODEL } from "../../test/fakeReviews";
 import { placeElement, simulateLayout } from "../../test/paneDesk";
 import { testProjectScope } from "../../test/projectScope";
 import { NewReviewPage } from "./NewReviewPage";
@@ -34,7 +34,7 @@ const daemon = vi.hoisted(() => ({
 }));
 
 vi.mock("../../bindings", () => ({
-  commands: daemon,
+  commands: { ...daemon, getSupportedLocalChatHarnesses: () => Promise.resolve(ok(CATALOG)) },
   events: {
     branchReviewChanged: {
       listen: (handler: (event: unknown) => void) => {
@@ -59,7 +59,7 @@ function review(branch: string, chunks = 3, reviewed = 0): BranchReview {
       revision: { id: "rev", review_id: id, number: 1, capture, chunk_count: chunks, created_at: at },
       reviewed_count: reviewed, created_at: at, updated_at: at,
     },
-    worktree: null,
+    worktree: null, story: NO_STORY,
   };
 }
 
@@ -286,7 +286,7 @@ describe("New review", () => {
 
     await userEvent.click(await button("their-work"));
     expect(await (await rowOf("their-work")).findByRole("status")).toHaveTextContent("Checking out the branch…");
-    expect(daemon.openReview).toHaveBeenCalledWith("project-a", { branch: "their-work", remote: "origin" });
+    await waitFor(() => { expect(daemon.openReview).toHaveBeenCalledWith("project-a", { branch: "their-work", remote: "origin", story: { model: STORY_MODEL } }); });
     await userEvent.click(await button("local-work"));
     expect(daemon.openReview).toHaveBeenCalledTimes(1);
 

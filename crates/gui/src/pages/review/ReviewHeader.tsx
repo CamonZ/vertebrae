@@ -22,11 +22,12 @@ export function BackToReviews() {
 const chunks = (count: number) =>
   `${String(count)} ${count === 1 ? "chunk" : "chunks"}`;
 
-/** What is under review: the branch, and the commits it is read between. */
+/** What is under review: the change by its story's title, its branch, and the commits it is read between. */
 export function ReviewHeader({
   detail: {
     review: { branch, base, revision },
     worktree,
+    story: { title },
   },
 }: {
   detail: BranchReviewDetail;
@@ -37,7 +38,12 @@ export function ReviewHeader({
   return (
     <header className="review-header">
       <BackToReviews />
-      <h1 title={branch}>{branch}</h1>
+      <h1 title={title ?? branch}>{title ?? branch}</h1>
+      {title !== null && (
+        <span className="review-branch" title={branch}>
+          {branch}
+        </span>
+      )}
       <span className="review-commits" title={`${merge_base}…${head}`}>
         {shortRef(base)} {shortSha(merge_base)}…{shortSha(head)}
       </span>

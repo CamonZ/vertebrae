@@ -1,6 +1,7 @@
 import { useMemo, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
 import type { BranchReview } from "../../bindings";
+import { Badge } from "../../components/atoms/Badge";
 import { Button } from "../../components/atoms/Button";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
@@ -12,12 +13,24 @@ import { NEW_REVIEW_PATH, reviewPath } from "../../reviewRoutes";
 import { formatRelative } from "../../utils/formatRelative";
 import { Notice } from "./Notice";
 import { PrsMissing, RemoteCell } from "./RemoteCell";
-import { reviewTitle } from "./reviewRows";
+import { reviewTitle, storyLabel } from "./reviewRows";
 
 function NewReviewButton() {
   const navigate = useNavigate();
 
   return <Button size="sm" variant="primary" onClick={() => void navigate(NEW_REVIEW_PATH)}>New review</Button>;
+}
+
+function StoryCell({ story }: { story: BranchReview["story"] }) {
+  const label = storyLabel(story);
+  const isStale = story.stale !== null && story.status.kind !== "writing";
+
+  return (
+    <span className="reviews-story" title={isStale ? `Stale: ${label}` : label}>
+      {isStale && <Badge intent="warning" dot>Stale</Badge>}
+      <span className={isStale ? "reviews-story-detail" : undefined}>{label}</span>
+    </span>
+  );
 }
 
 /** A review's branch, as its pull request is looked for. */
@@ -34,6 +47,7 @@ function ReviewRow({ item, now, remote }: { item: BranchReview; now: Date; remot
       </button>
       <span className="reviews-data" title={branch}>{branch}</span>
       <RemoteCell {...remote} />
+      <StoryCell story={item.story} />
       <span className="reviews-data reviews-end">{reviewed_count}/{revision.chunk_count}</span>
       <span className="reviews-data reviews-end">{formatRelative(updated_at, now)}</span>
     </li>
@@ -66,7 +80,7 @@ export function ReviewsPage() {
         <h1 className="sr-only">Reviews</h1>
         {reviews && !isEmpty && (
           <div className="reviews-row reviews-columns" aria-hidden="true">
-            <span>Change</span><span>Branch</span><span>Remote</span><span className="reviews-end">Reviewed</span><span className="reviews-end">Updated</span>
+            <span>Change</span><span>Branch</span><span>Remote</span><span>Story</span><span className="reviews-end">Reviewed</span><span className="reviews-end">Updated</span>
           </div>
         )}
         {error && <Notice message={`The reviews could not be loaded: ${error.message}`} onRetry={() => void refetch()} />}

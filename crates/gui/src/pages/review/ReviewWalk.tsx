@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   type KeyboardEvent,
+  type Ref,
 } from "react";
 import type { BranchReviewDetail, WorktreeChange } from "../../bindings";
 import { loadChangeSides } from "../../components/ChatWindow/workspace/changeContents";
@@ -16,11 +17,19 @@ import {
   type useWorktreeReview,
 } from "../../components/ChatWindow/workspace/githubReview/useWorktreeReview";
 import HunkWalk from "../../components/ChatWindow/workspace/hunkWalk/HunkWalk";
-import { useHunkWalk } from "../../components/ChatWindow/workspace/hunkWalk/useHunkWalk";
+import {
+  useHunkWalk,
+  type HunkWalk as Walk,
+} from "../../components/ChatWindow/workspace/hunkWalk/useHunkWalk";
 import {
   stepFocus,
   type WalkStep,
 } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
+import {
+  StoryStepLead,
+  StoryStepWhy,
+} from "../../components/ChatWindow/workspace/reviewStory/StoryStepLead";
+import { SegmentedControl } from "../../components/molecules/SegmentedControl";
 import { DIFF_COMMENT_KEYS } from "../../components/ChatWindow/chatShortcuts";
 import type { CodeSelection } from "../../components/ChatWindow/selectionDiscussions";
 import { paneEntry } from "../../panes/paneAttributes";
@@ -39,17 +48,25 @@ import {
 } from "./ReviewDiscussionList";
 import { ReviewDiscussions } from "./ReviewDiscussions";
 import { revisionSnapshot, stepOf } from "./discussionPlaces";
+import type { Revision } from "./revision";
 import { hasLineKeys, scrollDiff } from "./scrollKeys";
+import type { ToldStory } from "./story";
 import { useReviewMarks } from "./useReviewMarks";
-import type { ReviewPlace } from "./useReviewPlace";
+import type { Order, ReviewPlace } from "./useReviewPlace";
 import "../../components/ChatWindow/workspaceTabs.css";
 import "../../components/ChatWindow/worktreeChanges.css";
+import "../../components/ChatWindow/workspace/reviewStory/reviewStory.css";
 
 const AllChangesView = lazy(
   () => import("../../components/ChatWindow/workspace/AllChangesView")
 );
 
 const [DISCUSS_KEY] = DIFF_COMMENT_KEYS;
+
+const ORDERS: readonly { value: Order; label: string }[] = [
+  { value: "story", label: "Story order" },
+  { value: "file", label: "File order" },
+];
 
 /** Takes the keys once there is something to read, unless they are in use. */
 function useReadingFocus() {
@@ -67,6 +84,66 @@ function useReadingFocus() {
   return section;
 }
 
+function Queue({
+  listRef,
+  revision: { changes, steps },
+  told,
+  walk,
+}: {
+  listRef: Ref<HTMLElement>;
+  revision: Revision;
+  told: ToldStory | null;
+  walk: Walk;
+}) {
+  const path = walk.step?.path ?? null;
+
+  return (
+    <ChangesQueue
+      listRef={listRef}
+      files={changes.files}
+      selectedPath={path}
+      activePath={path}
+      onJump={(to) => {
+        const first = steps.find((each) => each.path === to);
+        if (first) walk.goToStep(first);
+      }}
+      walk={{ ...walk, chapters: told?.chapters ?? null }}
+    />
+  );
+}
+
+function OrderSwitch({
+  order,
+  setOrder,
+}: {
+  order: Order;
+  setOrder: (order: Order) => void;
+}) {
+  return (
+    <SegmentedControl
+      ariaLabel="Order"
+      className="review-order"
+      options={ORDERS}
+      value={order}
+      onChange={setOrder}
+    />
+  );
+}
+
+/** What the story says around a step, and of it. */
+const storyRenders = (told: ToldStory) => ({
+  renderStepLead: (step: WalkStep, index: number) => (
+    <StoryStepLead
+      about="About this change"
+      explanation={told.explanation}
+      walk={told}
+      step={step}
+      first={index === 0}
+    />
+  ),
+  renderStepNote: (step: WalkStep) => <StoryStepWhy walk={told} step={step} />,
+});
+
 /** The shipped chunk walk over one review: its queue, diff, moves and marks. */
 export function ReviewWalk({
   detail,
@@ -80,7 +157,9 @@ export function ReviewWalk({
   const section = useReadingFocus();
   const fileList = useRef<HTMLElement>(null);
   const reviewId = detail.review.id;
-  const { revision, place, jump, viewport, goTo } = reading;
+  const { revision, story, order, place, jump, viewport, goTo, setOrder } =
+    reading;
+  const told = order === "story" ? story : null;
   const { root, changes, parsed, steps } = revision;
   const snapshot = useMemo(() => revisionSnapshot(revision), [revision]);
   const cursor = useMemo(() => cursorKey(reviewId), [reviewId]);
@@ -89,7 +168,13 @@ export function ReviewWalk({
     carryCursor(reviewId, step, snapshot);
   };
   const marks = useReviewMarks(detail, steps);
-  const walk = useHunkWalk({ steps, place, goTo: goToStep, marks });
+  const walk = useHunkWalk({
+    steps,
+    order: told?.order ?? null,
+    place,
+    goTo: goToStep,
+    marks,
+  });
   const { step } = walk;
   const lineFocus = useMemo(() => step && stepFocus(step), [step]);
   const loadSides = useCallback(
@@ -150,16 +235,11 @@ export function ReviewWalk({
         onKeyDownCapture={onKeyDownCapture}
       >
         <aside className="changes-files-panel">
-          <ChangesQueue
+          <Queue
             listRef={fileList}
-            files={changes.files}
-            selectedPath={step?.path ?? null}
-            activePath={step?.path ?? null}
-            onJump={(path) => {
-              const first = steps.find((each) => each.path === path);
-              if (first) goToStep(first);
-            }}
-            walk={{ ...walk, chapters: null }}
+            revision={revision}
+            told={told}
+            walk={walk}
           />
           <ReviewDiscussionList onShow={showLines} />
         </aside>
@@ -170,7 +250,13 @@ export function ReviewWalk({
             </p>
           )}
           <DiscussionWithoutLines />
-          <HunkWalk walk={walk}>
+          <HunkWalk
+            walk={walk}
+            controls={
+              story && <OrderSwitch order={order} setOrder={setOrder} />
+            }
+            {...(told && storyRenders(told))}
+          >
             <div aria-label="All file diffs" className="changes-viewport">
               <Suspense
                 fallback={

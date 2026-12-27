@@ -1378,6 +1378,21 @@ async deleteReviewDiscussion(discussionId: string) : Promise<Result<null, Comman
     return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
+ * Write the review's story anew, or fit the one it has to the code as it is
+ * now. Answers once that has begun; without a model, Claude's default writes.
+ */
+async updateBranchStory(reviewId: string, mode: StoryMode, model: DiscussionModel | null) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("update_branch_story", { review_id: reviewId, mode, model });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
+ * Stop writing the review's story; the one there was stays.
+ */
+async stopBranchStory(reviewId: string) : Promise<Result<null, CommandError>> {
+    const res = await localServerRpcResult<undefined>("stop_branch_story", { review_id: reviewId });
+    return res.status === "ok" ? { status: "ok", data: null } : res;
+},
+/**
  * Delete a review and its discussions; its branch and worktree stay.
  */
 async deleteReview(reviewId: string) : Promise<Result<null, CommandError>> {
@@ -1940,7 +1955,7 @@ export type BoundaryEffect = { callee: string; site: SourceLocation; kind: Effec
 /**
  * A review and where its branch is checked out now, if anywhere.
  */
-export type BranchReview = { review: ReviewRecord; worktree: ReviewWorktree | null }
+export type BranchReview = { review: ReviewRecord; worktree: ReviewWorktree | null; story: StoryState }
 export type BranchReviewChange = "opened" | "updated" | "deleted"
 /**
  * Pushed when a review is opened, gets a revision or a worktree, or goes.
@@ -1949,7 +1964,11 @@ export type BranchReviewChanged = { projectId: string; reviewId: string; change:
 /**
  * A review with its current revision's chunks.
  */
-export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktree | null; chunks: ChangeChunk[];
+export type BranchReviewDetail = { review: ReviewRecord; worktree: ReviewWorktree | null; story: StoryState;
+/**
+ * The story there is, laid over `chunks`.
+ */
+told: ReviewStory | null; chunks: ChangeChunk[];
 /**
  * Fingerprints of the chunks marked reviewed, those whose content the
  * branch no longer has included.
@@ -3175,6 +3194,14 @@ export type NewChapter = { title: string; summary: string }
  */
 export type NewFilePatch = { path: string; patch: string }
 /**
+ * A story to start with a review.
+ */
+export type NewStory = {
+/**
+ * Claude's default model without one.
+ */
+model?: DiscussionModel | null }
+/**
  * A published notification as Sacrum stores it.
  */
 export type Notification = { id: string; project_id: string;
@@ -3227,7 +3254,11 @@ remote?: string | null;
 /**
  * The ref to compare with; the repository's default branch without one.
  */
-base?: string | null; ticket_id?: string | null; pr?: ReviewStoryPr | null }
+base?: string | null; ticket_id?: string | null; pr?: ReviewStoryPr | null;
+/**
+ * Write the review a story unless it has one.
+ */
+story?: NewStory | null }
 export type Operation = { source: string; activities: string[]; relationships: string[]; targets?: string[] | null; literalCommand?: LiteralCommand | null; unresolved?: string | null; decisionEligible?: boolean | null; inferredActivities?: string[] | null }
 /**
  * Output-detail setting supported by the OpenAI Responses API and Codex.
@@ -3308,6 +3339,33 @@ export type PipelineWorkflow = { id: string; name: string; description: string |
  * Inter-workflow transition entry returned by `pipeline_summary`.
  */
 export type PipelineWorkflowTransition = { id: string; from_workflow_id: string; to_workflow_id: string; target_step_id: string | null; label: string }
+export type PlacedChapter = { title: string; summary: string; chunks: PlacedChunk[] }
+export type PlacedChunk = { chunk: number; why: string;
+/**
+ * The declaration has other content than the reason was written for.
+ */
+changed: boolean }
+/**
+ * A story over a revision's chunks, each named by its position there and in
+ * exactly one of `chapters`, `left_out` and `new`.
+ */
+export type Placement = {
+/**
+ * Those with a chunk left.
+ */
+chapters: PlacedChapter[];
+/**
+ * The story was written with these in view and does not tell them.
+ */
+left_out: number[];
+/**
+ * Not there when the story was written.
+ */
+new: number[];
+/**
+ * How many chunks the story tells that are no longer there.
+ */
+gone: number }
 export type PlacedRef = { hunk: string; chapter: number; why: string }
 /**
  * Which probability is the concern: a smell fires when its probe is likely;
@@ -3649,6 +3707,10 @@ export type ReviewRevision = { id: string; review_id: string;
  */
 number: number; capture: Capture; chunk_count: number; created_at: string }
 /**
+ * A review's story over its current revision's chunks.
+ */
+export type ReviewStory = { explanation: string; model: string | null; written_at: string; placement: Placement }
+/**
  * New chapters, if any, then where each hunk goes: `chapter` counts the
  * existing chapters first, then the new ones.
  */
@@ -3656,7 +3718,11 @@ export type ReviewStoryAmendment = { chapters: NewChapter[]; refs: PlacedRef[] }
 /**
  * The story as the model wrote it.
  */
-export type ReviewStoryDraft = { explanation: string; chapters: DraftChapter[] }
+export type ReviewStoryDraft = {
+/**
+ * What the change does, in a few words.
+ */
+title: string; explanation: string; chapters: DraftChapter[] }
 /**
  * What a saved story records about itself.
  */
@@ -3952,6 +4018,10 @@ export type SpeedTier =
  * Prefer the provider's low-latency serving tier when available.
  */
 "fast"
+/**
+ * How far a revision is from its story.
+ */
+export type Staleness = { new: number; changed: number; gone: number }
 export type Step = ({ step_type: StepType; config: StepConfig | null }) & { id?: string | null; name: string; workflow_id: string; goal?: string | null;
 /**
  * Runtime harness selected for inference. `None` preserves Sacrum's
@@ -4136,7 +4206,25 @@ export type StoryHunk = { walkId?: string | null; id: string; path: string;
  * a file's top level or when unknown.
  */
 scope: string; patch: string }
+export type StoryMode = "fit" | "rewrite"
 export type StoryOutline = { explanation: string; chapters: ChapterOutline[] }
+/**
+ * How a review's story is doing.
+ */
+export type StoryState = { status: StoryStatus;
+/**
+ * The title of the story there is, whatever the status.
+ */
+title: string | null;
+/**
+ * How far the code is from it; `None` while it is current.
+ */
+stale: Staleness | null }
+export type StoryStatus = { kind: "none" } | { kind: "writing"; mode: StoryMode } | { kind: "ready" } |
+/**
+ * The last write failed. The story before it, if any, is still there.
+ */
+{ kind: "failed"; mode: StoryMode; error: string }
 /**
  * Config of a `structured_inference` step. Sacrum requires every field on
  * create; they stay optional here so partial payloads decode.

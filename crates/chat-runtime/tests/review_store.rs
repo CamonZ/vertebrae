@@ -3,10 +3,12 @@
 use rusqlite::Connection;
 use tempfile::TempDir;
 use vertebrae_chat_runtime::store::{
-    new_review_discussion_id, ConversationRecord, LocalChatStore, NewReview, NewReviewDiscussion,
-    NewRevision, ReviewDiscussionAnchor, RevisionHolder, CURRENT_SCHEMA_VERSION,
+    new_review_discussion_id, ConversationRecord, FinishedStory, LocalChatStore, NewReview,
+    NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor, RevisionHolder, StoryMode,
+    CURRENT_SCHEMA_VERSION,
 };
 use vertebrae_review_engine::review_anchors::ReviewLineRange;
+use vertebrae_review_engine::review_story::told::Story;
 use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_review_engine::review_threads::ReviewThreadSide;
 use vertebrae_syntax::semantic::LineSpan;
@@ -221,7 +223,9 @@ fn a_version_3_database_opens_with_its_conversations() {
     store(&dir).upsert_conversation(&conversation).unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_discussions;
+        "DROP TABLE review_story_writes;
+         DROP TABLE review_stories;
+         DROP TABLE review_discussions;
          DROP TABLE review_marks;
          DROP TABLE review_revision_holders;
          DROP TABLE review_chunks;
@@ -252,7 +256,11 @@ fn a_version_4_database_opens_with_its_reviews() {
         .unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_discussions; DROP TABLE review_marks; PRAGMA user_version = 4;",
+        "DROP TABLE review_story_writes;
+         DROP TABLE review_stories;
+         DROP TABLE review_discussions;
+         DROP TABLE review_marks;
+         PRAGMA user_version = 4;",
     )
     .unwrap();
     drop(conn);
@@ -261,6 +269,36 @@ fn a_version_4_database_opens_with_its_reviews() {
 
     assert_eq!(store.review("r").unwrap(), Some(created));
     assert!(store.set_review_mark("r", "v-a.rs", true).unwrap());
+}
+
+#[test]
+fn a_version_5_database_opens_with_its_marks_and_takes_a_story() {
+    let dir = TempDir::new().unwrap();
+    let before = store(&dir);
+    before
+        .create_review(&new_review("r", "p", "b"), &new_revision("v"), &at(1))
+        .unwrap();
+    before.set_review_mark("r", "v-a.rs", true).unwrap();
+    let reviewed = before.review("r").unwrap();
+    drop(before);
+    let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
+    conn.execute_batch(
+        "DROP TABLE review_story_writes;
+         DROP TABLE review_stories;
+         DROP TABLE review_discussions;
+         PRAGMA user_version = 5;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = store(&dir);
+
+    assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert_eq!(store.review("r").unwrap(), reviewed);
+    assert_eq!(store.review_marks("r").unwrap(), ["v-a.rs"]);
+    assert!(store
+        .begin_review_story("w", "v", StoryMode::Rewrite, &at(2))
+        .unwrap());
 }
 
 #[test]
@@ -447,4 +485,159 @@ fn every_discussion_has_one_owner_and_goes_only_with_it(tc: hegel::TestCase) {
         expected.sort();
         assert_eq!(conversations, expected);
     }
+}
+
+fn story(title: &str) -> FinishedStory {
+    FinishedStory {
+        model: Some("model".into()),
+        story: Story {
+            title: title.into(),
+            explanation: String::new(),
+            chapters: Vec::new(),
+        },
+    }
+}
+
+/// A store with review `r` at revision `v1`.
+fn reviewed(dir: &TempDir) -> LocalChatStore {
+    let store = store(dir);
+    store
+        .create_review(&new_review("r", "p", "b"), &new_revision("v1"), &at(1))
+        .unwrap();
+    store
+}
+
+#[test]
+fn a_version_6_database_opens_with_its_discussions_and_takes_a_story() {
+    let dir = TempDir::new().unwrap();
+    let before = reviewed(&dir);
+    before.set_review_mark("r", "v1-a.rs", true).unwrap();
+    let id = new_review_discussion_id();
+    before
+        .create_review_discussion(
+            NewReviewDiscussion {
+                id: &id,
+                review_id: "r",
+                anchor: &anchor("v1"),
+                question: "Why?",
+            },
+            &at(2),
+        )
+        .unwrap();
+    before.ensure_conversation(&id, "claude", &at(2)).unwrap();
+    let review = before.review("r").unwrap();
+    let discussions = before.review_discussions("r").unwrap();
+    assert_eq!(discussions.len(), 1);
+    drop(before);
+    let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
+    conn.execute_batch(
+        "DROP TABLE review_story_writes;
+         DROP TABLE review_stories;
+         PRAGMA user_version = 6;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = store(&dir);
+
+    assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert_eq!(store.review("r").unwrap(), review);
+    assert_eq!(store.review_marks("r").unwrap(), ["v1-a.rs"]);
+    assert_eq!(store.review_discussions("r").unwrap(), discussions);
+    for (write, mode) in [("w1", StoryMode::Rewrite), ("w2", StoryMode::Fit)] {
+        assert!(store.begin_review_story(write, "v1", mode, &at(3)).unwrap());
+        assert!(store
+            .finish_review_story(write, &story(write), &at(4))
+            .unwrap());
+    }
+
+    // Two holders, one revision: the review takes both along.
+    assert!(store.delete_review("r").unwrap());
+    assert_eq!(store.review_story("r").unwrap(), None);
+    assert_eq!(store.review_discussion(&id).unwrap(), None);
+    assert!(store.get_conversation(&id).unwrap().is_none());
+}
+
+#[test]
+fn a_story_replaces_the_last_and_holds_the_revision_it_tells() {
+    let dir = TempDir::new().unwrap();
+    let store = reviewed(&dir);
+    let begin =
+        |write: &str, revision: &str, mode| store.begin_review_story(write, revision, mode, &at(2));
+    let revisions = || -> Vec<String> {
+        store.prune_review_revisions("r", &at(59)).unwrap();
+        let kept = store.review_revisions("r").unwrap();
+        kept.into_iter().map(|revision| revision.id).collect()
+    };
+
+    assert!(begin("w1", "v1", StoryMode::Rewrite).unwrap());
+    assert!(!begin("w2", "v1", StoryMode::Fit).unwrap(), "one at a time");
+    let write = store.review_story_write("r").unwrap().unwrap();
+    assert_eq!((write.id.as_str(), write.mode), ("w1", StoryMode::Rewrite));
+    for revision in ["v2", "v3"] {
+        store
+            .add_review_revision("r", &new_revision(revision), &at(3))
+            .unwrap();
+    }
+    assert_eq!(revisions(), ["v1", "v3"], "the one being read stays");
+    assert!(store
+        .finish_review_story("w1", &story("one"), &at(4))
+        .unwrap());
+
+    let kept = store.review_story("r").unwrap().unwrap();
+    assert_eq!(
+        (kept.revision_id.as_str(), kept.story.title.as_str()),
+        ("v1", "one")
+    );
+    assert_eq!(store.review_story_write("r").unwrap(), None);
+    assert_eq!(revisions(), ["v1", "v3"]);
+
+    assert!(begin("w3", "v3", StoryMode::Fit).unwrap());
+    assert!(store
+        .finish_review_story("w3", &story("two"), &at(5))
+        .unwrap());
+    assert_eq!(store.review_story("r").unwrap().unwrap().story.title, "two");
+    assert_eq!(revisions(), ["v3"], "nothing tells the first any more");
+
+    store.delete_review("r").unwrap();
+    assert_eq!(store.review_story("r").unwrap(), None);
+}
+
+#[test]
+fn a_write_that_fails_or_is_interrupted_keeps_the_story_and_can_be_retried() {
+    let dir = TempDir::new().unwrap();
+    let store = reviewed(&dir);
+    let begin = |write: &str| {
+        let begun = store.begin_review_story(write, "v1", StoryMode::Rewrite, &at(2));
+        assert!(begun.unwrap());
+    };
+    begin("w1");
+    store
+        .finish_review_story("w1", &story("kept"), &at(3))
+        .unwrap();
+    let kept = store.review_story("r").unwrap();
+
+    begin("w2");
+    assert!(store.fail_review_story("w2", "no model").unwrap());
+    let error = store.review_story_write("r").unwrap().unwrap().error;
+    assert_eq!(error.as_deref(), Some("no model"));
+    assert!(!store
+        .finish_review_story("w2", &story("late"), &at(4))
+        .unwrap());
+
+    begin("w3");
+    store.interrupt_review_stories("stopped").unwrap();
+    let error = store.review_story_write("r").unwrap().unwrap().error;
+    assert_eq!(error.as_deref(), Some("stopped"));
+
+    begin("w4");
+    assert!(store.cancel_review_story("r").unwrap());
+    assert!(!store.cancel_review_story("r").unwrap());
+    assert!(!store
+        .finish_review_story("w4", &story("late"), &at(4))
+        .unwrap());
+    assert_eq!(store.review_story_write("r").unwrap(), None);
+
+    assert_eq!(store.review_story("r").unwrap(), kept);
+    begin("w5");
 }
