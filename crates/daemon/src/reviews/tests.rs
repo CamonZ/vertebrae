@@ -251,6 +251,82 @@ async fn a_failed_fetch_leaves_nothing_behind() {
     assert_eq!(world.traces(), before);
 }
 
+fn listed(branches: &[ReviewBranch]) -> Vec<&str> {
+    branches.iter().map(|branch| branch.name.as_str()).collect()
+}
+
+#[tokio::test]
+async fn fetching_brings_new_remote_branches_and_drops_deleted_ones() {
+    let world = World::new();
+    let origin = world.root().join("origin.git");
+    let before = world.service.branches(PROJECT.into()).await.unwrap();
+    assert_eq!(listed(&before.local), ["feature", "main"]);
+    assert_eq!((listed(&before.remote), before.fetched_at), (vec![], None));
+
+    let fetched = world.service.fetch_branches(PROJECT.into()).await.unwrap();
+    // `main` is on the remote too, and listed once.
+    assert_eq!(listed(&fetched.local), ["feature", "main"]);
+    assert_eq!(listed(&fetched.remote), ["remote-only"]);
+    assert_eq!(fetched.remote[0].remote.as_deref(), Some("origin"));
+    assert!(fetched.fetched_at.is_some());
+
+    git(&origin, &["branch", "-m", "remote-only", "renamed"]);
+    let again = world.service.fetch_branches(PROJECT.into()).await.unwrap();
+    assert_eq!(listed(&again.remote), ["renamed"]);
+    assert_eq!(listed(&again.local), ["feature", "main"]);
+    let opened = world.open("renamed").await.unwrap();
+    assert!(path_of(&opened).exists());
+}
+
+#[tokio::test]
+async fn a_failed_fetch_keeps_the_list_and_when_it_was_fetched() {
+    let world = World::new();
+    let fetched = world.service.fetch_branches(PROJECT.into()).await.unwrap();
+    fs::rename(world.root().join("origin.git"), world.root().join("away")).unwrap();
+
+    let error = world
+        .service
+        .fetch_branches(PROJECT.into())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), "fetch_failed", "{error}");
+    assert!(
+        error.to_string().starts_with("Could not fetch from origin"),
+        "{error}"
+    );
+    assert_eq!(
+        world.service.branches(PROJECT.into()).await.unwrap(),
+        fetched
+    );
+}
+
+#[tokio::test]
+async fn a_branch_is_measured_against_its_reviews_base() {
+    let world = World::new();
+    git(&world.app(), &["checkout", "-q", "feature"]);
+    write(&world.app(), "b.txt", "b\n");
+    commit(&world.app(), "b");
+    write(&world.app(), "c.txt", "c\n");
+    let measure = || {
+        world
+            .service
+            .measure_branch(PROJECT.into(), "feature".into(), None)
+    };
+
+    let size = measure().await.unwrap();
+    assert_eq!((size.files, size.uncommitted), (2, 1));
+
+    let request = OpenReviewRequest {
+        branch: "feature".into(),
+        base: Some("feature".into()),
+        ..OpenReviewRequest::default()
+    };
+    world.service.open(PROJECT.into(), request).await.unwrap();
+    let size = measure().await.unwrap();
+    assert_eq!((size.files, size.uncommitted), (1, 1));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_failed_checkout_leaves_nothing_behind() {

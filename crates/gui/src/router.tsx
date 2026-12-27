@@ -12,11 +12,15 @@ import {
   SettingsPage,
   DaemonsPage,
   FlowPlayerDevPage,
+  NewReviewPage,
+  ReviewsPage,
+  ReviewStandIn,
   ThinkingLinesGalleryPage,
 } from "./pages";
 import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { GuardedRoute, MachineGuard } from "./machineSetup/FirstRun";
 import { DEV_FLOWS_PATH, THINKING_LINES_GALLERY_PATH } from "./devRoutes";
+import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "./reviewRoutes";
 import { useRunChatDeepLink } from "./hooks/useRunChatDeepLink";
 
 function RootLayout() {
@@ -71,6 +75,14 @@ export const appRoutes: RouteObject[] = [
           </GuardedRoute>
         ),
       },
+      ...[
+        { path: REVIEWS_PATH, element: <ReviewsPage /> },
+        { path: NEW_REVIEW_PATH, element: <NewReviewPage /> },
+        { path: reviewPath(":reviewId"), element: <ReviewStandIn /> },
+      ].map(({ path, element }) => ({
+        path: path.slice(1),
+        element: <GuardedRoute>{element}</GuardedRoute>,
+      })),
       {
         path: "settings",
         element: (

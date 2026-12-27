@@ -1361,6 +1361,7 @@ shortcuts and the command palette:
 | Artifacts | ⌘3 |
 | Workflows (the Atlas page) | ⌘4 |
 | Conversations (the chat) | ⌘5 |
+| Reviews | ⌘6 |
 | Daemons | none |
 | Settings | ⌘, |
 

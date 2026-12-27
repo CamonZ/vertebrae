@@ -114,6 +114,21 @@ async fn reviews_are_served_and_their_changes_pushed() {
     };
     next("subscribed").await;
 
+    let project = json!({ "project_id": "p1" });
+    let branches = rpc(&server, "list_review_branches", project.clone()).await;
+    let branches = &branches["data"]["value"];
+    assert_eq!(branches["local"][0]["name"], "feature");
+    assert_eq!(branches["fetched_at"], json!(null));
+    let fetched = rpc(&server, "fetch_review_branches", project).await;
+    assert_eq!(fetched["data"]["value"]["local"], branches["local"]);
+    assert!(fetched["data"]["value"]["fetched_at"].is_string());
+    let size = json!({ "project_id": "p1", "branch": "feature", "remote": null });
+    let size = rpc(&server, "measure_review_branch", size).await;
+    assert_eq!(
+        size["data"]["value"],
+        json!({ "files": 0, "chunks": 0, "uncommitted": 0 })
+    );
+
     let opened = rpc(
         &server,
         "open_review",
@@ -170,6 +185,9 @@ fn the_typescript_export_has_the_review_types() {
 
     for name in [
         "BranchReview",
+        "BranchSize",
+        "ReviewBranch",
+        "ReviewBranches",
         "BranchReviewDetail",
         "BranchReviewChanged",
         "OpenReviewRequest",

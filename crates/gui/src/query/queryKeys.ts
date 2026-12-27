@@ -121,6 +121,23 @@ export const queryKeys = {
     task: (scope: ProjectScope | null, taskId: string) =>
       [...queryKeys.artifacts.tasks(scope), taskId] as const,
   },
+  reviews: {
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "reviews"] as const,
+    list: (scope: ProjectScope | null) =>
+      [...queryKeys.reviews.all(scope), "list"] as const,
+    detail: (scope: ProjectScope | null, id: string) =>
+      [...queryKeys.reviews.all(scope), "detail", id] as const,
+  },
+  /** Apart from `reviews`: a review that changes does not change these. */
+  reviewBranches: {
+    list: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "reviewBranches", "list"] as const,
+    sizes: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "reviewBranches", "size"] as const,
+    size: (scope: ProjectScope | null, branch: string, remote: string | null) =>
+      [...queryKeys.reviewBranches.sizes(scope), branch, remote] as const,
+  },
   workflows: {
     all: (scope: ProjectScope | null) =>
       [...queryKeys.project(scope), "workflows"] as const,

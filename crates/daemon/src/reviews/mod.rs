@@ -8,6 +8,7 @@
 //! Changes to one branch's review happen one at a time, and run to the end
 //! even when the caller stops waiting, so none is left half done.
 
+mod branches;
 mod checkout;
 mod error;
 mod git;
@@ -32,6 +33,7 @@ use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
 use vertebrae_worktree_changes::chunks::{ChangeChunk, chunks};
 use vertebrae_worktree_changes::git::{GitError, Limits, status};
 
+pub use branches::{ReviewBranch, ReviewBranches};
 pub use error::ReviewError;
 use error::blocking;
 use locks::{Locks, Turn};

@@ -1,6 +1,9 @@
 export { AttentionPage } from "./AttentionPage";
 export { TasksPage } from "./TasksPage";
 export { ArtifactsPage } from "./ArtifactsPage";
+export { NewReviewPage } from "./reviews/NewReviewPage";
+export { ReviewsPage } from "./reviews/ReviewsPage";
+export { ReviewStandIn } from "./reviews/ReviewStandIn";
 export { SettingsPage } from "./SettingsPage";
 export { DaemonsPage } from "./DaemonsPage";
 export { FlowPlayerDevPage } from "./FlowPlayerDevPage";

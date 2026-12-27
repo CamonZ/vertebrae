@@ -220,6 +220,25 @@ async fn fetch(main: &Path, remote: &str, branch: &str) -> Result<(), ReviewErro
     })
 }
 
+/// Fetch every branch of `remote`, and forget those it no longer has. The
+/// refspec is named so that nothing outside `refs/remotes/<remote>` changes,
+/// whatever the user configured.
+pub(super) async fn fetch_all(main: &Path, remote: &str) -> Result<(), String> {
+    let refspec = format!("+refs/heads/*:refs/remotes/{remote}/*");
+    let args = [
+        "fetch",
+        "--quiet",
+        "--prune",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--",
+        remote,
+        &refspec,
+    ];
+
+    git::run(main, FETCH_LIMIT, args).await
+}
+
 /// Make the local branch. Creating it is what claims the name: git fails if
 /// someone else made it meanwhile.
 async fn track(main: &Path, remote: &str, branch: &str) -> Result<MadeBranch, ReviewError> {

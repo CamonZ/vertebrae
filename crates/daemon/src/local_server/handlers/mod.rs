@@ -994,6 +994,17 @@ async fn dispatch_inner(
             github::forget_local_review_stories(pr).await
         }
         LocalServerRequest::ListReviews { project_id } => reviews::list(state, project_id).await,
+        LocalServerRequest::ListReviewBranches { project_id } => {
+            reviews::branches(state, project_id).await
+        }
+        LocalServerRequest::FetchReviewBranches { project_id } => {
+            reviews::fetch_branches(state, project_id).await
+        }
+        LocalServerRequest::MeasureReviewBranch {
+            project_id,
+            branch,
+            remote,
+        } => reviews::measure_branch(state, project_id, branch, remote).await,
         LocalServerRequest::OpenReview {
             project_id,
             request,

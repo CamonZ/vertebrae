@@ -458,8 +458,10 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
 through the local server (`list_reviews`, `open_review`, `get_review`,
-`delete_review`, `remove_review_worktree`, and the `branch_review_changed`
-event). A project has one review per branch, and opening it again returns it.
+`delete_review`, `remove_review_worktree`, `list_review_branches`,
+`fetch_review_branches`, `measure_review_branch`, and the
+`branch_review_changed` event). A project has one review per branch, and opening
+it again returns it.
 
 - **Revisions** hold the merge base, HEAD, a snapshot of uncommitted work and
   the walk's chunks (`crates/worktree-changes`: `capture`, `chunks`). The
@@ -471,6 +473,12 @@ event). A project has one review per branch, and opening it again returns it.
 - **Snapshots** are commits made with an in-memory index, so the user's index
   and files are untouched. `refs/vertebrae/reviews/<review>/<revision>` keeps
   them from `git gc`. Uncommitted files over 16 MiB are listed, not copied.
+- **Branches to choose from.** A branch that is both local and on a remote is
+  listed once, as local. Listing reads only refs; the size of each change is
+  measured per branch, on request. Fetching covers every remote, drops
+  remote-tracking refs of branches deleted there, and writes nothing else but
+  `vertebrae-fetched` in the common git directory: its time is when the remotes
+  were last fetched, because git empties `FETCH_HEAD` when a fetch fails.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<repository>-<ticket short id>` when the branch names a ticket

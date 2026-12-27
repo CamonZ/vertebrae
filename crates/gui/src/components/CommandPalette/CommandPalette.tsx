@@ -94,6 +94,7 @@ const NAV_KEYWORDS: Record<AppDestinationId, string> = {
   daemons: "fleet workers",
   design: "atlas design steps factories",
   chat: "conversations chats",
+  reviews: "changes branches diff code review",
   settings: "preferences providers",
 };
 

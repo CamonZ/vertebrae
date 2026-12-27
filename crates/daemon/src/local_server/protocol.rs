@@ -72,6 +72,7 @@ use vertebrae_sacrum_realtime::projections::ProjectedEvent;
 use vertebrae_sacrum_realtime::types::{CatalogChange, CatalogEvent, Daemon, ReviewThreadChange};
 use vertebrae_syntax::{ActivityAnalysis, ActivityInput};
 use vertebrae_worktree_changes::{
+    branches::BranchSize,
     comparison::{
         ComparisonChoice, ComparisonRequest, ComparisonSnapshot, WorktreeChange, WorktreeChanges,
     },
@@ -85,7 +86,8 @@ use vertebrae_worktree_changes::{
 
 use crate::host::WorkflowHostState;
 use crate::reviews::{
-    BranchReview, BranchReviewChanged, BranchReviewDetail, OpenReviewRequest, WorktreeRemoval,
+    BranchReview, BranchReviewChanged, BranchReviewDetail, OpenReviewRequest, ReviewBranches,
+    WorktreeRemoval,
 };
 
 /// Current local-server wire protocol version.
@@ -1462,6 +1464,21 @@ pub enum LocalServerRequest {
     ListReviews {
         project_id: String,
     },
+    /// The branches a review can start from, as of the last fetch.
+    ListReviewBranches {
+        project_id: String,
+    },
+    /// Fetch every remote, then list the branches.
+    FetchReviewBranches {
+        project_id: String,
+    },
+    /// How much a branch changes; `remote` names where it is when it is not
+    /// local.
+    MeasureReviewBranch {
+        project_id: String,
+        branch: String,
+        remote: Option<String>,
+    },
     /// The project's review of a branch, made if there is none, with the
     /// branch checked out.
     OpenReview {
@@ -1565,6 +1582,8 @@ pub enum LocalServerResult {
     ToolActivityAnalyses(Vec<Option<ActivityAnalysis>>),
     ToolOperationClassifications(Vec<Vec<String>>),
     LocalChatProjectHistory(LocalChatProjectHistory),
+    ReviewBranches(ReviewBranches),
+    BranchSize(BranchSize),
     BranchReviews(Vec<BranchReview>),
     BranchReview(Box<BranchReview>),
     BranchReviewDetail(Box<BranchReviewDetail>),

@@ -25,6 +25,32 @@ pub(super) async fn list(state: &LocalServerState, project_id: String) -> Handle
     Ok(LocalServerResult::BranchReviews(reviews))
 }
 
+pub(super) async fn branches(state: &LocalServerState, project_id: String) -> Handled {
+    let branches = service(state)?.branches(project_id).await.map_err(failed)?;
+
+    Ok(LocalServerResult::ReviewBranches(branches))
+}
+
+pub(super) async fn fetch_branches(state: &LocalServerState, project_id: String) -> Handled {
+    let fetched = service(state)?.fetch_branches(project_id).await;
+
+    Ok(LocalServerResult::ReviewBranches(fetched.map_err(failed)?))
+}
+
+pub(super) async fn measure_branch(
+    state: &LocalServerState,
+    project_id: String,
+    branch: String,
+    remote: Option<String>,
+) -> Handled {
+    let size = service(state)?
+        .measure_branch(project_id, branch, remote)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::BranchSize(size))
+}
+
 pub(super) async fn open(
     state: &LocalServerState,
     project_id: String,

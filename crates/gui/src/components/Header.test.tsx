@@ -91,6 +91,7 @@ describe("Header (title bar)", () => {
   it.each([
     ["/tasks", "Tasks", true],
     ["/artifacts", "Artifacts", true],
+    ["/reviews/new", "Reviews", true],
     ["/daemons", "Daemons", true],
     ["/attention", "Attention", true],
     ["/design", "Workflows", true],

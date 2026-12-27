@@ -1,0 +1,146 @@
+/* Reviews, New review and a review: flat one-line rows in fixed columns. */
+.reviews-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) 5rem 6rem;
+  gap: var(--s-3);
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--s-5);
+}
+
+.reviews-choice {
+  grid-template-columns: minmax(0, 1fr) 17rem 6rem 11rem;
+}
+
+.reviews-file {
+  grid-template-columns: minmax(0, 1fr) 6rem;
+}
+
+.reviews-row:not(.reviews-columns):hover {
+  background: var(--color-bg-hover);
+}
+
+.reviews-row > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reviews-row > span {
+  color: var(--fg-mute);
+  font-size: var(--text-secondary);
+}
+
+.reviews-row-title {
+  color: var(--fg);
+  font-size: var(--text-content);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The title's target is the whole row. */
+.reviews-row-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.reviews-row-title[aria-disabled] {
+  color: var(--fg-mute);
+  cursor: default;
+}
+
+.reviews-branch-name {
+  font-family: var(--mono);
+  font-size: var(--text-secondary);
+}
+
+.reviews-row > .reviews-data {
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+}
+
+.reviews-row > .reviews-end {
+  text-align: right;
+}
+
+.reviews-columns {
+  min-height: 32px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reviews-columns > span {
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+
+.tasks-v2 .reviews-head {
+  flex-direction: row;
+  align-items: center;
+}
+
+.reviews-head h1 {
+  overflow: hidden;
+  font-family: var(--sans);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reviews-head > .reviews-search {
+  max-width: 28rem;
+  margin-left: auto;
+}
+
+.reviews-group {
+  padding: var(--s-4) var(--s-5) var(--s-1);
+  color: var(--fg-soft);
+  font-family: var(--sans);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.reviews-remote {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding-right: var(--s-5);
+}
+
+.reviews-remote > .reviews-group {
+  margin-right: auto;
+}
+
+.reviews-remote-name {
+  color: var(--fg-mute);
+  font-weight: 400;
+}
+
+.reviews-meta {
+  color: var(--fg-mute);
+  font-size: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.reviews-quiet {
+  padding: var(--s-2) var(--s-5);
+  color: var(--fg-mute);
+  font-size: var(--text-content);
+}
+
+.reviews-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-5);
+  background: var(--err-wash);
+  color: var(--err);
+  font-size: var(--text-secondary);
+}
