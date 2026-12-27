@@ -68,6 +68,20 @@ fn the_remotes_default_branch_pointer_is_no_branch() {
 }
 
 #[test]
+fn remotes_are_named_without_reading_branches() {
+    let fixture = Fixture::new();
+    fixture.git(&["remote", "add", "origin", "nowhere"]);
+    fixture.git(&["remote", "add", "team/fork", "nowhere"]);
+    // Whatever reads the refs now fails.
+    std::fs::write(fixture.root().join(".git/packed-refs"), "not a ref\n").unwrap();
+    assert!(branches(fixture.root()).is_err());
+
+    let found = remotes(fixture.root()).unwrap();
+
+    assert_eq!(found, ["origin", "team/fork"]);
+}
+
+#[test]
 fn the_last_committed_to_comes_first() {
     let fixture = Fixture::new();
     let later = "2099-01-01T00:00:00Z";
