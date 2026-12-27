@@ -31,6 +31,11 @@ use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
 use vertebrae_chat_runtime::replay::{
     LoadLocalChatSessionReplayInput, LoadLocalChatSessionReplayOutput, LocalChatChildSession,
 };
+use vertebrae_chat_runtime::store::{
+    ChatDraftSaveOutcome, ChatWorkspaceSaveOutcome, ChatWorkspaceScope, ClearChatDraftInput,
+    PersistedChatDraft, PersistedChatWorkspaceSnapshot, PersistedProjectScope,
+    PersistedWorkspacePane, SaveChatDraftInput, SaveChatWorkspaceInput,
+};
 use vertebrae_chat_runtime::title_inference::{
     InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
 };
@@ -1153,6 +1158,25 @@ pub enum LocalServerRequest {
         #[serde(default)]
         session: Option<Box<LocalChatSessionIndexEntry>>,
     },
+    LoadChatWorkspace {
+        scope: ChatWorkspaceScope,
+    },
+    SaveChatWorkspace {
+        input: SaveChatWorkspaceInput,
+    },
+    LoadChatDrafts {
+        scope: ChatWorkspaceScope,
+    },
+    LoadChatDraftRevisions {
+        scope: ChatWorkspaceScope,
+    },
+    SaveChatDraft {
+        input: SaveChatDraftInput,
+    },
+    ClearChatDraft {
+        input: ClearChatDraftInput,
+    },
+    FlushChatPersistence,
     LoadLocalChatAnnotations {
         session_id: String,
     },
@@ -1499,6 +1523,11 @@ pub enum LocalServerResult {
     InferredSessionTitle(InferLocalChatSessionTitleOutput),
     HistoryRead(HistoryRead),
     LocalChatSessionIndex(Vec<LocalChatSessionIndexEntry>),
+    ChatWorkspaceSnapshot(Option<PersistedChatWorkspaceSnapshot>),
+    ChatWorkspaceSaveOutcome(ChatWorkspaceSaveOutcome),
+    ChatDrafts(Vec<PersistedChatDraft>),
+    ChatDraftRevisions(BTreeMap<String, u64>),
+    ChatDraftSaveOutcome(ChatDraftSaveOutcome),
     LocalChatAnnotations(Vec<LocalChatAnnotation>),
     LocalChatChildSessions(Vec<LocalChatChildSession>),
     LocalChatSessionReplay(LoadLocalChatSessionReplayOutput),
@@ -1841,6 +1870,16 @@ fn register_chat_rpc_types(types: &mut specta::TypeCollection) {
     types.register::<HistoryRead>();
     types.register::<LocalChatSessionIndexEntry>();
     types.register::<SaveLocalChatSessionIndexInput>();
+    types.register::<PersistedProjectScope>();
+    types.register::<PersistedWorkspacePane>();
+    types.register::<ChatWorkspaceScope>();
+    types.register::<PersistedChatWorkspaceSnapshot>();
+    types.register::<SaveChatWorkspaceInput>();
+    types.register::<ChatWorkspaceSaveOutcome>();
+    types.register::<PersistedChatDraft>();
+    types.register::<SaveChatDraftInput>();
+    types.register::<ClearChatDraftInput>();
+    types.register::<ChatDraftSaveOutcome>();
     types.register::<LocalChatAnnotation>();
     types.register::<LoadLocalChatSessionReplayInput>();
     types.register::<LoadLocalChatSessionReplayOutput>();

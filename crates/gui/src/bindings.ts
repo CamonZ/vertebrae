@@ -1046,6 +1046,48 @@ async saveLocalChatQueue(sessionId: string, session: LocalChatSessionIndexEntry 
     return await localServerRpcResult("save_local_chat_queue", { session_id: sessionId, session: session }) as Promise<Result<null, CommandError>>;
 },
 /**
+ * Load the persisted chat workspace layout for an account and workspace.
+ */
+async loadChatWorkspace(scope: ChatWorkspaceScope) : Promise<Result<PersistedChatWorkspaceSnapshot | null, CommandError>> {
+    return await localServerRpcResult("load_chat_workspace", { scope: scope }) as Promise<Result<PersistedChatWorkspaceSnapshot | null, CommandError>>;
+},
+/**
+ * Atomically persist the ordered chat workspace layout with a monotonic revision fence.
+ */
+async saveChatWorkspace(input: SaveChatWorkspaceInput) : Promise<Result<ChatWorkspaceSaveOutcome, CommandError>> {
+    return await localServerRpcResult("save_chat_workspace", { input: input }) as Promise<Result<ChatWorkspaceSaveOutcome, CommandError>>;
+},
+/**
+ * Load all non-empty composer drafts for an account and workspace.
+ */
+async loadChatDrafts(scope: ChatWorkspaceScope) : Promise<Result<PersistedChatDraft[], CommandError>> {
+    return await localServerRpcResult("load_chat_drafts", { scope: scope }) as Promise<Result<PersistedChatDraft[], CommandError>>;
+},
+/**
+ * Load the highest persisted draft revision per conversation (including cleared tombstones).
+ */
+async loadChatDraftRevisions(scope: ChatWorkspaceScope) : Promise<Result<Partial<{ [key in string]: number }>, CommandError>> {
+    return await localServerRpcResult("load_chat_draft_revisions", { scope: scope }) as Promise<Result<Partial<{ [key in string]: number }>, CommandError>>;
+},
+/**
+ * Save a conversation's draft text and durable attachment references with a revision fence.
+ */
+async saveChatDraft(input: SaveChatDraftInput) : Promise<Result<ChatDraftSaveOutcome, CommandError>> {
+    return await localServerRpcResult("save_chat_draft", { input: input }) as Promise<Result<ChatDraftSaveOutcome, CommandError>>;
+},
+/**
+ * Clear a conversation's draft by writing a revision-fenced tombstone.
+ */
+async clearChatDraft(input: ClearChatDraftInput) : Promise<Result<ChatDraftSaveOutcome, CommandError>> {
+    return await localServerRpcResult("clear_chat_draft", { input: input }) as Promise<Result<ChatDraftSaveOutcome, CommandError>>;
+},
+/**
+ * Flush and checkpoint SQLite chat workspace and draft persistence before restart.
+ */
+async flushChatPersistence() : Promise<Result<null, CommandError>> {
+    return await localServerRpcResult("flush_chat_persistence", undefined) as Promise<Result<null, CommandError>>;
+},
+/**
  * Return only outstanding queues. These snapshots can restore a paused
  * conversation even when its normal catalog row is temporarily inaccessible.
  */
@@ -3341,6 +3383,16 @@ url: string;
  * Whether a non-empty API token is configured.
  */
 has_token: boolean }
+export type ChatWorkspaceScope = { account_id: string; workspace_id: string }
+export type PersistedProjectScope = { connection_id: string; project_id: string }
+export type PersistedWorkspacePane = { kind: "local"; id: string; session_id: string } | { kind: "run"; id: string; task_id: string; run_id: string; focus_thread_id?: string | null; scope?: PersistedProjectScope | null }
+export type PersistedChatWorkspaceSnapshot = { order: PersistedWorkspacePane[]; active_id: string | null; panel_open: boolean; revision: number; updated_at: string }
+export type SaveChatWorkspaceInput = { account_id: string; workspace_id: string; order: PersistedWorkspacePane[]; active_id: string | null; panel_open: boolean; revision: number; updated_at: string }
+export type ChatWorkspaceSaveOutcome = { applied: boolean; revision: number }
+export type PersistedChatDraft = { account_id: string; workspace_id: string; conversation_id: string; text: string; attachments: JsonValue[]; revision: number; updated_at: string }
+export type SaveChatDraftInput = { account_id: string; workspace_id: string; conversation_id: string; text: string; attachments: JsonValue[]; revision: number; updated_at: string }
+export type ClearChatDraftInput = { account_id: string; workspace_id: string; conversation_id: string; revision: number; updated_at: string }
+export type ChatDraftSaveOutcome = { applied: boolean; revision: number }
 export type SaveLocalChatSessionIndexInput = { sessions: LocalChatSessionIndexEntry[]; deletedIds?: string[]; changedIds?: string[] | null }
 export type SaveOutcome = { kind: "saved"; revision: string } |
 /**

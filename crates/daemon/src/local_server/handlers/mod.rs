@@ -446,6 +446,19 @@ async fn dispatch_inner(
             session_id,
             session,
         } => chat::save_queue(state, session_id, session.map(|s| *s)).await,
+        LocalServerRequest::LoadChatWorkspace { scope } => {
+            chat::load_chat_workspace(state, scope).await
+        }
+        LocalServerRequest::SaveChatWorkspace { input } => {
+            chat::save_chat_workspace(state, input).await
+        }
+        LocalServerRequest::LoadChatDrafts { scope } => chat::load_chat_drafts(state, scope).await,
+        LocalServerRequest::LoadChatDraftRevisions { scope } => {
+            chat::load_chat_draft_revisions(state, scope).await
+        }
+        LocalServerRequest::SaveChatDraft { input } => chat::save_chat_draft(state, input).await,
+        LocalServerRequest::ClearChatDraft { input } => chat::clear_chat_draft(state, input).await,
+        LocalServerRequest::FlushChatPersistence => chat::flush_chat_persistence(state).await,
         LocalServerRequest::LoadLocalChatAnnotations { session_id } => {
             chat::load_annotations(state, session_id).await
         }

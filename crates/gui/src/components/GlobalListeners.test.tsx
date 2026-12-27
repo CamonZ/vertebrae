@@ -17,9 +17,16 @@ const mockUsePipelineSummarySync = vi.fn();
 const mockUseLocalChatEventRouter = vi.fn();
 const mockUseGateChatSync = vi.fn();
 const mockUseChatCatalogSync = vi.fn();
+const mockUseChatWorkspacePersistence = vi.fn();
 
 vi.mock("../hooks/useCatalogProjection", () => ({
   useCatalogProjection: () => mockUseChatCatalogSync(),
+}));
+
+vi.mock("../hooks/useChatWorkspacePersistence", () => ({
+  useChatWorkspacePersistence: () => {
+    mockUseChatWorkspacePersistence();
+  },
 }));
 
 vi.mock("../hooks", () => ({
@@ -72,6 +79,7 @@ describe("GlobalListeners", () => {
     render(<GlobalListeners />);
 
     expect(mockUseTaskChangeListener).toHaveBeenCalled();
+    expect(mockUseChatWorkspacePersistence).toHaveBeenCalled();
     expect(mockUseArtifactChangeListener).toHaveBeenCalled();
     expect(mockUseDaemonChangeListener).toHaveBeenCalled();
     expect(mockUseTaskRunChangeListener).toHaveBeenCalled();

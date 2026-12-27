@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -146,6 +146,53 @@ CREATE TABLE IF NOT EXISTS quarantined_records (
 );
 "#;
 
+const SCHEMA_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS chat_workspace_state (
+    account_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    active_pane_id TEXT,
+    panel_open INTEGER NOT NULL DEFAULT 0,
+    is_initialized INTEGER NOT NULL DEFAULT 1,
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (account_id, workspace_id)
+);
+
+CREATE TABLE IF NOT EXISTS chat_workspace_panes (
+    account_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    pane_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('local', 'run')),
+    session_id TEXT,
+    task_id TEXT,
+    run_id TEXT,
+    focus_thread_id TEXT,
+    scope_connection_id TEXT,
+    scope_project_id TEXT,
+    PRIMARY KEY (account_id, workspace_id, pane_id),
+    UNIQUE (account_id, workspace_id, position),
+    FOREIGN KEY (account_id, workspace_id)
+        REFERENCES chat_workspace_state (account_id, workspace_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_workspace_panes_order
+    ON chat_workspace_panes (account_id, workspace_id, position);
+
+CREATE TABLE IF NOT EXISTS chat_composer_drafts (
+    account_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    attachments_json TEXT NOT NULL DEFAULT '[]',
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (account_id, workspace_id, conversation_id)
+);
+"#;
+
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
@@ -175,6 +222,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         let tx = conn.transaction()?;
         tx.execute_batch("ALTER TABLE conversations ADD COLUMN catalog_metadata_json TEXT;")?;
         tx.pragma_update(None, "user_version", 2_u32)?;
+        tx.commit()?;
+    }
+
+    if current < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA_V3)?;
+        tx.pragma_update(None, "user_version", 3_u32)?;
         tx.commit()?;
     }
 

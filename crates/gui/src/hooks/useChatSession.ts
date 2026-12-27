@@ -14,8 +14,10 @@ import { chatView } from "./localChatView";
 const STANDBY_SETTLE_MS = 250;
 
 export function useChatSession(sessionId: string) {
+  const [editedSessionId, setEditedSessionId] = useState<string | null>(null);
   const inputValue = useUIStore((s) => s.chatViews.drafts[sessionId] ?? "");
   const setInputValue = useCallback((text: string) => {
+    setEditedSessionId(text.trim() !== "" ? sessionId : null);
     useUIStore.getState().setDraft(sessionId, text);
   }, [sessionId]);
   const localChat = useLocalChat(sessionId);
@@ -26,7 +28,8 @@ export function useChatSession(sessionId: string) {
   const view = chatView(session, isActive, catalog);
   const { setSteering, ...steering } = useChatSteering(sessionId, session, view.canSteer, inputValue, setInputValue);
 
-  const startsAhead = view.shouldStartOrResume && inputValue.trim() !== "";
+  // Never prewarm an agent for a pre-existing/restored draft until the user edits it.
+  const startsAhead = view.shouldStartOrResume && editedSessionId === sessionId && inputValue.trim() !== "";
   const standbyLaunch = useMemo(() => (startsAhead && session ? sessionLaunchKey(session) : null), [startsAhead, session]);
   useEffect(() => {
     if (standbyLaunch === null) return;
