@@ -206,6 +206,12 @@ describe("SettingsPage", () => {
     expect(screen.getByTestId("settings-update-component-gui")).toHaveTextContent("0.1.0 → 0.2.0");
 
     await user.click(screen.getByTestId("settings-review-update"));
+    expect(screen.getByTestId("settings-update-interruption-warning")).toHaveTextContent(
+      /running chats and workflow steps may be interrupted/i
+    );
+    expect(screen.getByTestId("settings-review-update-approve")).toHaveTextContent(
+      "Update and Restart"
+    );
     await user.click(screen.getByTestId("settings-review-update-cancel"));
     expect(onApproveUpdate).not.toHaveBeenCalled();
 

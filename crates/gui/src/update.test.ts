@@ -17,11 +17,20 @@ import {
   createGuiUpdateScheduler,
   guiUpdateNotificationId,
   notifyGuiUpdateAvailable,
+  reconcileUpdateAfterRestart,
+  relaunchGuiApplication,
   resetGuiUpdateNotificationDeduplication,
+  resetUpdateRecoveryNotificationDeduplication,
   type GuiUpdateInfo,
   type LocalBackendUpdateInfo,
 } from "./update";
 import { useNotificationStore } from "./stores";
+
+const flushWorkspaceMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+
+vi.mock("./chat/chatWorkspacePersistence", () => ({
+  flushChatWorkspacePersistence: flushWorkspaceMock,
+}));
 
 vi.mock("@tauri-apps/plugin-updater", () => ({
   check: vi.fn(),
@@ -60,8 +69,10 @@ describe("GUI update checker", () => {
   beforeEach(() => {
     checkMock.mockReset();
     invokeMock.mockReset();
+    flushWorkspaceMock.mockClear();
     resetGuiUpdateState();
     resetGuiUpdateNotificationDeduplication();
+    resetUpdateRecoveryNotificationDeduplication();
     useNotificationStore.setState({ notifications: [], isPanelOpen: false });
   });
 
@@ -434,6 +445,177 @@ describe("GUI update checker", () => {
       status: "retryable_failure",
       result,
     });
+    expect(flushWorkspaceMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("prevents overlapping updates while one is applying", async () => {
+    const gate = deferred<{
+      transaction_id: string | null;
+      state: "deferred_relaunch";
+      progress: [];
+    }>();
+    invokeMock.mockReturnValueOnce(gate.promise);
+
+    const first = applyApprovedGuiUpdate({
+      channel: "release",
+      currentVersion: "0.1.0",
+      version: "0.2.0",
+    });
+    const second = await applyApprovedGuiUpdate({
+      channel: "release",
+      currentVersion: "0.1.0",
+      version: "0.2.0",
+    });
+
+    expect(second).toBeNull();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    gate.resolve({
+      transaction_id: null,
+      state: "deferred_relaunch",
+      progress: [],
+    });
+    await first;
+  });
+
+  it("flushes chat workspace persistence before apply and before relaunching", async () => {
+    const order: string[] = [];
+    flushWorkspaceMock.mockImplementation(() => {
+      order.push("flush");
+      return Promise.resolve();
+    });
+    invokeMock.mockImplementation((cmd: string) => {
+      order.push(cmd);
+      if (cmd === "apply_approved_component_update") {
+        return Promise.resolve({
+          transaction_id: "tx-123",
+          state: "deferred_relaunch",
+          channel: "release",
+          version: "0.2.0",
+          build: "abc1234",
+          progress: [],
+          compatibility: "compatible",
+          signature: "verified",
+          hash: "verified",
+          disk: "sufficient",
+          component_readiness: "ready",
+          daemon_service: "healthy",
+          recovery_action: null,
+          restart_forced: false,
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    await applyApprovedGuiUpdate({
+      channel: "release",
+      currentVersion: "0.1.0",
+      version: "0.2.0",
+      build: "abc1234",
+    });
+
+    expect(order).toEqual([
+      "flush",
+      "apply_approved_component_update",
+      "flush",
+      "relaunch_for_update",
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith("relaunch_for_update", {
+      transactionId: "tx-123",
+    });
+  });
+
+  it("surfaces actionable recovery without looping when automatic restart fails", async () => {
+    invokeMock
+      .mockResolvedValueOnce({
+        transaction_id: "tx-interrupted",
+        state: "deferred_relaunch",
+        channel: "release",
+        version: "0.2.0",
+        build: "abc1234",
+        progress: [],
+        compatibility: "compatible",
+        signature: "verified",
+        hash: "verified",
+        disk: "sufficient",
+        component_readiness: "ready",
+        daemon_service: "healthy",
+        recovery_action: null,
+        restart_forced: false,
+      })
+      .mockRejectedValueOnce(new Error("already consumed"));
+
+    const result = await applyApprovedGuiUpdate({
+      channel: "release",
+      currentVersion: "0.1.0",
+      version: "0.2.0",
+      build: "abc1234",
+    });
+
+    expect(flushWorkspaceMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(result?.recovery_action).toContain("Restart Vertebrae manually");
+    expect(result?.recovery_action).toContain("already consumed");
+  });
+
+  it("reconciles post-restart journal silently on healthy startup", async () => {
+    invokeMock.mockResolvedValueOnce(null);
+
+    await expect(
+      reconcileUpdateAfterRestart({
+        workspaceRestored: true,
+        ipcConnected: true,
+      })
+    ).resolves.toBeNull();
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("reconcile_update_after_restart", {
+      expectedVersion: null,
+      workspaceRestored: true,
+      ipcConnected: true,
+    });
+    expect(useNotificationStore.getState().notifications).toHaveLength(0);
+  });
+
+  it("surfaces actionable recovery notification on interrupted restart without relaunching", async () => {
+    const notice = {
+      transaction_id: "tx-interrupted-42",
+      phase: "manual",
+      message: "The previous update installed, but the automatic restart was interrupted.",
+      recovery_steps: ["Quit and reopen Vertebrae manually."],
+    };
+    invokeMock.mockResolvedValue(notice);
+
+    await expect(reconcileUpdateAfterRestart()).resolves.toEqual(notice);
+    await expect(reconcileUpdateAfterRestart()).resolves.toEqual(notice);
+
+    const notifications = useNotificationStore.getState().notifications;
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]?.type).toBe("warning");
+    expect(notifications[0]?.message).toContain("automatic restart was interrupted");
+    expect(notifications[0]?.message).toContain("Quit and reopen Vertebrae manually.");
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "relaunch_for_update",
+      expect.anything()
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith("relaunch_application");
+  });
+
+  it("flushes chat workspace persistence before manual relaunch", async () => {
+    const order: string[] = [];
+    flushWorkspaceMock.mockImplementationOnce(() => {
+      order.push("flush");
+      return Promise.resolve();
+    });
+    invokeMock.mockImplementationOnce((cmd: string) => {
+      order.push(cmd);
+      return Promise.resolve(null);
+    });
+
+    await relaunchGuiApplication();
+
+    expect(order).toEqual(["flush", "relaunch_application"]);
   });
 
   it("keeps valid and unavailable channel results separate", async () => {

@@ -158,6 +158,8 @@ pub struct DurableJournalRecord {
     pub launches: u8,
     pub ambiguous: bool,
     pub verified: bool,
+    #[serde(default)]
+    pub expected_version: Option<String>,
 }
 
 impl DurableJournalRecord {
@@ -174,6 +176,7 @@ impl DurableJournalRecord {
             launches: 0,
             ambiguous: false,
             verified: false,
+            expected_version: None,
         }
     }
 }
@@ -640,6 +643,26 @@ impl UpdateTransactionMachine {
         self.record_step("Drain")
     }
 
+    /// Roll back activated binaries and durably leave [`UpdatePhase::Installed`]
+    /// for a terminal phase when draining a detached daemon fails.
+    pub fn abort_after_drain_failure<Restore>(
+        &mut self,
+        restore_binaries: Restore,
+    ) -> Result<UpdatePhase, InstallerError>
+    where
+        Restore: FnOnce() -> Result<(), InstallerError>,
+    {
+        self.ensure_running("DrainRollback")?;
+        if restore_binaries().is_ok() {
+            self.state.durable.installed = 0;
+            self.state.durable.journal = UpdatePhase::Rolled;
+        } else {
+            self.state.durable.journal = UpdatePhase::Manual;
+        }
+        self.persist_and_record("Journal")?;
+        Ok(self.phase())
+    }
+
     /// Reserve one durable repair authorization (`Budget`) and invoke the OS
     /// service manager (`Repair`), bounded to [`MAX_REPAIR_TRIES`].
     ///
@@ -1074,6 +1097,9 @@ fn begin_approved_machine(
         None => None,
     };
     let mut machine = UpdateTransactionMachine::new(store, transaction_id, preconditions, trace)?;
+    if !result.version.is_empty() {
+        machine.state.durable.expected_version = Some(result.version.clone());
+    }
     machine.claim(1)?;
     machine.snapshot_workspace()?;
     machine.commit_prepared(false)?;
@@ -1107,13 +1133,41 @@ fn activate_and_verify_components(
     Ok(transaction)
 }
 
+fn drain_or_rollback_daemon(
+    ctx: &ApprovedUpdateContext,
+    machine: &mut UpdateTransactionMachine,
+    transaction: &BinaryTransaction,
+    callbacks: &mut ApprovedUpdateCallbacks<'_>,
+) -> Result<(), InstallerError> {
+    let drain_result = if ctx.daemon_changed && ctx.daemon_was_registered {
+        machine.drain_detached_daemon(|| (callbacks.drain_detached_daemon)())
+    } else {
+        machine.drain_detached_daemon(|| Ok(()))
+    };
+    let Err(error) = drain_result else {
+        return Ok(());
+    };
+    let terminal = machine.abort_after_drain_failure(|| transaction.rollback())?;
+    Err(if terminal == UpdatePhase::Rolled {
+        InstallerError::Update {
+            reason: format!("{error}; previous binaries were restored"),
+        }
+    } else {
+        InstallerError::Update {
+            reason: format!(
+                "{error}; managed component rollback also failed and requires manual recovery"
+            ),
+        }
+    })
+}
+
 fn handover_or_rollback_daemon(
     ctx: &ApprovedUpdateContext,
     machine: &mut UpdateTransactionMachine,
     transaction: &BinaryTransaction,
     callbacks: &mut ApprovedUpdateCallbacks<'_>,
 ) -> Result<DaemonLifecycleOutcome, InstallerError> {
-    machine.drain_detached_daemon(|| (callbacks.drain_detached_daemon)())?;
+    drain_or_rollback_daemon(ctx, machine, transaction, callbacks)?;
 
     if !(ctx.daemon_changed && ctx.daemon_was_registered) {
         let outcome = reconcile_daemon_service(
@@ -1241,6 +1295,168 @@ fn finalize_gui_and_reserve_restart(
     result.restart_forced = false;
     (callbacks.on_progress)(result);
     Ok(())
+}
+
+/// Actionable recovery notice surfaced when an update transaction was
+/// interrupted or failed post-restart verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UpdateRecoveryNotice {
+    pub transaction_id: String,
+    pub phase: String,
+    pub message: String,
+    pub recovery_steps: Vec<String>,
+}
+
+/// Atomically consume the durable GUI restart reservation at most once per
+/// update attempt (`Reserved` + `launches == 0` -> `Launched` + `launches == 1`).
+///
+/// Returns `Ok(true)` only for the single caller authorized to invoke the GUI
+/// relaunch. Subsequent callers, concurrent callers, or mismatched transaction
+/// IDs receive `Ok(false)` and must not restart the application.
+pub fn consume_restart_reservation(
+    journal_root: &Path,
+    expected_transaction_id: Option<&str>,
+) -> Result<bool, InstallerError> {
+    let mut store = UpdateJournalStore::open(journal_root)?;
+    store.try_acquire_claim_lock()?;
+    let Some(mut record) = store.load()? else {
+        return Ok(false);
+    };
+    if let Some(expected) = expected_transaction_id
+        && record.transaction_id != expected
+    {
+        return Ok(false);
+    }
+    if record.journal != UpdatePhase::Reserved || record.launches > 0 {
+        return Ok(false);
+    }
+    record.journal = UpdatePhase::Launched;
+    record.launches = 1;
+    store.persist(&record)?;
+    Ok(true)
+}
+
+/// Reconcile the durable update journal after the GUI restarts.
+///
+/// Never triggers an automatic relaunch.
+/// - `Launched` with matching version (when known), restored workspace, and
+///   connected IPC transitions durably to `Done` and returns `Ok(None)`.
+/// - `Launched` with a version mismatch, failed workspace restore, or failed
+///   IPC transitions durably to `Manual` with actionable recovery steps.
+/// - `Reserved` indicates an interrupted restart; marks `ambiguous = true` and
+///   transitions durably to `Manual` to prevent restart loops.
+fn reconcile_launched_journal(
+    store: &UpdateJournalStore,
+    record: &mut DurableJournalRecord,
+    versions: (&str, Option<&str>),
+    workspace_restored: bool,
+    ipc_connected: bool,
+) -> Result<Option<UpdateRecoveryNotice>, InstallerError> {
+    let (actual_gui_version, expected_version) = versions;
+    let version_ok = expected_version.is_none_or(|exp| exp == actual_gui_version);
+    if version_ok && workspace_restored && ipc_connected {
+        record.journal = UpdatePhase::Done;
+        store.persist(record)?;
+        return Ok(None);
+    }
+    let mut reasons = Vec::new();
+    if let Some(expected) = expected_version
+        && expected != actual_gui_version
+    {
+        reasons.push(format!(
+            "expected GUI version {expected} but started on {actual_gui_version}"
+        ));
+    }
+    if !workspace_restored {
+        reasons.push("saved chat workspace could not be restored".to_string());
+    }
+    if !ipc_connected {
+        reasons.push("could not reconnect to vtb-daemon".to_string());
+    }
+    record.journal = UpdatePhase::Manual;
+    store.persist(record)?;
+    Ok(Some(UpdateRecoveryNotice {
+        transaction_id: record.transaction_id.clone(),
+        phase: UpdatePhase::Manual.as_tla_str().to_string(),
+        message: format!(
+            "Update post-restart verification did not complete: {}.",
+            reasons.join("; ")
+        ),
+        recovery_steps: vec![
+            "Do not rely on automatic retries; restart Vertebrae manually if an older window is open."
+                .to_string(),
+            "Check Settings > Updates and verify vtb-daemon status with `launchctl list com.vertebrae.daemon`."
+                .to_string(),
+            "Inspect ~/Library/Logs/vertebrae/daemon.error.log if chat reconnection failed."
+                .to_string(),
+        ],
+    }))
+}
+
+pub fn reconcile_post_restart_journal(
+    journal_root: &Path,
+    actual_gui_version: &str,
+    expected_version: Option<&str>,
+    workspace_restored: bool,
+    ipc_connected: bool,
+) -> Result<Option<UpdateRecoveryNotice>, InstallerError> {
+    let mut store = UpdateJournalStore::open(journal_root)?;
+    if store.try_acquire_claim_lock().is_err() {
+        return Ok(None);
+    }
+    let Some(mut record) = store.load()? else {
+        return Ok(None);
+    };
+
+    match record.journal {
+        UpdatePhase::Launched => {
+            let resolved_expected = expected_version
+                .map(str::to_owned)
+                .or_else(|| record.expected_version.clone());
+            reconcile_launched_journal(
+                &store,
+                &mut record,
+                (actual_gui_version, resolved_expected.as_deref()),
+                workspace_restored,
+                ipc_connected,
+            )
+        }
+        UpdatePhase::Reserved => {
+            record.ambiguous = true;
+            record.journal = UpdatePhase::Manual;
+            store.persist(&record)?;
+            Ok(Some(UpdateRecoveryNotice {
+                transaction_id: record.transaction_id,
+                phase: UpdatePhase::Manual.as_tla_str().to_string(),
+                message: "The previous update installed, but the automatic restart was interrupted before completing. Automatic relaunch was skipped to avoid a restart loop.".to_string(),
+                recovery_steps: vec![
+                    "Quit and reopen Vertebrae manually to finish switching to the installed build."
+                        .to_string(),
+                    "Check Settings > Updates to confirm the installed version and daemon health."
+                        .to_string(),
+                ],
+            }))
+        }
+        UpdatePhase::Manual if record.ambiguous => Ok(Some(UpdateRecoveryNotice {
+            transaction_id: record.transaction_id,
+            phase: UpdatePhase::Manual.as_tla_str().to_string(),
+            message: "The previous update requires manual recovery before retrying.".to_string(),
+            recovery_steps: vec![
+                "Verify the active GUI version in Settings > Updates.".to_string(),
+                "Check vtb-daemon health before starting another update.".to_string(),
+            ],
+        })),
+        UpdatePhase::Idle
+        | UpdatePhase::Claimed
+        | UpdatePhase::Prepared
+        | UpdatePhase::Installed
+        | UpdatePhase::Undo
+        | UpdatePhase::Done
+        | UpdatePhase::Manual
+        | UpdatePhase::Deferred
+        | UpdatePhase::Rolled => Ok(None),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1967,5 +2183,233 @@ mod tests {
 
         assert_eq!(launchd_pid, Some(9090));
         assert_eq!(fs::read(&staged).unwrap(), b"new-daemon-v2");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn drain_failure_rolls_back_activated_binaries_and_leaves_terminal_journal() {
+        struct HomeGuard {
+            _dir: tempfile::TempDir,
+            prev: Option<std::ffi::OsString>,
+        }
+        impl HomeGuard {
+            fn new() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let prev = std::env::var_os("HOME");
+                // SAFETY: serialized via serial_test::serial.
+                unsafe { std::env::set_var("HOME", dir.path()) };
+                Self { _dir: dir, prev }
+            }
+        }
+        impl Drop for HomeGuard {
+            fn drop(&mut self) {
+                match &self.prev {
+                    Some(v) => unsafe { std::env::set_var("HOME", v) },
+                    None => unsafe { std::env::remove_var("HOME") },
+                }
+            }
+        }
+
+        let _home = HomeGuard::new();
+        let src_dir = tempfile::tempdir().unwrap();
+        let old_src = src_dir.path().join("vtb-daemon-old");
+        let new_src = src_dir.path().join("vtb-daemon-new");
+        fs::write(&old_src, b"old-daemon-v1").unwrap();
+        fs::write(&new_src, b"new-daemon-v2").unwrap();
+        let staged = crate::install_binary(crate::DAEMON_BIN, &old_src).unwrap();
+
+        let journal_root = src_dir.path().join("journal");
+        let ctx = ApprovedUpdateContext {
+            journal_root: journal_root.clone(),
+            trace_path: None,
+            trace_scenario: "rollback".to_string(),
+            daemon_changed: true,
+            daemon_was_registered: true,
+        };
+        let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build-1"));
+        let mut callbacks = ApprovedUpdateCallbacks {
+            activate_binaries: Box::new(|| {
+                BinaryTransaction::activate(&[(crate::DAEMON_BIN, &new_src)])
+            }),
+            verify_links: Box::new(|| Ok(())),
+            drain_detached_daemon: Box::new(|| {
+                Err(InstallerError::ServiceHealth {
+                    reason: "unidentified lock holder".to_string(),
+                })
+            }),
+            reload_daemon: Box::new(|| panic!("must not reload after drain failure")),
+            query_service_status: Box::new(|| Ok(ServiceStatus::NotLoaded)),
+            install_gui: Box::new(|| panic!("must not install GUI after drain failure")),
+            on_progress: Box::new(|_| {}),
+        };
+
+        let error = execute_approved_update_transaction(&ctx, &mut result, &mut callbacks)
+            .expect_err("drain failure must fail the update");
+        drop(callbacks);
+
+        assert!(error.to_string().contains("unidentified lock holder"));
+        assert!(
+            error
+                .to_string()
+                .contains("previous binaries were restored")
+        );
+        assert_eq!(
+            fs::read(&staged).unwrap(),
+            b"old-daemon-v1",
+            "drain failure must restore previous binaries on disk"
+        );
+        let persisted = UpdateJournalStore::open(&journal_root)
+            .unwrap()
+            .load()
+            .unwrap()
+            .unwrap();
+        assert_eq!(persisted.journal, UpdatePhase::Rolled);
+        assert_eq!(persisted.installed, 0);
+        assert_eq!(persisted.expected_version.as_deref(), Some("2.0.0"));
+    }
+
+    #[test]
+    fn post_restart_reconciliation_uses_persisted_expected_version_when_omitted() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal_root = dir.path().join("journal");
+        let store = UpdateJournalStore::open(&journal_root).unwrap();
+        let mut record = DurableJournalRecord::new("tx-persisted-ver");
+        record.journal = UpdatePhase::Launched;
+        record.launches = 1;
+        record.expected_version = Some("0.2.0".to_string());
+        store.persist(&record).unwrap();
+
+        let notice = reconcile_post_restart_journal(&journal_root, "0.1.0", None, true, true)
+            .unwrap()
+            .expect("persisted expected_version must detect stale GUI");
+        assert_eq!(notice.phase, "manual");
+        assert!(notice.message.contains("expected GUI version 0.2.0"));
+        assert!(notice.message.contains("started on 0.1.0"));
+        assert_eq!(store.load().unwrap().unwrap().journal, UpdatePhase::Manual);
+    }
+
+    #[test]
+    fn restart_reservation_is_consumed_at_most_once_per_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal_root = dir.path().join("journal");
+        let store = UpdateJournalStore::open(&journal_root).unwrap();
+        let mut record = DurableJournalRecord::new("tx-restart-once");
+        record.journal = UpdatePhase::Reserved;
+        record.launches = 0;
+        store.persist(&record).unwrap();
+
+        assert!(
+            !consume_restart_reservation(&journal_root, Some("wrong-tx")).unwrap(),
+            "mismatched transaction id must not consume reservation"
+        );
+        assert!(
+            consume_restart_reservation(&journal_root, Some("tx-restart-once")).unwrap(),
+            "first matching consumer must be authorized"
+        );
+        assert!(
+            !consume_restart_reservation(&journal_root, Some("tx-restart-once")).unwrap(),
+            "second consumer must be rejected to prevent restart loops"
+        );
+
+        let persisted = store.load().unwrap().unwrap();
+        assert_eq!(persisted.journal, UpdatePhase::Launched);
+        assert_eq!(persisted.launches, 1);
+    }
+
+    #[test]
+    fn post_restart_reconciliation_completes_on_verified_state_and_reports_recovery_on_faults() {
+        // Happy path: Launched + version match + workspace restored + IPC connected -> Done.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let journal_root = dir.path().join("journal");
+            let store = UpdateJournalStore::open(&journal_root).unwrap();
+            let mut record = DurableJournalRecord::new("tx-ok");
+            record.journal = UpdatePhase::Launched;
+            record.launches = 1;
+            store.persist(&record).unwrap();
+
+            let notice =
+                reconcile_post_restart_journal(&journal_root, "0.2.0", Some("0.2.0"), true, true)
+                    .unwrap();
+            assert!(notice.is_none());
+            assert_eq!(store.load().unwrap().unwrap().journal, UpdatePhase::Done);
+        }
+
+        // Version mismatch -> Manual with actionable recovery steps.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let journal_root = dir.path().join("journal");
+            let store = UpdateJournalStore::open(&journal_root).unwrap();
+            let mut record = DurableJournalRecord::new("tx-stale-gui");
+            record.journal = UpdatePhase::Launched;
+            record.launches = 1;
+            store.persist(&record).unwrap();
+
+            let notice =
+                reconcile_post_restart_journal(&journal_root, "0.1.0", Some("0.2.0"), true, true)
+                    .unwrap()
+                    .expect("version mismatch must return recovery notice");
+            assert_eq!(notice.phase, "manual");
+            assert!(notice.message.contains("expected GUI version 0.2.0"));
+            assert!(!notice.recovery_steps.is_empty());
+            assert_eq!(store.load().unwrap().unwrap().journal, UpdatePhase::Manual);
+        }
+
+        // Interrupted restart (stuck in Reserved) -> Manual + ambiguous without restart loop.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let journal_root = dir.path().join("journal");
+            let store = UpdateJournalStore::open(&journal_root).unwrap();
+            let mut record = DurableJournalRecord::new("tx-interrupted");
+            record.journal = UpdatePhase::Reserved;
+            record.launches = 0;
+            store.persist(&record).unwrap();
+
+            let notice =
+                reconcile_post_restart_journal(&journal_root, "0.2.0", Some("0.2.0"), true, true)
+                    .unwrap()
+                    .expect("interrupted restart must return recovery notice");
+            assert_eq!(notice.phase, "manual");
+            assert!(notice.message.contains("interrupted"));
+            let persisted = store.load().unwrap().unwrap();
+            assert_eq!(persisted.journal, UpdatePhase::Manual);
+            assert!(persisted.ambiguous);
+            assert!(
+                !consume_restart_reservation(&journal_root, Some("tx-interrupted")).unwrap(),
+                "interrupted restart must never authorize a second automatic relaunch"
+            );
+        }
+    }
+
+    #[test]
+    fn unchanged_or_unregistered_daemon_does_not_drain_detached_process() {
+        for (daemon_changed, daemon_was_registered) in
+            [(false, true), (true, false), (false, false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = ApprovedUpdateContext {
+                journal_root: dir.path().join("journal"),
+                trace_path: None,
+                trace_scenario: "ok".to_string(),
+                daemon_changed,
+                daemon_was_registered,
+            };
+            let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build-1"));
+            let mut callbacks = ApprovedUpdateCallbacks {
+                activate_binaries: Box::new(|| BinaryTransaction::activate(&[])),
+                verify_links: Box::new(|| Ok(())),
+                drain_detached_daemon: Box::new(|| {
+                    panic!("must not drain detached daemon when not replacing a registered daemon")
+                }),
+                reload_daemon: Box::new(|| panic!("must not reload daemon")),
+                query_service_status: Box::new(|| Ok(ServiceStatus::NotLoaded)),
+                install_gui: Box::new(|| Ok(())),
+                on_progress: Box::new(|_| {}),
+            };
+            let machine =
+                execute_approved_update_transaction(&ctx, &mut result, &mut callbacks).unwrap();
+            drop(callbacks);
+            assert_eq!(machine.phase(), UpdatePhase::Reserved);
+        }
     }
 }

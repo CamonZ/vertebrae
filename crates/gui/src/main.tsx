@@ -14,6 +14,7 @@ import {
   checkGuiUpdateChannels,
   checkLocalBackendUpdate,
   createGuiUpdateScheduler,
+  reconcileUpdateAfterRestart,
 } from "./update";
 import { installActionableReferenceClickRecovery } from "./utils/actionableReferenceClickRecovery";
 
@@ -48,16 +49,26 @@ function App() {
 
   useEffect(() => {
     async function bootstrap() {
+      let ipcConnected = false;
+      let workspaceRestored = false;
       try {
         setStatus("Loading configuration...");
-        await commands.getProjects();
+        const projectsResult = await commands.getProjects();
+        ipcConnected = projectsResult.status === "ok";
         setStatus("Connecting to backend...");
         const selection = await commands.getCurrentProjectScope();
-        if (selection.status === "ok") initializeProjectScope(selection.data);
+        if (selection.status === "ok") {
+          initializeProjectScope(selection.data);
+          workspaceRestored = true;
+        }
         setStatus("Ready");
       } catch {
         // Continue to app even if bootstrap checks fail
       }
+      void reconcileUpdateAfterRestart({
+        workspaceRestored,
+        ipcConnected,
+      });
       // Brief delay so "Ready" is visible
       await new Promise((r) => setTimeout(r, 300));
       setBooting(false);

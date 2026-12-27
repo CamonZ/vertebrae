@@ -47,6 +47,16 @@ function UpdateChannelSelector({ state }: { state: GuiUpdateState }) {
   );
 }
 
+function updateApplyMessage(
+  failed: boolean,
+  recoveryAction: string | null,
+): string {
+  if (recoveryAction) return recoveryAction;
+  return failed
+    ? "The previous active components were preserved. You can retry after correcting the release."
+    : "The approved release was applied.";
+}
+
 function UpdateApplyResult({ status, result }: {
   status: "success" | "partial_failure" | "retryable_failure";
   result: Extract<GuiUpdateApplyState, { status: "success" }>["result"];
@@ -58,7 +68,7 @@ function UpdateApplyResult({ status, result }: {
     <section className="mt-8 rounded-[var(--radius-md)] border border-[var(--color-line-strong)] bg-[var(--color-bg-1)] p-5" data-testid={testId} role={failed ? "alert" : "status"}>
       <p className="t-label text-[var(--color-fg-mute)]">{failed ? "Update needs attention" : "Update complete"}</p>
       <p className="mt-2 text-content leading-6 text-[var(--color-fg-soft)]">
-        {failed ? (result.recovery_action ?? "The previous active components were preserved. You can retry after correcting the release.") : "The approved release was applied without forcing a restart."}
+        {updateApplyMessage(failed, result.recovery_action)}
       </p>
       <ul className="mt-4 divide-y divide-[var(--color-line)] rounded-[var(--radius-md)] border border-[var(--color-line)]" data-testid="settings-update-progress">
         {result.progress.map((c) => (
