@@ -3,7 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router-dom";
-import type { BranchReview, BranchSize, ReviewBranch, ReviewBranches } from "../../bindings";
+import type { BranchPr, BranchReview, BranchSize, BranchStanding, BranchSync, PrBranch, ReviewBranch, ReviewBranches, SyncBranch } from "../../bindings";
 import { ContentArea } from "../../components/ContentArea";
 import { useReviewChangeListener } from "../../hooks/useReviews";
 import { startPaneFocus } from "../../panes/paneFocus";
@@ -11,6 +11,7 @@ import { queryClient } from "../../query/queryClient";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { useProjectScopeStore } from "../../stores/projectSelection";
 import { useUIStore } from "../../stores/uiStore";
+import { check, pullRequest } from "../../test/fakeReviews";
 import { placeElement, simulateLayout } from "../../test/paneDesk";
 import { testProjectScope } from "../../test/projectScope";
 import { NewReviewPage } from "./NewReviewPage";
@@ -26,6 +27,9 @@ const daemon = vi.hoisted(() => ({
   fetchReviewBranches: vi.fn(),
   measureReviewBranch: vi.fn(),
   openReview: vi.fn(),
+  getBranchPrs: vi.fn(),
+  getBranchStandings: vi.fn(),
+  pollGithubPrs: vi.fn(),
   push: (payload: unknown): void => { throw new Error(`Nobody listens for ${String(payload)}`); },
 }));
 
@@ -68,6 +72,10 @@ const BRANCHES: ReviewBranches = {
 };
 const SIZE: BranchSize = { files: 2, chunks: 5, uncommitted: 1 };
 
+const standing = (sync: BranchSync): BranchStanding => ({ sync, remote: "origin", local: "a", pushed: null });
+const HEAD = "d".repeat(40);
+const found = (state: "open" | "merged" = "open"): BranchPr => ({ status: "found", host: "github.com", pr: { ...pullRequest, state }, head: HEAD });
+
 function Shell() {
   useReviewChangeListener();
   const actions = useUIStore((state) => state.chrome.headerActions);
@@ -99,6 +107,11 @@ beforeEach(() => {
   daemon.fetchReviewBranches.mockReset();
   daemon.measureReviewBranch.mockReset().mockResolvedValue(ok(SIZE));
   daemon.openReview.mockReset();
+  daemon.getBranchPrs.mockReset().mockImplementation((_: string, branches: PrBranch[]) =>
+    Promise.resolve(ok({ root: "/repo", prs: branches.map((): BranchPr => ({ status: "none" })) })));
+  daemon.getBranchStandings.mockReset().mockImplementation((_: string, branches: SyncBranch[]) =>
+    Promise.resolve(ok(branches.map(() => standing({ state: "in_sync" })))));
+  daemon.pollGithubPrs.mockReset().mockResolvedValue(ok({ remotes: [], holdOffSecs: null }));
 });
 
 describe("Reviews", () => {
@@ -119,6 +132,34 @@ describe("Reviews", () => {
 
     expect(await screen.findByText("0/8")).toBeVisible();
     expect(screen.queryByRole("button", { name: "first" })).toBeNull();
+  });
+
+  it("shows each branch's pull request, its worst check and what is not shared", async () => {
+    daemon.getBranchPrs.mockImplementation((_: string, branches: PrBranch[]) =>
+      Promise.resolve(ok({ root: "/repo", prs: branches.map(({ name }) => (name === "first" ? found() : { status: "none" })) })));
+    daemon.getBranchStandings.mockImplementation((_: string, branches: SyncBranch[]) =>
+      Promise.resolve(ok(branches.map(({ pr_head }) => standing(pr_head === HEAD ? { state: "diverged", ahead: 1, behind: 2 } : { state: "not_pushed" })))));
+    const checks = { prNumber: 7, repo: "example/demo-repo", headSha: HEAD, checks: [check("a", "passed"), check("b", "failed")], truncated: false };
+    daemon.pollGithubPrs.mockResolvedValue(ok({
+      remotes: [{ host: "github.com", repo: "example/demo-repo", openPrs: { status: "not_requested" }, pullRequests: [{ number: 7, result: { status: "read", pr: pullRequest, checks } }] }],
+      holdOffSecs: null,
+    }));
+    open(REVIEWS_PATH);
+
+    const first = await rowOf("first");
+    expect(await first.findByText("#7")).toBeVisible();
+    expect(await first.findByTitle("Checks: 1 failed, 1 passed")).toBeVisible();
+    expect(await first.findByText("1 ahead, 2 behind")).toHaveAttribute("data-behind", "true");
+    expect((await rowOf("reviewed")).getByText("Not pushed")).not.toHaveAttribute("data-behind");
+  });
+
+  it("keeps its rows and says once why pull requests are missing", async () => {
+    daemon.getBranchPrs.mockImplementation((_: string, branches: PrBranch[]) =>
+      Promise.resolve(ok({ root: "/repo", prs: branches.map((): BranchPr => ({ status: "failed", failure: { kind: "auth_expired", message: "", retryAfterSecs: null } })) })));
+    open(REVIEWS_PATH);
+
+    expect(await screen.findAllByText(/^Some pull requests are not shown/)).toHaveLength(1);
+    expect(await (await rowOf("first")).findByText("In sync")).toBeVisible();
   });
 
   it("says what to do while loading, when empty and when it failed", async () => {
@@ -197,6 +238,20 @@ describe("New review", () => {
     await userEvent.type(screen.getByRole("searchbox"), "ing");
     expect(screen.getByText("No local branch matches.")).toBeVisible();
     expect(screen.getByText("No remote branch matches. Fetch if it was just pushed.")).toBeVisible();
+  });
+
+  it("shows the pull request of a local and a remote branch, asked for once", async () => {
+    daemon.getBranchPrs.mockImplementation((_: string, branches: PrBranch[]) =>
+      Promise.resolve(ok({ root: "/repo", prs: branches.map(({ name }) => (name === "reviewed" ? { status: "none" } : found("merged"))) })));
+    open(NEW_REVIEW_PATH);
+
+    for (const name of ["local-work", "their-work"]) expect(await (await rowOf(name)).findByTitle("Merged: Retry less")).toHaveTextContent("#7");
+    expect((await rowOf("reviewed")).queryByText(/^#/)).toBeNull();
+    await userEvent.type(screen.getByRole("searchbox"), "work");
+    expect(daemon.getBranchPrs).toHaveBeenCalledOnce();
+    expect(daemon.getBranchPrs).toHaveBeenCalledWith(testProjectScope.project_id, [
+      { name: "reviewed", remote: null, pr: null }, { name: "local-work", remote: null, pr: null }, { name: "their-work", remote: "origin", pr: null },
+    ]);
   });
 
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });

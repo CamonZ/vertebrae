@@ -59,7 +59,7 @@ function AnchorNote({ placed }: { placed: PlacedThread }) {
         <p>
           {placed.reason === "invalid_anchor"
             ? "GitHub’s anchor for this thread does not fit the file here; open it on GitHub to read it in place."
-            : "Changes can’t read this file here (binary, too large, or outside the worktree); open the thread on GitHub to read it in place."}
+            : "Changes can’t read this file here (binary, too large, or outside the repository); open the thread on GitHub to read it in place."}
         </p>
       </div>
     );

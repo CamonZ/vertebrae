@@ -114,6 +114,17 @@ fn resolve_git_context_in_repo(
             format!("{branch:?} is not a valid branch name"),
         ));
     }
+    context_of(repo, branch, tracking_branch(repo, branch), None)
+}
+
+/// The context of `branch` as pushed to `tracking`, else under its own name
+/// to `remote`, else to the remote Git would push it to.
+pub(super) fn context_of(
+    repo: &git2::Repository,
+    branch: &str,
+    tracking: Option<(String, RepoRef)>,
+    remote: Option<&str>,
+) -> Result<WorktreeGitContext, NotApplicable> {
     let branch = branch.to_owned();
     match default_branch_name(repo) {
         Ok(Some(default)) if default == branch => {
@@ -128,10 +139,10 @@ fn resolve_git_context_in_repo(
     }
 
     let remotes = github_remotes(repo);
-    let tracking = tracking_branch(repo, &branch);
     let head_repo = tracking
         .as_ref()
         .map(|(_, remote)| remote.clone())
+        .or_else(|| github_remote(repo, remote?))
         .or_else(|| {
             push_remote_candidates(repo, &branch)
                 .into_iter()

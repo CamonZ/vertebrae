@@ -203,6 +203,13 @@ export function checkKey(path: string, branch: string, link: BranchLink) {
   return keys.checks(path, branch, pr ? pr.owner + "/" + pr.repo : "", pr?.number ?? 0);
 }
 
+/** GitHub takes a moment to show what was asked of it. */
+export const recentlyWritten = (mutationKey: ReturnType<typeof checkKey>) =>
+  queryClient
+    .getMutationCache()
+    .findAll({ mutationKey })
+    .some(({ state }) => state.status !== "error" && Date.now() - state.submittedAt < WRITE_PENDING_MAX_MS);
+
 function useRemoteResults(path: string, branch: string) {
   const link = useChatStore(useShallow((state) => branchLink(path, branch, state.sessions)));
   const repo = useCheckout(path, branch);
@@ -211,10 +218,7 @@ function useRemoteResults(path: string, branch: string) {
   const requests = requestsFor(resolved, link);
   const live = pr?.state !== "merged" && pr?.state !== "closed";
   const mutationKey = checkKey(path, branch, link);
-  const recent = queryClient
-    .getMutationCache()
-    .findAll({ mutationKey })
-    .some(({ state }) => state.status !== "error" && Date.now() - state.submittedAt < WRITE_PENDING_MAX_MS);
+  const recent = recentlyWritten(mutationKey);
   const results = useQueries(
     { queries: requests.map((r) => githubPrRemoteQuery(r, live, recent)) },
     queryClient
@@ -222,7 +226,7 @@ function useRemoteResults(path: string, branch: string) {
   return { link, resolved, repo, results };
 }
 
-function failedRead(error: Error, attempt: number, local: boolean): WorktreePrEntry["read"] {
+function failedRead(error: unknown, attempt: number, local: boolean): WorktreePrEntry["read"] {
   const retryAt =
     error instanceof GithubCommandError && retryable(error) && !local
       ? error.failedAt + retryDelay(attempt - 1, error)
@@ -230,9 +234,10 @@ function failedRead(error: Error, attempt: number, local: boolean): WorktreePrEn
   return { status: "failed", failure: githubFailureOf(error), attempt, retryAt };
 }
 
-function readStatus(
+/** What the reads failed with, if one did; `local` is a failure to read Git. */
+export function readStatus(
   local: Error | null,
-  results: ReturnType<typeof useRemoteResults>["results"]
+  results: readonly { failureReason: unknown; failureCount: number }[]
 ): WorktreePrEntry["read"] {
   if (local) return failedRead(local, 1, true);
   const failed = results.find((r) => r.failureReason);

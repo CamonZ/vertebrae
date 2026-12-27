@@ -5,9 +5,9 @@ use crate::github::checks::{
 };
 use std::{collections::HashMap, sync::Mutex as TestMutex};
 use vertebrae_github::{
-    CheckCancel, CheckOutcome, CheckRerun, CheckStatus, OpenPrSearchResult, PullRequestCheck,
-    PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads, RateLimitStatus, RepoRef,
-    ReviewThreadWrite, WrittenReviewThread,
+    BranchPullRequest, CheckCancel, CheckOutcome, CheckRerun, CheckStatus, OpenPrSearchResult,
+    PullRequestCheck, PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads,
+    RateLimitStatus, RepoRef, ReviewThreadWrite, WrittenReviewThread,
 };
 
 fn check(id: &str, status: CheckStatus, job: Option<u64>) -> PullRequestCheck {
@@ -67,6 +67,7 @@ fn demo() -> RepoRef {
 #[derive(Default)]
 struct FakeLookup {
     open: HashMap<String, Result<OpenPrSearchResult, GitHubError>>,
+    of_branches: HashMap<String, Result<HashMap<String, Vec<BranchPullRequest>>, GitHubError>>,
     checks: HashMap<String, Result<PullRequestChecksBatch, GitHubError>>,
     threads: HashMap<String, Result<PullRequestReviewThreads, GitHubError>>,
     write_result: Option<Result<(), GitHubError>>,
@@ -100,6 +101,18 @@ impl PrLookup for FakeLookup {
         assert_eq!(max_pages, OPEN_PR_PAGES);
         self.record(format!("open {}", repo.full_name()));
         self.open
+            .get(&repo.full_name())
+            .cloned()
+            .unwrap_or_else(|| Err(missing(repo.full_name())))
+    }
+
+    async fn prs_of_branches(
+        &self,
+        repo: &RepoRef,
+        branches: &[String],
+    ) -> Result<HashMap<String, Vec<BranchPullRequest>>, GitHubError> {
+        self.record(format!("branches {} {branches:?}", repo.full_name()));
+        self.of_branches
             .get(&repo.full_name())
             .cloned()
             .unwrap_or_else(|| Err(missing(repo.full_name())))
@@ -348,6 +361,7 @@ async fn a_remote_without_branches_or_numbers_never_queries_github() {
     assert!(polled.remotes[0].pull_requests.is_empty());
 }
 
+mod branch_prs;
 mod poll_oracle;
 
 /// Review threads are read for the named PR through the same lookup as

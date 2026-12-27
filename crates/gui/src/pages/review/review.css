@@ -49,6 +49,46 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* One line about the branch, not about either tab. The check list opens
+   inside it, under what it belongs to. */
+.review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 36px;
+  padding: 4px 16px;
+  border-block: 1px solid var(--color-line);
+  font-size: var(--text-secondary);
+  color: var(--color-fg-mute);
+}
+
+.review-bar-part,
+.review-sync {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.review-sync {
+  margin-left: auto;
+  color: var(--color-fg-soft);
+}
+
+.review-sync > [data-behind] {
+  color: var(--color-warn);
+}
+
+.review-bar [role="alert"] {
+  color: var(--color-fg-soft);
+}
+
+.review-bar > .pr-checks-drawer {
+  flex: 1 0 100%;
+  order: 1;
+}
+
 .review-notice {
   display: flex;
   flex-wrap: wrap;
@@ -82,12 +122,21 @@
   color: var(--color-fg-mute);
 }
 
-.review-walk {
+.review-reading {
+  position: relative;
   display: flex;
   flex: 1;
   gap: 8px;
   min-height: 0;
-  padding: 0 16px 12px;
+  padding: 8px 16px 12px;
+}
+
+.review-walk {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
 }
 
 .review-walk > .changes-files-panel {
@@ -123,6 +172,18 @@
     flex: 1 0 100%;
     justify-content: space-between;
     order: -1;
+  }
+}
+
+/* Too narrow for the comments beside the diff: they lie over it. */
+@container review (max-width: 1000px) {
+  .review-reading > .gh-rail {
+    position: absolute;
+    inset-block: 0 12px;
+    inset-inline-end: 16px;
+    z-index: 5;
+    inline-size: min(320px, 88cqi);
+    box-shadow: var(--shadow-2);
   }
 }
 

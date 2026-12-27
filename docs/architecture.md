@@ -460,7 +460,9 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 through the local server (`list_reviews`, `open_review`, `get_review`,
 `get_review_changes`, `set_chunk_reviewed`, `delete_review`,
 `remove_review_worktree`, `list_review_branches`, `fetch_review_branches`,
-`measure_review_branch`, and the `branch_review_changed` event). A project has
+`measure_review_branch`, `get_branch_prs`, `get_branch_standings`,
+`fetch_review_branch`, `update_review_branch`, and the `branch_review_changed`
+event). A project has
 one review per branch, and opening it again returns it.
 
 - **Revisions** hold the merge base, HEAD, a snapshot of uncommitted work and
@@ -500,6 +502,20 @@ one review per branch, and opening it again returns it.
   local first. An open that fails takes back the worktree and branch it made.
   Making a worktree again for an existing review is announced at once, also
   when it brings no new revision.
+- **Pull requests** are looked up on GitHub by branch, in any state, and never
+  stored; nor are their comments. An open one wins, then the last updated. One
+  whose head is in a fork is not the branch's own. `get_branch_prs` answers per
+  branch, so one that fails or has no GitHub remote does not hide the others.
+- **Standing** (`worktree_changes::sync`) is worked out from the commit graph on
+  each read: not pushed, in sync, ahead, behind or diverged, against the PR's
+  head or else the branch of the same name on its remote. The configured
+  upstream is not used, because a branch made from `origin/master` may track it.
+  `not_fetched` means the PR's head is not here yet; `fetch_review_branch` gets
+  it.
+- **Update** only fast-forwards a branch that is behind. It refuses, changing
+  nothing, when an uncommitted file is among those the update changes, and never
+  stashes. A branch checked out nowhere has only its ref moved, and only if it is
+  still where it was read.
 - **Removal.** Deleting a review keeps its worktree. Removing the worktree is
   its own request: refused for the main checkout, during a rebase, and while
   there is uncommitted work that the user has not confirmed losing.

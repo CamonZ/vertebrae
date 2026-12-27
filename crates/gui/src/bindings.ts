@@ -1378,6 +1378,31 @@ async removeReviewWorktree(reviewId: string, discardUncommitted: boolean) : Prom
     return await localServerRpcResult<WorktreeRemoval>("remove_review_worktree", { review_id: reviewId, discard_uncommitted: discardUncommitted });
 },
 /**
+ * The pull request of each branch, read from GitHub.
+ */
+async getBranchPrs(projectId: string, branches: PrBranch[]) : Promise<Result<BranchPrs, CommandError>> {
+    return await localServerRpcResult<BranchPrs>("get_branch_prs", { project_id: projectId, branches });
+},
+/**
+ * Where each branch stands against what is published of it, as last fetched.
+ */
+async getBranchStandings(projectId: string, branches: SyncBranch[]) : Promise<Result<BranchStanding[], CommandError>> {
+    return await localServerRpcResult<BranchStanding[]>("get_branch_standings", { project_id: projectId, branches });
+},
+/**
+ * Ask the remote what it has of a review's branch.
+ */
+async fetchReviewBranch(reviewId: string, prHead: string | null) : Promise<Result<BranchStanding, CommandError>> {
+    return await localServerRpcResult<BranchStanding>("fetch_review_branch", { review_id: reviewId, pr_head: prHead });
+},
+/**
+ * Fast-forward a review's branch; refused when that would touch uncommitted
+ * work.
+ */
+async updateReviewBranch(reviewId: string, prHead: string | null) : Promise<Result<BranchUpdate, CommandError>> {
+    return await localServerRpcResult<BranchUpdate>("update_review_branch", { review_id: reviewId, pr_head: prHead });
+},
+/**
  * Stop the story request `request_id` is writing or amending; false when
  * none runs.
  */
@@ -3360,6 +3385,90 @@ export type Resolution =
  * the provider cannot follow).
  */
 { quality: "unresolved" }
+/**
+ * A branch whose pull request to find.
+ */
+export type PrBranch = { name: string;
+/**
+ * The remote it is on; none for where Git would push it.
+ */
+remote: string | null;
+/**
+ * The pull request it is known to be for, which is then not looked for.
+ */
+pr: ReviewStoryPr | null }
+export type BranchPr =
+/**
+ * The branch cannot have one here, and why.
+ */
+{ status: "not_applicable"; reason: string } | { status: "none" } | { status: "found"; host: string; pr: GithubPullRequest;
+/**
+ * The commit it had on GitHub when this was read.
+ */
+head: string } | { status: "failed"; failure: GithubFailure }
+/**
+ * The pull requests of a project's branches, in the order asked, and the
+ * checkout to ask for the rest of each from.
+ */
+export type BranchPrs = { root: string; prs: BranchPr[] }
+/**
+ * A branch to compare: with its pull request's head, or without one with
+ * the same branch on its remote.
+ */
+export type SyncBranch = { name: string; pr_head: string | null }
+export type BranchSync =
+/**
+ * There is no such branch here.
+ */
+{ state: "no_branch" } | { state: "not_pushed" } |
+/**
+ * The pull request's head is not in this repository, so nothing can be
+ * counted until it is fetched.
+ */
+{ state: "not_fetched" } | { state: "in_sync" } | { state: "ahead"; ahead: number } | { state: "behind"; behind: number } | { state: "diverged"; ahead: number; behind: number }
+/**
+ * Where a branch stands, worked out from the commits here when asked.
+ */
+export type BranchStanding = { sync: BranchSync;
+/**
+ * The remote the branch is published to; none when there is none.
+ */
+remote: string | null;
+/**
+ * The branch's commit.
+ */
+local: string | null;
+/**
+ * The commit of the same branch on `remote`, as last fetched.
+ */
+pushed: string | null }
+export type BranchUpdate =
+/**
+ * The branch has every published commit now.
+ */
+{ kind: "updated" } |
+/**
+ * Nothing was changed.
+ */
+{ kind: "refused"; reason: UpdateRefusal }
+export type UpdateRefusal =
+/**
+ * Uncommitted work is in files the update changes. `paths` names the
+ * first of `total`; none when git alone could tell.
+ */
+{ kind: "uncommitted_work"; paths: string[]; total: number } |
+/**
+ * The branch is not only behind any more.
+ */
+{ kind: "not_behind" } |
+/**
+ * A rebase is under way.
+ */
+{ kind: "rebasing" } |
+/**
+ * Git's own reason.
+ */
+{ kind: "git"; message: string }
 export type RemovalRefusal =
 /**
  * Removing it would lose work; the user may confirm that. `paths` names

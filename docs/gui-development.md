@@ -1435,6 +1435,17 @@ saved by the daemon (`useReviewMarks`).
   only) above the others, so `loadRevision` puts them first (`diffOrder.ts`).
 - A revision never changes, so its changes are cached by revision ID and
   nothing invalidates them.
+- **The bar under the title** (`BranchBar`, on both tabs) shows the pull request,
+  its checks, open comments and how the branch stands against its remote.
+  `useReviewRemote` gathers it. The standing is reread every 10 seconds, GitHub
+  every 5 minutes, or every 30 seconds after a push it does not show yet. Each
+  part says on its own what is missing: no pull request, not signed in, or no
+  answer. None of them holds up the diff.
+- **Comments** are the Changes panel's (`useWorktreeReview`): on their lines, with
+  reply and resolve, and all in the Review list (`r`; `[` and `]` step), also
+  those whose line is gone.
+- **The branch lists** read pull requests and standings in one call per project
+  (`useBranchRemotes`), after the rows are shown.
 
 ## Changes view filesystem refresh
 

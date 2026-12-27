@@ -60,7 +60,7 @@ export function useWorktreeReview({
 }: {
   worktreePath: string;
   prBranch: string | null;
-  pr: WorktreePr;
+  pr: Pick<WorktreePr, "association" | "reviewThreads" | "openThreads">;
   comparison: ComparisonSnapshot | null;
   generation: number;
   files: readonly WorktreeChange[];

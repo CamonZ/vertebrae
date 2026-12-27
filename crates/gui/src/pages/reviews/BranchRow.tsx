@@ -1,15 +1,17 @@
 import { useRef } from "react";
-import type { ReviewBranch } from "../../bindings";
+import type { BranchPr, ReviewBranch } from "../../bindings";
 import { useNearViewport } from "../../hooks/useNearViewport";
 import { useBranchSize } from "../../hooks/useReviews";
 import { openingRow, rowTargetMark } from "../../panes/rows";
 import { formatRelative } from "../../utils/formatRelative";
+import { PrMark } from "./RemoteCell";
 import { sizeLabel } from "./reviewRows";
 
 export type RowState = "open" | "create" | "opening";
 
 interface BranchRowProps {
   branch: ReviewBranch;
+  pr: BranchPr | undefined;
   state: RowState;
   /** Another branch is being checked out. */
   blocked: boolean;
@@ -25,7 +27,7 @@ function Size({ branch, near }: { branch: ReviewBranch; near: boolean }) {
   return <span title={error?.message ?? label}>{label}</span>;
 }
 
-export function BranchRow({ branch, state, blocked, showRemote, now, onChoose }: BranchRowProps) {
+export function BranchRow({ branch, pr, state, blocked, showRemote, now, onChoose }: BranchRowProps) {
   const row = useRef<HTMLLIElement>(null);
   const near = useNearViewport(row);
   const isBusy = blocked || state === "opening";
@@ -43,6 +45,7 @@ export function BranchRow({ branch, state, blocked, showRemote, now, onChoose }:
         {branch.name}
         {showRemote && <span className="reviews-remote-name"> {branch.remote}</span>}
       </button>
+      <span>{pr?.status === "found" && <PrMark pr={pr.pr} />}</span>
       <Size branch={branch} near={near} />
       <span className="reviews-data reviews-end">{formatRelative(branch.committed_at, now)}</span>
       {state === "opening" ? (

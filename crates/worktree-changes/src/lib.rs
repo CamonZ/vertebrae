@@ -21,6 +21,7 @@ pub mod patch;
 pub mod scores;
 pub mod service;
 pub mod sides;
+pub mod sync;
 pub mod units;
 pub mod walk;
 

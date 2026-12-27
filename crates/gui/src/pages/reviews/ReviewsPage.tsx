@@ -1,15 +1,17 @@
-import { useMemo } from "react";
+import { useMemo, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
 import type { BranchReview } from "../../bindings";
 import { Button } from "../../components/atoms/Button";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
+import { useBranchRemotes } from "../../hooks/useBranchRemotes";
 import { useReviews } from "../../hooks/useReviews";
 import { useShellHeader } from "../../hooks/useShellHeader";
 import { openingRow, rowTargetMark } from "../../panes/rows";
 import { NEW_REVIEW_PATH, reviewPath } from "../../reviewRoutes";
 import { formatRelative } from "../../utils/formatRelative";
 import { Notice } from "./Notice";
+import { PrsMissing, RemoteCell } from "./RemoteCell";
 import { reviewTitle } from "./reviewRows";
 
 function NewReviewButton() {
@@ -18,7 +20,10 @@ function NewReviewButton() {
   return <Button size="sm" variant="primary" onClick={() => void navigate(NEW_REVIEW_PATH)}>New review</Button>;
 }
 
-function ReviewRow({ item, now }: { item: BranchReview; now: Date }) {
+/** A review's branch, as its pull request is looked for. */
+const branchOf = ({ review }: BranchReview) => ({ name: review.branch, remote: null, pr: review.pr });
+
+function ReviewRow({ item, now, remote }: { item: BranchReview; now: Date; remote: ComponentProps<typeof RemoteCell> }) {
   const navigate = useNavigate();
   const { id, branch, revision, reviewed_count, updated_at } = item.review;
 
@@ -28,6 +33,7 @@ function ReviewRow({ item, now }: { item: BranchReview; now: Date }) {
         {reviewTitle(item)}
       </button>
       <span className="reviews-data" title={branch}>{branch}</span>
+      <RemoteCell {...remote} />
       <span className="reviews-data reviews-end">{reviewed_count}/{revision.chunk_count}</span>
       <span className="reviews-data reviews-end">{formatRelative(updated_at, now)}</span>
     </li>
@@ -36,8 +42,16 @@ function ReviewRow({ item, now }: { item: BranchReview; now: Date }) {
 
 function ReviewList({ reviews }: { reviews: readonly BranchReview[] }) {
   const now = new Date(useMinuteClock());
+  const { remoteOf, lookup } = useBranchRemotes(reviews.map(branchOf));
 
-  return <ul role="list" aria-label="Reviews">{reviews.map((item) => <ReviewRow key={item.review.id} item={item} now={now} />)}</ul>;
+  return (
+    <>
+      <PrsMissing lookup={lookup} />
+      <ul role="list" aria-label="Reviews">
+        {reviews.map((item) => <ReviewRow key={item.review.id} item={item} now={now} remote={remoteOf(branchOf(item))} />)}
+      </ul>
+    </>
+  );
 }
 
 export function ReviewsPage() {
@@ -52,7 +66,7 @@ export function ReviewsPage() {
         <h1 className="sr-only">Reviews</h1>
         {reviews && !isEmpty && (
           <div className="reviews-row reviews-columns" aria-hidden="true">
-            <span>Change</span><span>Branch</span><span className="reviews-end">Reviewed</span><span className="reviews-end">Updated</span>
+            <span>Change</span><span>Branch</span><span>Remote</span><span className="reviews-end">Reviewed</span><span className="reviews-end">Updated</span>
           </div>
         )}
         {error && <Notice message={`The reviews could not be loaded: ${error.message}`} onRetry={() => void refetch()} />}

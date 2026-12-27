@@ -7,11 +7,13 @@ use vertebrae_github::{
     GhCliAuth, GitHubClient, GitHubError, GitHubToken, PullRequestState, PullRequestSummary,
 };
 
+pub mod branch_prs;
 pub mod checks;
 pub mod git_context;
 pub mod pr_changes;
 pub mod review_threads;
 
+pub use branch_prs::{branch_prs, publishing_remote, BranchPr, PrBranch};
 pub use checks::{
     cancel_check, poll, published_head, rerun_check, GithubBranchPrs, GithubCheckCancel,
     GithubCheckOutcome, GithubCheckRerun, GithubCheckStatus, GithubOpenPrsPoll, GithubPolledPr,

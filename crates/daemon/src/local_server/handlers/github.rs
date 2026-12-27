@@ -82,7 +82,7 @@ fn user_gh_auth() -> GhCliAuth {
     }
 }
 
-fn github_lookup() -> GitHubLookup {
+pub(super) fn github_lookup() -> GitHubLookup {
     GitHubLookup::with_auth_factory(Arc::new(user_gh_auth))
 }
 
