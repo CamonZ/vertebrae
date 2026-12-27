@@ -481,11 +481,13 @@ it again returns it.
   were last fetched, because git empties `FETCH_HEAD` when a fetch fails.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
-  `<repository>-<ticket short id>` when the branch names a ticket
+  `<project slug>-<ticket short id>` when the branch names a ticket
   (`ticket/7765cee8-title` → `vertebrae-7765cee8`), else
-  `<repository>-<branch>`, with a number if that is taken. A branch only on a
-  remote is fetched and made local first. An open that fails takes back the
-  worktree and branch it made.
+  `<project slug>-<branch>`, with a number if that is taken. The slug is the
+  project's key in the configuration (`[projects.<slug>]`), whatever the main
+  checkout's directory is called. Worktrees that already exist are used where
+  they are and never renamed. A branch only on a remote is fetched and made
+  local first. An open that fails takes back the worktree and branch it made.
 - **Removal.** Deleting a review keeps its worktree. Removing the worktree is
   its own request: refused for the main checkout, during a rebase, and while
   there is uncommitted work that the user has not confirmed losing.
