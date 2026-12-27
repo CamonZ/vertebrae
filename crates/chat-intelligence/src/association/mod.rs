@@ -285,6 +285,36 @@ impl references::EntityLookup for ProjectEntities {
             .map_err(|_| ())?;
         lookup_project_entity(config, prefix).await
     }
+
+    async fn by_key(&self, key: &vertebrae_core::TaskKey) -> Result<Option<AssociationEntity>, ()> {
+        let config = vertebrae_sacrum_client::SacrumConfig::load_for_project(&self.project)
+            .map_err(|_| ())?;
+        lookup_project_entity_by_key(config, key).await
+    }
+}
+
+async fn fetch_eligible_project_entity(
+    services: &vertebrae_sacrum_client::GraphqlClient,
+    project_id: &str,
+    id: vertebrae_core::TaskId,
+    matches_ref: impl FnOnce(&vertebrae_core::Task) -> bool,
+) -> Result<Option<AssociationEntity>, ()> {
+    let task = match services.get_task_summary(id).await {
+        Ok(task) => task,
+        Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
+        Err(_) => return Err(()),
+    };
+
+    Ok((task
+        .project_id
+        .is_some_and(|pid| pid.to_string() == *project_id)
+        && matches_ref(&task)
+        && eligible_entity(&task))
+    .then(|| AssociationEntity {
+        id: task.id.to_string(),
+        title: task.title.chars().take(160).collect(),
+        level: task.level,
+    }))
 }
 
 async fn lookup_project_entity(
@@ -292,7 +322,7 @@ async fn lookup_project_entity(
     reference: &str,
 ) -> Result<Option<AssociationEntity>, ()> {
     let project_id = config.project_id.clone();
-    let services = std::sync::Arc::new(vertebrae_sacrum_client::GraphqlClient::new(config));
+    let services = vertebrae_sacrum_client::GraphqlClient::new(config);
     // Sacrum accepts only 1-8 hex characters in resolveShortId. Full UUIDs
     // use the direct read, then verify ownership before exposing any metadata.
     let id = if let Ok(id) = reference.parse() {
@@ -305,22 +335,32 @@ async fn lookup_project_entity(
         }
     };
 
-    let task = match services.get_task_summary(id).await {
-        Ok(task) => task,
-        Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
+    fetch_eligible_project_entity(&services, &project_id, id, |task| {
+        task.id.to_string().starts_with(reference)
+    })
+    .await
+}
+
+async fn lookup_project_entity_by_key(
+    config: vertebrae_sacrum_client::SacrumConfig,
+    key: &vertebrae_core::TaskKey,
+) -> Result<Option<AssociationEntity>, ()> {
+    let project_id = config.project_id.clone();
+    let services = vertebrae_sacrum_client::GraphqlClient::new(config);
+    let canonical_key = key.to_string();
+    let id = match services.resolve_key(&canonical_key).await {
+        Ok(id) => id,
+        Err(
+            vertebrae_core::ServiceError::TaskNotFound { .. }
+            | vertebrae_core::ServiceError::InvalidTaskKey { .. },
+        ) => return Ok(None),
         Err(_) => return Err(()),
     };
 
-    Ok((task
-        .project_id
-        .is_some_and(|id| id.to_string() == *project_id)
-        && task.id.to_string().starts_with(reference)
-        && eligible_entity(&task))
-    .then(|| AssociationEntity {
-        id: task.id.to_string(),
-        title: task.title.chars().take(160).collect(),
-        level: task.level,
-    }))
+    fetch_eligible_project_entity(&services, &project_id, id, |task| {
+        task.key.as_ref().is_some_and(|task_key| task_key == key)
+    })
+    .await
 }
 
 /// Stable only within this binary's hash implementation; paths never enter logs.
@@ -345,10 +385,10 @@ pub async fn resolve_chat_association_entity(
     id: String,
 ) -> Result<AssociationEntity, IntelligenceError> {
     use references::Named;
-    let id = id.trim().to_lowercase();
-    if references::entity_tokens(&id) != [id.clone()] {
+    let id = id.trim().to_string();
+    if references::parse_entity_ref(&id).is_none() {
         return Err(invalid(
-            "Enter a full UUID or a unique short ID (8+ characters).",
+            "Enter a full UUID, a unique short ID (8+ characters), or a task key (e.g. VTB-123).",
         ));
     }
 
@@ -474,6 +514,82 @@ mod tests {
                     prefix_reads[0]["variables"]["project_id"],
                     vertebrae_core::fixture_id("own-project")
                 );
+            }
+        }
+    }
+
+    async fn mount_task_key_mocks(
+        server: &wiremock::MockServer,
+        id: &str,
+        owner: &str,
+        returned_key: &str,
+        level: &str,
+    ) {
+        use serde_json::json;
+        use wiremock::{matchers::body_string_contains, Mock, ResponseTemplate};
+        Mock::given(body_string_contains("TaskByKey"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data": {"taskByKey": {"id": id}}})),
+            )
+            .mount(server)
+            .await;
+        Mock::given(body_string_contains("GetTaskSummary"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": {"task": {
+                    "id": id, "project_id": owner, "key": returned_key, "title": "Entity title",
+                    "level": level, "archived": false, "tags": [], "completed_at": null,
+                }}})),
+            )
+            .mount(server)
+            .await;
+        Mock::given(body_string_contains("ListWorkflows"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": {"workflows": []}})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn backend_task_keys_obey_wire_contract_and_project_scope() {
+        use serde_json::Value;
+        const ID: &str = "f17de40f-4496-4d22-8edf-9c2192f4e860";
+        let key: vertebrae_core::TaskKey = "VTB-123".parse().unwrap();
+        let own = vertebrae_core::fixture_id("own-project");
+        let foreign = vertebrae_core::fixture_id("foreign-project");
+
+        for level in ["epic", "ticket", "task"] {
+            for (owner, returned_key, should_match) in [
+                (&own, "VTB-123", true),
+                (&foreign, "VTB-123", false),
+                (&own, "VTB-999", false),
+            ] {
+                let server = wiremock::MockServer::start().await;
+                mount_task_key_mocks(&server, ID, owner, returned_key, level).await;
+                let config = vertebrae_sacrum_client::SacrumConfig::new(
+                    server.uri(),
+                    "fixture-token".into(),
+                    own.clone(),
+                );
+                let result = lookup_project_entity_by_key(config, &key).await.unwrap();
+                if should_match {
+                    let entity = result.expect("expected matching project entity");
+                    assert_eq!(entity.id, ID);
+                    assert_eq!(entity.level_label(), level);
+                } else {
+                    assert_eq!(result, None);
+                }
+
+                let requests = server.received_requests().await.unwrap();
+                let key_reads: Vec<Value> = requests
+                    .into_iter()
+                    .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap())
+                    .filter(|b| b["query"].as_str().unwrap().contains("TaskByKey"))
+                    .collect();
+                assert_eq!(key_reads.len(), 1);
+                assert_eq!(key_reads[0]["variables"]["key"], "VTB-123");
+                assert_eq!(key_reads[0]["variables"]["projectId"], own);
             }
         }
     }
