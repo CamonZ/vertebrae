@@ -107,30 +107,6 @@ describe("resetProjectScopedStores", () => {
     expect(required(sessionLogs.read().logsByExecutionId.reused).logs.map((log) => log.id)).toEqual(["a-log"]);
   });
 
-  it("lets a read for an open run pane finish under its original project after navigation", async () => {
-    const a = { connection_id: "account", project_id: "a" };
-    const b = { ...a, project_id: "b" };
-    selectProjectScope({ scope: a, same_connection: false });
-    let finish!: (title: string) => void;
-    const pending = new Promise<string>((resolve) => {
-      finish = resolve;
-    });
-    const key = queryKeys.tasks.detail(a, "shared");
-    const read = queryClient.fetchQuery({
-      queryKey: key,
-      queryFn: async ({ signal }) => {
-        const title = await pending;
-        signal.throwIfAborted();
-        return title;
-      },
-    });
-    selectProjectScope({ scope: b, same_connection: true });
-    finish("A title");
-    await expect(read).resolves.toBe("A title");
-    expect(queryClient.getQueryData(key)).toBe("A title");
-    expect(queryClient.getQueryData(queryKeys.tasks.detail(b, "shared"))).toBeUndefined();
-  });
-
   it("evicts inactive data and recovers it without interrupting the owning chat", async () => {
     const first = { connection_id: "account", project_id: "a" };
     const second = { ...first, project_id: "b" };

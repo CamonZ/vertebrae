@@ -268,4 +268,22 @@ describe("usePipelineSummary", () => {
     });
     sync.unmount();
   });
+
+  it("rereads a summary overtaken by an event for a step it has not loaded yet", async () => {
+    const missingStep = makeSummary();
+    missingStep.workflows.at(0)?.workflow_steps.pop();
+    getPipelineSummary.mockResolvedValueOnce({ status: "ok", data: missingStep });
+    const { result } = renderHook(() => useSyncedSummary(), { wrapper });
+    await waitFor(() => { expect(result.current.summary).not.toBeNull(); });
+
+    let answer: ((value: unknown) => void) | undefined;
+    getPipelineSummary
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }))
+      .mockResolvedValueOnce({ status: "ok", data: makeSummary(0, 1) });
+    act(() => { result.current.refetch(); });
+    emitTask({ current_step_id: "step-2", task: createMockTask({ id: "task-1", current_step_id: "step-2", level: "ticket" }) });
+    act(() => { answer?.({ status: "ok", data: makeSummary(0, 0) }); });
+
+    await waitFor(() => { expect(stepAt(result.current.summary, 1)?.task_counts.ticket).toBe(1); });
+  });
 });

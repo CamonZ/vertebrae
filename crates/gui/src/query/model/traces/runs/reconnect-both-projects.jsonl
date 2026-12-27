@@ -1,0 +1,16 @@
+{"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"asked","b":"idle"}}}
+{"action":"Serve","params":["a"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"served","b":"idle"}}}
+{"action":"Reply","params":["a"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Select","params":["b"],"state":{"selected":"b","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"asked"}}}
+{"action":"Serve","params":["b"],"state":{"selected":"b","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Reply","params":["b"],"state":{"selected":"b","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":1}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Disconnect","state":{"selected":"b","up":false,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":1}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Mutate","params":["a"],"state":{"selected":"b","up":false,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":1}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Mutate","params":["b"],"state":{"selected":"b","up":false,"server":{"a":2,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":1}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Reconnect","state":{"selected":"b","up":true,"server":{"a":2,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":1}},"read":{"a":"asked","b":"asked"}}}
+{"action":"Serve","params":["b"],"state":{"selected":"b","up":true,"server":{"a":2,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":1}},"read":{"a":"asked","b":"served"}}}
+{"action":"Reply","params":["b"],"state":{"selected":"b","up":true,"server":{"a":2,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":2}},"read":{"a":"asked","b":"idle"}}}
+{"action":"Serve","params":["a"],"state":{"selected":"b","up":true,"server":{"a":2,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":2}},"read":{"a":"served","b":"idle"}}}
+{"action":"Mutate","params":["a"],"state":{"selected":"b","up":true,"server":{"a":3,"b":2},"queue":{"a":[3],"b":[]},"cache":{"a":{"by":"a","v":1},"b":{"by":"b","v":2}},"read":{"a":"served","b":"idle"}}}
+{"action":"Deliver","params":["a"],"state":{"selected":"b","up":true,"server":{"a":3,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":3},"b":{"by":"b","v":2}},"read":{"a":"served","b":"idle"}}}
+{"action":"Reply","params":["a"],"state":{"selected":"b","up":true,"server":{"a":3,"b":2},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":3},"b":{"by":"b","v":2}},"read":{"a":"idle","b":"idle"}}}

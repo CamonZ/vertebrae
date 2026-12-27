@@ -851,7 +851,7 @@
       "tsc": 3
     },
     "src/query/taskListOptions.test.ts": {
-      "tsc": 9
+      "tsc": 4
     },
     "src/query/taskListSharing.test.ts": {
       "tsc": 2

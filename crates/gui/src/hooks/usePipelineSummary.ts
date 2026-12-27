@@ -83,15 +83,12 @@ export function usePipelineSummarySync() {
       if (!scope) return;
       const queryKey = queryKeys.pipelineSummary(scope);
       const current = queryClient.getQueryData<PipelineSummary>(queryKey);
-      if (!current) {
-        // Nothing cached yet; a fetch in flight may predate this event.
-        noteSummaryChange(scope);
-        return;
-      }
-      const next = reducePipelineSummary(current, action);
-      if (next === current) return;
-      queryClient.setQueryData<PipelineSummary>(queryKey, next);
+      // A read in flight may predate this event, even one that changes nothing
+      // here because the cached summary is missing the step it belongs to.
       noteSummaryChange(scope);
+      if (!current) return;
+      const next = reducePipelineSummary(current, action);
+      if (next !== current) queryClient.setQueryData<PipelineSummary>(queryKey, next);
     };
     const invalidateSummary = (scope: ProjectScope) => {
       if (isStale() || !retainedProject({ scope })) return;

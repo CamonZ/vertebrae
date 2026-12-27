@@ -2472,7 +2472,7 @@
     "src/query/taskListOptions.test.ts": {
       "@typescript-eslint/require-await": 3,
       "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-unsafe-call": 7,
+      "@typescript-eslint/no-unsafe-call": 4,
       "@typescript-eslint/no-non-null-assertion": 2
     },
     "src/query/taskRunHistoryQueries.ts": {

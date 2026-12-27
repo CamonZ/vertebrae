@@ -1,0 +1,9 @@
+{"state":{"up":true,"server":0,"sent":0,"loaded":false,"count":0,"read":"asked"}}
+{"action":"Serve","state":{"up":true,"server":0,"sent":0,"loaded":false,"count":0,"read":"served"}}
+{"action":"Mutate","state":{"up":true,"server":1,"sent":0,"loaded":false,"count":0,"read":"served"}}
+{"action":"Deliver","state":{"up":true,"server":1,"sent":1,"loaded":false,"count":0,"read":"served"}}
+{"action":"Reread","state":{"up":true,"server":1,"sent":1,"loaded":false,"count":0,"read":"asked"}}
+{"action":"Serve","state":{"up":true,"server":1,"sent":1,"loaded":false,"count":0,"read":"served"}}
+{"action":"Reply","state":{"up":true,"server":1,"sent":1,"loaded":true,"count":1,"read":"idle"}}
+{"action":"Mutate","state":{"up":true,"server":2,"sent":1,"loaded":true,"count":1,"read":"idle"}}
+{"action":"Deliver","state":{"up":true,"server":2,"sent":2,"loaded":true,"count":2,"read":"idle"}}

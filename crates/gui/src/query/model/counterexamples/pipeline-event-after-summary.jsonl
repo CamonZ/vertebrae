@@ -1,0 +1,5 @@
+{"state":{"up":true,"server":0,"sent":0,"loaded":false,"count":0,"read":"asked"}}
+{"action":"Mutate","state":{"up":true,"server":1,"sent":0,"loaded":false,"count":0,"read":"asked"}}
+{"action":"Serve","state":{"up":true,"server":1,"sent":0,"loaded":false,"count":0,"read":"served"}}
+{"action":"Reply","state":{"up":true,"server":1,"sent":0,"loaded":true,"count":1,"read":"idle"}}
+{"action":"Deliver","state":{"up":true,"server":1,"sent":1,"loaded":true,"count":2,"read":"idle"}}

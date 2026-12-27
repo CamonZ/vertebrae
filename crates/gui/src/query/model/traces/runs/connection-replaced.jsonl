@@ -1,0 +1,10 @@
+{"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"asked","b":"idle"}}}
+{"action":"Serve","params":["a"],"state":{"selected":"a","up":true,"server":{"a":1,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"served","b":"idle"}}}
+{"action":"Mutate","params":["a"],"state":{"selected":"a","up":true,"server":{"a":2,"b":1},"queue":{"a":[2],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"served","b":"idle"}}}
+{"action":"Replace","params":["b"],"state":{"selected":"b","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"idle","b":"asked"}}}
+{"action":"Late","params":["a"],"state":{"selected":"b","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"idle","b":"asked"}}}
+{"action":"Serve","params":["b"],"state":{"selected":"b","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"","v":0}},"read":{"a":"idle","b":"served"}}}
+{"action":"Reply","params":["b"],"state":{"selected":"b","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"b","v":1}},"read":{"a":"idle","b":"idle"}}}
+{"action":"Select","params":["a"],"state":{"selected":"a","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"b","v":1}},"read":{"a":"asked","b":"idle"}}}
+{"action":"Serve","params":["a"],"state":{"selected":"a","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"","v":0},"b":{"by":"b","v":1}},"read":{"a":"served","b":"idle"}}}
+{"action":"Reply","params":["a"],"state":{"selected":"a","up":true,"server":{"a":2,"b":1},"queue":{"a":[],"b":[]},"cache":{"a":{"by":"a","v":2},"b":{"by":"b","v":1}},"read":{"a":"idle","b":"idle"}}}

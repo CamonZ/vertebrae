@@ -1,7 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Section, SectionChangedEvent, Task } from "../bindings";
-import { queryClient, queryKeys } from "../query";
+import {
+  queryClient,
+  queryKeys,
+  removeTaskFromQueryCache,
+  upsertTaskInQueryCache,
+} from "../query";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
@@ -147,5 +152,33 @@ describe("useSectionChangeListener", () => {
     await waitFor(() => {
       expect(detailTaskSections(taskId)).toEqual([]);
     });
+  });
+
+  it.each([
+    ["renamed", "Renamed"],
+    ["deleted", undefined],
+  ])("keeps a task %s while the refresh was being read", async (change, title) => {
+    const scope = getSelectedProjectScope();
+    const task = createMockTask({ id: "task-race", title: "Before" });
+    const renamed = { ...task, title: "Renamed" };
+    const listKey = queryKeys.tasks.list(scope, null);
+    queryClient.setQueryData(listKey, [task]);
+    await mountWithTask(task, renamed);
+    let answer!: (result: TaskResult) => void;
+    mockGetTask.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    if (change === "deleted") {
+      mockGetTask.mockResolvedValue({ status: "error", error: { message: "Not found" } } as never);
+    }
+
+    emitSectionChanged({
+      scope: { ...testProjectScope }, section_id: "section-1", task_id: task.id, change_type: "Deleted", section: null,
+    });
+    if (change === "deleted") removeTaskFromQueryCache(task.id, scope);
+    else upsertTaskInQueryCache(renamed, scope);
+    answer({ status: "ok", data: task });
+
+    await waitFor(() => { expect(mockGetTask).toHaveBeenCalledTimes(2); });
+    await act(async () => { await Promise.resolve(); });
+    expect(queryClient.getQueryData<Task[]>(listKey)?.[0]?.title).toBe(title);
   });
 });

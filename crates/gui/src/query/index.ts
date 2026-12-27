@@ -52,5 +52,6 @@ export {
   upsertDaemonInQueryCache,
   upsertWorkflowInQueryCache,
   upsertWorkflowTransitionInQueryCache,
+  watchCachedTask,
 } from "./serverCache";
 export type { DaemonInvalidationScope } from "./serverCache";

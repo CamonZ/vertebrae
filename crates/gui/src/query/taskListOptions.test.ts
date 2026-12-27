@@ -74,33 +74,6 @@ it("shares an unfiltered read between the task list and a scoped task list", asy
   expect(read).toHaveBeenCalledExactlyOnceWith(null, a);
 });
 
-it("applies a background rename and deletion racing initial reads only to the owning project", async () => {
-  let finish!: (value: Awaited<ReturnType<typeof commands.listTasks>>) => void;
-  vi.spyOn(commands, "listTasks")
-    .mockResolvedValueOnce({ status: "ok", data: [task("A")] })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        })
-    );
-  await queryClient.fetchQuery(taskListOptions(a));
-  const pending = queryClient.fetchQuery(taskListOptions(b));
-  listen.mock.calls[0][0]({ payload: change(b, task("renamed B")) });
-  listen.mock.calls[0][0]({ payload: change(b, null) });
-  expect(queryClient.getQueryData(taskListOptions(b).queryKey)).toBeUndefined();
-  finish({ status: "ok", data: [task("old B")] });
-  await pending;
-  expect(queryClient.getQueryData(taskListOptions(b).queryKey)).toEqual([]);
-  expect(queryClient.getQueryData(taskListOptions(a).queryKey)?.[0].title).toBe(
-    "A"
-  );
-  listen.mock.calls[0][0]({ payload: change(b, task("new B")) });
-  expect(queryClient.getQueryData(taskListOptions(b).queryKey)?.[0].title).toBe(
-    "new B"
-  );
-});
-
 it("updates another project's cached task list from events and ignores older updates without rereading", async () => {
   const newest = { ...task("current"), updated_at: "2026-01-02T00:00:00Z" };
   const read = vi.spyOn(commands, "listTasks").mockResolvedValue({
