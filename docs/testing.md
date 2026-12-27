@@ -8,7 +8,7 @@ Use the repository entrypoint for the authoritative completion checks:
 scripts/validate.sh rust  # focused Rust iteration
 scripts/validate.sh gui   # focused GUI iteration
 scripts/validate.sh lean  # all four Lean proofs
-scripts/validate.sh tla   # history window model and negative control
+scripts/validate.sh tla   # TLA+ models, negative controls and GUI chat traces
 scripts/validate.sh formal # both formal checks
 scripts/validate.sh       # full completion profile
 ```
@@ -853,3 +853,8 @@ the theorem.
 The [TLA+ model](../crates/gui/src/chat/model/HistoryWindow.tla) checks
 window contiguity and stale responses for the configured finite state space
 using everystate 0.4.13. Disabling the guard must specifically violate Fresh.
+
+Run `scripts/check-gui-chat-tla.sh` for the
+[gate chat and streamed text models](../crates/gui/src/chat/model/README.md#gate-chats-and-streamed-text).
+It records traces from the production store and hooks, checks that they conform,
+and checks that recorded faulty traces do not. It needs the GUI dependencies.

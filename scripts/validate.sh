@@ -31,7 +31,7 @@ Usage: scripts/validate.sh [rust|gui|lean|tla|tla-conform|formal|full]
   rust-coverage  instrumented workspace tests and the line coverage gate
   gui            sidecar staging, GUI static checks, and GUI tests
   lean           extract and verify all four Lean proofs
-  tla            check TLA+ models and negative controls
+  tla            check TLA+ models, negative controls, and GUI chat traces
   tla-conform    generate Rust traces and check TLA+ trace conformance
   formal         lean, tla, and tla-conform validation
   full           rust, gui and formal validation (default)
@@ -170,6 +170,7 @@ run_tla_conform() {
 
 run_formal() {
   bash scripts/check-history-window.sh
+  bash scripts/check-gui-chat-tla.sh
   bash scripts/check-turn-delivery-tla.sh
   python3 verification/updater/check.py
   bash scripts/check-host-ownership.sh
@@ -193,6 +194,7 @@ case "$mode" in
   lean) python3 scripts/check-lean.py ;;
   tla)
     bash scripts/check-history-window.sh
+    bash scripts/check-gui-chat-tla.sh
     bash scripts/check-turn-delivery-tla.sh
     python3 verification/updater/check.py
     bash scripts/check-host-ownership.sh

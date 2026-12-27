@@ -1,0 +1,10 @@
+{"state":{"chat":["none","none","none"],"owner":[0,0,0],"gates":[],"launched":0,"origin":[0,0,0],"heard":[[],[],[]]}}
+{"action":"Resolve","params":["first"],"state":{"chat":["none","none","none"],"owner":[0,0,0],"gates":[],"launched":0,"origin":[0,0,0],"heard":[[],[],[]]}}
+{"action":"Resolve","params":["second"],"state":{"chat":["none","none","none"],"owner":[0,0,0],"gates":[],"launched":0,"origin":[0,0,0],"heard":[[],[],[]]}}
+{"action":"Open","params":["first"],"state":{"chat":["waiting","none","none"],"owner":[0,0,0],"gates":[1],"launched":0,"origin":[0,0,0],"heard":[[],[],[]]}}
+{"action":"StartFailed","params":[1],"state":{"chat":["ended","none","none"],"owner":[0,0,0],"gates":[1],"launched":0,"origin":[0,0,0],"heard":[[],[],[]]}}
+{"action":"Open","params":["second"],"state":{"chat":["ended","waiting","none"],"owner":[0,0,0],"gates":[2],"launched":0,"origin":[0,0,0],"heard":[[],[],[]]}}
+{"action":"Start","params":[2],"state":{"chat":["ended","live","none"],"owner":[0,1,0],"gates":[2],"launched":1,"origin":[2,0,0],"heard":[[],[],[]]}}
+{"action":"Text","params":[1],"state":{"chat":["ended","live","none"],"owner":[0,1,0],"gates":[2],"launched":1,"origin":[2,0,0],"heard":[[],[1],[]]}}
+{"action":"Close","params":[2],"state":{"chat":["ended","ended","none"],"owner":[0,0,0],"gates":[2],"launched":1,"origin":[2,0,0],"heard":[[],[1],[]]}}
+{"action":"Text","params":[1],"state":{"chat":["live","ended","none"],"owner":[0,0,0],"gates":[2],"launched":1,"origin":[2,0,0],"heard":[[1],[1],[]]}}

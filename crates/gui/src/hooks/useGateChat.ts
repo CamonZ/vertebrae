@@ -19,6 +19,7 @@ import { waitForChatCommandsReady } from "./useDaemonConnectionState";
 import { doSendMessage, doStartSession } from "./useLocalChat";
 
 const pendingGateRefreshes = new Map<string, string>();
+const pendingKickoffs = new Map<string, { generation: number; result: Promise<string | null> }>();
 const isBusy = (session: ChatSession) => isLocalChatLifecycleBusy(getLocalChatLifecycle(session));
 
 function showGateEvaluationCard(sessionId: string, gate: LocalChatGateBinding): void {
@@ -96,6 +97,10 @@ function isSessionAvailableToKickoff(session: ChatSession | undefined): session 
   return !!session && !phaseOf(session).backend && !isBusy(session);
 }
 
+function needsKickoff(session: ChatSession): boolean {
+  return !session.providerResumeId && isSessionAvailableToKickoff(session);
+}
+
 function recordDisconnectedGateError(sessionId: string, generation: number): string | null {
   if (generation !== getConnectionGeneration()) return null;
   useChatStore.getState().addMessage(sessionId, {
@@ -110,6 +115,27 @@ function showEvaluationIfReady(sessionId: string, gate: LocalChatGateBinding): v
   const settled = lookupChat(sessionId);
   if (optionalPhase(settled)?.backend && getLocalChatLifecycle(settled) !== "error") {
     showGateEvaluationCard(sessionId, gate);
+  }
+}
+
+/** A chat waiting for its kickoff already serves the gate, so every Resolve shares that one start. */
+function pendingKickoff(session: ChatSession, generation: number): Promise<string | null> | undefined {
+  const pending = pendingKickoffs.get(session.id);
+  return pending?.generation === generation && isSessionAvailableToKickoff(session) ? pending.result : undefined;
+}
+
+async function kickoffOnce(
+  sessionId: string,
+  gate: LocalChatGateBinding,
+  recovering: boolean,
+  generation: number
+): Promise<string | null> {
+  const kickoff = { generation, result: kickoffGateSession(sessionId, gate, recovering, generation) };
+  pendingKickoffs.set(sessionId, kickoff);
+  try {
+    return await kickoff.result;
+  } finally {
+    if (pendingKickoffs.get(sessionId) === kickoff) pendingKickoffs.delete(sessionId);
   }
 }
 
@@ -169,6 +195,10 @@ async function prepareGate(
   return { gate: { ...binding, draftable: draft !== null, draft }, projectPath, run, entity, settings };
 }
 
+function refreshIfConnected(session: ChatSession, gate: LocalChatGateBinding): void {
+  if (phaseOf(session).backend) void refreshGateChat(session.id, gate);
+}
+
 async function openOrKickoffGateSession(
   prepared: PreparedGate,
   generation: number,
@@ -181,6 +211,12 @@ async function openOrKickoffGateSession(
   const opened = lookupChat(openedId);
   if (!opened) return openedId;
 
+  const pending = pendingKickoff(opened, generation);
+  if (pending) {
+    onSessionOpened?.(openedId);
+    return pending;
+  }
+
   const recovering = shouldRecoverGateChat(opened, gate);
   const sessionId = recovering && !created ? store().replaceGateSession(openedId, gate, projectPath) : openedId;
 
@@ -190,12 +226,8 @@ async function openOrKickoffGateSession(
 
   onSessionOpened?.(sessionId);
 
-  if (phaseOf(session).backend) {
-    if (gateChanged) void refreshGateChat(sessionId, gate);
-    return sessionId;
-  }
-  if (session.providerResumeId || isBusy(session)) return sessionId;
-  return kickoffGateSession(sessionId, gate, recovering, generation);
+  if (gateChanged) refreshIfConnected(session, gate);
+  return needsKickoff(session) ? kickoffOnce(sessionId, gate, recovering, generation) : sessionId;
 }
 
 export interface ResolveGateInChatOptions {

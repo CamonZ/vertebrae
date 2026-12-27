@@ -1,0 +1,8 @@
+{"state":{"run":1,"shown":0}}
+{"action":"Read","state":{"run":1,"shown":0}}
+{"action":"Answer","params":[1],"state":{"run":1,"shown":0}}
+{"action":"Change","state":{"run":3,"shown":0}}
+{"action":"Read","state":{"run":3,"shown":0}}
+{"action":"Answer","params":[2],"state":{"run":3,"shown":0}}
+{"action":"Show","params":[2],"state":{"run":3,"shown":3}}
+{"action":"Show","params":[1],"state":{"run":3,"shown":1}}
