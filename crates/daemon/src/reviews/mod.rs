@@ -210,24 +210,21 @@ impl ReviewService {
         review: ReviewRecord,
         remote: Option<String>,
     ) -> BranchReview {
-        let checkout = match checkout::ensure(project, &review.branch, remote.as_deref()).await {
-            Ok(ready) => Some(ready.checkout),
-            Err(error) => {
+        let ready = checkout::ensure(project, &review.branch, remote.as_deref())
+            .await
+            .inspect_err(|error| {
                 tracing::warn!(%error, review = review.id, "review branch not checked out");
-                None
-            }
-        };
-        let review = match self.refresh_in_turn(&project.main, review.clone()).await {
-            Ok(refreshed) => refreshed,
-            Err(error) => {
-                tracing::warn!(%error, review = review.id, "review not brought up to date");
-                review
-            }
+            })
+            .ok();
+        let review = if ready.as_ref().is_some_and(|ready| ready.made.worktree()) {
+            self.worktree_changed(&project.main, review).await
+        } else {
+            self.refresh_or_keep(&project.main, review).await
         };
 
         BranchReview {
             review,
-            worktree: checkout.as_ref().map(worktree),
+            worktree: ready.map(|ready| worktree(&ready.checkout)),
         }
     }
 
@@ -398,22 +395,35 @@ impl ReviewService {
                     reason: RemovalRefusal::Git { message },
                 });
             }
-            service.worktree_removed(&main, review).await;
+            service.worktree_changed(&main, review).await;
 
             Ok(WorktreeRemoval::Removed)
         })
         .await
     }
 
-    async fn worktree_removed(&self, main: &Path, review: ReviewRecord) {
-        let number = review.revision.number;
+    /// Bring a review up to date after its worktree was made or removed,
+    /// which is announced even without a new revision. The caller holds the
+    /// branch's turn.
+    async fn worktree_changed(&self, main: &Path, review: ReviewRecord) -> ReviewRecord {
+        let before = review.revision.number;
+        let review = self.refresh_or_keep(main, review).await;
+        // A new revision was announced already.
+        if review.revision.number == before {
+            self.changed(&review, BranchReviewChange::Updated);
+        }
+
+        review
+    }
+
+    /// The review brought up to date, or as it was when that fails. The
+    /// caller holds the branch's turn.
+    async fn refresh_or_keep(&self, main: &Path, review: ReviewRecord) -> ReviewRecord {
         match self.refresh_in_turn(main, review.clone()).await {
-            // A new revision was announced already.
-            Ok(refreshed) if refreshed.revision.number != number => {}
-            Ok(_) => self.changed(&review, BranchReviewChange::Updated),
+            Ok(refreshed) => refreshed,
             Err(error) => {
                 tracing::warn!(%error, review = review.id, "review not brought up to date");
-                self.changed(&review, BranchReviewChange::Updated);
+                review
             }
         }
     }

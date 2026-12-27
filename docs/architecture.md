@@ -488,6 +488,8 @@ it again returns it.
   checkout's directory is called. Worktrees that already exist are used where
   they are and never renamed. A branch only on a remote is fetched and made
   local first. An open that fails takes back the worktree and branch it made.
+  Making a worktree again for an existing review is announced at once, also
+  when it brings no new revision.
 - **Removal.** Deleting a review keeps its worktree. Removing the worktree is
   its own request: refused for the main checkout, during a rebase, and while
   there is uncommitted work that the user has not confirmed losing.
