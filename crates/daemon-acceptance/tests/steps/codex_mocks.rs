@@ -5,7 +5,12 @@ use super::mocks::set_prompt;
 use crate::DaemonWorld;
 
 pub(crate) fn notification(method: &str, params: serde_json::Value) -> String {
-    let mut encoded = json!({"method": method, "params": params}).to_string();
+    liquid_safe(&json!({"method": method, "params": params}))
+}
+
+/// Encode a fixture line without the `}}` that `MockResponse` rejects.
+pub(crate) fn liquid_safe(value: &serde_json::Value) -> String {
+    let mut encoded = value.to_string();
     while encoded.contains("}}") {
         encoded = encoded.replace("}}", "} }");
     }

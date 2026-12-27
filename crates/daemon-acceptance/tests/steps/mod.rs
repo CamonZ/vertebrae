@@ -15,6 +15,7 @@ pub mod host_reads;
 pub mod host_rollup;
 pub mod host_writes;
 pub mod local_api;
+pub mod local_chat;
 pub mod mocks;
 pub mod review_discussions;
 pub mod sessions;

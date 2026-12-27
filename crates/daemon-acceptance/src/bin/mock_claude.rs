@@ -10,7 +10,8 @@
 //!
 //! When `MOCK_CAPTURE_DIR` is set, writes `argv.json` (array of strings) and
 //! `cwd.txt` to that directory on startup, and appends the argv to
-//! `invocations.jsonl`, so tests can assert on how the daemon invoked the CLI.
+//! `invocations.jsonl` and argv with its directory to `launches.jsonl`, so
+//! tests can assert on how the daemon invoked the CLI.
 //! A persistent session also appends each stdin turn's text content to
 //! `stdin_turns.jsonl`.
 //! The envelope prompt is not required for capture, which lets scenarios
@@ -26,6 +27,9 @@
 //! When `MOCK_STDIN_TURN_FIXTURE_FILE` names a non-empty stream-json fixture,
 //! a non-envelope turn plays it instead of the text reply, which lets GUI
 //! scenarios script tool calls and results.
+//! A title inference (`--output-format json`) names the chat
+//! `Local Chat Acceptance` unless a quoted message scripts its outcome (see
+//! `daemon_acceptance::scripted_title`).
 //! An envelope with `discard_session` forgets its conversation after the turn;
 //! like Claude, a later launch resuming or forking it reports
 //! `No conversation found with session ID: <id>` and exits 1 before reading
@@ -73,26 +77,9 @@ fn main() -> ExitCode {
     // Empty-prompt fallback sends `-p "Execute step"` — not an envelope. Skip
     // streaming and sleeping in that case; capture alone is enough.
     if let Some(envelope) = prompt.and_then(|raw| parse_envelope(&scripted(raw))) {
-        let mock_dir =
-            PathBuf::from(std::env::var_os("MOCK_OUTPUT_DIR").expect("MOCK_OUTPUT_DIR env var"));
-
-        if let Some(ref rel) = envelope.stdout_file {
-            stream_lines(&resolve_fixture(&mock_dir, rel), StreamTarget::Stdout);
-        }
-        if let Some(ref rel) = envelope.stderr_file {
-            stream_lines(&resolve_fixture(&mock_dir, rel), StreamTarget::Stderr);
-        }
-
-        if envelope.delay_ms > 0 {
-            interruptible_sleep(Duration::from_millis(envelope.delay_ms));
-        }
-
-        ExitCode::from(envelope.exit_code as u8)
+        play_envelope(&envelope)
     } else if has_arg_value(&args, "--output-format", "json") {
-        println!(
-            "{{\"title\":\"Local Chat Acceptance\",\"confidence\":0.93,\"sufficient_signal\":true}}"
-        );
-        ExitCode::from(0)
+        infer_title()
     } else if prompt.is_none() && uses_stdin_stream_json(&args) {
         run_stdin_stream_json(&args)
     } else {
@@ -100,15 +87,37 @@ fn main() -> ExitCode {
     }
 }
 
-fn capture_stdin_turn(dir: &Path, content: &str) {
-    std::fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
-    let mut turns = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("stdin_turns.jsonl"))
-        .expect("open stdin_turns.jsonl");
-    let line = serde_json::to_string(content).expect("turn content serialises");
-    writeln!(turns, "{line}").expect("append stdin_turns.jsonl");
+/// Plays `envelope` as the whole output of a one-shot run.
+fn play_envelope(envelope: &Envelope) -> ExitCode {
+    let mock_dir = mock_output_dir();
+
+    if let Some(ref rel) = envelope.stdout_file {
+        stream_lines(&resolve_fixture(&mock_dir, rel), StreamTarget::Stdout);
+    }
+    if let Some(ref rel) = envelope.stderr_file {
+        stream_lines(&resolve_fixture(&mock_dir, rel), StreamTarget::Stderr);
+    }
+
+    if envelope.delay_ms > 0 {
+        interruptible_sleep(Duration::from_millis(envelope.delay_ms));
+    }
+
+    ExitCode::from(envelope.exit_code as u8)
+}
+
+fn infer_title() -> ExitCode {
+    let prompt = std::io::read_to_string(std::io::stdin()).expect("read title prompt");
+    let title =
+        daemon_acceptance::scripted_title(&prompt, &mock_output_dir(), state_dir().as_deref());
+    if let Some(envelope) = title {
+        return play_envelope(&envelope);
+    }
+    write_json_line(serde_json::json!({
+        "title": "Local Chat Acceptance",
+        "confidence": 0.93,
+        "sufficient_signal": true
+    }));
+    ExitCode::from(0)
 }
 
 fn state_dir() -> Option<PathBuf> {
@@ -116,7 +125,7 @@ fn state_dir() -> Option<PathBuf> {
 }
 
 fn mock_output_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("MOCK_OUTPUT_DIR").expect("MOCK_OUTPUT_DIR env var"))
+    std::env::var_os("MOCK_OUTPUT_DIR").map_or_else(|| PathBuf::from("/mocks"), PathBuf::from)
 }
 
 fn extract_prompt(args: &[String]) -> Option<&str> {
@@ -182,7 +191,7 @@ fn run_stdin_stream_json(args: &[String]) -> ExitCode {
             }
         }
         if let (Some(dir), Some(content)) = (state_dir(), turn_content(&message)) {
-            capture_stdin_turn(&dir, &content);
+            daemon_acceptance::append_capture(&dir, "stdin_turns.jsonl", &content.into());
         }
         if let Some(envelope) =
             turn_content(&message).and_then(|content| parse_envelope(&scripted(&content)))

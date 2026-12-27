@@ -145,6 +145,16 @@ started and resumed. Each scenario restarts the daemon and reads the records
 back. The `selection_discussions_*` GUI features keep what needs the renderer:
 selection, markers, stale notes, drafts, Settings and reopening.
 
+`local_chat.feature` and `local_chat_titles.feature` use that driver with two
+projects and both provider mocks. They cover working directories, delayed
+replies across a project switch, saved history, replay, deletion and title
+inference. To script a chat's title run, give its `MockResponse` a
+`with_title(...)` response: its exit code, output and stderr become those of
+the provider's title process. The mocks record each process's directory in
+`launches.jsonl`, each Codex thread's in `codex_threads.jsonl` and each title
+prompt in `titles.jsonl` under `MOCK_CAPTURE_DIR`. They write no transcripts;
+the scenario saves one in the daemon's home before replaying it.
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

@@ -21,6 +21,7 @@ wiremock = "0.6"
 # Only the acceptance tests speak the daemon's local API; the mock binaries and
 # `gui-acceptance` build without these.
 [dev-dependencies]
+vertebrae-chat-runtime = { path = "../chat-runtime" }
 vertebrae-daemon = { path = "../daemon" }
 vertebrae-sacrum-realtime = { path = "../sacrum-realtime" }
 

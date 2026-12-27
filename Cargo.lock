@@ -1282,6 +1282,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.24.0",
  "uuid",
+ "vertebrae-chat-runtime",
  "vertebrae-core",
  "vertebrae-daemon",
  "vertebrae-sacrum-client",
