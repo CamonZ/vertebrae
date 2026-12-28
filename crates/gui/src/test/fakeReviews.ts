@@ -17,7 +17,7 @@ import type {
 import { emitLocalServerEvent, localServerRpcResult } from "../localServerClient";
 import { isOpen } from "../pages/review/findings";
 import { changed } from "./fakeFindings";
-import { Outside } from "./fakeOutside";
+import { BRANCHES, Outside } from "./fakeOutside";
 import { testProjectScope } from "./projectScope";
 import { required } from "./required";
 import { fnv1a64 } from "../utils/fnv1a64";
@@ -129,12 +129,7 @@ export class Daemon {
       case "get_review_tickets":
         return (params.review_ids as string[]).map(() => this.ticket);
       case "list_review_branches":
-        return {
-          local: [{ name: "feature/x", remote: null, committed_at: "" }, { name: "feature/new", remote: null, committed_at: "" }],
-          remote: [],
-          remotes: [],
-          fetched_at: null,
-        };
+        return BRANCHES;
       case "measure_review_branch":
         return { files: 1, chunks: 1, uncommitted: 0 };
       case "get_review":

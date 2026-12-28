@@ -18,11 +18,14 @@ export const queryKeys = {
       ["github", "head", path, branch] as const,
     remotes: ["github", "remote"] as const,
     branches: ["github", "branches"] as const,
+    branchPrs: (scope: ProjectScope | null) =>
+      ["github", "branches", ...queryKeys.project(scope)] as const,
     ofBranches: (scope: ProjectScope | null, branches: readonly string[]) =>
-      ["github", "branches", ...queryKeys.project(scope), branches] as const,
+      [...queryKeys.github.branchPrs(scope), branches] as const,
+    listsChecks: ["github", "branches", "checks"] as const,
     /** Checks read for a whole list, by pull request. */
     listChecks: (prs: readonly string[]) =>
-      ["github", "branches", "checks", prs] as const,
+      [...queryKeys.github.listsChecks, prs] as const,
     remote: (key: string, branches: string[], numbers: number[]) =>
       ["github", "remote", key, branches, numbers] as const,
     checks: (path: string, branch: string, repo: string, number: number) =>
@@ -155,9 +158,14 @@ export const queryKeys = {
       [...queryKeys.project(scope), "reviewBranches", "size"] as const,
     size: (scope: ProjectScope | null, branch: string, remote: string | null) =>
       [...queryKeys.reviewBranches.sizes(scope), branch, remote] as const,
+    asks: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "reviewBranches", "asked"] as const,
     /** Asking the remote: a change to the review does not ask it again. */
     asked: (scope: ProjectScope | null, reviewId: string, prHead: string | null) =>
-      [...queryKeys.project(scope), "reviewBranches", "asked", reviewId, prHead] as const,
+      [...queryKeys.reviewBranches.asks(scope), reviewId, prHead] as const,
+    /** Reading GitHub and the remote on demand. */
+    refresh: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "reviewBranches", "refresh"] as const,
   },
   workflows: {
     all: (scope: ProjectScope | null) =>

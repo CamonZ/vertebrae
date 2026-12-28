@@ -245,7 +245,7 @@ describe("New review", () => {
       Promise.resolve(ok({ root: "/repo", prs: branches.map(({ name }) => (name === "reviewed" ? { status: "none" } : found("merged"))) })));
     open(NEW_REVIEW_PATH);
 
-    for (const name of ["local-work", "their-work"]) expect(await (await rowOf(name)).findByTitle("Merged: Retry less")).toHaveTextContent("#7");
+    for (const name of ["local-work", "their-work"]) expect(await (await rowOf(name)).findByTitle("Merged: Retry less")).toHaveTextContent("#7Merged");
     expect((await rowOf("reviewed")).queryByText(/^#/)).toBeNull();
     await userEvent.type(screen.getByRole("searchbox"), "work");
     expect(daemon.getBranchPrs).toHaveBeenCalledOnce();

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useMutation, useMutationState, useQuery } from "@tanstack/react-query";
-import { commands, events, type ReviewBranch } from "../bindings";
+import { commands, events, type ProjectScope, type ReviewBranch } from "../bindings";
 import { queryClient, queryKeys, unwrapCommand } from "../query";
 import {
   getSelectedProjectScope,
@@ -78,16 +78,17 @@ export function useBranchSize({ name, remote }: ReviewBranch, enabled: boolean) 
   });
 }
 
+/** Fetch every remote. No local branch and no file changes. */
+export async function fetchBranches(scope: ProjectScope | null) {
+  const branches = await unwrapCommand(commands.fetchReviewBranches(requireProjectScope(scope).project_id));
+  queryClient.setQueryData(queryKeys.reviewBranches.list(scope), branches);
+  void queryClient.invalidateQueries({ queryKey: queryKeys.reviewBranches.sizes(scope) });
+}
+
 export function useFetchBranches() {
   const scope = useSelectedProjectScope();
 
-  return useMutation({
-    mutationFn: () => unwrapCommand(commands.fetchReviewBranches(requireProjectScope(scope).project_id)),
-    onSuccess: (branches) => {
-      queryClient.setQueryData(queryKeys.reviewBranches.list(scope), branches);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.reviewBranches.sizes(scope) });
-    },
-  });
+  return useMutation({ mutationFn: () => fetchBranches(scope) });
 }
 
 /** Open a branch's review, making it, checking the branch out and starting its story if needed. */

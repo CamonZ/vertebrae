@@ -5,11 +5,13 @@ import { REVIEW_TOGGLE_ATTRIBUTE } from "../../components/ChatWindow/workspace/g
 import { CheckCounts, ChecksRefreshLine, PrChecksDrawer } from "../../components/ChatWindow/workspace/PrChecks";
 import { countChecks, viewChecks } from "../../components/ChatWindow/workspace/prChecksView";
 import { GithubFailureText } from "../../components/ChatWindow/workspace/PrFailure";
+import { useRefreshReviews } from "../../hooks/useRefreshReviews";
 import { useChecksFreshness } from "../../hooks/useWorktreePr";
 import { openThreadCount } from "../../query/githubPrView";
 import type { LinkedPr } from "../../query/prLinks";
 import { shortSha } from "../../utils/gitRef";
 import { isAbsoluteHttpUrl, openExternalUrl } from "../../utils/openExternalUrl";
+import { Refresh } from "../reviews/Refresh";
 import { isBehind, refusalSentence, syncSentence } from "../reviews/branchSync";
 import { plural } from "../reviews/reviewRows";
 import { CiTimeline } from "./CiTimeline";
@@ -25,20 +27,10 @@ export interface BarEntry {
   onToggle: () => void;
 }
 
-const TryAgain = ({ onClick }: { onClick: () => void }) => (
-  <Button size="sm" variant="ghost" onClick={onClick}>Try again</Button>
-);
-
 /** Why no pull request is shown. The rest of the page works without one. */
-function NoPullRequest({ lookup: { answer, error, looking, again } }: Pick<ReviewRemote, "lookup">) {
+function NoPullRequest({ lookup: { answer, error } }: Pick<ReviewRemote, "lookup">) {
   const failure = answer?.status === "failed" ? <GithubFailureText failure={answer.failure} /> : error?.message;
-  if (failure)
-    return (
-      <span className="review-bar-part">
-        <span role="alert">Pull request not shown: {failure}</span>
-        {looking ? <span role="status">Trying again…</span> : <TryAgain onClick={again} />}
-      </span>
-    );
+  if (failure) return <span role="alert">Pull request not shown: {failure}</span>;
   if (!answer) return <span role="status">Looking for a pull request…</span>;
   return <span>{answer.status === "not_applicable" ? `No pull request: ${answer.reason}` : "No pull request"}</span>;
 }
@@ -112,14 +104,21 @@ function Update({ update }: Pick<ReviewRemote, "update">) {
   );
 }
 
-/** The remote could not be asked, so what follows is what was last known. */
-const OutOfDate = ({ remote: { error, again } }: Pick<ReviewRemote, "remote">) =>
-  error && (
+/** GitHub or the remote could not be asked, so what is shown is what was last known. */
+function OutOfDate({ remote: { entry, lookup, remote, standing } }: { remote: ReviewRemote }) {
+  const { fetchError } = useRefreshReviews();
+  const fetchFailure = fetchError ?? (standing ? remote.error : null);
+  // Said already where the pull request is missing, or beside checks that could not be read either.
+  const isSaid = !lookup.answer || lookup.answer.status === "failed" || entry.read.status === "failed";
+  const reason = lookup.failure ? <GithubFailureText failure={lookup.failure} /> : lookup.error?.message;
+
+  return (
     <>
-      <span role="alert">May be out of date: {error.message}</span>
-      <TryAgain onClick={again} />
+      {!isSaid && reason && <span role="alert">Pull request may be out of date: {reason}</span>}
+      {fetchFailure && <span role="alert">May be out of date: {fetchFailure.message}</span>}
     </>
   );
+}
 
 function Standing({ standing, asking }: { standing: BranchStanding; asking: boolean }) {
   const comparing = standing.sync.state === "not_fetched" && asking;
@@ -130,19 +129,20 @@ function Standing({ standing, asking }: { standing: BranchStanding; asking: bool
   );
 }
 
+const NotCompared = ({ pr, error }: { pr: LinkedPr | null; error: Error | null }) =>
+  error && pr?.state !== "merged" && <span role="alert">Not compared with the remote: {error.message}</span>;
+
 function SyncState({ remote: { standing, standingError, remote, head, pr, update } }: { remote: ReviewRemote }) {
-  if (!standing)
-    return <span className="review-sync">{standingError && <span role="alert">Not compared with the remote: {standingError.message}</span>}</span>;
+  if (!standing) return <NotCompared pr={pr} error={standingError} />;
 
   const { state } = standing.sync;
   const checked = pr && head && (state === "ahead" || state === "diverged") ? shortSha(head) : null;
   return (
-    <span className="review-sync">
-      <OutOfDate remote={remote} />
+    <>
       <Standing standing={standing} asking={remote.asking} />
       {checked && <span>Checks ran on <span className="review-commits">{checked}</span>, without them</span>}
       {state === "behind" && <Update update={update} />}
-    </span>
+    </>
   );
 }
 
@@ -163,7 +163,11 @@ export function BranchBar({ remote, checks, comments }: { remote: ReviewRemote; 
       ) : (
         <NoPullRequest lookup={remote.lookup} />
       )}
-      <SyncState remote={remote} />
+      <span className="review-sync">
+        <OutOfDate remote={remote} />
+        <SyncState remote={remote} />
+        <Refresh readAt={remote.lookup.readAt} />
+      </span>
     </div>
   );
 }

@@ -1492,7 +1492,8 @@ saves the marks (`useReviewMarks`).
 - **The bar under the title** (`BranchBar`, on both tabs) shows the pull request,
   its checks, open comments and how the branch stands against its remote.
   `useReviewRemote` gathers it. The standing is reread every 10 seconds, GitHub
-  every 5 minutes, or every 30 seconds after a push it does not show yet. Each
+  every 5 minutes, or every 30 seconds after a push it does not show yet. A
+  merged pull request's branch has no standing (`standingToShow`). Each
   part says on its own what is missing: no pull request, not signed in, or no
   answer. None of them holds up the diff.
 - **The checks' timeline** (`CiTimeline`, **Timeline** in the opened checks)
@@ -1514,7 +1515,15 @@ saves the marks (`useReviewMarks`).
   and opens the ticket (`useReviewTickets`). Which ticket is the daemon's to
   say. Without one, or when Sacrum does not answer, nothing takes its place.
 - **The branch lists** read pull requests and standings in one call per project
-  (`useBranchRemotes`), after the rows are shown.
+  (`useBranchRemotes`), after the rows are shown. A pull request's state is in
+  words. One once read stays, with its checks, while GitHub cannot be reached.
+- **Refresh** (`useRefreshReviews`), in Reviews, in a review's bar and in ⌘K on
+  both, reads again what is on screen from GitHub and fetches every remote. No
+  local branch and no file changes. One runs at a time per project, also when
+  started from different places. It waits for a read already under way and then
+  reads again, so the answer is never older than the press. It does not wait for
+  a failed read's own retries. "Last read" is when GitHub last answered, on
+  demand or not (`readAt` in `useBranchPrs`).
 
 ## Files section filesystem refresh
 

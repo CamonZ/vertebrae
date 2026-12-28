@@ -1,5 +1,7 @@
 use crate::{
-    actions_runs::WorkflowFileCache, rate_limit::RateLimitStatus, step_cache::FailedStepCache,
+    actions_runs::WorkflowFileCache,
+    rate_limit::{Api, RateGate, RateLimitStatus},
+    step_cache::FailedStepCache,
 };
 use crate::{
     auth::GitHubToken,
@@ -86,6 +88,8 @@ pub struct GitHubClient {
     /// Steps of failed check runs, read once per run.
     pub(crate) failed_steps: Arc<FailedStepCache>,
     pub(crate) workflow_files: Arc<WorkflowFileCache>,
+    /// Holds requests back while GitHub's rate limit is reached.
+    rate_gate: Arc<RateGate>,
 }
 
 fn validate_base_url(raw: &str) -> Result<url::Url, GitHubError> {
@@ -156,6 +160,7 @@ impl GitHubClient {
             base_url,
             failed_steps: Arc::default(),
             workflow_files: Arc::default(),
+            rate_gate: Arc::default(),
         })
     }
 
@@ -300,22 +305,54 @@ impl GitHubClient {
             }
         })?;
 
-        let response = self
+        let request = self
             .http
             .post(url)
-            .header(AUTHORIZATION, format!("Bearer {}", token.expose()))
             .header(CONTENT_TYPE, "application/json")
-            .body(payload)
+            .body(payload);
+        let (bytes, rate_limit) = self.send(token, Api::GraphQl, request).await?;
+        let envelope: GraphQlResponse<T> =
+            serde_json::from_slice(&bytes).map_err(|err| GitHubError::Decode {
+                message: format!("Invalid GraphQL response JSON: {err}"),
+            })?;
+        if is_rate_limited(&envelope.errors) {
+            let retry_after = rate_limit.map(|window| window.reset_in_secs);
+            self.rate_gate.close(token, Api::GraphQl, retry_after);
+        }
+        Ok((envelope, rate_limit))
+    }
+
+    /// Sends a request, unless GitHub said to wait: then it is refused here
+    /// until that time has passed.
+    pub(crate) async fn send(
+        &self,
+        token: &GitHubToken,
+        api: Api,
+        request: reqwest::RequestBuilder,
+    ) -> Result<(Vec<u8>, Option<RateLimitStatus>), GitHubError> {
+        self.rate_gate.check(token, api)?;
+
+        let response = request
+            .header(AUTHORIZATION, format!("Bearer {}", token.expose()))
             .send()
             .await
             .map_err(map_transport_error)?;
         let rate_limit = RateLimitStatus::from_headers(response.headers());
+        let read = read_checked_response(response).await;
+        match (&read, rate_limit) {
+            (
+                Err(GitHubError::RateLimited {
+                    retry_after_secs, ..
+                }),
+                _,
+            ) => self.rate_gate.close(token, api, *retry_after_secs),
+            (_, Some(window)) if window.remaining == 0 => {
+                self.rate_gate.close(token, api, Some(window.reset_in_secs));
+            }
+            _ => {}
+        }
 
-        let bytes = read_checked_response(response).await?;
-        let envelope = serde_json::from_slice(&bytes).map_err(|err| GitHubError::Decode {
-            message: format!("Invalid GraphQL response JSON: {err}"),
-        })?;
-        Ok((envelope, rate_limit))
+        Ok((read?, rate_limit))
     }
 }
 
@@ -331,6 +368,16 @@ fn data_of<T>(
     })
 }
 
+fn has_kind(errors: &[GraphQlError], kind: &str) -> bool {
+    errors
+        .iter()
+        .any(|error| error.kind.as_deref() == Some(kind))
+}
+
+fn is_rate_limited(errors: &[GraphQlError]) -> bool {
+    has_kind(errors, "RATE_LIMITED")
+}
+
 /// GraphQL errors as one failure. A `RATE_LIMITED` error arrives with HTTP
 /// 200, so its retry comes from the response's rate-limit reset.
 pub(crate) fn map_graphql_errors(
@@ -344,16 +391,15 @@ pub(crate) fn map_graphql_errors(
             .collect::<Vec<_>>()
             .join("; "),
     );
-    let has_kind = |kind: &str| errors.iter().any(|e| e.kind.as_deref() == Some(kind));
 
-    if has_kind("RATE_LIMITED") {
+    if is_rate_limited(&errors) {
         GitHubError::RateLimited {
             retry_after_secs: rate_limit.map(|window| window.reset_in_secs),
             message: joined,
         }
-    } else if has_kind("FORBIDDEN") {
+    } else if has_kind(&errors, "FORBIDDEN") {
         GitHubError::Forbidden { message: joined }
-    } else if has_kind("NOT_FOUND") {
+    } else if has_kind(&errors, "NOT_FOUND") {
         GitHubError::NotFound { message: joined }
     } else {
         GitHubError::GraphQl { message: joined }
@@ -363,7 +409,7 @@ pub(crate) fn map_graphql_errors(
 /// A transport failure, by whether the request can have reached GitHub: no
 /// connection (or no request built) means nothing was sent; any other drop
 /// happened once the request was out, so a write's outcome is unknown.
-pub(crate) fn map_transport_error(err: reqwest::Error) -> GitHubError {
+fn map_transport_error(err: reqwest::Error) -> GitHubError {
     if err.is_timeout() {
         GitHubError::Timeout {
             message: "GitHub request timed out".to_string(),
@@ -383,9 +429,7 @@ pub(crate) fn map_transport_error(err: reqwest::Error) -> GitHubError {
     }
 }
 
-pub(crate) async fn read_checked_response(
-    mut response: reqwest::Response,
-) -> Result<Vec<u8>, GitHubError> {
+async fn read_checked_response(mut response: reqwest::Response) -> Result<Vec<u8>, GitHubError> {
     let status = response.status();
     let headers = response.headers().clone();
     let too_large = || GitHubError::Decode {
@@ -840,6 +884,72 @@ mod tests {
                 ..
             } => assert!((100..=120).contains(&secs), "{secs}"),
             other => panic!("expected RateLimited with hint, got {other:?}"),
+        }
+    }
+
+    /// Refresh can be pressed at will: once GitHub says to wait, nothing is
+    /// sent until then, for that token and API only.
+    #[tokio::test]
+    async fn nothing_is_sent_while_the_rate_limit_is_reached() {
+        let reset = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 120;
+        let spent = |template: ResponseTemplate| {
+            template
+                .insert_header("x-ratelimit-remaining", "0")
+                .insert_header("x-ratelimit-reset", reset.to_string().as_str())
+        };
+        let error = json!({ "errors": [{ "type": "RATE_LIMITED", "message": "slow down" }] });
+        let pr = json!({ "data": { "repository": { "pullRequest": null } } });
+        for (answer, waits) in [
+            (spent(ResponseTemplate::new(403)), 100..=120),
+            (
+                ResponseTemplate::new(429).insert_header("retry-after", "7"),
+                1..=7,
+            ),
+            // A secondary limit may name no time.
+            (ResponseTemplate::new(429), 50..=60),
+            (ResponseTemplate::new(200).set_body_json(error), 50..=60),
+            // The last request the window allowed.
+            (
+                spent(ResponseTemplate::new(200).set_body_json(pr)),
+                100..=120,
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+            let client = GitHubClient::with_base_url(&server.uri()).unwrap();
+            let repo = RepoRef::new("github.com", "example", "demo-repo");
+            let token = GitHubToken::new("gho_one").unwrap();
+            client.get_pull_request(&token, &repo, 1).await.unwrap_err();
+
+            for _ in 0..3 {
+                match client.get_pull_request(&token, &repo, 1).await {
+                    Err(GitHubError::RateLimited {
+                        retry_after_secs: Some(secs),
+                        ..
+                    }) => assert!(waits.contains(&secs), "{secs} not in {waits:?}"),
+                    other => panic!("expected RateLimited, got {other:?}"),
+                }
+            }
+            assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+            let other = GitHubToken::new("gho_two").unwrap();
+            client.get_pull_request(&other, &repo, 1).await.unwrap_err();
+            client
+                .rest_get(&token, &["rest"], &[], "*/*")
+                .await
+                .unwrap();
+            assert_eq!(server.received_requests().await.unwrap().len(), 3);
         }
     }
 

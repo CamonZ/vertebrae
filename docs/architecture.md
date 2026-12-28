@@ -601,6 +601,10 @@ one review per branch, and opening it again returns it.
   stored; nor are their comments. An open one wins, then the last updated. One
   whose head is in a fork is not the branch's own. `get_branch_prs` answers per
   branch, so one that fails or has no GitHub remote does not hide the others.
+- **GitHub's rate limit** is kept by `GitHubClient` for every caller. Once a
+  limit is reached, `RateGate` refuses requests with `rate_limited` and the time
+  left, without sending them, until GitHub's reset or `retry-after` has passed,
+  or for a minute when GitHub names no time. GraphQL and REST count apart.
 - **CI time** (`review_engine::github::ci_run`, `get_github_ci_run`) is read per
   workflow run and attempt, and never stored. The jobs' times come from the
   Actions REST API. What each job needs is only in the workflow files, read at
