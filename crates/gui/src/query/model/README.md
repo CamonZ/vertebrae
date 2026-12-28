@@ -7,7 +7,7 @@ scripts/check-project-cache-tla.sh
 cd crates/gui && bun run test src/query/projectCache.model.test.ts src/hooks/pipelineCount.model.test.ts
 ```
 
-The script needs only Node. It checks both models, eight negative controls and every trace in [traces](traces) with everystate 0.4.13. The tests run the production queries, listeners, scope store and reconnect handler, with only daemon commands and events replaced. They fail if production stops matching a committed trace, so the traces the script checks are the ones production produces. Run them with `-u` to record an intended change, then run the script.
+The script needs Node with npm, and Python 3. It checks both models, eight negative controls and every trace in [traces](traces) with everystate. The tests run the production queries, listeners, scope store and reconnect handler, with only daemon commands and events replaced. They fail if production stops matching a committed trace, so the traces the script checks are the ones production produces. Run them with `-u` to record an intended change, then run the script.
 
 ## ProjectCache
 

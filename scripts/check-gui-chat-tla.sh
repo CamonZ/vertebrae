@@ -9,8 +9,9 @@ traces="$repo_root/target/verification/traces/gui-chat"
 config=$(mktemp)
 trap 'rm -f "$config"' EXIT
 
+checker=$("$repo_root/scripts/install-everystate.sh")
 everystate() {
-  npx --yes everystate@0.4.13 "$@"
+  "$checker" "$@"
 }
 
 expect_violation() {

@@ -1003,7 +1003,11 @@ the theorem.
 
 The [TLA+ model](../crates/gui/src/chat/model/HistoryWindow.tla) checks
 window contiguity and stale responses for the configured finite state space
-using everystate 0.4.13. Disabling the guard must specifically violate Fresh.
+using everystate. Disabling the guard must specifically violate Fresh.
+[install-everystate.sh](../scripts/install-everystate.sh) pins the version for
+every check and installs it once per checkout. CI also puts it on PATH before the
+coverage run, so the trace conformance tests in `vertebrae-chat-runtime` never
+download it.
 
 Run `scripts/check-gui-chat-tla.sh` for the
 [gate chat and streamed text models](../crates/gui/src/chat/model/README.md#gate-chats-and-streamed-text).

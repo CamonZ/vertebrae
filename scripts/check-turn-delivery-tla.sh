@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+everystate=$(scripts/install-everystate.sh)
 cd verification/turn-delivery
 
 check_model() {
-  npx --yes everystate@0.4.13 -json -config "$1" TurnDelivery.tla
+  "$everystate" -json -config "$1" TurnDelivery.tla
 }
 
 check_model TurnDelivery.cfg

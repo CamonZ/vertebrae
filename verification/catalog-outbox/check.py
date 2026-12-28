@@ -1,6 +1,6 @@
 """Check the catalog outbox model, its negative controls and recorded runs.
 
-Run from any directory with Python 3 and npx:
+Run from any directory with Python 3 and npm:
   check.py            model, controls, two-daemon traces and faulty traces
   check.py --conform  record runs of production delivery and check each one
   check.py --all      both
@@ -166,10 +166,7 @@ def run_conformance():
     print(f"{len(reports)} recorded production runs conform")
 
 
-# Resolve the pinned release once; npx adds about a second to every call.
-CHECKER = subprocess.run(
-    ["npx", "--yes", "--package", "everystate@0.4.13", "-c", "command -v everystate"],
-    check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+CHECKER = subprocess.check_output([REPO / "scripts/install-everystate.sh"], text=True).strip()
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "model"
     if mode not in ("model", "--conform", "--all"):

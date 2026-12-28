@@ -2,14 +2,14 @@
 
 How one daemon delivers the chats, review threads and discussions it queued
 offline, and recovers what Sacrum holds. Run from the repository root with
-Forge, Python 3 and npx:
+Forge, Python 3 and npm:
 
 ```sh
 python3 verification/catalog-outbox/check.py            # model, controls, committed traces
 python3 verification/catalog-outbox/check.py --conform  # record production runs and check them
 ```
 
-`scripts/validate.sh tla` and `tla-conform` run these in CI, with everystate 0.4.13.
+`scripts/validate.sh tla` and `tla-conform` run these in CI.
 
 ## Actions
 

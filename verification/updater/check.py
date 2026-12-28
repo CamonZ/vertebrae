@@ -1,10 +1,11 @@
-"""Run from any directory with Python 3 and npx."""
+"""Run from any directory with Python 3 and npm."""
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+CHECKER = subprocess.check_output([ROOT.parents[1] / "scripts/install-everystate.sh"], text=True).strip()
 CONFIG = (ROOT / "Recovery.cfg").read_text()
 
 
@@ -13,7 +14,7 @@ def check(label, config, violation=None, module="Recovery"):
         path = Path(tmp) / "Check.cfg"
         path.write_text(config)
         run = subprocess.run(
-            ["npx", "--yes", "everystate@0.4.13", "-json", "-config", str(path),
+            [CHECKER, "-json", "-config", str(path),
              module + ".tla"], cwd=ROOT, stdout=subprocess.PIPE, text=True)
     data = json.loads(run.stdout.splitlines()[-1])
     expected = (12, "invariant", violation) if violation else (0, "ok", None)

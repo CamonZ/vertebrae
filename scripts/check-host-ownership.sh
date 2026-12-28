@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+everystate=$(scripts/install-everystate.sh)
 cd crates/daemon/model
 config=$(mktemp)
 trap 'rm -f "$config"' EXIT
 
 run_everystate() {
-  if command -v everystate >/dev/null 2>&1; then
-    everystate -json -config "$1" HostOwnership.tla
-  else
-    npx --yes everystate@0.4.13 -json -config "$1" HostOwnership.tla
-  fi
+  "$everystate" -json -config "$1" HostOwnership.tla
 }
 
 echo "==> Checking HostOwnership.tla (valid config)"

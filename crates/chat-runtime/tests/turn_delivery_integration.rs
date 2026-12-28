@@ -644,20 +644,27 @@ fn conform(lines: &[String]) {
         "TurnDelivery.tla",
         trace_path.to_str().expect("trace path"),
     ];
-    let output = match Command::new("everystate")
-        .current_dir(&tla_dir)
-        .args(conform_args)
-        .output()
-    {
-        Ok(output) => output,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Command::new("npx")
+    let run = |checker: &str| {
+        Command::new(checker)
             .current_dir(&tla_dir)
-            .args(["--yes", "everystate@0.4.13"])
             .args(conform_args)
             .output()
-            .expect("run npx everystate conform"),
-        Err(err) => panic!("run everystate conform: {err}"),
     };
+    let output = match run("everystate") {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let install = Command::new(repo_root.join("scripts/install-everystate.sh"))
+                .output()
+                .expect("run install-everystate.sh");
+            assert!(
+                install.status.success(),
+                "install everystate failed: {}",
+                String::from_utf8_lossy(&install.stderr)
+            );
+            run(String::from_utf8_lossy(&install.stdout).trim())
+        }
+        output => output,
+    }
+    .expect("run everystate conform");
 
     assert!(
         output.status.success(),

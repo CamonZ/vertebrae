@@ -3,14 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 mode=${1:-model}
-
-run_everystate() {
-  if command -v everystate >/dev/null 2>&1; then
-    everystate "$@"
-  else
-    npx --yes everystate@0.4.13 "$@"
-  fi
-}
+everystate=$("$repo_root/scripts/install-everystate.sh")
 
 run_model_checks() {
   cd "$repo_root/crates/daemon/model"
@@ -18,7 +11,7 @@ run_model_checks() {
   trap 'rm -f "${config:-}"' EXIT
 
   echo "==> Checking LocalServerAuth.tla (valid config)"
-  run_everystate -json -config LocalServerAuth.cfg LocalServerAuth.tla
+  "$everystate" -json -config LocalServerAuth.cfg LocalServerAuth.tla
 
   assert_violation() {
     local sed_expr=$1
@@ -26,7 +19,7 @@ run_model_checks() {
     sed "$sed_expr" LocalServerAuth.cfg > "$config"
     local status=0
     local result
-    result=$(run_everystate -json -config "$config" LocalServerAuth.tla) || status=$?
+    result=$("$everystate" -json -config "$config" LocalServerAuth.tla) || status=$?
     if [[ $status != 12 ]]; then
       echo "Expected broken config ($sed_expr) to violate $expected_invariant, got status $status: $result" >&2
       exit 1
@@ -52,7 +45,7 @@ run_conformance() {
   mkdir -p "$traces_dir"
   VTB_LOCAL_SERVER_TRACES="$traces_dir" "$rust_driver" test --locked -p vertebrae-daemon --test local_server_conformance
   for scenario in authenticated_multiplex_and_shutdown rejects_stale_token_and_bad_origin live_server_http_and_ws_trace_conforms_to_model; do
-    run_everystate conform \
+    "$everystate" conform \
       -config "$repo_root/crates/daemon/model/LocalServerAuth.cfg" \
       -trace "$traces_dir/$scenario.jsonl" \
       "$repo_root/crates/daemon/model/LocalServerAuth.tla"

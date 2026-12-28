@@ -7,8 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../crates/gui/src/query/model"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Resolve the pinned release once; npx adds about a second to every call.
-checker=$(npx --yes --package everystate@0.4.13 -c "command -v everystate")
+checker=$(../../../../../scripts/install-everystate.sh)
 everystate() {
   "$checker" "$@"
 }
