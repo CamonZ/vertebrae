@@ -232,6 +232,7 @@ fn create_input(
         initial_prompt: None,
         gate: None,
         review: None,
+        edit: false,
         discussion: false,
     }
 }

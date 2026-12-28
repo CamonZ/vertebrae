@@ -201,6 +201,41 @@ impl LocalChatStore {
         })
     }
 
+    /// Have the story of revision `from` be `story`, of revision `to`. False,
+    /// changing nothing, when the review's story is no longer of `from`.
+    pub fn move_review_story(
+        &self,
+        review_id: &str,
+        (from, to): (&str, &str),
+        story: &Story,
+    ) -> Result<bool, StoreError> {
+        let story = serde_json::to_string(story)?;
+
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let moved: Option<String> = tx
+                .query_row(
+                    "UPDATE review_stories SET revision_id = ?3, story_json = ?4
+                     WHERE review_id = ?1 AND revision_id = ?2 RETURNING id",
+                    params![review_id, from, to, story],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(id) = moved else {
+                return Ok(false);
+            };
+            release(&tx, &id)?;
+            tx.execute(
+                "INSERT INTO review_revision_holders (revision_id, kind, holder_id)
+                 VALUES (?1, 'story', ?2)",
+                params![to, id],
+            )?;
+            tx.commit()?;
+
+            Ok(true)
+        })
+    }
+
     /// The write failed, for `error`; false when it was no longer under way.
     pub fn fail_review_story(&self, write_id: &str, error: &str) -> Result<bool, StoreError> {
         self.with_conn(|conn| {

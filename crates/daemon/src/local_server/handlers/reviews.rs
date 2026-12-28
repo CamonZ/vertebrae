@@ -117,6 +117,30 @@ pub(super) async fn delete_discussion(state: &LocalServerState, discussion_id: S
     Ok(LocalServerResult::Unit)
 }
 
+pub(super) async fn edit_changes(state: &LocalServerState, edit_id: String) -> Handled {
+    let changes = service(state)?.edit_changes(edit_id).await;
+
+    Ok(LocalServerResult::WorktreeChanges(changes.map_err(failed)?))
+}
+
+pub(super) async fn undo_edit(state: &LocalServerState, edit_id: String) -> Handled {
+    let undo = service(state)?.undo_edit(edit_id).await.map_err(failed)?;
+
+    Ok(LocalServerResult::EditUndo(undo))
+}
+
+pub(super) async fn fix_finding(
+    state: &LocalServerState,
+    review_id: String,
+    finding_id: String,
+) -> Handled {
+    let started = service(state)?.fix_finding(review_id, finding_id).await;
+
+    Ok(LocalServerResult::ReviewDiscussion(Box::new(
+        started.map_err(failed)?,
+    )))
+}
+
 pub(super) async fn report_findings(
     state: &LocalServerState,
     review_id: String,

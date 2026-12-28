@@ -29,7 +29,8 @@ use crate::config::ProjectEntry;
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
 use crate::renewal::ReenrollmentReason;
 use crate::reviews::{
-    BranchReviewChanged, EVENT_CAPACITY, EndConversation, Projects, ReviewService, ask_through,
+    BranchReviewChanged, EVENT_CAPACITY, EndConversation, Projects, ReviewService, Sessions,
+    ask_through,
 };
 
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
@@ -239,10 +240,14 @@ impl LocalHost {
         let reviews = ReviewService::new(
             store.clone(),
             projects,
-            end_conversation,
-            ask_through(Arc::clone(&host.manager)),
+            Sessions {
+                end: end_conversation,
+                ask: ask_through(Arc::clone(&host.manager)),
+                turns: host.manager.worktree_turns(),
+            },
             host.review_events.clone(),
         );
+        host.manager.keep_review_edits(reviews.edits());
         let intelligence = Arc::new(ChatIntelligenceSubscriber::with_defaults(Arc::new(store)));
         if tokio::runtime::Handle::try_current().is_ok() {
             let rx = host.client.subscribe_events();

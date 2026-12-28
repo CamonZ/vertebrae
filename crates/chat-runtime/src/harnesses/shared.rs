@@ -106,6 +106,46 @@ impl LocalChatHarnessEventSink {
         }))
     }
 
+    pub(super) fn emit_warning(&self, warning: &str) -> Delivery {
+        self.emit_local(LocalChatEvent::Warning(LocalChatSessionWarningEvent {
+            backend_session_id: self.backend_session_id.clone(),
+            harness: self.harness,
+            turn_id: None,
+            thread_id: None,
+            is_root: true,
+            warning: warning.into(),
+        }))
+    }
+
+    /// The end of a turn that was stopped before the provider had it. Nobody
+    /// was told its ID yet, and an end counts only for a turn that is known.
+    pub(super) fn emit_stopped(&self, turn_id: &session::TurnId) -> Delivery {
+        self.emit_local(LocalChatEvent::TurnStarted(LocalChatTurnStartedEvent {
+            backend_session_id: self.backend_session_id.clone(),
+            harness: self.harness,
+            turn_id: turn_id.to_string(),
+            thread_id: None,
+            is_root: true,
+        }))?;
+        self.emit_end(
+            Context {
+                backend_session_id: self.backend_session_id.clone(),
+                harness: self.harness,
+                turn_id: Some(turn_id.to_string()),
+                thread_id: None,
+                item_id: None,
+                parent_tool_use_id: None,
+                observed_at: String::new(),
+                is_root_stream: true,
+                event_id: String::new(),
+                partial: false,
+            },
+            CompletionStatus::Interrupted,
+            None,
+            &session::OutcomeMetrics::default(),
+        )
+    }
+
     fn stats(&self) -> Result<std::sync::MutexGuard<'_, LocalChatSessionStats>, HarnessError> {
         self.stats
             .lock()

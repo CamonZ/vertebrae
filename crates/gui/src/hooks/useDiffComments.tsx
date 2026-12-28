@@ -1,6 +1,6 @@
 import {
   useCallback, useContext, useEffect, useMemo, useRef, useState,
-  type Dispatch, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction,
+  type ComponentProps, type Dispatch, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction,
 } from "react";
 import type { SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import type { DiffCommentHome } from "../components/ChatWindow/assistantTextComments";
@@ -9,6 +9,7 @@ import {
   SelectionDiscussionActionsContext,
   SelectionDiscussionAnchorsContext,
   SelectionDiscussionSelectionContext,
+  type DiscussionActions,
 } from "../components/ChatWindow/selectionDiscussionState";
 import { captureCodeSelection, type CodeSelection } from "../components/ChatWindow/selectionDiscussions";
 import { DiffCommentThread, type ReviewAnnotation } from "../components/thread/toolChange/DiffCommentThread";
@@ -141,6 +142,21 @@ function buildKeyboardProps(params: {
   };
 }
 
+/** How a draft on lines that can be discussed starts a discussion. */
+function draftDiscussion(
+  discussion: DiscussionActions | null,
+  anchor: CodeSelection | undefined,
+  onStarted: (started: boolean) => void,
+): Pick<ComponentProps<typeof DiffCommentThread>, "onDiscussDraft" | "onEditDraft"> {
+  if (!discussion?.canAsk || !anchor || !supportsInlineDiscussion(anchor)) return {};
+  const { editing } = discussion;
+
+  return {
+    onDiscussDraft: (body, links) => { void discussion.discuss(anchor, body, links).then(onStarted); },
+    ...(editing && { onEditDraft: (request: string) => { void editing.start(anchor, request).then(onStarted); } }),
+  };
+}
+
 export function useDiffComments(
   surface: ReviewSurface,
   files: readonly FilePatch[],
@@ -229,22 +245,14 @@ export function useDiffComments(
   const renderAnnotation = useCallback(
     (annotation: { metadata: ReviewAnnotation }): ReactNode => {
       const clearDraft = () => { setSelection(null); discussion?.select(null); setDraft(null); };
-      const canDiscuss = Boolean(discussion?.canAsk && draft && supportsInlineDiscussion(draft.anchor));
+      const clearStarted = (started: boolean) => { if (started && currentDraft.current === draft) clearDraft(); };
       return (
         <DiffCommentThread
           annotation={annotation.metadata}
           onDiscussionClosed={(closedAnchor) => { returnToAnchor.current(closedAnchor); }}
           onCancelDraft={() => { setDraft(null); groupRef.current?.focus({ preventScroll: true }); }}
           {...(draft ? { draftAnchor: draft.anchor } : {})}
-          {...(canDiscuss && discussion && draft
-            ? {
-                onDiscussDraft: (body, links) => {
-                  void discussion.discuss(draft.anchor, body, links).then((started) => {
-                    if (started && currentDraft.current === draft) clearDraft();
-                  });
-                },
-              }
-            : {})}
+          {...draftDiscussion(discussion, draft?.anchor, clearStarted)}
           onGithubPosted={() => { if (currentDraft.current === draft) clearDraft(); }}
           {...(discussion && draft
             ? { onAttachDraft: (body) => { discussion.attach?.(draft.anchor, false, body); clearDraft(); onExit?.(); } }

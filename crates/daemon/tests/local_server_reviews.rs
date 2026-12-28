@@ -263,6 +263,15 @@ async fn reviews_are_served_and_their_changes_pushed() {
     assert_eq!(one["placement"], json!({ "kind": "in_place", "line": 1 }));
     assert_eq!(one["finding"]["status"], json!({ "kind": "open" }));
     let named = json!({ "review_id": review_id, "finding_id": one["finding"]["id"] });
+    let fix = rpc(&server, "fix_review_finding", named.clone()).await;
+    let fix = &fix["data"]["value"];
+    assert_eq!(fix["discussion"]["finding_id"], one["finding"]["id"]);
+    assert_eq!(fix["edits"], json!([]));
+    assert_eq!(finding().await["finding"]["status"]["kind"], "open");
+    for op in ["get_review_edit_changes", "undo_review_edit"] {
+        let none = rpc(&server, op, json!({ "edit_id": "none" })).await;
+        assert_eq!(none["error"]["code"], "not_found", "{none}");
+    }
     let mut dismiss = named.clone();
     dismiss["reason"] = json!("Meant.");
     rpc(&server, "dismiss_review_finding", dismiss).await;
@@ -309,6 +318,9 @@ fn the_typescript_export_has_the_review_types() {
         "ReviewChanges",
         "ReviewDiscussion",
         "ReviewDiscussionAnchor",
+        "ReviewEdit",
+        "ReviewEditStatus",
+        "EditUndo",
         "ReviewReport",
         "FindingInput",
         "PlacedFinding",

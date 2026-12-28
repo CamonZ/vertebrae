@@ -66,6 +66,7 @@ impl Edited {
 /// Watch every review, looking at least each `poll`. File edits are
 /// gathered for `edits` before a look.
 pub(super) async fn watch(service: Arc<ReviewService>, poll: Duration, edits: Duration) {
+    service.settle_edits().await;
     let mut watcher = Watcher {
         service,
         edits,

@@ -3,6 +3,7 @@ import {
   useContext,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import {
   SelectionDiscussions,
@@ -39,6 +40,12 @@ export interface DiscussionActions {
     question: string,
     links?: readonly DiscussionLink[]
   ): Promise<boolean>;
+  /** Have the agent change the code; absent where it only answers. */
+  editing?: {
+    /** Start a discussion with what to change; whether it started. */
+    start(anchor: CodeSelection, request: string): Promise<boolean>;
+    ask(id: string, request: string): void;
+  };
   discussEntity(
     anchor: CodeSelection,
     entity: CodeEntity,
@@ -86,6 +93,11 @@ export interface DiscussionActions {
   toggleCollapsed(id: string): void;
   /** The thread's composer took the focus `reopen` asked for. */
   focusTaken(id: string): void;
+  /**
+   * The thread's composer left the page with the focus in it. An open thread
+   * that is drawn elsewhere takes it back there.
+   */
+  focusLeft?: (id: string) => void;
   /** Changes showed what `reveal` asked for. */
   revealed(nonce: number): void;
   /** Show a GitHub thread in Changes (a discussion's thread chip). */
@@ -113,7 +125,12 @@ export interface DiscussionPresentation {
 
 export type DiscussionValue = DiscussionState &
   DiscussionActions &
-  DiscussionPresentation & { projectPath?: string; anchorError: string | null };
+  DiscussionPresentation & {
+    projectPath?: string;
+    anchorError: string | null;
+    /** What a thread's agent is changing or changed, with `editing`. */
+    editsOf?: (id: string) => { underWay: string | null; made: ReactNode };
+  };
 
 export const SelectionDiscussionActionsContext =
   createContext<DiscussionActions | null>(null);

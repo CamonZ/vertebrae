@@ -6,6 +6,8 @@ import {
 } from "../../components/ChatWindow/selectionDiscussions";
 import {
   askIn,
+  closeProcess,
+  currentPhase,
   sendMode,
   subscribeCloseInactiveProcesses,
 } from "../../components/ChatWindow/selectionDiscussionProcess";
@@ -15,6 +17,7 @@ import {
   type ReadyModelChoice,
 } from "../../components/ChatWindow/discussionSessionModel";
 import type { WorktreeSnapshot } from "../../components/thread/toolChange/diffComments";
+import { isReviewEdit } from "../../chat/chatSession";
 import { lookupChat, useChatStore } from "../../stores/chatStore";
 import { threadOf } from "./discussionPlaces";
 
@@ -52,6 +55,9 @@ export function forgetDiscussion(controller: SelectionDiscussions, id: string) {
     removeSessionsFromRuntime(state, new Set([id]))
   );
 }
+
+/** Whether the agent may only read, or is to change the code. */
+export type Mode = "ask" | "edit";
 
 interface Place {
   reviewId: string;
@@ -108,14 +114,19 @@ export function syncDiscussions(
   controller.reconcile(snapshot);
 }
 
-/** The discussion's session, reading the branch where it is checked out now. */
+/** The discussion's session, on the branch where it is checked out now. */
 function sessionFor(
   id: string,
+  mode: Mode,
   choice: ReadyModelChoice,
   checkout: string,
   { reviewId, projectPath }: Place
 ) {
-  const discussionBinding = { reviewId, worktreePath: checkout };
+  const discussionBinding = {
+    reviewId,
+    worktreePath: checkout,
+    ...(mode === "edit" && { edit: true as const }),
+  };
   const session = lookupChat(id);
   if (!session) {
     useChatStore.getState().openDiscussionSession({
@@ -125,7 +136,10 @@ function sessionFor(
       projectPath,
       discussionBinding,
     });
-  } else if (session.discussion?.worktreePath !== checkout) {
+  } else if (
+    session.discussion?.worktreePath !== checkout ||
+    isReviewEdit(session) !== (mode === "edit")
+  ) {
     useChatStore.setState(({ sessions }) => ({
       sessions: {
         ...sessions,
@@ -137,9 +151,23 @@ function sessionFor(
   if (!session || runsOn(session, choice)) applyModel(id, choice);
 }
 
-export async function askDiscussion(
+/**
+ * What an agent may do is settled when its process starts, and one that may
+ * edit is for one edit: each needs its own. The conversation goes on.
+ */
+async function endOtherProcess(id: string, mode: Mode) {
+  const session = lookupChat(id);
+  const backend = currentPhase(id)?.backend;
+  if (!session || !backend || (mode === "ask" && !isReviewEdit(session)))
+    return;
+  if (!(await closeProcess(id, backend)))
+    throw new Error("The last answer's process could not be ended. Try again.");
+}
+
+export async function sendToDiscussion(
   id: string,
   text: string,
+  mode: Mode,
   choice: ReadyModelChoice,
   checkout: string,
   place: Place
@@ -150,7 +178,9 @@ export async function askDiscussion(
   if (!question || !thread || sendMode(lookupChat(id), false) !== "send")
     return;
 
-  sessionFor(id, choice, checkout, place);
+  await endOtherProcess(id, mode);
+  if (!controller.thread(id)) return;
+  sessionFor(id, mode, choice, checkout, place);
   controller.sent(id, id, false);
   // The daemon tells the agent what the discussion is about.
   const { payload, notesOutdated } = discussionTurn(thread, true, question);

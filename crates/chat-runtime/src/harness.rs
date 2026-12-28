@@ -8,6 +8,7 @@ use crate::gate::LocalChatGateBinding;
 use crate::permissions::PermissionBridge;
 use crate::review::{ask_developer_instructions, LocalChatReviewContext, ReviewAsk};
 use crate::worktree_delta::RecordingTap;
+use crate::worktree_turns::TurnHold;
 use vertebrae_core::PermissionMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -175,6 +176,11 @@ pub struct CreateLocalChatSessionInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub review: Option<LocalChatReviewContext>,
+    /// In a discussion of a review: the first prompt asks for a change of the
+    /// branch's files, and is all this session is for.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub edit: bool,
 }
 
 /// The composer's settings for one turn of a live session. Each harness
@@ -258,7 +264,8 @@ pub struct HarnessCreateSessionInput {
     pub provider_id: Option<String>,
     pub gate: Option<LocalChatGateBinding>,
     pub review: Option<LocalChatReviewContext>,
-    /// Set for a discussion a review owns, whose agent only reads.
+    /// Set for a discussion a review owns, whose agent only reads unless this
+    /// is an edit.
     pub ask: Option<ReviewAsk>,
 }
 
@@ -485,6 +492,8 @@ pub struct LocalChatRuntime {
     event_sink: LocalChatEventSink,
     permission_bridge: PermissionBridge,
     recording: RecordingTap,
+    /// What its session's turns hold while they run.
+    pub(crate) turn_hold: TurnHold,
     pub(crate) delivery_owner:
         std::sync::Arc<std::sync::OnceLock<crate::actor::ConversationHandle>>,
     on_exit: ExitCallback,
@@ -501,6 +510,7 @@ impl LocalChatRuntime {
             event_sink,
             permission_bridge,
             recording: RecordingTap::default(),
+            turn_hold: TurnHold::default(),
             delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
@@ -520,6 +530,7 @@ impl LocalChatRuntime {
             event_sink,
             permission_bridge: PermissionBridge::new(),
             recording,
+            turn_hold: TurnHold::default(),
             delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
@@ -532,6 +543,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::inert_for_tests(),
             permission_bridge: PermissionBridge::new(),
             recording: RecordingTap::default(),
+            turn_hold: TurnHold::default(),
             delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
@@ -546,6 +558,7 @@ impl LocalChatRuntime {
             event_sink: LocalChatEventSink::inert_for_tests(),
             permission_bridge,
             recording: RecordingTap::default(),
+            turn_hold: TurnHold::default(),
             delivery_owner: Default::default(),
             on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
@@ -571,6 +584,7 @@ impl LocalChatRuntime {
                 event_sink,
                 permission_bridge: PermissionBridge::new(),
                 recording: RecordingTap::default(),
+                turn_hold: TurnHold::default(),
                 delivery_owner: Default::default(),
                 on_exit: std::sync::Arc::new(std::sync::Mutex::new(None)),
             },

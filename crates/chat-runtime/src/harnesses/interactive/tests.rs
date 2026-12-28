@@ -183,9 +183,9 @@ fn settings_respect_provider_defaults(tc: hegel::TestCase) {
 }
 
 /// Whatever the chat's settings ask, a review's agent is launched to read
-/// only, and no turn chooses a permission mode afterwards.
+/// only, or for an edit to change files and nothing else, and no turn chooses a permission mode afterwards.
 #[hegel::test(test_cases = 25)]
-fn an_ask_is_read_only_whatever_is_asked_of_it(tc: hegel::TestCase) {
+fn a_reviews_agent_is_held_to_what_it_is_for(tc: hegel::TestCase) {
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("agent");
     std::fs::write(&executable, "").unwrap();
@@ -201,8 +201,12 @@ fn an_ask_is_read_only_whatever_is_asked_of_it(tc: hegel::TestCase) {
         },
         ..Default::default()
     };
+    let edit = tc.draw(hegel::generators::booleans());
     let input = Input {
-        ask: Some(crate::review::ask_for_tests()),
+        ask: Some(crate::review::ReviewAsk {
+            edit,
+            ..crate::review::ask_for_tests()
+        }),
         working_dir: Some(dir.path().to_string_lossy().into_owned()),
         personality: None,
         ..crate::harness::generated_chat_input(&tc)
@@ -227,9 +231,10 @@ fn an_ask_is_read_only_whatever_is_asked_of_it(tc: hegel::TestCase) {
         (ProviderId::anthropic(), &ClaudeLocalChatHarness::POLICY),
     ] {
         let launch = build(provider);
-        assert!(launch.request.config.read_only);
+        assert_eq!(launch.request.config.read_only, !edit);
+        assert_eq!(launch.request.config.files_only, edit);
         let told = launch.request.config.developer_instructions.unwrap();
-        assert!(told.contains("You can only read here"), "{told}");
+        assert!(told.contains("you can only read here"), "{told}");
 
         let session = Sessions::default()
             .reserve(&input, &runtime, policy)
@@ -475,3 +480,5 @@ async fn send_returns_send_failed_when_session_terminates_in_flight() {
         "expected SendFailed after in-flight termination, got {result:?}"
     );
 }
+
+mod turns;

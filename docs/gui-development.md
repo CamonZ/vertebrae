@@ -1448,12 +1448,22 @@ saved by the daemon (`useReviewMarks`).
   Its `ChatSession` has the discussion's ID and a `ReviewDiscussionBinding`,
   which keeps it out of the chat lists, and out of the session index that syncs.
   Closing the page lets an answer finish (`discussionSessions.ts`).
+- **Editing from a discussion.** Next to Ask, **Edit code** (⌘⇧↵) sends the text
+  as a request to change the files. While it waits for another edit or a chat,
+  the discussion says so. Its diff is then shown under the transcript
+  (`DiscussionEdits.tsx`), marked Uncommitted, with **Undo edit**. A refused
+  undo gives its reason there, and a failed or stopped edit names the files it
+  left changed. Only the last edit is open; earlier ones are folded. An edit
+  that changes the discussed lines moves its discussion above the diff, and the
+  focus goes with it (`focusLeft`). The page has no commit or pull request
+  controls.
 - **Findings** come placed on the current revision, and change on screen with it
   (`useReviewPlace`). An open one is a card on its line (`FindingCard`, drawn
   through `AllChangesView`'s `notes`), if the diff shows that line. All are in
   What to check: the open ones between the pull request's comments and what
   nobody verified, the closed ones folded. Both places dismiss, with a reason,
-  and reopen (`useFindingStatus`).
+  and reopen (`useFindingStatus`). **Fix** starts an edit in a discussion of
+  its own and opens it, so `ReviewDiscussions` wraps both tabs.
 - **When the branch moves,** `branch_review_changed` reads the review again. The
   shown revision stays until the next is cut and parsed, then they are swapped
   in one step. `reviewPlace.ts` keeps the reader on the same chunk and line.

@@ -10,6 +10,7 @@ use vertebrae_review_engine::review_threads::ReviewThreadSide;
 
 use super::*;
 
+mod edits;
 mod findings;
 mod remote;
 mod scripts;
@@ -36,6 +37,7 @@ struct World {
     /// The conversations whose live sessions were ended.
     ended: Arc<Mutex<Vec<String>>>,
     model: Arc<stories::Model>,
+    turns: WorktreeTurns,
 }
 
 impl World {
@@ -48,18 +50,23 @@ impl World {
         let ended = Arc::new(Mutex::new(Vec::new()));
         let ending = Arc::clone(&ended);
         let model = Arc::new(stories::Model::default());
+        let turns = WorktreeTurns::default();
         let world = Self {
             service: ReviewService::new(
                 store,
                 Arc::new(move |id| (id == PROJECT).then(|| project.clone())),
-                Arc::new(move |id| {
-                    ending.lock().unwrap().push(id);
-                    Box::pin(async {})
-                }),
-                stories::ask(&model),
+                Sessions {
+                    end: Arc::new(move |id| {
+                        ending.lock().unwrap().push(id);
+                        Box::pin(async {})
+                    }),
+                    ask: stories::ask(&model),
+                    turns: turns.clone(),
+                },
                 events,
             ),
             ended,
+            turns,
             model,
             events: receiver,
             dir,
@@ -103,8 +110,11 @@ impl World {
         ReviewService::new(
             LocalChatStore::open(self.root().join("local-chat.db")).unwrap(),
             Arc::new(move |_| Some(project.clone())),
-            Arc::new(|_| Box::pin(async {})),
-            stories::ask(&self.model),
+            Sessions {
+                end: Arc::new(|_| Box::pin(async {})),
+                ask: stories::ask(&self.model),
+                turns: self.turns.clone(),
+            },
             broadcast::channel(EVENT_CAPACITY).0,
         )
     }

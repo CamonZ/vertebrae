@@ -331,13 +331,14 @@ impl HarnessRuntimeFactory {
         resolved: ResolvedProvider,
         options: HarnessRuntimeOptions,
     ) -> Result<HarnessRuntimeInstance, HarnessError> {
-        if options.request_config.read_only
+        if options.request_config.locked_down()
             && !matches!(resolved.harness(), StepHarness::Claude | StepHarness::Codex)
         {
-            let message = format!(
-                "read-only policy is unsupported by '{}'",
-                resolved.harness()
-            );
+            let policy = match options.request_config.read_only {
+                true => "read-only",
+                false => "files-only",
+            };
+            let message = format!("{policy} policy is unsupported by '{}'", resolved.harness());
 
             return Err(HarnessError::Unsupported(message));
         }
@@ -627,14 +628,14 @@ impl HarnessRuntimeFactory {
             .validate(|| provider.resolve_executable())?;
         runtime::validate_directory(request_config.working_directory.as_deref())?;
         if request_config.working_directory.is_some()
-            && !request_config.read_only
+            && !request_config.locked_down()
             && let Some(root) = &settings.managed_plugin_root
         {
             merge_plugin_root(&mut agent_config, root);
         }
         agent_config.json_schema = None;
 
-        if request_config.read_only {
+        if request_config.locked_down() {
             agent_config.plugin_dirs.clear();
             agent_config.mcp_config.clear();
             agent_config.tools.clear();
@@ -646,6 +647,8 @@ impl HarnessRuntimeFactory {
         provider.prelude.args = agent_config.to_claude_cli_args();
         if request_config.read_only {
             provider.restrict_to_read_only();
+        } else if request_config.files_only {
+            provider.restrict_to_files();
         }
 
         Ok(provider)
@@ -716,6 +719,8 @@ impl HarnessRuntimeFactory {
         };
         if request_config.read_only {
             provider.permission.restrict_to_read_only();
+        } else if request_config.files_only {
+            provider.permission.restrict_to_files();
         }
 
         self.config

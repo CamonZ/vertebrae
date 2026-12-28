@@ -16,12 +16,15 @@ use vertebrae_worktree_changes::capture::Capture;
 use vertebrae_worktree_changes::chunks::ChangeChunk;
 
 use super::ReviewError;
+use super::edits::{self, ReviewEdit};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ReviewDiscussion {
     pub discussion: ReviewDiscussionRecord,
     /// `None` once the lines were changed or removed.
     pub lines: Option<DiscussedLines>,
+    /// What it was asked to change, oldest first.
+    pub edits: Vec<ReviewEdit>,
 }
 
 impl From<AnchorError> for ReviewError {
@@ -79,6 +82,7 @@ pub(super) fn placed(
     review: &ReviewRecord,
     chunks: &[ChangeChunk],
 ) -> Result<Vec<ReviewDiscussion>, ReviewError> {
+    let mut edits = edits::listed(store, main, review)?;
     store
         .review_discussions(&review.id)?
         .into_iter()
@@ -98,7 +102,11 @@ pub(super) fn placed(
                 None => None,
             };
 
-            Ok(ReviewDiscussion { discussion, lines })
+            Ok(ReviewDiscussion {
+                edits: edits.remove(&discussion.id).unwrap_or_default(),
+                discussion,
+                lines,
+            })
         })
         .collect()
 }

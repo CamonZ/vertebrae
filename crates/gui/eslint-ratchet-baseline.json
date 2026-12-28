@@ -2381,7 +2381,7 @@
       "@typescript-eslint/unbound-method": 1
     },
     "src/components/thread/toolChange/DiffCommentThread.tsx": {
-      "complexity": 2
+      "complexity": 1
     },
     "src/components/thread/toolChange/InlinePatchView.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,

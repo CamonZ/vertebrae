@@ -1378,6 +1378,25 @@ async deleteReviewDiscussion(discussionId: string) : Promise<Result<null, Comman
     return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
+ * What an edit asked for in a discussion changed.
+ */
+async getReviewEditChanges(editId: string) : Promise<Result<WorktreeChanges, CommandError>> {
+    return await localServerRpcResult<WorktreeChanges>("get_review_edit_changes", { edit_id: editId });
+},
+/**
+ * Take back what an edit changed; refused when those lines changed since.
+ */
+async undoReviewEdit(editId: string) : Promise<Result<EditUndo, CommandError>> {
+    return await localServerRpcResult<EditUndo>("undo_review_edit", { edit_id: editId });
+},
+/**
+ * Start a discussion on a finding's code, to be edited in. The finding is
+ * fixed once an edit there changed something.
+ */
+async fixReviewFinding(reviewId: string, findingId: string) : Promise<Result<ReviewDiscussion, CommandError>> {
+    return await localServerRpcResult<ReviewDiscussion>("fix_review_finding", { review_id: reviewId, finding_id: findingId });
+},
+/**
  * Close an open finding that does not apply, saying why.
  */
 async dismissReviewFinding(reviewId: string, findingId: string, reason: string) : Promise<Result<null, CommandError>> {
@@ -2233,6 +2252,11 @@ export type CreateLocalChatSessionInput = { discussion?: boolean; harness: Local
  * The review the chat was opened over.
  */
 review?: LocalChatReviewContext | null;
+/**
+ * In a discussion of a review: the first prompt asks for a change of the
+ * branch's files, and is all this session is for.
+ */
+edit?: boolean;
 /**
  * Persistent chat session this runtime serves; Vertebrae-owned
  * records such as tool-call annotations are keyed by it.
@@ -3783,7 +3807,33 @@ export type ReviewChanges = { root: string; changes: WorktreeChanges }
  * A discussion a review owns, and where its lines are now: `null` once they
  * were changed or removed.
  */
-export type ReviewDiscussion = { discussion: ReviewDiscussionRecord; lines: DiscussedLines | null }
+export type ReviewDiscussion = { discussion: ReviewDiscussionRecord; lines: DiscussedLines | null;
+/**
+ * What it was asked to change, oldest first.
+ */
+edits: ReviewEdit[] }
+/**
+ * An edit asked for in a discussion, and what became of it.
+ */
+export type ReviewEdit = { id: string; request: string; status: ReviewEditStatus;
+/**
+ * The files it changed, also when it failed or was stopped.
+ */
+files: string[]; undone: boolean;
+/**
+ * Some of what it changed is in no commit yet.
+ */
+uncommitted: boolean; created_at: string }
+export type ReviewEditStatus =
+/**
+ * Something else is changing the branch's files.
+ */
+{ kind: "waiting" } | { kind: "running" } | { kind: "done" } | { kind: "failed"; error: string } | { kind: "stopped" }
+export type EditUndo = { kind: "undone" } |
+/**
+ * Nothing was changed.
+ */
+{ kind: "refused"; reason: string }
 /**
  * What a discussion's agent runs on, as it last started.
  */
@@ -3830,6 +3880,10 @@ id: string; review_id: string; anchor: ReviewDiscussionAnchor;
  * What was first asked, which names the discussion.
  */
 question: string;
+/**
+ * The finding it was started to fix, which an edit in it closes.
+ */
+finding_id: string | null;
 /**
  * `null` until an agent has started.
  */

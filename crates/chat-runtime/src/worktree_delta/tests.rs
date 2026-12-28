@@ -1065,6 +1065,7 @@ fn input(
         provider_id: None,
         gate: None,
         review: None,
+        edit: false,
     }
 }
 

@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::*;
 use crate::review_story::diagrams::{BeatChapter, PartCode, Shown};
-use crate::review_story::{DraftChapter, DraftRef, PlacedRef};
+use crate::review_story::{DraftChapter, DraftRef};
 
 /// `content` of `scope` in `path`; lines are not part of what it is.
 fn chunk(path: &str, scope: &str, content: u32) -> ChangeChunk {
@@ -414,5 +414,67 @@ fn every_chunk_is_in_one_place_after_writing_and_any_number_of_fits(tc: hegel::T
         assert_each_once(&fitted, &seen);
         assert_links_hold(&fitted, &seen);
         assert_eq!((fitted.new.len(), fitted.gone), (0, 0));
+    }
+}
+
+#[test]
+fn an_edit_is_taken_in_where_it_was_made() {
+    let seen = [
+        chunk("a", "fn one", 1),
+        chunk("b", "", 1),
+        chunk("c", "", 1),
+    ];
+    let story = Story::from_draft(
+        draft(&[&[("h1", "one")], &[("h2", "b"), ("h3", "")]]),
+        &seen,
+    );
+    let now = [
+        chunk("a", "fn one", 2),
+        chunk("a", "fn two", 3),
+        chunk("c", "", 1),
+        chunk("d", "", 1),
+    ];
+
+    let story = story.after_edit(&seen, &seen, &now, "Name it").unwrap();
+    let placement = story.place(&now, &now);
+
+    assert_eq!(
+        told_in(&placement),
+        [
+            vec![(0, "one", false), (1, "Name it", false)],
+            vec![(2, "", false), (3, "Name it", false)],
+        ]
+    );
+    let nothing = [chunk("e", "", 1)];
+    let story = story
+        .after_edit(&now, &now, &nothing, "Start over")
+        .unwrap();
+    assert_eq!(
+        told_in(&story.place(&nothing, &nothing)),
+        [[(0, "Start over", false)]]
+    );
+}
+
+/// Whatever an edit does: a story that fitted goes on fitting, and one that
+/// did not is left alone.
+#[hegel::test]
+fn an_edit_leaves_a_story_as_current_as_it_was(tc: hegel::TestCase) {
+    let [written, seen, now] = [(); 3].map(|()| draw_chunks(&tc));
+    let story = Story::from_draft(draw_draft(&tc), &written);
+    let seen = if tc.draw(gs::booleans()) {
+        written.clone()
+    } else {
+        seen
+    };
+    let current = story.place(&written, &seen).staleness().is_none();
+
+    let after = story.after_edit(&written, &seen, &now, "Asked for");
+
+    assert_eq!(after.is_some(), current);
+    if let Some(after) = after {
+        let placement = after.place(&now, &now);
+        assert_eq!(placement.staleness(), None);
+        assert_each_once(&placement, &now);
+        assert_links_hold(&placement, &now);
     }
 }

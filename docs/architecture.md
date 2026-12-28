@@ -463,7 +463,8 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
 through the local server (`list_reviews`, `open_review`, `get_review`,
 `get_review_changes`, `set_chunk_reviewed`, `start_review_discussion`,
-`delete_review_discussion`, `report_review_findings`,
+`delete_review_discussion`, `get_review_edit_changes`, `undo_review_edit`,
+`fix_review_finding`, `report_review_findings`,
 `resolve_review_finding`, `dismiss_review_finding`, `reopen_review_finding`,
 `delete_review`,
 `remove_review_worktree`, `list_review_branches`, `fetch_review_branches`,
@@ -511,6 +512,24 @@ one review per branch, and opening it again returns it.
     instructions, whatever permission the caller sent. Claude gets only its
     reading tools, Codex a read-only sandbox. An ACP agent has no such limit
     we can set, so it is refused. A conversation without its row does not start.
+  - *Editing changes the branch's files* (`reviews/edits.rs`, `review_edits`).
+    An edit is one turn of the discussion, in a process of its own that has
+    file tools and no commands, so undo covers all it can do. It leaves its
+    changes uncommitted. The branch must be checked out.
+  - *One edit at a time per worktree.* `WorktreeTurns` (chat runtime) holds the
+    worktree from before the edit's first revision until after its last. An
+    edit waits for the turns under way there, and turns asked later wait for
+    it, in order. Chats still share a worktree with each other. Meanwhile the
+    review makes no revision, and its branch is not updated nor its checkout
+    removed.
+  - *What an edit changed* is the difference between the revisions made just
+    before and just after it, which its row holds. That is known for one that
+    failed or was stopped too. One cut off by a restart is settled when the
+    daemon starts, from the files as they then are.
+  - *Undo* (`crates/worktree-changes`: `undo.rs`) puts back only the lines the
+    edit changed, and keeps later changes beside them. If any of its lines
+    changed since, or can't be told apart, it refuses with the reason and
+    writes nothing.
   - *Following the code.* `get_review` places each on the current revision from
     the one it was read in: through edits around it, renames, and a move whose
     chunk has the same fingerprint. Lines that were changed have no place.
@@ -521,7 +540,10 @@ one review per branch, and opening it again returns it.
   revision's chunks: each is told, left out by the story, or new, and in one of
   those only. It finds a chunk by its content, then by its declaration (told,
   but changed). Staleness is counted from that placement and never stored, so
-  a rebase that changes no chunk leaves a story current. `update_branch_story`
+  a rebase that changes no chunk leaves a story current. An edit moves the story
+  along without the model (`Story::after_edit`): a chunk it changed keeps its
+  place, and a new one is told with the request as its reason.
+  `update_branch_story`
   either fits (`fit`) the story, asking the model about new and changed chunks
   only, or writes another (`rewrite`). There is one write per review at a time,
   kept in `review_story_writes`. The story it replaces stays until it succeeds,
@@ -549,6 +571,10 @@ one review per branch, and opening it again returns it.
   - *Code scores.* `vertebrae_worktree_changes::findings` gives each signal a
     key by file and function, not by line, so reporting it again after code
     above it moved finds the same finding.
+  - *Fixing.* `fix_review_finding` starts an edit in a discussion that names the
+    finding. An edit that completes with changes makes the finding fixed.
+    Undoing the last such edit opens it again, as does a new report of it. One
+    whose code the changes no longer show cannot be fixed this way.
   - *Following the code.* A finding holds the revision it was last reported on.
     Where it is now (in place, changed or gone) is worked out on every read, by
     its chunk's content, then by the chunk's declaration, and never stored: code

@@ -1218,8 +1218,9 @@ async fn the_documented_patches_example_runs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_documented_review_report_example_keeps_its_findings() {
     use crate::config::ProjectEntry;
-    use crate::reviews::{EVENT_CAPACITY, ReviewService};
+    use crate::reviews::{EVENT_CAPACITY, ReviewService, Sessions};
     use vertebrae_chat_runtime::store::LocalChatStore;
+    use vertebrae_chat_runtime::worktree_turns::WorktreeTurns;
 
     const DOC: &str =
         include_str!("../../../../../docs/agent-context/workflows/steps/execute/host-reviews.md");
@@ -1243,8 +1244,11 @@ async fn the_documented_review_report_example_keeps_its_findings() {
     let reviews = ReviewService::new(
         LocalChatStore::open(data.path().join("local-chat.db")).unwrap(),
         Arc::new(move |_| Some(project.clone())),
-        Arc::new(|_| Box::pin(async {})),
-        Arc::new(|_| Box::pin(std::future::pending())),
+        Sessions {
+            end: Arc::new(|_| Box::pin(async {})),
+            ask: Arc::new(|_| Box::pin(std::future::pending())),
+            turns: WorktreeTurns::default(),
+        },
         tokio::sync::broadcast::channel(EVENT_CAPACITY).0,
     );
     let report = async || {

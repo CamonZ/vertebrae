@@ -209,6 +209,7 @@ fn create_input(
         provider_id: None,
         gate: None,
         review: None,
+        edit: false,
     }
 }
 
@@ -1519,6 +1520,7 @@ fn review_discussion(dir: &tempfile::TempDir) -> (crate::store::LocalChatStore, 
                 review_id: "r1",
                 anchor: &anchor,
                 question: "Why?",
+                finding_id: None,
             },
             "2",
         )
@@ -1615,4 +1617,106 @@ async fn a_deleted_discussion_starts_no_agent() {
         Err(LocalChatSessionError::StartFailed(_))
     ));
     assert!(codex.calls().is_empty());
+}
+
+/// Notes what it is told, and refuses once told to.
+#[derive(Default)]
+struct Edits {
+    told: Mutex<Vec<String>>,
+    refuses: bool,
+}
+
+#[async_trait]
+impl crate::worktree_turns::ReviewEdits for Edits {
+    async fn asked(
+        &self,
+        discussion_id: &str,
+        _: &std::path::Path,
+        request: &str,
+    ) -> Result<String, String> {
+        if self.refuses {
+            return Err("It is being rebased".into());
+        }
+        self.told.lock().unwrap().push(format!("asked {request}"));
+        Ok(format!("edit of {discussion_id}"))
+    }
+
+    async fn began(&self, _: &str, _: &std::path::Path) -> Result<(), String> {
+        self.told.lock().unwrap().push("began".into());
+        Ok(())
+    }
+
+    async fn ended(&self, _: &str, outcome: EditOutcome) {
+        self.told.lock().unwrap().push(format!("{outcome:?}"));
+    }
+}
+
+fn edit_input(id: &str, dir: &tempfile::TempDir) -> CreateLocalChatSessionInput {
+    CreateLocalChatSessionInput {
+        edit: true,
+        initial_prompt: Some("Rename it".into()),
+        working_dir: Some(dir.path().to_string_lossy().into_owned()),
+        ..ask_input(id, "backend-1")
+    }
+}
+
+#[tokio::test]
+async fn an_edit_is_noted_before_its_agent_starts_and_its_request_says_it_may_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, id) = review_discussion(&dir);
+    let codex = MockHarness::new(LocalChatHarnessKind::Codex);
+    let manager =
+        LocalChatSessionManager::with_harnesses(vec![Arc::new(codex.clone())]).with_store(store);
+    let edits = Arc::new(Edits::default());
+    manager.keep_review_edits(edits.clone());
+
+    manager
+        .create_session_with_runtime(edit_input(&id, &dir), LocalChatRuntime::inert_for_tests())
+        .await
+        .unwrap();
+
+    let calls = codex.calls();
+    let [MockCall::Create(started), MockCall::Send { content, .. }] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert!(started.ask.as_ref().unwrap().edit);
+    assert_eq!(started.permission_mode, None);
+    assert!(content.ends_with("\n\nRename it"), "{content}");
+    assert!(content.contains("you may edit the files"), "{content}");
+    assert_eq!(edits.told.lock().unwrap()[0], "asked Rename it");
+}
+
+#[tokio::test]
+async fn an_edit_that_cannot_be_starts_no_agent_and_one_that_did_not_start_has_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, id) = review_discussion(&dir);
+    let broken = MockHarness::new(LocalChatHarnessKind::Codex)
+        .fail_create(LocalChatSessionError::SpawnFailed("no codex".into()));
+    let run = async |edits: Option<Arc<Edits>>| {
+        let manager = LocalChatSessionManager::with_harnesses(vec![Arc::new(broken.clone())])
+            .with_store(store.clone());
+        if let Some(edits) = edits {
+            manager.keep_review_edits(edits);
+        }
+        manager
+            .create_session_with_runtime(edit_input(&id, &dir), LocalChatRuntime::inert_for_tests())
+            .await
+            .unwrap_err()
+            .to_string()
+    };
+
+    let refuses = Edits {
+        refuses: true,
+        ..Edits::default()
+    };
+    assert!(run(None).await.contains("cannot be edited"));
+    assert!(run(Some(Arc::new(refuses))).await.contains("rebased"));
+    assert!(broken.calls().is_empty());
+
+    let edits = Arc::new(Edits::default());
+    assert!(run(Some(edits.clone())).await.contains("no codex"));
+    tokio::task::yield_now().await;
+    let told = edits.told.lock().unwrap().clone();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[1].starts_with("Failed("), "{told:?}");
 }

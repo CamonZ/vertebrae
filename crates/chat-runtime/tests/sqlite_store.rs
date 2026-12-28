@@ -692,7 +692,8 @@ fn upgrade_completed_v1_import_restores_preferences_without_replaying_queue(
     {
         let conn = rusqlite::Connection::open(&db)?;
         conn.execute_batch(
-            "ALTER TABLE conversations DROP COLUMN catalog_metadata_json;
+            "ALTER TABLE review_discussions DROP COLUMN finding_id;
+            ALTER TABLE conversations DROP COLUMN catalog_metadata_json;
             DELETE FROM migration_state WHERE stage='backfill_catalog_metadata';
             UPDATE conversations SET provider_resume_id='newer';
             DELETE FROM queued_messages;

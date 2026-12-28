@@ -174,6 +174,11 @@ fn replay_page(
     if page.events.is_empty() {
         return Ok(Some(page));
     }
+    for event in &mut page.events {
+        if let HarnessEventPayloadV1::TurnInput(input) = &mut event.payload {
+            input.content = crate::review::as_written(&input.content).to_owned();
+        }
+    }
 
     let captures = match store.load(capture_session) {
         Ok(entries) => entries,

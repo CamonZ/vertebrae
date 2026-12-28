@@ -46,6 +46,7 @@ pub mod turn_delivery;
 pub mod turn_delivery_core;
 pub mod uds;
 pub mod worktree_delta;
+pub mod worktree_turns;
 pub mod worktree_watch;
 
 /// Shared local-chat rendering contract. Each harness maps this into its

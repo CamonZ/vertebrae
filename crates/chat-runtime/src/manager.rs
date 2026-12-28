@@ -14,10 +14,13 @@ use crate::binaries::ProviderBinaries;
 use crate::harnesses::claude::{ClaudeLocalChatHarness, ClaudeStartupCapabilities};
 use crate::harnesses::codex::CodexLocalChatHarness;
 use crate::permissions::{LocalPermissionDecision, PermissionBridge, PermissionBridgeError};
-use crate::review::ReviewAsk;
+use crate::review::{edit_turn, ReviewAsk};
 use crate::shell_environment::user_shell_environment;
 use crate::standby::{Standby, StandbyPool};
 use crate::store::{is_review_discussion, ReviewDiscussionAgent};
+use crate::worktree_turns::{
+    ChatTurns, EditOutcome, EditTurn, ReviewEdits, TurnHold, WorktreeTurns,
+};
 use crate::{
     CreateLocalChatSessionInput, LocalChatAnnotationStore, LocalChatHarness,
     LocalChatHarnessCatalog, LocalChatHarnessKind, LocalChatProviderSelection, LocalChatRuntime,
@@ -49,6 +52,10 @@ pub struct LocalChatSessionManager {
     /// Optional SQLite WAL store for Turn Attempt Ledger, queue draining, and
     /// incremental ACP transcript persistence.
     store: Option<crate::store::LocalChatStore>,
+    /// Who may change each worktree's files now.
+    worktree_turns: WorktreeTurns,
+    /// Keeps the record of edits asked for in reviews' discussions.
+    review_edits: std::sync::OnceLock<Arc<dyn ReviewEdits>>,
 }
 
 type StructuredRuns = std::sync::Mutex<HashMap<String, (RunStop, usize)>>;
@@ -287,7 +294,63 @@ impl LocalChatSessionManager {
             owners: Default::default(),
             actors: Arc::new(std::sync::RwLock::new(HashMap::new())),
             store: None,
+            worktree_turns: WorktreeTurns::default(),
+            review_edits: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Who may change each worktree's files now.
+    pub fn worktree_turns(&self) -> WorktreeTurns {
+        self.worktree_turns.clone()
+    }
+
+    /// Let discussions of reviews ask for edits, which `edits` keeps the
+    /// record of. Only the first one given counts.
+    pub fn keep_review_edits(&self, edits: Arc<dyn ReviewEdits>) {
+        let _ = self.review_edits.set(edits);
+    }
+
+    /// What a chat's turns hold: the worktrees they may change.
+    async fn chat_turns(&self, working_dir: Option<String>) -> TurnHold {
+        let turns = self.worktree_turns.clone();
+        tokio::task::spawn_blocking(move || ChatTurns::new(turns, working_dir.as_deref()))
+            .await
+            .map_or(TurnHold::Nothing, |chat| TurnHold::Chat(Arc::new(chat)))
+    }
+
+    /// Have the edit asked for noted as waiting, and make its request the
+    /// agent's.
+    async fn edit_turn(
+        &self,
+        input: &mut CreateLocalChatSessionInput,
+    ) -> Result<TurnHold, LocalChatSessionError> {
+        let refused = |reason: &str| LocalChatSessionError::StartFailed(reason.into());
+        let edits = self
+            .review_edits
+            .get()
+            .ok_or_else(|| refused("Code cannot be edited from a discussion here"))?;
+        let request = input
+            .initial_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|request| !request.is_empty())
+            .ok_or_else(|| refused("Say what to change"))?;
+        let worktree = input
+            .working_dir
+            .clone()
+            .ok_or_else(|| refused("The branch is not checked out"))?;
+        let id = edits
+            .asked(&input.chat_session_id, worktree.as_ref(), request)
+            .await
+            .map_err(LocalChatSessionError::StartFailed)?;
+        input.initial_prompt = Some(edit_turn(request));
+
+        Ok(TurnHold::Edit(EditTurn::new(
+            Arc::clone(edits),
+            self.worktree_turns.clone(),
+            &worktree,
+            id,
+        )))
     }
 
     /// Attach a SQLite WAL [`crate::store::LocalChatStore`] so conversation
@@ -564,7 +627,7 @@ impl LocalChatSessionManager {
     pub(crate) async fn create_session_with_runtime(
         &self,
         mut input: CreateLocalChatSessionInput,
-        runtime: LocalChatRuntime,
+        mut runtime: LocalChatRuntime,
     ) -> Result<(), LocalChatSessionError> {
         let _lifecycle = self.lifecycle_gate.read().await;
         if self.shutdown_started.load(Ordering::Acquire) {
@@ -598,23 +661,6 @@ impl LocalChatSessionManager {
             .recording_worktree
             .clone()
             .map(std::path::PathBuf::from);
-        // A prompt sent inside harness creation would be invisible to the
-        // ledger. Start the session first, then submit it like any other turn.
-        let initial_turn = self.store.as_ref().and_then(|_| {
-            input
-                .initial_prompt
-                .take()
-                .filter(|text| !text.trim().is_empty())
-                .map(|text| {
-                    let settings = LocalChatTurnSettings {
-                        model_id: input.model_id.clone(),
-                        reasoning_effort: input.reasoning_effort.clone(),
-                        speed_tier: input.speed_tier.clone(),
-                        permission_mode: input.permission_mode.clone(),
-                    };
-                    (text, settings)
-                })
-        });
         if self.store.is_some() {
             if self.read_actors().contains_key(&backend_session_id) {
                 return Err(LocalChatSessionError::SessionExists(backend_session_id));
@@ -632,6 +678,29 @@ impl LocalChatSessionManager {
                 self.remove_actor_entry(&backend, &actor);
             }
         }
+        let turn_hold = match &ask {
+            Some(ask) if ask.edit => self.edit_turn(&mut input).await?,
+            Some(_) => TurnHold::Nothing,
+            None => self.chat_turns(input.working_dir.clone()).await,
+        };
+        runtime.turn_hold = turn_hold.clone();
+        // A prompt sent inside harness creation would be invisible to the
+        // ledger. Start the session first, then submit it like any other turn.
+        let initial_turn = self.store.as_ref().and_then(|_| {
+            input
+                .initial_prompt
+                .take()
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| {
+                    let settings = LocalChatTurnSettings {
+                        model_id: input.model_id.clone(),
+                        reasoning_effort: input.reasoning_effort.clone(),
+                        speed_tier: input.speed_tier.clone(),
+                        permission_mode: input.permission_mode.clone(),
+                    };
+                    (text, settings)
+                })
+        });
         let lease = Arc::new(AtomicU64::new(0));
         let mut handle = {
             let mut actors = self.write_actors();
@@ -696,7 +765,8 @@ impl LocalChatSessionManager {
                     .await
             }
         };
-        if started.is_err() {
+        if let Err(error) = &started {
+            turn_hold.end(EditOutcome::Failed(error.to_string()));
             self.remove_actor_entry(&backend_session_id, &handle);
             handle.mark_start_failed().await;
         } else {
@@ -759,7 +829,11 @@ impl LocalChatSessionManager {
         input.recording_worktree = None;
         input.recording_branch = None;
 
-        Ok(ReviewAsk { review, discussion })
+        Ok(ReviewAsk {
+            edit: input.edit,
+            review,
+            discussion,
+        })
     }
 
     /// Ends a conversation's live session, if it has one.
@@ -783,7 +857,8 @@ impl LocalChatSessionManager {
         event_sink: crate::events::LocalChatEventSink,
         permission_emitter: crate::harness::PermissionEventEmitter,
     ) -> Result<bool, LocalChatSessionError> {
-        let runtime = self.session_runtime(&input, event_sink, permission_emitter);
+        let mut runtime = self.session_runtime(&input, event_sink, permission_emitter);
+        runtime.turn_hold = self.chat_turns(input.working_dir.clone()).await;
         self.prewarm_session_with_runtime(input, runtime).await
     }
 
@@ -972,7 +1047,7 @@ impl LocalChatSessionManager {
             backend_session_id,
             &input.chat_session_id,
             input.working_dir.clone(),
-            runtime.recording(),
+            (runtime.recording(), runtime.turn_hold.clone()),
         );
         let exit_session_id = backend_session_id.clone();
         let exit_actors = Arc::clone(&self.actors);

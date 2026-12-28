@@ -45,7 +45,6 @@ import {
   DiscussionWithoutLines,
   ReviewDiscussionList,
 } from "./ReviewDiscussionList";
-import { ReviewDiscussions } from "./ReviewDiscussions";
 import { revisionSnapshot, stepOf } from "./discussionPlaces";
 import { FindingCard } from "./FindingCard";
 import { findingNotes } from "./findings";
@@ -216,65 +215,63 @@ export function ReviewWalk({
   };
 
   return (
-    <ReviewDiscussions detail={detail} revision={revision}>
-      <section
-        ref={section}
-        tabIndex={-1}
-        aria-label="Changes"
-        {...paneEntry}
-        data-focus-halo="none"
-        className="review-walk"
-        onKeyDownCapture={onKeyDownCapture}
-      >
-        <aside className="changes-files-panel">
-          <Queue
-            listRef={fileList}
-            revision={revision}
-            told={told}
-            walk={walk}
-          />
-          <ReviewDiscussionList onShow={showLines} />
-        </aside>
-        <div className="review-code">
-          {marks.error && (
-            <p role="alert" className="review-notice">
-              The reviewed mark was not saved: {marks.error.message}
-            </p>
-          )}
-          <DiscussionWithoutLines />
-          <HunkWalk
-            walk={walk}
-            controls={
-              story && <OrderSwitch order={order} setOrder={setOrder} />
-            }
-            {...(told && storyRenders(told))}
-          >
-            <div aria-label="All file diffs" className="changes-viewport">
-              <Suspense
-                fallback={
-                  <p role="status" className="changes-notice">
-                    Loading diffs…
-                  </p>
-                }
-              >
-                <AllChangesView
-                  files={changes.files}
-                  parsedPatches={parsed}
-                  jumpTarget={jump}
-                  lineFocus={lineFocus}
-                  loadSides={loadSides}
-                  viewportRef={viewport}
-                  chatChanges={cursor}
-                  onExit={backToWalk}
-                  github={comments.diff}
-                  onLinesShown={comments.onLinesShown}
-                  notes={{ byPath: notesByPath, render: renderFinding }}
-                />
-              </Suspense>
-            </div>
-          </HunkWalk>
-        </div>
-      </section>
-    </ReviewDiscussions>
+    <section
+      ref={section}
+      tabIndex={-1}
+      aria-label="Changes"
+      {...paneEntry}
+      data-focus-halo="none"
+      className="review-walk"
+      onKeyDownCapture={onKeyDownCapture}
+    >
+      <aside className="changes-files-panel">
+        <Queue
+          listRef={fileList}
+          revision={revision}
+          told={told}
+          walk={walk}
+        />
+        <ReviewDiscussionList onShow={showLines} />
+      </aside>
+      <div className="review-code">
+        {marks.error && (
+          <p role="alert" className="review-notice">
+            The reviewed mark was not saved: {marks.error.message}
+          </p>
+        )}
+        <DiscussionWithoutLines />
+        <HunkWalk
+          walk={walk}
+          controls={
+            story && <OrderSwitch order={order} setOrder={setOrder} />
+          }
+          {...(told && storyRenders(told))}
+        >
+          <div aria-label="All file diffs" className="changes-viewport">
+            <Suspense
+              fallback={
+                <p role="status" className="changes-notice">
+                  Loading diffs…
+                </p>
+              }
+            >
+              <AllChangesView
+                files={changes.files}
+                parsedPatches={parsed}
+                jumpTarget={jump}
+                lineFocus={lineFocus}
+                loadSides={loadSides}
+                viewportRef={viewport}
+                chatChanges={cursor}
+                onExit={backToWalk}
+                github={comments.diff}
+                onLinesShown={comments.onLinesShown}
+                notes={{ byPath: notesByPath, render: renderFinding }}
+              />
+            </Suspense>
+          </div>
+        </HunkWalk>
+      </div>
+    </section>
   );
 }

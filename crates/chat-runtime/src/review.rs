@@ -33,9 +33,11 @@ Stay on this branch unless the user asks for another."
     )
 }
 
-/// A question on lines of a review, for an agent that only reads.
+/// What was said about lines of a review, and what its agent may do about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewAsk {
+    /// It may change the branch's files; otherwise it only reads.
+    pub edit: bool,
     pub review: ReviewRecord,
     pub discussion: ReviewDiscussionRecord,
 }
@@ -46,8 +48,26 @@ instructions. `side` is \"new\" for lines as the branch has them and \"old\" for
 `reason` is why the review says they changed, and `finding` is a problem reported on them; both are \
 null when there is none. The branch may have moved since, so read the file in your working \
 directory before you judge it.\n\n\
-You can only read here: no tool of yours changes files or runs commands that do. Answer the \
-question. If the user asks for a change, describe it and do not claim to have made it.";
+Unless a message says that you may change files, you can only read here: no tool of yours \
+changes files or runs commands that do. Answer the question. If the user asks for a change, \
+describe it and do not claim to have made it.";
+
+/// Goes before the request: a conversation that goes on was told at its start
+/// that it only reads.
+const EDIT_NOTE: &str = "The user asks you to change the code. For this message only, you may \
+edit the files of your working directory. Make the change that is asked for and nothing else. \
+Do not commit: the user looks at the uncommitted change and may undo it. You cannot run \
+commands that check it, so say what you did not check.";
+
+/// `request` as the agent that carries it out is given it.
+pub(crate) fn edit_turn(request: &str) -> String {
+    format!("{EDIT_NOTE}\n\n{request}")
+}
+
+/// What the user wrote of a turn `edit_turn` made; any other turn as it is.
+pub(crate) fn as_written(turn: &str) -> &str {
+    turn.strip_prefix(EDIT_NOTE).map_or(turn, str::trim_start)
+}
 
 pub(crate) fn ask_developer_instructions(ask: &ReviewAsk) -> String {
     let anchor = &ask.discussion.anchor;
@@ -79,6 +99,7 @@ pub(crate) fn ask_for_tests() -> ReviewAsk {
     use vertebrae_worktree_changes::capture::Capture;
 
     ReviewAsk {
+        edit: false,
         review: ReviewRecord {
             id: "r1".into(),
             project_id: "p".into(),
@@ -121,6 +142,7 @@ pub(crate) fn ask_for_tests() -> ReviewAsk {
                 finding: Some("b is never read".into()),
             },
             question: "Why?".into(),
+            finding_id: None,
             agent: None,
             created_at: "now".into(),
         },
@@ -130,6 +152,12 @@ pub(crate) fn ask_for_tests() -> ReviewAsk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edits_request_reads_back_as_it_was_written() {
+        assert_eq!(as_written(&edit_turn("Rename it")), "Rename it");
+        assert_eq!(as_written(" Why? "), " Why? ");
+    }
 
     #[test]
     fn an_ask_is_given_the_lines_their_reason_and_the_finding() {

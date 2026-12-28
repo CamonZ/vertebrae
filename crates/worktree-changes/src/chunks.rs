@@ -46,6 +46,22 @@ pub fn changes(root: &Path, capture: &Capture) -> Result<WorktreeChanges, GitErr
     Ok(changes)
 }
 
+/// What changed from one capture of a branch to a later one.
+pub fn between(
+    root: &Path,
+    before: &Capture,
+    after: &Capture,
+) -> Result<WorktreeChanges, GitError> {
+    comparison::load_comparison(
+        root,
+        ComparisonRequest {
+            base: Some(ComparisonEndpoint::Ref(before.tip().to_owned())),
+            target: ComparisonEndpoint::Ref(after.tip().to_owned()),
+            merge_base: false,
+        },
+    )
+}
+
 /// Every chunk of the capture's changes, in walk order.
 pub fn chunks(root: &Path, capture: &Capture) -> Result<Vec<ChangeChunk>, GitError> {
     let read = chunks_with_text(root, capture)?;

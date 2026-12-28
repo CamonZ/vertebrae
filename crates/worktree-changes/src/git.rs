@@ -10,7 +10,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 pub(crate) const SYMLINK_MODE: u32 = 0o120000;
-const EXECUTABLE_MODE: u32 = 0o100755;
+pub(crate) const EXECUTABLE_MODE: u32 = 0o100755;
 const REGULAR_MODE: u32 = 0o100644;
 
 /// Bounds for one session's checkpoints and annotations.
