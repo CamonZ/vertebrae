@@ -8,6 +8,7 @@ import type {
   GithubPullRequest,
   GithubReviewThread,
   GithubThreadPlacement,
+  ReviewBranches,
 } from "../bindings";
 
 export const PR_HEAD = "d".repeat(40);
@@ -27,6 +28,13 @@ export const comment = (id: string, body: string, path = "a.rs", resolved = fals
   anchor: { path, side: "RIGHT", startSide: null, line: 1, startLine: null, originalLine: 1, originalStartLine: null, originalCommitOid: null, fileLevel: false, outdated: false },
   comments: [{ id: `${id}-1`, author: { login: "ada" }, body, createdAt: null, url: `${pullRequest.url}#${id}` }],
 });
+
+export const BRANCHES: ReviewBranches = {
+  local: [{ name: "feature/x", remote: null, committed_at: "" }, { name: "feature/new", remote: null, committed_at: "" }],
+  remote: [],
+  remotes: [],
+  fetched_at: null,
+};
 
 /** What is outside this machine: the remote, and GitHub. */
 export class Outside {
@@ -52,6 +60,8 @@ export class Outside {
         return { root: "/repo", prs: (params.branches as unknown[]).map(() => this.answer) };
       case "get_branch_standings":
         return (params.branches as unknown[]).map(this.standing);
+      case "fetch_review_branches":
+        return BRANCHES;
       case "fetch_review_branch":
         if (this.sync.state === "not_fetched") this.sync = { state: "behind", behind: 1 };
         return this.standing();

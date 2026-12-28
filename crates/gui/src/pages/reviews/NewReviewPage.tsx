@@ -10,7 +10,7 @@ import { paneEntry } from "../../panes/paneAttributes";
 import { moveRow, rowMoveOf } from "../../panes/rows";
 import { REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { isSelectedProject, projectScopeKey, useSelectedProjectScope } from "../../stores/projectSelection";
-import { formatRelative } from "../../utils/formatRelative";
+import { formatAgo } from "../../utils/formatRelative";
 import { BranchRow } from "./BranchRow";
 import { Notice } from "./Notice";
 import { PrsMissing } from "./RemoteCell";
@@ -70,7 +70,7 @@ function BranchRows({ branches, showRemote = false, choosing, prs }: { branches:
 
 function FetchStatus({ fetchedAt, isFetching }: { fetchedAt: string | null; isFetching: boolean }) {
   const now = new Date(useMinuteClock());
-  const age = formatRelative(fetchedAt, now).replace(/^(Just now|Yesterday)$/, (word) => word.toLowerCase());
+  const age = formatAgo(fetchedAt, now);
   const label = age ? `Fetched ${age}` : "Last fetch not known";
 
   return <span role="status" className="reviews-meta">{isFetching ? "Fetching…" : label}</span>;
@@ -112,7 +112,10 @@ function Branches({ data, search, choosing }: { data: ReviewBranches; search: st
 
   return (
     <>
-      <PrsMissing lookup={prs} />
+      <PrsMissing
+        lookup={prs}
+        action={<Button size="sm" variant="ghost" aria-disabled={prs.isFetching || undefined} onClick={() => { if (!prs.isFetching) void prs.refetch(); }}>Try again</Button>}
+      />
       <section aria-label="Local branches">
         <h2 className="reviews-group">Local</h2>
         {local.length > 0 ? <BranchRows branches={local} choosing={choosing} prs={prs} /> : <p className="reviews-quiet">{wanted ? "No local branch matches." : "No local branches yet. Make a commit, or choose a remote branch."}</p>}

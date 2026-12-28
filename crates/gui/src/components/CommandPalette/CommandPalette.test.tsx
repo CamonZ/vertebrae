@@ -492,6 +492,15 @@ describe("contextual scopes", () => {
     }
   );
 
+  it.each([
+    ["/reviews", 1], ["/reviews/r1", 1], ["/reviews/new", 0], ["/tasks", 0],
+  ])("on %s offers Refresh %i times", (path, times) => {
+    renderPalette(path);
+    openPalette();
+    type("refresh git");
+    expect(screen.queryAllByRole("option", { name: /^Refresh/ })).toHaveLength(times);
+  });
+
   it("⌘K opens on the focused section; Tab and ⇧Tab walk section, chat, Chats, app scopes", () => {
     render(
       <MemoryRouter>

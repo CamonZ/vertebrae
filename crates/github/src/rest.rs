@@ -1,11 +1,8 @@
 //! REST requests: Actions re-run and cancel, and reads of workflow runs. Other
 //! reads go through GraphQL.
 
-use crate::{
-    client::{map_transport_error, read_checked_response},
-    GitHubClient, GitHubError, GitHubToken,
-};
-use reqwest::header::{ACCEPT, AUTHORIZATION};
+use crate::{rate_limit::Api, GitHubClient, GitHubError, GitHubToken};
+use reqwest::header::ACCEPT;
 
 impl GitHubClient {
     /// `segments` are percent-encoded individually, so owner, repository and
@@ -32,15 +29,12 @@ impl GitHubClient {
         query: &[(&str, &str)],
         accept: &str,
     ) -> Result<Vec<u8>, GitHubError> {
-        let response = self
+        let request = self
             .http
             .get(self.rest_url(segments, query)?)
-            .header(AUTHORIZATION, format!("Bearer {}", token.expose()))
-            .header(ACCEPT, accept)
-            .send()
-            .await
-            .map_err(map_transport_error)?;
-        read_checked_response(response).await
+            .header(ACCEPT, accept);
+        let (body, _) = self.send(token, Api::Rest, request).await?;
+        Ok(body)
     }
 
     /// POST without a body; any 2xx counts as accepted.
@@ -50,13 +44,7 @@ impl GitHubClient {
         segments: &[&str],
     ) -> Result<(), GitHubError> {
         let url = self.rest_url(segments, &[])?;
-        let response = self
-            .http
-            .post(url)
-            .header(AUTHORIZATION, format!("Bearer {}", token.expose()))
-            .send()
-            .await
-            .map_err(map_transport_error)?;
-        read_checked_response(response).await.map(|_| ())
+        self.send(token, Api::Rest, self.http.post(url)).await?;
+        Ok(())
     }
 }

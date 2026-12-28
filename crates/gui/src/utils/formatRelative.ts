@@ -24,3 +24,7 @@ export function formatRelative(iso: string | null | undefined, now: Date = new D
   if (diffMs >= 0 && isSameLocalDay(then, now)) return `${String(Math.floor(diffMs / HOUR))}h ago`;
   return formatOlderDate(then, now);
 }
+
+/** The same inside a sentence: "Fetched just now". */
+export const formatAgo = (iso: string | null | undefined, now?: Date): string =>
+  formatRelative(iso, now).replace(/^(Just now|Yesterday)$/, (word) => word.toLowerCase());

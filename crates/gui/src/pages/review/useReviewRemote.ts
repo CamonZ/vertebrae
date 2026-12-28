@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { commands, type BranchStanding, type PrBranch, type ReviewRecord } from "../../bindings";
-import { useBranchPrs, useStandings, type FoundPr } from "../../hooks/useBranchRemotes";
+import { commands, type BranchStanding, type GithubPullRequest, type PrBranch, type ReviewRecord } from "../../bindings";
+import { standingToShow, useBranchPrs, useStandings, type FoundPr } from "../../hooks/useBranchRemotes";
 import { useCheckWrites } from "../../hooks/useWorktreePr";
 import { queryClient as githubClient, queryKeys, unwrapCommand } from "../../query";
 import { checkKey, githubPrRemoteQuery, readStatus, recentlyWritten } from "../../query/githubPrQueries";
@@ -42,10 +42,16 @@ function useFoundPr(found: FoundPr | null, root: string, branch: string) {
   };
 }
 
-/** The pull request as last read; the lookup only says which it is. */
-function usePullRequest(found: FoundPr | null, root: string, branch: string) {
+/** Either the lookup or the checks may be the last to have heard that it was merged. */
+function useLatest(pr: LinkedPr | null, foundAt: number, pull: { pr: GithubPullRequest } | undefined, pulledAt: number) {
+  const latest = pulledAt >= foundAt ? pull : undefined;
+  return useMemo(() => (pr && latest ? linkedPrFrom(pr.host, latest.pr) : pr), [pr, latest]);
+}
+
+/** The pull request as last read, by the lookup or with its checks. */
+function usePullRequest(found: FoundPr | null, foundAt: number, root: string, branch: string) {
   const { pr, read, pull, refresh } = useFoundPr(found, root, branch);
-  const linked = useMemo(() => (pr && pull ? linkedPrFrom(pr.host, pull.pr) : pr), [pr, pull]);
+  const linked = useLatest(pr, foundAt, pull, read.dataUpdatedAt);
 
   return {
     linked,
@@ -111,7 +117,6 @@ function useAskRemote(review: ReviewRecord, prHead: string | null, standing: Bra
   return {
     asking: enabled && asked.isFetching,
     error: enabled && !asked.isFetching ? asked.error : null,
-    again: () => { void asked.refetch(); },
   };
 }
 
@@ -138,17 +143,18 @@ export function useReviewRemote(review: ReviewRecord) {
   const lookup = useBranchPrs([asked]);
   const answer = lookup.prOf(asked);
   const root = lookup.data?.root ?? "";
-  const pr = usePullRequest(answer?.status === "found" ? answer : null, root, branch);
+  const pr = usePullRequest(answer?.status === "found" ? answer : null, lookup.readAt ?? 0, root, branch);
   const { linked, head } = pr;
 
   const standings = useStandings([{ name: branch, pr_head: head }]);
-  const standing = standings.standingOf(branch);
+  const known = standings.standingOf(branch);
+  const standing = lookup.isPending ? undefined : standingToShow(linked, known);
   const refresh = () => {
     pr.refresh();
     void lookup.refetch();
   };
-  useFollowPushes(standing, head, pr.live, refresh);
-  const remote = useAskRemote(review, head, standing, !lookup.isPending);
+  useFollowPushes(known, head, pr.live, refresh);
+  const remote = useAskRemote(review, head, known, !lookup.isPending);
   const update = useUpdate(review, head);
 
   const threads = useThreads(root, branch, linked, pr.fetchedAt, pr.snapshot?.headSha);
@@ -164,7 +170,7 @@ export function useReviewRemote(review: ReviewRecord) {
 
   return {
     root,
-    lookup: { answer, error: lookup.error, looking: lookup.isFetching, again: () => { void lookup.refetch(); } },
+    lookup: { answer, error: lookup.error, failure: lookup.failure, readAt: lookup.readAt },
     pr: linked,
     head,
     entry: { ...entry, ...projected },

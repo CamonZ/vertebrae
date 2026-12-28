@@ -1,7 +1,17 @@
-//! The primary rate-limit window GitHub reports with every response.
+//! The primary rate-limit window GitHub reports with every response, and the
+//! gate that sends nothing while a limit is reached.
 
+use crate::{GitHubError, GitHubToken};
 use reqwest::header::HeaderMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+/// GitHub asks for at least a minute when it names no time.
+const UNNAMED_WAIT_SECS: u64 = 60;
+/// The primary window's length: no wait is taken to be longer.
+const LONGEST_WAIT_SECS: u64 = 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimitStatus {
@@ -28,6 +38,70 @@ impl RateLimitStatus {
             (Some(a), Some(b)) => Some(if b.remaining < a.remaining { b } else { a }),
             (a, b) => a.or(b),
         }
+    }
+}
+
+/// GitHub counts each of these on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Api {
+    GraphQl,
+    Rest,
+}
+
+#[derive(Debug)]
+struct Wait {
+    token: GitHubToken,
+    api: Api,
+    /// Wall-clock time: it goes on while the machine sleeps.
+    until: SystemTime,
+}
+
+/// The waits GitHub asked for, by token and API.
+#[derive(Debug, Default)]
+pub(crate) struct RateGate(Mutex<Vec<Wait>>);
+
+impl RateGate {
+    pub(crate) fn check(&self, token: &GitHubToken, api: Api) -> Result<(), GitHubError> {
+        let left = self
+            .waits()
+            .iter()
+            .find(|wait| wait.api == api && wait.token == *token)
+            .and_then(|wait| wait.until.duration_since(SystemTime::now()).ok());
+
+        match left {
+            Some(left) => Err(GitHubError::RateLimited {
+                retry_after_secs: Some(left.as_secs() + 1),
+                message: "GitHub rate limit reached".into(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse what is asked from now until `retry_after_secs` have passed.
+    pub(crate) fn close(&self, token: &GitHubToken, api: Api, retry_after_secs: Option<u64>) {
+        let now = SystemTime::now();
+        let secs = retry_after_secs
+            .unwrap_or(UNNAMED_WAIT_SECS)
+            .min(LONGEST_WAIT_SECS);
+        let until = now + Duration::from_secs(secs);
+        let mut waits = self.waits();
+        waits.retain(|wait| wait.until > now);
+        // Answers to requests sent together arrive in any order.
+        match waits
+            .iter_mut()
+            .find(|wait| wait.api == api && wait.token == *token)
+        {
+            Some(wait) => wait.until = wait.until.max(until),
+            None => waits.push(Wait {
+                token: token.clone(),
+                api,
+                until,
+            }),
+        }
+    }
+
+    fn waits(&self) -> MutexGuard<'_, Vec<Wait>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

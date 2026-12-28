@@ -131,7 +131,7 @@ describe("without a pull request, a sign-in or GitHub", () => {
     ["no remote", { status: "not_applicable", reason: "No GitHub remote" }, /^No pull request: No GitHub remoteIn sync/],
     ["no gh", failed("gh_missing", ""), /^Pull request not shown: GitHub CLI .*not found/],
     ["signed out", failed("auth_expired", ""), /^Pull request not shown: .*gh auth login/],
-    ["offline", failed("other", "Could not connect to GitHub"), /^Pull request not shown: Could not connect to GitHubTry again/],
+    ["offline", failed("other", "Could not connect to GitHub"), /^Pull request not shown: Could not connect to GitHubIn sync/],
   ])("%s: the page says so and still reads", async (_, answer, says) => {
     const daemon = new Daemon(FILES);
     daemon.outside.answer = answer;
@@ -144,13 +144,13 @@ describe("without a pull request, a sign-in or GitHub", () => {
     expect(status.queryByRole("button", { name: /comment/ })).toBeNull();
   });
 
-  test("trying again finds the pull request", async () => {
+  test("Refresh finds the pull request", async () => {
     const daemon = new Daemon(FILES);
     daemon.outside.answer = failed("other", "Could not connect to GitHub");
     open(daemon);
-    const again = await screen.findByRole("button", { name: "Try again" });
+    await screen.findByText(/^Pull request not shown/);
     daemon.outside.open();
-    await userEvent.click(again);
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     expect(await screen.findByText("#7")).toBeVisible();
   });

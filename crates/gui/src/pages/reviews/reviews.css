@@ -2,7 +2,7 @@
 .reviews-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr) minmax(0, 5fr) 5rem 5rem 6rem;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(12rem, 4fr) minmax(0, 5fr) 5rem 5rem 6rem;
   gap: var(--s-3);
   align-items: center;
   min-height: 36px;
@@ -10,7 +10,7 @@
 }
 
 .reviews-choice {
-  grid-template-columns: minmax(0, 1fr) 6rem 17rem 6rem 11rem;
+  grid-template-columns: minmax(0, 1fr) 8rem 17rem 6rem 11rem;
 }
 
 .reviews-file {
@@ -195,6 +195,14 @@
   color: var(--fg-mute);
   font-size: var(--text-secondary);
   white-space: nowrap;
+}
+
+/* In the window's header, and in a review's status bar. */
+.reviews-refresh {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
 }
 
 .reviews-quiet {

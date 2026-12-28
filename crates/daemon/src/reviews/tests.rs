@@ -459,8 +459,20 @@ async fn fetching_brings_new_remote_branches_and_drops_deleted_ones() {
     let before = world.service.branches(PROJECT.into()).await.unwrap();
     assert_eq!(listed(&before.local), ["feature", "main"]);
     assert_eq!((listed(&before.remote), before.fetched_at), (vec![], None));
+    let app = world.app();
+    write(&app, "a.rs", "not committed\n");
+    let here = || {
+        (
+            git(&app, &["for-each-ref", "refs/heads"]),
+            git(&app, &["symbolic-ref", "HEAD"]),
+            git(&app, &["status", "--porcelain"]),
+            fs::read_to_string(app.join("a.rs")).unwrap(),
+        )
+    };
+    let untouched = here();
 
     let fetched = world.service.fetch_branches(PROJECT.into()).await.unwrap();
+    assert_eq!(here(), untouched);
     // `main` is on the remote too, and listed once.
     assert_eq!(listed(&fetched.local), ["feature", "main"]);
     assert_eq!(listed(&fetched.remote), ["remote-only"]);

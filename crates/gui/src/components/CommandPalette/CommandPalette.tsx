@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTasks } from "../../hooks/useTasks";
 import { openTaskDraft } from "../TaskDetail/openTaskDraft";
+import { useRefreshReviews } from "../../hooks/useRefreshReviews";
+import { showsReviews } from "../../reviewRoutes";
 import { useWorkflows } from "../../hooks/useWorkflows";
 import { NO_FACTORY_SCOPE, factoryNames } from "../../utils/workflowFactory";
 import { useChatStore } from "../../stores/chatStore";
@@ -212,6 +214,8 @@ function PaletteDialog({
 }) {
   const scopes = useMemo(() => scopeTabs(contexts), [contexts]);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const { refresh: refreshReviews } = useRefreshReviews();
   const [query, setQuery] = useState(contexts[0]?.initialQuery ?? "");
   const [scope, setScope] = useState<PaletteScope>(initialScope);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -300,6 +304,15 @@ function PaletteDialog({
         keywords: "create add ticket epic record draft",
         run: () => { openTaskDraft(tasks); },
       },
+      ...(showsReviews(pathname) ? [{
+        id: "action-refresh-reviews",
+        scope: "actions" as const,
+        label: "Refresh",
+        hint: "Read GitHub and fetch the remote now",
+        keywords: "reviews pull request merged update sync reload",
+        everywhere: true,
+        run: refreshReviews,
+      }] : []),
       {
         id: "action-new-review",
         scope: "actions",
@@ -504,6 +517,8 @@ function PaletteDialog({
     openFactory,
     openTask,
     openWorkflow,
+    pathname,
+    refreshReviews,
     sessions,
     setFactoryName,
     setTheme,

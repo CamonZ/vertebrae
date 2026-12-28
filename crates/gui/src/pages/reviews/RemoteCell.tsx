@@ -1,5 +1,5 @@
+import type { ReactNode } from "react";
 import type { BranchStanding, GithubPrChecks, GithubPullRequest } from "../../bindings";
-import { Button } from "../../components/atoms/Button";
 import { GitHubGlyph, PrNumber } from "../../components/ChatWindow/GithubPr";
 import { PR_STATE_LABEL } from "../../components/ChatWindow/githubPrState";
 import { CheckGlyph } from "../../components/ChatWindow/workspace/CheckGlyph";
@@ -11,7 +11,7 @@ import { isBehind, syncLabel } from "./branchSync";
 export function PrMark({ pr }: { pr: GithubPullRequest }) {
   return (
     <span className="reviews-pr" title={`${PR_STATE_LABEL[pr.state]}: ${pr.title}`}>
-      <GitHubGlyph size="xs" /><PrNumber number={pr.number} />
+      <GitHubGlyph size="xs" /><PrNumber number={pr.number} /><span>{PR_STATE_LABEL[pr.state]}</span>
     </span>
   );
 }
@@ -40,13 +40,13 @@ export function RemoteCell({ pr, checks, standing }: { pr: FoundPr | null; check
 }
 
 /** One quiet line for a whole list: it works without GitHub. */
-export function PrsMissing({ lookup: { error, failure, isFetching, refetch } }: { lookup: Pick<ReturnType<typeof useBranchPrs>, "error" | "failure" | "isFetching" | "refetch"> }) {
+export function PrsMissing({ lookup: { error, failure, isMissing }, action }: { lookup: Pick<ReturnType<typeof useBranchPrs>, "error" | "failure" | "isMissing">; action?: ReactNode }) {
   const reason = failure ? <GithubFailureText failure={failure} /> : error?.message;
   if (!reason) return null;
   return (
     <p className="reviews-missing" role="status">
-      <span>Some pull requests are not shown: {reason}</span>
-      <Button size="sm" variant="ghost" aria-disabled={isFetching || undefined} onClick={() => { if (!isFetching) void refetch(); }}>Try again</Button>
+      <span>{isMissing ? "Some pull requests are not shown" : "Pull requests may be out of date"}: {reason}</span>
+      {action}
     </p>
   );
 }
