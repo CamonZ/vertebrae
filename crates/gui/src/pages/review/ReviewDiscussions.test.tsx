@@ -46,6 +46,40 @@ test("c picks the chunk's line, the arrows move it, and c again asks there", asy
   expect(screen.getByRole("region", { name: "Changes" })).toHaveFocus();
 });
 
+test("the key that switches the view is typed in a comment and in a discussion", async () => {
+  const daemon = new Daemon(FILES);
+  const user = userEvent.setup();
+  open(daemon);
+  await reading();
+  await user.keyboard("cc");
+  const comment = await screen.findByRole("textbox");
+  await user.type(comment, "see here");
+  expect(comment).toHaveValue("see here");
+  await user.keyboard("{Meta>}{Enter}{/Meta}");
+
+  const card = await screen.findByRole("region", { name: "Selection discussion" });
+  const followUp = await within(card).findByRole("textbox");
+  await user.type(followUp, "even here");
+  expect(followUp).toHaveValue("even here");
+  expect(screen.getByRole("radio", { name: /^Changes/ })).toBeChecked();
+});
+
+test("coming back to lines being picked, the arrows go on from the line", async () => {
+  const user = userEvent.setup();
+  open(new Daemon(FILES));
+  await reading();
+  await user.keyboard("c{ArrowDown}");
+  expect(seen.selected).toEqual(line("a.rs", 1));
+
+  await user.keyboard("e");
+  expect(await screen.findByRole("region", { name: "Explainer" })).toHaveFocus();
+  await user.keyboard("e");
+  expect(await screen.findByRole("group", { name: "Code diff selection" })).toHaveFocus();
+  expect(seen.selected).toEqual(line("a.rs", 1));
+  await user.keyboard("{ArrowUp}");
+  expect(seen.selected).toEqual(line("a.rs", 1, "deletions"));
+});
+
 test("asking starts a discussion the review owns, on the lines asked about", async () => {
   const daemon = new Daemon(FILES);
   await askOnFirstLine(daemon, "Why old?");

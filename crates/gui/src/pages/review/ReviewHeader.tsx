@@ -4,6 +4,7 @@ import { SegmentedControl } from "../../components/molecules/SegmentedControl";
 import type { BranchReviewDetail } from "../../bindings";
 import { REVIEWS_PATH } from "../../reviewRoutes";
 import { shortRef, shortSha } from "../../utils/gitRef";
+import type { Tab } from "./useViewSwitch";
 
 export function BackToReviews() {
   const navigate = useNavigate();
@@ -20,9 +21,6 @@ export function BackToReviews() {
   );
 }
 
-/** The page's two views: what the change is, and its code. */
-export type Tab = "explainer" | "changes";
-
 const chunks = (count: number) =>
   `${String(count)} ${count === 1 ? "chunk" : "chunks"}`;
 
@@ -34,11 +32,11 @@ export function ReviewHeader({
     story: { title },
   },
   tab,
-  setTab,
+  onSwitch,
 }: {
   detail: BranchReviewDetail;
   tab: Tab;
-  setTab: (tab: Tab) => void;
+  onSwitch: (tab: Tab) => void;
 }) {
   const { merge_base, head, snapshot, omitted } = revision.capture;
   const changes = `Changes · ${chunks(revision.chunk_count)}`;
@@ -71,7 +69,7 @@ export function ReviewHeader({
             { value: "changes", label: changes },
           ]}
           value={tab}
-          onChange={setTab}
+          onChange={onSwitch}
         />
       ) : (
         <span className="review-count">{changes}</span>

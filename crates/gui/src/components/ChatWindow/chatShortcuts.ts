@@ -154,6 +154,7 @@ export const DIFF_COMPOSER_SEND_SHORTCUT = def(["meta", "shift"], ["Enter"], "�
 export const DIFF_COMMENT_KEYS = ["c", "Enter"] as const;
 export const DISCUSSION_OPEN_KEY = "o";
 export const CHANGES_REVIEW_KEY = "r";
+export const REVIEW_SWITCH_VIEW_KEY = "e";
 export const CHANGES_THREAD_STEP_CODES: Readonly<Partial<Record<string, -1 | 1>>> = {
   BracketLeft: -1,
   BracketRight: 1,
@@ -189,11 +190,18 @@ const FILE_JUMP_HINTS: KeyHint[] = [
 ];
 const THREAD_STEP_HINT: KeyHint = { keys: ["[ / ]"], label: "Previous / next GitHub thread" };
 
-/** The keys of a branch review's diff, by situation. */
+/** From anywhere on a review's page. */
+export const REVIEW_SWITCH_VIEW: KeyHint = {
+  keys: [REVIEW_SWITCH_VIEW_KEY],
+  label: "Switch between Explainer and Changes",
+};
+
+/** The keys of a branch review, by situation. */
 export const REVIEW_HINT_GROUPS: readonly { title: string; hints: readonly KeyHint[] }[] = [
   {
     title: "Review",
     hints: [
+      REVIEW_SWITCH_VIEW,
       { keys: ["⌥", "↑ / ↓"], label: "Previous / next hunk" },
       ...FILE_JUMP_HINTS,
       { keys: [CHANGES_VIEWED_KEY], label: "Mark hunk reviewed, go to next" },

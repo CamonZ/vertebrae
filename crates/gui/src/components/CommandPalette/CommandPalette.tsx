@@ -113,6 +113,7 @@ const CONTEXT_PLACEHOLDER: Record<ContextScopeId, string> = {
   files: "Search file commands…",
   discussions: "Search discussion commands…",
   background: "Search background task commands…",
+  review: "Search this review's commands…",
 };
 
 /**
@@ -146,7 +147,7 @@ function scopeTabs(contexts: readonly PaletteContextScope[]) {
  * ⌘K command palette: one keyboard entry point to navigate, find tasks,
  * reopen chats (including saved history, matched by their linked ticket),
  * and run app actions. ⌘K opens on the focused area's scope (This chat,
- * Files, Discussions, Background tasks) when it offers one; Tab reaches the
+ * Files, Discussions, Background tasks, This review) when it offers one; Tab reaches the
  * Chats tree. "/" opens it too, scoped to tasks on task pages. Scope tabs
  * narrow the list; the footer shows the key hints.
  */

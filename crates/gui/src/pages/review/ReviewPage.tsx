@@ -6,13 +6,14 @@ import type { BranchReviewDetail, ReviewRecord } from "../../bindings";
 import { paneEntry } from "../../panes/paneAttributes";
 import { REVIEWS_PATH } from "../../reviewRoutes";
 import { useSelectedProjectScope } from "../../stores/projectSelection";
-import { BackToReviews, ReviewHeader, type Tab } from "./ReviewHeader";
+import { BackToReviews, ReviewHeader } from "./ReviewHeader";
 import { BranchBar } from "./BranchBar";
-import { ReviewReading } from "./ReviewReading";
+import { ReviewReading, type CodeHandle } from "./ReviewReading";
 import { StoryNotice } from "./StoryNotice";
 import { useCheckOut, useReview } from "./useReview";
 import type { Subject } from "./useReviewPlace";
 import { useReviewRemote } from "./useReviewRemote";
+import { useViewSwitch } from "./useViewSwitch";
 import "./review.css";
 
 /** The branch has no checkout: what is shown can no longer change. */
@@ -117,13 +118,19 @@ function LoadedReview({
   const pane = useRef<HTMLDivElement>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [checksOpen, setChecksOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>("explainer");
+  const code = useRef<CodeHandle>(null);
+  const { tab, switchTo, showCode } = useViewSwitch({
+    reviewId: detail.review.id,
+    page: pane,
+    enabled: detail.review.revision.chunk_count > 0,
+    onLeaveCode: () => { code.current?.keepLine(); },
+  });
   if (scope && detail.review.project_id !== scope.project_id)
     return <Navigate to={REVIEWS_PATH} replace />;
 
   return (
     <Frame
-      header={<ReviewHeader detail={detail} tab={tab} setTab={setTab} />}
+      header={<ReviewHeader detail={detail} tab={tab} onSwitch={switchTo} />}
       reading={!!subject?.revision.steps.length}
       pane={pane}
     >
@@ -148,7 +155,8 @@ function LoadedReview({
           remote={remote}
           pane={pane}
           tab={tab}
-          setTab={setTab}
+          showCode={showCode}
+          code={code}
           openChecks={() => { setChecksOpen(true); }}
           commentsOpen={commentsOpen}
           setCommentsOpen={setCommentsOpen}

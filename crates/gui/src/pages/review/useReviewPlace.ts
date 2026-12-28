@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlacedFinding } from "../../bindings";
 import type { JumpTarget } from "../../components/ChatWindow/workspace/AllChangesView";
 import {
@@ -106,7 +106,9 @@ function onNewCode(
   const to = step ? stepAfterMove(before, step, after) : null;
   if (!to) return { place: null, jump: null };
 
-  const top = (seen && lineAfterMove(before, seen, after)) ?? stepStart(to);
+  // With the code off the page, its line is where it was last told to scroll.
+  const line = seen ?? shown.jump;
+  const top = (line && lineAfterMove(before, line, after)) ?? stepStart(to);
   return { place: to.anchor, jump: { ...top, nonce, keep: true } };
 }
 
@@ -166,5 +168,17 @@ export function useReviewPlace(reviewId: string, latest: Subject) {
     setReading((shown) => ({ ...shown, jump, moved: true }));
   };
 
-  return { ...reading, current: currentStep(reading), viewport, goTo, show, setOrder };
+  /** The code is about to leave the page: it opens again on the line in view. */
+  const keepLine = useCallback(() => {
+    const seen = viewport.current?.() ?? null;
+    if (!seen) return;
+    const jump = { ...seen, nonce: ++nonce.current, keep: true as const };
+    setReading((shown) => ({
+      ...shown,
+      jump,
+      moved: !isUntouched(shown, seen),
+    }));
+  }, []);
+
+  return { ...reading, current: currentStep(reading), viewport, goTo, show, setOrder, keepLine };
 }
