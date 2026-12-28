@@ -9,7 +9,7 @@ use super::super::{
     storage::{decode, encode, retry_rejections},
     tests::{accept, empty_thread_snapshot, payload},
     write_expected_diagnostic, Catalog, DurableCatalog, EntityKey, EntityKind, Entry,
-    ReviewThreadInput, SaveTrigger, ThreadId,
+    ReviewThreadInput, ThreadId,
 };
 use super::*;
 use hegel::{generators as gs, TestCase};
@@ -263,42 +263,6 @@ async fn transport_errors_preserve_unsent_intents_after_partial_delivery() {
             }
         }
     }
-}
-
-#[tokio::test]
-async fn recovery_delivers_main_chats_before_discussions_and_parents_before_children() {
-    let (server, client) = server(|body| {
-        if body["variables"]["c"].is_null() {
-            return catalog_response(json!([]));
-        }
-        accepted(body)
-    })
-    .await;
-    let mut catalog = Catalog::default();
-    enqueue(
-        &mut catalog,
-        "project",
-        "a-discussion",
-        discussion_payload(1, "z-parent"),
-    );
-    let mut child = payload(2);
-    child["parent_chat_id"] = json!("z-parent");
-    enqueue(&mut catalog, "project", "b-chat", child);
-    enqueue(&mut catalog, "project", "y-unrelated-main", payload(3));
-    enqueue(&mut catalog, "project", "z-parent", payload(4));
-
-    let (_dir, _path, mut store) = catalog_file(&catalog);
-    exchange(&client, "project", "machine", &mut store)
-        .await
-        .unwrap();
-    assert_eq!(
-        write_ids(&server).await,
-        ["y-unrelated-main", "z-parent", "b-chat", "a-discussion"]
-    );
-    assert!(store
-        .catalog()
-        .records("project")
-        .all(|(_, record)| record.desired().is_none()));
 }
 
 #[tokio::test]
@@ -696,99 +660,6 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
     assert!(load(&path)
         .unwrap()
         .record("project", &thread_id)
-        .unwrap()
-        .desired()
-        .is_none());
-}
-
-#[tokio::test]
-async fn rejected_thread_preserves_intent_without_blocking_independent_writes() {
-    let rejected = Uuid::new_v4();
-    let rejected_id = rejected.to_string();
-    let good = Uuid::new_v4();
-    let (server, client) = server(move |body| {
-        let vars = &body["variables"];
-        if vars["c"] == rejected_id && vars["v"].as_str().unwrap().contains("src/lib.rs") {
-            return error_response("invalid thread", Some("invalid_payload"));
-        }
-        accept_catalog_entry(body)
-    })
-    .await;
-
-    let mut catalog = Catalog::default();
-    enqueue(&mut catalog, "project", "parent", payload(1));
-    enqueue(&mut catalog, "other", "unrelated", payload(2));
-    for thread in [rejected, good] {
-        enqueue_entity(
-            &mut catalog,
-            "project",
-            &thread_key(thread),
-            thread_payload("parent"),
-        );
-    }
-    enqueue(
-        &mut catalog,
-        "project",
-        "blocked",
-        linked_discussion("parent", rejected),
-    );
-    enqueue(
-        &mut catalog,
-        "project",
-        "discussion",
-        linked_discussion("parent", good),
-    );
-    let (_dir, path, mut store) = catalog_file(&catalog);
-
-    for project in ["project", "other", "project"] {
-        deliver(&client, project, "machine", &mut store)
-            .await
-            .unwrap();
-    }
-
-    let disk = load(&path).unwrap();
-    let rejected_row = disk.record("project", &thread_key(rejected)).unwrap();
-    assert_eq!(rejected_row.desired(), Some(&thread_payload("parent")));
-    assert_eq!(
-        rejected_row.rejection_code(),
-        Some(RejectionCode::InvalidPayload)
-    );
-    assert!(disk.chat("project", "blocked").unwrap().desired().is_some());
-    assert!(disk
-        .chat("project", "discussion")
-        .unwrap()
-        .desired()
-        .is_none());
-    assert!(disk.chat("other", "unrelated").unwrap().desired().is_none());
-    assert_eq!(
-        write_ids(&server)
-            .await
-            .iter()
-            .filter(|id| *id == &rejected.to_string())
-            .count(),
-        1
-    );
-
-    let diagnostics = expected_diagnostics(&path, &disk);
-    assert_eq!(
-        diagnostics["rejected"],
-        json!([{"project_id": "project", "thread_id": rejected, "code": "invalid_payload"}])
-    );
-
-    let mut corrected = thread_payload("parent");
-    corrected["path"] = json!("src/main.rs");
-    store.apply(|catalog| enqueue_entity(catalog, "project", &thread_key(rejected), corrected));
-    store.commit(SaveTrigger::LocalEdit).unwrap();
-
-    assert_eq!(
-        deliver(&client, "project", "machine", &mut store)
-            .await
-            .unwrap(),
-        2
-    );
-    assert!(store
-        .catalog()
-        .chat("project", "blocked")
         .unwrap()
         .desired()
         .is_none());

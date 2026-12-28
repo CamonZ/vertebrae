@@ -203,6 +203,10 @@ queued offline. Only the peer reaches Sacrum over a `SacrumLink`, which can also
 lose one reply and list the catalog entities written. The GUI suite keeps
 `selection_discussions_sync.feature`: only it fails when a deletion made in one
 window leaves the discussion on screen in a file open in another window.
+The two offline delivery scenarios also compare what they recorded with the
+traces in [verification/catalog-outbox](../verification/catalog-outbox/README.md),
+which are checked against a model of the outbox. After an intended change in
+delivery, copy the recording from the failure message there and run `check.py`.
 
 `crates/daemon-acceptance/tests/features/workflow_editor.feature` sends the
 workflow editor's requests (factory, steps, harness, order, step transitions,
@@ -976,6 +980,13 @@ Run `scripts/check-gui-chat-tla.sh` for the
 [gate chat and streamed text models](../crates/gui/src/chat/model/README.md#gate-chats-and-streamed-text).
 It records traces from the production store and hooks, checks that they conform,
 and checks that recorded faulty traces do not. It needs the GUI dependencies.
+
+The [catalog outbox model](../verification/catalog-outbox/README.md) checks
+offline delivery of chats and review threads: lost replies, refusals, deletions,
+cache loss and a background pass that a newer edit overtakes. Run
+`python3 verification/catalog-outbox/check.py` for the model, its negative
+controls and the committed traces, and add `--conform` to record and check
+production runs instead.
 
 The [project cache models](../crates/gui/src/query/model/README.md) check
 project switches, delayed replies, live events and reconnects against the

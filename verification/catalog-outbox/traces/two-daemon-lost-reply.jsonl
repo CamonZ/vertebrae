@@ -1,0 +1,13 @@
+{"state":{"up":true}}
+{"action":"Cut","state":{"up":false}}
+{"action":"Edit","params":["main"],"state":{}}
+{"action":"Edit","params":["thread"],"state":{}}
+{"action":"Edit","params":["discussion"],"state":{}}
+{"action":"Restore","state":{"up":true}}
+{"action":"Send","params":["main"],"state":{}}
+{"action":"Send","params":["thread"],"state":{}}
+{"action":"Cut","state":{"up":false}}
+{"state":{"server":{"main":{"rev":1,"dead":false,"...":0},"thread":{"rev":1,"dead":false,"...":0},"discussion":{"rev":0,"dead":false,"...":0}},"disk":{"main":{"want":0,"rejected":false,"...":0},"thread":{"want":1,"rejected":false,"...":0},"discussion":{"want":1,"rejected":false,"...":0}}}}
+{"action":"Restore","state":{"up":true}}
+{"action":"Send","params":["discussion"],"state":{}}
+{"state":{"server":{"main":{"rev":1,"dead":false,"...":0},"thread":{"rev":1,"dead":false,"...":0},"discussion":{"rev":1,"dead":false,"...":0}},"disk":{"main":{"want":0,"rejected":false,"...":0},"thread":{"want":0,"rejected":false,"...":0},"discussion":{"want":0,"rejected":false,"...":0}}}}

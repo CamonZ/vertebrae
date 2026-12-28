@@ -18,6 +18,8 @@ pub mod delivery;
 pub mod entity;
 pub mod history;
 pub mod migration;
+#[cfg(test)]
+mod outbox_conformance;
 pub mod projection;
 pub mod reconciliation;
 pub mod relocation;
@@ -525,7 +527,7 @@ pub(crate) async fn deliver_catalog(
     store: &mut DurableCatalog,
 ) -> Result<usize, CommandError> {
     let before = storage::encode(&store.catalog)?;
-    let result = delivery::deliver_entries(client, project, machine, &mut store.catalog)
+    let result = delivery::deliver_entries(client, project, machine, &mut store.catalog, || true)
         .await
         .map_err(|_| error());
     if before != storage::encode(&store.catalog)? {

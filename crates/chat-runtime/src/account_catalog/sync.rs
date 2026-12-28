@@ -16,6 +16,22 @@ fn decode(document: &Value) -> Result<Catalog, CommandError> {
     serde_json::from_value(document).map_err(|_| error())
 }
 
+/// Merge what Sacrum holds for one project, as far as it can be read.
+async fn observe_snapshots(
+    client: &GraphqlClient,
+    project: &str,
+    machine: &str,
+    catalog: &mut Catalog,
+) {
+    for kind in [entity::EntityKind::Chat, entity::EntityKind::Thread] {
+        if let Ok(rows) = entity::fetch_snapshot(client, project, machine, kind).await {
+            for row in rows.into_values() {
+                let _ = entity::merge(catalog, project, row);
+            }
+        }
+    }
+}
+
 impl CatalogSyncEngine {
     fn account(&self) -> Result<(GraphqlClient, String, String), CommandError> {
         let client = GraphqlClient::new(SacrumConfig::load_account().map_err(|_| error())?);
@@ -67,10 +83,25 @@ impl CatalogSyncEngine {
         requested: Option<(&str, &str)>,
     ) -> Result<usize, CommandError> {
         let (client, scope, machine) = self.account()?;
+        self.sync_scope(&client, &scope, &machine, requested).await
+    }
+
+    pub(super) async fn sync_scope(
+        &self,
+        client: &GraphqlClient,
+        scope: &str,
+        machine: &str,
+        requested: Option<(&str, &str)>,
+    ) -> Result<usize, CommandError> {
         if requested.is_some_and(|(key, _)| key != scope) {
             return Err(error());
         }
-        let before = self.store.catalog_document(&scope).map_err(|_| error())?;
+        let before = self.store.catalog_document(scope).map_err(|_| error())?;
+        let is_current = || {
+            self.store
+                .catalog_document(scope)
+                .is_ok_and(|saved| saved == before)
+        };
         let mut catalog = decode(before.as_ref().ok_or_else(error)?)?;
         let projects = requested.map_or_else(
             || catalog.projects.keys().cloned().collect::<Vec<_>>(),
@@ -81,18 +112,12 @@ impl CatalogSyncEngine {
         let mut offline = false;
         for project in projects {
             if requested.is_none() {
-                for kind in [entity::EntityKind::Chat, entity::EntityKind::Thread] {
-                    if let Ok(rows) =
-                        entity::fetch_snapshot(&client, &project, &machine, kind).await
-                    {
-                        for row in rows.into_values() {
-                            let _ = entity::merge(&mut catalog, &project, row);
-                        }
-                    }
-                }
+                observe_snapshots(client, &project, machine, &mut catalog).await;
             }
             patches.extend(self.project_subscriber_changes(&mut catalog, &project)?);
-            match delivery::deliver_entries(&client, &project, &machine, &mut catalog).await {
+            match delivery::deliver_entries(client, &project, machine, &mut catalog, is_current)
+                .await
+            {
                 Ok(count) => delivered += count,
                 Err(_) => offline = true,
             }
@@ -109,7 +134,7 @@ impl CatalogSyncEngine {
         if (Some(&next) != before.as_ref() || !patches.is_empty())
             && !self
                 .store
-                .write_document(&scope, &next, Some(&before))
+                .write_document(scope, &next, Some(&before))
                 .map_err(|_| error())?
         {
             return Err(error());
