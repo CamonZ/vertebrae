@@ -77,8 +77,8 @@ async function expectReadingKeys() {
   expect(position()).toBe("Hunk 2 of 3 · 0 reviewed");
   await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
   expect(position()).toBe("Hunk 1 of 3 · 0 reviewed");
-  await userEvent.keyboard("{ArrowDown}{PageDown} ");
-  expect(scrollBy).toHaveBeenCalledTimes(3);
+  await userEvent.keyboard("{PageDown} ");
+  expect(scrollBy).toHaveBeenCalledTimes(2);
   await userEvent.keyboard("v");
   expect(position()).toBe("Hunk 2 of 3 · 1 reviewed");
 }

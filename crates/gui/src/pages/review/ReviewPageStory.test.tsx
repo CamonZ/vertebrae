@@ -70,21 +70,38 @@ test("a story gives the title and the order, and file order is one press away", 
   expect(position()).toBe("Hunk 3 of 3 · 0 reviewed");
 });
 
-test("the chunks can be read while the story is written, which then leads a reader who has not begun", async () => {
+test("the chunks can be read while the story is written, which then leads a reader who left them as they opened", async () => {
   const daemon = new Daemon(FILES);
   daemon.story = { ...daemon.story, status: { kind: "writing", mode: "rewrite" } };
   open(daemon);
   await read("Hunk 1 of 3 · 0 reviewed");
   expect(screen.getByText("Writing the story. You can already read the chunks in file order.")).toBeVisible();
   expect(screen.queryByRole("radio", { name: "Story order" })).toBeNull();
+  await userEvent.click(radio("Explainer"));
 
   daemon.tell({ Spinning: [2, 0, 1] });
   daemon.push("updated");
+  await screen.findByRole("heading", { level: 1, name: "Spin the widgets" });
+  await showChanges();
 
   await waitFor(() => { expect(radio("Story order")).toBeChecked(); });
   expect(position()).toBe("Hunk 1 of 3 · 0 reviewed");
   expect(shownFile()).toBe("b.rs");
   expect(screen.queryByText(/^Writing/)).toBeNull();
+});
+
+test("a story that lands while the code is open leaves the reader on their line", async () => {
+  const daemon = new Daemon(FILES);
+  open(daemon);
+  await read("Hunk 1 of 3 · 0 reviewed");
+  const jump = diff?.jumpTarget;
+
+  daemon.tell({ Spinning: [2, 0, 1] });
+  daemon.push("updated");
+
+  await waitFor(() => { expect(radio("File order")).toBeChecked(); });
+  expect(position()).toBe("Hunk 1 of 3 · 0 reviewed");
+  expect(diff?.jumpTarget).toBe(jump);
 });
 
 test("a story that lands on someone reading leaves them where they are", async () => {

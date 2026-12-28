@@ -1441,13 +1441,18 @@ saves the marks (`useReviewMarks`).
   Coming back from code opens the first diagram and beat that show the chapter
   read last, else the first diagram. A part opens the code it stands for. A
   spec that does not compile is left out.
-- **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark.
-  ↑/↓, Page Up/Down and Space scroll the diff. The page takes focus when it is
-  ready, so none of them needs a click first.
-- **Asking on a line.** c puts the diff's line cursor on the chunk
-  (`lineCursor.ts`). There ↑/↓ move it, ⇧ extends the lines, c asks, o opens
-  the discussion on the line and Esc goes back to reading. With the mouse:
-  select lines and press the gutter's button.
+- **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark. ↑/↓ move the line
+  cursor, Page Up/Down and Space move it by a page. The diff takes focus when
+  it is drawn, and again when a discussion, comment or finding on it closes, so
+  none of them needs a click first.
+- **The line cursor** (`lineCursor.ts`) is on a line whenever the code is shown,
+  except on a file without lines. It opens on the chunk's first changed line and
+  goes on through every chunk and file, past folded files and those without
+  lines. The current chunk is the one the cursor is in, and moving by chunk or
+  from the file list takes the cursor along. ⇧ extends the lines, c asks about
+  them at once, o opens the discussion on the line and Esc makes the lines
+  picked one again. Collapsed lines are a stop where ↵ expands them. With the
+  mouse: select lines and press the gutter's button.
 - **Discussions belong to the review.** `ReviewDiscussions` gives the diff the
   same contexts a chat's `SelectionDiscussionProvider` does, without a main
   chat: `DiscussionActions.attach` is absent, so nothing offers to send there.
@@ -1475,9 +1480,10 @@ saves the marks (`useReviewMarks`).
   its own and opens it, so `ReviewDiscussions` wraps both tabs.
 - **When the branch moves,** `branch_review_changed` reads the review again. The
   shown revision stays until the next is cut and parsed, then they are swapped
-  in one step. `reviewPlace.ts` keeps the reader on the same chunk and line.
-  If the chunk is gone, they go to what its file has in the same gap, else to
-  the next chunk.
+  in one step. `reviewPlace.ts` keeps the reader and the line cursor on the same
+  chunk and line. If the chunk is gone, they go to what its file has in the same
+  gap, else to the next chunk. A first story that arrives while the code is read
+  leaves the reader in file order on their line.
 - **File order:** the file list, the walk and the diff go through the files in
   the same order. The diff names files it cannot draw (binary, too large, mode
   only) above the others, so `loadRevision` puts them first (`diffOrder.ts`).

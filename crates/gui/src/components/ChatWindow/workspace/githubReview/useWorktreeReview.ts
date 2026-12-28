@@ -133,8 +133,7 @@ export function useWorktreeReview({
   const controller = useReviewController(
     placement.model,
     pane,
-    showInDiff,
-    railCovers
+    showInDiff
   );
 
   const showRail = reviewOpen && !!prBranch;

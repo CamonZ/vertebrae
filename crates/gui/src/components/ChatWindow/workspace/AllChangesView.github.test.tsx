@@ -1,4 +1,5 @@
 import { required } from "../../../test/required";
+import { changesCursor } from "../../../stores/uiSelectors";
 import { useUIStore } from "../../../stores/uiStore";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from "react";
@@ -90,6 +91,9 @@ describe("GitHub review threads in a diff", () => {
     expect(cards(left)).toHaveLength(1);
     expect(required(marker(13, left)).getRootNode()).toHaveProperty("activeElement", marker(13, left));
     expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ type: "line", lineNumber: 13, align: "nearest" }));
+    // The marker is on its line: the arrows go on from there.
+    await fire(() => fireEvent.keyDown(required(marker(13, left)), { key: "ArrowDown", composed: true }));
+    expect(changesCursor(CHANGES)).toMatchObject({ path: PATH, range: { start: 14, end: 14 } });
     const pill = within(left).getByRole("button", { name: /^Outdated 1/ });
     await fire(() => fireEvent.click(pill));
     const outCard = within(within(left).getByRole("group", { name: `Outdated GitHub threads in ${PATH}` })).getByRole("region");
@@ -97,6 +101,7 @@ describe("GitHub review threads in a diff", () => {
     await fire(() => fireEvent.keyDown(outCard, { key: "Escape" }));
     expect(pill).toHaveFocus();
     await fire(() => fireEvent.click(required(marker(10, left))));
+    expect(changesCursor(CHANGES)).toMatchObject({ path: PATH, range: { start: 10, end: 10 } });
     const line10 = within(left).getByRole("group", { name: "GitHub threads on line 10" });
     expect(within(line10).queryByText(/More detail/)).toBeNull();
     await fire(() => fireEvent.click(within(line10).getByRole("button", { name: "Show" })));

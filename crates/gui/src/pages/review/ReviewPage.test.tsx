@@ -109,7 +109,7 @@ test("the walk has the keys though the page took the focus while it loaded", asy
   expect(position()).toBe("Hunk 2 of 3 · 1 reviewed");
 });
 
-test("arrows, pages and space scroll the diff, but not from a button", async () => {
+test("pages and space scroll the diff, but not from a button", async () => {
   open(new Daemon(FILES));
   await read("Hunk 1 of 3 · 0 reviewed");
   const code = required(document.querySelector<HTMLElement>(".changes-code-view"));
@@ -118,12 +118,12 @@ test("arrows, pages and space scroll the diff, but not from a button", async () 
   code.scrollBy = scrollBy;
   const user = userEvent.setup();
 
-  await user.keyboard("{ArrowDown}{PageDown} {ArrowUp}{Shift>} {/Shift}");
-  expect(scrollBy.mock.calls.map(([to]) => (to as { top: number }).top)).toEqual([40, 90, 90, -40, -90]);
+  await user.keyboard("{PageDown} {PageUp}{Shift>} {/Shift}");
+  expect(scrollBy.mock.calls.map(([to]) => (to as { top: number }).top)).toEqual([90, 90, -90, -90]);
 
   screen.getByRole("button", { name: "← Reviews" }).focus();
-  await user.keyboard("{ArrowDown}");
-  expect(scrollBy).toHaveBeenCalledTimes(5);
+  await user.keyboard("{PageDown}");
+  expect(scrollBy).toHaveBeenCalledTimes(4);
 });
 
 test("marks are the daemon's: they are there when the page is opened again", async () => {

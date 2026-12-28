@@ -120,7 +120,6 @@ function LoadedReview({
   const [checksOpen, setChecksOpen] = useState(false);
   const code = useRef<CodeHandle>(null);
   const { tab, switchTo, showCode } = useViewSwitch({
-    reviewId: detail.review.id,
     page: pane,
     enabled: detail.review.revision.chunk_count > 0,
     onLeaveCode: () => { code.current?.keepLine(); },

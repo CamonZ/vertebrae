@@ -63,7 +63,7 @@ export async function askOnFirstLine(daemon: Daemon, question: string) {
   const user = userEvent.setup();
   open(daemon);
   await reading();
-  await user.keyboard("cc");
+  await user.keyboard("c");
   await user.type(await screen.findByRole("textbox", { name: "New selection discussion" }), question);
   await waitFor(() => { expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled(); });
   await user.keyboard("{Meta>}{Enter}{/Meta}");

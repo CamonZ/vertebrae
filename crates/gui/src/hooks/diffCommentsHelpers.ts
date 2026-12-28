@@ -8,6 +8,7 @@ import {
 } from "../components/ChatWindow/chatShortcuts";
 import type { DiscussionActions } from "../components/ChatWindow/selectionDiscussionState";
 import { drawnOn, type CodeSelection, type ThreadAnchor } from "../components/ChatWindow/selectionDiscussions";
+import { GITHUB_MARKER_ATTRIBUTE } from "../components/ChatWindow/workspace/githubReview/markers";
 import type { ReviewAnnotation } from "../components/thread/toolChange/DiffCommentThread";
 import type { CommentedRange } from "../components/thread/toolChange/commentedLines";
 import type { Placement, ReviewSurface } from "../components/thread/toolChange/diffComments";
@@ -181,9 +182,13 @@ function handleGapReveal(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, 
   return true;
 }
 
+/** From a file's heading: down to the first line drawn below it, up to the last above. */
 function enterFileFromHeading(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, group: HTMLDivElement, path: string) {
-  const file = ctx.files.find((c) => canonicalPath(c) === path);
-  const start = file && moveCursor([file], ctx.view, null, 1, false);
+  const at = ctx.files.findIndex((c) => canonicalPath(c) === path);
+  const down = e.key === "ArrowDown";
+  // A file without lines is named above all those that have some.
+  const reached = down ? ctx.files.slice(Math.max(at, 0)) : ctx.files.slice(0, Math.max(at, 0));
+  const start = moveCursor(reached, ctx.view, null, down ? 1 : -1, false);
   if (!start) return;
   e.preventDefault();
   group.focus({ preventScroll: true });
@@ -194,7 +199,7 @@ function handleEntryKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, g
   if (!plain) return;
   const path = entry.getAttribute(DIFF_CURSOR_ENTRY_ATTRIBUTE) ?? "";
   if (e.key === "Escape" && ctx.onExit) { e.preventDefault(); ctx.onExit(); }
-  else if (e.key === "ArrowDown") enterFileFromHeading(e, ctx, group, path);
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") enterFileFromHeading(e, ctx, group, path);
 }
 
 function collapsePoint(line: LineDiffCursor): CursorPoint | null {
@@ -251,7 +256,13 @@ function handleLineActionKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyConte
 }
 
 function handlePageKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext): boolean {
-  if ((e.key !== "PageDown" && e.key !== "PageUp") || !ctx.page) return false;
+  if (!ctx.page) return false;
+  if (e.key === " ") {
+    e.preventDefault();
+    ctx.page(e.shiftKey ? -1 : 1, false);
+    return true;
+  }
+  if (e.key !== "PageDown" && e.key !== "PageUp") return false;
   e.preventDefault();
   ctx.page(e.key === "PageDown" ? 1 : -1, e.shiftKey);
   return true;
@@ -287,9 +298,20 @@ function handleAltOrGapKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext
   return (expanding ? handleGapReveal(e, ctx, expanding) : false) || e.altKey;
 }
 
+/** A GitHub marker is on its line, and the cursor with it: the arrows go on from there. */
+function isArrowOnMarker(e: KeyboardEvent<HTMLDivElement>): boolean {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return false;
+  const origin = e.nativeEvent.composedPath().at(0);
+  return origin instanceof Element && origin.hasAttribute(GITHUB_MARKER_ATTRIBUTE);
+}
+
 function resolveEntryTarget(e: KeyboardEvent<HTMLDivElement>): HTMLElement | null | "ignore" {
   const group = e.currentTarget;
   if (e.target === group) return null;
+  if (isArrowOnMarker(e)) {
+    group.focus({ preventScroll: true });
+    return null;
+  }
   const entry = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>(`[${DIFF_CURSOR_ENTRY_ATTRIBUTE}]`) : null;
   return entry && group.contains(entry) ? entry : "ignore";
 }
