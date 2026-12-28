@@ -5,9 +5,13 @@ import {
 import { useEffect } from "react";
 import { useChatStore } from "../../stores/chatStore";
 import { applyChatIntent } from "../../utils/chatVisibility";
-
-/** Max gap (ms) between the two Alt taps that toggle the chat. */
-const DOUBLE_TAP_MS = 400;
+import {
+  TOGGLE_CHAT_SHORTCUT,
+  ariaKeyShortcut,
+  matchesExactChatShortcut,
+  presentChatShortcut,
+  shortcutText,
+} from "./chatShortcuts";
 
 function toggleChat() {
   applyChatIntent("toggle-side-chat");
@@ -17,11 +21,11 @@ function toggleChat() {
  * Floating launcher pill for the project chat, adapted from the design
  * reference (docs/design/lib/lib-chat.jsx `.hc-launch`). Floats bottom-right
  * at the same edge as chat, and is shown only while the panel is closed —
- * clicking it (or double-tapping Alt) opens the claude-binary project chat
+ * clicking it (or pressing ⌘J) opens the claude-binary project chat
  * (chatStore) in the floating-glass panel (ChatWindowManager).
  *
- * The pill itself carries no label; it shows a keyboard hint (⌥ ⌥) the way the
- * search box shows `/`. The Alt-Alt listener lives here rather than in the pill
+ * The pill itself carries no label; it shows a keyboard hint (⌘ J) the way the
+ * search box shows `/`. The ⌘J listener lives here rather than in the pill
  * markup so it stays armed even while the panel is open (this component is
  * always mounted by AppShell and only its render returns null) — making the
  * shortcut a true open/close toggle.
@@ -30,22 +34,17 @@ export function FloatingChatLauncher() {
   const panelOpen = useChatStore((s) => s.panelOpen);
   const needYou = useChatsNeedingYou().length;
   const running = useAnyChatRunning();
+  const openTitle = `Open project chat (${shortcutText(TOGGLE_CHAT_SHORTCUT)})`;
 
-  // Double-tap Alt to toggle. Ignore auto-repeat from a held key; use the
-  // event's monotonic timeStamp to measure the gap between discrete presses.
+  // Captured, so a focused control that stops key events can't swallow it.
   useEffect(() => {
-    let lastAlt: number | null = null;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Alt" || event.repeat) return;
-      if (lastAlt !== null && event.timeStamp - lastAlt < DOUBLE_TAP_MS) {
-        lastAlt = null;
-        toggleChat();
-      } else {
-        lastAlt = event.timeStamp;
-      }
+      if (event.isComposing || !matchesExactChatShortcut(event, TOGGLE_CHAT_SHORTCUT)) return;
+      event.preventDefault();
+      if (!event.repeat) toggleChat();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => { window.removeEventListener("keydown", onKeyDown); };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => { window.removeEventListener("keydown", onKeyDown, { capture: true }); };
   }, []);
 
   // While the panel is open it owns the bottom-right anchor; hide the pill.
@@ -60,9 +59,10 @@ export function FloatingChatLauncher() {
       onClick={toggleChat}
       title={
         needYou > 0
-          ? `${String(needYou)} need you · Open project chat (⌥ ⌥)`
-          : "Open project chat (⌥ ⌥)"
+          ? `${String(needYou)} need you · ${openTitle}`
+          : openTitle
       }
+      aria-keyshortcuts={ariaKeyShortcut(TOGGLE_CHAT_SHORTCUT)}
       aria-label={
         needYou > 0 ? `Open project chat, ${String(needYou)} need you` : "Open project chat"
       }
@@ -80,8 +80,9 @@ export function FloatingChatLauncher() {
         </svg>
       </span>
       <span className="hint" aria-hidden>
-        <kbd className="key">⌥</kbd>
-        <kbd className="key">⌥</kbd>
+        {presentChatShortcut(TOGGLE_CHAT_SHORTCUT)?.keys.map((key) => (
+          <kbd key={key} className="key">{key}</kbd>
+        ))}
       </span>
       {needYou > 0 && (
         <span

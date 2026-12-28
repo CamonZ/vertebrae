@@ -11,6 +11,7 @@ import {
   DISCUSSION_LIST_HINTS,
   SIDE_COLUMN_SHORTCUTS,
   STOP_GENERATION_SHORTCUT,
+  TOGGLE_CHAT_SHORTCUT,
   TRANSCRIPT_HINTS,
   WORKSPACE_SHORTCUTS,
   presentChatShortcut,
@@ -53,7 +54,7 @@ export const CHAT_SHORTCUT_SECTIONS = [
   {
     title: "Panel",
     shortcuts: [
-      { keys: ["⌥", "⌥"], label: "Toggle chat" },
+      hint(TOGGLE_CHAT_SHORTCUT),
       hint(WORKSPACE_SHORTCUTS.toggleExpanded),
       { keys: chatHelpKeys, label: CHAT_HELP_SHORTCUT.label },
       { keys: ["⌘", "K"], label: "Commands for the focused area" },

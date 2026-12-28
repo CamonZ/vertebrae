@@ -1012,18 +1012,21 @@ async fn type_into_element_with_test_id(world: &mut GuiWorld, text: String, test
         .await;
 }
 
-#[when("I double-tap Alt")]
-async fn double_tap_alt(world: &mut GuiWorld) {
+#[when("I press Command+J")]
+async fn press_command_j(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
-    let alt = '\u{E00A}';
-    let keys = KeyActions::new("chat-launcher-alt".into())
-        .then(KeyAction::Down { value: alt })
-        .then(KeyAction::Up { value: alt })
-        .then(KeyAction::Down { value: alt })
-        .then(KeyAction::Up { value: alt });
-    client.perform_actions(keys).await.expect("double-tap Alt");
-    client.release_actions().await.expect("release Alt actions");
+    let command = '\u{E03D}';
+    let keys = KeyActions::new("chat-launcher-command-j".into())
+        .then(KeyAction::Down { value: command })
+        .then(KeyAction::Down { value: 'j' })
+        .then(KeyAction::Up { value: 'j' })
+        .then(KeyAction::Up { value: command });
+    client.perform_actions(keys).await.expect("press Command+J");
+    client
+        .release_actions()
+        .await
+        .expect("release Command+J actions");
 }
 
 #[when(expr = "I press the {string} key")]

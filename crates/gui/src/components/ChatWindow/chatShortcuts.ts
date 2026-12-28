@@ -91,6 +91,8 @@ export const PANE_SHORTCUT = def(
   "← ↑ ↓ →",
   "Move to the pane in that direction"
 );
+/** By letter only: on Dvorak the physical J key types H, and ⌘H hides the app. */
+export const TOGGLE_CHAT_SHORTCUT = def(["meta"], ["j", "J"], "J", "Toggle chat");
 export const CHAT_HISTORY_SHORTCUT = def(["meta"], ["b", "B"], "B", "Show or hide chat history", ["KeyB"]);
 export const CHAT_FIND_SHORTCUT = def(["meta"], ["f", "F"], "F", "Find in conversation", ["KeyF"]);
 export const CHAT_SEARCH_SHORTCUT = def(["meta", "shift"], ["f", "F"], "F", "Search chats", ["KeyF"]);

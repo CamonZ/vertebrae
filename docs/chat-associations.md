@@ -16,7 +16,7 @@ in headers only when more than one chat pane is visible.
   creation. A project container with several repositories has no single default.
   Reopening a conversation uses its saved association. The initial main
   checkout can be replaced by a later worktree association.
-- A chat opened over a review (`/reviews/:id`, with ⌥⌥ or ⌘N) works in that
+- A chat opened over a review (`/reviews/:id`, with ⌘J or ⌘N) works in that
   review's checkout instead and saves the review with its association. It is
   told the review's ID, branch and base when its session starts. Opening the
   chat again over the same review returns to its newest one, `/clear` stays

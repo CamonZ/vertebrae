@@ -4,7 +4,10 @@ import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { CommentEditor } from "../thread/toolChange/CommentEditor";
 import { FloatingChatLauncher } from "./FloatingChatLauncher";
+import { TOGGLE_CHAT_SHORTCUT, presentChatShortcut, shortcutText } from "./chatShortcuts";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
 
 const mockGetCurrentProjectPath = vi.fn();
@@ -16,6 +19,19 @@ vi.mock("../../bindings", () => ({
   },
 }));
 
+const COMMAND_J = { key: "j", code: "KeyJ", metaKey: true };
+const OPTION = { key: "Alt", code: "AltLeft", altKey: true };
+
+function CommentHarness() {
+  const [draft, setDraft] = useState("");
+  return (
+    <CommentEditor
+      label="Comment" value={draft} onChange={setDraft} submitLabel="Comment" testIdPrefix="comment"
+      onSubmit={() => {}} onCancel={() => {}}
+    />
+  );
+}
+
 describe("FloatingChatLauncher", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -26,7 +42,7 @@ describe("FloatingChatLauncher", () => {
     useChatStore.getState().reset();
   });
 
-  it("renders Alt-Alt pill, opens panel immediately on click, and associates main worktree", async () => {
+  it("renders Command+J pill, opens panel immediately on click, and associates main worktree", async () => {
     let resolvePath!: (v: { status: "ok"; data: string }) => void;
     mockGetCurrentProjectPath.mockReturnValueOnce(new Promise((r) => { resolvePath = r; }));
     mockGetMainChatWorktree.mockResolvedValueOnce({ path: "/test/project", branch: "trunk" });
@@ -34,7 +50,9 @@ describe("FloatingChatLauncher", () => {
     render(<FloatingChatLauncher />);
     const btn = screen.getByRole("button", { name: "Open project chat" });
     expect(btn).toHaveClass("hc-launch");
-    expect(btn.querySelectorAll("kbd.key")).toHaveLength(2);
+    expect([...btn.querySelectorAll("kbd.key")].map((key) => key.textContent)).toEqual(presentChatShortcut(TOGGLE_CHAT_SHORTCUT)?.keys);
+    expect(btn).toHaveAttribute("title", `Open project chat (${shortcutText(TOGGLE_CHAT_SHORTCUT)})`);
+    expect(btn).toHaveAttribute("aria-keyshortcuts", "Meta+J");
     fireEvent.click(btn);
     await waitFor(() => { expect(useChatStore.getState().panelOpen).toBe(true); });
     expect(screen.queryByRole("button", { name: "Open project chat" })).not.toBeInTheDocument();
@@ -86,17 +104,76 @@ describe("FloatingChatLauncher", () => {
     expect(required(useChatStore.getState().sessions[activeId]).projectPath).toBe(expectedPath);
   });
 
-  it("toggles panel on double-tap Alt while ignoring single press and key repeat", async () => {
+  it("opens and hides the panel with an exact Command+J, ignoring key repeat", async () => {
     render(<FloatingChatLauncher />);
-    fireEvent.keyDown(window, { key: "Alt" });
-    fireEvent.keyDown(window, { key: "Alt", repeat: true });
+    expect(fireEvent.keyDown(window, { ...COMMAND_J, repeat: true })).toBe(false);
     expect(useChatStore.getState().panelOpen).toBe(false);
 
-    fireEvent.keyDown(window, { key: "Alt" });
+    expect(fireEvent.keyDown(window, COMMAND_J)).toBe(false);
     await waitFor(() => { expect(useChatStore.getState().panelOpen).toBe(true); });
+    fireEvent.keyDown(window, { ...COMMAND_J, repeat: true });
+    expect(useChatStore.getState().panelOpen).toBe(true);
 
-    fireEvent.keyDown(window, { key: "Alt" });
-    fireEvent.keyDown(window, { key: "Alt" });
+    fireEvent.keyDown(window, COMMAND_J);
+    expect(useChatStore.getState().panelOpen).toBe(false);
+  });
+
+  it.each([
+    ["J alone", { metaKey: false }],
+    ["Command+Shift+J", { key: "J", shiftKey: true }],
+    ["Command+Control+J", { ctrlKey: true }],
+    ["Command+Option+J", { key: "∆", altKey: true }],
+    ["Command+Option+Shift+J", { key: "Ô", altKey: true, shiftKey: true }],
+    ["an input method composing", { isComposing: true }],
+    ["Command+H on Dvorak", { key: "h" }],
+  ])("leaves %s alone", (_name, keys) => {
+    render(<FloatingChatLauncher />);
+    expect(fireEvent.keyDown(window, { ...COMMAND_J, ...keys })).toBe(true);
+    expect(useChatStore.getState().panelOpen).toBe(false);
+  });
+
+  it("does nothing on double Option", () => {
+    render(<FloatingChatLauncher />);
+    for (const panelOpen of [false, true]) {
+      act(() => { useChatStore.getState().setPanelOpen(panelOpen); });
+      for (let tap = 0; tap < 2; tap++) {
+        fireEvent.keyDown(window, OPTION);
+        fireEvent.keyUp(window, OPTION);
+      }
+      expect(useChatStore.getState().panelOpen).toBe(panelOpen);
+    }
+  });
+
+  it("keeps the panel, focus and draft of a comment through rapid Option+Left/Right", async () => {
+    const user = userEvent.setup();
+    useChatStore.getState().setPanelOpen(true);
+    render(<><FloatingChatLauncher /><CommentHarness /></>);
+    const editor = screen.getByRole("textbox", { name: "Comment" });
+    await user.type(editor, "an unsent comment");
+
+    const arrow = (key: string) => {
+      expect(fireEvent.keyDown(editor, { key, code: key, altKey: true })).toBe(true);
+      fireEvent.keyUp(editor, { key, code: key, altKey: true });
+    };
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"]) {
+      expect(fireEvent.keyDown(editor, OPTION)).toBe(true);
+      arrow(key);
+      fireEvent.keyUp(editor, OPTION);
+    }
+    fireEvent.keyDown(editor, OPTION);
+    arrow("ArrowLeft");
+    arrow("ArrowRight");
+    fireEvent.keyUp(editor, OPTION);
+
+    expect(useChatStore.getState().panelOpen).toBe(true);
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveValue("an unsent comment");
+  });
+
+  it("toggles from a control that stops key events", () => {
+    useChatStore.getState().setPanelOpen(true);
+    render(<><FloatingChatLauncher /><input aria-label="Field" onKeyDown={(e) => { e.nativeEvent.stopImmediatePropagation(); }} /></>);
+    fireEvent.keyDown(screen.getByLabelText("Field"), COMMAND_J);
     expect(useChatStore.getState().panelOpen).toBe(false);
   });
 
