@@ -16,9 +16,12 @@ use super::execute::{connect as connect_steps, create_execute_step, create_step,
 use super::local_api::{connect, ok};
 use crate::DaemonWorld;
 use crate::support::local_api::{LocalApiClient, projected};
-use crate::support::run_logs::{LogRecord, check_delivery, check_stream, rendered_records, texts};
+use crate::support::run_logs::{
+    LogRecord, check_delivery, check_settled, check_stream, rendered_records, texts,
+};
 
 const LOG_LIMIT: Duration = Duration::from_secs(30);
+const READ_INTERVAL: Duration = Duration::from_millis(100);
 /// Page size the daemon requests from Sacrum.
 const PAGE_SIZE: usize = 50;
 
@@ -120,6 +123,16 @@ async fn read_run(world: &DaemonWorld) -> RunRead {
     let run_id = run.id.to_string();
     let execution_id = execution_id(world);
 
+    // Read before the logs: they no longer change if it has finished.
+    let LocalServerResult::Execution(Some(execution)) = ok(client
+        .rpc(LocalServerRequest::GetExecution {
+            execution_id: execution_id.clone(),
+        })
+        .await)
+    else {
+        panic!("GetExecution did not return an execution");
+    };
+
     let mut pages = Vec::new();
     let mut paged_executions = Vec::new();
     for page in read_pages(&mut client, &run_id).await {
@@ -140,7 +153,7 @@ async fn read_run(world: &DaemonWorld) -> RunRead {
     else {
         panic!("GetTaskRunTrace did not return a trace");
     };
-    let mut trace_records: Vec<_> = trace
+    let trace_records = trace
         .session_logs
         .iter()
         .map(|log| {
@@ -149,14 +162,6 @@ async fn read_run(world: &DaemonWorld) -> RunRead {
             LogRecord::parse(id.to_string(), &log.content)
         })
         .collect();
-    trace_records.sort_by_key(|record| record.event.sequence);
-
-    let LocalServerResult::Execution(Some(execution)) = ok(client
-        .rpc(LocalServerRequest::GetExecution { execution_id })
-        .await)
-    else {
-        panic!("GetExecution did not return an execution");
-    };
     RunRead {
         pages,
         paged_executions,
@@ -201,16 +206,27 @@ async fn read_pages(client: &mut LocalApiClient, run_id: &str) -> Vec<RunLogPage
 }
 
 /// Read the run into `stored` and check that its trace holds the same rows.
+/// Records of an unfinished execution may be stored between or after the reads,
+/// so those repeat until storage catches up. A finished one gets a single read.
 async fn store_run(world: &mut DaemonWorld) -> RunRead {
-    let read = read_run(world).await;
-    world.run_logs.stored = read.pages.concat();
-    let mut by_sequence = world.run_logs.stored.clone();
-    by_sequence.sort_by_key(|record| record.event.sequence);
-    assert_eq!(
-        by_sequence, read.trace_records,
-        "log pages and trace differ"
-    );
-    read
+    let deadline = Instant::now() + LOG_LIMIT;
+    loop {
+        let read = read_run(world).await;
+        let stored = read.pages.concat();
+        match check_settled(&world.run_logs.live, &stored, &read.trace_records) {
+            Ok(()) => {
+                world.run_logs.stored = stored;
+                return read;
+            }
+            Err(_)
+                if read.execution.status == ExecutionStatus::InProgress
+                    && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(READ_INTERVAL).await;
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
 }
 
 async fn check_entries(world: &mut DaemonWorld, expected: Vec<(String, String)>) -> RunRead {
@@ -424,6 +440,22 @@ fn assert_exact(records: &[LogRecord], accepts: impl Fn(&[LogRecord]) -> bool) {
     }
 }
 
+/// Assert that reads taken before every record was stored are refused, whether
+/// the pages and trace differ or both miss the same records.
+fn assert_settling(logs: &RunLogState) {
+    let settled = |paged: &[LogRecord], traced: &[LogRecord]| {
+        check_settled(&logs.live, paged, traced).is_ok()
+    };
+    let stored = &logs.stored;
+    assert!(settled(stored, stored), "the observed reads are rejected");
+    for count in 0..stored.len() {
+        let partial = &stored[..count];
+        assert!(!settled(partial, stored), "pages can miss records");
+        assert!(!settled(stored, partial), "the trace can miss records");
+        assert!(!settled(partial, partial), "both can miss live records");
+    }
+}
+
 #[then("the delivery check fails for any missing, repeated or changed record")]
 async fn delivery_check_is_strict(world: &mut DaemonWorld) {
     let logs = &world.run_logs;
@@ -440,6 +472,7 @@ async fn delivery_check_is_strict(world: &mut DaemonWorld) {
     let mut changed = logs.stored.clone();
     changed[0].event.payload = changed[2].event.payload.clone();
     assert!(!accepts(&logs.live, &changed), "stored text is unchecked");
+    assert_settling(logs);
 }
 
 #[then("only the first text delta is delivered and no text is stored")]
@@ -517,6 +550,7 @@ async fn stream_check_is_strict(world: &mut DaemonWorld) {
     let mut stored = logs.stored.clone();
     stored.push(delta.clone());
     assert!(!accepts(&logs.live, &stored), "stored deltas are unchecked");
+    assert_settling(logs);
 }
 
 /// Keeps the frontend's rendering tests on records the daemon really delivers.

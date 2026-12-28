@@ -356,6 +356,9 @@ boundaries, text deltas that are delivered but not stored, and reported usage
 for Claude and Codex. The rules live in `tests/support/run_logs.rs`; scenarios
 also run them on histories with a record dropped, repeated or changed and
 expect them to fail.
+Sacrum broadcasts a record before storing it, so reads of an unfinished
+execution repeat until the pages, trace and live records agree. A finished
+execution must agree on the first read.
 
 The scenarios also compare their records with
 `crates/gui/src/test/fixtures/runLogs.*.json`, which `runLogRendering.test.tsx`

@@ -40,6 +40,11 @@ impl LogRecord {
             _ => None,
         }
     }
+
+    /// Text deltas are delivered live but never stored.
+    fn is_durable(&self) -> bool {
+        self.text(UpdateSemantics::Delta).is_none()
+    }
 }
 
 pub fn texts(records: &[LogRecord], semantics: UpdateSemantics) -> Vec<&str> {
@@ -71,6 +76,35 @@ fn check_sequence(source: &str, records: &[LogRecord]) -> Result<(), String> {
         .map(|record| record.event.event_id.as_str())
         .collect();
     distinct(events.len(), "event ID")
+}
+
+fn by_sequence(records: &[LogRecord]) -> Vec<&LogRecord> {
+    let mut sorted: Vec<_> = records.iter().collect();
+    sorted.sort_by_key(|record| record.event.sequence);
+    sorted
+}
+
+/// The log pages and the trace hold the same records, including every durable
+/// one already in `live`. Sacrum broadcasts a record before storing it, so
+/// reads of an unfinished execution can break this until storage catches up.
+/// It stores every record before it reports the execution as finished.
+pub fn check_settled(
+    live: &[LogRecord],
+    paged: &[LogRecord],
+    traced: &[LogRecord],
+) -> Result<(), String> {
+    let (paged, traced) = (by_sequence(paged), by_sequence(traced));
+    check(paged == traced, || {
+        format!("log pages and trace differ: pages hold {paged:?}, trace holds {traced:?}")
+    })?;
+    let missing: Vec<_> = live
+        .iter()
+        .filter(|record| record.is_durable())
+        .filter(|record| !paged.iter().any(|row| row.log_id == record.log_id))
+        .collect();
+    check(missing.is_empty(), || {
+        format!("live records are not stored: {missing:?}")
+    })
 }
 
 /// `live` and `stored` both hold exactly `expected`, as the same records.
@@ -119,13 +153,8 @@ pub fn check_stream(
             format!("{source} text snapshots are {snapshots:?}, expected the whole text once")
         })?;
     }
-    let durable: Vec<_> = live
-        .iter()
-        .filter(|record| record.text(UpdateSemantics::Delta).is_none())
-        .collect();
-    let mut by_sequence: Vec<_> = stored.iter().collect();
-    by_sequence.sort_by_key(|record| record.event.sequence);
-    check(durable == by_sequence, || {
+    let durable: Vec<_> = live.iter().filter(|record| record.is_durable()).collect();
+    check(durable == by_sequence(stored), || {
         "stored records differ from the live ones".to_string()
     })
 }
