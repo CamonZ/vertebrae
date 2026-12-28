@@ -2,6 +2,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use hegel::generators as gs;
 use serde_json::json;
 use vertebrae_core::session::*;
 
@@ -1670,49 +1671,57 @@ fn live_and_out_of_order_replay_converge_to_same_state() {
     assert_eq!(live.streams(), replay.streams());
 }
 
-proptest::proptest! {
-    #[test]
-    fn projection_applies_each_contiguous_delta_once(
-        deliveries in proptest::collection::vec((0usize..2, 1u64..=16), 0..64),
-        conflicts in proptest::collection::btree_set((0usize..2, 2u64..=16), 0..12),
-    ) {
-        let mut projection = HarnessProjection::new(32);
-        let mut received = [BTreeSet::new(), BTreeSet::new()];
-        let mut expected = [String::new(), String::new()];
-        let mut next = [1, 1];
-        let remaining = (1..=16).flat_map(|seq| [(0, seq), (1, seq)]);
+#[hegel::test(test_cases = 256)]
+fn projection_applies_each_contiguous_delta_once(tc: hegel::TestCase) {
+    let position = |first: u64| {
+        hegel::tuples!(
+            gs::integers::<usize>().max_value(1),
+            gs::integers::<u64>().min_value(first).max_value(16)
+        )
+    };
+    let deliveries = tc.draw(gs::vecs(position(1)).max_size(63));
+    let conflicts = tc.draw(gs::btree_sets(position(2)).max_size(11));
 
-        for (index, sequence) in deliveries.into_iter().chain(remaining) {
-            let stream = ["a", "b"][index];
-            let id = format!("{stream}-{sequence}");
-            let mut event = text_event(&id, stream, sequence, &format!("{sequence},"));
-            if conflicts.contains(&(index, sequence)) {
-                event.correlation.session_id = Some(SessionId::from("other"));
+    let mut projection = HarnessProjection::new(32);
+    let mut received = [BTreeSet::new(), BTreeSet::new()];
+    let mut expected = [String::new(), String::new()];
+    let mut next = [1, 1];
+    let remaining = (1..=16).flat_map(|seq| [(0, seq), (1, seq)]);
+
+    for (index, sequence) in deliveries.into_iter().chain(remaining) {
+        let stream = ["a", "b"][index];
+        let id = format!("{stream}-{sequence}");
+        let mut event = text_event(&id, stream, sequence, &format!("{sequence},"));
+        if conflicts.contains(&(index, sequence)) {
+            event.correlation.session_id = Some(SessionId::from("other"));
+        }
+        let update = projection.ingest(event).unwrap();
+
+        received[index].insert(sequence);
+        let mut applied = Vec::new();
+        while received[index].contains(&next[index]) {
+            let seq = next[index];
+            if !conflicts.contains(&(index, seq)) {
+                expected[index].push_str(&format!("{seq},"));
+                applied.push(EventId::from(format!("{stream}-{seq}")));
             }
-            let update = projection.ingest(event)?;
+            next[index] += 1;
+        }
 
-            received[index].insert(sequence);
-            let mut applied = Vec::new();
-            while received[index].contains(&next[index]) {
-                let seq = next[index];
-                if !conflicts.contains(&(index, seq)) {
-                    expected[index].push_str(&format!("{seq},"));
-                    applied.push(EventId::from(format!("{stream}-{seq}")));
-                }
-                next[index] += 1;
-            }
+        assert_eq!(update.applied_event_ids, applied);
+        for (i, name) in ["a", "b"].into_iter().enumerate() {
+            let stream_id = StreamId::from(name);
+            let turn_id = TurnId::from(format!("turn-{name}"));
+            let actual = projection
+                .stream(&stream_id)
+                .and_then(|state| state.turns.get(&turn_id))
+                .map_or("", |state| state.text.as_str());
 
-            proptest::prop_assert_eq!(update.applied_event_ids, applied);
-            for (i, name) in ["a", "b"].into_iter().enumerate() {
-                let stream_id = StreamId::from(name);
-                let turn_id = TurnId::from(format!("turn-{name}"));
-                let actual = projection.stream(&stream_id)
-                    .and_then(|state| state.turns.get(&turn_id))
-                    .map_or("", |state| state.text.as_str());
-
-                proptest::prop_assert_eq!(actual, expected[i].as_str());
-                proptest::prop_assert_eq!(projection.buffered_len(&stream_id), received[i].range(next[i]..).count());
-            }
+            assert_eq!(actual, expected[i].as_str());
+            assert_eq!(
+                projection.buffered_len(&stream_id),
+                received[i].range(next[i]..).count()
+            );
         }
     }
 }

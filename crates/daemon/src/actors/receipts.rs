@@ -149,62 +149,92 @@ impl Receipts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
+    use hegel::generators as gs;
     use vertebrae_core::models::ExecutionStatus;
 
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(48))]
-        #[test]
-        fn dispatch_finish_ack_and_restart_preserve_first_result(events in prop::collection::vec(0u8..5, 1..30)) {
-            let temp = tempfile::tempdir().unwrap();
-            let open = || Receipts::open(temp.path().to_owned()).unwrap();
-            let mut journal = open();
-            let mut received = false;
-            let mut launched = false;
-            let mut first_result = None;
-            let mut acknowledged = false;
-            let mut markers = 0;
-            for (index, event) in events.into_iter().enumerate() {
-                match event {
-                    0 => {
-                        let payload = serde_json::json!({"id":"attempt","task_id":"task","step_type":"llm_inference","prompt":index.to_string()});
-                        let dispatch = super::super::project_supervisor::parse_run_step_payload(&payload).unwrap();
-                        let config = super::super::project_supervisor::build_step_config_from_payload(&dispatch).unwrap();
-                        journal.receive("attempt","task".into(),Box::new(config),None).unwrap();
-                        received = true;
-                    }
-                    1 => {
-                        if journal.begin("attempt").unwrap() { markers += 1; }
-                        launched |= received;
-                    }
-                    2 if launched => {
-                        let output = index.to_string();
-                        let params = UpdateExecutionStatusParams::new(ExecutionStatus::Completed).with_output(&output);
-                        prop_assert_eq!(journal.record("attempt", &params).unwrap(), first_result.is_none());
-                        first_result.get_or_insert(output);
-                    }
-                    3 if first_result.is_some() => {
-                        journal.acknowledge("attempt").unwrap();
-                        acknowledged = true;
-                    }
-                    4 => {
-                        drop(journal);
-                        journal = open();
-                        prop_assert_eq!(journal.recovery.contains("attempt"), received && !acknowledged);
-                    }
-                    _ => (),
+    #[hegel::test(test_cases = 48)]
+    fn dispatch_finish_ack_and_restart_preserve_first_result(tc: hegel::TestCase) {
+        check_journal(
+            tc.draw(
+                gs::vecs(gs::integers::<u8>().max_value(4))
+                    .min_size(1)
+                    .max_size(29),
+            ),
+        );
+    }
+
+    /// The shrunk input of a Proptest failure recorded in 997a24a1. Its only begin
+    /// comes before any receipt, so it must never launch or store a result.
+    #[test]
+    fn a_begin_before_the_receipt_never_launches() {
+        check_journal(vec![2, 2, 4, 2, 1, 0, 0, 4, 3, 2, 0, 3, 4, 4, 3]);
+    }
+
+    /// Apply dispatch (0), begin (1), finish (2), acknowledge (3) and restart (4)
+    /// events, checking the journal against a model after each one.
+    fn check_journal(events: Vec<u8>) {
+        let temp = tempfile::tempdir().unwrap();
+        let open = || Receipts::open(temp.path().to_owned()).unwrap();
+        let mut journal = open();
+        let mut received = false;
+        let mut launched = false;
+        let mut first_result = None;
+        let mut acknowledged = false;
+        let mut markers = 0;
+        for (index, event) in events.into_iter().enumerate() {
+            match event {
+                0 => {
+                    let payload = serde_json::json!({"id":"attempt","task_id":"task","step_type":"llm_inference","prompt":index.to_string()});
+                    let dispatch =
+                        super::super::project_supervisor::parse_run_step_payload(&payload).unwrap();
+                    let config =
+                        super::super::project_supervisor::build_step_config_from_payload(&dispatch)
+                            .unwrap();
+                    journal
+                        .receive("attempt", "task".into(), Box::new(config), None)
+                        .unwrap();
+                    received = true;
                 }
-                prop_assert_eq!(markers, usize::from(launched));
-                match journal.read("attempt").unwrap() {
-                    Some(Receipt::Received { .. }) => prop_assert!(received && !launched),
-                    None => prop_assert!(!received),
-                    Some(Receipt::Started) => prop_assert!(launched && first_result.is_none()),
-                    Some(Receipt::Pending(params)) => {
-                        prop_assert!(!acknowledged);
-                        prop_assert_eq!(&params.output, &first_result);
+                1 => {
+                    if journal.begin("attempt").unwrap() {
+                        markers += 1;
                     }
-                    Some(Receipt::Acknowledged) => prop_assert!(acknowledged),
+                    launched |= received;
                 }
+                2 if launched => {
+                    let output = index.to_string();
+                    let params = UpdateExecutionStatusParams::new(ExecutionStatus::Completed)
+                        .with_output(&output);
+                    assert_eq!(
+                        journal.record("attempt", &params).unwrap(),
+                        first_result.is_none()
+                    );
+                    first_result.get_or_insert(output);
+                }
+                3 if first_result.is_some() => {
+                    journal.acknowledge("attempt").unwrap();
+                    acknowledged = true;
+                }
+                4 => {
+                    drop(journal);
+                    journal = open();
+                    assert_eq!(
+                        journal.recovery.contains("attempt"),
+                        received && !acknowledged
+                    );
+                }
+                _ => (),
+            }
+            assert_eq!(markers, usize::from(launched));
+            match journal.read("attempt").unwrap() {
+                Some(Receipt::Received { .. }) => assert!(received && !launched),
+                None => assert!(!received),
+                Some(Receipt::Started) => assert!(launched && first_result.is_none()),
+                Some(Receipt::Pending(params)) => {
+                    assert!(!acknowledged);
+                    assert_eq!(&params.output, &first_result);
+                }
+                Some(Receipt::Acknowledged) => assert!(acknowledged),
             }
         }
     }

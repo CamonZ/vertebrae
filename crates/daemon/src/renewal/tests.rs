@@ -1,5 +1,5 @@
 use super::*;
-use proptest::prelude::*;
+use hegel::generators as gs;
 use std::sync::{Arc, Mutex};
 
 const ID: &str = "33333333-3333-3333-3333-333333333333";
@@ -202,50 +202,102 @@ impl CredentialRenewer for FakeRenewer {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
-    #[test]
-    fn command_sequences_preserve_rotation_and_restart_recovery(commands in prop::collection::vec((0u8..9, 0u32..172800), 1..64)) {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        runtime.block_on(async {
-            let initial = identity();
-            let fake = Arc::new(FakeRenewer { server: Mutex::new(Server { sequence: 0, current: 0, predecessor: None, predecessor_expiry: 0, now: 0, expiry: 30*86400, rejected: false }), saved: Mutex::new(initial.clone()), lose_response: Mutex::new(false), fail_write: Mutex::new(false) });
-            let mut current = initial; let mut stopped = false; let mut access_expiry = 3600;
-            for (command, seconds) in commands {
-                let mut refresh = false;
-                match command {
-                    0 => refresh = fake.server.lock().unwrap().now + 300 >= access_expiry, // timer tick
-                    1 => { let mut server = fake.server.lock().unwrap(); server.now += u64::from(seconds); refresh = server.now + 300 >= access_expiry; },
-                    2 if !stopped => { // request (or socket connect): access token only
-                        let now = fake.server.lock().unwrap().now;
-                        let ok = now < access_expiry && fake.server.lock().unwrap().request(&current.access_token);
-                        refresh = !ok;
-                    }
-                    3 => { *fake.lose_response.lock().unwrap() = true; refresh = true; }
-                    4 => { fake.server.lock().unwrap().rejected = true; refresh = true; }
-                    5 => { // Crash after the server rotates but before local persistence.
-                        if !stopped { let _ = fake.server.lock().unwrap().refresh(&current.refresh_token); }
-                        current = fake.saved.lock().unwrap().clone(); refresh = true;
-                    }
-                    6 => { *fake.fail_write.lock().unwrap() = true; refresh = true; }
-                    7 => { current = fake.saved.lock().unwrap().clone(); } // crash after persist / restart
-                    _ => refresh = true, // explicit 401
-                }
-                if refresh && !stopped {
-                    match renew_with_retry(fake.as_ref(), &current, &fast_policy()).await {
-                        RenewalOutcome::Renewed(next) => { current = next; access_expiry = fake.server.lock().unwrap().now + 3600; }
-                        RenewalOutcome::ReenrollmentRequired(_) => stopped = true,
-                    }
-                }
-                assert_eq!(*fake.saved.lock().unwrap(), current);
-                let server = fake.server.lock().unwrap();
-                if !stopped && server.now < server.expiry { assert!(server.accepts_refresh(&current.refresh_token)); }
-                if stopped { assert!(!server.accepts_refresh(&current.refresh_token)); }
-                assert!(current.access_token.starts_with("access-"));
-                assert!(current.refresh_token.starts_with("refresh-"));
-            }
+#[hegel::test(test_cases = 64)]
+fn command_sequences_preserve_rotation_and_restart_recovery(tc: hegel::TestCase) {
+    let commands = tc.draw(
+        gs::vecs(hegel::tuples!(
+            gs::integers::<u8>().max_value(8),
+            gs::integers::<u32>().max_value(172_799)
+        ))
+        .min_size(1)
+        .max_size(63),
+    );
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let initial = identity();
+        let fake = Arc::new(FakeRenewer {
+            server: Mutex::new(Server {
+                sequence: 0,
+                current: 0,
+                predecessor: None,
+                predecessor_expiry: 0,
+                now: 0,
+                expiry: 30 * 86400,
+                rejected: false,
+            }),
+            saved: Mutex::new(initial.clone()),
+            lose_response: Mutex::new(false),
+            fail_write: Mutex::new(false),
         });
-    }
+        let mut current = initial;
+        let mut stopped = false;
+        let mut access_expiry = 3600;
+        for (command, seconds) in commands {
+            let mut refresh = false;
+            match command {
+                0 => refresh = fake.server.lock().unwrap().now + 300 >= access_expiry, // timer tick
+                1 => {
+                    let mut server = fake.server.lock().unwrap();
+                    server.now += u64::from(seconds);
+                    refresh = server.now + 300 >= access_expiry;
+                }
+                2 if !stopped => {
+                    // request (or socket connect): access token only
+                    let now = fake.server.lock().unwrap().now;
+                    let ok = now < access_expiry
+                        && fake.server.lock().unwrap().request(&current.access_token);
+                    refresh = !ok;
+                }
+                3 => {
+                    *fake.lose_response.lock().unwrap() = true;
+                    refresh = true;
+                }
+                4 => {
+                    fake.server.lock().unwrap().rejected = true;
+                    refresh = true;
+                }
+                5 => {
+                    // Crash after the server rotates but before local persistence.
+                    if !stopped {
+                        let _ = fake.server.lock().unwrap().refresh(&current.refresh_token);
+                    }
+                    current = fake.saved.lock().unwrap().clone();
+                    refresh = true;
+                }
+                6 => {
+                    *fake.fail_write.lock().unwrap() = true;
+                    refresh = true;
+                }
+                7 => {
+                    current = fake.saved.lock().unwrap().clone();
+                } // crash after persist / restart
+                _ => refresh = true, // explicit 401
+            }
+            if refresh && !stopped {
+                match renew_with_retry(fake.as_ref(), &current, &fast_policy()).await {
+                    RenewalOutcome::Renewed(next) => {
+                        current = next;
+                        access_expiry = fake.server.lock().unwrap().now + 3600;
+                    }
+                    RenewalOutcome::ReenrollmentRequired(_) => stopped = true,
+                }
+            }
+            assert_eq!(*fake.saved.lock().unwrap(), current);
+            let server = fake.server.lock().unwrap();
+            if !stopped && server.now < server.expiry {
+                assert!(server.accepts_refresh(&current.refresh_token));
+            }
+            if stopped {
+                assert!(!server.accepts_refresh(&current.refresh_token));
+            }
+            assert!(current.access_token.starts_with("access-"));
+            assert!(current.refresh_token.starts_with("refresh-"));
+        }
+    });
 }
 
 #[tokio::test]

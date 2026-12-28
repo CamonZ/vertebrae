@@ -351,35 +351,37 @@ async fn a_story_has_its_diagrams_linked_to_what_is_there_and_keeps_them_when_fi
     assert_eq!(diagram.parts[0].code, 0, "the same code, now changed");
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 12, max_shrink_iters: 40, failure_persistence: None, ..ProptestConfig::default() })]
+/// Through Git and the database, with files the model leaves out.
+#[hegel::test(test_cases = 12, suppress_health_check = [HealthCheck::TooSlow])]
+fn every_chunk_stays_in_one_place_through_edits_and_fits(tc: hegel::TestCase) {
+    let rounds = tc.draw(
+        gs::vecs(hegel::compose!(|tc| {
+            (index(tc, PLACES), content(tc), tc.draw(gs::booleans()))
+        }))
+        .min_size(1)
+        .max_size(6),
+    );
 
-    /// Through Git and the database, with files the model leaves out.
-    #[test]
-    fn every_chunk_stays_in_one_place_through_edits_and_fits(
-        rounds in prop::collection::vec((0..PLACES, 0..3_u8, any::<bool>()), 1..7)
-    ) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let (world, path) = World::with_changes();
-            world.model.leave_out("z.bin");
-            let mut contents = [1; PLACES];
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (world, path) = World::with_changes();
+        world.model.leave_out("z.bin");
+        let mut contents = [1; PLACES];
+        write_places(&path, 0, &contents);
+        let id = world.open_with_story().await.review.id;
+        assert_eq!(world.written(&id).await.story.stale, None);
+
+        for (place, content, fits) in rounds {
+            contents[place] = content;
             write_places(&path, 0, &contents);
-            let id = world.open_with_story().await.review.id;
-            assert_eq!(world.written(&id).await.story.stale, None);
-
-            for (place, content, fits) in rounds {
-                contents[place] = content;
-                write_places(&path, 0, &contents);
-                world.open("feature").await.unwrap();
-                places(&world.service.get(id.clone()).await.unwrap());
-                if fits {
-                    let detail = world.update(&id, StoryMode::Fit).await;
-                    let [_, _, new] = places(&detail);
-                    assert!(new.is_empty());
-                    assert_eq!(detail.story.stale, None);
-                }
+            world.open("feature").await.unwrap();
+            places(&world.service.get(id.clone()).await.unwrap());
+            if fits {
+                let detail = world.update(&id, StoryMode::Fit).await;
+                let [_, _, new] = places(&detail);
+                assert!(new.is_empty());
+                assert_eq!(detail.story.stale, None);
             }
-        });
-    }
+        }
+    });
 }

@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use proptest::prelude::*;
+use hegel::{HealthCheck, TestCase, generators as gs};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{UnixListener, UnixStream};
@@ -581,57 +581,81 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(12))]
+/// Which of one to four functions change; at least one does.
+fn edits(tc: &TestCase) -> Vec<bool> {
+    let mut edits = tc.draw(gs::vecs(gs::booleans()).min_size(1).max_size(4));
+    if !edits.contains(&true) {
+        let edited = tc.draw(gs::integers::<usize>().max_value(edits.len() - 1));
+        edits[edited] = true;
+    }
+    edits
+}
 
-    /// Whatever functions change, a script's split is the GUI's: the same
-    /// files, units, lines, hunk identities and fingerprints, touched
-    /// declarations and `Job::key`s cut with the ticket's title, which the
-    /// worktree's directory names. Only hunks carry a fingerprint.
-    #[test]
-    fn split_changes_matches_the_guis_units_for_the_ticket(
-        rust_edits in prop::collection::vec(any::<bool>(), 1..5)
-            .prop_filter("one edit", |edits| edits.contains(&true)),
-        typescript_edits in prop::collection::vec(any::<bool>(), 1..5)
-            .prop_filter("one edit", |edits| edits.contains(&true)),
-    ) {
-        let fixture = Fixture::new(&rust_edits, &typescript_edits);
-        let split = runtime().block_on(async {
-            let server = test_support::sacrum(Sacrum::default()).await;
-            let data = DataDir::new(false, false);
-            run(&server, &data, &script(&fixture, "vtb::code::split_changes(#{ worktree: $WORKTREE })")).await
-        });
+/// Whatever functions change, a script's split is the GUI's: the same
+/// files, units, lines, hunk identities and fingerprints, touched
+/// declarations and `Job::key`s cut with the ticket's title, which the
+/// worktree's directory names. Only hunks carry a fingerprint.
+#[hegel::test(test_cases = 12, suppress_health_check = [HealthCheck::TooSlow])]
+fn split_changes_matches_the_guis_units_for_the_ticket(tc: hegel::TestCase) {
+    let rust_edits = edits(&tc);
+    let typescript_edits = edits(&tc);
 
-        let mut expected = crate_units(&fixture.root);
-        let mut actual = split_units(&split);
-        expected.sort_by_key(ToString::to_string);
-        actual.sort_by_key(ToString::to_string);
+    let fixture = Fixture::new(&rust_edits, &typescript_edits);
+    let split = runtime().block_on(async {
+        let server = test_support::sacrum(Sacrum::default()).await;
+        let data = DataDir::new(false, false);
+        run(
+            &server,
+            &data,
+            &script(
+                &fixture,
+                "vtb::code::split_changes(#{ worktree: $WORKTREE })",
+            ),
+        )
+        .await
+    });
 
-        prop_assert!(actual.iter().any(|unit| unit["kind"] == "hunk"));
-        prop_assert!(actual
+    let mut expected = crate_units(&fixture.root);
+    let mut actual = split_units(&split);
+    expected.sort_by_key(ToString::to_string);
+    actual.sort_by_key(ToString::to_string);
+
+    assert!(actual.iter().any(|unit| unit["kind"] == "hunk"));
+    assert!(
+        actual
             .iter()
-            .all(|unit| (unit["kind"] == "hunk") == unit["fingerprint"].is_string()));
-        prop_assert_eq!(actual, expected);
-        prop_assert!(!split.to_string().contains(SECRET));
-        prop_assert!(split["files"]
+            .all(|unit| (unit["kind"] == "hunk") == unit["fingerprint"].is_string())
+    );
+    assert_eq!(actual, expected);
+    assert!(!split.to_string().contains(SECRET));
+    assert!(
+        split["files"]
             .as_array()
             .unwrap()
             .iter()
             .flat_map(|file| file["units"].as_array().unwrap())
-            .all(|unit| ["patch", "cut_short", "hints"].iter().all(|field| unit.get(field).is_none())));
-    }
+            .all(|unit| ["patch", "cut_short", "hints"]
+                .iter()
+                .all(|field| unit.get(field).is_none()))
+    );
+}
 
-    /// Asked for patches, every hunk carries the longest prefix of the GUI
-    /// walk's hunk text that fits the budget without splitting a character,
-    /// says whether it was cut short, and only hunks carry one.
-    #[test]
-    fn split_changes_returns_byte_bounded_hunk_patches(max_patch_bytes in 1..160_usize) {
-        let fixture = Fixture::new(&[true, false], &[false, true]);
-        fixture.write(
-            "src/lib.rs",
-            &format!("{}pub fn crab() -> &'static str {{\n    \"🦀🦀 é {SECRET}\"\n}}\n", rust(2, &[true, false])),
-        );
-        let split = runtime().block_on(async {
+/// Asked for patches, every hunk carries the longest prefix of the GUI
+/// walk's hunk text that fits the budget without splitting a character,
+/// says whether it was cut short, and only hunks carry one.
+#[hegel::test(test_cases = 12, suppress_health_check = [HealthCheck::TooSlow])]
+fn split_changes_returns_byte_bounded_hunk_patches(tc: hegel::TestCase) {
+    let max_patch_bytes = tc.draw(gs::integers::<usize>().min_value(1).max_value(159));
+
+    let fixture = Fixture::new(&[true, false], &[false, true]);
+    fixture.write(
+        "src/lib.rs",
+        &format!(
+            "{}pub fn crab() -> &'static str {{\n    \"🦀🦀 é {SECRET}\"\n}}\n",
+            rust(2, &[true, false])
+        ),
+    );
+    let split = runtime().block_on(async {
             let server = test_support::sacrum(Sacrum::default()).await;
             let data = DataDir::new(false, false);
             run(
@@ -645,33 +669,34 @@ proptest! {
             .await
         });
 
-        let walked = walk_hunks(&fixture.root);
-        let hunks = hunk_units(&split);
-        prop_assert_eq!(hunks.len(), walked.len());
+    let walked = walk_hunks(&fixture.root);
+    let hunks = hunk_units(&split);
+    assert_eq!(hunks.len(), walked.len());
 
-        for (_, unit) in &hunks {
-            let id = unit["hunk"].as_str().unwrap();
-            let full = &walked.iter().find(|(walk_id, _)| walk_id == id).unwrap().1;
-            let patch = unit["patch"].as_str().unwrap();
-            let cut_short = unit["cut_short"].as_bool().unwrap();
+    for (_, unit) in &hunks {
+        let id = unit["hunk"].as_str().unwrap();
+        let full = &walked.iter().find(|(walk_id, _)| walk_id == id).unwrap().1;
+        let patch = unit["patch"].as_str().unwrap();
+        let cut_short = unit["cut_short"].as_bool().unwrap();
 
-            prop_assert!(full.starts_with(patch));
-            prop_assert!(patch.len() <= max_patch_bytes);
-            prop_assert_eq!(cut_short, patch.len() < full.len());
-            if let Some(next) = full[patch.len()..].chars().next() {
-                prop_assert!(patch.len() + next.len_utf8() > max_patch_bytes);
-            }
-            prop_assert!(unit["hints"].is_null());
+        assert!(full.starts_with(patch));
+        assert!(patch.len() <= max_patch_bytes);
+        assert_eq!(cut_short, patch.len() < full.len());
+        if let Some(next) = full[patch.len()..].chars().next() {
+            assert!(patch.len() + next.len_utf8() > max_patch_bytes);
         }
+        assert!(unit["hints"].is_null());
+    }
 
-        prop_assert!(split["files"]
+    assert!(
+        split["files"]
             .as_array()
             .unwrap()
             .iter()
             .flat_map(|file| file["units"].as_array().unwrap())
             .filter(|unit| unit["kind"] != "hunk")
-            .all(|unit| unit.get("patch").is_none()));
-    }
+            .all(|unit| unit.get("patch").is_none())
+    );
 }
 
 /// Without patches a split never reads the `code-scores` artifact. With

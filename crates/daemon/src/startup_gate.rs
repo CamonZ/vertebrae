@@ -104,7 +104,7 @@ impl StartupSlot {
 
 #[cfg(test)]
 mod tests {
-    use proptest::prelude::*;
+    use hegel::{TestCase, generators as gs};
     use tokio::task::JoinHandle;
 
     use super::*;
@@ -140,16 +140,14 @@ mod tests {
         Wait(u64),
     }
 
-    fn events() -> impl Strategy<Value = Vec<Event>> {
-        prop::collection::vec(
-            prop_oneof![
-                3 => Just(Event::Admit),
-                2 => any::<usize>().prop_map(Event::Initialize),
-                2 => any::<usize>().prop_map(Event::End),
-                1 => (1..45u64).prop_map(Event::Wait),
-            ],
-            0..60,
-        )
+    fn event(tc: &TestCase) -> Event {
+        let index = || tc.draw(gs::integers::<usize>());
+        match tc.draw(gs::integers::<u8>().max_value(7)) {
+            0..=2 => Event::Admit,
+            3..=4 => Event::Initialize(index()),
+            5..=6 => Event::End(index()),
+            _ => Event::Wait(tc.draw(gs::integers::<u64>().min_value(1).max_value(44))),
+        }
     }
 
     async fn settle() {
@@ -158,93 +156,97 @@ mod tests {
         }
     }
 
-    proptest! {
-        /**
-         * The gate against a model, over generated histories of steps being
-         * admitted concurrently, initializing, ending or being cancelled
-         * (while starting or while still queued), and time passing. With
-         * `holding` = the steps that got a slot and have neither initialized
-         * nor ended:
-         * - `holding` never exceeds the limit, and free slots always equal
-         *   the limit minus `holding`;
-         * - a step gets a slot at once when one is free; otherwise it queues
-         *   and gets the next freed slot in arrival order, or starts without
-         *   one when its patience runs out, no sooner;
-         * - initializing or ending frees exactly that step's slot, once;
-         * - a step cancelled while queued never takes a slot.
-         */
-        #[test]
-        fn slots_are_held_only_by_steps_still_starting(
-            limit in 1..4usize,
-            events in events(),
-        ) {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .start_paused(true)
-                .build()
-                .unwrap();
-            runtime.block_on(async {
-                let gate = Arc::new(StartupGate::new(limit, PATIENCE));
-                let mut steps: Vec<Step> = Vec::new();
+    /**
+     * The gate against a model, over generated histories of steps being
+     * admitted concurrently, initializing, ending or being cancelled
+     * (while starting or while still queued), and time passing. With
+     * `holding` = the steps that got a slot and have neither initialized
+     * nor ended:
+     * - `holding` never exceeds the limit, and free slots always equal
+     *   the limit minus `holding`;
+     * - a step gets a slot at once when one is free; otherwise it queues
+     *   and gets the next freed slot in arrival order, or starts without
+     *   one when its patience runs out, no sooner;
+     * - initializing or ending frees exactly that step's slot, once;
+     * - a step cancelled while queued never takes a slot.
+     */
+    #[hegel::test(test_cases = 256)]
+    fn slots_are_held_only_by_steps_still_starting(tc: hegel::TestCase) {
+        let limit = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+        let events = tc.draw(gs::vecs(hegel::compose!(|tc| { event(tc) })).max_size(59));
 
-                for event in events {
-                    let count = steps.len().max(1);
-                    match event {
-                        Event::Admit => {
-                            let gate = Arc::clone(&gate);
-                            steps.push(Step::Waiting {
-                                admission: tokio::spawn(async move { gate.admit().await }),
-                                gives_up: tokio::time::Instant::now() + PATIENCE,
-                            });
-                        }
-                        Event::Initialize(index) if !steps.is_empty() => {
-                            if let Step::Starting { slot, holds } = &mut steps[index % count] {
-                                slot.release();
-                                *holds = false;
-                            }
-                        }
-                        Event::End(index) if !steps.is_empty() => {
-                            let index = index % count;
-                            if let Step::Waiting { admission, .. } = &steps[index] {
-                                admission.abort();
-                            }
-                            steps[index] = Step::Gone;
-                        }
-                        Event::Wait(seconds) => {
-                            tokio::time::advance(Duration::from_secs(seconds)).await;
-                        }
-                        Event::Initialize(_) | Event::End(_) => {}
-                    }
-                    settle().await;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let gate = Arc::new(StartupGate::new(limit, PATIENCE));
+            let mut steps: Vec<Step> = Vec::new();
 
-                    // The model: queued steps, in arrival order, take free
-                    // slots; those out of patience start without one.
-                    let now = tokio::time::Instant::now();
-                    let mut holding = steps
-                        .iter()
-                        .filter(|step| matches!(step, Step::Starting { holds: true, .. }))
-                        .count();
-                    for step in &mut steps {
-                        let Step::Waiting { admission, gives_up } = step else {
-                            continue;
-                        };
-                        let gets_slot = holding < limit;
-                        if !gets_slot && now < *gives_up {
-                            prop_assert!(!admission.is_finished());
-                            continue;
-                        }
-                        prop_assert!(admission.is_finished());
-                        let slot = admission.await.unwrap();
-                        prop_assert_eq!(slot.is_held(), gets_slot);
-                        holding += usize::from(gets_slot);
-                        *step = Step::Starting { slot, holds: gets_slot };
+            for event in events {
+                let count = steps.len().max(1);
+                match event {
+                    Event::Admit => {
+                        let gate = Arc::clone(&gate);
+                        steps.push(Step::Waiting {
+                            admission: tokio::spawn(async move { gate.admit().await }),
+                            gives_up: tokio::time::Instant::now() + PATIENCE,
+                        });
                     }
-                    prop_assert!(holding <= limit);
-                    prop_assert_eq!(gate.slots.available_permits(), limit - holding);
+                    Event::Initialize(index) if !steps.is_empty() => {
+                        if let Step::Starting { slot, holds } = &mut steps[index % count] {
+                            slot.release();
+                            *holds = false;
+                        }
+                    }
+                    Event::End(index) if !steps.is_empty() => {
+                        let index = index % count;
+                        if let Step::Waiting { admission, .. } = &steps[index] {
+                            admission.abort();
+                        }
+                        steps[index] = Step::Gone;
+                    }
+                    Event::Wait(seconds) => {
+                        tokio::time::advance(Duration::from_secs(seconds)).await;
+                    }
+                    Event::Initialize(_) | Event::End(_) => {}
                 }
-                Ok(())
-            })?;
-        }
+                settle().await;
+
+                // The model: queued steps, in arrival order, take free
+                // slots; those out of patience start without one.
+                let now = tokio::time::Instant::now();
+                let mut holding = steps
+                    .iter()
+                    .filter(|step| matches!(step, Step::Starting { holds: true, .. }))
+                    .count();
+                for step in &mut steps {
+                    let Step::Waiting {
+                        admission,
+                        gives_up,
+                    } = step
+                    else {
+                        continue;
+                    };
+                    let gets_slot = holding < limit;
+                    if !gets_slot && now < *gives_up {
+                        assert!(!admission.is_finished());
+                        continue;
+                    }
+                    assert!(admission.is_finished());
+                    let slot = admission.await.unwrap();
+                    assert_eq!(slot.is_held(), gets_slot);
+                    holding += usize::from(gets_slot);
+                    *step = Step::Starting {
+                        slot,
+                        holds: gets_slot,
+                    };
+                }
+                assert!(holding <= limit);
+                assert_eq!(gate.slots.available_permits(), limit - holding);
+            }
+        });
     }
 
     /// A step waiting on a full gate gets the slot the moment another step

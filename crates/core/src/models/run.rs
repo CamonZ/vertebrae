@@ -312,31 +312,29 @@ mod tests {
         );
     }
 
-    proptest::proptest! {
-        #[test]
-        fn task_run_status_round_trips_and_state_matches(idx in 0usize..7) {
-            let status = [
-                TaskRunStatus::Queued,
-                TaskRunStatus::Executing,
-                TaskRunStatus::Waiting,
-                TaskRunStatus::Stopping,
-                TaskRunStatus::Stopped,
-                TaskRunStatus::Completed,
-                TaskRunStatus::Failed,
-            ][idx];
-            proptest::prop_assert_eq!(TaskRunStatus::parse(status.as_str()), Some(status));
-            proptest::prop_assert_eq!(status.to_string(), status.as_str());
-            proptest::prop_assert_eq!(status.is_active(), !status.is_terminal());
-            let run: TaskRun = serde_json::from_value(serde_json::json!({
-                "id": crate::fixture_id("run-prop"),
-                "task_id": crate::fixture_id("task-prop"),
-                "project_id": crate::fixture_id("proj-prop"),
-                "status": status.as_str(),
-            }))
-            .unwrap();
-            let state_json = serde_json::to_value(run.state()).unwrap();
-            proptest::prop_assert_eq!(&state_json["type"], &serde_json::json!(status.as_str()));
-        }
+    #[hegel::test(test_cases = 256)]
+    fn task_run_status_round_trips_and_state_matches(tc: hegel::TestCase) {
+        let status = tc.draw(hegel::generators::sampled_from(vec![
+            TaskRunStatus::Queued,
+            TaskRunStatus::Executing,
+            TaskRunStatus::Waiting,
+            TaskRunStatus::Stopping,
+            TaskRunStatus::Stopped,
+            TaskRunStatus::Completed,
+            TaskRunStatus::Failed,
+        ]));
+        assert_eq!(TaskRunStatus::parse(status.as_str()), Some(status));
+        assert_eq!(status.to_string(), status.as_str());
+        assert_eq!(status.is_active(), !status.is_terminal());
+        let run: TaskRun = serde_json::from_value(serde_json::json!({
+            "id": crate::fixture_id("run-prop"),
+            "task_id": crate::fixture_id("task-prop"),
+            "project_id": crate::fixture_id("proj-prop"),
+            "status": status.as_str(),
+        }))
+        .unwrap();
+        let state_json = serde_json::to_value(run.state()).unwrap();
+        assert_eq!(&state_json["type"], &serde_json::json!(status.as_str()));
     }
 
     #[test]

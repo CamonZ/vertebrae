@@ -1156,35 +1156,34 @@ mod tests {
         assert_eq!(clear.persistence_options, Some(None));
     }
 
-    proptest::proptest! {
-        #[test]
-        fn step_wire_round_trips_every_step_kind(
-            kind_idx in 0usize..8,
-            name in "[a-zA-Z0-9_-]{1,16}",
-            wf_raw in proptest::prelude::any::<u128>(),
-        ) {
-            let kind = match kind_idx {
-                0 => StepKind::Configured(StepConfig::LlmInference(Box::default())),
-                1 => StepKind::Configured(StepConfig::StructuredInference(
-                    StructuredInferenceConfig::default(),
-                )),
-                2 => StepKind::Configured(StepConfig::Execute(ExecuteConfig {
-                    version: STEP_CONFIG_VERSION,
-                    script: "task.id".into(),
-                    context: None,
-                    output_schema: serde_json::json!({"type": "object"}),
-                })),
-                3 => StepKind::Configured(StepConfig::Route(RouteConfig::default())),
-                4 => StepKind::Configured(StepConfig::WaitChildren(WaitChildrenConfig::default())),
-                5 => StepKind::Configured(StepConfig::HumanInput(HumanInputConfig::default())),
-                6 => StepKind::Stop,
-                _ => StepKind::Finish,
-            };
-            let step = Step::new(name, WorkflowId::from_u128(wf_raw)).with_kind(kind.clone());
-            let wire = serde_json::to_value(&step).unwrap();
-            let decoded: Step = serde_json::from_value(wire).unwrap();
-            proptest::prop_assert_eq!(&decoded.kind, &kind);
-            proptest::prop_assert_eq!(decoded.step_type(), step.step_type());
-        }
+    #[hegel::test(test_cases = 256)]
+    fn step_wire_round_trips_every_step_kind(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let kind_idx = tc.draw(gs::integers::<usize>().max_value(7));
+        let name = tc.draw(gs::from_regex("[a-zA-Z0-9_-]{1,16}"));
+        let wf_raw = tc.draw(gs::integers::<u128>());
+
+        let kind = match kind_idx {
+            0 => StepKind::Configured(StepConfig::LlmInference(Box::default())),
+            1 => StepKind::Configured(StepConfig::StructuredInference(
+                StructuredInferenceConfig::default(),
+            )),
+            2 => StepKind::Configured(StepConfig::Execute(ExecuteConfig {
+                version: STEP_CONFIG_VERSION,
+                script: "task.id".into(),
+                context: None,
+                output_schema: serde_json::json!({"type": "object"}),
+            })),
+            3 => StepKind::Configured(StepConfig::Route(RouteConfig::default())),
+            4 => StepKind::Configured(StepConfig::WaitChildren(WaitChildrenConfig::default())),
+            5 => StepKind::Configured(StepConfig::HumanInput(HumanInputConfig::default())),
+            6 => StepKind::Stop,
+            _ => StepKind::Finish,
+        };
+        let step = Step::new(name, WorkflowId::from_u128(wf_raw)).with_kind(kind.clone());
+        let wire = serde_json::to_value(&step).unwrap();
+        let decoded: Step = serde_json::from_value(wire).unwrap();
+        assert_eq!(&decoded.kind, &kind);
+        assert_eq!(decoded.step_type(), step.step_type());
     }
 }

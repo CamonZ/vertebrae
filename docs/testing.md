@@ -63,6 +63,7 @@ into the shared lint table. CI denies warnings and checks policy fixtures:
 ```bash
 forge clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
 python3 scripts/check-rust-guidelines.py
+python3 scripts/check-direct-proptest.py
 ```
 
 The fixture script requires Python 3.11+ and cached `tracing` dependencies from
@@ -187,7 +188,36 @@ detected. The runs took 281 s, and the first builds about 5 minutes. Limits:
 
 ### Property tests
 
-Invariant-style tests use [Hegel](https://hegel.dev) (`hegeltest`, a dev-dependency of the GUI crate), for example `recorder/properties.rs` in the worktree-delta recorder. They need Rust 1.86+ and build the Hegel engine through a nested `cargo` run, so the first build needs network access to crates.io. Hegel writes its failure database to `.hegel/` next to the crate (gitignored). `scripts/validate.sh rust` runs them with the rest of the GUI lib tests in one `forge test --locked -p gui --lib` call; the GUI crate is excluded from workspace coverage.
+Rust property tests use [Hegel](https://hegel.dev). Add `hegeltest` to the crate's
+dev-dependencies at the version the other crates use. Do not add Proptest:
+`scripts/check-direct-proptest.py`, part of `scripts/validate.sh rust-checks`,
+fails when a manifest declares it. A third-party crate may still depend on it.
+
+`recorder/properties.rs` in the worktree-delta recorder is a good example. When
+you write one:
+
+- Set `test_cases` when the test needs another budget than Hegel's default of 100.
+- Generate valid inputs directly instead of filtering, and put the simplest choice
+  first, since failures shrink towards it. Weight choices by matching ranges of
+  one drawn integer.
+- Hegel stops shrinking after 500 improvements or five minutes and has no setting
+  for less. To see a slow failure sooner, leave `Phase::Shrink` out of `phases`
+  while you debug.
+- Suppress `HealthCheck::TooSlow` when each case does real work, such as running
+  Git. The check fails a run that needs over 30 seconds for its first ten cases.
+
+A local failure is saved in `.hegel/` next to the crate, which Git ignores, and
+runs first next time. That database is not shared, and CI disables it and derives
+its seed from the test name. So a failure worth keeping becomes a plain `#[test]`
+with the shrunk input, such as
+`ten_concurrent_401s_and_three_timer_ticks_share_one_refresh` in the daemon. To
+replay a CI failure locally, add the `#[hegel::reproduce_failure("…")]` line it
+printed.
+
+Hegel needs Rust 1.86+ and builds its engine through a nested `cargo` run, so the
+first build needs network access to crates.io. `scripts/validate.sh rust-coverage`
+runs the property tests of every crate but the GUI's, which `rust-checks` runs with
+the rest of the GUI lib tests.
 
 ### Code Coverage
 

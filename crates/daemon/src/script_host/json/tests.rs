@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
-use proptest::prelude::*;
+use hegel::TestCase;
+use hegel::generators::{self as gs, Generator, PrintableGenerator};
 use rhai::{Engine, Scope};
 use serde_json::json;
 
@@ -57,8 +58,12 @@ impl Kind {
     }
 }
 
-fn kind() -> impl Strategy<Value = Kind> {
-    prop_oneof![Just(Kind::String), Just(Kind::Integer), Just(Kind::Boolean)]
+fn kind(tc: &TestCase) -> Kind {
+    tc.draw(gs::sampled_from(vec![
+        Kind::String,
+        Kind::Integer,
+        Kind::Boolean,
+    ]))
 }
 
 #[derive(Debug, Clone)]
@@ -68,14 +73,12 @@ struct Field {
     present: Option<Kind>,
 }
 
-fn field() -> impl Strategy<Value = Field> {
-    (kind(), any::<bool>(), prop::option::of(kind())).prop_map(|(declared, required, present)| {
-        Field {
-            declared,
-            required,
-            present,
-        }
-    })
+fn field(tc: &TestCase) -> Field {
+    Field {
+        declared: kind(tc),
+        required: tc.draw(gs::booleans()),
+        present: tc.draw(gs::booleans()).then(|| kind(tc)),
+    }
 }
 
 const NAMES: [&str; 3] = ["alpha", "beta", "gamma"];
@@ -114,69 +117,86 @@ fn expected_paths(fields: &[Field]) -> BTreeSet<String> {
         .collect()
 }
 
-fn json_value() -> impl Strategy<Value = Value> {
-    let leaf = prop_oneof![
-        Just(Value::Null),
-        any::<bool>().prop_map(Value::from),
-        any::<i64>().prop_map(Value::from),
-        any::<String>().prop_map(Value::from),
-    ];
+fn json_value() -> impl PrintableGenerator<Value> {
+    let leaf = hegel::one_of!(
+        gs::just(Value::Null),
+        gs::booleans().map(Value::from),
+        gs::integers::<i64>().map(Value::from),
+        // Printable text, as Proptest's arbitrary strings were.
+        gs::text()
+            .exclude_categories(&["C"])
+            .max_size(32)
+            .map(Value::from),
+    );
 
-    leaf.prop_recursive(3, 24, 4, |inner| {
-        prop_oneof![
-            prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
-            prop::collection::btree_map("[a-z_]{1,6}", inner, 0..4)
-                .prop_map(|fields| Value::Object(fields.into_iter().collect())),
-        ]
+    gs::recursive(leaf, |inner| {
+        hegel::one_of!(
+            gs::vecs(inner.clone()).max_size(3).map(Value::Array),
+            gs::btree_maps(gs::from_regex("[a-z_]{1,6}"), inner)
+                .max_size(3)
+                .map(|fields| Value::Object(fields.into_iter().collect())),
+        )
     })
+    .max_depth(3)
+    .max_leaves(24)
 }
 
-proptest! {
-    #[test]
-    fn validate_reports_exactly_the_paths_a_simple_schema_model_rejects(
-        fields in prop::collection::vec(field(), 3),
-    ) {
-        let (schema, value) = schema_and_value(&fields);
-        let bindings = [("value", value), ("schema", schema)];
+#[hegel::test(test_cases = 256)]
+fn validate_reports_exactly_the_paths_a_simple_schema_model_rejects(tc: hegel::TestCase) {
+    let fields: Vec<Field> = NAMES.iter().map(|_| field(&tc)).collect();
+    tc.note(&format!("{fields:?}"));
 
-        let report = eval("vtb::json::validate(value, schema)", &bindings);
-        let again = eval("vtb::json::validate(value, schema)", &bindings);
-        let expected = expected_paths(&fields);
+    let (schema, value) = schema_and_value(&fields);
+    let bindings = [("value", value), ("schema", schema)];
 
-        let errors = report["errors"].as_array().unwrap();
-        let paths: BTreeSet<String> = errors
-            .iter()
-            .map(|error| error["path"].as_str().unwrap().to_owned())
-            .collect();
-        let ordered: Vec<(&str, &str)> = errors
-            .iter()
-            .map(|error| (error["path"].as_str().unwrap(), error["message"].as_str().unwrap()))
-            .collect();
+    let report = eval("vtb::json::validate(value, schema)", &bindings);
+    let again = eval("vtb::json::validate(value, schema)", &bindings);
+    let expected = expected_paths(&fields);
 
-        prop_assert_eq!(&report, &again);
-        prop_assert_eq!(report["ok"].as_bool().unwrap(), expected.is_empty());
-        prop_assert_eq!(paths, expected);
-        prop_assert!(ordered.windows(2).all(|pair| pair[0] < pair[1]));
+    let errors = report["errors"].as_array().unwrap();
+    let paths: BTreeSet<String> = errors
+        .iter()
+        .map(|error| error["path"].as_str().unwrap().to_owned())
+        .collect();
+    let ordered: Vec<(&str, &str)> = errors
+        .iter()
+        .map(|error| {
+            (
+                error["path"].as_str().unwrap(),
+                error["message"].as_str().unwrap(),
+            )
+        })
+        .collect();
 
-        for (name, field) in NAMES.iter().zip(&fields) {
-            if field.required && field.present.is_none() {
-                prop_assert!(ordered.iter().any(|(path, message)| path.is_empty() && message.contains(name)));
-            }
+    assert_eq!(&report, &again);
+    assert_eq!(report["ok"].as_bool().unwrap(), expected.is_empty());
+    assert_eq!(paths, expected);
+    assert!(ordered.windows(2).all(|pair| pair[0] < pair[1]));
+
+    for (name, field) in NAMES.iter().zip(&fields) {
+        if field.required && field.present.is_none() {
+            assert!(
+                ordered
+                    .iter()
+                    .any(|(path, message)| path.is_empty() && message.contains(name))
+            );
         }
     }
+}
 
-    #[test]
-    fn extract_reads_raw_json_and_the_last_fenced_block_in_prose(value in json_value()) {
-        let raw = format!("  {}\n", serde_json::to_string(&value).unwrap());
-        let prose = format!(
-            "An example first:\n```json\n{{\"decoy\": true}}\n```\nThe answer:\n```JSON\n{}\n```\nDone.",
-            serde_json::to_string_pretty(&value).unwrap()
-        );
+#[hegel::test(test_cases = 256)]
+fn extract_reads_raw_json_and_the_last_fenced_block_in_prose(tc: hegel::TestCase) {
+    let value = tc.draw(json_value());
 
-        for text in [raw, prose] {
-            let extracted = eval("vtb::json::extract(text)", &[("text", json!(text))]);
-            prop_assert_eq!(&extracted, &value);
-        }
+    let raw = format!("  {}\n", serde_json::to_string(&value).unwrap());
+    let prose = format!(
+        "An example first:\n```json\n{{\"decoy\": true}}\n```\nThe answer:\n```JSON\n{}\n```\nDone.",
+        serde_json::to_string_pretty(&value).unwrap()
+    );
+
+    for text in [raw, prose] {
+        let extracted = eval("vtb::json::extract(text)", &[("text", json!(text))]);
+        assert_eq!(&extracted, &value);
     }
 }
 

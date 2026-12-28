@@ -71,24 +71,39 @@ enum Move {
     Resolve(usize, usize),
 }
 
-fn a_move() -> impl Strategy<Value = Move> {
-    let findings = prop::sample::subsequence((0..KEYS.len()).collect::<Vec<_>>(), 0..=KEYS.len())
-        .prop_flat_map(|keys| {
-            keys.into_iter()
-                .map(|key| (Just(key), prop::option::weighted(0.8, 0..LINES)))
-                .collect::<Vec<_>>()
-        });
-    let known = || (0..SOURCES.len(), 0..KEYS.len());
-    prop_oneof![
-        3 => (0..LINES, 0..3_u8).prop_map(|(place, content)| Move::Edit(place, content)),
-        1 => Just(Move::Commit),
-        1 => Just(Move::Rebase),
-        6 => (0..SOURCES.len(), any::<bool>(), prop::bool::weighted(0.2), prop::bool::weighted(0.15), findings)
-            .prop_map(|(source, complete, late, bad, findings)| Move::Report { source, complete, late, bad, findings }),
-        3 => known().prop_map(|(source, key)| Move::Dismiss(source, key)),
-        1 => known().prop_map(|(source, key)| Move::Reopen(source, key)),
-        1 => known().prop_map(|(source, key)| Move::Resolve(source, key)),
-    ]
+fn a_move(tc: &TestCase) -> Move {
+    let known = || (index(tc, SOURCES.len()), index(tc, KEYS.len()));
+    match tc.draw(gs::integers::<u8>().max_value(15)) {
+        0..=2 => Move::Edit(index(tc, LINES), content(tc)),
+        3 => Move::Commit,
+        4 => Move::Rebase,
+        5..=10 => Move::Report {
+            source: index(tc, SOURCES.len()),
+            complete: tc.draw(gs::booleans()),
+            late: tc.draw(gs::weighted_booleans(0.2)),
+            bad: tc.draw(gs::weighted_booleans(0.15)),
+            findings: tc
+                .draw(gs::subsequences((0..KEYS.len()).collect::<Vec<_>>()))
+                .into_iter()
+                .map(|key| {
+                    let placed = tc.draw(gs::weighted_booleans(0.8));
+                    (key, placed.then(|| index(tc, LINES)))
+                })
+                .collect(),
+        },
+        11..=13 => {
+            let (source, key) = known();
+            Move::Dismiss(source, key)
+        }
+        14 => {
+            let (source, key) = known();
+            Move::Reopen(source, key)
+        }
+        _ => {
+            let (source, key) = known();
+            Move::Resolve(source, key)
+        }
+    }
 }
 
 /// The code a finding is on: a place and what it held.
@@ -134,119 +149,166 @@ fn line_of(place: usize, above: usize) -> u32 {
     u32::try_from(above + place * 15 + 11).unwrap()
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 16, max_shrink_iters: 40, failure_persistence: None, ..ProptestConfig::default() })]
+#[hegel::test(test_cases = 16, suppress_health_check = [HealthCheck::TooSlow])]
+fn statuses_follow_the_contract_whatever_is_reported_and_edited(tc: hegel::TestCase) {
+    let moves = tc.draw(
+        gs::vecs(hegel::compose!(|tc| { a_move(tc) }))
+            .min_size(1)
+            .max_size(15),
+    );
 
-    #[test]
-    fn statuses_follow_the_contract_whatever_is_reported_and_edited(
-        moves in prop::collection::vec(a_move(), 1..16)
-    ) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let world = World::new();
-            let (mut above, mut contents) = (0, [0; PLACES]);
-            write_places(&world.app(), above, &contents);
-            commit(&world.app(), "places");
-            git(&world.app(), &["branch", "-f", "feature", "main"]);
-            let opened = world.open("feature").await.unwrap();
-            let (id, path) = (opened.review.id.clone(), path_of(&opened));
-            let mut read = vec![Read { revision: opened.review.revision.id, above, contents }];
-            let mut contract = Contract::default();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let world = World::new();
+        let (mut above, mut contents) = (0, [0; PLACES]);
+        write_places(&world.app(), above, &contents);
+        commit(&world.app(), "places");
+        git(&world.app(), &["branch", "-f", "feature", "main"]);
+        let opened = world.open("feature").await.unwrap();
+        let (id, path) = (opened.review.id.clone(), path_of(&opened));
+        let mut read = vec![Read {
+            revision: opened.review.revision.id,
+            above,
+            contents,
+        }];
+        let mut contract = Contract::default();
 
-            for step in moves {
-                let listed = world.findings(&id).await;
-                let id_of = |(source, key): (usize, usize)| {
-                    let found = listed.iter().find(|PlacedFinding { finding, .. }| {
-                        finding.source == SOURCES[source] && finding.reported.key == KEYS[key]
-                    });
-                    found.map(|found| found.finding.id.clone())
-                };
-                match step {
-                    Move::Edit(place, content) => {
-                        contents[place] = content;
-                        write_places(&path, above, &contents);
-                    }
-                    Move::Commit => commit(&path, "change"),
-                    Move::Rebase => {
-                        commit(&path, "before rebasing");
-                        above += 1;
-                        write_places(&world.app(), above, &[0; PLACES]);
-                        commit(&world.app(), "main moves");
-                        git(&path, &["rebase", "-q", "main"]);
-                    }
-                    Move::Report { source, complete, late, bad, findings } => {
-                        let on = &read[read.len() - if late && read.len() > 1 { 2 } else { 1 }];
-                        let mut inputs: Vec<Value> = findings.iter().map(|(key, place)| match place {
+        for step in moves {
+            let listed = world.findings(&id).await;
+            let id_of = |(source, key): (usize, usize)| {
+                let found = listed.iter().find(|PlacedFinding { finding, .. }| {
+                    finding.source == SOURCES[source] && finding.reported.key == KEYS[key]
+                });
+                found.map(|found| found.finding.id.clone())
+            };
+            match step {
+                Move::Edit(place, content) => {
+                    contents[place] = content;
+                    write_places(&path, above, &contents);
+                }
+                Move::Commit => commit(&path, "change"),
+                Move::Rebase => {
+                    commit(&path, "before rebasing");
+                    above += 1;
+                    write_places(&world.app(), above, &[0; PLACES]);
+                    commit(&world.app(), "main moves");
+                    git(&path, &["rebase", "-q", "main"]);
+                }
+                Move::Report {
+                    source,
+                    complete,
+                    late,
+                    bad,
+                    findings,
+                } => {
+                    let on = &read[read.len() - if late && read.len() > 1 { 2 } else { 1 }];
+                    let mut inputs: Vec<Value> = findings
+                        .iter()
+                        .map(|(key, place)| match place {
                             Some(place) => at(KEYS[*key], "places.txt", line_of(*place, on.above)),
                             None => finding(KEYS[*key]),
-                        }).collect();
-                        if bad {
-                            inputs.push(at("bad", "places.txt", 900));
-                        }
-                        let report = ReviewReport { complete, ..report(SOURCES[source], &on.revision, inputs) };
-                        let reported = world.service.report_findings(id.clone(), report).await;
-                        if bad {
-                            assert!(reported.unwrap_err().to_string().contains("\"bad\""));
-                        } else {
-                            reported.unwrap();
-                            let codes: Vec<(usize, Code)> = findings.into_iter()
-                                .map(|(key, place)| (key, place.map(|place| (place, on.contents[place]))))
-                                .collect();
-                            contract.report(source, complete, &codes);
-                        }
+                        })
+                        .collect();
+                    if bad {
+                        inputs.push(at("bad", "places.txt", 900));
                     }
-                    Move::Dismiss(source, key) => {
-                        if let Some(finding) = id_of((source, key)) {
-                            let open = contract.0[&(source, key)].0 == "open";
-                            let dismissed = world.service.dismiss_finding(id.clone(), finding, "no".into()).await;
-                            assert_eq!(dismissed.is_ok(), open);
-                            contract.close((source, key), "dismissed");
-                        }
+                    let report = ReviewReport {
+                        complete,
+                        ..report(SOURCES[source], &on.revision, inputs)
+                    };
+                    let reported = world.service.report_findings(id.clone(), report).await;
+                    if bad {
+                        assert!(reported.unwrap_err().to_string().contains("\"bad\""));
+                    } else {
+                        reported.unwrap();
+                        let codes: Vec<(usize, Code)> = findings
+                            .into_iter()
+                            .map(|(key, place)| {
+                                (key, place.map(|place| (place, on.contents[place])))
+                            })
+                            .collect();
+                        contract.report(source, complete, &codes);
                     }
-                    Move::Reopen(source, key) => {
-                        if let Some(finding) = id_of((source, key)) {
-                            world.service.reopen_finding(id.clone(), finding).await.unwrap();
-                            contract.0.get_mut(&(source, key)).unwrap().0 = "open";
-                        }
-                    }
-                    Move::Resolve(source, key) => {
-                        let resolved = world.service
-                            .resolve_finding(id.clone(), SOURCES[source].into(), KEYS[key].into(), None)
+                }
+                Move::Dismiss(source, key) => {
+                    if let Some(finding) = id_of((source, key)) {
+                        let open = contract.0[&(source, key)].0 == "open";
+                        let dismissed = world
+                            .service
+                            .dismiss_finding(id.clone(), finding, "no".into())
                             .await;
-                        assert_eq!(resolved.is_ok(), id_of((source, key)).is_some());
-                        contract.close((source, key), "fixed");
+                        assert_eq!(dismissed.is_ok(), open);
+                        contract.close((source, key), "dismissed");
                     }
                 }
-
-                let review = world.open("feature").await.unwrap().review;
-                if read.last().unwrap().revision != review.revision.id {
-                    read.push(Read { revision: review.revision.id.clone(), above, contents });
+                Move::Reopen(source, key) => {
+                    if let Some(finding) = id_of((source, key)) {
+                        world
+                            .service
+                            .reopen_finding(id.clone(), finding)
+                            .await
+                            .unwrap();
+                        contract.0.get_mut(&(source, key)).unwrap().0 = "open";
+                    }
                 }
-                let now: std::collections::BTreeMap<_, _> = world.findings(&id).await.into_iter()
-                    .map(|PlacedFinding { finding, placement }| {
-                        let source = SOURCES.iter().position(|name| *name == finding.source).unwrap();
-                        let key = KEYS.iter().position(|name| *name == finding.reported.key).unwrap();
-                        ((source, key), (finding.status.name(), placement))
-                    })
-                    .collect();
-                let expected: std::collections::BTreeMap<_, _> = contract.0.iter()
-                    .map(|(name, (status, code))| {
-                        let placement = match code {
-                            None => FindingPlacement::WholeChange,
-                            Some((place, content)) if contents[*place] == *content => {
-                                FindingPlacement::InPlace { line: line_of(*place, above) }
-                            }
-                            Some(_) => FindingPlacement::Gone,
-                        };
-                        (*name, (*status, placement))
-                    })
-                    .collect();
-                assert_eq!(now, expected);
-                let open = expected.values().filter(|(status, _)| *status == "open").count();
-                assert_eq!(review.open_finding_count as usize, open);
+                Move::Resolve(source, key) => {
+                    let resolved = world
+                        .service
+                        .resolve_finding(id.clone(), SOURCES[source].into(), KEYS[key].into(), None)
+                        .await;
+                    assert_eq!(resolved.is_ok(), id_of((source, key)).is_some());
+                    contract.close((source, key), "fixed");
+                }
             }
-        });
-    }
+
+            let review = world.open("feature").await.unwrap().review;
+            if read.last().unwrap().revision != review.revision.id {
+                read.push(Read {
+                    revision: review.revision.id.clone(),
+                    above,
+                    contents,
+                });
+            }
+            let now: std::collections::BTreeMap<_, _> = world
+                .findings(&id)
+                .await
+                .into_iter()
+                .map(|PlacedFinding { finding, placement }| {
+                    let source = SOURCES
+                        .iter()
+                        .position(|name| *name == finding.source)
+                        .unwrap();
+                    let key = KEYS
+                        .iter()
+                        .position(|name| *name == finding.reported.key)
+                        .unwrap();
+                    ((source, key), (finding.status.name(), placement))
+                })
+                .collect();
+            let expected: std::collections::BTreeMap<_, _> = contract
+                .0
+                .iter()
+                .map(|(name, (status, code))| {
+                    let placement = match code {
+                        None => FindingPlacement::WholeChange,
+                        Some((place, content)) if contents[*place] == *content => {
+                            FindingPlacement::InPlace {
+                                line: line_of(*place, above),
+                            }
+                        }
+                        Some(_) => FindingPlacement::Gone,
+                    };
+                    (*name, (*status, placement))
+                })
+                .collect();
+            assert_eq!(now, expected);
+            let open = expected
+                .values()
+                .filter(|(status, _)| *status == "open")
+                .count();
+            assert_eq!(review.open_finding_count as usize, open);
+        }
+    });
 }
 
 #[tokio::test]

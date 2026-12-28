@@ -43,6 +43,7 @@ run_rust_checks() {
   echo "==> Clippy"
   time "$rust_driver" clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
   python3 scripts/check-rust-guidelines.py
+  python3 scripts/check-direct-proptest.py
   # The GUI crate is outside coverage; its lib tests, including the Hegel
   # property tests, run here in one invocation so the crate builds once.
   echo "==> GUI Rust tests"

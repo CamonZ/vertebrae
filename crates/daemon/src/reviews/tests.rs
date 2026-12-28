@@ -3,7 +3,7 @@ use std::fs;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use proptest::prelude::*;
+use hegel::{HealthCheck, TestCase, generators as gs};
 
 use vertebrae_review_engine::review_anchors::{DiscussedLines, ReviewLineRange};
 use vertebrae_review_engine::review_threads::ReviewThreadSide;
@@ -856,13 +856,22 @@ enum Reading {
     Mark(usize, bool),
 }
 
-fn reading() -> impl Strategy<Value = Reading> {
-    prop_oneof![
-        4 => (0..PLACES, 0..3_u8).prop_map(|(place, content)| Reading::Edit(place, content)),
-        1 => Just(Reading::Commit),
-        1 => Just(Reading::Rebase),
-        4 => (0..PLACES, prop::bool::weighted(0.8)).prop_map(|(place, on)| Reading::Mark(place, on)),
-    ]
+fn reading(tc: &TestCase) -> Reading {
+    match tc.draw(gs::integers::<u8>().max_value(9)) {
+        0..=3 => Reading::Edit(index(tc, PLACES), content(tc)),
+        4..=7 => Reading::Mark(index(tc, PLACES), tc.draw(gs::weighted_booleans(0.8))),
+        8 => Reading::Commit,
+        _ => Reading::Rebase,
+    }
+}
+
+fn index(tc: &TestCase, len: usize) -> usize {
+    tc.draw(gs::integers::<usize>().max_value(len - 1))
+}
+
+/// What a place can hold.
+fn content(tc: &TestCase) -> u8 {
+    tc.draw(gs::integers::<u8>().max_value(2))
 }
 
 /// The text file with its places' contents, under `above` lines from main.
@@ -880,69 +889,75 @@ fn write_places(path: &Path, above: usize, contents: &[u8; PLACES]) {
     write(path, "z.bin", &format!("\0{}", contents[PLACES - 1]));
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 16, max_shrink_iters: 40, failure_persistence: None, ..ProptestConfig::default() })]
+#[hegel::test(test_cases = 16, suppress_health_check = [HealthCheck::TooSlow])]
+fn exactly_the_chunks_whose_content_was_read_are_reviewed(tc: hegel::TestCase) {
+    let steps = tc.draw(
+        gs::vecs(hegel::compose!(|tc| { reading(tc) }))
+            .min_size(1)
+            .max_size(13),
+    );
 
-    #[test]
-    fn exactly_the_chunks_whose_content_was_read_are_reviewed(
-        steps in prop::collection::vec(reading(), 1..14)
-    ) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let world = World::new();
-            let (mut above, mut contents) = (0, [0; PLACES]);
-            write_places(&world.app(), above, &contents);
-            commit(&world.app(), "places");
-            git(&world.app(), &["branch", "-f", "feature", "main"]);
-            let path = path_of(&world.open("feature").await.unwrap());
-            // Every place and content read, whatever is there now.
-            let mut read = std::collections::HashSet::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let world = World::new();
+        let (mut above, mut contents) = (0, [0; PLACES]);
+        write_places(&world.app(), above, &contents);
+        commit(&world.app(), "places");
+        git(&world.app(), &["branch", "-f", "feature", "main"]);
+        let path = path_of(&world.open("feature").await.unwrap());
+        // Every place and content read, whatever is there now.
+        let mut read = std::collections::HashSet::new();
 
-            for step in steps {
-                let before = world.open("feature").await.unwrap().review;
-                let chunks = world.service.get(before.id.clone()).await.unwrap().chunks;
-                let shown: Vec<usize> = (0..PLACES).filter(|place| contents[*place] > 0).collect();
-                match step {
-                    Reading::Edit(place, content) => {
-                        contents[place] = content;
-                        write_places(&path, above, &contents);
-                    }
-                    Reading::Commit => commit(&path, "change"),
-                    Reading::Rebase => {
-                        commit(&path, "before rebasing");
-                        above += 1;
-                        write_places(&world.app(), above, &[0; PLACES]);
-                        commit(&world.app(), "main moves");
-                        git(&path, &["rebase", "-q", "main"]);
-                    }
-                    Reading::Mark(place, on) => {
-                        if let Some(at) = shown.iter().position(|shown| *shown == place) {
-                            let fingerprint = chunks[at].fingerprint.clone();
-                            world.service.set_reviewed(before.id.clone(), fingerprint, on).await.unwrap();
-                            if on {
-                                read.insert((place, contents[place]));
-                            } else {
-                                read.remove(&(place, contents[place]));
-                            }
+        for step in steps {
+            let before = world.open("feature").await.unwrap().review;
+            let chunks = world.service.get(before.id.clone()).await.unwrap().chunks;
+            let shown: Vec<usize> = (0..PLACES).filter(|place| contents[*place] > 0).collect();
+            match step {
+                Reading::Edit(place, content) => {
+                    contents[place] = content;
+                    write_places(&path, above, &contents);
+                }
+                Reading::Commit => commit(&path, "change"),
+                Reading::Rebase => {
+                    commit(&path, "before rebasing");
+                    above += 1;
+                    write_places(&world.app(), above, &[0; PLACES]);
+                    commit(&world.app(), "main moves");
+                    git(&path, &["rebase", "-q", "main"]);
+                }
+                Reading::Mark(place, on) => {
+                    if let Some(at) = shown.iter().position(|shown| *shown == place) {
+                        let fingerprint = chunks[at].fingerprint.clone();
+                        world
+                            .service
+                            .set_reviewed(before.id.clone(), fingerprint, on)
+                            .await
+                            .unwrap();
+                        if on {
+                            read.insert((place, contents[place]));
+                        } else {
+                            read.remove(&(place, contents[place]));
                         }
                     }
                 }
-
-                let review = world.open("feature").await.unwrap().review;
-                let detail = world.service.get(review.id.clone()).await.unwrap();
-                let reviewed: Vec<bool> = detail.chunks.iter()
-                    .map(|chunk| detail.reviewed.contains(&chunk.fingerprint))
-                    .collect();
-                let expected: Vec<bool> = (0..PLACES)
-                    .filter(|place| contents[*place] > 0)
-                    .map(|place| read.contains(&(place, contents[place])))
-                    .collect();
-                assert_eq!(reviewed, expected);
-                let count = expected.iter().filter(|read| **read).count();
-                assert_eq!(review.reviewed_count as usize, count);
             }
-        });
-    }
+
+            let review = world.open("feature").await.unwrap().review;
+            let detail = world.service.get(review.id.clone()).await.unwrap();
+            let reviewed: Vec<bool> = detail
+                .chunks
+                .iter()
+                .map(|chunk| detail.reviewed.contains(&chunk.fingerprint))
+                .collect();
+            let expected: Vec<bool> = (0..PLACES)
+                .filter(|place| contents[*place] > 0)
+                .map(|place| read.contains(&(place, contents[place])))
+                .collect();
+            assert_eq!(reviewed, expected);
+            let count = expected.iter().filter(|read| **read).count();
+            assert_eq!(review.reviewed_count as usize, count);
+        }
+    });
 }
 
 #[derive(Debug, Clone)]
@@ -954,14 +969,15 @@ enum Step {
     Delete,
 }
 
-fn step() -> impl Strategy<Value = Step> {
-    prop_oneof![
-        3 => Just(Step::Open),
-        2 => (0..4_u8).prop_map(Step::Commit),
-        2 => (0..4_u8).prop_map(Step::Edit),
-        1 => Just(Step::Rebase),
-        1 => Just(Step::Delete),
-    ]
+fn step(tc: &TestCase) -> Step {
+    let file = || tc.draw(gs::integers::<u8>().max_value(3));
+    match tc.draw(gs::integers::<u8>().max_value(8)) {
+        0..=2 => Step::Open,
+        3..=4 => Step::Commit(file()),
+        5..=6 => Step::Edit(file()),
+        7 => Step::Rebase,
+        _ => Step::Delete,
+    }
 }
 
 /// Change the branch in its worktree the way a person would.
@@ -1007,44 +1023,53 @@ fn check(world: &World, seen: &mut Kept) {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 12, max_shrink_iters: 40, failure_persistence: None, ..ProptestConfig::default() })]
+#[hegel::test(test_cases = 12, suppress_health_check = [HealthCheck::TooSlow])]
+fn one_review_per_branch_and_revisions_never_change(tc: hegel::TestCase) {
+    let steps = tc.draw(
+        gs::vecs(hegel::compose!(|tc| {
+            (
+                tc.draw(gs::sampled_from(vec!["feature", "remote-only"])),
+                step(tc),
+            )
+        }))
+        .min_size(1)
+        .max_size(11),
+    );
 
-    #[test]
-    fn one_review_per_branch_and_revisions_never_change(
-        steps in prop::collection::vec((prop::sample::select(vec!["feature", "remote-only"]), step()), 1..12)
-    ) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let world = World::new();
-            let mut seen = Kept::new();
-            let mut paths: HashMap<&str, PathBuf> = HashMap::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let world = World::new();
+        let mut seen = Kept::new();
+        let mut paths: HashMap<&str, PathBuf> = HashMap::new();
 
-            for (count, (branch, step)) in steps.iter().enumerate() {
-                if let Some(path) = paths.get(branch) {
-                    change(&world, path, step, count);
-                }
-                let existing = world.service.store.review_of_branch(PROJECT, branch).unwrap();
-                match (step, existing) {
-                    (Step::Delete, Some(review)) => {
-                        world.service.delete(review.id).await.unwrap();
-                        assert!(paths[branch].exists());
-                    }
-                    (Step::Delete, None) => {}
-                    (_, existing) => {
-                        let opened = world.open(branch).await.unwrap();
-                        paths.insert(branch, path_of(&opened));
-                        if let Some(existing) = existing {
-                            assert_eq!(opened.review.id, existing.id);
-                        }
-                        let head = git(&paths[branch], &["rev-parse", "HEAD"]);
-                        assert_eq!(opened.review.revision.capture.head, head);
-                    }
-                }
-                check(&world, &mut seen);
+        for (count, (branch, step)) in steps.iter().enumerate() {
+            if let Some(path) = paths.get(branch) {
+                change(&world, path, step, count);
             }
-        });
-    }
+            let existing = world
+                .service
+                .store
+                .review_of_branch(PROJECT, branch)
+                .unwrap();
+            match (step, existing) {
+                (Step::Delete, Some(review)) => {
+                    world.service.delete(review.id).await.unwrap();
+                    assert!(paths[branch].exists());
+                }
+                (Step::Delete, None) => {}
+                (_, existing) => {
+                    let opened = world.open(branch).await.unwrap();
+                    paths.insert(branch, path_of(&opened));
+                    if let Some(existing) = existing {
+                        assert_eq!(opened.review.id, existing.id);
+                    }
+                    let head = git(&paths[branch], &["rev-parse", "HEAD"]);
+                    assert_eq!(opened.review.revision.capture.head, head);
+                }
+            }
+            check(&world, &mut seen);
+        }
+    });
 }
 
 const BODY: &str = "fn one() {\n    1;\n}\n\nfn two() {\n    2;\n    22;\n}\n";

@@ -1021,42 +1021,41 @@ mod tests {
         assert_eq!(filter.priorities, vec![Priority::High]);
     }
 
-    proptest::proptest! {
-        #[test]
-        fn task_filter_and_task_round_trip(
-            id_raw in proptest::prelude::any::<u128>(),
-            parent_raw in proptest::prelude::any::<u128>(),
-            wf_raw in proptest::prelude::any::<u128>(),
-            step_raw in proptest::prelude::any::<u128>(),
-            archived in proptest::prelude::any::<bool>(),
-            title in "[a-zA-Z0-9 ]{1,24}",
-        ) {
-            let parent = TaskId::from_u128(parent_raw);
-            let wf = WorkflowId::from_u128(wf_raw);
-            let step = StepId::from_u128(step_raw);
-            let filter = TaskFilter::new()
-                .with_priorities(vec![Priority::High, Priority::Critical])
-                .with_tag("rust")
-                .with_tags(vec!["cli"])
-                .root_only()
-                .children_of(parent)
-                .with_search("auth")
-                .with_workflow_id(wf)
-                .with_current_step("review")
-                .with_step_id(step)
-                .include_archived();
-            proptest::prop_assert_eq!(filter.children_of, Some(parent));
-            proptest::prop_assert_eq!(filter.workflow_id, Some(wf));
-            proptest::prop_assert_eq!(filter.step_id, Some(step));
-            proptest::prop_assert!(filter.root_only && filter.include_archived);
-            proptest::prop_assert_eq!(filter.tags, vec!["rust", "cli"]);
+    #[hegel::test(test_cases = 256)]
+    fn task_filter_and_task_round_trip(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let id_raw = tc.draw(gs::integers::<u128>());
+        let parent_raw = tc.draw(gs::integers::<u128>());
+        let wf_raw = tc.draw(gs::integers::<u128>());
+        let step_raw = tc.draw(gs::integers::<u128>());
+        let archived = tc.draw(gs::booleans());
+        let title = tc.draw(gs::from_regex("[a-zA-Z0-9 ]{1,24}"));
 
-            let mut task = Task::new(TaskId::from_u128(id_raw), title, Level::Task);
-            task.archived = archived;
-            let decoded: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
-            proptest::prop_assert_eq!(decoded.id, task.id);
-            proptest::prop_assert_eq!(decoded.archived, archived);
-        }
+        let parent = TaskId::from_u128(parent_raw);
+        let wf = WorkflowId::from_u128(wf_raw);
+        let step = StepId::from_u128(step_raw);
+        let filter = TaskFilter::new()
+            .with_priorities(vec![Priority::High, Priority::Critical])
+            .with_tag("rust")
+            .with_tags(vec!["cli"])
+            .root_only()
+            .children_of(parent)
+            .with_search("auth")
+            .with_workflow_id(wf)
+            .with_current_step("review")
+            .with_step_id(step)
+            .include_archived();
+        assert_eq!(filter.children_of, Some(parent));
+        assert_eq!(filter.workflow_id, Some(wf));
+        assert_eq!(filter.step_id, Some(step));
+        assert!(filter.root_only && filter.include_archived);
+        assert_eq!(filter.tags, vec!["rust", "cli"]);
+
+        let mut task = Task::new(TaskId::from_u128(id_raw), title, Level::Task);
+        task.archived = archived;
+        let decoded: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
+        assert_eq!(decoded.id, task.id);
+        assert_eq!(decoded.archived, archived);
     }
 
     #[test]

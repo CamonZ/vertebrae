@@ -270,6 +270,7 @@ fn provenance(
 mod tests {
     use std::sync::Mutex;
 
+    use hegel::generators as gs;
     use serde_json::{Value, json};
     use wiremock::{MockServer, Request, Respond, ResponseTemplate};
 
@@ -690,32 +691,44 @@ mod tests {
         assert!(server.received_requests().await.unwrap().is_empty());
     }
 
-    proptest::proptest! {
-        #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+    // Independent lexical oracle over arbitrary Unicode, including blank
+    // strings and either platform's path separator. No service is involved.
+    #[hegel::test(test_cases = 32)]
+    fn filename_validation_matches_the_contract(tc: hegel::TestCase) {
+        let filename = tc.draw(gs::from_regex(".{0,80}"));
 
-        // Independent lexical oracle over arbitrary Unicode, including blank
-        // strings and either platform's path separator. No service is involved.
-        #[test]
-        fn filename_validation_matches_the_contract(filename in ".{0,80}") {
-            let options = rhai::Map::from_iter([("filename".into(), filename.clone().into())]);
-            let result = super::WriteOptions::parse(options.into(), super::Format::Text);
-            let valid = !filename.chars().all(char::is_whitespace)
-                && !filename.chars().any(|c| c == '/' || c == '\\');
-            proptest::prop_assert_eq!(result.is_ok(), valid);
-            if let Ok(parsed) = result {
-                proptest::prop_assert_eq!(parsed.filename, Some(filename));
-            }
+        let options = rhai::Map::from_iter([("filename".into(), filename.clone().into())]);
+        let result = super::WriteOptions::parse(options.into(), super::Format::Text);
+        let valid = !filename.chars().all(char::is_whitespace)
+            && !filename.chars().any(|c| c == '/' || c == '\\');
+        assert_eq!(result.is_ok(), valid);
+        if let Ok(parsed) = result {
+            assert_eq!(parsed.filename, Some(filename));
         }
+    }
 
-        // Model: each logical name owns one stable ID; the last write replaces
-        // body, filename and metadata completely. Compare each observed step
-        // and its create/update request against the model, across both arities
-        // and serializers. All effects stay in a disposable Wiremock server.
-        #[test]
-        fn generated_write_sequences_match_last_write_wins_model(
-            actions in proptest::collection::vec((0u8..3, proptest::bool::ANY, 0u8..32, "[a-z]{1,16}"), 1..9)
-        ) {
-            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    // Model: each logical name owns one stable ID; the last write replaces
+    // body, filename and metadata completely. Compare each observed step
+    // and its create/update request against the model, across both arities
+    // and serializers. All effects stay in a disposable Wiremock server.
+    #[hegel::test(test_cases = 32)]
+    fn generated_write_sequences_match_last_write_wins_model(tc: hegel::TestCase) {
+        let actions = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<u8>().max_value(2),
+                gs::booleans(),
+                gs::integers::<u8>().max_value(31),
+                gs::from_regex("[a-z]{1,16}")
+            ))
+            .min_size(1)
+            .max_size(8),
+        );
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
                 let server = test_support::sacrum(sacrum()).await;
                 let mut model = std::collections::HashMap::new();
                 for (step, (name, json_body, mask, body)) in actions.into_iter().enumerate() {
@@ -725,27 +738,48 @@ mod tests {
                     let mut filename = format!("{name}.{}", if json_body { "json" } else { "txt" });
                     let mut fields = Vec::new();
                     for (bit, key, value) in [
-                        (1, "filename", "custom.flow.yaml"), (2, "content_kind", "flow"),
-                        (4, "format", "yaml"), (8, "presentation", "rendered"),
+                        (1, "filename", "custom.flow.yaml"),
+                        (2, "content_kind", "flow"),
+                        (4, "format", "yaml"),
+                        (8, "presentation", "rendered"),
                     ] {
                         if mask & bit != 0 {
                             fields.push(format!("{key}: {value:?}"));
-                            if key == "filename" { filename = value.into(); }
-                            else { metadata[key] = json!(value); }
+                            if key == "filename" {
+                                filename = value.into();
+                            } else {
+                                metadata[key] = json!(value);
+                            }
                         }
                     }
                     if mask & 16 != 0 {
-                        fields.push("extensions: #{ flow_format: \"flow-v1\", head: [1, (), true] }".into());
+                        fields.push(
+                            "extensions: #{ flow_format: \"flow-v1\", head: [1, (), true] }".into(),
+                        );
                         metadata["extensions"]["flow_format"] = json!("flow-v1");
                         metadata["extensions"]["head"] = json!([1, null, true]);
                     }
-                    let options = if mask == 0 { String::new() } else { format!(", #{{ {} }}", fields.join(", ")) };
+                    let options = if mask == 0 {
+                        String::new()
+                    } else {
+                        format!(", #{{ {} }}", fields.join(", "))
+                    };
                     let function = if json_body { "put_json" } else { "put" };
-                    let stored_body = if json_body { serde_json::to_string(&body).unwrap() } else { body.clone() };
-                    let output = run(&server, &format!(r#"
+                    let stored_body = if json_body {
+                        serde_json::to_string(&body).unwrap()
+                    } else {
+                        body.clone()
+                    };
+                    let output = run(
+                        &server,
+                        &format!(
+                            r#"
                         let info = vtb::artifacts::{function}(task.id, "{name}", "{body}"{options});
                         #{{ info: info, body: vtb::artifacts::read(task.id, "{name}") }}
-                    "#)).await;
+                    "#
+                        ),
+                    )
+                    .await;
                     assert_eq!(output["body"], stored_body);
                     assert_eq!(output["info"]["filename"], filename);
                     assert_eq!(output["info"]["metadata"], metadata);
@@ -754,18 +788,37 @@ mod tests {
                     let operation = if let Some(previous) = previous {
                         assert_eq!(id, previous);
                         "mutation UpdateArtifact("
-                    } else { "mutation CreateArtifact(" };
+                    } else {
+                        "mutation CreateArtifact("
+                    };
                     let requests = sacrum_requests(&server, operation).await;
-                    assert_eq!(requests.len(), if operation.contains("Create") { model.len() } else { step + 1 - model.len() });
+                    assert_eq!(
+                        requests.len(),
+                        if operation.contains("Create") {
+                            model.len()
+                        } else {
+                            step + 1 - model.len()
+                        }
+                    );
                     let request = requests.last().unwrap();
-                    if operation.contains("Update") { assert_eq!(request["id"], id); }
+                    if operation.contains("Update") {
+                        assert_eq!(request["id"], id);
+                    }
                     assert_eq!(request["filename"], filename);
                     assert_eq!(request["body"], stored_body);
-                    assert_eq!(serde_json::from_str::<Value>(request["metadata"].as_str().unwrap()).unwrap(), metadata);
+                    assert_eq!(
+                        serde_json::from_str::<Value>(request["metadata"].as_str().unwrap())
+                            .unwrap(),
+                        metadata
+                    );
                 }
-                assert_eq!(sacrum_requests(&server, "mutation CreateArtifact(").await.len(), model.len());
+                assert_eq!(
+                    sacrum_requests(&server, "mutation CreateArtifact(")
+                        .await
+                        .len(),
+                    model.len()
+                );
             });
-        }
     }
 
     #[tokio::test]

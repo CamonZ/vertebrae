@@ -939,16 +939,21 @@ async fn concurrent_refresh_wave(requests: usize, ticks: usize, reject: bool) {
 }
 
 #[cfg(unix)]
-proptest::proptest! {
-    #![proptest_config(proptest::test_runner::Config::with_cases(24))]
-    #[test]
-    fn concurrent_401s_and_timer_ticks_share_one_refresh(requests in 1usize..12, ticks in 1usize..12) {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(concurrent_refresh_wave(requests, ticks, false));
-    }
+#[hegel::test(test_cases = 24)]
+fn concurrent_401s_and_timer_ticks_share_one_refresh(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let requests = tc.draw(gs::integers::<usize>().min_value(1).max_value(11));
+    let ticks = tc.draw(gs::integers::<usize>().min_value(1).max_value(11));
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(concurrent_refresh_wave(requests, ticks, false));
 }
 
-/// The input of a recorded Proptest failure (VTB-2561), kept as a plain test
-/// so it does not depend on Proptest's seed format.
+/// The input of a recorded property failure (VTB-2561), kept as a plain test
+/// so it does not depend on a saved seed.
 #[cfg(unix)]
 #[tokio::test]
 async fn ten_concurrent_401s_and_three_timer_ticks_share_one_refresh() {

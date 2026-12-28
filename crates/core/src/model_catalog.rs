@@ -562,6 +562,7 @@ impl std::error::Error for ProviderReasoningEffortMismatch {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hegel::generators as gs;
 
     #[test]
     fn classify_anthropic_aliases() {
@@ -876,40 +877,33 @@ mod tests {
         }
     }
 
-    fn any_harness() -> impl proptest::strategy::Strategy<Value = StepHarness> {
-        proptest::sample::select(vec![
+    fn any_reasoning_effort(tc: &hegel::TestCase) -> String {
+        if tc.draw(gs::booleans()) {
+            return tc.draw(gs::from_regex("[ a-zA-Z]{0,8}"));
+        }
+        let lead = tc.draw(gs::from_regex("[ \t]{0,2}"));
+        let effort = tc.draw(gs::sampled_from(vec![
+            "low", "Medium", "HIGH", "xHigh", "MAX", "minimal", "",
+        ]));
+        let trail = tc.draw(gs::from_regex("[ \t]{0,2}"));
+        format!("{lead}{effort}{trail}")
+    }
+
+    #[hegel::test(test_cases = 256)]
+    fn normalize_reasoning_effort_matches_harness_oracle(tc: hegel::TestCase) {
+        let harness = tc.draw(gs::sampled_from(vec![
             StepHarness::Claude,
             StepHarness::Codex,
             StepHarness::Typesafe,
             StepHarness::Acp,
-        ])
-    }
+        ]));
+        let effort = any_reasoning_effort(&tc);
 
-    fn any_reasoning_effort() -> impl proptest::strategy::Strategy<Value = String> {
-        use proptest::prelude::*;
-
-        let padded_known = (
-            "[ \t]{0,2}",
-            proptest::sample::select(vec!["low", "Medium", "HIGH", "xHigh", "MAX", "minimal", ""]),
-            "[ \t]{0,2}",
-        )
-            .prop_map(|(lead, effort, trail)| format!("{lead}{effort}{trail}"));
-
-        prop_oneof![padded_known, "[ a-zA-Z]{0,8}"]
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn normalize_reasoning_effort_matches_harness_oracle(
-            harness in any_harness(),
-            effort in any_reasoning_effort(),
-        ) {
-            proptest::prop_assert_eq!(
-                normalize_harness_reasoning_effort(harness, Some(&effort)),
-                reasoning_effort_oracle(harness, &effort)
-            );
-            proptest::prop_assert_eq!(normalize_harness_reasoning_effort(harness, None), Ok(None));
-        }
+        assert_eq!(
+            normalize_harness_reasoning_effort(harness, Some(&effort)),
+            reasoning_effort_oracle(harness, &effort)
+        );
+        assert_eq!(normalize_harness_reasoning_effort(harness, None), Ok(None));
     }
 
     #[test]
