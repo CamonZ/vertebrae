@@ -243,6 +243,8 @@ fn parse_daemon_status(stdout: &str) -> Option<DaemonStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use vertebrae_test_executables::fake_executable;
 
     #[test]
     fn parses_running_daemon_status() {
@@ -274,15 +276,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn starts_the_daemon_when_version_fails_without_status_json() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let executable = directory.path().join("codex");
-        std::fs::write(
-            &executable,
+        let executable = fake_executable(
+            directory.path(),
+            "codex",
             "#!/bin/sh\nif [ \"$3\" = version ]; then echo 'Error: failed to connect' >&2; exit 1; fi\necho '{\"status\":\"started\",\"socketPath\":\"/tmp/s.sock\"}'\n",
         )
         .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         let launcher = ManagedCodexAppServerLauncher::new(Arc::new(CodexProviderConfig {
             executable: Some(executable),
             ..Default::default()
@@ -318,18 +318,16 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_codex(directory: &std::path::Path, version_status: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let executable = directory.join("codex");
         let log = directory.join("calls.log");
-        std::fs::write(
-            &executable,
-            format!(
+        let executable = fake_executable(
+            directory,
+            "codex",
+            &format!(
                 "#!/bin/sh\necho \"$3 CODEX_HOME=$CODEX_HOME\" >> {log}\nif [ \"$3\" = version ]; then echo '{{\"status\":\"{version_status}\",\"socketPath\":\"/tmp/v.sock\"}}'; else echo '{{\"status\":\"started\",\"socketPath\":\"/tmp/s.sock\"}}'; fi\n",
                 log = log.display()
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         executable
     }
 
@@ -374,21 +372,19 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn asks_the_cli_again_only_after_the_endpoint_fails_or_its_socket_disappears() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let executable = directory.path().join("codex");
         let socket = directory.path().join("control.sock");
         let log = directory.path().join("calls.log");
-        std::fs::write(
-            &executable,
-            format!(
+        let executable = fake_executable(
+            directory.path(),
+            "codex",
+            &format!(
                 "#!/bin/sh\necho \"$3\" >> {log}\n: > {socket}\necho '{{\"status\":\"running\",\"socketPath\":\"{socket}\"}}'\n",
                 log = log.display(),
                 socket = socket.display()
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         let config = Arc::new(CodexProviderConfig {
             executable: Some(executable),
             ..Default::default()

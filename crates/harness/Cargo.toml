@@ -40,6 +40,7 @@ hegeltest = "0.50.3"
 json-patch = "3"
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
+vertebrae-test-executables = { path = "../test-executables" }
 
 [lints]
 workspace = true

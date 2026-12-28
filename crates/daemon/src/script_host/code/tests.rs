@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use vertebrae_code_scoring::wire::{self, Priority, Rejection, Request, Response};
 use vertebrae_code_scoring::{Outcome, Scores, pinned, scorer};
 use vertebrae_core::models::ExecuteConfig;
+use vertebrae_test_executables::fake_executable;
 use vertebrae_worktree_changes::comparison::{self, ComparisonEndpoint, ComparisonRequest};
 use vertebrae_worktree_changes::scores::{Document, UnitRef};
 use vertebrae_worktree_changes::units::{self, UnitScope};
@@ -397,8 +398,6 @@ struct DataDir {
 
 impl DataDir {
     fn new(program: bool, model: bool) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let data = Self {
             temp: tempfile::tempdir().unwrap(),
         };
@@ -406,9 +405,8 @@ impl DataDir {
         if program {
             let bin = vertebrae_installer::bin_dir_in(data.path());
             std::fs::create_dir_all(&bin).unwrap();
-            let program = bin.join("vtb-scorer");
-            std::fs::write(&program, "#!/bin/sh\ntouch \"$2/started\"\nexit 1\n").unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = "touch \"$2/started\"\nexit 1\n";
+            fake_executable(&bin, "vtb-scorer", script).unwrap();
         }
 
         if model {

@@ -9,8 +9,7 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -28,6 +27,7 @@ use vertebrae_core::session::{
     RequestConfig, SendTurnRequest, SessionCloseStatus, SessionHandle, SessionId, SessionMode,
     StartSessionRequest, StreamId, TurnHandle, TurnId, TurnSettings,
 };
+use vertebrae_test_executables::fake_executable;
 
 /// The budgets the defaults must provide, restated as the contract.
 const STARTUP_BUDGET: Duration = Duration::from_secs(60);
@@ -172,9 +172,7 @@ impl Provider {
     /// Uses the shipped default budgets; only the executable is replaced.
     async fn start(mode: SessionMode, config: RequestConfig) -> Self {
         let temp = TempDir::new().unwrap();
-        let executable = temp.path().join("claude");
-        fs::write(&executable, PROVIDER).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let executable = fake_executable(temp.path(), "claude", PROVIDER).unwrap();
         let mut provider = ClaudeProviderConfig {
             executable: Some(executable),
             ..ClaudeProviderConfig::default()
@@ -530,14 +528,13 @@ fn budget_boundaries() {
 fn a_process_that_stops_reading_is_drained_on_the_cleanup_budget() {
     paused_runtime().block_on(async {
         let temp = TempDir::new().unwrap();
-        let executable: PathBuf = temp.path().join("claude");
         // Closes stdin at once, then lingers without output.
-        fs::write(
-            &executable,
+        let executable = fake_executable(
+            temp.path(),
+            "claude",
             "#!/bin/sh\nexec 0<&-\nprintf '%s' \"$$\" > \"$FIXTURE/pid\"\nwhile [ -d \"$FIXTURE\" ]; do sleep 0.01; done\n",
         )
         .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
         let mut config = ClaudeProviderConfig {
             executable: Some(executable),
             ..ClaudeProviderConfig::default()

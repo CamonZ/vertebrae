@@ -62,6 +62,7 @@ vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
+vertebrae-test-executables = { path = "../test-executables" }
 
 [lints]
 workspace = true

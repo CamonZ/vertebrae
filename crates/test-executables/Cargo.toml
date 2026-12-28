@@ -1,0 +1,17 @@
+[package]
+name = "vertebrae-test-executables"
+version = "0.1.0"
+edition = "2024"
+description = "Test-only stand-in executables that are safe to launch from parallel tests"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "vertebrae_test_executables"
+path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

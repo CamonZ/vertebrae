@@ -63,6 +63,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 vertebrae-core = { path = "../core", features = ["test-support"] }
 vertebrae-github = { path = "../github" }
+vertebrae-test-executables = { path = "../test-executables" }
 wiremock = "0.6"
 
 [lints]

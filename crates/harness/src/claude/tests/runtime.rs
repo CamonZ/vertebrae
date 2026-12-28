@@ -3,7 +3,6 @@
 use std::{
     fs,
     future::pending,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -2414,12 +2413,7 @@ async fn wait_for_payload(
 }
 
 fn script(temp: &TempDir, name: &str, body: &str) -> PathBuf {
-    let path = temp.path().join(name);
-    fs::write(&path, body).unwrap();
-    let mut permissions = fs::metadata(&path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&path, permissions).unwrap();
-    path
+    vertebrae_test_executables::fake_executable(temp.path(), name, body).unwrap()
 }
 
 #[tokio::test]

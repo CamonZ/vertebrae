@@ -178,6 +178,8 @@ async fn read_bounded<R: AsyncRead + Unpin>(pipe: Option<R>) -> Result<Vec<u8>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use vertebrae_test_executables::fake_executable;
 
     fn auth_with_token_vars(vars: &[(&str, &str)]) -> GhCliAuth {
         GhCliAuth::from_env(
@@ -237,7 +239,6 @@ mod tests {
 
     #[tokio::test]
     async fn missing_gh_binary_returns_gh_missing() {
-        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(dir.path().join("gh"))
@@ -247,39 +248,16 @@ mod tests {
         assert_eq!(err, GitHubError::GhMissing);
     }
 
-    /// Tests that spawn `gh` run one at a time. A process forked by a
-    /// concurrent test inherits the write handle of a script still being
-    /// written until it execs, and executing that script meanwhile fails with
-    /// ETXTBSY; publishing the script by rename does not close that window.
-    static SPAWNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    #[cfg(unix)]
-    fn fake_gh(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::{io::Write, os::unix::fs::PermissionsExt};
-
-        // Publish the executable after closing its writable handle.
-        let mut temporary = tempfile::NamedTempFile::new_in(dir).unwrap();
-        writeln!(temporary, "#!/bin/sh\n{body}").unwrap();
-        temporary.as_file().sync_all().unwrap();
-        let temporary = temporary.into_temp_path();
-
-        let script = dir.join(name);
-        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&temporary, &script).unwrap();
-        script
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_success_passes_hostname_and_failure_maps_to_auth_expired() {
-        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let ok_script = fake_gh(
+        let ok_script = fake_executable(
             dir.path(),
             "gh-ok",
             r#"[ "$*" = "auth token --hostname github.com" ] || { echo "unexpected args: $*" >&2; exit 2; }
 echo gho_synthetic_cli_token"#,
-        );
+        ).unwrap();
         let token = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(&ok_script)
             .resolve()
@@ -287,11 +265,12 @@ echo gho_synthetic_cli_token"#,
             .unwrap();
         assert_eq!(token.expose(), "gho_synthetic_cli_token");
 
-        let fail_script = fake_gh(
+        let fail_script = fake_executable(
             dir.path(),
             "gh-fail",
             "echo 'no oauth token found' >&2\nexit 1",
-        );
+        )
+        .unwrap();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(&fail_script)
             .resolve()
@@ -308,9 +287,8 @@ echo gho_synthetic_cli_token"#,
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_timeout_kills_child_and_reports_gh_failed() {
-        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let slow = fake_gh(dir.path(), "gh-slow", "exec /bin/sleep 30");
+        let slow = fake_executable(dir.path(), "gh-slow", "exec /bin/sleep 30").unwrap();
         let started = std::time::Instant::now();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(&slow)
@@ -328,7 +306,6 @@ echo gho_synthetic_cli_token"#,
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_non_executable_binary_and_bad_output_report_gh_failed() {
-        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let not_executable = dir.path().join("gh-plain");
         std::fs::write(&not_executable, "not a program").unwrap();
@@ -339,7 +316,8 @@ echo gho_synthetic_cli_token"#,
             .unwrap_err();
         assert!(matches!(err, GitHubError::GhFailed { .. }), "{err:?}");
 
-        let non_utf8 = fake_gh(dir.path(), "gh-binary-output", r"printf '\377\376'");
+        let non_utf8 =
+            fake_executable(dir.path(), "gh-binary-output", r"printf '\377\376'").unwrap();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(&non_utf8)
             .resolve()
@@ -354,13 +332,13 @@ echo gho_synthetic_cli_token"#,
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_stderr_is_truncated_in_auth_error() {
-        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let noisy = fake_gh(
+        let noisy = fake_executable(
             dir.path(),
             "gh-noisy",
             "i=0; while [ $i -lt 2000 ]; do printf x >&2; i=$((i+1)); done; exit 1",
-        );
+        )
+        .unwrap();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(&noisy)
             .resolve()

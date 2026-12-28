@@ -208,14 +208,13 @@ mod tests {
 mod discovery_tests {
     use super::*;
     use crate::codex::{CodexProviderConfig, CodexRuntime};
-    use std::{fs, os::unix::fs::PermissionsExt};
     use vertebrae_core::session::{HarnessRuntime, SpeedTier};
+    use vertebrae_test_executables::fake_executable;
 
     #[tokio::test]
     async fn bundled_fallback_is_curated_without_restricting_raw_execution_catalog() {
         let directory = tempfile::tempdir().unwrap();
-        let executable = directory.path().join("codex");
-        fs::write(&executable, r#"#!/bin/sh
+        let executable = fake_executable(directory.path(), "codex", r#"#!/bin/sh
 if [ "$1" != debug ]; then exit 1; fi
 cat <<'JSON'
 {"models":[
@@ -227,7 +226,6 @@ cat <<'JSON'
 ]}
 JSON
 "#).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
         let capabilities = CodexRuntime::new(CodexProviderConfig {
             executable: Some(executable),
             ..Default::default()

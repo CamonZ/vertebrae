@@ -84,6 +84,47 @@ forge test --quiet -p vertebrae-core
 forge test --quiet -p vertebrae-cli
 ```
 
+### Executable fixtures
+
+Linux refuses to execute a file that any process has open for writing
+(`ETXTBSY`, "Text file busy", OS error 26). Tests hit this in two ways:
+
+- **Inherited write handles.** Test threads share one process. When one test
+  forks a child, that child holds every handle open at that moment until it
+  execs, including the write handle of a script another test is creating.
+  Closing the handle first, syncing, or renaming the file does not help.
+- **Shared installs.** One process runs a tool while another is still installing
+  it at the same path. Install it once, before the tests, and publish it with an
+  atomic rename, as [install-everystate.sh](../scripts/install-everystate.sh) does.
+
+Never write a file in a Rust test and then execute it. Use `fake_executable` from
+the dev-only crate [`vertebrae-test-executables`](../crates/test-executables/src/lib.rs).
+It links a checked-in launcher that only reads the script the test wrote.
+Passing a script to an interpreter as an argument (`bash script.sh`) is also safe.
+
+These are the places where Rust tests create an executable or depend on an
+installed one:
+
+| Tests | What is launched | Safeguard |
+|---|---|---|
+| GitHub auth, Claude (parity, runtime, settings, deadlines), Codex (models, launcher), model picker, code-scoring client, daemon (startup, reviews, `vtb::cmd`, `vtb::code`), installer version query, chat runtime Claude capabilities, GUI enrollment | A script the test wrote | `fake_executable` |
+| `spawn_retries_while_a_fixture_is_open_for_writing` in the harness | A script held open for writing on purpose | The production launch retry it tests |
+| Chat runtime trace conformance | Shared `everystate` install | CI installs it before the tests. Only the turn delivery test installs it when missing; the others skip |
+| Daemon hook script in `settings_synthesis` | `bash` with the script as an argument | The script is only read |
+| Daemon, CLI and acceptance tests | Binaries Cargo built, or the running test binary | Built before the tests start and never written by them |
+| ACP launch resolution, Docker CLI lookup, installer staging and PATH lookup, worktree changes | Nothing; the tests only inspect the file | None needed |
+
+Remaining risks:
+
+- Production code still launches files it wrote, such as staged binaries. Only
+  Claude and ACP launches retry on `ETXTBSY`, up to 10 times 10 ms apart. A test that starts
+  to execute such a file can hit the race.
+- That retry can hide the race in Claude and ACP tests that write their own executable.
+- Nothing enforces the use of `fake_executable`. Look for `set_permissions` or
+  `set_mode` with an executable mode when reviewing tests.
+- Python tests under `scripts/tests` write and run executables. They finish
+  writing before they start parallel launches, so no fork inherits the handle.
+
 ### Property tests
 
 Invariant-style tests use [Hegel](https://hegel.dev) (`hegeltest`, a dev-dependency of the GUI crate), for example `recorder/properties.rs` in the worktree-delta recorder. They need Rust 1.86+ and build the Hegel engine through a nested `cargo` run, so the first build needs network access to crates.io. Hegel writes its failure database to `.hegel/` next to the crate (gitignored). `scripts/validate.sh rust` runs them with the rest of the GUI lib tests in one `forge test --locked -p gui --lib` call; the GUI crate is excluded from workspace coverage.

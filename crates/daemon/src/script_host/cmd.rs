@@ -720,13 +720,11 @@ mod tests {
 
     #[tokio::test]
     async fn commands_resolve_on_the_login_shell_path_unless_env_overrides_it() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new().unwrap();
         let bin = dir.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        let tool = bin.join("vtb-test-tool");
-        std::fs::write(&tool, "#!/bin/sh\nprintf %s \"$PATH\"\n").unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tool = "printf %s \"$PATH\"";
+        vertebrae_test_executables::fake_executable(&bin, "vtb-test-tool", tool).unwrap();
         let mut scope = scope();
         scope.working_dir = dir.path().to_path_buf();
         scope.search_path = format!("{}:/usr/bin:/bin", bin.display());

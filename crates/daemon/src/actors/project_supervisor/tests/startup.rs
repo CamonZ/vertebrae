@@ -1,7 +1,7 @@
 use super::*;
 use crate::startup_gate::StartupGate;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use vertebrae_test_executables::fake_executable;
 
 /// A Claude step queued at a full startup gate, with a stand-in CLI that
 /// records being spawned.
@@ -26,9 +26,7 @@ async fn project_with_one_startup_slot(
     wiremock::MockServer,
     Arc<HarnessStartups>,
 ) {
-    let cli = root.join("claude");
-    std::fs::write(&cli, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cli = fake_executable(root, "claude", script).unwrap();
 
     let server = provider_execution_server_with_logs(|_| {}).await;
     let mut config = test_execute_config(

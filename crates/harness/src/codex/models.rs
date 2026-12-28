@@ -409,15 +409,9 @@ fn supported_speed_tiers(model: &CodexCatalogModel) -> BTreeSet<SpeedTier> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{
-        fs,
-        io::Write,
-        os::unix::fs::PermissionsExt,
-        path::{Path, PathBuf},
-    };
-
     use tempfile::tempdir;
     use vertebrae_core::session::HarnessRuntime;
+    use vertebrae_test_executables::fake_executable;
 
     use super::*;
 
@@ -482,22 +476,6 @@ mod tests {
                 .collect(),
             supports_personality,
         }
-    }
-
-    /// Publish test executables only after their contents and permissions are
-    /// complete. Some CI filesystems return ETXTBSY when a freshly-written
-    /// executable is launched before the writer's handle is fully closed.
-    fn write_executable(path: &Path, contents: &str) {
-        let parent = path.parent().expect("executable parent");
-        let mut temporary = tempfile::NamedTempFile::new_in(parent).unwrap();
-        temporary.write_all(contents.as_bytes()).unwrap();
-        temporary.as_file().sync_all().unwrap();
-        let temporary = temporary.into_temp_path();
-
-        let mut permissions = fs::metadata(&temporary).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&temporary, permissions).unwrap();
-        fs::rename(&temporary, path).unwrap();
     }
 
     #[test]
@@ -588,14 +566,15 @@ mod tests {
     #[tokio::test]
     async fn discovery_uses_the_codex_command_output() {
         let directory = tempdir().unwrap();
-        let executable = directory.path().join("codex");
-        write_executable(
-            &executable,
+        let executable = fake_executable(
+            directory.path(),
+            "codex",
             &format!("#!/bin/sh\nprintf '%s' '{}'\n", catalog_json()),
-        );
+        )
+        .unwrap();
 
         let capabilities = discover_capabilities(&CodexProviderConfig {
-            executable: Some(PathBuf::from(&executable)),
+            executable: Some(executable),
             ..Default::default()
         })
         .await
@@ -613,8 +592,7 @@ mod tests {
     #[tokio::test]
     async fn runtime_reports_discovery_failure_without_a_static_catalog() {
         let directory = tempdir().unwrap();
-        let executable = directory.path().join("codex");
-        write_executable(&executable, "#!/bin/sh\nexit 1\n");
+        let executable = fake_executable(directory.path(), "codex", "#!/bin/sh\nexit 1\n").unwrap();
 
         let runtime = crate::codex::CodexRuntime::new(CodexProviderConfig {
             executable: Some(executable),
