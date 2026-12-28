@@ -1297,6 +1297,13 @@ async getReviewChanges(revisionId: string) : Promise<Result<ReviewChanges, Comma
     return await localServerRpcResult<ReviewChanges>("get_review_changes", { revision_id: revisionId });
 },
 /**
+ * What a review's branch is for: what its pull request says, else its
+ * ticket, else its commits.
+ */
+async getReviewIntent(reviewId: string, pr: ReviewStoryPr | null) : Promise<Result<ReviewIntent, CommandError>> {
+    return await localServerRpcResult<ReviewIntent>("get_review_intent", { review_id: reviewId, pr });
+},
+/**
  * Mark a chunk reviewed, or unread again, by its fingerprint.
  */
 async setChunkReviewed(reviewId: string, fingerprint: string, reviewed: boolean) : Promise<Result<null, CommandError>> {
@@ -3700,7 +3707,40 @@ updated_at: string }
 /**
  * What a revision changed, and the checkout its files can be read from.
  */
-export type ReviewChanges = { root: string; changes: WorktreeChanges }
+export type ReviewChanges = { root: string; changes: WorktreeChanges; outline: Outline }
+/**
+ * What a branch is for, in its author's own words: the best there is without
+ * a story, and where it is from. Its texts are Markdown, empty when there is
+ * none; a branch with only its commits has them in its outline.
+ */
+export type ReviewIntent = { kind: "pull_request"; number: number; title: string; description: string } | { kind: "ticket"; key: string | null; title: string; goal: string } | { kind: "commits" }
+/**
+ * What a captured branch holds, told without a model.
+ */
+export type Outline = {
+/**
+ * The branch's own, oldest first, merges left out.
+ */
+commits: OutlineCommit[];
+/**
+ * Older ones that `commits` does not list.
+ */
+commits_left_out: number; size: ChangeSize;
+/**
+ * The size by directory, the most changed first. Each file is in one.
+ */
+areas: ChangeArea[] }
+export type OutlineCommit = { id: string; subject: string;
+/**
+ * The message under the subject; empty when there is none.
+ */
+body: string }
+export type ChangeSize = { files: number; chunks: number; additions: number; deletions: number }
+export type ChangeArea = {
+/**
+ * A directory; empty for files at the top of the repository.
+ */
+path: string; size: ChangeSize }
 /**
  * A discussion a review owns, and where its lines are now: `null` once they
  * were changed or removed.

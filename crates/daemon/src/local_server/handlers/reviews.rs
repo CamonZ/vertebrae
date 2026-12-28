@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use vertebrae_chat_runtime::store::{ReviewDiscussionAnchor, StoryMode};
 use vertebrae_review_engine::github::PrBranch;
+use vertebrae_review_engine::review_story::ReviewStoryPr;
 
 use crate::local_server::handlers::{LocalServerState, github::github_lookup};
 use crate::local_server::protocol::{ApiError, LocalServerResult};
@@ -98,6 +99,21 @@ pub(super) async fn changes(state: &LocalServerState, revision_id: String) -> Ha
     let changes = service(state)?.changes(revision_id).await.map_err(failed)?;
 
     Ok(LocalServerResult::ReviewChanges(Box::new(changes)))
+}
+
+pub(super) async fn intent(
+    state: &LocalServerState,
+    review_id: String,
+    pr: Option<ReviewStoryPr>,
+) -> Handled {
+    // Without Sacrum there is no ticket to read, and the rest still is.
+    let sacrum = state.require_sacrum().await.ok();
+    let intent = service(state)?
+        .intent(review_id, pr, &github_lookup(), sacrum.as_deref())
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::ReviewIntent(intent))
 }
 
 pub(super) async fn set_reviewed(

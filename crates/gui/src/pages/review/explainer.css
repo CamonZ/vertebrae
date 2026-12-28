@@ -11,7 +11,7 @@
 .review-explainer-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 19rem;
-  grid-template-rows: auto auto 1fr;
+  grid-template-rows: auto 1fr;
   gap: 24px;
   min-height: 100%;
   /* The floating chat launcher sits over the end of the page. */
@@ -42,6 +42,95 @@
 
 .review-summary .markdown-content p {
   font-family: var(--font-serif);
+}
+
+.review-explainer-main {
+  display: grid;
+  gap: 24px;
+  align-content: start;
+  min-width: 0;
+}
+
+/* Whose words the summary is, and the way to a story. */
+.review-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 26px;
+  margin-bottom: 4px;
+}
+
+.review-source > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+
+.review-summary > h2,
+.review-message > h3 {
+  overflow-wrap: anywhere;
+}
+
+.review-summary > h2 {
+  margin-bottom: 8px;
+}
+
+.review-message > h3 {
+  margin: 0;
+  font: 500 var(--text-content) / 1.45 var(--font-sans);
+  letter-spacing: 0;
+}
+
+.review-message + .review-message {
+  margin-top: 12px;
+}
+
+.review-folded {
+  max-height: 18rem;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, currentcolor 80%, transparent);
+}
+
+.review-size > header,
+.review-commit-list > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+
+/* One line per area, its numbers in columns. */
+.review-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem 6rem 7rem;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--color-line);
+  font: 400 var(--text-meta) / 1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-fg-mute);
+}
+
+.review-area > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-fg-soft);
+}
+
+.review-area > :not(:first-child) {
+  text-align: right;
+}
+
+.review-commit-list li {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* One line per check: a finding's fold mark, its kind, what it is, where it is. */
@@ -104,7 +193,7 @@ li.review-check::before {
 }
 
 .review-chapters {
-  grid-row: 1 / span 3;
+  grid-row: 1 / span 2;
   grid-column: 2;
   padding-left: 24px;
   border-left: 1px solid var(--color-line);

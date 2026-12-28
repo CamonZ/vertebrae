@@ -1427,15 +1427,26 @@ saves the marks (`useReviewMarks`).
   branch, ↑ on the first branch goes back, and ↵ opens the branch in focus.
 - **From a chat.** **Open review** in the chat's header and the command palette,
   and a click on its pull request, open the review of the chat's branch
-  (`useChatReview`). A branch without a review gets one, whose story is then
-  written as for any new review. A chat without a branch of its own offers
-  none. A chat of another project switches to that project first, as the page
-  shows only the selected project's reviews.
+  (`useChatReview`). A branch without a review gets one. A chat
+  without a branch of its own offers none. A chat of another project switches to
+  that project first, as the page shows only the selected project's reviews.
 - **Two tabs.** A review opens on the Explainer (`Explainer.tsx`): the story's
   summary, What to check, one diagram at a time, and the chapters at the right
   edge, or above the diagram when the page is 960px or narrower. At the edge, a
   long list scrolls on its own to the marked chapter. The other tab is the code.
-  Without a story the page says so, and still lists what to check.
+- **Without a story** (`Untold.tsx`) the summary is what the pull request says,
+  else the ticket, else the commit messages, and names its source
+  (`useReviewIntent`). The size by area and the commits follow (`Outline`, read
+  with the revision's changes), then What to check. What there is none of is
+  left out.
+- **A story is written only when asked.** Creating or opening a review starts
+  none. **Write story** is on the Explainer. ⌘K has what applies of Write,
+  Update and Rewrite story, and Stop writing (`storyActions.ts`). Rewriting asks
+  first. When a story lands, it replaces the summary. For a reader who has
+  scrolled, the size and commits stay until they leave the Explainer, and
+  `HeldPlace` keeps the section they read where it is on the screen. If the
+  story is too short to scroll by, space above makes up for it until it is out
+  of view.
 - **Diagrams and chapters move together** (`diagrams.ts`). The chapter of the
   beat on screen is marked. A chapter opens its first chunk not reviewed yet.
   Coming back from code opens the first diagram and beat that show the chapter

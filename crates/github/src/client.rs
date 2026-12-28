@@ -8,9 +8,9 @@ use crate::{
     error::bounded_message,
     wire::{
         GraphQlError, GraphQlRequest, GraphQlResponse, HttpErrorBody, PullRequestByNumberData,
-        PullRequestsQueryData,
+        PullRequestTextData, PullRequestsQueryData,
     },
-    GitHubError, OpenPrSearchResult, PullRequestSummary, RepoRef,
+    GitHubError, OpenPrSearchResult, PullRequestSummary, PullRequestText, RepoRef,
 };
 use reqwest::{
     header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT},
@@ -76,6 +76,14 @@ query GetPullRequest($owner: String!, $repo: String!, $number: Int!) {
       author { login }
       updatedAt
     }
+  }
+}
+"#;
+
+const GET_PR_TEXT_QUERY: &str = r#"
+query GetPullRequestText($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) { title body }
   }
 }
 "#;
@@ -273,6 +281,28 @@ impl GitHubClient {
             })?;
 
         PullRequestSummary::try_from(pr)
+    }
+
+    /// Its title and description, which no list of pull requests carries.
+    pub async fn get_pull_request_text(
+        &self,
+        token: &GitHubToken,
+        repo: &RepoRef,
+        number: u64,
+    ) -> Result<PullRequestText, GitHubError> {
+        let data: PullRequestTextData = self
+            .graphql(
+                token,
+                GET_PR_TEXT_QUERY,
+                json!({ "owner": repo.owner, "repo": repo.repo, "number": number }),
+            )
+            .await?;
+
+        data.repository
+            .and_then(|repository| repository.pull_request)
+            .ok_or_else(|| GitHubError::NotFound {
+                message: format!("Pull request #{number} not found in {}", repo.full_name()),
+            })
     }
 
     pub(crate) async fn graphql<T: DeserializeOwned>(
@@ -737,6 +767,27 @@ mod tests {
                 .unwrap_err()
         };
         assert!(matches!(err, GitHubError::Decode { ref message } if message.contains("QUEUED")));
+    }
+
+    #[tokio::test]
+    async fn the_text_of_a_pull_request_is_read_or_it_is_not_found() {
+        let answer = |pull: serde_json::Value| {
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "data": { "repository": { "pullRequest": pull } } }))
+        };
+        let (_server, client) =
+            server_responding(answer(json!({ "title": "Retry", "body": "## Why\n" }))).await;
+        let text = client
+            .get_pull_request_text(&token(), &demo_repo(), 7)
+            .await
+            .unwrap();
+        assert_eq!((&*text.title, &*text.body), ("Retry", "## Why\n"));
+
+        let (_server, client) = server_responding(answer(json!(null))).await;
+        let missing = client
+            .get_pull_request_text(&token(), &demo_repo(), 7)
+            .await;
+        assert!(matches!(missing, Err(GitHubError::NotFound { .. })));
     }
 
     #[tokio::test]

@@ -461,10 +461,9 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 ### Reviews of Branches
 
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
-through the local server (`list_reviews`, `get_review_tickets`,
-`open_review`, `get_review`,
-`get_review_changes`, `set_chunk_reviewed`, `start_review_discussion`,
-`delete_review_discussion`, `get_review_edit_changes`, `undo_review_edit`,
+through the local server (`list_reviews`, `get_review_tickets`, `open_review`, `get_review`,
+`get_review_changes`, `get_review_intent`, `set_chunk_reviewed`,
+`start_review_discussion`, `delete_review_discussion`, `get_review_edit_changes`, `undo_review_edit`,
 `fix_review_finding`, `report_review_findings`,
 `resolve_review_finding`, `dismiss_review_finding`, `reopen_review_finding`,
 `delete_review`,
@@ -494,6 +493,13 @@ one review per branch, and opening it again returns it.
   from Git in the main checkout, so they can be read after the review's own
   worktree is gone. A file without a patch (binary, too large) names its
   contents in `WorktreeChange.content`, so new contents are a new chunk.
+- **Without a model** a review still tells what it is. `get_review_changes`
+  also gives the revision's `Outline` (`crates/worktree-changes`): the branch's
+  own commits, and the size by area. An area is a directory; the most changed
+  one is split for as long as few remain. `get_review_intent` gives what the
+  pull request the page found says, else the title and goal of the review's
+  ticket, else that there are only commits. A source that cannot be read is
+  passed over.
 - **Reviewed marks** (`review_marks`) belong to the review, by chunk
   fingerprint: the path and the changed lines, without line numbers or context.
   A chunk whose content changes is unread; one that only moves keeps its mark.
@@ -536,7 +542,8 @@ one review per branch, and opening it again returns it.
     chunk has the same fingerprint. Lines that were changed have no place.
 - **Stories** (`reviews/stories.rs`, `review_stories`) belong to the review and
   are written over one revision, which each holds. `open_review` starts one
-  when asked to and the review has none, and answers without waiting for it.
+  when asked to and the review has none, and answers without waiting for it. A
+  workflow script asks (`story: true`); the GUI never does.
   `Story::place` (`crates/review-engine`) lays a story over the current
   revision's chunks: each is told, left out by the story, or new, and in one of
   those only. It finds a chunk by its content, then by its declaration (told,

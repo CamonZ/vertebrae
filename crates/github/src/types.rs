@@ -91,6 +91,14 @@ pub struct PullRequestSummary {
     pub updated_at: Option<String>,
 }
 
+/// What a pull request says it is for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PullRequestText {
+    pub title: String,
+    /// Markdown; empty when its author wrote none.
+    pub body: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenPrSearchResult {
     pub prs: Vec<PullRequestSummary>,

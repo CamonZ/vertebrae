@@ -353,6 +353,78 @@ async fn a_review_is_served_with_the_ticket_checked_out_on_its_branch() {
     server.shutdown().await;
 }
 
+/// The review of `feature`, by a server of its own whose Sacrum answers the
+/// queries named with the data given.
+async fn intent_with(sacrum: &[(&str, Value)]) -> Value {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("root");
+    let worktree = root.join("atlas-feature");
+    let mock = MockServer::start().await;
+    for (query, data) in sacrum {
+        let mut data = data.clone();
+        for task in data["tasks"].as_array_mut().into_iter().flatten() {
+            task["worktree"] = json!(worktree);
+        }
+        Mock::given(body_string_contains(*query))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .mount(&mock)
+            .await;
+    }
+    let client = GraphqlClient::new(SacrumConfig {
+        base_url: mock.uri(),
+        api_token: "token".into(),
+        project_id: "p1".into(),
+    });
+    let server = serve_with(&root, Some(client)).await;
+    let open = json!({ "project_id": "p1", "request": { "branch": "feature" } });
+    let opened = rpc(&server, "open_review", open).await;
+    // The repository has no GitHub remote, so its pull request is not read.
+    let pr = json!({ "owner": "example", "repo": "app", "number": 7 });
+    let asked = json!({ "review_id": opened["data"]["value"]["review"]["id"], "pr": pr });
+    let intent = rpc(&server, "get_review_intent", asked).await;
+    server.shutdown().await;
+
+    intent["data"]["value"].clone()
+}
+
+#[tokio::test]
+async fn a_review_says_what_its_ticket_is_for_else_leaves_it_to_the_commits() {
+    let id = "11111111-2222-4333-8444-555555555555";
+    let task = |key: Option<&str>| json!({ "tasks": [{ "id": id, "key": key, "level": "ticket", "archived": false }] });
+    let text = |sections: Value| {
+        json!({ "task": {
+            "id": id, "title": "Spin the widgets", "level": "ticket", "sections": sections,
+            "inserted_at": "2026-12-28T00:00:00Z", "updated_at": "2026-12-28T00:00:00Z",
+        } })
+    };
+    let goal = json!([
+        { "id": id, "section_type": "context", "content": "Else" },
+        { "id": id, "section_type": "goal", "content": "Widgets spin.\n" },
+    ]);
+
+    let told = |key: Option<&str>, goal: &str| json!({ "kind": "ticket", "key": key, "title": "Spin the widgets", "goal": goal });
+    let with_goal = [
+        ("TaskCheckouts", task(Some("VTB-7"))),
+        ("GetTask(", text(goal)),
+    ];
+    assert_eq!(
+        intent_with(&with_goal).await,
+        told(Some("VTB-7"), "Widgets spin.")
+    );
+    let bare = [
+        // Nor has every project keys for its tickets.
+        ("TaskCheckouts", task(None)),
+        ("GetTask(", text(json!([]))),
+    ];
+    assert_eq!(intent_with(&bare).await, told(None, ""));
+
+    let commits = json!({ "kind": "commits" });
+    let none = [("TaskCheckouts", json!({ "tasks": [] }))];
+    assert_eq!(intent_with(&none).await, commits);
+    // Sacrum does not answer.
+    assert_eq!(intent_with(&[]).await, commits);
+}
+
 #[test]
 fn the_typescript_export_has_the_review_types() {
     let exported = export_typescript_bindings().expect("export");
@@ -372,6 +444,8 @@ fn the_typescript_export_has_the_review_types() {
         "EditUndo",
         "ReviewReport",
         "ReviewTicket",
+        "ReviewIntent",
+        "Outline",
         "FindingInput",
         "PlacedFinding",
         "FindingPlacement",

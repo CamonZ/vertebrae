@@ -45,7 +45,7 @@ function useMarkInView(shown: number | null) {
   return list;
 }
 
-/** The way into the code: the story's chapters, and how much of each is read. */
+/** The way into the code: the story's chapters if there is one, and how much is read. */
 export function Chapters({ chapters, steps, reviewed, shown, isMain, onOpen, onRead }: {
   chapters: readonly WalkChapter[];
   steps: readonly WalkStep[];
@@ -58,12 +58,13 @@ export function Chapters({ chapters, steps, reviewed, shown, isMain, onOpen, onR
   onRead: () => void;
 }) {
   const list = useMarkInView(shown);
+  const title = chapters.length > 0 ? "Chapters" : "Changes";
 
   return (
-    <aside className="review-chapters" aria-label="Chapters">
+    <aside className="review-chapters" data-held="last" aria-label={title}>
       <div>
         <header>
-          <h2>Chapters</h2>
+          <h2>{title}</h2>
           <span className="review-number">{reviewed.size}/{steps.length} reviewed</span>
         </header>
         {chapters.length > 0 && (

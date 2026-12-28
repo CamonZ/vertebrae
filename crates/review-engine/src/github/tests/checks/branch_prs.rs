@@ -1,7 +1,8 @@
 //! Which pull request a branch is shown with.
 
 use super::*;
-use crate::github::{branch_prs, publishing_remote, BranchPr, PrBranch};
+use crate::github::{branch_prs, pr_text, publishing_remote, BranchPr, PrBranch};
+use crate::review_story::ReviewStoryPr;
 
 fn of_branch(
     number: u64,
@@ -152,4 +153,31 @@ async fn a_branch_is_looked_up_under_its_own_name() {
         .await
         .unwrap();
     assert_eq!(number(&found[0]), 5);
+}
+
+#[tokio::test]
+async fn the_text_of_a_pull_request_is_read_from_the_branchs_own_remotes() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "main", &[ORIGIN]);
+    let text = PullRequestText {
+        title: "Retry".into(),
+        body: "Why".into(),
+    };
+    let lookup = FakeLookup {
+        texts: HashMap::from([(7, text.clone())]),
+        ..FakeLookup::default()
+    };
+    let read = |owner: &str| {
+        let pr = ReviewStoryPr {
+            owner: owner.into(),
+            repo: "demo-repo".into(),
+            number: 7,
+        };
+        let (root, lookup) = (dir.path().to_owned(), &lookup);
+        async move { pr_text(root, "feature/x".into(), &pr, lookup).await }
+    };
+
+    assert_eq!(read("example").await, Ok(text));
+    assert!(read("stranger").await.is_err());
+    assert_eq!(lookup.calls(), ["text example/demo-repo 7"]);
 }

@@ -251,7 +251,6 @@ test("a list with nothing in it proves nothing, and one that could not be read s
   const daemon = new Daemon(FILES);
   open(daemon);
   expect(await screen.findByText("No open findings. That does not prove the change correct.")).toBeVisible();
-  expect(screen.getByText("The summary, diagrams and chapters appear here once the story is written.")).toBeVisible();
   cleanup();
 
   daemon.outside.answer = { status: "failed", failure: { kind: "other", message: "offline", retryAfterSecs: null } };

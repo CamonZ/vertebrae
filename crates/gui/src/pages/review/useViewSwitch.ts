@@ -5,10 +5,6 @@ import {
   keyHintText,
 } from "../../components/ChatWindow/chatShortcuts";
 import type { PaletteItem } from "../../components/CommandPalette/paletteModel";
-import {
-  contextScope,
-  usePaletteScope,
-} from "../../components/CommandPalette/paletteScopes";
 import { PANE_ENTRY_SELECTOR } from "../../panes/paneAttributes";
 import { isPlainKey } from "../../panes/rows";
 import { isEditableShortcutTarget } from "../../utils/keyboard";
@@ -52,7 +48,7 @@ function isSwitchKey(event: KeyboardEvent, page: HTMLElement | null) {
  * Gives the keys to the view on the page, or to the page while that loads,
  * unless something inside the view has them already.
  */
-function focusView(page: HTMLElement | null) {
+export function focusView(page: HTMLElement | null) {
   const view = page?.querySelector<HTMLElement>(PANE_ENTRY_SELECTOR);
   if (!view?.contains(document.activeElement))
     (view ?? page)?.focus({ preventScroll: true });
@@ -60,7 +56,7 @@ function focusView(page: HTMLElement | null) {
 
 /**
  * Which view the page is on, and the ways to the other: the tabs, a key and
- * the command palette. The view that opens takes the keys, however it opened.
+ * `commands` for the palette. The view that opens takes the keys, however it opened.
  */
 export function useViewSwitch({
   page,
@@ -114,23 +110,19 @@ export function useViewSwitch({
     };
   }, [enabled, page]);
 
-  usePaletteScope(page, () => {
-    if (!enabled) return [];
-    const items = VIEWS.map(
-      ({ tab: to, label }): PaletteItem => ({
-        id: `review-${to}`,
-        scope: "review",
-        label,
-        keywords: "switch view tab code diff story",
-        // The key leads to the other view, never to the one on screen.
-        ...(to !== tab && { access: { key: keyHintText(REVIEW_SWITCH_VIEW) } }),
-        run: () => {
-          switchTo(to);
-        },
-      })
-    );
-    return [contextScope("review", items)];
-  });
+  const commands = (enabled ? VIEWS : []).map(
+    ({ tab: to, label }): PaletteItem => ({
+      id: `review-${to}`,
+      scope: "review",
+      label,
+      keywords: "switch view tab code diff story",
+      // The key leads to the other view, never to the one on screen.
+      ...(to !== tab && { access: { key: keyHintText(REVIEW_SWITCH_VIEW) } }),
+      run: () => {
+        switchTo(to);
+      },
+    })
+  );
 
-  return { tab, switchTo, showCode };
+  return { tab, switchTo, showCode, commands };
 }

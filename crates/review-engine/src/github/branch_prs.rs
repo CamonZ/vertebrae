@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use vertebrae_github::{BranchPullRequest, GitHubError, RepoRef};
+use vertebrae_github::{BranchPullRequest, GitHubError, PullRequestText, RepoRef};
 use vertebrae_worktree_changes::git;
 
 use super::{
@@ -117,6 +117,26 @@ pub async fn branch_prs<L: PrLookup>(
         }))
         .await,
     )
+}
+
+/// What a branch's pull request says it is for, read from GitHub.
+pub async fn pr_text<L: PrLookup>(
+    root: PathBuf,
+    branch: String,
+    pr: &ReviewStoryPr,
+    lookup: &L,
+) -> Result<PullRequestText, GithubFailure> {
+    let context = tokio::task::spawn_blocking(move || {
+        let repo = git::repository(&root).map_err(|error| error.to_string())?;
+        let remote = publishing_remote(&repo, &branch);
+        context_of(&repo, &branch, None, remote.as_deref()).map_err(|none| none.reason)
+    })
+    .await
+    .map_err(|error| GithubFailure::other(format!("Git context task failed: {error}")))?
+    .map_err(GithubFailure::other)?;
+    let repo = context.remote(Some(&format!("{}/{}", pr.owner, pr.repo)))?;
+
+    Ok(lookup.pull_request_text(repo, u64::from(pr.number)).await?)
 }
 
 /// The pull request a branch is known to be for.

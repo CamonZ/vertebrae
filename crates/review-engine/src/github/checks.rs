@@ -8,8 +8,8 @@ use std::{collections::HashMap, future::Future, path::Path};
 use vertebrae_github::{
     BranchPullRequest, CheckCancel, CheckOutcome, CheckRerun, CheckStatus, GitHubError,
     OpenPrSearchResult, PullRequestCheck, PullRequestChecks, PullRequestChecksBatch,
-    PullRequestReviewThreads, PullRequestSummary, RateLimitStatus, RepoRef, ReviewThreadWrite,
-    WrittenReviewThread,
+    PullRequestReviewThreads, PullRequestSummary, PullRequestText, RateLimitStatus, RepoRef,
+    ReviewThreadWrite, WrittenReviewThread,
 };
 use vertebrae_worktree_changes::git;
 
@@ -298,6 +298,12 @@ pub trait PrLookup: Sync {
         number: u64,
     ) -> impl Future<Output = Result<PullRequestSummary, GitHubError>> + Send;
 
+    fn pull_request_text(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> impl Future<Output = Result<PullRequestText, GitHubError>> + Send;
+
     fn checks(
         &self,
         repo: &RepoRef,
@@ -355,6 +361,15 @@ impl PrLookup for GitHubLookup {
     ) -> Result<PullRequestSummary, GitHubError> {
         let (client, token) = self.session().await?;
         client.get_pull_request(&token, repo, number).await
+    }
+
+    async fn pull_request_text(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> Result<PullRequestText, GitHubError> {
+        let (client, token) = self.session().await?;
+        client.get_pull_request_text(&token, repo, number).await
     }
 
     async fn checks(

@@ -148,13 +148,13 @@ test("a stale story says how far the code is from it, and is fitted at once", as
   await read("Hunk 1 of 3 · 0 reviewed");
   expect(screen.getAllByText("New since the story")).not.toHaveLength(0);
 
-  await userEvent.click(button("Fit into the story"));
+  await userEvent.click(button("Update story"));
 
-  expect(await screen.findByText("Fitting the new chunks into the story…")).toBeVisible();
+  expect(await screen.findByText("Updating the story with the new chunks…")).toBeVisible();
   expect(daemon.calls("update_branch_story")).toEqual([["update_branch_story", { review_id: "r1", mode: "fit", model: STORY_MODEL }]]);
   expect(position()).toBe("Hunk 1 of 3 · 0 reviewed");
 
-  await userEvent.click(button("Stop"));
+  await userEvent.click(button("Stop writing"));
   expect(await screen.findByText("Stale story")).toBeVisible();
 });
 
@@ -163,12 +163,12 @@ test("a new story asks before it replaces the one there is", async () => {
   daemon.tell({ Spinning: [0, 1, 2] }, { stale: { new: 0, changed: 1, gone: 0 } });
   open(daemon);
   await read("Hunk 1 of 3 · 0 reviewed");
-  await userEvent.click(button("Write a new story"));
+  await userEvent.click(button("Rewrite story"));
   expect(screen.getByText("Replace the story? Every chunk is read again. Findings, discussions and reviewed marks stay.")).toBeVisible();
   await userEvent.click(button("Cancel"));
   expect(daemon.calls("update_branch_story")).toHaveLength(0);
 
-  await userEvent.click(button("Write a new story"));
+  await userEvent.click(button("Rewrite story"));
   await userEvent.click(button("Replace story"));
   expect(await screen.findByText("Writing a new story. The one below stays until it is done.")).toBeVisible();
   expect(daemon.calls("update_branch_story")[0]?.[1]).toMatchObject({ mode: "rewrite" });
@@ -189,7 +189,7 @@ test("a review without a story offers one, and says why it cannot be begun", asy
   const daemon = new Daemon(FILES);
   daemon.failing.set("update_branch_story", "the branch is not checked out");
   open(daemon);
-  await userEvent.click(await screen.findByRole("button", { name: "Write the story" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Write story" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("the branch is not checked out");
 });
 

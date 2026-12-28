@@ -11,7 +11,7 @@ import { queryClient } from "../../query/queryClient";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { useProjectScopeStore } from "../../stores/projectSelection";
 import { useUIStore } from "../../stores/uiStore";
-import { CATALOG, check, NO_STORY, pullRequest, STORY_MODEL } from "../../test/fakeReviews";
+import { CATALOG, check, NO_STORY, pullRequest } from "../../test/fakeReviews";
 import { placeElement, simulateLayout } from "../../test/paneDesk";
 import { testProjectScope } from "../../test/projectScope";
 import { NewReviewPage } from "./NewReviewPage";
@@ -286,7 +286,7 @@ describe("New review", () => {
 
     await userEvent.click(await button("their-work"));
     expect(await (await rowOf("their-work")).findByRole("status")).toHaveTextContent("Checking out the branch…");
-    await waitFor(() => { expect(daemon.openReview).toHaveBeenCalledWith("project-a", { branch: "their-work", remote: "origin", story: { model: STORY_MODEL } }); });
+    await waitFor(() => { expect(daemon.openReview).toHaveBeenCalledWith("project-a", { branch: "their-work", remote: "origin" }); });
     await userEvent.click(await button("local-work"));
     expect(daemon.openReview).toHaveBeenCalledTimes(1);
 
