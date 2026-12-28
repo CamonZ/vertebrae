@@ -10,7 +10,7 @@ import {
   walkSteps,
 } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
 import { required } from "../../test/required";
-import { lineAfterMove, stepAfterMove } from "./reviewPlace";
+import { cursorAfterMove, lineAfterMove, stepAfterMove } from "./reviewPlace";
 
 /** A chunk of a file: its changed text, with `context` lines around it. */
 interface Chunk {
@@ -173,4 +173,60 @@ test("a line of a chunk that changed has nowhere to go", () => {
   const before = walkOf([{ path: "a.rs", text: "x", context: 1 }], 3);
   const after = walkOf([{ path: "a.rs", text: "y", context: 1 }], 3);
   expect(lineAfterMove(before, { path: "a.rs", side: "new", line: 3 }, after)).toBeNull();
+});
+
+/** One file's hunk at `start`, by its rows as a patch writes them. */
+function hunkWalk(...hunks: [start: number, rows: string[]][]) {
+  const patch = [
+    "diff --git a/a.rs b/a.rs",
+    "--- a/a.rs",
+    "+++ b/a.rs",
+    ...hunks.flatMap(([start, rows]) => [
+      `@@ -${String(start)},${String(rows.filter((row) => !row.startsWith("+")).length)} +${String(start)},${String(rows.filter((row) => !row.startsWith("-")).length)} @@`,
+      ...rows,
+    ]),
+  ].join("\n");
+  const file: WorktreeChange = {
+    path: "a.rs", old_path: null, status: "modified", marker: null, totals: { additions: 1, deletions: 1, binary_files: 0 }, patch: `${patch}\n`,
+  };
+  return walkSteps([file], [parsePatch(file.patch)[0]], () => null);
+}
+const onNew = (line: number) => ({ path: "a.rs", side: "new" as const, line });
+const onOld = (line: number) => ({ path: "a.rs", side: "old" as const, line });
+
+test("the line cursor stays on its line in a chunk edited around it, else goes to what replaced it", () => {
+  const before = hunkWalk([10, [" a", "-old", "+x", "+y", " b"]]);
+
+  // Above it a line was added: 12 is y, and now 13.
+  expect(cursorAfterMove(before, onNew(12), hunkWalk([10, [" a", "-old", "+x", "+z", "+y", " b"]]))).toEqual(onNew(13));
+  // Its line is in the second of the two chunks this one became.
+  expect(cursorAfterMove(before, onNew(12), hunkWalk([10, [" a", "-old", "+x"]], [30, ["+y", " b"]]))).toEqual(onNew(30));
+  expect(cursorAfterMove(before, onOld(11), hunkWalk([20, [" a", "-old", "+w", " b"]]))).toEqual(onOld(21));
+  // Its line is gone.
+  expect(cursorAfterMove(before, onNew(12), hunkWalk([10, [" a", "-old", "+x", " b"]]))).toEqual(onOld(11));
+  expect(cursorAfterMove(before, onNew(12), [])).toBeNull();
+});
+
+test("the line cursor moves with the chunk beside it when it is on a line between chunks", () => {
+  const rows = [" a", "-old", "+x", " b"];
+  expect(cursorAfterMove(hunkWalk([10, rows]), onNew(7), hunkWalk([15, rows]))).toEqual(onNew(12));
+  expect(cursorAfterMove(hunkWalk([10, rows]), onNew(7), hunkWalk([15, [" a", "+other"]]))).toEqual(onNew(16));
+});
+
+test("the line cursor is on the same row of a chunk that only moved", () => {
+  hegel.test((tc) => {
+    const chunk = { path: "a.rs", text: "x", context: tc.draw(int(0, 3)) };
+    const before = walkOf([chunk], 3);
+    const after = walkOf([{ path: "a.rs", text: "above", context: 1 }, chunk], tc.draw(int(1, 9)));
+    const from = required(before[0]);
+    const to = required(after[1]);
+    const index = tc.draw(int(0, from.rows.length - 1));
+    const { oldLine, newLine } = required(from.rows[index]);
+    const at = newLine === null ? onOld(required(oldLine)) : onNew(newLine);
+
+    const moved = required(to.rows[index]);
+    expect(cursorAfterMove(before, at, after)).toEqual(
+      newLine === null ? onOld(required(moved.oldLine)) : onNew(required(moved.newLine))
+    );
+  });
 });

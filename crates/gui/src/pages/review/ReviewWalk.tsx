@@ -2,8 +2,11 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
+  useEffect,
   useMemo,
   useRef,
+  type FocusEvent,
   type KeyboardEvent,
   type Ref,
 } from "react";
@@ -31,25 +34,20 @@ import {
 import { SegmentedControl } from "../../components/molecules/SegmentedControl";
 import { DIFF_COMMENT_KEYS } from "../../components/ChatWindow/chatShortcuts";
 import type { CodeSelection } from "../../components/ChatWindow/selectionDiscussions";
+import { SelectionDiscussionContext } from "../../components/ChatWindow/selectionDiscussionState";
 import { paneEntry } from "../../panes/paneAttributes";
 import { isPlainKey } from "../../panes/rows";
 import { isEditableShortcutTarget } from "../../utils/keyboard";
-import {
-  carryCursor,
-  clearCursor,
-  cursorKey,
-  focusDiff,
-  placeCursor,
-} from "./lineCursor";
+import { cursorKey, cursorOf, focusDiff, placeCursor } from "./lineCursor";
 import {
   DiscussionWithoutLines,
   ReviewDiscussionList,
 } from "./ReviewDiscussionList";
-import { revisionSnapshot, stepOf } from "./discussionPlaces";
+import { stepOf } from "./discussionPlaces";
 import { FindingCard } from "./FindingCard";
 import { findingNotes } from "./findings";
 import type { Revision } from "./revision";
-import { hasLineKeys, scrollDiff } from "./scrollKeys";
+import { DIFF, hasLineKeys, scrollDiff } from "./scrollKeys";
 import type { ToldStory } from "./story";
 import { useReadingFocus } from "./useReadingFocus";
 import { useReviewMarks } from "./useReviewMarks";
@@ -129,6 +127,60 @@ const storyRenders = (told: ToldStory) => ({
   renderStepNote: (step: WalkStep) => <StoryStepWhy walk={told} step={step} />,
 });
 
+/** Says that the diff is drawn, which loads apart from what is around it. */
+function Drawn({ onDrawn }: { onDrawn: () => void }) {
+  const latest = useRef(onDrawn);
+  latest.current = onDrawn;
+  useEffect(() => { latest.current(); }, []);
+
+  return null;
+}
+
+/** The code opens on a line, and so does a chunk that takes the place of one without lines. */
+function useStartOnLine(reviewId: string, step: WalkStep | null, revision: Revision) {
+  const start = useRef<() => void>(() => undefined);
+  start.current = () => {
+    if (step && !cursorOf(reviewId)) placeCursor(reviewId, step.anchor, revision);
+  };
+  const content = step?.fingerprint;
+  useEffect(() => { start.current(); }, [content]);
+}
+
+/** `c` where the diff does not hear it: in the file list, or on a button. */
+const isAskFromBeside = ({ key, target }: KeyboardEvent) =>
+  key === DISCUSS_KEY && !isEditableShortcutTarget(target) && !hasLineKeys(target);
+
+/** ↑ in the diff on a file without lines, above which are only others: no line to go to. */
+const isAboveLines = ({ key, target }: KeyboardEvent, step: WalkStep | null) =>
+  key === "ArrowUp" && step?.kind === "whole_file" && target instanceof Element && target.matches(DIFF);
+
+/** The line keys the diff leaves: `c` from beside it, and ↑ with no line above. */
+function takeLineKeys(event: KeyboardEvent, step: WalkStep | null, ask: () => void) {
+  if (event.defaultPrevented || !isPlainKey(event)) return;
+  const isAsk = isAskFromBeside(event);
+  if (!isAsk && !isAboveLines(event, step)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (isAsk && !event.repeat) ask();
+}
+
+/** Calls back when a discussion closed, or was deleted, and took the focus with it. */
+function useDiscussionLeft(onFocusLost: () => void) {
+  const activeId = useContext(SelectionDiscussionContext)?.activeId ?? null;
+  const lost = useRef(onFocusLost);
+  lost.current = onFocusLost;
+
+  useEffect(() => {
+    if (activeId === null) return;
+    return () => {
+      requestAnimationFrame(() => {
+        const { activeElement } = document;
+        if (!activeElement || activeElement === document.body) lost.current();
+      });
+    };
+  }, [activeId]);
+}
+
 /** The shipped chunk walk over one review: its queue, diff, moves and marks. */
 export function ReviewWalk({
   detail,
@@ -146,18 +198,13 @@ export function ReviewWalk({
     reading;
   const told = order === "story" ? story : null;
   const { root, changes, parsed, steps } = revision;
-  const snapshot = useMemo(() => revisionSnapshot(revision), [revision]);
   const cursor = useMemo(() => cursorKey(reviewId), [reviewId]);
-  const goToStep = (step: WalkStep) => {
-    goTo(step);
-    carryCursor(reviewId, step, snapshot);
-  };
   const marks = useReviewMarks(detail, steps);
   const walk = useHunkWalk({
     steps,
     order: told?.order ?? null,
     place,
-    goTo: goToStep,
+    goTo,
     marks,
   });
   const { step } = walk;
@@ -173,7 +220,16 @@ export function ReviewWalk({
     [root, changes]
   );
 
+  /** The walk's keys are the diff's, once that is drawn. */
   const focusWalk = () => { section.current?.focus({ preventScroll: true }); };
+  const handToDiff = ({ target, currentTarget }: Pick<FocusEvent<HTMLElement>, "target" | "currentTarget">) => {
+    if (target === currentTarget) focusDiff(currentTarget);
+  };
+  useDiscussionLeft(focusWalk);
+
+  const ask = useRef<(() => void) | null>(null);
+  useStartOnLine(reviewId, step, revision);
+
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     handleChangesKeyDown(event, {
       fileList: fileList.current,
@@ -184,24 +240,9 @@ export function ReviewWalk({
       walk,
     });
     scrollDiff(event);
-    if (
-      event.key !== DISCUSS_KEY ||
-      event.defaultPrevented ||
-      !isPlainKey(event) ||
-      isEditableShortcutTarget(event.target) ||
-      hasLineKeys(event.target) ||
-      !placeCursor(reviewId, step, snapshot)
-    )
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    focusDiff(event.currentTarget);
+    takeLineKeys(event, step, () => { ask.current?.(); });
   };
 
-  const backToWalk = () => {
-    clearCursor(reviewId);
-    focusWalk();
-  };
   const showLines = (lines: CodeSelection) => {
     const holding = stepOf(steps, lines);
     const { path, side, endLine: line } = lines;
@@ -216,6 +257,7 @@ export function ReviewWalk({
       {...paneEntry}
       data-focus-halo="none"
       className="review-walk"
+      onFocus={handToDiff}
       onKeyDownCapture={onKeyDownCapture}
     >
       <aside className="changes-files-panel">
@@ -233,7 +275,7 @@ export function ReviewWalk({
             The reviewed mark was not saved: {marks.error.message}
           </p>
         )}
-        <DiscussionWithoutLines />
+        <DiscussionWithoutLines onClosed={focusWalk} />
         <HunkWalk
           walk={walk}
           controls={
@@ -257,10 +299,17 @@ export function ReviewWalk({
                 loadSides={loadSides}
                 viewportRef={viewport}
                 chatChanges={cursor}
-                onExit={backToWalk}
+                askRef={ask}
+                onExit={focusWalk}
                 github={comments.diff}
                 onLinesShown={comments.onLinesShown}
                 notes={{ byPath: notesByPath, render: renderFinding }}
+              />
+              <Drawn
+                onDrawn={() => {
+                  const { current: walkSection } = section;
+                  if (walkSection && document.activeElement === walkSection) focusDiff(walkSection);
+                }}
               />
             </Suspense>
           </div>

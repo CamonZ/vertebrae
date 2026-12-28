@@ -13,15 +13,6 @@ const ROW = "data-review-discussion";
 
 const inPlace = ({ status }: SelectionThread) => status.kind === "inline";
 
-function focusRow(id: string) {
-  // The card is gone on the next render, and the focus with it.
-  requestAnimationFrame(() => {
-    document
-      .querySelector<HTMLElement>(`[${ROW}="${CSS.escape(id)}"]`)
-      ?.focus();
-  });
-}
-
 /** Every discussion of the review, those whose code is gone included. */
 export function ReviewDiscussionList({
   onShow,
@@ -57,7 +48,8 @@ export function ReviewDiscussionList({
       {anchorError && <p role="alert">{anchorError}</p>}
       {threads.length === 0 ? (
         <p>
-          <kbd>c</kbd> picks a line, <kbd>c</kbd> again asks about it.
+          <kbd>↑</kbd> <kbd>↓</kbd> move over the lines, <kbd>c</kbd> asks about
+          one.
         </p>
       ) : (
         <ul>
@@ -98,7 +90,7 @@ export function ReviewDiscussionList({
 }
 
 /** The open discussion when the diff has no line to draw it on. */
-export function DiscussionWithoutLines() {
+export function DiscussionWithoutLines({ onClosed }: { onClosed: () => void }) {
   const discussion = useContext(SelectionDiscussionContext);
   const thread = discussion?.threads.find(
     ({ id }) => id === discussion.activeId
@@ -111,9 +103,7 @@ export function DiscussionWithoutLines() {
         key={thread.id}
         thread={thread}
         discussion={discussion}
-        onClosed={() => {
-          focusRow(thread.id);
-        }}
+        onClosed={onClosed}
       />
     </div>
   );

@@ -28,30 +28,12 @@ afterEach(() => {
   seen.scrollTo.mockReset();
 });
 
-test("c picks the chunk's line, the arrows move it, and c again asks there", async () => {
-  const daemon = new Daemon(FILES);
-  const user = userEvent.setup();
-  open(daemon);
-  const diff = await reading();
-
-  await user.keyboard("c");
-  expect(diff).toHaveFocus();
-  expect(seen.selected).toEqual(line("a.rs", 1, "deletions"));
-  await user.keyboard("{ArrowDown}");
-  expect(seen.selected).toEqual(line("a.rs", 1));
-  await user.keyboard("{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}");
-  expect(seen.selected).toEqual(line("b.rs", 1, "deletions"));
-  await user.keyboard("{Escape}");
-  expect(seen.selected).toBeNull();
-  expect(screen.getByRole("region", { name: "Changes" })).toHaveFocus();
-});
-
 test("the key that switches the view is typed in a comment and in a discussion", async () => {
   const daemon = new Daemon(FILES);
   const user = userEvent.setup();
   open(daemon);
   await reading();
-  await user.keyboard("cc");
+  await user.keyboard("c");
   const comment = await screen.findByRole("textbox");
   await user.type(comment, "see here");
   expect(comment).toHaveValue("see here");
@@ -64,11 +46,11 @@ test("the key that switches the view is typed in a comment and in a discussion",
   expect(screen.getByRole("radio", { name: /^Changes/ })).toBeChecked();
 });
 
-test("coming back to lines being picked, the arrows go on from the line", async () => {
+test("coming back to the code, the arrows go on from the line", async () => {
   const user = userEvent.setup();
   open(new Daemon(FILES));
   await reading();
-  await user.keyboard("c{ArrowDown}");
+  await user.keyboard("{ArrowDown}");
   expect(seen.selected).toEqual(line("a.rs", 1));
 
   await user.keyboard("e");
@@ -141,7 +123,7 @@ test("a discussion follows its lines, and is listed when they are gone", async (
   const card = await screen.findByRole("region", { name: "Selection discussion" });
   expect(within(card).getByLabelText("Original selected code")).toHaveTextContent("old");
   await user.keyboard("{Escape}");
-  await waitFor(() => { expect(within(list()).getByRole("button", { name: /Why old/ })).toHaveFocus(); });
+  await waitFor(() => { expect(screen.getByRole("group", { name: "Code diff selection" })).toHaveFocus(); });
 });
 
 test("after a restart a discussion goes on with its own conversation", async () => {
@@ -179,6 +161,9 @@ test("deleting a discussion takes its conversation; one deleted elsewhere goes t
 
   await user.click(screen.getByRole("button", { name: /^Delete discussion/ }));
   await waitFor(() => { expect(within(list()).queryByRole("button")).toBeNull(); });
+  await waitFor(() => { expect(screen.getByRole("group", { name: "Code diff selection" })).toHaveFocus(); });
+  await user.keyboard("{ArrowDown}");
+  expect(seen.selected).toEqual(line("a.rs", 1));
   expect(daemon.discussions).toEqual([]);
   expect(useChatStore.getState().sessions).toEqual({});
 
@@ -195,7 +180,7 @@ test("a branch that is not checked out says why nothing can be asked", async () 
   daemon.worktree = null;
   open(daemon);
   await reading();
-  await userEvent.keyboard("cc");
+  await userEvent.keyboard("c");
 
   expect(await screen.findByText("feature/x is not checked out. Check it out to ask.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
@@ -205,7 +190,7 @@ test("a provider that could change code is not asked", async () => {
   useLocalChatDefaultsStore.setState({ defaultProvider: { id: "grok", harness: "acp" } });
   open(new Daemon(FILES));
   await reading();
-  await userEvent.keyboard("cc");
+  await userEvent.keyboard("c");
 
   expect(await screen.findByText(/cannot be kept from changing code/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
@@ -217,7 +202,7 @@ test("a question that could not be asked keeps its text and says why", async () 
   const user = userEvent.setup();
   open(daemon);
   await reading();
-  await user.keyboard("cc");
+  await user.keyboard("c");
   const input = await screen.findByRole("textbox", { name: "New selection discussion" });
   await user.type(input, "Why?");
   await waitFor(() => { expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled(); });
@@ -228,11 +213,10 @@ test("a question that could not be asked keeps its text and says why", async () 
   act(() => { input.focus(); });
 });
 
-test("a story that lands on someone picking lines leaves them there", async () => {
+test("a story that lands on someone reading lines leaves them there", async () => {
   const daemon = new Daemon(FILES);
   open(daemon);
   await reading();
-  await userEvent.keyboard("c");
 
   daemon.tell({ Spinning: [2, 0, 1] });
   daemon.push("updated");

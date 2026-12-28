@@ -124,7 +124,7 @@ test("the palette opens on this review, and shows the key that leads to the othe
     "true"
   );
   const items = screen.getAllByRole("option").map((item) => item.textContent);
-  expect(items).toEqual(["Go to Explainer", "Go to Changese"]);
+  expect(items).toEqual(["Go to Explainer", "Go to Changese", "New review"]);
 });
 
 test("a review without changes has no other view to go to", async () => {

@@ -19,7 +19,6 @@ import { worktreeHome, type ReviewSurface } from "../components/thread/toolChang
 import {
   DIFF_CURSOR_HOST_ATTRIBUTE,
   gapScrollPoint,
-  type CursorView,
   type DiffCursor,
   type DiffLayout,
   type GapCursor,
@@ -38,6 +37,7 @@ import {
   type RevealingGap,
   type ReviewDiffAnnotation,
 } from "./diffCommentsHelpers";
+import { cursorViewOf, leavingFile } from "./cursorView";
 
 export type { DiffSelection, ReviewDiffAnnotation };
 
@@ -47,7 +47,8 @@ export interface DiffCommentsApi {
   openComposer: (path: string, range: SelectedLineRange) => void;
   selectedLinesFor: (path: string) => SelectedLineRange | null;
   onSelectionChange: (path: string, range: SelectedLineRange | null) => void;
-  clearInteraction: (path: string) => void;
+  /** A file is being folded: what was open on its lines closes, and the cursor goes on past it. */
+  leaveFile: (path: string) => void;
   keyboardProps: HTMLAttributes<HTMLDivElement> & { ref: RefObject<HTMLDivElement | null> };
   renderAnnotation: (annotation: { metadata: ReviewAnnotation }) => ReactNode;
   commentedRangesFor: (path: string) => readonly CommentedRange[];
@@ -61,6 +62,8 @@ export interface DiffCursorOptions {
   page?: (direction: -1 | 1, extend: boolean) => void;
   context?: (path: string) => FileContext | undefined;
   onRevealGap?: (path: string, gap: number, reveal: GapReveal) => void;
+  folded?: (path: string) => boolean;
+  /** Who holds the cursor, when it is not this view. It then outlives what is asked at it. */
   selectionState?: readonly [DiffSelection | null, Dispatch<SetStateAction<DiffSelection | null>>];
   marks?: (path: string) => readonly { side: SelectionSide; line: number }[];
   onOpenAt?: (path: string, side: SelectionSide, line: number) => boolean;
@@ -81,7 +84,7 @@ function buildCommentHome(
 
 function deriveCursorMeta(cursor: DiffCursorOptions) {
   const layout = cursor.layout ?? "unified";
-  const view: CursorView = cursor.onRevealGap && cursor.context ? { layout, context: cursor.context } : { layout };
+  const view = cursorViewOf(layout, cursor);
   const optionalHandlers = {
     ...(cursor.onExit ? { onExit: cursor.onExit } : {}),
     ...(cursor.page ? { page: cursor.page } : {}),
@@ -172,6 +175,7 @@ export function useDiffComments(
   const currentDraft = useRef(draft);
   currentDraft.current = draft;
   const ownSelection = useState<DiffSelection | null>(null);
+  const isHeld = cursor.selectionState !== undefined;
   const [selection, setSelection] = cursor.selectionState ?? ownSelection;
   const [gapCursor, setGapCursor] = useState<GapCursor | null>(null);
   const [revealing, setRevealing] = useState<RevealingGap | null>(null);
@@ -228,21 +232,10 @@ export function useDiffComments(
     [files, home, discussion, draft, setSelection],
   );
 
-  const clearInteraction = useCallback(
-    (path: string) => {
-      setDraft((c) => (c?.path === path ? null : c));
-      setSelection((c) => (c?.path === path ? null : c));
-      setGapCursor((c) => (c?.path === path ? null : c));
-      ignoreSelection.current = false;
-      if (sharedSelection?.path === path) discussion?.select(null);
-    },
-    [sharedSelection, discussion, setSelection],
-  );
-
   const onExit = cursor.onExit;
   const renderAnnotation = useCallback(
     (annotation: { metadata: ReviewAnnotation }): ReactNode => {
-      const clearDraft = () => { setSelection(null); discussion?.select(null); setDraft(null); };
+      const clearDraft = () => { if (!isHeld) setSelection(null); discussion?.select(null); setDraft(null); };
       const clearStarted = (started: boolean) => { if (started && currentDraft.current === draft) clearDraft(); };
       return (
         <DiffCommentThread
@@ -262,7 +255,7 @@ export function useDiffComments(
         />
       );
     },
-    [review, draft, discussion, onExit, setSelection],
+    [review, draft, discussion, onExit, isHeld, setSelection],
   );
 
   // A cursor placed from outside (`selectionState`) leaves the gap it was on.
@@ -293,6 +286,17 @@ export function useDiffComments(
     if (near) cursor.onCursorMove?.(next.path, near.line, near.side);
   };
 
+  const leaveFile = (path: string) => {
+    if (draft?.path === path) setDraft(null);
+    ignoreSelection.current = false;
+    if (currentCursor?.path === path) {
+      const { selection: next, gap, anchor: at } = leavingFile(files, view, currentCursor, home);
+      setSelection(next);
+      setGapCursor(gap);
+      discussion?.select(at);
+    } else if (sharedSelection?.path === path) discussion?.select(null);
+  };
+
   returnToAnchor.current = (closedAnchor) => {
     moveTo({
       kind: "line",
@@ -317,7 +321,7 @@ export function useDiffComments(
   });
 
   return {
-    keyboardProps, clearInteraction, enabled: review !== null, annotationsFor,
+    keyboardProps, leaveFile, enabled: review !== null, annotationsFor,
     openComposer, selectedLinesFor, onSelectionChange, renderAnnotation, commentedRangesFor, gapCursor,
   };
 }

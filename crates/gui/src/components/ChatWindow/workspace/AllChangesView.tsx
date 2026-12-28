@@ -1,5 +1,5 @@
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CodeView, WorkerPoolContext, type CodeViewAnnotationArgs, type CodeViewDiffItem, type CodeViewHandle } from "@pierre/diffs/react";
 import type { CodeViewItem, CodeViewRenderedItem, SelectedLineRange } from "@pierre/diffs";
 import type { WorktreeChange } from "../../../bindings";
@@ -24,7 +24,7 @@ import { useSemanticMode } from "./useSemanticMode";
 import { GITHUB_MARKERS_CSS } from "./githubReview/markers";
 import { GithubAnnotationThreads, GithubOutdatedPill } from "./githubReview/GithubThreadCard";
 import { githubCursorStops, paintGithubMarkers, useReportShownLines, withGithubAnnotations, withLineNotes, type LineNote } from "./githubReview/diffAnnotations";
-import type { LineShown } from "./githubReview/model";
+import type { LineShown, ThreadMarker } from "./githubReview/model";
 import { exposeViewportAnchor, type ViewportAnchor } from "./viewportAnchor";
 import type { GithubDiffThreads } from "./githubReview/useReviewController";
 import { GithubReviewModelContext } from "./githubReview/includeThreads";
@@ -56,6 +56,8 @@ export interface AllChangesViewProps {
   onLinesShown?: (shown: LineShown) => void;
   notes?: LineNotes | null;
   viewportRef?: RefObject<(() => ViewportAnchor | null) | null>;
+  /** Set to what `c` does on the diff, for when the keys are elsewhere. */
+  askRef?: RefObject<(() => void) | null>;
 }
 
 const NO_CHANGES: ChangesKey = { sessionId: "", worktreePath: "" };
@@ -281,6 +283,7 @@ export default function AllChangesView({
   onLinesShown,
   notes = null,
   viewportRef,
+  askRef,
 }: AllChangesViewProps): ReactNode {
   const options = usePierreDiffOptions();
   const [handFolds, setHandFolds] = useState<ReadonlyMap<string, "folded" | "open">>(new Map());
@@ -329,13 +332,7 @@ export default function AllChangesView({
     for (const id of itemVersions.current.keys()) if (!itemPaths.has(id)) itemVersions.current.delete(id);
   }, [files, itemPaths]);
 
-  const patchFiles = useMemo(
-    () => parsedPatches.flatMap((result, i) => {
-      const path = files.at(i)?.path;
-      return path !== undefined && collapsedPaths.has(path) ? [] : result.reviewFiles;
-    }),
-    [parsedPatches, files, collapsedPaths]
-  );
+  const patchFiles = useMemo(() => parsedPatches.flatMap(({ reviewFiles }) => reviewFiles), [parsedPatches]);
 
   const contentsFor = useCallback((path: string) => changeFileFor(path)?.contents ?? null, [changeFileFor]);
   const gaps = useChangeGaps({ patches: patchesByPath, contentsFor, enabled: gapsEnabled, viewRef });
@@ -352,6 +349,7 @@ export default function AllChangesView({
       pageChanges(viewRef.current, containerRef.current, direction, (line) => { placeCursor(line, extend); });
     },
     context: gapContext,
+    folded: (path) => collapsedPaths.has(path),
     onRevealGap: (path, hunkIndex, direction) => { gaps.reveal(path, hunkIndex, direction); },
     ...(chatChanges ? { selectionState: heldCursor } : {}),
     ...githubCursorStops(github),
@@ -366,9 +364,19 @@ export default function AllChangesView({
 
   const scrollerFocus = useScrollerFocusHandoff(containerRef, review.enabled);
   const { annotationsFor, openComposer, gapCursor, commentedRangesFor } = review;
+  const [cursorLine] = heldCursor;
+  useImperativeHandle(askRef, () => () => { if (cursorLine) openComposer(cursorLine.path, cursorLine.range); }, [cursorLine, openComposer]);
 
-  const gutterState = useRef({ pathOf, github });
-  gutterState.current = { pathOf, github };
+  // A marker takes the cursor to its line, as a press on the line does.
+  const markedGithub = github && {
+    ...github,
+    toggleMarker: (marker: ThreadMarker) => {
+      placeCursor({ id: marker.path, line: marker.line, side: marker.side }, false);
+      github.toggleMarker(marker);
+    },
+  };
+  const gutterState = useRef({ pathOf, github: markedGithub });
+  gutterState.current = { pathOf, github: markedGithub };
   const paintGutter = useCallback((item: CodeViewRenderedItem<ReviewAnnotation, undefined>, rendered = false) => {
     const root = item.element.shadowRoot;
     if (item.type !== "diff" || !root) return;
@@ -404,8 +412,8 @@ export default function AllChangesView({
   const [dismissedEvidence, setDismissedEvidence] = useState<number | null>(null);
   const placeCursor = (to: DiffLine, extend: boolean) => {
     const path = pathOf(to.id);
-    const cur = viewRef.current?.getInstance()?.getSelectedLines();
-    const range: SelectedLineRange = extend && cur?.id === to.id
+    const cur = extend ? viewRef.current?.getInstance()?.getSelectedLines() : null;
+    const range: SelectedLineRange = cur?.id === to.id
       ? { start: cur.range.start, ...(cur.range.side ? { side: cur.range.side } : {}), end: to.line, endSide: to.side }
       : { start: to.line, end: to.line, side: to.side };
     setDismissedEvidence(jumpTarget?.nonce ?? null);
@@ -456,7 +464,7 @@ export default function AllChangesView({
   useChangesJumpEffect(jumpTarget, itemPaths, collapsedPaths, expandPath, viewRef, containerRef, jumpHeader);
 
   const foldPath = (path: string) => {
-    review.clearInteraction(path);
+    review.leaveFile(path);
     setHandFolds((cur) => new Map(cur).set(path, "folded"));
   };
 
@@ -506,6 +514,8 @@ export default function AllChangesView({
             {...(review.enabled
               ? {
                   onSelectedLinesChange: (next) => {
+                    // A second press on the cursor's line number would drop a cursor that is always there.
+                    if (!next && chatChanges) return;
                     setDismissedEvidence(jumpTarget?.nonce ?? null);
                     review.onSelectionChange(next ? pathOf(next.id) : "", next ? next.range : null);
                   },
@@ -533,7 +543,7 @@ export default function AllChangesView({
                   renderCodeViewHeader: () => (
                     <div className="changes-fallbacks">
                       {fallbacks.map(({ file, text }) => (
-                        <p key={file.path} tabIndex={-1} data-changes-path={file.path} className="changes-file-fallback" {...{ [FALLBACK_ATTRIBUTE]: file.path }}>
+                        <p key={file.path} tabIndex={-1} data-changes-path={file.path} className="changes-file-fallback" {...{ [FALLBACK_ATTRIBUTE]: file.path, [DIFF_CURSOR_ENTRY_ATTRIBUTE]: file.path }}>
                           <span className="font-mono">{file.path}</span>
                           <span>{text}</span>
                         </p>

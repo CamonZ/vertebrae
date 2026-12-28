@@ -1,61 +1,94 @@
 import { captureCodeSelection } from "../../components/ChatWindow/selectionDiscussions";
-import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
-import {
-  worktreeHome,
-  type WorktreeSnapshot,
-} from "../../components/thread/toolChange/diffComments";
+import type { WalkPlace } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
+import { worktreeHome } from "../../components/thread/toolChange/diffComments";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../../components/thread/toolChange/diffCursor";
 import { canonicalPath } from "../../components/thread/toolChange/diffLineMapper";
+import type { DiffCursor } from "../../stores/panels";
 import { changesCursor, type ChangesKey } from "../../stores/uiSelectors";
 import { useUIStore } from "../../stores/uiStore";
+import { revisionSnapshot } from "./discussionPlaces";
 import { discussionsOf } from "./discussionSessions";
+import type { Revision } from "./revision";
 
-/** The diff's line cursor: where `c` asks, and ↑/↓ go on from. */
+/** Lines on one side of a file; one line unless `endLine` says otherwise. */
+export type LinePlace = WalkPlace & { endLine?: number };
+
+/** The diff's line cursor: where ↑/↓ go on from, and `c` asks. */
 export const cursorKey = (reviewId: string): ChangesKey => ({
   sessionId: `review:${reviewId}`,
   worktreePath: "",
 });
 
-/** Put the cursor on a step's first changed line; false when it has none. */
-export function placeCursor(
-  reviewId: string,
-  step: WalkStep | null,
-  snapshot: WorktreeSnapshot
-): boolean {
-  const { path, line, side } = step?.anchor ?? {};
-  const file = snapshot.files.find((each) => canonicalPath(each) === path);
-  if (path === undefined || line === undefined || !file) return false;
+export const cursorOf = (reviewId: string) =>
+  changesCursor(cursorKey(reviewId));
 
-  const column =
-    side === "old" ? ("deletions" as const) : ("additions" as const);
-  const range = { start: line, end: line, side: column };
+const columnOf = (side: WalkPlace["side"]) =>
+  side === "old" ? ("deletions" as const) : ("additions" as const);
+const sideOf = (column: "deletions" | "additions" | undefined) =>
+  column === "deletions" ? ("old" as const) : ("new" as const);
+
+function saveCursor(reviewId: string, cursor: DiffCursor) {
   const { sessionId, worktreePath } = cursorKey(reviewId);
-  useUIStore
-    .getState()
-    .saveChanges(sessionId, worktreePath, { cursor: { path, range } });
-  discussionsOf(reviewId).select(
-    captureCodeSelection(file, range, worktreeHome(snapshot))
-  );
-  return true;
+  useUIStore.getState().saveChanges(sessionId, worktreePath, { cursor });
 }
 
-/** Take the cursor, when lines are being picked, along to another step. */
-export function carryCursor(
+/** Put the cursor on a place of a revision, or take it away where there is no line. */
+export function placeCursor(
   reviewId: string,
-  step: WalkStep,
-  snapshot: WorktreeSnapshot
+  { path, line, side, endLine = line }: LinePlace,
+  revision: Revision
 ) {
-  if (
-    changesCursor(cursorKey(reviewId)) &&
-    !placeCursor(reviewId, step, snapshot)
-  )
+  if (line === undefined || endLine === undefined) {
     clearCursor(reviewId);
+    return;
+  }
+  const range = { start: line, end: endLine, side: columnOf(side) };
+  const snapshot = revisionSnapshot(revision);
+  const file = snapshot.files.find((each) => canonicalPath(each) === path);
+  saveCursor(reviewId, { path, range });
+  discussionsOf(reviewId).select(
+    file ? captureCodeSelection(file, range, worktreeHome(snapshot)) : null
+  );
 }
 
 export function clearCursor(reviewId: string) {
-  const { sessionId, worktreePath } = cursorKey(reviewId);
-  useUIStore.getState().saveChanges(sessionId, worktreePath, { cursor: null });
+  saveCursor(reviewId, null);
   discussionsOf(reviewId).select(null);
+}
+
+/** The line the cursor is on: of several picked, the one ↑/↓ go on from. */
+export function lineOf({ path, range }: NonNullable<DiffCursor>) {
+  return { path, line: range.end, side: sideOf(range.endSide ?? range.side) };
+}
+
+/** Where the lines picked begin; the cursor's own line when it is one. */
+export function firstLineOf({ path, range }: NonNullable<DiffCursor>) {
+  return { path, line: range.start, side: sideOf(range.side) };
+}
+
+/** Whether the cursor is on one line, and that line is `place`. */
+export function isOn(cursor: NonNullable<DiffCursor>, place: WalkPlace) {
+  const { path, line, side } = lineOf(cursor);
+  return (
+    path === place.path &&
+    line === place.line &&
+    side === (place.side ?? "new") &&
+    cursor.range.start === cursor.range.end
+  );
+}
+
+/** Calls back with each line the cursor comes to, whatever moved it. */
+export function onCursorMoved(
+  reviewId: string,
+  moved: (cursor: NonNullable<DiffCursor>) => void
+) {
+  let last = cursorOf(reviewId);
+  return useUIStore.subscribe(() => {
+    const cursor = cursorOf(reviewId);
+    if (cursor === last) return;
+    last = cursor;
+    if (cursor) moved(cursor);
+  });
 }
 
 export const focusDiff = (page: HTMLElement) =>

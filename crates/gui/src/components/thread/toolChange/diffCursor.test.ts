@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cursorPast,
   cursorSide,
   gapScrollPoint,
   lineCursor,
@@ -45,6 +46,41 @@ describe("diffCursor", () => {
     expect(stepUp?.path).toBe("b.ts");
     const intoA = moveCursor(files, UNIFIED, stepUp, -1, false);
     expect(intoA?.path).toBe("a.ts");
+  });
+
+  it.each([UNIFIED, SPLIT])("reaches the last line of the last file, whatever is on the way ($layout)", (view) => {
+    const link = (mode: string, sign: string, text: string) =>
+      `diff --git a/link b/link\n${mode} file mode\n--- ${sign === "-" ? "a/link" : "/dev/null"}\n+++ ${sign === "+" ? "b/link" : "/dev/null"}\n@@ -${sign === "-" ? "1,2 +0,0" : "0,0 +1,2"} @@\n${sign}${text}\n${sign}${text}\n`;
+    const all = [
+      ...files,
+      // A file that became a link is two patches of one path.
+      ...parsePatch(link("deleted", "-", "code")),
+      ...parsePatch(link("new", "+", "target")),
+      ...parsePatch(filePatch({ path: "gone.ts", before: ["x", "y"], after: [] })),
+    ];
+    const folded = (path: string) => path === "b.ts";
+    let cursor: DiffCursor | null = null;
+    const seen: string[] = [];
+    for (let press = 0; press < 40; press++) {
+      cursor = moveCursor(all, { ...view, folded }, cursor, 1, false);
+      if (cursor) seen.push(cursor.path);
+    }
+    expect(new Set(seen)).toEqual(new Set(["a.ts", "link", "gone.ts"]));
+    expect(cursor).toEqual(lineCursor("gone.ts", { side: "deletions", line: 2 }));
+  });
+
+  it("goes on from around a line that is not drawn", () => {
+    const hidden = lineCursor("a.ts", { side: "additions", line: 10 });
+    expect(moveCursor(files, UNIFIED, hidden, 1, false)).toEqual(lineCursor("a.ts", { side: "additions", line: 16 }));
+    expect(moveCursor(files, UNIFIED, hidden, -1, false)).toEqual(lineCursor("a.ts", { side: "additions", line: 7 }));
+  });
+
+  it("leaves a file that folds for the one below, else the one above", () => {
+    const inA = lineCursor("a.ts", { side: "additions", line: 5 });
+    const inB = lineCursor("b.ts", { side: "additions", line: 1 });
+    expect(cursorPast(files, UNIFIED, inA)).toEqual(lineCursor("b.ts", { side: "deletions", line: 1 }));
+    expect(cursorPast(files, UNIFIED, inB)?.path).toBe("a.ts");
+    expect(cursorPast(files, { ...UNIFIED, folded: (path) => path === "b.ts" }, inA)).toBeNull();
   });
 
   it("visits gaps when context is provided and stops extend at gaps", () => {

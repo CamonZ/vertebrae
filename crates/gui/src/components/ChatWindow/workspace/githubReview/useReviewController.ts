@@ -104,9 +104,7 @@ export function useReviewController(
   model: GithubReviewModel | null,
   pane: React.RefObject<HTMLElement | null>,
   /** Show a thread's line or file in the diff; false when it has no diff. */
-  showInDiff: (placed: PlacedThread) => boolean,
-  /** The rail overlays the diff, so it closes when it shows a thread there. */
-  railCovers: () => boolean = () => false
+  showInDiff: (placed: PlacedThread) => boolean
 ) {
   const [openThreads, setOpenThreads] = useState<ReadonlySet<string>>(
     () => new Set()
@@ -248,11 +246,9 @@ export function useReviewController(
       inline,
       select: (placed) => {
         const id = placed.thread.id;
-        // A covering rail closes: focus goes back to the thread's marker
-        // or Outdated pill instead of the gone entry.
-        const back: FocusTarget = railCovers()
-          ? (homeOf(id) ?? { kind: "railOpener" })
-          : { kind: "rail", threadId: id };
+        // Read in the diff, it leaves the keys there: the arrows go on from
+        // its line.
+        const back = homeOf(id) ?? { kind: "rail" as const, threadId: id };
         if (!inline.has(id) && showInDiff(placed)) {
           open(shownWith(placed), back, id);
           return;
@@ -266,7 +262,7 @@ export function useReviewController(
         focusTarget({ kind: "rail", threadId });
       },
     }),
-    [inline, open, shownWith, showInDiff, railCovers, homeOf, focusTarget]
+    [inline, open, shownWith, showInDiff, homeOf, focusTarget]
   );
 
   return { diff, rail, focusTarget, reveal, step };

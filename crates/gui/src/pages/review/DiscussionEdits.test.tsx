@@ -38,7 +38,7 @@ test("Edit code starts a discussion whose agent may change the code, and Ask one
   const user = userEvent.setup();
   open(daemon);
   await reading();
-  await user.keyboard("cc");
+  await user.keyboard("c");
   const composer = await screen.findByRole("textbox", { name: "New selection discussion" });
   expect(composer).toHaveAttribute("placeholder", "Ask about these lines, or say what to change…");
   await user.type(composer, "Name it");

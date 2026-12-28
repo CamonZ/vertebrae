@@ -11,9 +11,7 @@ import {
 } from "../../components/CommandPalette/paletteScopes";
 import { PANE_ENTRY_SELECTOR } from "../../panes/paneAttributes";
 import { isPlainKey } from "../../panes/rows";
-import { changesCursor } from "../../stores/uiSelectors";
 import { isEditableShortcutTarget } from "../../utils/keyboard";
-import { cursorKey, focusDiff } from "./lineCursor";
 
 /** The page's two views: what the change is, and its code. */
 export type Tab = "explainer" | "changes";
@@ -51,14 +49,13 @@ function isSwitchKey(event: KeyboardEvent, page: HTMLElement | null) {
 }
 
 /**
- * Gives the keys to the view on the page, or to the page while that loads.
- * False when something inside the view has them already.
+ * Gives the keys to the view on the page, or to the page while that loads,
+ * unless something inside the view has them already.
  */
 function focusView(page: HTMLElement | null) {
   const view = page?.querySelector<HTMLElement>(PANE_ENTRY_SELECTOR);
   if (!view?.contains(document.activeElement))
     (view ?? page)?.focus({ preventScroll: true });
-  return document.activeElement === view;
 }
 
 /**
@@ -66,30 +63,18 @@ function focusView(page: HTMLElement | null) {
  * the command palette. The view that opens takes the keys, however it opened.
  */
 export function useViewSwitch({
-  reviewId,
   page,
   enabled,
   onLeaveCode,
 }: {
-  reviewId: string;
   page: RefObject<HTMLElement | null>;
   /** Whether there are two views to switch between. */
   enabled: boolean;
   /** Called while the code is still drawn. */
   onLeaveCode: () => void;
 }) {
-  const [view, setView] = useState<{ tab: Tab; isReturn: boolean }>({
-    tab: "explainer",
-    isReturn: false,
-  });
-  const { tab } = view;
+  const [tab, setTab] = useState<Tab>("explainer");
 
-  const focusReturned = () => {
-    const isOnView = focusView(page.current);
-    // Lines were being picked: their keys go on from the line.
-    if (isOnView && page.current && changesCursor(cursorKey(reviewId)))
-      focusDiff(page.current);
-  };
   /** Back to a view as it was left. */
   const switchTo = (next: Tab) => {
     if (next === tab) {
@@ -97,25 +82,22 @@ export function useViewSwitch({
       return;
     }
     if (tab === "changes") onLeaveCode();
-    setView({ tab: next, isReturn: true });
+    setTab(next);
   };
   /** To the code, at a place the caller goes to. */
   const showCode = () => {
-    setView((shown) =>
-      shown.tab === "changes" ? shown : { tab: "changes", isReturn: false }
-    );
+    setTab("changes");
   };
 
-  const latest = useRef({ focusReturned, switchTo, tab });
-  latest.current = { focusReturned, switchTo, tab };
+  const latest = useRef({ switchTo, tab });
+  latest.current = { switchTo, tab };
 
-  const focused = useRef(view);
+  const focused = useRef(tab);
   useEffect(() => {
-    if (focused.current === view) return;
-    focused.current = view;
-    if (view.isReturn) latest.current.focusReturned();
-    else focusView(page.current);
-  }, [view, page]);
+    if (focused.current === tab) return;
+    focused.current = tab;
+    focusView(page.current);
+  }, [tab, page]);
 
   useEffect(() => {
     if (!enabled) return;

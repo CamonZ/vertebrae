@@ -2,28 +2,23 @@ import type { KeyboardEvent } from "react";
 import { isEditableShortcutTarget } from "../../utils/keyboard";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../../components/thread/toolChange/diffCursor";
 
-const LINE = 40;
 /** Leaves the last lines read in view. */
 const PAGE = 0.9;
 
-function distance({ key, shiftKey }: KeyboardEvent, height: number) {
+function pagesOf({ key, shiftKey }: KeyboardEvent) {
   switch (key) {
-    case "ArrowDown":
-      return LINE;
-    case "ArrowUp":
-      return -LINE;
     case "PageDown":
-      return height * PAGE;
+      return PAGE;
     case "PageUp":
-      return -height * PAGE;
+      return -PAGE;
     case " ":
-      return height * PAGE * (shiftKey ? -1 : 1);
+      return shiftKey ? -PAGE : PAGE;
     default:
       return null;
   }
 }
 
-const DIFF = `[${DIFF_CURSOR_HOST_ATTRIBUTE}]`;
+export const DIFF = `[${DIFF_CURSOR_HOST_ATTRIBUTE}]`;
 const DISCUSSION = ".selection-mini-thread";
 
 /** On the diff or in a discussion, which have line keys of their own. */
@@ -36,14 +31,11 @@ const OWN_KEYS = `button, a, nav, [role='separator'], summary, ${DISCUSSION}`;
 
 function hasOwnUse(target: HTMLElement, key: string) {
   if (isEditableShortcutTarget(target) || target.closest(OWN_KEYS)) return true;
-  // In the diff ↑/↓ and the pages move the line cursor, which scrolls along.
-  return key !== " " && hasLineKeys(target);
+  // The diff pages with its line cursor. What is drawn in it leaves Space to the page.
+  return target.matches(DIFF) || (key !== " " && hasLineKeys(target));
 }
 
-/**
- * ↑/↓, Page Up/Down and Space scroll the diff from the walk: a chunk longer
- * than the view is read without the mouse, or first clicking into the code.
- */
+/** Page Up/Down and Space scroll the diff from what is around it, or drawn in it. */
 export function scrollDiff(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey)
     return;
@@ -52,9 +44,9 @@ export function scrollDiff(event: KeyboardEvent<HTMLElement>) {
 
   const diff =
     event.currentTarget.querySelector<HTMLElement>(".changes-code-view");
-  const top = diff && distance(event, diff.clientHeight);
-  if (!top) return;
+  const pages = pagesOf(event);
+  if (!diff || pages === null) return;
 
   event.preventDefault();
-  diff.scrollBy({ top });
+  diff.scrollBy({ top: diff.clientHeight * pages });
 }

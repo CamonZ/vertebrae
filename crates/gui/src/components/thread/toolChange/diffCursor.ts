@@ -7,6 +7,8 @@ export type DiffLayout = "unified" | "split";
 export interface CursorView {
   layout: DiffLayout;
   context?(path: string): FileContext | undefined;
+  /** Files with none of their lines drawn: the cursor passes them. */
+  folded?(path: string): boolean;
 }
 
 export const DIFF_CURSOR_HOST_ATTRIBUTE = "data-diff-cursor-host";
@@ -49,6 +51,7 @@ function unifiedPoint(row: HunkRow): CursorPoint | null {
 }
 
 function stops(file: FilePatch, view: CursorView, side: SelectionSide): Stop[] {
+  if (view.folded?.(canonicalPath(file))) return [];
   return fileRows(file, view.context?.(canonicalPath(file))).flatMap((entry): Stop[] => {
     if (entry.kind === "gap") return [{ kind: "gap", gap: entry.gap }];
     const { row, hunk } = entry;
@@ -84,8 +87,12 @@ export function cursorSide(cursor: DiffCursor): SelectionSide {
 
 function locate(list: readonly Stop[], cursor: DiffCursor): { index: number; exact: boolean } {
   if (cursor.kind === "line") {
-    const index = indexOf(list, rangeEnd(cursor.range));
-    return { index, exact: index >= 0 };
+    const end = rangeEnd(cursor.range);
+    const index = indexOf(list, end);
+    if (index >= 0) return { index, exact: true };
+    // Its line is not drawn: between the lines around it.
+    const below = list.findIndex((s) => isLine(s) && (lineOn(s.row, end.side) ?? 0) > end.line);
+    return { index: below < 0 ? list.length : below, exact: false };
   }
   const index = list.findIndex((s) => s.kind === "gap" && s.gap === cursor.gap);
   if (index >= 0) return { index, exact: true };
@@ -100,11 +107,20 @@ function cursorAt(path: string, stop: Stop, arrival: -1 | 1, side: SelectionSide
 function firstCursorIn(files: readonly FilePatch[], view: CursorView, direction: -1 | 1, side: SelectionSide): DiffCursor | null {
   const ordered = direction === 1 ? files : [...files].reverse();
   for (const file of ordered) {
-    const list = stops(file, view, side);
+    const own = stops(file, view, side);
+    // An added or deleted file has lines in one column only.
+    const list = own.some(isLine) ? own : stops(file, view, side === "additions" ? "deletions" : "additions");
     const stop = direction === 1 ? list.at(0) : list.at(-1);
     if (stop) return cursorAt(canonicalPath(file), stop, direction, side);
   }
   return null;
+}
+
+/** The file a cursor is in: of a path's two patches (its type changed), the one with its line. */
+function fileIndexOf(files: readonly FilePatch[], view: CursorView, cursor: DiffCursor): number {
+  const holds = (file: FilePatch) => canonicalPath(file) === cursor.path;
+  const exact = files.findIndex((file) => holds(file) && locate(stops(file, view, cursorSide(cursor)), cursor).exact);
+  return exact >= 0 ? exact : files.findIndex(holds);
 }
 
 export function moveCursor(
@@ -114,14 +130,14 @@ export function moveCursor(
   direction: -1 | 1,
   extend: boolean
 ): DiffCursor | null {
-  const fileIndex = current ? files.findIndex((f) => canonicalPath(f) === current.path) : -1;
+  const fileIndex = current ? fileIndexOf(files, view, current) : -1;
   const currentFile = fileIndex >= 0 ? files.at(fileIndex) : undefined;
   if (!current || !currentFile) return firstCursorIn(files, view, direction, "additions");
 
   const side = cursorSide(current);
   const list = stops(currentFile, view, side);
   const { index, exact } = locate(list, current);
-  const targetIdx = index < 0 ? 0 : exact ? index + direction : direction === 1 ? index : index - 1;
+  const targetIdx = exact ? index + direction : direction === 1 ? index : index - 1;
   const next = targetIdx >= 0 ? list.at(targetIdx) : undefined;
   if (next) {
     if (!extend) return cursorAt(current.path, next, direction, side);
@@ -132,6 +148,16 @@ export function moveCursor(
 
   const rest = direction === 1 ? files.slice(fileIndex + 1) : files.slice(0, fileIndex);
   return firstCursorIn(rest, view, direction, side) ?? current;
+}
+
+/** Where a cursor goes when its file is folded: on below the file, else above it. */
+export function cursorPast(files: readonly FilePatch[], view: CursorView, cursor: DiffCursor): DiffCursor | null {
+  const folded = (path: string) => path === cursor.path || !!view.folded?.(path);
+  for (const direction of [1, -1] as const) {
+    const next = moveCursor(files, { ...view, folded }, cursor, direction, false);
+    if (next && next.path !== cursor.path) return next;
+  }
+  return null;
 }
 
 export function gapScrollPoint(files: readonly FilePatch[], view: CursorView, cursor: GapCursor): CursorPoint | null {
