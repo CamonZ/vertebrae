@@ -75,9 +75,6 @@ impl GraphqlClient {
         if let Some(harness) = &params.harness {
             variables["harness"] = json!(harness);
         }
-        if let Some(native_session_id) = &params.native_session_id {
-            variables["native_session_id"] = json!(native_session_id);
-        }
 
         #[derive(serde::Deserialize)]
         struct StatusAcknowledgment {
@@ -98,6 +95,32 @@ impl GraphqlClient {
             )));
         }
 
+        Ok(())
+    }
+
+    /// Record the provider conversation an execution started or resumed.
+    ///
+    /// The update carries no status: Sacrum applies any status it is sent, so
+    /// repeating `in_progress` here would undo a cancel accepted meanwhile.
+    pub async fn record_native_session_id(
+        &self,
+        execution_id: StepExecutionId,
+        native_session_id: &str,
+    ) -> ServiceResult<()> {
+        in_memory!(self, record_native_session_id(execution_id));
+        let variables = json!({
+            "id": execution_id,
+            "native_session_id": native_session_id,
+        });
+        let ack: IdOnly<StepExecutionId> = self
+            .execute(UPDATE_EXECUTION, variables, "update_step_execution")
+            .await?;
+        if ack.id != execution_id {
+            return Err(ServiceError::validation_failed(format!(
+                "Session id update for {execution_id} acknowledged {}",
+                ack.id
+            )));
+        }
         Ok(())
     }
 
@@ -1692,8 +1715,7 @@ mod tests {
         )
         .with_model("claude-sonnet-4-5")
         .with_model_provider("openrouter")
-        .with_harness("claude")
-        .with_native_session_id("native-1");
+        .with_harness("claude");
 
         service
             .update_execution_status(Id::fixture("exec-meta"), params)
@@ -1706,7 +1728,30 @@ mod tests {
         assert_eq!(variables["model"], "claude-sonnet-4-5");
         assert_eq!(variables["model_provider"], "openrouter");
         assert_eq!(variables["harness"], "claude");
-        assert_eq!(variables["native_session_id"], "native-1");
+    }
+
+    #[tokio::test]
+    async fn recording_a_native_session_id_sends_no_status() {
+        for (acknowledged, accepted) in [("exec-session", true), ("other", false)] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": { "update_step_execution": { "id": fid(acknowledged), "status":"cancelling" } }
+                })))
+                .mount(&server)
+                .await;
+
+            let result = create_wiremock_service(&server.uri())
+                .record_native_session_id(Id::fixture("exec-session"), "native-1")
+                .await;
+
+            assert_eq!(result.is_ok(), accepted, "{result:?}");
+            assert_eq!(
+                captured_variables(&server).await,
+                json!({"id": fid("exec-session"), "native_session_id": "native-1"})
+            );
+        }
     }
 
     #[tokio::test]
@@ -1740,10 +1785,6 @@ mod tests {
         assert!(
             variables.get("model_provider").is_none(),
             "model_provider must be omitted when not set, got: {variables:?}"
-        );
-        assert!(
-            variables.get("native_session_id").is_none(),
-            "native_session_id must be omitted when not set, got: {variables:?}"
         );
         assert!(
             variables.get("harness").is_none(),
