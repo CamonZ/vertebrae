@@ -14,6 +14,7 @@ mod json;
 pub(crate) mod log;
 mod notifications;
 mod regex;
+mod reviews;
 mod task_edits;
 mod task_writes;
 mod tasks;
@@ -22,13 +23,20 @@ mod test_support;
 mod text;
 mod time;
 
+use std::sync::Arc;
+
 use rhai::{Dynamic, Engine, Map, Module};
 use vertebrae_core::ServiceResult;
 use vertebrae_sacrum_client::GraphqlClient;
 
+use crate::reviews::ReviewService;
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
 
-pub(crate) fn register(engine: &mut Engine, host: &HostContext) {
+pub(crate) fn register(
+    engine: &mut Engine,
+    host: &HostContext,
+    reviews: Option<&Arc<ReviewService>>,
+) {
     engine.register_static_module("vtb::tasks", tasks::module(host).into());
     engine.register_static_module("vtb::artifacts", artifacts::module(host).into());
     engine.register_static_module("vtb::cmd", cmd::module(host).into());
@@ -36,6 +44,7 @@ pub(crate) fn register(engine: &mut Engine, host: &HostContext) {
         code::NAMESPACE,
         code::module(host, code::Installation::current()).into(),
     );
+    engine.register_static_module(reviews::NAMESPACE, reviews::module(host, reviews).into());
     engine.register_static_module(log::NAMESPACE, log::module(host).into());
     engine.register_static_module("vtb::notifications", notifications::module(host).into());
     engine.register_static_module(regex::NAMESPACE, regex::module().into());

@@ -171,11 +171,15 @@ impl<'a> Report<'a> {
     pub(super) fn new(
         ticket: vertebrae_core::TaskId,
         complete: bool,
-        found: &[Finding<'a>],
+        found: &'a [Finding<'a>],
         limit: usize,
+        has_lines: impl Fn(&str) -> bool,
     ) -> Self {
-        let findings: Vec<FindingValue> =
-            found.iter().take(limit).map(FindingValue::from).collect();
+        let findings: Vec<FindingValue> = found
+            .iter()
+            .take(limit)
+            .map(|finding| FindingValue::new(finding, has_lines(&finding.unit.path)))
+            .collect();
 
         Self {
             ticket,
@@ -189,10 +193,12 @@ impl<'a> Report<'a> {
 
 #[derive(Serialize)]
 struct FindingValue<'a> {
+    key: &'a str,
     path: &'a str,
     #[serde(flatten)]
     scope: &'a UnitScope,
-    lines: LineSpan,
+    /// `None` for a file the branch deletes or empties.
+    lines: Option<LineSpan>,
     unit_key: &'a str,
     signal: SignalValue,
     meaning: &'static str,
@@ -209,15 +215,16 @@ struct SignalValue {
     band: ConfidenceBand,
 }
 
-impl<'a> From<&Finding<'a>> for FindingValue<'a> {
-    fn from(finding: &Finding<'a>) -> Self {
+impl<'a> FindingValue<'a> {
+    fn new(finding: &'a Finding<'a>, has_lines: bool) -> Self {
         let unit = finding.unit;
         let signal = &finding.signal;
 
         Self {
+            key: &finding.key,
             path: &unit.path,
             scope: &unit.scope,
-            lines: unit.lines,
+            lines: has_lines.then_some(unit.lines),
             unit_key: &unit.key,
             signal: SignalValue {
                 id: signal.probe,

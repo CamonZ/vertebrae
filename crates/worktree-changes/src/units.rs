@@ -34,6 +34,9 @@ pub enum UnitScope {
 pub struct ScoringUnit {
     pub scope: UnitScope,
     pub lines: LineSpan,
+    /// The function's name after its enclosing declarations', or a test
+    /// case's first line; empty for other units.
+    pub name: String,
     pub job: Job,
     /// The named declarations a hunk touches; empty for other units.
     pub declarations: Vec<Touched>,
@@ -92,24 +95,15 @@ pub fn units_for_sides(
         return units;
     };
 
-    let mut push = |scope, lines, job: Option<Job>| {
-        if let Some(job) = job {
-            units.push(ScoringUnit {
-                scope,
-                lines,
-                job,
-                declarations: Vec::new(),
-                fingerprint: None,
-                patch: None,
-            });
-        }
-    };
-
     let whole = LineSpan {
         start: 1,
         end: after.lines().count().max(1) as u32,
     };
-    push(UnitScope::Diff, whole, source.diff(change.patch.clone()));
+    units.extend(unit(
+        UnitScope::Diff,
+        whole,
+        source.diff(change.patch.clone()),
+    ));
 
     if !changed_ranges.is_empty() {
         let changed = |span: &LineSpan| {
@@ -119,21 +113,35 @@ pub fn units_for_sides(
         };
         for span in code_blocks(&change.path, &after).unwrap_or_default() {
             if changed(&span) {
-                push(UnitScope::Block, span, source.block(span));
+                units.extend(unit(UnitScope::Block, span, source.block(span)));
             }
         }
-        for span in functions(&change.path, &after, &source)
+        for (span, name) in functions(&change.path, &after, &source)
             .into_iter()
-            .filter(changed)
+            .filter(|(span, _)| changed(span))
         {
-            push(UnitScope::Function, span, source.function(span));
+            let function = unit(UnitScope::Function, span, source.function(span));
+            units.extend(function.map(|unit| ScoringUnit { name, ..unit }));
         }
     }
 
     if present {
-        push(UnitScope::File, whole, source.file());
+        units.extend(unit(UnitScope::File, whole, source.file()));
     }
     units
+}
+
+/// A unit of the new side; `None` when the model reads nothing of it.
+fn unit(scope: UnitScope, lines: LineSpan, job: Option<Job>) -> Option<ScoringUnit> {
+    Some(ScoringUnit {
+        scope,
+        lines,
+        name: String::new(),
+        job: job?,
+        declarations: Vec::new(),
+        fingerprint: None,
+        patch: None,
+    })
 }
 
 fn hunk_units(
@@ -161,6 +169,7 @@ fn hunk_units(
             job: source.hunk(title.into(), declarations, hunk_lines, hunk),
             scope: UnitScope::Hunk { id: step.id },
             lines,
+            name: String::new(),
             declarations: touched,
             fingerprint: Some(step.fingerprint),
             patch: Some(hunk.clone()),
@@ -171,11 +180,11 @@ fn hunk_units(
 }
 
 /// Declared functions and methods, plus test cases that are not
-/// declarations (`it(…)`, ExUnit `test`); a case around a declared
-/// function is that function.
-fn functions(path: &str, after: &str, source: &Source) -> Vec<LineSpan> {
+/// declarations (`it(…)`, ExUnit `test`), each with its name; a case around
+/// a declared function is that function.
+fn functions(path: &str, after: &str, source: &Source) -> Vec<(LineSpan, String)> {
     let snapshot: MemorySnapshot = [(path.to_owned(), after.to_owned())].into_iter().collect();
-    let mut functions: Vec<LineSpan> = EmbeddedProvider::new()
+    let mut functions: Vec<(LineSpan, String)> = EmbeddedProvider::new()
         .definitions(&snapshot, path, &Budget::default())
         .map(|answer| answer.items)
         .unwrap_or_default()
@@ -186,17 +195,25 @@ fn functions(path: &str, after: &str, source: &Source) -> Vec<LineSpan> {
                 DeclarationKind::Function | DeclarationKind::Method
             )
         })
-        .map(|symbol| symbol.span)
+        .map(|symbol| {
+            let mut name = symbol.scope;
+            name.push(symbol.name);
+            (symbol.span, name.join(" > "))
+        })
         .collect();
-    let cases: Vec<LineSpan> = source
+    let first_line = |case: &LineSpan| {
+        let index = usize::try_from(case.start).unwrap_or(1).saturating_sub(1);
+        after.lines().nth(index).unwrap_or_default().trim()
+    };
+    let cases: Vec<(LineSpan, String)> = source
         .test_cases()
         .iter()
         .filter(|case| {
             !functions
                 .iter()
-                .any(|f| case.contains(f.start) && case.contains(f.end))
+                .any(|(f, _)| case.contains(f.start) && case.contains(f.end))
         })
-        .copied()
+        .map(|case| (*case, first_line(case).to_owned()))
         .collect();
     functions.extend(cases);
     functions.sort();

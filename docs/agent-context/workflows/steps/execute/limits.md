@@ -26,7 +26,8 @@ Scripts cannot load file modules or use dynamic eval. Host functions call
 services directly from the worker thread, scoped to the execution's project,
 and raise a catchable `#{ kind, message }` error (`not_found`, `invalid`,
 `cancelled`, `transport`, and `unavailable` when `vtb::code::score` has no
-usable local scorer). Writes are not undone on failure or cancellation.
+usable local scorer or `vtb::reviews` cannot reach a review). Writes are not
+undone on failure or cancellation.
 Each attempt uses a fresh Engine/Scope. Cancellation is cooperative; there is
 no AST cache. Execute requires no provider binaries or credentials.
 

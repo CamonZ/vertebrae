@@ -161,3 +161,44 @@ fn hunk_units_partition_what_git_diff_changed(tc: TestCase) {
         scoped(&cut, &git_hunks(root, &change.path, 3));
     }
 }
+
+/// Functions are named within what encloses them, and a test that is no
+/// declaration by its first line.
+#[test]
+fn function_units_carry_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.email", "walk@example.com"]);
+    git(root, &["config", "user.name", "Walk"]);
+    git(root, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    write(
+        root,
+        "src/a.rs",
+        "struct A;\n\nimpl A {\n    fn one(&self) -> u32 {\n        1\n    }\n}\n\nfn two() {}\n",
+    );
+    write(
+        root,
+        "src/a.test.ts",
+        "it(\"adds\", () => {\n  expect(1 + 1).toBe(2);\n});\n",
+    );
+
+    let changes = load_comparison(
+        root,
+        ComparisonRequest {
+            base: Some(ComparisonEndpoint::Ref("HEAD".into())),
+            target: ComparisonEndpoint::WorkingTree,
+            merge_base: false,
+        },
+    )
+    .unwrap();
+    let names: Vec<String> = changes
+        .files
+        .iter()
+        .flat_map(|change| units(root, &changes.comparison, change, "").unwrap())
+        .filter(|unit| unit.scope == UnitScope::Function)
+        .map(|unit| unit.name)
+        .collect();
+
+    assert_eq!(names, ["A > one", "two", "it(\"adds\", () => {"]);
+}

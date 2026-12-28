@@ -537,6 +537,15 @@ fn admit_in(
     let worker = ScriptWorker::with_host_api(Arc::new(move |engine, host| {
         engine.register_static_module(NAMESPACE, super::module(host, installation.clone()).into());
     }));
+    admit_with(&worker, server, script, working_dir)
+}
+
+fn admit_with(
+    worker: &ScriptWorker,
+    server: &MockServer,
+    script: &str,
+    working_dir: PathBuf,
+) -> ScriptAttempt {
     let config = ExecuteConfig {
         version: 1,
         script: script.into(),
@@ -830,12 +839,13 @@ async fn score_reads_only_misses_and_returns_catalog_findings() {
         fields.sort_unstable();
         let expected: &[&str] = if finding["kind"] == "hunk" {
             &[
-                "guidance", "hunk", "kind", "lines", "meaning", "path", "signal", "unit_key",
-                "verify",
+                "guidance", "hunk", "key", "kind", "lines", "meaning", "path", "signal",
+                "unit_key", "verify",
             ]
         } else {
             &[
-                "guidance", "kind", "lines", "meaning", "path", "signal", "unit_key", "verify",
+                "guidance", "key", "kind", "lines", "meaning", "path", "signal", "unit_key",
+                "verify",
             ]
         };
         assert_eq!(fields, expected);
@@ -1200,4 +1210,74 @@ async fn the_documented_patches_example_runs() {
             .is_some_and(|patch| patch.starts_with("@@ "))
     }));
     assert!(hunks.iter().all(|hunk| hunk["hints"].is_null()));
+}
+
+/// The documented report into a review runs as written. Run again it makes
+/// nothing new, also once code above a function moved it, and a file the
+/// branch deletes does not get in the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_documented_review_report_example_keeps_its_findings() {
+    use crate::config::ProjectEntry;
+    use crate::reviews::{EVENT_CAPACITY, ReviewService};
+    use vertebrae_chat_runtime::store::LocalChatStore;
+
+    const DOC: &str =
+        include_str!("../../../../../docs/agent-context/workflows/steps/execute/host-reviews.md");
+    let example = DOC
+        .split("```rhai\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .unwrap();
+    let (body, summary) = example.trim_end().rsplit_once("\n\n").unwrap();
+    let returning = format!("{body}\n#{{ summary: {summary}, result: result }}");
+    let fixture = Fixture::new(&[true, false], &[false, true]);
+    std::fs::remove_file(fixture.root.join("web/app.ts")).unwrap();
+    let server = test_support::sacrum(Sacrum::default()).await;
+    let data = DataDir::new(true, true);
+    data.serve(Behaviour::Answer);
+    let project = ProjectEntry {
+        slug: "vertebrae".into(),
+        project_id: PROJECT.into(),
+        path: fixture.path(),
+    };
+    let reviews = ReviewService::new(
+        LocalChatStore::open(data.path().join("local-chat.db")).unwrap(),
+        Arc::new(move |_| Some(project.clone())),
+        Arc::new(|_| Box::pin(async {})),
+        Arc::new(|_| Box::pin(std::future::pending())),
+        tokio::sync::broadcast::channel(EVENT_CAPACITY).0,
+    );
+    let report = async || {
+        let installation = Installation::At(data.path().to_path_buf());
+        let reviews = Arc::clone(&reviews);
+        let worker = ScriptWorker::with_host_api(Arc::new(move |engine, host| {
+            crate::script_host::register(engine, host, Some(&reviews));
+            engine.register_static_module(
+                NAMESPACE,
+                super::module(host, installation.clone()).into(),
+            );
+        }));
+        let attempt = admit_with(&worker, &server, &returning, fixture.root.clone());
+        let settled = tokio::time::timeout(LIMIT, attempt.settle()).await.unwrap();
+        test_support::completed(settled, &returning)
+    };
+    let keys = |value: &Value| -> Vec<String> { serde_json::from_value(value.clone()).unwrap() };
+
+    let first = report().await;
+    let created = keys(&first["result"]["created"]);
+    let edited = format!("aposd_fn/{STRONG}:src/lib.rs:function_0");
+    assert!(created.contains(&edited), "{created:?}");
+    assert!(created.iter().any(|key| key.contains("web/app.ts")));
+    assert_eq!(first["summary"]["opened"], created.len());
+
+    let again = report().await;
+    assert_eq!(again["summary"]["review"], first["summary"]["review"]);
+    assert_eq!(keys(&again["result"]["updated"]).len(), created.len());
+
+    let moved = format!("// one\n// two\n{}", rust(2, &[true, false]));
+    fixture.write("src/lib.rs", &moved);
+    let after = report().await;
+    assert_eq!(keys(&after["result"]["created"]), [""; 0]);
+    assert_eq!(keys(&after["result"]["withdrawn"]), [""; 0]);
+    assert!(keys(&after["result"]["updated"]).contains(&edited));
 }

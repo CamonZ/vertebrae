@@ -12,6 +12,7 @@ use super::*;
 
 mod findings;
 mod remote;
+mod scripts;
 mod stories;
 
 const PROJECT: &str = "p1";

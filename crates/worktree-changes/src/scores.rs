@@ -84,6 +84,8 @@ pub struct UnitScore {
     #[serde(flatten)]
     pub scope: UnitScope,
     pub lines: LineSpan,
+    /// As [`ScoringUnit::name`].
+    pub name: String,
     pub key: String,
     pub scores: Scores,
 }
@@ -577,7 +579,11 @@ where
 
     while let Some((path, cut)) = receiver.recv().await {
         for ScoringUnit {
-            scope, lines, job, ..
+            scope,
+            lines,
+            name,
+            job,
+            ..
         } in cut
         {
             let key = job.key();
@@ -604,6 +610,7 @@ where
                 path: path.clone(),
                 scope,
                 lines,
+                name,
                 key,
                 scores,
             };

@@ -342,7 +342,7 @@ worker thread. Each one makes a direct, unstaged service call through
 runtime handle and races it against the attempt's cancellation. The daemon fills
 in the execution's project ID on every call; scripts never pass one. Failures
 raise a catchable Rhai error `#{ kind, message, function }` with `kind` one of
-`not_found`, `invalid`, `cancelled`, or `transport`. Services are never called
+`not_found`, `invalid`, `cancelled`, `transport`, or `unavailable`. Services are never called
 synchronously from actor handlers or async workers. `crates/daemon/src/script_host/`
 registers the production modules: `vtb::regex` provides bounded Rust-regex
 matching, captures and replacement; `vtb::time` parses the documented ISO 8601
@@ -359,7 +359,11 @@ listings; raw by-ID artifact reads are not exposed. `vtb::notifications::send`
 publishes a Markdown notification to the execution's project through the
 `NotificationService` (`publishNotification`); the project comes from the
 scope, never the script, and each call creates a new notification.
-`vtb::cmd::run` spawns an
+`vtb::reviews` (`open`, `report`, `findings`, `resolve`, `update_story`) calls
+the daemon's own `ReviewService`, the one the local server serves the GUI from;
+`WorkflowHost` hands it to the script worker. Another project's review is
+`not_found`, and a change it has begun runs to its end when the step is
+cancelled. `vtb::cmd::run` spawns an
 argv command (no implicit shell) as the daemon user, unsandboxed, in its own
 process group, defaulting to the step's working directory (task worktree, else
 project root) carried on `ScriptScope`, with the login-shell `PATH` that
@@ -542,6 +546,9 @@ one review per branch, and opening it again returns it.
   - *Closing.* `resolve_review_finding` is a source's word that it is fixed,
     and never takes a person's dismissal back. Only a person dismisses, with a
     reason, and reopens.
+  - *Code scores.* `vertebrae_worktree_changes::findings` gives each signal a
+    key by file and function, not by line, so reporting it again after code
+    above it moved finds the same finding.
   - *Following the code.* A finding holds the revision it was last reported on.
     Where it is now (in place, changed or gone) is worked out on every read, by
     its chunk's content, then by the chunk's declaration, and never stored: code

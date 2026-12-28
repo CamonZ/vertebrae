@@ -198,6 +198,7 @@ fn score(
         scoring.complete,
         &found,
         options.limit.get(),
+        |path| std::fs::metadata(worktree.root.join(path)).is_ok_and(|file| file.len() > 0),
     ))
 }
 

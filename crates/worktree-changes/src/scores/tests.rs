@@ -300,6 +300,7 @@ fn synthetic_unit(index: usize) -> UnitScore {
             start: index as u32 + 1,
             end: index as u32 + 2,
         },
+        name: String::new(),
         key: format!("unit-{index}"),
         scores: scores_value(json!({"hunk_importance": {"high": 0.9}})),
     }
