@@ -18,6 +18,7 @@ mod git;
 mod locks;
 mod remote;
 mod stories;
+mod tickets;
 mod watcher;
 
 use std::path::{Path, PathBuf};
@@ -56,6 +57,7 @@ use stories::Writes;
 pub use stories::{
     Answer, AskModel, ModelRun, NewStory, ReviewStory, StoryState, StoryStatus, ask_through,
 };
+pub use tickets::ReviewTicket;
 
 /// Changes a slow subscriber may fall behind by.
 pub const EVENT_CAPACITY: usize = 128;

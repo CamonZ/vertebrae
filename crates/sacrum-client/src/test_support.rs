@@ -1,4 +1,4 @@
-use crate::{GraphqlClient, SacrumConfig};
+use crate::{GraphqlClient, SacrumConfig, TaskCheckout};
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -279,6 +279,20 @@ impl Memory {
             .cloned()
             .collect();
         Ok(tasks)
+    }
+
+    pub(crate) async fn list_task_checkouts(&self) -> ServiceResult<Vec<TaskCheckout>> {
+        let s = self.state.lock().unwrap();
+        Ok(s.tasks
+            .values()
+            .map(|task| TaskCheckout {
+                id: task.id,
+                key: task.key.clone(),
+                level: task.level.clone(),
+                archived: task.archived,
+                worktree: task.worktree.clone(),
+            })
+            .collect())
     }
 
     pub(crate) async fn list_ready(&self) -> ServiceResult<Vec<Task>> {

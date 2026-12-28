@@ -29,6 +29,27 @@ pub(super) async fn list(state: &LocalServerState, project_id: String) -> Handle
     Ok(LocalServerResult::BranchReviews(reviews))
 }
 
+pub(super) async fn tickets(
+    state: &LocalServerState,
+    project_id: String,
+    review_ids: Vec<String>,
+) -> Handled {
+    let reviews = service(state)?;
+    let client = state.require_sacrum().await?;
+    if client.project_id() != project_id {
+        return Err(ApiError::bad_request(format!(
+            "Project {project_id} is not the active one"
+        )));
+    }
+    let tasks = client
+        .list_task_checkouts()
+        .await
+        .map_err(|error| ApiError::sacrum(error.to_string()))?;
+    let tickets = reviews.tickets(project_id, review_ids, tasks).await;
+
+    Ok(LocalServerResult::ReviewTickets(tickets.map_err(failed)?))
+}
+
 pub(super) async fn branches(state: &LocalServerState, project_id: String) -> Handled {
     let branches = service(state)?.branches(project_id).await.map_err(failed)?;
 

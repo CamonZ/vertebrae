@@ -5,6 +5,8 @@ import type { BranchReviewDetail } from "../../bindings";
 import { REVIEWS_PATH } from "../../reviewRoutes";
 import { shortRef, shortSha } from "../../utils/gitRef";
 import type { Tab } from "./useViewSwitch";
+import { useReviewTickets } from "../../hooks/useReviewTickets";
+import { TicketKey } from "../reviews/TicketKey";
 
 export function BackToReviews() {
   const navigate = useNavigate();
@@ -27,7 +29,7 @@ const chunks = (count: number) =>
 /** What is under review: the change by its story's title, its branch, and the commits it is read between. */
 export function ReviewHeader({
   detail: {
-    review: { branch, base, revision },
+    review: { id, branch, base, revision },
     worktree,
     story: { title },
   },
@@ -40,12 +42,14 @@ export function ReviewHeader({
 }) {
   const { merge_base, head, snapshot, omitted } = revision.capture;
   const changes = `Changes · ${chunks(revision.chunk_count)}`;
+  const ticket = useReviewTickets([id])(id);
   const uncommitted = snapshot !== null || omitted.length > 0;
 
   return (
     <header className="review-header">
       <BackToReviews />
       <h1 title={title ?? branch}>{title ?? branch}</h1>
+      {ticket && <TicketKey ticket={ticket} />}
       {title !== null && (
         <span className="review-branch" title={branch}>
           {branch}

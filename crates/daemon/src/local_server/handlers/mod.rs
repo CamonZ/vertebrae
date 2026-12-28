@@ -911,6 +911,10 @@ async fn dispatch_inner(
             request,
         } => github::map_worktree_pr_review_threads(worktree_path, request).await,
         LocalServerRequest::ListReviews { project_id } => reviews::list(state, project_id).await,
+        LocalServerRequest::GetReviewTickets {
+            project_id,
+            review_ids,
+        } => reviews::tickets(state, project_id, review_ids).await,
         LocalServerRequest::ListReviewBranches { project_id } => {
             reviews::branches(state, project_id).await
         }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AllChangesViewProps } from "../../components/ChatWindow/workspace/AllChangesView";
 import { emitLocalServerEvent, localServerRpcResult } from "../../localServerClient";
 import { initializeProjectScope } from "../../stores/projectSelection";
+import { useUIStore } from "../../stores/uiStore";
 import { Daemon, type Files } from "../../test/fakeReviews";
 import { openReviewPage as open, showChanges } from "../../test/openReviewPage";
 import { testProjectScope } from "../../test/projectScope";
@@ -54,6 +55,25 @@ test("the page names the branch, its base and head, and how much there is to rea
   expect(screen.getByText("origin/main aaaaaaaa…bbbbbbbb")).toBeVisible();
   expect(screen.getByText("with uncommitted changes")).toBeVisible();
   expect(screen.getByText("Changes · 3 chunks")).toBeVisible();
+});
+
+test("the header shows the review's ticket and opens it", async () => {
+  const daemon = new Daemon(FILES);
+  daemon.ticket = { id: "ticket-1", key: "VTB-2456" };
+  const openTask = vi.spyOn(useUIStore.getState(), "openTask").mockImplementation(() => {});
+  open(daemon);
+
+  await userEvent.click(await screen.findByRole("button", { name: "Open ticket VTB-2456" }));
+  expect(openTask).toHaveBeenCalledExactlyOnceWith("ticket-1");
+  openTask.mockRestore();
+});
+
+test("the header leaves nothing where there is no ticket", async () => {
+  const daemon = new Daemon(FILES);
+  open(daemon);
+
+  await waitFor(() => { expect(daemon.calls("get_review_tickets")).toHaveLength(1); });
+  expect(screen.getByRole("heading", { level: 1 }).nextElementSibling).toHaveClass("review-commits");
 });
 
 test("the walk is read by keyboard alone, from the moment it opens", async () => {

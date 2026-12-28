@@ -21,7 +21,7 @@ import { ReviewStandIn } from "./ReviewStandIn";
 type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: { message: string } };
 
 const daemon = vi.hoisted(() => ({
-  listReviews: vi.fn(),
+  listReviews: vi.fn(), getReviewTickets: () => Promise.resolve({ status: "ok", data: [] }),
   getReview: vi.fn(),
   listReviewBranches: vi.fn(),
   fetchReviewBranches: vi.fn(),
@@ -96,7 +96,7 @@ function open(path: string) {
 }
 
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
-const rowOf = async (name: string) => within((await button(name)).closest("li") as HTMLElement);
+const rowOf = async (name: string) => within((await screen.findByLabelText(name)).closest("li") as HTMLElement);
 
 beforeEach(() => {
   useProjectScopeStore.setState({ scope: testProjectScope });
@@ -131,7 +131,7 @@ describe("Reviews", () => {
     push();
 
     expect(await screen.findByText("0/8")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "first" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "first" })).toBeNull();
   });
 
   it("shows each branch's pull request, its worst check and what is not shared", async () => {
@@ -188,7 +188,7 @@ describe("Focus on the way back", () => {
     const router = open(REVIEWS_PATH);
     placeElement(screen.getByRole("main"), { left: 0, top: 0, right: 900, bottom: 900 });
     stopFocus = startPaneFocus();
-    const row = await button("reviewed");
+    const row = await screen.findByRole("link", { name: "reviewed" });
 
     if (by === "mouse") await userEvent.click(row);
     else {
@@ -203,7 +203,7 @@ describe("Focus on the way back", () => {
       act(() => { screen.getByRole("button", { name: "← Reviews" }).focus(); });
       await userEvent.keyboard("{Escape}");
     }
-    await waitFor(() => { expect(screen.getByRole("button", { name: "reviewed" })).toHaveFocus(); });
+    await waitFor(() => { expect(screen.getByRole("link", { name: "reviewed" })).toHaveFocus(); });
   });
 
   it("New review starts in the search, and gives a chosen branch focus again", async () => {

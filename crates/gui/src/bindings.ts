@@ -1255,6 +1255,13 @@ async listReviews(projectId: string) : Promise<Result<BranchReview[], CommandErr
     return await localServerRpcResult<BranchReview[]>("list_reviews", { project_id: projectId });
 },
 /**
+ * The ticket each review is for, in the order asked; null when that is not
+ * one ticket. The project must be the active one.
+ */
+async getReviewTickets(projectId: string, reviewIds: string[]) : Promise<Result<(ReviewTicket | null)[], CommandError>> {
+    return await localServerRpcResult<(ReviewTicket | null)[]>("get_review_tickets", { project_id: projectId, review_ids: reviewIds });
+},
+/**
  * The branches a review can start from, as of the last fetch.
  */
 async listReviewBranches(projectId: string) : Promise<Result<ReviewBranches, CommandError>> {
@@ -1912,6 +1919,10 @@ export type BeatChapter = { beat: string; chapter: number }
  * A review and where its branch is checked out now, if anywhere.
  */
 export type BranchReview = { review: ReviewRecord; worktree: ReviewWorktree | null; story: StoryState }
+/**
+ * The ticket a review is for, by what opens it and what names it.
+ */
+export type ReviewTicket = { id: string; key: string }
 export type BranchReviewChange = "opened" | "updated" | "deleted"
 /**
  * Pushed when a review is opened, gets a revision or a worktree, or goes.

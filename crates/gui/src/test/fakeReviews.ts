@@ -6,6 +6,7 @@ import type {
   ReviewDiscussion,
   ReviewDiscussionAnchor,
   ReviewEdit,
+  ReviewTicket,
   ChangeChunk,
   LocalChatHarnessCatalog,
   PlacedFinding,
@@ -81,6 +82,7 @@ export class Daemon {
   story: StoryState = NO_STORY;
   told: BranchReviewDetail["told"] = null;
   findings: PlacedFinding[] = [];
+  ticket: ReviewTicket | null = null;
 
   constructor(files: Files) {
     this.revisions.push(files);
@@ -124,6 +126,8 @@ export class Daemon {
     switch (op) {
       case "list_reviews":
         return [this.detail()];
+      case "get_review_tickets":
+        return (params.review_ids as string[]).map(() => this.ticket);
       case "list_review_branches":
         return {
           local: [{ name: "feature/x", remote: null, committed_at: "" }, { name: "feature/new", remote: null, committed_at: "" }],

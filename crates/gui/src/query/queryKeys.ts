@@ -144,6 +144,9 @@ export const queryKeys = {
     standing: (scope: ProjectScope | null, branches: readonly SyncBranch[]) =>
       [...queryKeys.reviews.standings(scope), branches] as const,
   },
+  /** Apart from `reviews`: a chunk marked reviewed does not list the tasks again. */
+  reviewTickets: (scope: ProjectScope | null, reviewIds: readonly string[]) =>
+    [...queryKeys.project(scope), "reviewTickets", reviewIds] as const,
   /** Apart from `reviews`: a review that changes does not change these. */
   reviewBranches: {
     list: (scope: ProjectScope | null) =>

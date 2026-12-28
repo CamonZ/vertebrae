@@ -1500,6 +1500,13 @@ saves the marks (`useReviewMarks`).
 - **Comments** (`useWorktreeReview`) are on their lines, with
   reply and resolve, and all in the Review list (`r`; `[` and `]` step), also
   those whose line is gone.
+- **Rows of the branch lists** (`TargetRow`) go to one place from anywhere on
+  them. Its link or button covers the row under what the row says, so the focus
+  fills all of it and tooltips keep working; a press on a column is passed on
+  to it. Controls of their own in a row, such as `TicketKey`, keep their press.
+- **The ticket's key** is beside the title in Reviews and in a review's header,
+  and opens the ticket (`useReviewTickets`). Which ticket is the daemon's to
+  say. Without one, or when Sacrum does not answer, nothing takes its place.
 - **The branch lists** read pull requests and standings in one call per project
   (`useBranchRemotes`), after the rows are shown.
 
