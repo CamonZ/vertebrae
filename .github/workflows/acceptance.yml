@@ -28,7 +28,7 @@ jobs:
     uses: ./.github/workflows/acceptance-build.yml
     with:
       suite: cli
-      runner: ubuntu-latest
+      runner: homelab
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
 
@@ -70,7 +70,7 @@ jobs:
     uses: ./.github/workflows/acceptance-build.yml
     with:
       suite: daemon
-      runner: ubuntu-latest
+      runner: homelab
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
 
