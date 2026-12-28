@@ -489,7 +489,7 @@ async fn assert_position(world: &mut DaemonWorld, line: Option<u32>, noted: bool
 }
 
 /// Read this installation's `query` entries from Sacrum, bypassing the daemon.
-async fn sacrum_entries(world: &DaemonWorld, query: &str, fields: &str) -> Vec<Value> {
+pub(crate) async fn sacrum_entries(world: &DaemonWorld, query: &str, fields: &str) -> Vec<Value> {
     let path = world
         .standalone_daemon()
         .data_dir()

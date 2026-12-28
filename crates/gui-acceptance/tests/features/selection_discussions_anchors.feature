@@ -1,13 +1,5 @@
 @selection_discussions
 Feature: Track review thread anchors through file edits
-  Scenario: Git anchors follow the selected lines and retain the original snippet
-    Given a file is open beside a drafted main conversation
-    When a review anchor encounters working-tree edits, commits, a branch switch and a rebase
-    Then acknowledged review thread deletes release their Git refs
-
-  Scenario: Review anchor creation requires a repository with a first commit
-    When review anchors are requested before and after the first Git commit
-
   Scenario: A live discussion moves with its lines and shows stale context after an edit
     Given a file is open beside a drafted main conversation
     When I select code in the open file

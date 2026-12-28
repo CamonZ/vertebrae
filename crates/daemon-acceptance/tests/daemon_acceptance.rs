@@ -80,6 +80,8 @@ pub struct DaemonWorld {
     pub local_api: steps::local_api::LocalApiState,
     /// Conversations and anchors used by the review discussion scenarios.
     pub review_discussions: steps::review_discussions::ReviewDiscussionState,
+    /// Repository and anchor used by the review anchor scenarios.
+    pub review_anchors: steps::review_anchors::ReviewAnchorState,
     /// Projects and chats used by the local chat scenarios.
     pub local_chat: steps::local_chat::LocalChatState,
     /// Where new daemon homes reach Sacrum, when not at `sacrum_url`.
@@ -173,6 +175,7 @@ impl DaemonWorld {
             renewal: Default::default(),
             local_api: Default::default(),
             review_discussions: Default::default(),
+            review_anchors: Default::default(),
             local_chat: Default::default(),
             daemon_sacrum_url: None,
             realtime: Default::default(),
