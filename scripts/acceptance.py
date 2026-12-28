@@ -12,9 +12,10 @@ import signal
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 
 ROOT = Path(__file__).resolve().parent.parent
 SUITES = {"cli": "test-runner", "gui": "gui-test-runner", "daemon": "daemon-test-runner"}
@@ -26,6 +27,9 @@ GUI_FEATURE_DIRECTORY = Path("crates/gui-acceptance/tests/features")
 GUI_FEATURE_TIMINGS = Path("scripts/gui-feature-timings.json")
 # Approximate milliseconds per work-estimate point in the measured GUI baseline.
 GUI_ESTIMATE_UNIT_MS = 450
+# A cold proxy fetches from GHCR at the same speed as a direct pull, which has
+# taken up to 332s on the homelab. Allow that, then stop waiting for a hung proxy.
+CACHE_PULL_TIMEOUT_SECONDS = 360
 
 
 def cache_key(value):
@@ -188,6 +192,33 @@ def prepare_ci_image(suite, env, output, handoff):
     return 0
 
 
+def cached_image_ref(digest_ref, suite, env):
+    """The homelab proxy's name for a public runner digest, or None to pull directly."""
+    cache = env.get("VTB_GHCR_CACHE")
+    path = f"camonz/vtb-acceptance-{suite}@"
+    if not cache or not digest_ref.startswith(f"ghcr.io/{path}"):
+        return None
+    # Without a port, Docker could read the host as a Docker Hub namespace.
+    if not re.fullmatch(r"[A-Za-z0-9.-]+:[0-9]+", cache):
+        print("Ignoring VTB_GHCR_CACHE: expected host:port without a scheme or path", flush=True)
+        return None
+    return digest_ref.replace("ghcr.io/", f"{cache}/", 1)
+
+
+def pull_prepared_image(suite, digest_ref, platform, env, output):
+    """Pull a validated digest, preferring the homelab proxy. Return the status and loaded reference."""
+    pull = ["docker", "pull", "--platform", platform]
+    # Docker selects credentials by registry host, so the ghcr.io login is not
+    # sent to the proxy. The digest pins the content whichever host serves it.
+    cached_ref = cached_image_ref(digest_ref, suite, env)
+    if cached_ref:
+        status = run([*pull, cached_ref], env, output, f"image-{suite}-cache", timeout=CACHE_PULL_TIMEOUT_SECONDS)
+        if status == 0:
+            return 0, cached_ref
+        print(f"GHCR cache pull failed; retrying {digest_ref}", flush=True)
+    return run([*pull, digest_ref], env, output, f"image-{suite}"), digest_ref
+
+
 def load_ci_image(suite, env, output, handoff, *, publish=False):
     metadata = json.loads((handoff / "runner.json").read_text())
     ref = env[image_env(suite)]
@@ -205,8 +236,7 @@ def load_ci_image(suite, env, output, handoff, *, publish=False):
         if publish:
             return 0
         identity = match[1]
-        status = run(["docker", "pull", "--platform", platform, digest_ref], env, output, f"image-{suite}")
-        loaded_ref = digest_ref
+        status, loaded_ref = pull_prepared_image(suite, digest_ref, platform, env, output)
     else:
         if publish and succeeds(["docker", "manifest", "inspect", ref], env):
             return 0
@@ -223,6 +253,7 @@ def load_ci_image(suite, env, output, handoff, *, publish=False):
 
     local_ref = f"vtb-acceptance-{suite}:{identity}"
     subprocess.run(["docker", "tag", loaded_ref, local_ref], cwd=ROOT, env=env, check=True)
+    print(f"Prepared runner {local_ref} loaded from {loaded_ref}", flush=True)
     with Path(env["GITHUB_ENV"]).open("a") as github_env:
         github_env.write(f"VTB_ACCEPTANCE_PREPARED_IMAGE={local_ref}\n")
     return 0
@@ -273,7 +304,17 @@ def exclusive_lock(name):
         yield
 
 
-def run(args, env, output, phase):
+def terminate(process):
+    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+def run(args, env, output, phase, timeout=None):
+    """Stream a command to the console and its phase log. A timeout stops it and returns its failure status."""
     started = time.monotonic()
     print(f"==> {phase}", flush=True)
     status = 1
@@ -282,6 +323,16 @@ def run(args, env, output, phase):
         with (output / f"{phase}.log").open("w") as log:
             process = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True, start_new_session=True)
+
+            def expire():
+                print(f"{phase} exceeded {timeout}s; stopping it", flush=True)
+                # The command may finish just as the deadline fires.
+                with suppress(ProcessLookupError):
+                    terminate(process)
+
+            deadline = threading.Timer(timeout, expire) if timeout else None
+            if deadline:
+                deadline.start()
             try:
                 if phase == "cleanup":
                     # Docker's --timeout only bounds container stop, not a hung
@@ -295,13 +346,11 @@ def run(args, env, output, phase):
                         log.write(line)
                 status = process.wait()
             except BaseException:
-                os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
+                terminate(process)
                 raise
+            finally:
+                if deadline:
+                    deadline.cancel()
     finally:
         record = {"phase": phase, "duration_seconds": round(time.monotonic() - started, 3), "exit_code": status}
         with (output / "runner-timings.jsonl").open("a") as timings:

@@ -902,6 +902,16 @@ checksum. The suite runtime manifest binds the build to that portable identity. 
 requests use read-only registry access for preparation and can load the
 workflow artifact without publishing.
 
+Homelab runner pods set `VTB_GHCR_CACHE` to the `host:port` of an anonymous
+HTTP proxy for GHCR. After validating the handoff, `--load-image` pulls the
+pinned digest of a public runner image through that proxy, in the
+`image-<suite>-cache` phase. If that fails or exceeds six minutes, it pulls the
+same digest from GHCR in the `image-<suite>` phase. The runtime identity is the
+digest in both cases, and the `Prepared runner` log line names the source.
+Preparation resolves mutable tags and publishing needs credentials, so neither
+uses the proxy. GitHub-hosted runners, Colima and archive handoffs are
+unaffected.
+
 For timing comparisons, sum `build_count` in each suite's handoff
 `runner.json`. On the previous workflow, count `image-<suite>-build` phases
 across the acceptance run and its independent publisher. Measure time to first
