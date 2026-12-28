@@ -9,6 +9,7 @@ import re
 import sys
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -500,6 +501,92 @@ class RunnerTests(unittest.TestCase):
                         (handoff / "runner.tar").write_bytes(b"corrupt")
                         with self.assertRaisesRegex(ValueError, "archive checksum does not match"):
                             runner.load_ci_image("gui", self.env, handoff, handoff)
+
+    def load_digest_handoff(self, statuses, *, cache="cache.local:5000", registry="ghcr.io/camonz",
+                            suite="gui", publish=False, changes=None):
+        """Load a digest handoff with scripted pull statuses. Return the status, tag commands and exported ref."""
+        repository = f"{registry}/vtb-acceptance-{suite}"
+        self.env[runner.image_env(suite)] = f"{repository}:tag"
+        self.env.pop("VTB_GHCR_CACHE", None)
+        if cache is not None:
+            self.env["VTB_GHCR_CACHE"] = cache
+        metadata = {"suite": suite, "platform": "linux/amd64", "tag": f"{repository}:tag",
+                    "digest": f"{repository}@sha256:{'b' * 64}", "archive_sha256": None, "build_count": 0, **(changes or {})}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runner, "run", side_effect=statuses) as docker, \
+                patch.object(runner.subprocess, "run") as tag:
+            handoff = Path(directory)
+            github_env = handoff / "github-env"
+            self.env["GITHUB_ENV"] = str(github_env)
+            (handoff / "runner.json").write_text(json.dumps(metadata))
+            try:
+                status = runner.load_ci_image(suite, self.env, handoff, handoff, publish=publish)
+            finally:
+                self.pulls = [(call.args[3], call.args[0], call.kwargs) for call in docker.call_args_list]
+            tags = [call.args[0] for call in tag.call_args_list]
+            return status, tags, github_env.read_text() if github_env.exists() else ""
+
+    def expected_pull(self, host, suite="gui"):
+        phase = f"image-{suite}" if host == "ghcr.io" else f"image-{suite}-cache"
+        options = {} if host == "ghcr.io" else {"timeout": runner.CACHE_PULL_TIMEOUT_SECONDS}
+        ref = f"{host}/camonz/vtb-acceptance-{suite}@sha256:{'b' * 64}"
+        return phase, ["docker", "pull", "--platform", "linux/amd64", ref], options
+
+    def test_cached_pull_tags_the_proxy_reference_with_the_ghcr_identity(self):
+        for suite in runner.SUITES:
+            with self.subTest(suite=suite):
+                status, tags, exported = self.load_digest_handoff([0], suite=suite)
+                pull = self.expected_pull("cache.local:5000", suite)
+                local = f"vtb-acceptance-{suite}:{'b' * 64}"
+                self.assertEqual((status, self.pulls), (0, [pull]))
+                self.assertEqual(tags, [["docker", "tag", pull[1][-1], local]])
+                self.assertEqual(exported, f"VTB_ACCEPTANCE_PREPARED_IMAGE={local}\n")
+
+    def test_unavailable_cache_falls_back_to_the_original_digest(self):
+        status, tags, exported = self.load_digest_handoff([1, 0])
+        direct = self.expected_pull("ghcr.io")
+        local = f"vtb-acceptance-gui:{'b' * 64}"
+        self.assertEqual((status, self.pulls), (0, [self.expected_pull("cache.local:5000"), direct]))
+        self.assertEqual(tags, [["docker", "tag", direct[1][-1], local]])
+        self.assertEqual(exported, f"VTB_ACCEPTANCE_PREPARED_IMAGE={local}\n")
+
+    def test_failure_of_both_pulls_fails_the_load_without_an_image(self):
+        self.assertEqual(self.load_digest_handoff([1, 7]), (7, [], ""))
+        self.assertEqual(len(self.pulls), 2)
+
+    def test_invalid_handoff_is_rejected_before_any_cache_pull(self):
+        for changes in ({"suite": "cli"}, {"platform": "linux/arm64"}, {"tag": "ghcr.io/camonz/other:tag"},
+                        {"digest": "ghcr.io/camonz/vtb-acceptance-gui:latest"},
+                        {"digest": f"ghcr.io/other/vtb-acceptance-gui@sha256:{'b' * 64}"}):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, "prepared runner"):
+                    self.load_digest_handoff([], changes=changes)
+                self.assertEqual(self.pulls, [])
+
+    def test_hosted_and_unusable_cache_settings_pull_directly(self):
+        direct = [self.expected_pull("ghcr.io")]
+        for cache in (None, "", "http://cache.local:5000", "cache", "user:secret@cache.local:5000", "cache.local:5000/x"):
+            with self.subTest(cache=cache):
+                self.assertEqual(self.load_digest_handoff([0], cache=cache)[0], 0)
+                self.assertEqual(self.pulls, direct)
+
+    def test_cache_is_not_used_for_other_registries_or_publishing(self):
+        self.assertEqual(self.load_digest_handoff([0], registry="registry.example/camonz")[0], 0)
+        self.assertEqual([phase for phase, _, _ in self.pulls], ["image-gui"])
+        self.assertEqual(self.load_digest_handoff([], publish=True), (0, [], ""))
+        self.assertEqual(self.pulls, [])
+
+    def test_run_timeout_stops_a_hung_command_and_reports_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            started = time.monotonic()
+            status = runner.run([sys.executable, "-c", "import time; print('waiting', flush=True); time.sleep(60)"],
+                                None, output, "hung", timeout=1)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertNotEqual(status, 0)
+            self.assertEqual((output / "hung.log").read_text(), "waiting\n")
+            self.assertEqual(json.loads((output / "runner-timings.jsonl").read_text())["exit_code"], status)
+            self.assertEqual(runner.run([sys.executable, "-c", ""], None, output, "quick", timeout=30), 0)
 
     def test_ci_publisher_pushes_cold_archive_without_rebuilding(self):
         self.succeeds.return_value = False

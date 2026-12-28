@@ -14,6 +14,8 @@ runs:
 
     - name: Load prepared runner image
       shell: bash
+      # Homelab runner pods set VTB_GHCR_CACHE and this step inherits it. Do not
+      # map it below: the env context omits pod variables and would blank it.
       env:
         VTB_ACCEPTANCE_OUTPUT: ${{ runner.temp }}/acceptance-image-load
         SUITE: ${{ inputs.suite }}
