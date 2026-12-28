@@ -946,13 +946,14 @@ uses GitHub-hosted Ubuntu 24.04 because its QEMU guest stalled loading images
 on Ubuntu 26.04.
 
 Acceptance execution uses both GitHub-hosted runners and the Linux x64 `homelab`
-scale set. CLI shard 2, daemon shards 2 and 4, and GUI shards 2, 4 and 8 target
-`homelab`; the other ten execution shards remain on `ubuntu-latest`. GUI shard 6,
-which includes the rootless Podman backend scenarios, runs on GitHub-hosted runners. The GUI
+scale set. CLI shards 1 and 2, daemon shards 2 to 5, and GUI shards 5 and 6 target
+`homelab`; the other eight execution shards remain on `ubuntu-latest`, including
+every GUI shard with rootless Podman backend scenarios (2, 3 and 8). The GUI
 runtime producer also targets `homelab`; CLI/daemon producers, Colima, and the
 summary remain on GitHub-hosted runners. Fork pull requests use GitHub-hosted
 runners for every build and shard. There is no matrix-wide concurrency cap:
 the home-lab scale set limits its own jobs without throttling GitHub-hosted shards.
+See [homelab capacity](#homelab-capacity-under-overlapping-runs) for the queueing assessment.
 
 Both runtime producers and execution shards install Docker Compose v2.38.2
 before verifying it. This matches the existing GitHub-hosted runner version and
@@ -964,6 +965,63 @@ runner pod, with shared ephemeral workspace paths for the runner and daemon.
 Its Docker cache volumes are discarded with that daemon rather than retained
 on the node's host Docker engine. Keep the runtime platform checks: the current
 GitHub-built bundles require a Linux amd64 Docker engine on the consuming runner.
+
+#### Homelab capacity under overlapping runs
+
+Eight of 16 shards plus the GUI build need nine homelab jobs per trusted run, so
+the pool must have eight runners before this routing is used. The figures below
+replay the 27 complete acceptance runs that overlapped another run between
+2026-12-27 20:00 and 2026-12-28 16:35 UTC. They are **projections, not
+measurements of the new routing**. The previous routing sent three shards, the GUI
+build and the Linux release build to four runners.
+
+| Routing and pool | Homelab wait, mean / p50 / p90 (min) | Acceptance duration, p50 / p90 (min) | GitHub-hosted job minutes per run |
+|---|---|---|---|
+| Previous, 4 runners (observed) | 3.2 / 1.8 / 8.4 | 16.6 / 32.0 | 77.9 |
+| Previous, 4 runners (replayed) | 3.1 / 2.6 / 8.0 | 17.1 / 22.4 | 77.9 |
+| New shards, 4 runners | 22.7 / 18.8 / 47.6 | 43.1 / 100.0 | 65.7 |
+| New shards, 8 runners, Linux release build kept | 2.1 / 1.2 / 5.4 | 17.4 / 23.4 | 65.7 |
+| **New shards, 8 runners, no Linux release build** | **1.6 / 0.3 / 4.2** | **16.8 / 21.5** | **65.7** |
+
+The replay takes job creation, start and completion times from the GitHub jobs API
+and queues homelab jobs first in, first out. It adds 90 seconds of runner turnover
+per job, which reproduces the observed mean wait. Moved shards are lengthened by
+the difference seen between the two runner types: 1.8 times for CLI and daemon,
+1.3 times for GUI. These ratios compare different shards, so they are approximate.
+GitHub-hosted queueing is kept as observed, and the replay understates the
+observed p90 duration.
+
+Bottlenecks to watch:
+
+- One run can occupy most of the pool. Overlapping runs still queue, with a worst projected
+  wait of 13 minutes. If homelab jobs also slow down by 25% when eight run at
+  once, the mean wait becomes 2.0 minutes and p90 duration 26.1 minutes.
+- A delayed GUI build delays all eight GUI shards, because it shares the pool with
+  the shards and has no priority.
+- Homelab starts the backend more slowly: 26 to 37 seconds in run 52339580917,
+  against 14 to 19 seconds on GitHub-hosted runners. That exposed a startup race.
+  Postgres passed a Unix socket health check while its temporary `initdb` server
+  was running, then restarted under Sacrum's migration. The health check now uses
+  TCP. Sacrum exited during startup on homelab in that run and in two earlier ones
+  (51962874530 and 51978776857). Their Sacrum logs were not kept, so the race is
+  the likely cause rather than a proven one. A failed backend start now saves
+  `backend-logs.log` with the shard diagnostics.
+- Fewer than eight available runners is the largest risk. With four, the replayed
+  queue keeps growing during busy periods.
+
+The first live run of this routing, pull request run
+[52339580917](https://github.com/CamonZ/vertebrae/actions/runs/52339580917), had
+homelab waits of 0.4 minutes on average and at most. GitHub-hosted jobs waited 5.1
+minutes on average and up to 10.8. The run took 32.2 minutes and used 50.9
+GitHub-hosted job minutes. CLI shard 1 failed at backend startup, so its time is
+short. In this run the GitHub-hosted queue, not homelab, was the bottleneck. One
+run is not enough to confirm the projections.
+
+After rollout, repeat the comparison on at least ten overlapping trusted runs.
+Use `gh api --paginate "repos/CamonZ/vertebrae/actions/runs/<run-id>/jobs?filter=all"`:
+wait is `started_at - created_at`, homelab jobs have the `homelab` label, and
+hosted minutes sum the durations of the remaining jobs. If p90 wait exceeds the
+previous 8.4 minutes, return GUI shards 5 and 6 to `ubuntu-latest` first.
 
 Bundles contain only runtime executables, GUI dependencies and a manifest bound
 to the suite, source-content fingerprint, runner image and Docker platform. The

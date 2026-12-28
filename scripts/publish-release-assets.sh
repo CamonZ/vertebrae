@@ -88,10 +88,12 @@ upload_unique_asset() {
   fi
 }
 
-for target_dir in release-input/binaries-*; do
-  for artifact in "$target_dir"/*; do
-    upload_unique_asset "$artifact"
-  done
+# Releases are macOS-only. Name the target explicitly so no other downloaded
+# artifact can be published.
+target=aarch64-apple-darwin
+binaries_dir="release-input/binaries-$target"
+for artifact in "$binaries_dir"/*; do
+  upload_unique_asset "$artifact"
 done
 
 mkdir -p gui-assets
@@ -110,8 +112,6 @@ copy_gui_asset() {
   local suffix
   case "$(basename "$artifact")" in
     *.app.tar.gz) suffix='.app.tar.gz' ;;
-    *.AppImage) suffix='.AppImage' ;;
-    *.AppImage.tar.gz) suffix='.AppImage.tar.gz' ;;
     *)
       echo "Unsupported GUI artifact format for $platform: $(basename "$artifact")" >&2
       exit 1
@@ -127,8 +127,7 @@ copy_gui_asset() {
 }
 
 : > gui-assets/paths.env
-copy_gui_asset darwin-aarch64 gui-aarch64-apple-darwin '*.app.tar.gz'
-copy_gui_asset linux-x86_64 gui-x86_64-unknown-linux-gnu '*.AppImage*'
+copy_gui_asset darwin-aarch64 "gui-$target" '*.app.tar.gz'
 source gui-assets/paths.env
 
 bun scripts/create-gui-update-manifest.mjs \
@@ -137,8 +136,6 @@ bun scripts/create-gui-update-manifest.mjs \
   --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
   --darwin-aarch64-artifact "$darwin_aarch64_artifact" \
   --darwin-aarch64-signature "$darwin_aarch64_signature" \
-  --linux-x86_64-artifact "$linux_x86_64_artifact" \
-  --linux-x86_64-signature "$linux_x86_64_signature" \
   --output gui-assets/gui-latest.json
 
 # The channel release is a mutable pointer to signed metadata. For master it
@@ -150,31 +147,22 @@ if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
     --notes "Signed channel metadata"
 fi
 mkdir -p manifests
-for target in \
-  aarch64-apple-darwin \
-  x86_64-unknown-linux-gnu; do
-  manifest_args=(
-    --channel "$UPDATE_CHANNEL"
-    --version "$UPDATE_VERSION"
-    --build "$UPDATE_BUILD"
-    --target "$target"
-    --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG"
-  )
-  case "$target" in
-    aarch64-apple-darwin) manifest_args+=(--gui "$darwin_aarch64_artifact") ;;
-    x86_64-unknown-linux-gnu) manifest_args+=(--gui "$linux_x86_64_artifact") ;;
-  esac
-  manifest_args+=(
-    --cli "$(find "release-input/binaries-$target" -name "vtb-$UPDATE_VERSION-*" -type f | head -1)" \
-    --daemon "$(find "release-input/binaries-$target" -name 'vtb-daemon-*' -type f | head -1)" \
-    --gate "$(find "release-input/binaries-$target" -name 'vtb-gate-*' -type f | head -1)" \
-    --scorer "$(find "release-input/binaries-$target" -name 'vtb-scorer-*' -type f | head -1)" \
-  )
-  bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
-    --format v2 --output "manifests/latest-v2-$target.json"
-  bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
-    --format "$legacy_format" --output "manifests/latest-$target.json"
-done
+manifest_args=(
+  --channel "$UPDATE_CHANNEL"
+  --version "$UPDATE_VERSION"
+  --build "$UPDATE_BUILD"
+  --target "$target"
+  --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG"
+  --gui "$darwin_aarch64_artifact"
+  --cli "$(find "$binaries_dir" -name "vtb-$UPDATE_VERSION-*" -type f | head -1)"
+  --daemon "$(find "$binaries_dir" -name 'vtb-daemon-*' -type f | head -1)"
+  --gate "$(find "$binaries_dir" -name 'vtb-gate-*' -type f | head -1)"
+  --scorer "$(find "$binaries_dir" -name 'vtb-scorer-*' -type f | head -1)"
+)
+bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
+  --format v2 --output "manifests/latest-v2-$target.json"
+bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
+  --format "$legacy_format" --output "manifests/latest-$target.json"
 
 if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
   gh release upload "$ARTIFACT_TAG" manifests/latest-*.json --clobber=false

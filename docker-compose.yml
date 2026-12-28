@@ -35,7 +35,9 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      # Check over TCP: initdb's temporary server answers on the Unix socket only,
+      # then restarts, which can make Sacrum's migration fail on slower hosts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
       interval: 3s
       timeout: 3s
       retries: 10
