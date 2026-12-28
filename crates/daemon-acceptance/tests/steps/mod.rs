@@ -14,6 +14,7 @@ pub mod host_notifications;
 pub mod host_reads;
 pub mod host_rollup;
 pub mod host_writes;
+pub mod human_input_gate;
 pub mod local_api;
 pub mod local_chat;
 pub mod mocks;

@@ -14,33 +14,6 @@ Feature: Draft and submit human input gate answers
   what is still needed, a chat whose session ended is replaced by one that
   starts from the draft, and simple gates can be answered without a chat.
 
-  Scenario: A draftable gate chat records answers through the draft and shows their progress
-    Given the daemon is running for the project
-    And I create a workflow with:
-      | name | Gate Draft Workflow |
-    And I create a step "draft" in the workflow "Gate Draft Workflow" via the CLI
-    And I create a draftable human_input step "approve" with question "Approve {{ task.title }}?" and artifact "approval" in the workflow "Gate Draft Workflow" via the CLI
-    And the GUI is showing the task list
-    When I create a task with:
-      | title    | Gate Draft Task     |
-      | workflow | Gate Draft Workflow |
-    And I transition the task to step "approve" via the CLI
-    And I start the task workflow via the CLI
-    And I open the created task's run in the chat
-    Then the human_input gate should offer Resolve within 15 seconds
-    When I click on the element with test id "human-input-gate-resolve"
-    Then the "claude" harness should have started 1 draft gate chat asking "Approve Gate Draft Task?"
-    And the gate draft progress should show "approved" as "missing" within 10 seconds
-    And the gate draft progress should show "reason" as "missing" within 5 seconds
-    When I set the waiting gate's draft to '{"approved": true}' via the CLI
-    Then the vtb output should contain "Still needed: reason"
-    And the gate draft progress should show "approved" as "answered" within 10 seconds
-    And the gate draft progress should show "reason" as "missing" within 5 seconds
-    When I set the waiting gate's draft to '{"reason": "The rollback plan is attached."}' via the CLI
-    Then the vtb output should contain "Complete — confirm with the user, then submit."
-    When I submit the waiting gate's draft via the CLI
-    Then the GUI should show "Gate closed" within 20 seconds
-
   Scenario: A stalled draftable gate chat is steered back to what is still needed
     Given the daemon is running for the project
     And gate chats are steered after 1, 2 and 3 stalled turns
@@ -108,7 +81,6 @@ Feature: Draft and submit human input gate answers
     Then the human_input gate should offer Resolve within 15 seconds
     When I click on the element with test id "human-input-gate-resolve"
     Then the "claude" harness should have started 2 draft gate chats asking "Approve Gate Recovery Task?"
-    And the latest "claude" gate chat asking "Approve Gate Recovery Task?" should start from the answer "approved: true" with "reason" still needed
     And the gate chat should open with the recovery turn
     And the local chat should show no user messages
 

@@ -220,6 +220,26 @@ harness is in `crates/gui/src/components/workflowEditorSurfaces.test.tsx`.
 | Transition picker | The picker inside the step editor cannot be opened, clicked or reopened after saving |
 | Deleting a workflow | The menu and confirmation cannot be used, or the deleted workflow stays on the canvas |
 
+`crates/daemon-acceptance/tests/features/human_input_gate.feature` covers
+`human_input` gates through the same API: field-by-field drafts and their
+rejections, gate chats on both provider mocks (launch instructions,
+conversation identity, resume and replacement), rejected and stale attempts,
+completion and stop. It checks answers and runs in Sacrum directly.
+`crates/gui/src/components/ChatWindow/gateChatJourney.test.tsx` follows a gate
+chat from Resolve through recorded answers, rejection, completion and stop with
+only the daemon replaced. Add provider, draft and retry variations to those two.
+The GUI features keep one journey per browser failure:
+
+| GUI journey | Browser failure only it catches |
+|---|---|
+| Resolve opens a Claude gate chat | Resolve in the run pane does not open a chat, or its hidden opening turn shows as a user message |
+| Resolve reopens the gate's chat | A reload loses the saved chat, so Resolve starts a second one |
+| Resolve continues an ended draftable gate chat | After a reload Resolve reopens the ended chat instead of starting one from the draft |
+| A stalled gate chat is steered | Typed turns do not trigger hints, the answer form or the escape, or a form answer does not reach the progress list |
+| A gate is answered directly | The form in the run pane does not submit, or the gate stays after the run moves on |
+| A rejected resolution is explained | Live run events do not move the open chat to the next attempt or close it |
+| No artifact, and no direct answer | Resolve or the direct answer is offered on a gate that cannot take it |
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable
