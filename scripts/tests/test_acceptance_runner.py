@@ -5,11 +5,14 @@ import io
 import hashlib
 import tarfile
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 import tempfile
 import time
+import textwrap
 import unittest
 from unittest.mock import Mock, patch
 
@@ -269,6 +272,7 @@ class RunnerTests(unittest.TestCase):
         workflows = runner.ROOT / ".github/workflows"
         build = (workflows / "acceptance-build.yml").read_text()
         shards = (workflows / "acceptance-shards.yml").read_text()
+        setup = (runner.ROOT / ".github/actions/setup-compose/action.yml").read_text()
 
         operations = [(build, "Build suite runtime once"), (shards, "Run acceptance suites")]
 
@@ -279,10 +283,63 @@ class RunnerTests(unittest.TestCase):
 
             self.assertLess(setup_position, verify_position)
             self.assertLess(verify_position, operation_position)
-            self.assertIn("docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a", job)
-            self.assertIn("version: v2.38.2", job)
+            self.assertIn("uses: ./.github/actions/setup-compose\n", job)
             self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", job)
             self.assertIn("'ubuntu-latest' ||", job)
+
+        self.assertIn("if: steps.preinstalled.outputs.satisfied != 'true'\n"
+                      "      uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a", setup)
+        self.assertIn("COMPOSE_VERSION: v2.38.2\n", setup)
+        self.assertIn("        version: v2.38.2\n", setup)
+
+    def test_preinstalled_compose_is_used_only_at_the_pinned_version(self):
+        setup = (runner.ROOT / ".github/actions/setup-compose/action.yml").read_text()
+        script = textwrap.dedent(setup.split("      run: |\n", 1)[1].split("\n\n", 1)[0])
+        cases = [("echo 2.38.2", "true"), ("echo v2.38.2", "true"), ("echo 2.38.20", "false"),
+                 ("echo 2.40.0", "false"), ("exit 1", "false")]
+
+        for docker, satisfied in cases:
+            with self.subTest(docker=docker), tempfile.TemporaryDirectory() as tmp:
+                executable = Path(tmp) / "docker"
+                executable.write_text(f"#!/bin/sh\n{docker}\n")
+                executable.chmod(0o755)
+                output = Path(tmp) / "output"
+                env = {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+                       "COMPOSE_VERSION": "v2.38.2"}
+
+                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, stdout=subprocess.DEVNULL)
+
+                self.assertEqual(output.read_text(), f"satisfied={satisfied}\n")
+
+    def test_build_cache_is_saved_once_per_dependency_input_set(self):
+        build = (runner.ROOT / ".github/workflows/acceptance-build.yml").read_text()
+        restore = build.split("- name: Restore acceptance build cache\n", 1)[1].split("\n\n", 1)[0]
+        key = re.search(r"^ +key: (.+)$", restore, re.M).group(1)
+
+        self.assertNotIn("github.sha", restore)
+        self.assertNotIn("github.run_id", restore)
+        for source in ("rust-toolchain.toml", "scripts/install-forge.sh", "Cargo.lock", "Cargo.toml",
+                       "crates/**/Cargo.toml", "crates/gui/bun.lock", "docker/acceptance-build.sh"):
+            self.assertIn(f"'{source}'", key)
+        for identity in ("runner.os", "runner.arch", "inputs.suite", "steps.runner-input.outputs.dockerfile"):
+            self.assertIn(identity, key)
+        prefix = restore.split("restore-keys: |\n", 1)[1].strip()
+        self.assertEqual(len(prefix.splitlines()), 1)
+        self.assertTrue(key.startswith(prefix) and key != prefix)
+
+        save_only_new_master_entries = (
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/master' && "
+            "steps.build-cache.outputs.cache-hit != 'true'\n"
+        )
+        for step in ("Make acceptance build cache readable", "Save acceptance build cache"):
+            self.assertIn(f"- name: {step}\n        {save_only_new_master_entries}", build)
+
+        def paths(step):
+            return re.findall(r"^ +(\$\{\{ runner\.temp \}\}/acceptance-build-cache/\S+)$", step, re.M)
+
+        save = build.split("- name: Save acceptance build cache\n", 1)[1]
+        self.assertEqual(len(paths(restore)), 5)
+        self.assertEqual(paths(save), paths(restore))
 
     def test_nested_features_are_not_silently_omitted(self):
         with tempfile.TemporaryDirectory() as tmp:
