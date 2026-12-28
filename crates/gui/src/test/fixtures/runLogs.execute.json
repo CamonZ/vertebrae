@@ -1,0 +1,9 @@
+{
+  "output": "{\"exit_code\":3,\"stderr\":\"execute-stderr\",\"stdout\":\"execute-stdout\\nfinal-line\"}",
+  "token_usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0},
+  "records": [
+    {"stored": true, "event": {"version": 1, "event_id": "id-0", "stream_id": "id-1", "sequence": 0, "correlation": {"item_id": "id-0"}, "timestamp": "2026-01-01T00:00:00Z", "semantics": "snapshot", "type": "text", "data": {"text": "execute-info"}}},
+    {"stored": true, "event": {"version": 1, "event_id": "id-2", "stream_id": "id-1", "sequence": 1, "correlation": {"item_id": "id-2", "tool_call_id": "id-3"}, "timestamp": "2026-01-01T00:00:01Z", "semantics": "snapshot", "type": "tool_call", "data": {"summary": "sh", "tool_call_id": "id-3", "name": "vtb::cmd::run", "input": {"program": "sh", "args": []}, "status": "completed"}}},
+    {"stored": true, "event": {"version": 1, "event_id": "id-4", "stream_id": "id-1", "sequence": 2, "correlation": {"item_id": "id-4"}, "timestamp": "2026-01-01T00:00:02Z", "semantics": "snapshot", "type": "text", "data": {"text": "execute-done"}}}
+  ]
+}

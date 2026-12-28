@@ -266,6 +266,10 @@ impl MockResponse {
         }
     }
 
+    pub(crate) fn output_dir(&self) -> &Path {
+        &self.output_dir
+    }
+
     /// The provider forgets this turn's conversation once the turn ends, so
     /// a later resume or fork of it is rejected as an unknown id.
     pub fn with_discarded_session(mut self) -> Self {

@@ -19,6 +19,7 @@ pub mod local_chat;
 pub mod mocks;
 pub mod realtime_changes;
 pub mod review_discussions;
+pub mod run_logs;
 pub mod sessions;
 pub mod setup;
 pub mod stop;

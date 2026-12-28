@@ -180,6 +180,23 @@ the provider's title process. The mocks record each process's directory in
 prompt in `titles.jsonl` under `MOCK_CAPTURE_DIR`. They write no transcripts;
 the scenario saves one in the daemon's home before replaying it.
 
+`crates/daemon-acceptance/tests/features/run_logs.feature` follows a run's log
+events over the local API and compares them with fresh `GetRunLogPage`,
+`GetTaskRunTrace` and `GetExecution` reads. It covers the order of messages and
+commands, command output staying out of the logs, equal adjacent messages, page
+boundaries, text deltas that are delivered but not stored, and reported usage
+for Claude and Codex. The rules live in `tests/support/run_logs.rs`; scenarios
+also run them on histories with a record dropped, repeated or changed and
+expect them to fail.
+
+The scenarios also compare their records with
+`crates/gui/src/test/fixtures/runLogs.*.json`, which `runLogRendering.test.tsx`
+renders live and after reopening. When a change to the events is intended, copy
+the delivered JSON from the failure message into the fixture. In GUI acceptance
+`execute_session_logs.feature` and `run_pane_streaming_text.feature` keep one
+live and reloaded run each. `StreamingMock` scripts the streamed message for
+both suites.
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable
