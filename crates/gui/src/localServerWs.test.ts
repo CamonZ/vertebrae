@@ -169,4 +169,33 @@ describe("localServerWs event decoding", () => {
     expect(received).toEqual([payload]);
     unlisten();
   });
+
+  it("delivers review thread saves, deletions and catalog recovery to their own listeners", async () => {
+    const changes: unknown[] = [];
+    const recoveries: unknown[] = [];
+    const stopChanges = await events.reviewThreadChanged.listen(({ payload }) => changes.push(payload));
+    const stopRecoveries = await events.reviewThreadCatalogRecovered.listen(({ payload }) =>
+      recoveries.push(payload),
+    );
+
+    const saved = {
+      projectId: "p1",
+      threadId: "t1",
+      thread: { threadId: "t1", revision: 1, checkoutPath: null, payload: { parentChatId: "chat-1" } },
+    };
+    const deleted = { projectId: "p1", threadId: "t1", thread: null };
+    const recovered = { projectId: "p2" };
+    dispatchWsEventPayload({ topic: "review_thread_changed", payload: saved });
+    dispatchWsEventPayload({ topic: "review_thread_changed", payload: deleted });
+    dispatchWsEventPayload({ topic: "review_thread_catalog_recovered", payload: recovered });
+    expect(changes).toEqual([saved, deleted]);
+    expect(recoveries).toEqual([recovered]);
+
+    stopRecoveries();
+    dispatchWsEventPayload({ topic: "review_thread_catalog_recovered", payload: recovered });
+    dispatchWsEventPayload({ topic: "review_thread_changed", payload: saved });
+    expect(recoveries).toEqual([recovered]);
+    expect(changes).toEqual([saved, deleted, saved]);
+    stopChanges();
+  });
 });

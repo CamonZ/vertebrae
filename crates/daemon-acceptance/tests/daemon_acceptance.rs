@@ -80,7 +80,6 @@ pub struct DaemonWorld {
     pub local_api: steps::local_api::LocalApiState,
     /// Conversations and anchors used by the review discussion scenarios.
     pub review_discussions: steps::review_discussions::ReviewDiscussionState,
-
     /// Projects and chats used by the local chat scenarios.
     pub local_chat: steps::local_chat::LocalChatState,
     /// Where new daemon homes reach Sacrum, when not at `sacrum_url`.
@@ -90,6 +89,8 @@ pub struct DaemonWorld {
 
     /// Records observed by the run log scenarios.
     pub run_logs: steps::run_logs::RunLogState,
+    /// Projects, daemons and discussions of the review sync scenarios.
+    pub review_sync: Option<steps::review_sync::ReviewSync>,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -164,12 +165,12 @@ impl DaemonWorld {
             renewal: Default::default(),
             local_api: Default::default(),
             review_discussions: Default::default(),
-
             local_chat: Default::default(),
             daemon_sacrum_url: None,
             realtime: Default::default(),
 
             run_logs: Default::default(),
+            review_sync: None,
         }
     }
 
@@ -319,14 +320,34 @@ impl DaemonWorld {
         enrollment_token: &str,
         projects: &[(&str, &str)],
     ) {
-        assert!(self.peer_daemon.is_none(), "peer daemon already running");
-        let mut peer = self
+        self.enroll_peer_daemon(daemon_id, enrollment_token, projects)
+            .await;
+        self.launch_peer_daemon(&Self::registration_logs(projects))
+            .await;
+    }
+
+    /// Create the peer's home without starting it.
+    pub async fn enroll_peer_daemon(
+        &mut self,
+        daemon_id: &str,
+        enrollment_token: &str,
+        projects: &[(&str, &str)],
+    ) {
+        assert!(self.peer_daemon.is_none(), "peer daemon already enrolled");
+        let peer = self
             .enroll_daemon_home(daemon_id, enrollment_token, projects)
             .await;
+        self.peer_daemon = Some(peer);
+    }
+
+    /// Start the enrolled peer and wait until every `expected` log line
+    /// appears. An empty list only waits for spawn.
+    pub async fn launch_peer_daemon(&mut self, expected: &[String]) {
+        let mut peer = self.peer_daemon.take().expect("peer daemon is enrolled");
         let capture_dir = peer.home().join("mock-captures");
         peer.launch(
             |command| self.configure_daemon(command, &capture_dir),
-            &Self::registration_logs(projects),
+            expected,
         )
         .await;
         self.peer_daemon = Some(peer);
