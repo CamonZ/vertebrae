@@ -157,60 +157,6 @@ async fn workflow_steps(world: &mut GuiWorld, workflow_id: &str) -> Vec<(String,
     steps.into_iter().map(|(_, id, name)| (id, name)).collect()
 }
 
-async fn step_transitions(world: &mut GuiWorld, workflow: &str, step: &str) -> Vec<String> {
-    let id = workflow_id(world, workflow).await;
-    let steps = workflow_steps(world, &id).await;
-    let step_id = steps
-        .iter()
-        .find(|(_, name)| name == step)
-        .map(|(id, _)| id.clone())
-        .unwrap_or_else(|| panic!("step '{step}' is not in workflow '{workflow}'"));
-
-    let detail = vtb_json(world, &["step", "show", &step_id]).await;
-    let mut targets: Vec<String> = detail["transitions_to"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|target| {
-            steps.iter().find(|(id, _)| id == target).map_or_else(
-                || format!("<other workflow step {target}>"),
-                |(_, name)| name.clone(),
-            )
-        })
-        .collect();
-
-    targets.sort();
-    targets
-}
-
-async fn workflow_routes(world: &mut GuiWorld, workflow: &str) -> Vec<String> {
-    let id = workflow_id(world, workflow).await;
-    let workflows = vtb_json(world, &["workflow", "list"]).await;
-    let transitions = vtb_json(
-        world,
-        &["workflow", "transition", "list", "--workflow-id", &id],
-    )
-    .await;
-
-    transitions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|transition| transition["to_workflow"].as_str())
-        .map(|target| {
-            workflows
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|workflow| workflow["id"] == target)
-                .and_then(|workflow| workflow["name"].as_str())
-                .unwrap_or(target)
-                .to_owned()
-        })
-        .collect()
-}
-
 async fn eventually<T, F>(world: &mut GuiWorld, description: &str, expected: &T, mut observe: F)
 where
     T: PartialEq + std::fmt::Debug,
@@ -483,43 +429,6 @@ async fn remove_transition(world: &mut GuiWorld, name: String) {
         .await;
 }
 
-#[when(expr = "I add a route to {string} in the open workflow panel")]
-async fn add_route(world: &mut GuiWorld, name: String) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    let xpath = format!(
-        "//*[starts-with(@data-testid, 'workflow-route-option-') and normalize-space(.)={}]",
-        xpath_literal(&name)
-    );
-
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[data-testid='workflow-add-route']"),
-        "Add route menu",
-    )
-    .await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::XPath(&xpath),
-        &format!("route option '{name}'"),
-    )
-    .await;
-    world
-        .screenshot(&client, &format!("after-add-route-{name}"))
-        .await;
-}
-
-#[when(expr = "I remove the route to {string} in the open workflow panel")]
-async fn remove_route(world: &mut GuiWorld, name: String) {
-    js_click(
-        world,
-        &format!("[data-testid='workflow-routes'] button[aria-label=\"Remove route to {name}\"]"),
-        &format!("remove route to '{name}'"),
-        &format!("after-remove-route-{name}"),
-    )
-    .await;
-}
-
 #[then(expr = "the open workflow panel should list the steps {string} within {int} seconds")]
 async fn panel_lists_steps(world: &mut GuiWorld, expected: String, timeout: u64) {
     wait_for_value(
@@ -589,85 +498,6 @@ async fn cli_workflow_steps(world: &mut GuiWorld, workflow: String, expected: St
                     .into_iter()
                     .map(|(_, name)| name)
                     .collect::<Vec<_>>()
-            })
-        },
-    )
-    .await;
-}
-
-#[then(expr = "the workflow {string} should have factory {string} via the CLI")]
-async fn cli_workflow_factory(world: &mut GuiWorld, workflow: String, expected: String) {
-    let id = workflow_id(world, &workflow).await;
-    let expected = Some(expected).filter(|factory| !factory.is_empty());
-
-    eventually(
-        world,
-        &format!("factory of '{workflow}' in the CLI"),
-        &expected,
-        |world| {
-            let id = id.clone();
-            Box::pin(async move {
-                let detail = vtb_json(world, &["workflow", "show", &id]).await;
-                detail["factory_name"].as_str().map(ToOwned::to_owned)
-            })
-        },
-    )
-    .await;
-}
-
-#[then(expr = "the step {string} of workflow {string} should transition to {string} via the CLI")]
-async fn cli_step_transitions(
-    world: &mut GuiWorld,
-    step_name: String,
-    workflow: String,
-    expected: String,
-) {
-    let mut expected = names(&expected);
-    expected.sort();
-
-    eventually(
-        world,
-        &format!("transitions of '{step_name}' in the CLI"),
-        &expected,
-        |world| {
-            let (workflow, step) = (workflow.clone(), step_name.clone());
-            Box::pin(async move { step_transitions(world, &workflow, &step).await })
-        },
-    )
-    .await;
-}
-
-#[then(expr = "the workflow {string} should route to {string} via the CLI")]
-async fn cli_workflow_routes(world: &mut GuiWorld, workflow: String, expected: String) {
-    let expected = names(&expected);
-
-    eventually(
-        world,
-        &format!("routes of '{workflow}' in the CLI"),
-        &expected,
-        |world| {
-            let workflow = workflow.clone();
-            Box::pin(async move { workflow_routes(world, &workflow).await })
-        },
-    )
-    .await;
-}
-
-#[then(expr = "the workflow {string} should not exist via the CLI")]
-async fn cli_workflow_absent(world: &mut GuiWorld, workflow: String) {
-    eventually(
-        world,
-        &format!("'{workflow}' removed in the CLI"),
-        &false,
-        |world| {
-            let workflow = workflow.clone();
-            Box::pin(async move {
-                let workflows = vtb_json(world, &["workflow", "list"]).await;
-                workflows
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|candidate| candidate["name"] == workflow.as_str())
             })
         },
     )

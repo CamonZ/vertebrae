@@ -38,17 +38,3 @@ Feature: Real-time step detail panel updates
     And the GUI should show an element with test id "execute-script-section" within 5 seconds
     And the highlighted Rhai script should contain "result" within 5 seconds
     And the GUI should show "Output schema" within 5 seconds
-
-  Scenario: The provider picked in the GUI step editor sets the saved harness
-    Given I create a workflow with:
-      | name | Step Harness Panel Workflow |
-    And the GUI is on the pipeline view
-    And I select factory "No Factory"
-    Then the GUI should show an element with test id "workflow-region-Step Harness Panel Workflow" within 5 seconds
-    When I click on the element with test id "workflow-region-Step Harness Panel Workflow"
-    Then the GUI should show an element with test id "workflow-panel" within 5 seconds
-    When I create a step "Harness Panel Step" with provider "openai" in the open workflow panel
-    And I open the step "Harness Panel Step" from the open workflow panel
-    Then the GUI element with test id "step-harness-value" should have text "Codex" within 10 seconds
-    When I set the selected step provider to "anthropic"
-    Then the GUI element with test id "step-harness-value" should have text "Claude" within 10 seconds

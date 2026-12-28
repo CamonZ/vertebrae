@@ -204,6 +204,22 @@ lose one reply and list the catalog entities written. The GUI suite keeps
 `selection_discussions_sync.feature`: only it fails when a deletion made in one
 window leaves the discussion on screen in another window's open Changes view.
 
+`crates/daemon-acceptance/tests/features/workflow_editor.feature` sends the
+workflow editor's requests (factory, steps, harness, order, step transitions,
+routes, assigned task count and deletion) over that API and reads each result
+back with `vtb`. It also checks that invalid references are refused without
+changing anything. What the panels send is in the `WorkflowPanel`, `StepPanel`
+and `StepInspector` tests, and what they show after saving a factory, route or
+harness is in `crates/gui/src/components/workflowEditorSurfaces.test.tsx`.
+
+| `workflow_side_panel` journey | Browser failure only it catches |
+|---|---|
+| Three steps created | The draft panels lose focus or typed keys, or the running app does not open what it just created |
+| Atlas canvas | Clicking a drawn workflow does not open its panel, or inline editing ignores real keys |
+| Reordering steps | Alt+arrow does not reach the handle, or focus is lost after a move is saved |
+| Transition picker | The picker inside the step editor cannot be opened, clicked or reopened after saving |
+| Deleting a workflow | The menu and confirmation cannot be used, or the deleted workflow stays on the canvas |
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

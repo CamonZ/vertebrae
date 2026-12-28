@@ -27,4 +27,5 @@ pub mod stop;
 pub mod telemetry;
 pub mod typesafe;
 pub mod workflow;
+pub mod workflow_editor;
 pub mod worktree;
