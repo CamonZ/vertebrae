@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use vertebrae_chat_runtime::store::{
     new_review_discussion_id, ConversationRecord, FinishedStory, LocalChatStore, NewReview,
     NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor, ReviewEditStatus, RevisionHolder,
-    RevisionStep, StoryMode, CURRENT_SCHEMA_VERSION,
+    RevisionStep, StoredMerge, StoryMode, CURRENT_SCHEMA_VERSION,
 };
 use vertebrae_review_engine::review_anchors::ReviewLineRange;
 use vertebrae_review_engine::review_findings::{read_findings, FindingReport};
@@ -15,6 +15,7 @@ use vertebrae_review_engine::review_threads::ReviewThreadSide;
 use vertebrae_syntax::semantic::LineSpan;
 use vertebrae_worktree_changes::capture::{Capture, OmittedFile};
 use vertebrae_worktree_changes::chunks::ChangeChunk;
+use vertebrae_worktree_changes::merged::Merge;
 
 fn store(dir: &TempDir) -> LocalChatStore {
     LocalChatStore::open(dir.path().join("local-chat.db")).unwrap()
@@ -810,4 +811,57 @@ fn an_edit_holds_its_revisions_and_goes_with_its_discussion() {
     assert!(store.delete_review_discussion(&id).unwrap());
     assert_eq!(store.review_edits("r").unwrap(), []);
     assert_eq!(revisions(), ["v5"]);
+}
+
+#[test]
+fn a_merge_is_told_only_of_the_revision_it_ended_in() {
+    let dir = TempDir::new().unwrap();
+    let store = store(&dir);
+    let new = new_review("r1", "p", "feature");
+    store
+        .create_review(&new, &new_revision("v1"), &at(1))
+        .unwrap();
+    let told = || store.review("r1").unwrap().unwrap().merged;
+    assert_eq!(told(), None);
+
+    let merge = StoredMerge::Known(Merge {
+        head: "head-v1".into(),
+        merge_base: "base".into(),
+        commit: Some("merge".into()),
+        at: Some(0),
+    });
+    store.set_review_merge("r1", Some(&merge)).unwrap();
+    assert_eq!(store.review_merge("r1").unwrap(), Some(merge.clone()));
+    let shown = told().unwrap();
+    assert_eq!(shown.at.as_deref(), Some("1970-01-01T00:00:00.000000Z"));
+    assert!(!shown.commits_missing);
+
+    store
+        .add_review_revision("r1", &new_revision("v2"), &at(2))
+        .unwrap();
+    assert_eq!(told(), None);
+    assert_eq!(store.review_merge("r1").unwrap(), Some(merge));
+
+    let missing = StoredMerge::Missing {
+        shown: "head-v2".into(),
+        at: None,
+    };
+    store.set_review_merge("r1", Some(&missing)).unwrap();
+    assert_eq!(store.review_merge("r1").unwrap(), Some(missing));
+    let shown = told().unwrap();
+    assert!(shown.commits_missing && shown.at.is_none());
+
+    store.set_review_merge("r1", None).unwrap();
+    assert_eq!((told(), store.review_merge("r1").unwrap()), (None, None));
+    store
+        .set_review_merge(
+            "r1",
+            Some(&StoredMerge::Missing {
+                shown: "x".into(),
+                at: None,
+            }),
+        )
+        .unwrap();
+    assert!(store.delete_review("r1").unwrap());
+    assert_eq!(store.review_merge("r1").unwrap(), None);
 }

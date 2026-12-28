@@ -480,6 +480,25 @@ one review per branch, and opening it again returns it.
   and so does any that a story, finding or discussion holds
   (`review_revision_holders`). Others go two hours after being replaced, so a
   slow review can still land.
+- **Merged branches** (`crates/worktree-changes`: `merged`; `reviews/merges.rs`,
+  `review_merges`). A merge leaves nothing between a branch and its base, so a
+  merged branch is compared with the merge base there was just before.
+  - *Git tells first.* A merge commit is the first commit on the base's own line
+    that has the branch. A squash or rebase is the commit whose tree is what
+    merging the branch into the one before it gives. When the base only moved
+    forward onto the branch, the review's earlier revisions tell.
+  - *A pull request tells the rest*: a squash that was edited, or commits that
+    are no longer here, which are fetched by ID. GitHub is asked when a review
+    opens empty or its branch is nowhere. What `get_branch_prs` finds is used
+    too, without the caller waiting.
+  - *What is stored* is the last merge: its head, merge base, commit and time.
+    `ReviewRecord.merged` is set only while the current revision is at that
+    head. Later commits are compared with it, so only they are new. One whose
+    commit left the base, as when a local merge is undone, is forgotten.
+  - *A branch that is gone* keeps its revision. A review can be opened for one
+    that was merged; it has no checkout and the branch is not made again. When
+    its commits cannot be found, opening fails with the reason, and an existing
+    empty review has `commits_missing`.
 - **Snapshots** are commits made with an in-memory index, so the user's index
   and files are untouched. `refs/vertebrae/reviews/<review>/<revision>` keeps
   them from `git gc`. Uncommitted files over 16 MiB are listed, not copied.

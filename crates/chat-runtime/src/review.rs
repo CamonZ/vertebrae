@@ -122,6 +122,7 @@ pub(crate) fn ask_for_tests() -> ReviewAsk {
             },
             reviewed_count: 0,
             open_finding_count: 0,
+            merged: None,
             created_at: "now".into(),
             updated_at: "now".into(),
         },

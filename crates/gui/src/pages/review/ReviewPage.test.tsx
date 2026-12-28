@@ -1,6 +1,6 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AllChangesViewProps } from "../../components/ChatWindow/workspace/AllChangesView";
 import { emitLocalServerEvent, localServerRpcResult } from "../../localServerClient";
 import { initializeProjectScope } from "../../stores/projectSelection";
@@ -9,6 +9,7 @@ import { Daemon, type Files } from "../../test/fakeReviews";
 import { openReviewPage as open, showChanges } from "../../test/openReviewPage";
 import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
+import { formatDateTime } from "../../utils/formatDateTime";
 
 vi.mock("../../localServerClient", async (original) => ({
   ...(await original<typeof import("../../localServerClient")>()),
@@ -205,6 +206,82 @@ test("a branch that is not checked out can be read, and checked out again", asyn
   daemon.failing.clear();
   await userEvent.click(screen.getByRole("button", { name: "Check it out" }));
   await waitFor(() => { expect(screen.queryByText(notice)).toBeNull(); });
+});
+
+describe("a merged branch", () => {
+  const at = "2026-12-28T10:00:00.000000Z";
+  const bar = async () => within(await screen.findByRole("group", { name: "Branch status" }));
+
+  test("keeps the reader's place and marks, and says when it was merged", async () => {
+    const daemon = new Daemon(FILES);
+    daemon.outside.sync = { state: "ahead", ahead: 2 };
+    open(daemon);
+    await read("Hunk 1 of 3 · 0 reviewed");
+    await userEvent.keyboard("v");
+    await waitFor(() => { expect(daemon.marks.size).toBe(1); });
+    expect(await (await bar()).findByText("2 commits ahead of origin")).toBeVisible();
+
+    daemon.merged = { at, commits_missing: false };
+    daemon.push("updated");
+
+    const said = await (await bar()).findByText(/^Merged into origin\/main on/);
+    expect(said).toHaveTextContent(formatDateTime(at));
+    expect((await bar()).queryByText(/ahead of/)).toBeNull();
+    expect(position()).toBe("Hunk 2 of 3 · 1 reviewed");
+  });
+
+  test("may have more on the remote, which Update brings", async () => {
+    const daemon = new Daemon(FILES);
+    daemon.merged = { at: null, commits_missing: false };
+    daemon.outside.sync = { state: "behind", behind: 1 };
+    open(daemon);
+
+    expect(await (await bar()).findByText("Merged into origin/main")).toBeVisible();
+    expect(await (await bar()).findByRole("button", { name: "Update" })).toBeVisible();
+  });
+
+  test.each(["no", "a merged"])("with %s pull request has nothing to check out once it is deleted", async (pr) => {
+    const daemon = new Daemon(FILES);
+    if (pr !== "no") daemon.outside.open({ state: "merged" });
+    daemon.merged = { at, commits_missing: false };
+    daemon.worktree = null;
+    open(daemon);
+    await read("Hunk 1 of 3 · 0 reviewed");
+    expect(screen.getByText("feature/x is not checked out.")).toBeVisible();
+    cleanup();
+
+    daemon.outside.sync = { state: "no_branch" };
+    open(daemon);
+    await read("Hunk 1 of 3 · 0 reviewed");
+    await waitFor(() => { expect(screen.queryByText(/is not checked out/)).toBeNull(); });
+    expect(screen.queryByRole("button", { name: "Check it out" })).toBeNull();
+  });
+
+  test("whose pull request is merged says no more than that", async () => {
+    const daemon = new Daemon(FILES);
+    daemon.merged = { at: null, commits_missing: false };
+    daemon.outside.open({ state: "merged" });
+    daemon.outside.sync = { state: "behind", behind: 1 };
+    open(daemon);
+    await read("Hunk 1 of 3 · 0 reviewed");
+
+    const status = await bar();
+    expect(await status.findByRole("button", { name: /^Open pull request #7 on GitHub, merged/ })).toBeVisible();
+    await waitFor(() => { expect(daemon.calls("get_branch_standings")).not.toHaveLength(0); });
+    expect(status.getByText("Merged into origin/main")).toBeVisible();
+    expect(status.queryByText(/behind/)).toBeNull();
+    expect(status.queryByRole("button", { name: "Update" })).toBeNull();
+  });
+
+  test("whose commits cannot be found is not said to have no changes", async () => {
+    const daemon = new Daemon({});
+    daemon.merged = { at, commits_missing: true };
+    open(daemon);
+
+    expect(await screen.findByText("Changes not found")).toBeVisible();
+    expect(screen.getByText(/^feature\/x was merged into origin\/main, but its commits/)).toBeVisible();
+    expect(screen.queryByText("No changes")).toBeNull();
+  });
 });
 
 test("a review that cannot be loaded says why and can be tried again", async () => {

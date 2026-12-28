@@ -29,6 +29,8 @@ export async function loadReviewPlace(): Promise<Required<ChatPlace> | null> {
   if (!detail?.worktree || detail.review.project_id !== scope?.project_id)
     return null;
 
-  const { branch, base } = detail.review;
+  const { branch, merged, revision } = detail.review;
+  // Compared with its base, a merged branch has no changes to talk about.
+  const base = merged ? revision.capture.merge_base : detail.review.base;
   return { path: detail.worktree.path, branch, review: { id, branch, base } };
 }

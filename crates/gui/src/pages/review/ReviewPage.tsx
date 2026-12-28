@@ -20,15 +20,17 @@ import { focusView, useViewSwitch } from "./useViewSwitch";
 import "./review.css";
 
 /** The branch has no checkout: what is shown can no longer change. */
-function NotCheckedOut({ review }: { review: ReviewRecord }) {
+function NotCheckedOut({ review, branchMissing }: { review: ReviewRecord; branchMissing: boolean }) {
   const checkOut = useCheckOut(review);
+  // A merged branch is often deleted: then there is nothing to check out.
+  if (review.merged && branchMissing) return null;
 
   return (
     <div className="review-notice">
       <p role="status">
         {checkOut.isPending
           ? `Checking out ${review.branch}…`
-          : `${review.branch} is not checked out. These are its last known changes.`}
+          : `${review.branch} is not checked out.${review.merged ? "" : " These are its last known changes."}`}
       </p>
       {checkOut.error && <p role="alert">{checkOut.error.message}</p>}
       <Button
@@ -139,6 +141,7 @@ function LoadedReview({
       pane={pane}
     >
       <BranchBar
+        review={detail.review}
         remote={remote}
         checks={{
           open: checksOpen,
@@ -149,7 +152,7 @@ function LoadedReview({
           onToggle: () => { setCommentsOpen(!commentsOpen); },
         }}
       />
-      {!detail.worktree && <NotCheckedOut review={detail.review} />}
+      {!detail.worktree && <NotCheckedOut review={detail.review} branchMissing={remote.branchMissing} />}
       {error && <LoadFailure error={error} retry={retry} />}
       <StoryNotice detail={detail} writing={writing} onAnswered={() => { focusView(pane.current); }} />
       {subject ? (

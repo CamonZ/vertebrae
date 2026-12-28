@@ -6,8 +6,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    auth::GitHubToken, wire::GraphQlPullRequestNode, GitHubClient, GitHubError, PullRequestSummary,
-    RepoRef,
+    auth::GitHubToken,
+    wire::{GraphQlMerge, GraphQlPullRequestNode},
+    GitHubClient, GitHubError, PullRequestMerge, PullRequestSummary, RepoRef,
 };
 
 /// Branches asked about in one request.
@@ -18,6 +19,7 @@ const BRANCHES_PER_QUERY: usize = 50;
 pub struct BranchPullRequest {
     pub summary: PullRequestSummary,
     pub head_oid: String,
+    pub merged: Option<PullRequestMerge>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +36,8 @@ struct Connection {
 #[serde(rename_all = "camelCase")]
 struct Node {
     head_ref_oid: String,
+    #[serde(flatten)]
+    merge: GraphQlMerge,
     #[serde(flatten)]
     pr: GraphQlPullRequestNode,
 }
@@ -60,7 +64,7 @@ fn query(branches: usize) -> String {
 fragment Pr on PullRequest {{
   number title state isDraft headRefName headRefOid
   headRepository {{ nameWithOwner }}
-  baseRefName url author {{ login }} updatedAt
+  baseRefName url author {{ login }} updatedAt mergedAt baseRefOid
 }}"
     )
 }
@@ -99,6 +103,7 @@ impl GitHubClient {
                     .map(|node| {
                         Ok(BranchPullRequest {
                             summary: node.pr.try_into()?,
+                            merged: node.merge.into(),
                             head_oid: node.head_ref_oid,
                         })
                     })
@@ -126,7 +131,8 @@ mod tests {
             "headRefName": "one", "headRefOid": "abc",
             "headRepository": { "nameWithOwner": "example/demo-repo" },
             "baseRefName": "main", "url": "https://github.com/example/demo-repo/pull/1",
-            "author": null, "updatedAt": null
+            "author": null, "updatedAt": null, "baseRefOid": "def",
+            "mergedAt": (state == "MERGED").then_some("2026-12-28T10:00:00Z")
         })
     }
 
@@ -174,7 +180,13 @@ mod tests {
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].summary.state, PullRequestState::Merged);
         assert_eq!(merged[0].head_oid, "abc");
+        let merge = merged[0].merged.as_ref().unwrap();
+        assert_eq!(
+            (merge.at.as_str(), merge.base_oid.as_str()),
+            ("2026-12-28T10:00:00Z", "def")
+        );
         assert_eq!(found[&branches[BRANCHES_PER_QUERY]][0].summary.number, 8);
+        assert_eq!(found[&branches[BRANCHES_PER_QUERY]][0].merged, None);
         assert!(found["b/1"].is_empty());
     }
 }

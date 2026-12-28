@@ -43,6 +43,7 @@ fn snapshot(number: u64, checks: Vec<PullRequestCheck>) -> PullRequestChecks {
     PullRequestChecks {
         pull_request: summary(number, "feature/retry", Some("example/demo-repo")),
         head_sha: "abc123".into(),
+        merged: None,
         viewer_can_write: true,
         checks,
         truncated: false,

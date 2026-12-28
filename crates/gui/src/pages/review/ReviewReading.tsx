@@ -1,5 +1,5 @@
 import { useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
-import type { BranchReviewDetail } from "../../bindings";
+import type { BranchReviewDetail, ReviewRecord } from "../../bindings";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import { ReviewRail } from "../../components/ChatWindow/workspace/githubReview/ReviewRail";
 import {
@@ -83,6 +83,22 @@ function useComments(
 const isEmpty = ({ revision: { steps }, findings }: ReviewPlace, tab: Tab) =>
   steps.length === 0 && (tab === "changes" || findings.length === 0);
 
+/** Why there is nothing to read. */
+function Empty({ review: { branch, base, merged } }: { review: ReviewRecord }) {
+  return (
+    <div role="status" className="review-empty">
+      {merged?.commits_missing ? (
+        <EmptyState
+          title="Changes not found"
+          description={`${branch} was merged into ${shortRef(base)}, but its commits are not in this repository and could not be fetched.`}
+        />
+      ) : (
+        <EmptyState title="No changes" description={`${branch} has nothing that ${shortRef(base)} does not.`} />
+      )}
+    </div>
+  );
+}
+
 /** What the page is on: the change explained, or its code. */
 function View({ detail, remote, writing, tab, showCode, openChecks, reading, comments }: ReviewReadingProps & {
   reading: ReviewPlace;
@@ -95,14 +111,7 @@ function View({ detail, remote, writing, tab, showCode, openChecks, reading, com
   const [hasRead, setHasRead] = useState(tab === "changes");
   if (tab === "changes" && !hasRead) setHasRead(true);
 
-  if (isEmpty(reading, tab)) {
-    const { branch, base } = detail.review;
-    return (
-      <div role="status" className="review-empty">
-        <EmptyState title="No changes" description={`${branch} has nothing that ${shortRef(base)} does not.`} />
-      </div>
-    );
-  }
+  if (isEmpty(reading, tab)) return <Empty review={detail.review} />;
   if (tab === "changes") return <ReviewWalk detail={detail} reading={reading} comments={comments} />;
 
   const read = hasRead && current ? story?.byStep.get(current.id) : undefined;

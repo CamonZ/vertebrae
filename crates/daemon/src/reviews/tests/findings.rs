@@ -12,7 +12,7 @@ fn finding(key: &str) -> Value {
     })
 }
 
-fn at(key: &str, path: &str, line: u32) -> Value {
+pub(super) fn at(key: &str, path: &str, line: u32) -> Value {
     let mut finding = finding(key);
     finding["path"] = json!(path);
     finding["lines"] = json!({ "start": line, "end": line });

@@ -1489,6 +1489,11 @@ saves the marks (`useReviewMarks`).
   nobody verified, the closed ones folded. Both places dismiss, with a reason,
   and reopen (`useFindingStatus`). **Fix** starts an edit in a discussion of
   its own and opens it, so `ReviewDiscussions` wraps both tabs.
+- **A merged branch** (`ReviewRecord.merged`) shows its changes as they were
+  merged. The branch bar says into what and when, in place of what the branch
+  and its remote do not share; only commits still on the remote are shown there.
+  Once the branch is deleted, the page does not offer to check it out. When the
+  merged commits cannot be found, it says "Changes not found".
 - **When the branch moves,** `branch_review_changed` reads the review again. The
   shown revision stays until the next is cut and parsed, then they are swapped
   in one step. `reviewPlace.ts` keeps the reader and the line cursor on the same

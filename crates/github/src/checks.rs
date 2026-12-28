@@ -11,7 +11,8 @@ use crate::{
         CheckContext, CheckRunSteps, CheckStepsQueryData, ChecksPullRequestNode, ChecksQueryData,
         GraphQlCheckRun, GraphQlError, GraphQlStatusContext,
     },
-    GitHubClient, GitHubError, GitHubToken, PullRequestState, PullRequestSummary, RepoRef,
+    GitHubClient, GitHubError, GitHubToken, PullRequestMerge, PullRequestState, PullRequestSummary,
+    RepoRef,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -44,6 +45,8 @@ const PR_CHECKS_FRAGMENT: &str = r#"fragment PrChecks on PullRequest {
   url
   author { login }
   updatedAt
+  mergedAt
+  baseRefOid
   headRefOid
   commits(last: 1) {
     nodes {
@@ -218,6 +221,7 @@ pub struct PullRequestCheck {
 pub struct PullRequestChecks {
     pub pull_request: PullRequestSummary,
     pub head_sha: String,
+    pub merged: Option<PullRequestMerge>,
     /// The viewer may re-run and cancel Actions jobs (write access or above).
     pub viewer_can_write: bool,
     /// Sorted failed, running, queued, passed, then by name.
@@ -432,6 +436,7 @@ fn checks_from_node(
         PullRequestChecks {
             pull_request,
             head_sha: node.head_ref_oid,
+            merged: node.merge.into(),
             viewer_can_write,
             checks,
             truncated,

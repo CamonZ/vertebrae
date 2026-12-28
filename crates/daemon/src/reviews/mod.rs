@@ -17,6 +17,7 @@ mod findings;
 mod git;
 mod intent;
 mod locks;
+mod merges;
 mod remote;
 mod stories;
 mod tickets;
@@ -34,7 +35,7 @@ use uuid::Uuid;
 use vertebrae_chat_intelligence::association::get_main_chat_worktree;
 use vertebrae_chat_runtime::store::{
     LocalChatStore, NewReview, NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor,
-    ReviewEditRecord, ReviewRecord, ReviewRevision, new_review_discussion_id,
+    ReviewEditRecord, ReviewRecord, ReviewRevision, StoredMerge, new_review_discussion_id,
 };
 use vertebrae_chat_runtime::worktree_turns::WorktreeTurns;
 use vertebrae_review_engine::review_story::ReviewStoryPr;
@@ -43,6 +44,7 @@ use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
 use vertebrae_worktree_changes::chunks::{ChangeChunk, changes, chunks};
 use vertebrae_worktree_changes::comparison::WorktreeChanges;
 use vertebrae_worktree_changes::git::{GitError, Limits, repository as git_repository, status};
+use vertebrae_worktree_changes::merged::{self, Before, Merge, Reading};
 use vertebrae_worktree_changes::outline::{Outline, outline};
 
 use crate::config::ProjectEntry;
@@ -55,6 +57,8 @@ use error::blocking;
 pub use findings::{PlacedFinding, ReviewReport};
 pub use intent::ReviewIntent;
 use locks::{Locks, Turn};
+use merges::MergedPr;
+pub use merges::{FindPr, find_through};
 pub use remote::{BranchPrs, BranchStanding, BranchUpdate, SyncBranch, UpdateRefusal};
 use stories::Writes;
 pub use stories::{
@@ -212,6 +216,7 @@ pub struct Sessions {
 pub struct ReviewService {
     store: LocalChatStore,
     projects: Projects,
+    find_pr: FindPr,
     sessions: Sessions,
     locks: Locks,
     writes: Writes,
@@ -224,6 +229,7 @@ impl ReviewService {
     pub fn new(
         store: LocalChatStore,
         projects: Projects,
+        find_pr: FindPr,
         sessions: Sessions,
         events: broadcast::Sender<BranchReviewChanged>,
     ) -> Arc<Self> {
@@ -235,6 +241,7 @@ impl ReviewService {
         Arc::new(Self {
             store,
             projects,
+            find_pr,
             sessions,
             locks: Locks::default(),
             writes: Writes::default(),
@@ -329,6 +336,7 @@ impl ReviewService {
             Some(existing) => self.reopen(&project, existing, request.remote).await,
             None => self.create(&project, project_id, request).await?,
         };
+        let review = self.ask_if_empty(&project.main, review).await;
         if let (Some(story), Some(worktree)) = (story, &worktree) {
             self.start_story(&project.main, Path::new(&worktree.path), &review, story)
                 .await;
@@ -368,7 +376,7 @@ impl ReviewService {
         request: OpenReviewRequest,
     ) -> Result<(ReviewRecord, Option<ReviewWorktree>), ReviewError> {
         let main = project.main.as_path();
-        let (root, asked) = (main.to_owned(), request.base);
+        let (root, asked) = (main.to_owned(), request.base.clone());
         let base = blocking(move || {
             checkouts::base_ref(&root, asked.as_deref())?.ok_or_else(|| {
                 ReviewError::Invalid(match asked {
@@ -378,7 +386,20 @@ impl ReviewService {
             })
         })
         .await?;
-        let ready = checkout::ensure(project, &request.branch, request.remote.as_deref()).await?;
+        let ready = match checkout::ensure(project, &request.branch, request.remote.as_deref())
+            .await
+        {
+            Err(gone @ ReviewError::NotFound(_)) => {
+                // Merged, it has something to show without a checkout.
+                let Some((base, merge)) = self.merge_of_gone(main, &request, base).await? else {
+                    return Err(gone);
+                };
+                let new = new_review(project_id, request, base);
+                let review = self.record(main, None, new, Some(merge)).await?;
+                return Ok((review, None));
+            }
+            ready => ready?,
+        };
         if ready.checkout.rebasing {
             return Err(ReviewError::Unavailable(format!(
                 "{} is being rebased",
@@ -386,19 +407,10 @@ impl ReviewService {
             )));
         }
 
-        let new = NewReview {
-            id: Uuid::new_v4().to_string(),
-            project_id: project_id.to_owned(),
-            branch: request.branch,
-            base,
-            ticket_id: request.ticket_id,
-            pr: request.pr,
-        };
-        match self.record(main, &ready.checkout, new).await {
-            Ok(review) => {
-                self.changed(&review, BranchReviewChange::Opened);
-                Ok((review, Some(worktree(&ready.checkout))))
-            }
+        let new = new_review(project_id, request, base);
+        let recorded = self.record(main, Some(&ready.checkout), new, None).await;
+        match recorded {
+            Ok(review) => Ok((review, Some(worktree(&ready.checkout)))),
             Err(error) => {
                 ready.made.undo(main).await;
                 Err(error)
@@ -406,24 +418,46 @@ impl ReviewService {
         }
     }
 
+    /// Without a checkout, the branch is gone and `merge` is what is left.
     async fn record(
         &self,
         main: &Path,
-        checkout: &Checkout,
+        checkout: Option<&Checkout>,
         new: NewReview,
+        merge: Option<Merge>,
     ) -> Result<ReviewRecord, ReviewError> {
-        let (store, main, path) = (self.store.clone(), main.to_owned(), checkout.path.clone());
-        blocking(move || {
-            let capture = capture::capture(&main, Some(&path), &new.branch, &new.base)?;
+        let (store, main) = (self.store.clone(), main.to_owned());
+        let path = checkout.map(|checkout| checkout.path.clone());
+        let review = blocking(move || {
+            let before = Before {
+                merge: merge.as_ref(),
+                ..Before::default()
+            };
+            let Reading { capture, merge } =
+                merged::read(&main, path.as_deref(), &new.branch, &new.base, before)?;
+            let capture = capture
+                .ok_or_else(|| ReviewError::NotFound(format!("No branch named {}", new.branch)))?;
             let first = revision(&main, &new.id, capture)?;
-            store
+            let created = store
                 .create_review(&new, &first, &timestamp(Utc::now()))
                 .map_err(|error| {
                     release(&main, &new.id, &[]);
                     ReviewError::from(error)
-                })
+                })?;
+            let Some(merge) = merge else {
+                return Ok::<_, ReviewError>(created);
+            };
+            // The review is there: a later look can still tell it is merged.
+            let kept = store
+                .set_review_merge(&new.id, Some(&StoredMerge::Known(merge)))
+                .and_then(|()| store.review(&new.id));
+
+            Ok(kept.ok().flatten().unwrap_or(created))
         })
-        .await
+        .await?;
+        self.changed(&review, BranchReviewChange::Opened);
+
+        Ok(review)
     }
 
     /// Make a revision if the branch or its files moved since the current
@@ -433,14 +467,24 @@ impl ReviewService {
         main: &Path,
         review: ReviewRecord,
     ) -> Result<ReviewRecord, ReviewError> {
+        self.refresh_told(main, review, None).await
+    }
+
+    /// [`Self::refresh_in_turn`], knowing of the merge `told` tells of.
+    async fn refresh_told(
+        &self,
+        main: &Path,
+        review: ReviewRecord,
+        told: Option<MergedPr>,
+    ) -> Result<ReviewRecord, ReviewError> {
         // The one it ends with is made then.
         if self.edit_runs(&review.id).await? {
             return Ok(review);
         }
         let (store, main) = (self.store.clone(), main.to_owned());
-        let before = review.revision.number;
-        let review = blocking(move || refresh(&store, &main, review)).await?;
-        if review.revision.number != before {
+        let before = (review.revision.number, review.merged.clone());
+        let review = blocking(move || refresh_told(&store, &main, review, told.as_ref())).await?;
+        if (review.revision.number, &review.merged) != (before.0, &before.1) {
             self.changed(&review, BranchReviewChange::Updated);
         }
 
@@ -516,6 +560,17 @@ impl ReviewService {
         let main = self.main_checkout(&review.project_id).await?;
 
         blocking(move || {
+            let Capture {
+                merge_base, head, ..
+            } = &revision.capture;
+            for commit in [merge_base, head] {
+                if !merged::has_commit(&main, commit)? {
+                    return Err(ReviewError::NotFound(format!(
+                        "The commits of {} are no longer in this repository",
+                        review.branch
+                    )));
+                }
+            }
             let changes = changes(&main, &revision.capture)?;
 
             Ok::<_, ReviewError>(ReviewChanges {
@@ -844,6 +899,17 @@ fn namespace(review_id: &str) -> String {
     format!("refs/vertebrae/reviews/{review_id}")
 }
 
+fn new_review(project_id: &str, request: OpenReviewRequest, base: String) -> NewReview {
+    NewReview {
+        id: Uuid::new_v4().to_string(),
+        project_id: project_id.to_owned(),
+        branch: request.branch,
+        base,
+        ticket_id: request.ticket_id,
+        pr: request.pr,
+    }
+}
+
 /// A revision of `capture`, its objects kept from `git gc`.
 fn revision(main: &Path, review_id: &str, capture: Capture) -> Result<NewRevision, GitError> {
     let chunks = chunks(main, &capture)?;
@@ -869,11 +935,16 @@ fn refresh(
     main: &Path,
     review: ReviewRecord,
 ) -> Result<ReviewRecord, ReviewError> {
-    // Merged and deleted, say: the last revision stays.
-    let branch = format!("refs/heads/{}", review.branch);
-    if checkouts::commit_of(main, &branch)?.is_none()
-        || checkouts::commit_of(main, &review.base)?.is_none()
-    {
+    refresh_told(store, main, review, None)
+}
+
+fn refresh_told(
+    store: &LocalChatStore,
+    main: &Path,
+    review: ReviewRecord,
+    told: Option<&MergedPr>,
+) -> Result<ReviewRecord, ReviewError> {
+    if checkouts::commit_of(main, &review.base)?.is_none() {
         return Ok(review);
     }
     let checkouts = Checkouts::read(main)?;
@@ -882,10 +953,14 @@ fn refresh(
         return Ok(review);
     }
     let path = checkout.map(|checkout| checkout.path.as_path());
-    let capture = capture::capture(main, path, &review.branch, &review.base)?;
-    if capture == review.revision.capture {
+    let (capture, merge_changed) = merges::read(store, main, path, &review, told)?;
+    let review = match merge_changed {
+        true => known(store, &review.id)?,
+        false => review,
+    };
+    let Some(capture) = capture.filter(|capture| *capture != review.revision.capture) else {
         return Ok(review);
-    }
+    };
 
     let next = revision(main, &review.id, capture)?;
     let now = Utc::now();

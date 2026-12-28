@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 9;
+pub const CURRENT_SCHEMA_VERSION: u32 = 10;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -357,6 +357,20 @@ CREATE INDEX IF NOT EXISTS idx_review_edits_discussion
     ON review_edits (discussion_id, number);
 "#;
 
+// The last merge of a review's branch. `head` is the commit it was merged at,
+// compared with `merge_base`; without one its commits cannot be found, and
+// `head` is the revision that shows nothing for it. `merged_at` is in seconds
+// since the epoch.
+const SCHEMA_V10: &str = r#"
+CREATE TABLE IF NOT EXISTS review_merges (
+    review_id TEXT PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE,
+    head TEXT NOT NULL,
+    merge_base TEXT,
+    merge_commit TEXT,
+    merged_at INTEGER
+) WITHOUT ROWID;
+"#;
+
 /// What takes a database to each version from the one before, from 1 on.
 const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V1,
@@ -368,6 +382,7 @@ const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V7,
     SCHEMA_V8,
     SCHEMA_V9,
+    SCHEMA_V10,
 ];
 
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
