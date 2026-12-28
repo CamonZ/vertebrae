@@ -166,13 +166,63 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
+    const DAEMON_SCRIPT: &str = "vtb-daemon.script";
+
+    /// Links a checked-in executable that sources `script`, so a test never
+    /// executes a file it wrote. A child forked by a parallel test inherits any
+    /// open write handle until it execs, and Linux fails to execute that file
+    /// meanwhile with ETXTBSY. Closing the handle first or renaming the file
+    /// does not help.
     fn fake_daemon(dir: &Path, script: &str) -> PathBuf {
         let path = dir.join("vtb-daemon");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join(DAEMON_SCRIPT), script).unwrap();
+        std::os::unix::fs::symlink(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-vtb-daemon.sh"),
+            &path,
+        )
+        .unwrap();
         path
+    }
+
+    #[test]
+    fn a_fake_daemon_launches_while_its_files_are_open_for_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = fake_daemon(dir.path(), r#"echo '{"state":"not_enrolled"}'"#);
+        // Stands in for the handles a parallel test's forked child inherits.
+        let _writers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().unwrap().is_file())
+            .map(|entry| {
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(entry.path())
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            daemon_control::enrollment_status(&binary).unwrap(),
+            DaemonEnrollment::NotEnrolled
+        );
+    }
+
+    #[test]
+    fn concurrent_enrollment_calls_each_run_their_own_daemon() {
+        const THREADS: usize = 8;
+        const LAUNCHES: usize = 10;
+        let start = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    start.wait();
+                    for _ in 0..LAUNCHES {
+                        enrollment_status_parses_what_the_daemon_reports();
+                        a_failed_enrollment_reports_the_error_line_not_the_trailing_hint();
+                    }
+                });
+            }
+        });
     }
 
     #[test]
