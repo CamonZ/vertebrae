@@ -14,7 +14,7 @@ Feature: Exclusive entity detail panels
     When I click on the element containing text "selected-task-artifact.md"
     Then the GUI should show an element with test id "artifact-inspector-panel" within 5 seconds
     And the GUI should show exactly 1 elements with test id "task-detail-panel" within 5 seconds
-    When I double-tap Alt
+    When I press Command+J
     Then the GUI should show "New Chat" within 5 seconds
     And the GUI should show exactly 1 elements with test id "task-detail-panel" within 5 seconds
     And the GUI should show exactly 1 elements with test id "artifact-inspector-panel" within 5 seconds

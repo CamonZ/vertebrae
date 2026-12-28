@@ -31,7 +31,7 @@ import {
 } from "../../utils/appDestinations";
 import { applyChatIntent, openFreshChat } from "../../utils/chatVisibility";
 import { closeActiveChatPane } from "../../hooks/useChatPaneManagement";
-import { CONVERSATION_TAB_ACTIONS } from "../ChatWindow/chatShortcuts";
+import { CONVERSATION_TAB_ACTIONS, TOGGLE_CHAT_SHORTCUT, shortcutText } from "../ChatWindow/chatShortcuts";
 import {
   CHATS_TREE_ID,
   openChatFromPalette,
@@ -352,7 +352,7 @@ function PaletteDialog({
         id: "action-toggle-chat",
         scope: "actions",
         label: "Toggle chat panel",
-        detail: "⌥ ⌥",
+        detail: shortcutText(TOGGLE_CHAT_SHORTCUT),
         run: () => {
           applyChatIntent("toggle-side-chat");
         },
