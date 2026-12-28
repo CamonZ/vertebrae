@@ -214,11 +214,14 @@ class RunnerTests(unittest.TestCase):
         jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow.split("jobs:\n")[1], re.M | re.S))
         artifact_name = "acceptance-runtime-${{ inputs.suite }}-${{ github.sha }}"
 
-        for suite, runner_label in [
-            ("cli", "ubuntu-latest"),
-            ("daemon", "ubuntu-latest"),
-            ("gui", "homelab"),
-        ]:
+        fork_guard = (
+            "    runs-on: ${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || "
+        )
+        self.assertIn(fork_guard + "'homelab' }}\n", image)
+        self.assertIn(fork_guard + "inputs.runner }}\n", build)
+
+        for suite in ("cli", "daemon", "gui"):
             with self.subTest(suite=suite):
                 for phase, reusable, dependency in [
                     ("image", "images", None),
@@ -231,7 +234,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertIn(f"      suite: {suite}\n", job)
                     self.assertEqual(re.findall(r"^    needs: (.+)$", job, re.M),
                                      [f"[{dependency}]"] if dependency else [])
-                self.assertIn(f"      runner: {runner_label}\n", jobs[f"{suite}-build"])
+                self.assertIn("      runner: homelab\n", jobs[f"{suite}-build"])
 
         colima = jobs["colima"]
         self.assertIn("needs: [gui-image]", colima)
