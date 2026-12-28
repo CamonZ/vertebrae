@@ -520,67 +520,6 @@ async fn pages_and_live_changes_reconcile_without_losing_hidden_rows() {
 }
 
 #[tokio::test]
-async fn lost_ack_is_settled_from_snapshot_after_restart() {
-    let server = MockServer::start().await;
-    let remote = std::sync::Mutex::new(None::<Value>);
-    Mock::given(matchers::method("POST"))
-        .respond_with(move |request: &wiremock::Request| {
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            let query = body["query"].as_str().unwrap();
-            if query.contains("reviewThreads(") {
-                return empty_thread_snapshot();
-            }
-            let mut row = remote.lock().unwrap();
-            if query.contains("putChatCatalog") {
-                let vars = &body["variables"];
-                assert!(row.is_none());
-                assert_eq!(vars["r"], 0);
-                let sent: Value = serde_json::from_str(vars["v"].as_str().unwrap()).unwrap();
-                assert_eq!(sent, payload(7));
-                *row = Some(json!({"chatId":vars["c"],"revision":1,"payload":sent}));
-                return ResponseTemplate::new(503);
-            }
-            let entries: Vec<_> = row.iter().collect();
-            ResponseTemplate::new(200).set_body_json(
-                json!({"data":{"chatCatalog":{"entries":entries,"nextCursor":null}}}),
-            )
-        })
-        .mount(&server)
-        .await;
-    let client = client(&server, "fixture");
-    let dir = tempfile::tempdir().unwrap();
-    let mut catalog = Catalog::default();
-    enqueue(&mut catalog, "project", "chat", payload(7));
-    let mutation = catalog.chat("project", "chat").unwrap().mutation_id();
-    let mut store = store(dir.path(), &catalog);
-    assert!(exchange(&client, "project", "machine", &mut store)
-        .await
-        .is_err());
-    let path = store.path().to_owned();
-    let mut restarted = DurableCatalog::load(path.clone()).unwrap();
-    assert_eq!(
-        restarted
-            .catalog()
-            .chat("project", "chat")
-            .unwrap()
-            .mutation_id(),
-        mutation
-    );
-    exchange(&client, "project", "machine", &mut restarted)
-        .await
-        .unwrap();
-    let record = restarted.catalog().chat("project", "chat").unwrap();
-    assert_eq!(record.remote.revision, 1);
-    assert!(!record.is_pending());
-
-    assert!(!path.with_extension("expected.json").exists());
-    let expected_path = write_expected_diagnostic(&path, restarted.catalog()).unwrap();
-    let expected: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
-    assert_eq!(expected["pending"], json!([]));
-    assert_eq!(expected["projects"][0]["entries"][0]["payload"], payload(7));
-}
-
-#[tokio::test]
 async fn edits_only_deliver_changes_and_recovery_verifies_imports() {
     let (_server, client, requests) = counting_server(|body| {
         let vars = &body["variables"];

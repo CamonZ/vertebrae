@@ -1,0 +1,17 @@
+{"state":{"up":true}}
+{"action":"Cut","state":{"up":false}}
+{"action":"Edit","params":["main"],"state":{}}
+{"action":"Edit","params":["thread"],"state":{}}
+{"action":"Edit","params":["discussion"],"state":{}}
+{"action":"Edit","params":["otherMain"],"state":{}}
+{"action":"Edit","params":["otherThread"],"state":{}}
+{"action":"Edit","params":["otherDiscussion"],"state":{}}
+{"action":"Edit","params":["invalid"],"state":{}}
+{"action":"Edit","params":["orphan"],"state":{}}
+{"action":"Edit","params":["orphanChat"],"state":{}}
+{"state":{"server":{"main":{"rev":0,"dead":false,"...":0},"thread":{"rev":0,"dead":false,"...":0},"discussion":{"rev":0,"dead":false,"...":0},"invalid":{"rev":0,"dead":false,"...":0},"known":{"rev":1,"dead":false,"...":0},"orphan":{"rev":0,"dead":false,"...":0},"orphanChat":{"rev":0,"dead":false,"...":0},"otherMain":{"rev":0,"dead":false,"...":0},"otherThread":{"rev":0,"dead":false,"...":0},"otherDiscussion":{"rev":0,"dead":false,"...":0}},"disk":{"main":{"want":1,"rejected":false,"...":0},"thread":{"want":1,"rejected":false,"...":0},"discussion":{"want":1,"rejected":false,"...":0},"invalid":{"want":1,"rejected":false,"...":0},"known":{"want":0,"rejected":false,"...":0},"orphan":{"want":1,"rejected":false,"...":0},"orphanChat":{"want":1,"rejected":false,"...":0},"otherMain":{"want":1,"rejected":false,"...":0},"otherThread":{"want":1,"rejected":false,"...":0},"otherDiscussion":{"want":1,"rejected":false,"...":0}}}}
+{"action":"Delete","params":["known"],"state":{}}
+{"action":"Restore","state":{"up":true}}
+{"action":"Send","params":["main"],"state":{}}
+{"action":"Send","params":["invalid"],"state":{}}
+{"action":"Send","params":["discussion"],"state":{}}

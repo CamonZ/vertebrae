@@ -332,11 +332,15 @@ fn log_attempt(record: &super::Record, project: &str, id: &EntityKey) {
     );
 }
 
+/// Deliver one project's pending entries. `is_current` tells whether `store` is
+/// still the saved catalog. A caller that does not hold the catalog lock can be
+/// overtaken by a newer edit, and must not write its older one over it.
 pub async fn deliver_entries(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
     store: &mut Catalog,
+    is_current: impl Fn() -> bool,
 ) -> Result<usize, CommandError> {
     let mut sent = 0;
     for id in pending_order(store, project) {
@@ -369,6 +373,11 @@ pub async fn deliver_entries(
                 "v": payload.to_string(),
             });
 
+            // Checked after `expected_revision` was learned: an edit delivered
+            // from here on moves Sacrum past it, and this write conflicts.
+            if !is_current() {
+                return Err(error());
+            }
             sent += 1;
             let response = client
                 .execute::<Ack>(&query, variables, kind.mutation())

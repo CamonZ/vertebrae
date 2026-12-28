@@ -14,6 +14,7 @@ use vertebrae_daemon::local_server::{
 use crate::DaemonWorld;
 use crate::steps::setup::{create_daemon, create_project, create_project_and_daemon};
 use crate::support::local_api::{LocalApiClient, LocalApiError};
+use crate::support::outbox_trace::{Entity, OutboxTrace};
 use crate::support::sacrum_link::{CatalogRequest, SacrumLink};
 
 const LIMIT: Duration = Duration::from_secs(30);
@@ -39,6 +40,12 @@ pub struct ReviewSync {
     orphan: Discussion,
     /// Requests over the link before the peer went offline.
     seen_requests: usize,
+    /// The peer's delivery, for comparison with the outbox model.
+    trace: OutboxTrace,
+    /// Requests over the link that `trace` covers.
+    traced_requests: usize,
+    /// The peer's last report of its outbox that a step waited for.
+    held: Value,
 }
 
 struct Project {
@@ -63,11 +70,13 @@ impl Discussion {
     }
 }
 
-/// Entries of one project that Sacrum has not marked as deleted.
+/// Entries of one project. `chats` and `threads` leave out deleted ones.
 #[derive(Debug, Default)]
 struct SacrumCatalog {
     chats: BTreeMap<String, Entry>,
     threads: BTreeMap<String, Entry>,
+    /// Revision and deletion of every entry.
+    rows: BTreeMap<String, (u64, bool)>,
 }
 
 #[derive(Debug)]
@@ -121,19 +130,106 @@ impl ReviewSync {
                 .await
                 .unwrap_or_else(|error| panic!("read {field} from Sacrum: {error}"));
             for entry in page["entries"].as_array().expect("catalog entries") {
-                if entry["payload"]["deleted"] == true {
+                let entry_id = entry[id].as_str().expect("entry ID").to_owned();
+                let revision = entry["revision"].as_u64().expect("entry revision");
+                let deleted = entry["payload"]["deleted"] == true;
+                catalog.rows.insert(entry_id.clone(), (revision, deleted));
+                if deleted {
                     continue;
                 }
                 entries.insert(
-                    entry[id].as_str().expect("entry ID").to_owned(),
+                    entry_id,
                     Entry {
-                        revision: entry["revision"].as_u64().expect("entry revision"),
+                        revision,
                         payload: entry["payload"].clone(),
                     },
                 );
             }
         }
         catalog
+    }
+
+    /// Whether the scenario loses a reply rather than refusing a thread.
+    fn loses_reply(&self) -> bool {
+        self.invalid_thread.is_nil()
+    }
+
+    /// The entities that `trace` covers. Which project a reconnect visits first
+    /// is only fixed right after a background sync, so the scenario that loses a
+    /// reply covers the first project alone.
+    fn traced_entities(&self) -> Vec<Entity> {
+        let named = |names: [&'static str; 3], item: &Discussion| {
+            let ids = [
+                item.parent.clone(),
+                item.thread.to_string(),
+                item.chat.clone(),
+            ];
+            names
+                .into_iter()
+                .zip(ids)
+                .map(|(name, id)| Entity { name, id })
+                .collect::<Vec<_>>()
+        };
+        let mut entities = named(["main", "thread", "discussion"], &self.queued[0]);
+        if !self.loses_reply() {
+            entities.push(Entity {
+                name: "invalid",
+                id: self.invalid_thread.to_string(),
+            });
+            entities.extend(named(["known", "orphan", "orphanChat"], &self.orphan));
+            entities.extend(named(
+                ["otherMain", "otherThread", "otherDiscussion"],
+                &self.queued[1],
+            ));
+        }
+        entities
+    }
+
+    /// Adds the writes that reached Sacrum since the last call to `trace`, then
+    /// what Sacrum and the peer hold. `cut` is whether the link dropped at the
+    /// last write.
+    async fn trace_delivery(&mut self, client: &vertebrae_sacrum_client::GraphqlClient, cut: bool) {
+        let entities = self.traced_entities();
+        let requests = self.link.requests();
+        let written = requests[self.traced_requests..]
+            .iter()
+            .filter_map(|request| match request {
+                CatalogRequest::Write { entity, .. } => Some(entity.clone()),
+                CatalogRequest::ReadThreads { .. } => None,
+            });
+        self.trace.sends(&entities, written);
+        self.traced_requests = requests.len();
+        if cut {
+            self.trace.link(false);
+        }
+
+        let mut rows = BTreeMap::new();
+        for project in &self.projects {
+            rows.extend(self.sacrum_catalog(client, project).await.rows);
+        }
+        let report = &self.held;
+        let mut pending = ids(&report["pending"]);
+        pending.extend(ids(&report["pending_threads"]));
+        let refused: BTreeSet<_> = report["rejected"]
+            .as_array()
+            .expect("list of refusals")
+            .iter()
+            .filter_map(|refusal| {
+                refusal["thread_id"]
+                    .as_str()
+                    .or(refusal["chat_id"].as_str())
+            })
+            .collect();
+        self.trace.observe(
+            &entities,
+            |entity| rows.get(&entity.id).copied().unwrap_or_default(),
+            |entity| {
+                (
+                    pending.contains(&entity.id),
+                    refused.contains(entity.id.as_str()),
+                )
+            },
+        );
     }
 }
 
@@ -268,13 +364,13 @@ fn ids(value: &Value) -> BTreeSet<String> {
 }
 
 /// Wait until the peer's outbox holds exactly `chats` and `threads`, of which
-/// Sacrum refused `rejected`.
+/// Sacrum refused `rejected`. Returns the report that said so.
 async fn expect_outbox(
     peer: &mut LocalApiClient,
     chats: &[&str],
     threads: &[Uuid],
     rejected: Value,
-) {
+) -> Value {
     let expected = (
         chats.iter().map(|id| (*id).to_owned()).collect(),
         threads.iter().map(Uuid::to_string).collect(),
@@ -289,7 +385,7 @@ async fn expect_outbox(
             report["rejected"].clone(),
         );
         if held == expected {
-            return;
+            return report;
         }
         assert!(
             Instant::now() < deadline,
@@ -382,8 +478,11 @@ pub async fn two_daemons(world: &mut DaemonWorld) {
         deleted_thread: Uuid::new_v4(),
         surviving: Default::default(),
         queued: Vec::new(),
-        invalid_thread: Uuid::new_v4(),
+        invalid_thread: Uuid::nil(),
         seen_requests: 0,
+        trace: OutboxTrace::start(),
+        traced_requests: 0,
+        held: Value::Null,
     });
 }
 
@@ -432,6 +531,7 @@ pub async fn peer_receives_threads(world: &mut DaemonWorld) {
 pub async fn delete_main_chat(world: &mut DaemonWorld) {
     let sync = sync(world);
     delete_chat(&mut sync.first, &sync.deleted_chat).await;
+    sync.trace.step("Delete", "known");
 }
 
 #[then("only that chat's thread is deleted from both daemons and Sacrum")]
@@ -497,7 +597,9 @@ pub async fn peer_lost_threads(world: &mut DaemonWorld) {
 
 #[when("the peer reconnects to Sacrum")]
 pub async fn reconnect(world: &mut DaemonWorld) {
-    sync(world).link.restore();
+    let sync = sync(world);
+    sync.trace.link(true);
+    sync.link.restore();
 }
 
 #[when("a client asks the peer to recover its catalog")]
@@ -597,6 +699,8 @@ pub async fn go_offline(world: &mut DaemonWorld) {
     })
     .await;
     sync.seen_requests = sync.link.requests().len();
+    sync.traced_requests = sync.seen_requests;
+    sync.trace.link(false);
 }
 
 #[when("the peer queues a discussion in each project")]
@@ -608,15 +712,29 @@ pub async fn queue_discussions(world: &mut DaemonWorld) {
         queue_discussion(&mut sync.peer, project, &item).await;
         sync.queued.push(item);
     }
+    for name in ["main", "thread", "discussion"] {
+        sync.trace.step("Edit", name);
+    }
 }
 
 #[when("the peer queues an invalid thread and a discussion under the known chat")]
 pub async fn queue_undeliverable(world: &mut DaemonWorld) {
     let sync = sync(world);
     let project = &sync.projects[0];
-    let parent = &sync.queued[0].parent;
+    let Discussion { parent, thread, .. } = &sync.queued[0];
+    // Threads of one chat go by ID. This one goes first, so that its refusal
+    // is followed by the other thread.
+    sync.invalid_thread = std::iter::repeat_with(Uuid::new_v4)
+        .find(|id| id < thread)
+        .expect("an endless supply of IDs");
     put_thread(&mut sync.peer, project, sync.invalid_thread, parent, 0).await;
     queue_discussion(&mut sync.peer, project, &sync.orphan).await;
+    for name in ["otherMain", "otherThread", "otherDiscussion"] {
+        sync.trace.step("Edit", name);
+    }
+    for name in ["invalid", "orphan", "orphanChat"] {
+        sync.trace.step("Edit", name);
+    }
 }
 
 #[then("the peer holds all of them and Sacrum has none")]
@@ -627,7 +745,7 @@ pub async fn everything_is_queued(world: &mut DaemonWorld) {
         panic!("one discussion per project");
     };
     let orphan = &sync.orphan;
-    expect_outbox(
+    sync.held = expect_outbox(
         &mut sync.peer,
         &[&one.parent, &one.chat, &two.parent, &two.chat, &orphan.chat],
         &[one.thread, two.thread, orphan.thread, sync.invalid_thread],
@@ -640,6 +758,7 @@ pub async fn everything_is_queued(world: &mut DaemonWorld) {
     assert!(stored.threads.is_empty());
     let stored = sync.sacrum_catalog(&graphql, second).await;
     assert!(stored.chats.is_empty() && stored.threads.is_empty());
+    sync.trace_delivery(&graphql, false).await;
 }
 
 #[then("the peer keeps only the invalid thread, marked as rejected")]
@@ -650,7 +769,7 @@ pub async fn only_invalid_remains(world: &mut DaemonWorld) {
         "thread_id": sync.invalid_thread,
         "code": "invalid_payload",
     }]);
-    expect_outbox(&mut sync.peer, &[], &[sync.invalid_thread], rejected).await;
+    sync.held = expect_outbox(&mut sync.peer, &[], &[sync.invalid_thread], rejected).await;
 }
 
 #[then("the peer drops the discussion whose main chat was deleted")]
@@ -736,6 +855,20 @@ pub async fn discussions_are_delivered(world: &mut DaemonWorld) {
             BTreeSet::from([item.thread])
         );
     }
+
+    sync.trace_delivery(&graphql, false).await;
+    if sync.loses_reply() {
+        let committed = include_str!(
+            "../../../../verification/catalog-outbox/traces/two-daemon-lost-reply.jsonl"
+        );
+        sync.trace
+            .assert_matches("two-daemon-lost-reply.jsonl", committed);
+    } else {
+        let committed =
+            include_str!("../../../../verification/catalog-outbox/traces/two-daemon-refusal.jsonl");
+        sync.trace
+            .assert_matches("two-daemon-refusal.jsonl", committed);
+    }
 }
 
 #[then("the peer's chat index links each discussion to its main chat")]
@@ -767,6 +900,7 @@ pub async fn index_keeps_bindings(world: &mut DaemonWorld) {
 pub async fn reconnect_and_lose_reply(world: &mut DaemonWorld) {
     let sync = sync(world);
     sync.link.lose_reply_to(&sync.queued[0].thread.to_string());
+    sync.trace.link(true);
     sync.link.restore();
     wait_until("the lost reply", async || !sync.link.is_up()).await;
 }
@@ -780,14 +914,23 @@ pub async fn write_is_unacknowledged(world: &mut DaemonWorld) {
     let stored = sync.sacrum_catalog(&graphql, &sync.projects[0]).await;
     assert!(stored.threads.keys().eq([&thread]));
     assert!(!stored.chats.contains_key(&item.chat));
-    let report = outbox(&mut sync.peer).await;
+    // The peer saves what was acknowledged once it notices the cut.
+    let mut report = Value::Null;
+    wait_until("the end of the interrupted delivery", async || {
+        report = outbox(&mut sync.peer).await;
+        !ids(&report["pending"]).contains(&item.parent)
+    })
+    .await;
     assert!(ids(&report["pending_threads"]).contains(&thread));
     assert!(ids(&report["pending"]).contains(&item.chat));
+    sync.held = report;
+    sync.trace_delivery(&graphql, true).await;
 }
 
 #[then("the peer has nothing left to deliver")]
 pub async fn outbox_is_empty(world: &mut DaemonWorld) {
-    expect_outbox(&mut sync(world).peer, &[], &[], json!([])).await;
+    let sync = sync(world);
+    sync.held = expect_outbox(&mut sync.peer, &[], &[], json!([])).await;
 }
 
 #[then("Sacrum applied each queued write once")]
