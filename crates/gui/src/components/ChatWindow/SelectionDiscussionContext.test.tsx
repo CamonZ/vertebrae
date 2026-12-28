@@ -2,13 +2,15 @@ import { required } from "../../test/required";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useContext, type ContextType } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   commands as bindings,
   type LocalChatSessionEndEvent,
   type LocalChatTextEvent,
+  type LocalChatToolCallEvent,
+  type LocalChatToolResultEvent,
   type LocalChatTurnStartedEvent,
 } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
@@ -22,6 +24,8 @@ const transport = vi.hoisted(() => ({
   text: null as ((event: { payload: LocalChatTextEvent }) => void) | null,
   end: null as ((event: { payload: LocalChatSessionEndEvent }) => void) | null,
   started: null as ((event: { payload: LocalChatTurnStartedEvent }) => void) | null,
+  toolCall: null as ((event: { payload: LocalChatToolCallEvent }) => void) | null,
+  toolResult: null as ((event: { payload: LocalChatToolResultEvent }) => void) | null,
   unlisten: vi.fn(),
 }));
 
@@ -29,7 +33,8 @@ const commands = vi.mocked(bindings);
 
 vi.mock("../../bindings", () => {
   const ok = (data: unknown) => vi.fn(() => Promise.resolve({ status: "ok", data }));
-  const listener = (key?: "text" | "end" | "started") => ({
+  type Heard = "text" | "end" | "started" | "toolCall" | "toolResult";
+  const listener = (key?: Heard) => ({
     listen: vi.fn((handler: never) => {
       if (key) (transport as Record<string, unknown>)[key] = handler;
       return Promise.resolve(transport.unlisten);
@@ -58,12 +63,14 @@ vi.mock("../../bindings", () => {
         ["localChatTextEvent", "text"],
         ["localChatSessionEndEvent", "end"],
         ["localChatTurnStartedEvent", "started"],
-        "localChatSessionErrorEvent", "localChatToolCallEvent", "localChatToolResultEvent",
+        ["localChatToolCallEvent", "toolCall"],
+        ["localChatToolResultEvent", "toolResult"],
+        "localChatSessionErrorEvent",
         "localChatSessionInitEvent", "localChatSessionTitleEvent", "localChatSessionUsageEvent",
         "localChatFileChangeEvent", "permissionRequestEvent", "localChatSessionWarningEvent",
         "localChatCompactionEvent", "localChatAnnotationEvent", "reviewThreadChanged",
         "reviewThreadCatalogRecovered",
-      ].map((e) => (Array.isArray(e) ? [e[0], listener(e[1] as "text" | "end" | "started")] : [e, listener()]))
+      ].map((e) => (Array.isArray(e) ? [e[0], listener(e[1] as Heard)] : [e, listener()]))
     ),
   };
 });
@@ -293,4 +300,28 @@ it("keeps the captured dedicated provider when switching preferences back to fol
     "Follow up",
     expect.objectContaining({ model_id: "dedicated" })
   );
+});
+
+it("shows a discussion's Read call as one tool row in the chat transcript, apart from its answer", async () => {
+  render(fixture());
+  await open();
+  const id = await send("What does this file do?");
+  const source = { backend_session_id: id, harness: "claude", tool_id: "toolu_read", parent_tool_use_id: null } as const;
+
+  act(() => {
+    transport.toolCall?.({ payload: { ...source, tool_name: "Read", input: '{"file_path":"a"}' } });
+    transport.toolResult?.({ payload: { ...source, result: "file contents", is_error: false } });
+    emitText(id, "It declares three constants.");
+    end(id);
+  });
+
+  const transcript = screen.getByRole("region", { name: "Discussion transcript" });
+  expect(transcript.querySelector(".evlog.evlog--bare .thread")).not.toBeNull();
+  expect(transcript.querySelectorAll(".tool-activity-group, .evtool")).toHaveLength(1);
+  expect(within(transcript).getByRole("button", { name: /1 call for/ })).toBeVisible();
+
+  const answer = within(transcript).getByText("It declares three constants.").closest(".evrow--agent");
+  expect(answer).not.toBeNull();
+  expect(transcript).not.toHaveTextContent(/tool_use|<invoke|toolu_read|"file_path"/);
+  expect(screen.getByTestId("selection-mini-announcement")).toHaveTextContent("Reply complete.");
 });

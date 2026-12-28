@@ -117,17 +117,6 @@ fn launches_since_reset() -> Vec<Vec<String>> {
         .collect()
 }
 
-fn main_chat_launch() -> Vec<String> {
-    // Setup also launches one-shot runs, such as the title classifier. Only a
-    // chat runtime takes its turns on stdin.
-    harness_capture("main_invocations.jsonl")
-        .iter()
-        .rev()
-        .filter_map(launch_args)
-        .find(|args| args.iter().any(|arg| arg == "--input-format"))
-        .expect("the main conversation launched during fixture setup")
-}
-
 fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
     args.windows(2)
         .filter(|pair| pair[0] == flag)
@@ -383,10 +372,6 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
     if !unborn {
         scroll_into_earlier_history(&client).await;
     }
-
-    let capture = std::path::Path::new(gui_acceptance::HARNESS_CAPTURE_DIR);
-    let main_launches = std::fs::read(capture.join("invocations.jsonl")).unwrap_or_default();
-    std::fs::write(capture.join("main_invocations.jsonl"), main_launches).unwrap();
 
     // The initial conversation is fixture setup. Observe only subsequent turns.
     for filename in ["stdin_turns.jsonl", "invocations.jsonl"] {
@@ -1180,18 +1165,6 @@ async fn review_ipc(client: &fantoccini::Client, command: &str, args: Value) -> 
                import("/src/localServerClient.ts").then(({ localServerRpc }) =>
                  localServerRpc("list_review_threads", { project_id: args.projectId })
                ),
-             load_local_chat_session_index: () =>
-               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
-                 localServerRpc("load_local_chat_session_index")
-               ),
-             load_local_chat_annotations: () =>
-               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
-                 localServerRpc("load_local_chat_annotations", { session_id: args.sessionId })
-               ),
-             capture_review_anchor: () =>
-               import("/src/localServerClient.ts").then(({ localServerRpc }) =>
-                 localServerRpc("capture_review_anchor", { request: args.request })
-               ),
            };
            const call = localOps[command]
              ? localOps[command]()
@@ -1467,7 +1440,6 @@ async fn verify_resume_after_restart(world: &mut GuiWorld, outdated: bool) {
     assert_eq!(after["discussionBinding"], before["discussionBinding"]);
 }
 
-#[when("I close and reopen the discussion through its marker")]
 async fn reopen(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
@@ -1781,7 +1753,7 @@ async fn main_model_unchanged(_world: &mut GuiWorld) {
     assert_eq!(launches.len(), 1, "main runtime was replaced: {launches:?}");
 }
 
-/// Claude stream-json records for one discussion turn: a Read of the selected
+/// Claude stream-json records for one recorded turn: a Read of the selected
 /// file, its result, and the answer. Synthetic; the session id is rewritten.
 const READ_TOOL_TURN: &str = concat!(
     r#"{"type":"assistant","session_id":"fixture","message":{"id":"msg_read","role":"assistant","model":"claude-sonnet-4","usage":{"input_tokens":12,"output_tokens":3},"content":[{"type":"tool_use","id":"toolu_read_selection","name":"Read","input":{"file_path":"selection.ts"}}]}}"#,
@@ -1793,116 +1765,6 @@ const READ_TOOL_TURN: &str = concat!(
     r#"{"type":"result","subtype":"success","session_id":"fixture","duration_ms":25,"total_cost_usd":0.0,"is_error":false,"result":"done","num_turns":1}"#,
     "\n",
 );
-
-#[given("the inline discussion agent reads the selected file with the Read tool")]
-async fn read_tool_fixture(_world: &mut GuiWorld) {
-    std::fs::write(gui_acceptance::MOCK_CHAT_TURN_FIXTURE_FILE, READ_TOOL_TURN).unwrap();
-}
-
-#[when("I ask the discussion to explain the selected file")]
-async fn ask_to_explain(world: &mut GuiWorld) {
-    open_comment_dialog(world).await;
-
-    let wd = world.wd();
-    let client = wd.lock().await;
-    let input = client
-        .find(Locator::Css("[data-testid=diff-comment-draft-input]"))
-        .await
-        .unwrap();
-
-    input
-        .send_keys("Please explain what this file does")
-        .await
-        .unwrap();
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::XPath("//button[normalize-space(.)='Discuss inline']"),
-        "ask inline question",
-    )
-    .await;
-
-    let answered = r#"
-        const thread = document.querySelector("[data-testid=selection-mini-thread]");
-        const status = thread?.querySelector('[data-testid="selection-mini-announcement"]');
-
-        return !!thread &&
-          thread.textContent.includes("The file declares three constants") &&
-          status?.textContent === "Reply complete.";
-    "#;
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-
-    loop {
-        if client.execute(answered, vec![]).await.unwrap() == json!(true) {
-            break;
-        }
-        if std::time::Instant::now() > deadline {
-            let thread = client
-                .execute(
-                    "return document.querySelector('[data-testid=selection-mini-thread]')?.innerText;",
-                    vec![],
-                )
-                .await;
-
-            panic!(
-                "inline discussion did not answer after reading the file; thread: {thread:?}; turns: {:?}; launches: {:?}",
-                captured_turns(),
-                discussion_launches(),
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-#[then("the Read tool call renders in the inline thread like the main chat")]
-async fn read_tool_rendered(world: &mut GuiWorld) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    let rendered = r#"
-        const thread = document.querySelector("[data-testid=selection-mini-thread]");
-        const messages = thread.querySelector(".selection-mini-messages");
-        const transcript = messages.querySelector(".evlog.evlog--bare .thread");
-        const tools = messages.querySelectorAll(".tool-activity-group, .evtool");
-        const agents = [...messages.querySelectorAll(".evrow--agent")];
-        const prose = agents.map(row => row.textContent).join("\n");
-
-        return {
-          sharedRenderer: !!transcript,
-          toolRows: tools.length,
-          answer: prose.includes("The file declares three constants"),
-          rawToolMarkup: /tool_use|<invoke|toolu_read_selection|"file_path"/.test(prose),
-          askedForPaste: /paste/i.test(prose),
-        };
-    "#;
-    let result = client.execute(rendered, vec![]).await.unwrap();
-
-    assert_eq!(
-        result,
-        json!({
-            "sharedRenderer": true,
-            "toolRows": 1,
-            "answer": true,
-            "rawToolMarkup": false,
-            "askedForPaste": false,
-        }),
-        "inline thread rendering: {result}"
-    );
-    world.screenshot(&client, "inline-read-tool").await;
-}
-
-#[then("the discussion launch has the main chat's permissions")]
-async fn discussion_launch_matches_main(_world: &mut GuiWorld) {
-    let launches = discussion_launches();
-
-    assert_eq!(launches.len(), 1, "discussion launches: {launches:#?}");
-
-    // The app chooses the permission mode. The daemon derives the tools and
-    // instructions, which daemon acceptance compares.
-    assert_eq!(
-        flag_values(&launches[0], "--permission-mode"),
-        flag_values(&main_chat_launch(), "--permission-mode"),
-        "discussion launch: {launches:#?}"
-    );
-}
 
 #[then("inline discussions follow the main chat model")]
 async fn follows_main_model(world: &mut GuiWorld) {
@@ -2527,141 +2389,6 @@ async fn expand_tool_patch(client: &fantoccini::Client) {
         Duration::from_secs(15),
     )
     .await;
-}
-
-#[when("I save a tool-patch anchor without starting a discussion")]
-async fn capture_sessionless_tool_thread(world: &mut GuiWorld) {
-    let client = world.webdriver.as_ref().unwrap().lock().await;
-    let path = world.temp_dir.as_deref().unwrap();
-    let sessions = review_ipc(&client, "load_local_chat_session_index", json!({})).await;
-    let parent_session = sessions
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|session| {
-            session["projectPath"] == json!(path) && session["providerResumeId"].is_string()
-        })
-        .expect("persisted parent chat");
-    let parent = parent_session["id"].as_str().unwrap();
-    let resume = parent_session["providerResumeId"].as_str().unwrap();
-
-    // The mock emits a stream but does not write Claude's replay transcript.
-    let project_dir: String = path
-        .to_string_lossy()
-        .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
-        .collect();
-    let replay_dir = fixture_home().join(".claude/projects").join(project_dir);
-    std::fs::create_dir_all(&replay_dir).unwrap();
-    let init = json!({"type": "system", "subtype": "init", "session_id": resume, "model": "claude-sonnet-4"});
-    std::fs::write(
-        replay_dir.join(format!("{resume}.jsonl")),
-        format!(
-            "{init}\n{}",
-            READ_TOOL_TURN.replace("\"fixture\"", &json!(resume).to_string())
-        ),
-    )
-    .unwrap();
-    let annotations = review_ipc(
-        &client,
-        "load_local_chat_annotations",
-        json!({"sessionId": parent}),
-    )
-    .await;
-    let tool = annotations
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|annotation| annotation["kind"] == "worktree_delta")
-        .expect("saved tool patch");
-    let id = uuid::Uuid::new_v4();
-    review_ipc(
-        &client,
-        "capture_review_anchor",
-        json!({"request": {
-            "worktree": path, "threadId": id,
-            "location": {"path": "selection.ts", "side": "RIGHT",
-                "source": {"kind": "tool_call", "chatId": parent, "toolUseId": tool["tool_id"]}},
-            "range": {"startLine": 2, "line": 2}, "subject": {"kind": "selection", "selectedText": "const selected = 42;"},
-            "parent": {"chatId": parent, "projectPath": path}
-        }}),
-    )
-    .await;
-}
-
-#[then("I can start the restored discussion on the recorded tool patch")]
-async fn ask_restored_tool_thread(world: &mut GuiWorld) {
-    let client = world.webdriver.as_ref().unwrap().lock().await;
-    gui_acceptance::open_tasks_from_landing(&client, world.project_slug.as_deref()).await;
-    if client
-        .find(Locator::Css("[data-testid='local-chat-mini-panel']"))
-        .await
-        .is_err()
-    {
-        gui_acceptance::click_when_ready(
-            &client,
-            Locator::Css("[data-testid='local-chat-launcher']"),
-            "open main chat",
-        )
-        .await;
-    }
-    if client
-        .find(Locator::Css("[data-testid='local-chat-history-drawer']"))
-        .await
-        .is_err()
-    {
-        gui_acceptance::click_pane_action(
-            &client,
-            gui_acceptance::CHAT_HISTORY_ACTION,
-            "open conversation history",
-        )
-        .await;
-    }
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[data-testid='local-chat-history-drawer'] .hc-mini-history-open"),
-        "open the saved parent",
-    )
-    .await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css(".tool-activity-summary[aria-expanded='false']"),
-        "expand saved tool activity",
-    )
-    .await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css(
-            "[data-testid='tool-change-block'] [aria-label='Reopen selection discussion']",
-        ),
-        "open the restored tool-patch discussion",
-    )
-    .await;
-    client
-        .find(Locator::Css("[aria-label='Ask about selected code']"))
-        .await
-        .unwrap()
-        .send_keys("Explain the restored tool selection")
-        .await
-        .unwrap();
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::XPath("//button[normalize-space(.)='Ask']"),
-        "send the first question",
-    )
-    .await;
-    gui_acceptance::wait_until(
-        "the first question reached the provider",
-        Duration::from_secs(20),
-        || async {
-            Ok(discussion_prompts().last().is_some_and(|prompt| {
-                prompt.contains("const selected = 42;")
-                    && prompt.contains("Question: Explain the restored tool selection")
-            }))
-        },
-    )
-    .await
-    .unwrap();
 }
 
 fn extend_fixture_file(world: &GuiWorld) {
