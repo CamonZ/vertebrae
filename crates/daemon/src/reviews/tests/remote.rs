@@ -104,21 +104,16 @@ enum Work {
     Delete,
 }
 
-fn work() -> impl Strategy<Value = Vec<Work>> {
-    let one = prop_oneof![
-        3 => Just(Work::None),
-        1 => Just(Work::Edit),
-        1 => Just(Work::Stage),
-        1 => Just(Work::Delete),
-    ];
-    prop::collection::vec(one, FILES.len()).prop_map(|mut work| {
-        for absent in &mut work[COMMITTED..] {
-            if *absent == Work::Delete {
-                *absent = Work::None;
-            }
-        }
-        work
-    })
+/// Work on each file; one that is not committed has nothing to delete.
+fn work(tc: &TestCase) -> Vec<Work> {
+    (0..FILES.len())
+        .map(|file| match tc.draw(gs::integers::<u8>().max_value(5)) {
+            3 => Work::Edit,
+            4 => Work::Stage,
+            5 if file < COMMITTED => Work::Delete,
+            _ => Work::None,
+        })
+        .collect()
 }
 
 fn put(directory: &Path, file: &str, work: Work, contents: &str) {
@@ -138,57 +133,55 @@ fn put(directory: &Path, file: &str, work: Work, contents: &str) {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, max_shrink_iters: 20, failure_persistence: None, ..ProptestConfig::default() })]
+#[hegel::test(test_cases = 24, suppress_health_check = [HealthCheck::TooSlow])]
+fn an_update_keeps_uncommitted_work_and_a_refused_one_changes_nothing(tc: hegel::TestCase) {
+    let (here, there) = (work(&tc), work(&tc));
 
-    #[test]
-    fn an_update_keeps_uncommitted_work_and_a_refused_one_changes_nothing(
-        here in work(),
-        there in work(),
-    ) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let pushed = Pushed::new().await;
-            for (file, work) in FILES.into_iter().zip(&there) {
-                put(&pushed.other, file, *work, "theirs\n");
-            }
-            let published = pushed.push();
-            for (file, work) in FILES.into_iter().zip(&here) {
-                put(&pushed.checkout, file, *work, "mine\n");
-            }
-            let (head, files, index) = (pushed.head(), pushed.files(), pushed.index());
-            let behind = pushed.fetch(None).await;
-            assert_eq!(behind.sync, BranchSync::Behind { behind: 1 });
-            assert_eq!((pushed.head(), pushed.files()), (head.clone(), files.clone()));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let pushed = Pushed::new().await;
+        for (file, work) in FILES.into_iter().zip(&there) {
+            put(&pushed.other, file, *work, "theirs\n");
+        }
+        let published = pushed.push();
+        for (file, work) in FILES.into_iter().zip(&here) {
+            put(&pushed.checkout, file, *work, "mine\n");
+        }
+        let (head, files, index) = (pushed.head(), pushed.files(), pushed.index());
+        let behind = pushed.fetch(None).await;
+        assert_eq!(behind.sync, BranchSync::Behind { behind: 1 });
+        assert_eq!(
+            (pushed.head(), pushed.files()),
+            (head.clone(), files.clone())
+        );
 
-            match pushed.update().await {
-                BranchUpdate::Updated => {
-                    assert_eq!(pushed.head(), published);
-                    let after = pushed.files();
-                    for (file, work) in FILES.iter().zip(&here) {
-                        if *work != Work::None {
-                            assert_eq!(after[file], files[file], "{file}");
-                        }
+        match pushed.update().await {
+            BranchUpdate::Updated => {
+                assert_eq!(pushed.head(), published);
+                let after = pushed.files();
+                for (file, work) in FILES.iter().zip(&here) {
+                    if *work != Work::None {
+                        assert_eq!(after[file], files[file], "{file}");
                     }
                 }
-                BranchUpdate::Refused { reason } => {
-                    assert!(
-                        matches!(reason, UpdateRefusal::UncommittedWork { .. }),
-                        "{reason:?}"
-                    );
-                    assert_eq!(pushed.head(), head);
-                    assert_eq!(pushed.files(), files);
-                    assert_eq!(pushed.index(), index);
-                    let both = here
-                        .iter()
-                        .zip(&there)
-                        .any(|(here, there)| *here != Work::None && *there != Work::None);
-                    assert!(both, "refused though no file was changed on both sides");
-                }
             }
-            assert_eq!(git(&pushed.checkout, &["stash", "list"]), "");
-        });
-    }
+            BranchUpdate::Refused { reason } => {
+                assert!(
+                    matches!(reason, UpdateRefusal::UncommittedWork { .. }),
+                    "{reason:?}"
+                );
+                assert_eq!(pushed.head(), head);
+                assert_eq!(pushed.files(), files);
+                assert_eq!(pushed.index(), index);
+                let both = here
+                    .iter()
+                    .zip(&there)
+                    .any(|(here, there)| *here != Work::None && *there != Work::None);
+                assert!(both, "refused though no file was changed on both sides");
+            }
+        }
+        assert_eq!(git(&pushed.checkout, &["stash", "list"]), "");
+    });
 }
 
 #[tokio::test]

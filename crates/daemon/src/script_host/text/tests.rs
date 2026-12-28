@@ -1,4 +1,4 @@
-use proptest::prelude::*;
+use hegel::generators as gs;
 use rhai::{Engine, Scope};
 
 use super::*;
@@ -32,22 +32,21 @@ fn error_kind(script: &str) -> String {
     error["kind"].clone().into_string().unwrap()
 }
 
-proptest! {
-    #[test]
-    fn keeps_the_longest_prefix_that_fits_without_splitting_a_character(
-        text in any::<String>(),
-        max_bytes in 0..64_i64,
-    ) {
-        let (kept, cut_short) = truncate(&text, max_bytes);
-        let budget = usize::try_from(max_bytes).unwrap();
+#[hegel::test(test_cases = 256)]
+fn keeps_the_longest_prefix_that_fits_without_splitting_a_character(tc: hegel::TestCase) {
+    // Printable text, as Proptest's arbitrary strings were.
+    let text = tc.draw(gs::text().exclude_categories(&["C"]).max_size(32));
+    let max_bytes = tc.draw(gs::integers::<i64>().min_value(0).max_value(63));
 
-        prop_assert!(text.starts_with(&kept));
-        prop_assert!(kept.len() <= budget);
-        prop_assert_eq!(cut_short, kept.len() < text.len());
+    let (kept, cut_short) = truncate(&text, max_bytes);
+    let budget = usize::try_from(max_bytes).unwrap();
 
-        if let Some(next) = text[kept.len()..].chars().next() {
-            prop_assert!(kept.len() + next.len_utf8() > budget);
-        }
+    assert!(text.starts_with(&kept));
+    assert!(kept.len() <= budget);
+    assert_eq!(cut_short, kept.len() < text.len());
+
+    if let Some(next) = text[kept.len()..].chars().next() {
+        assert!(kept.len() + next.len_utf8() > budget);
     }
 }
 

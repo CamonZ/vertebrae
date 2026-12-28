@@ -274,45 +274,61 @@ impl fmt::Display for TaskRef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
+    use hegel::generators as gs;
 
-    proptest! {
-        #[test]
-        fn id_round_trips_wire_string_and_short_prefix(raw in any::<u128>()) {
-            let id = TaskId::from_u128(raw);
-            let lower = id.to_string();
-            prop_assert_eq!(lower.parse::<TaskId>().unwrap(), id);
-            prop_assert_eq!(lower.to_ascii_uppercase().parse::<TaskId>().unwrap(), id);
-            prop_assert_eq!(serde_json::to_value(id).unwrap(), serde_json::json!(lower));
-            prop_assert_eq!(serde_json::from_value::<TaskId>(serde_json::json!(lower)).unwrap(), id);
-            prop_assert_eq!(id.short(), &lower[..8]);
-            prop_assert_eq!(lower.parse::<TaskRef>().unwrap(), TaskRef::Id(id));
-            prop_assert_eq!(id.short().parse::<TaskRef>().unwrap(), TaskRef::ShortId(id.short()));
-        }
+    #[hegel::test(test_cases = 256)]
+    fn id_round_trips_wire_string_and_short_prefix(tc: hegel::TestCase) {
+        let raw = tc.draw(gs::integers::<u128>());
 
-        #[test]
-        fn task_key_round_trips_case_insensitively(
-            prefix in "[a-zA-Z][a-zA-Z0-9]{0,9}",
-            number in 1u32..=999_999_999,
-        ) {
-            let raw = format!("{prefix}-{number}");
-            let expected = format!("{}-{number}", prefix.to_ascii_uppercase());
-            let key: TaskKey = raw.parse().unwrap();
-            prop_assert_eq!(key.prefix(), prefix.to_ascii_uppercase());
-            prop_assert_eq!(key.number(), number);
-            prop_assert_eq!(key.to_string(), expected.as_str());
-            prop_assert_eq!(serde_json::to_value(&key).unwrap(), serde_json::json!(expected));
-            prop_assert_eq!(&serde_json::from_value::<TaskKey>(serde_json::json!(raw)).unwrap(), &key);
-            prop_assert_eq!(raw.parse::<TaskRef>().unwrap(), TaskRef::Key(key));
-        }
+        let id = TaskId::from_u128(raw);
+        let lower = id.to_string();
+        assert_eq!(lower.parse::<TaskId>().unwrap(), id);
+        assert_eq!(lower.to_ascii_uppercase().parse::<TaskId>().unwrap(), id);
+        assert_eq!(serde_json::to_value(id).unwrap(), serde_json::json!(lower));
+        assert_eq!(
+            serde_json::from_value::<TaskId>(serde_json::json!(lower)).unwrap(),
+            id
+        );
+        assert_eq!(id.short(), &lower[..8]);
+        assert_eq!(lower.parse::<TaskRef>().unwrap(), TaskRef::Id(id));
+        assert_eq!(
+            id.short().parse::<TaskRef>().unwrap(),
+            TaskRef::ShortId(id.short())
+        );
+    }
 
-        #[test]
-        fn invalid_strings_are_rejected(bad in "[^0-9a-fA-F\\-]{1,16}|[0-9]{1,4}-[0-9]{1,4}") {
-            prop_assert!(bad.parse::<TaskId>().is_err());
-            prop_assert!(serde_json::from_value::<TaskId>(serde_json::json!(bad)).is_err());
-            prop_assert!(bad.parse::<TaskKey>().is_err());
-            prop_assert!(bad.parse::<TaskRef>().is_err());
-        }
+    #[hegel::test(test_cases = 256)]
+    fn task_key_round_trips_case_insensitively(tc: hegel::TestCase) {
+        let prefix = tc.draw(gs::from_regex("[a-zA-Z][a-zA-Z0-9]{0,9}"));
+        let number = tc.draw(gs::integers::<u32>().min_value(1).max_value(999_999_999));
+
+        let raw = format!("{prefix}-{number}");
+        let expected = format!("{}-{number}", prefix.to_ascii_uppercase());
+        let key: TaskKey = raw.parse().unwrap();
+        assert_eq!(key.prefix(), prefix.to_ascii_uppercase());
+        assert_eq!(key.number(), number);
+        assert_eq!(key.to_string(), expected.as_str());
+        assert_eq!(
+            serde_json::to_value(&key).unwrap(),
+            serde_json::json!(expected)
+        );
+        assert_eq!(
+            &serde_json::from_value::<TaskKey>(serde_json::json!(raw)).unwrap(),
+            &key
+        );
+        assert_eq!(raw.parse::<TaskRef>().unwrap(), TaskRef::Key(key));
+    }
+
+    #[hegel::test(test_cases = 256)]
+    fn invalid_strings_are_rejected(tc: hegel::TestCase) {
+        let bad = tc.draw(gs::from_regex(
+            "[^0-9a-fA-F\\-]{1,16}|[0-9]{1,4}-[0-9]{1,4}",
+        ));
+
+        assert!(bad.parse::<TaskId>().is_err());
+        assert!(serde_json::from_value::<TaskId>(serde_json::json!(bad)).is_err());
+        assert!(bad.parse::<TaskKey>().is_err());
+        assert!(bad.parse::<TaskRef>().is_err());
     }
 
     #[test]

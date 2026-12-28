@@ -703,146 +703,144 @@ async fn pending_result_retained_across_transient_active_unavailable_and_mismatc
     );
 }
 
-proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
-    #[test]
-    fn reconciliation_model_only_settles_verified_terminal_same_execution(
-        error_kind in 0u8..8,
-        error_message in "[a-zA-Z0-9 _:-]{0,40}",
-        remote_kind in 0u8..10,
-    ) {
-        use vertebrae_core::error::ServiceError;
+#[hegel::test(test_cases = 64)]
+fn reconciliation_model_only_settles_verified_terminal_same_execution(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let error_kind = tc.draw(gs::integers::<u8>().max_value(7));
+    let error_message = tc.draw(gs::from_regex("[a-zA-Z0-9 _:-]{0,40}"));
+    let remote_kind = tc.draw(gs::integers::<u8>().max_value(9));
 
-        let expected_id = vertebrae_core::fixture_id("prop-exec");
-        let other_id = vertebrae_core::fixture_id("prop-other");
+    use vertebrae_core::error::ServiceError;
 
-        let (error, expected_transient) = match error_kind {
-            0 => (ServiceError::network_error(error_message), true),
-            1 => (ServiceError::api_error(408, error_message), true),
-            2 => (ServiceError::api_error(429, error_message), true),
-            3 => (ServiceError::api_error(503, error_message), true),
-            4 => (ServiceError::api_error(500, error_message), true),
-            5 => (ServiceError::invalid_input(error_message), false),
-            6 => (ServiceError::validation_failed(error_message), false),
-            _ => (ServiceError::api_error(409, error_message), false),
-        };
+    let expected_id = vertebrae_core::fixture_id("prop-exec");
+    let other_id = vertebrae_core::fixture_id("prop-other");
 
-        let (remote_json, expected_match) = match remote_kind {
-            0 => (None, RemoteExecutionMatch::Unverified),
-            1 => (
-                Some(json!({
-                    "id": null,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "cancelled"
-                })),
-                RemoteExecutionMatch::Unverified,
-            ),
-            2 => (
-                Some(json!({
-                    "id": other_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "cancelled"
-                })),
-                RemoteExecutionMatch::Unverified,
-            ),
-            3 => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "in_progress"
-                })),
-                RemoteExecutionMatch::Active,
-            ),
-            4 => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "cancelling"
-                })),
-                RemoteExecutionMatch::Cancelling,
-            ),
-            5 => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "pending"
-                })),
-                RemoteExecutionMatch::Active,
-            ),
-            6 => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "entered"
-                })),
-                RemoteExecutionMatch::Active,
-            ),
-            7 => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "completed"
-                })),
-                RemoteExecutionMatch::Terminal(ExecutionStatus::Completed),
-            ),
-            8 => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "failed"
-                })),
-                RemoteExecutionMatch::Terminal(ExecutionStatus::Failed),
-            ),
-            _ => (
-                Some(json!({
-                    "id": expected_id,
-                    "task_id": vertebrae_core::fixture_id("task"),
-                    "workflow_id": vertebrae_core::fixture_id("workflow"),
-                    "step_name": "step",
-                    "inserted_at": "2026-12-12T00:00:00Z",
-                    "status": "cancelled"
-                })),
-                RemoteExecutionMatch::Terminal(ExecutionStatus::Cancelled),
-            ),
-        };
+    let (error, expected_transient) = match error_kind {
+        0 => (ServiceError::network_error(error_message), true),
+        1 => (ServiceError::api_error(408, error_message), true),
+        2 => (ServiceError::api_error(429, error_message), true),
+        3 => (ServiceError::api_error(503, error_message), true),
+        4 => (ServiceError::api_error(500, error_message), true),
+        5 => (ServiceError::invalid_input(error_message), false),
+        6 => (ServiceError::validation_failed(error_message), false),
+        _ => (ServiceError::api_error(409, error_message), false),
+    };
 
-        let remote: Option<vertebrae_core::StepExecution> =
-            remote_json.map(|value| serde_json::from_value(value).unwrap());
+    let (remote_json, expected_match) = match remote_kind {
+        0 => (None, RemoteExecutionMatch::Unverified),
+        1 => (
+            Some(json!({
+                "id": null,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "cancelled"
+            })),
+            RemoteExecutionMatch::Unverified,
+        ),
+        2 => (
+            Some(json!({
+                "id": other_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "cancelled"
+            })),
+            RemoteExecutionMatch::Unverified,
+        ),
+        3 => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "in_progress"
+            })),
+            RemoteExecutionMatch::Active,
+        ),
+        4 => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "cancelling"
+            })),
+            RemoteExecutionMatch::Cancelling,
+        ),
+        5 => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "pending"
+            })),
+            RemoteExecutionMatch::Active,
+        ),
+        6 => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "entered"
+            })),
+            RemoteExecutionMatch::Active,
+        ),
+        7 => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "completed"
+            })),
+            RemoteExecutionMatch::Terminal(ExecutionStatus::Completed),
+        ),
+        8 => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "failed"
+            })),
+            RemoteExecutionMatch::Terminal(ExecutionStatus::Failed),
+        ),
+        _ => (
+            Some(json!({
+                "id": expected_id,
+                "task_id": vertebrae_core::fixture_id("task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-12T00:00:00Z",
+                "status": "cancelled"
+            })),
+            RemoteExecutionMatch::Terminal(ExecutionStatus::Cancelled),
+        ),
+    };
 
-        let failure = classify_delivery_error(&error);
-        let evaluated = evaluate_remote_execution(&expected_id, remote.as_ref());
+    let remote: Option<vertebrae_core::StepExecution> =
+        remote_json.map(|value| serde_json::from_value(value).unwrap());
 
-        proptest::prop_assert_eq!(failure == DeliveryFailure::Transient, expected_transient);
-        proptest::prop_assert_eq!(evaluated, expected_match);
+    let failure = classify_delivery_error(&error);
+    let evaluated = evaluate_remote_execution(&expected_id, remote.as_ref());
 
-        let should_settle = failure == DeliveryFailure::Rejected
-            && matches!(evaluated, RemoteExecutionMatch::Terminal(_));
-        let oracle_settle =
-            !expected_transient && matches!(expected_match, RemoteExecutionMatch::Terminal(_));
-        proptest::prop_assert_eq!(should_settle, oracle_settle);
-    }
+    assert_eq!(failure == DeliveryFailure::Transient, expected_transient);
+    assert_eq!(evaluated, expected_match);
+
+    let should_settle = failure == DeliveryFailure::Rejected
+        && matches!(evaluated, RemoteExecutionMatch::Terminal(_));
+    let oracle_settle =
+        !expected_transient && matches!(expected_match, RemoteExecutionMatch::Terminal(_));
+    assert_eq!(should_settle, oracle_settle);
 }
