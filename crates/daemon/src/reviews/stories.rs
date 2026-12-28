@@ -456,14 +456,12 @@ impl ReviewService {
     ) -> Asking<'a, RunActivity, impl Fn(Question<RunActivity>) -> Answer + 'a> {
         Asking {
             brief: Brief {
-                subject: Subject::Branch {
-                    name: &writing.review.branch,
+                subject: Subject {
+                    branch: &writing.review.branch,
                     base: &writing.review.base,
                 },
                 told,
                 hunks,
-                scores: None,
-                ticket: None,
             },
             limits: LIMITS,
             ask: |question| {

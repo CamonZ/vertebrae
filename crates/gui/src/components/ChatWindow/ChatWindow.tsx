@@ -1,7 +1,6 @@
 import { paneAttributes } from "../../panes/paneAttributes";
 import { phaseOf } from "../../chat/sessionPhase";
 import { hasOlder, replayBusy } from "../../chat/replay";
-import { useUIStore } from "../../stores/uiStore";
 import { moveChatCommand } from "./moveChat";
 import {
   useChatAttention,
@@ -41,10 +40,10 @@ import { useCheckoutRecovery } from "../../hooks/localChatCheckout";
 import { useChatStore } from "../../stores/chatStore";
 import { useChatAssociation } from "../../hooks/useChatAssociation";
 import { useCachedTaskKey } from "../../hooks/useCachedTaskKey";
-import { WorktreeChanges } from "./WorktreeChanges";
+import { WorktreeFiles } from "./WorktreeFiles";
+import { useChatReview } from "./useChatReview";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
 import { chatBranchOf, savedPrOf } from "../../query/prLinks";
-import { linkedPullRequest } from "../../query/githubPrView";
 import { UnsavedChangesDialog } from "./workspace/UnsavedChangesDialog";
 import { ChatHeader } from "./ChatHeader";
 import { ChatMessages } from "./ChatMessages";
@@ -180,23 +179,11 @@ export function ChatWindow({
   const worktreePr = useWorktreePr(prWorktree, prBranch);
   const linkedPr =
     prWorktree && prBranch
-      ? linkedPullRequest(worktreePr.association)
+      ? worktreePr.linked
       : chat.session
         ? savedPrOf(chat.session)
         : null;
-  const storyTicketId =
-    (association.record.entityLevel ?? "ticket") === "ticket"
-      ? association.record.ticketId
-      : null;
   const projectPath = chat.session?.projectPath ?? null;
-  const storyTicket = useMemo(
-    () => ({
-      ticketId: storyTicketId ?? null,
-      projectPath,
-      title: storyTicketId ? association.record.ticketTitle : null,
-    }),
-    [storyTicketId, projectPath, association.record.ticketTitle]
-  );
   const threadWrites = useThreadWritesStore(discussionKey);
   const githubWrites = useGithubWritesValue(
     threadWrites,
@@ -211,17 +198,17 @@ export function ChatWindow({
     prWorktree && prBranch && linkedPr && worktreePr.reviewThreads.data
       ? worktreePr.openThreads
       : null;
-  const saveChangesView = useUIStore((state) => state.saveChanges);
+  const review = useChatReview(sessionId);
 
   const backgroundWork = chat.session?.backgroundWork;
   const backgroundRunning = activeBackgroundWorkCount(backgroundWork);
   const sectionCounts = useMemo(
     () => ({
-      changes: comments.changedFiles,
+      files: null,
       discussions: discussions.count,
       background: backgroundRunning,
     }),
-    [comments.changedFiles, discussions.count, backgroundRunning]
+    [discussions.count, backgroundRunning]
   );
   const side = useChatSideColumn({
     sessionId,
@@ -230,12 +217,10 @@ export function ChatWindow({
     register: registerSideColumn,
     panel: sideRef,
     worktreePath: nav.worktreePath,
-    isMainCheckout:
-      !!nav.worktreePath && nav.worktreePath === chat.session?.projectPath,
     active: isForegroundPane,
     evidenceShown: !!nav.shownEvidence,
     onDirty: nav.setLeaving,
-    // A working-tree reference stays for the next time Changes opens.
+    // A working-tree reference stays for the next time Files opens.
     onClose: () => {
       nav.setSourceRequest((current) =>
         current?.kind === "working" ? current : null
@@ -243,7 +228,7 @@ export function ChatWindow({
     },
     onSelect: (section) => {
       nav.setEvidence(null);
-      if (section !== "changes") nav.setSourceRequest(null);
+      if (section !== "files") nav.setSourceRequest(null);
     },
   });
   const { shownSection, panelSection } = side;
@@ -257,7 +242,7 @@ export function ChatWindow({
     chatProjectLabel
   );
 
-  useChatWindowPalette(rootRef, chat, association.record, modelSettingsHandle, moveChat);
+  useChatWindowPalette(rootRef, chat, association.record, modelSettingsHandle, review, moveChat);
   useEffect(() => {
     if (!registerFind) return;
     registerFind(find.openFind);
@@ -306,7 +291,7 @@ export function ChatWindow({
         onStartFresh={onStartFresh}
         sideSection={shownSection}
         onToggleSection={side.toggle}
-        changesAvailable={!!nav.worktreePath}
+        filesAvailable={!!nav.worktreePath}
         backgroundAvailable={hasBackgroundWork}
         backgroundRunning={backgroundRunning}
         onClearMessages={() => void chat.handleClearMessages()}
@@ -337,16 +322,7 @@ export function ChatWindow({
         linkedPr={linkedPr}
         linkedPrChecks={linkedPrChecks}
         linkedPrOpenThreads={linkedPrOpenThreads}
-        onOpenPrInChanges={
-          nav.worktreePath
-            ? () => {
-                if (shownSection !== "changes") side.select("changes");
-                if (nav.worktreePath && nav.worktreePath === prWorktree) {
-                  saveChangesView(sessionId, nav.worktreePath, { reviewOpen: true });
-                }
-              }
-            : undefined
-        }
+        review={review}
       />
       <div
         ref={panelResize.containerRef}
@@ -370,27 +346,17 @@ export function ChatWindow({
             <ChatSideColumn
               section={panelSection}
               counts={{
-                changes: comments.changedFiles,
+                files: null,
                 background: backgroundRunning,
               }}
               available={side.available}
               onSection={side.select}
             >
-              {panelSection === "changes" && nav.worktreePath ? (
-                <WorktreeChanges
+              {panelSection === "files" && nav.worktreePath ? (
+                <WorktreeFiles
                   key={`${sessionId}:${nav.worktreePath}`}
                   worktreePath={nav.worktreePath}
-                  prBranch={nav.worktreePath === prWorktree ? prBranch : null}
-                  storyTicket={storyTicket}
-                  associatedTaskId={association.record.ticketId ?? null}
-                  sessionId={sessionId}
-                  onChangesLoaded={
-                    nav.worktreePath === evidenceCheckout
-                      ? comments.handleWorktreeLoaded
-                      : undefined
-                  }
-                  onExit={() => comments.inputRef.current?.focus()}
-                  sourceJump={
+                  source={
                     nav.source?.kind === "working" &&
                     nav.source.worktreePath === nav.worktreePath
                       ? nav.source.target
@@ -470,6 +436,11 @@ export function ChatWindow({
           {checkoutError && (
             <div className="hc-checkout-error" role="alert" data-testid="local-chat-checkout-error">
               {checkoutError}
+            </div>
+          )}
+          {review?.error && (
+            <div className="hc-checkout-error" role="alert" data-testid="local-chat-review-error">
+              The review could not be opened: {review.error}
             </div>
           )}
           {comments.preparedChain.error && (
@@ -577,8 +548,6 @@ export function ChatWindow({
               reasoningEffort={chat.session.selectedReasoningEffort}
               speedTier={chat.session.selectedSpeedTier}
               personality={chat.session.selectedPersonality}
-              snapshot={comments.worktreeSnapshot}
-              onOpen={() => { side.select("changes"); }}
               onAttach={comments.attachSelection}
               onAttachComment={comments.stageSelection}
               onAttachGithub={comments.attachGithubThread}

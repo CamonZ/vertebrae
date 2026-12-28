@@ -59,7 +59,7 @@
       "tsc": 1
     },
     "src/components/ChatWindow/ChatWindow.tsx": {
-      "tsc": 6
+      "tsc": 5
     },
     "src/components/ChatWindow/CommentHighlightMarkers.tsx": {
       "tsc": 3
@@ -96,12 +96,6 @@
     },
     "src/components/ChatWindow/ThinkingIndicator.tsx": {
       "tsc": 1
-    },
-    "src/components/ChatWindow/WorktreeChanges.bands.model.test.tsx": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/WorktreeChanges.tsx": {
-      "tsc": 4
     },
     "src/components/ChatWindow/chatMessagesToThread.test.ts": {
       "tsc": 1
@@ -145,19 +139,7 @@
     "src/components/ChatWindow/useHistorySidebarModel.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/ComparisonSelect.tsx": {
-      "tsc": 2
-    },
     "src/components/ChatWindow/workspace/DocumentEditor.tsx": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/HistoricalDocument.tsx": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/PrAssociationBar.tsx": {
-      "tsc": 5
-    },
-    "src/components/ChatWindow/workspace/SemanticLabel.tsx": {
       "tsc": 1
     },
     "src/components/ChatWindow/workspace/SourceEvidence.tsx": {
@@ -168,15 +150,6 @@
     },
     "src/components/ChatWindow/workspace/TurnDocument.tsx": {
       "tsc": 2
-    },
-    "src/components/ChatWindow/workspace/changesPalette.ts": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/workspace/changesQuery.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/diffReview.test.tsx": {
-      "tsc": 1
     },
     "src/components/ChatWindow/workspace/githubReview/DiscussionGithub.tsx": {
       "tsc": 1
@@ -193,34 +166,7 @@
     "src/components/ChatWindow/workspace/prChecksView.property.test.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/prReference.ts": {
-      "tsc": 1
-    },
     "src/components/ChatWindow/workspace/resolveSource.test.ts": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/workspace/reviewStory/reviewStory.ts": {
-      "tsc": 4
-    },
-    "src/components/ChatWindow/workspace/reviewStory/storyWalkOrder.model.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/workspace/scopeSignals.model.test.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/scopeSignals.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/signals/ScopeSignals.tsx": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/signals/SignalChip.tsx": {
-      "tsc": 5
-    },
-    "src/components/ChatWindow/workspace/signals/digDeeper.property.test.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/signals/digDeeper.ts": {
       "tsc": 2
     },
     "src/components/ChatWindow/workspace/useChangeGaps.ts": {
@@ -858,9 +804,6 @@
     },
     "src/query/taskRunHistoryQueries.ts": {
       "tsc": 9
-    },
-    "src/test/prBar.tsx": {
-      "tsc": 1
     },
     "src/types/conversation.ts": {
       "tsc": 4

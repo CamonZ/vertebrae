@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::diagrams::Numbers;
 use super::prompt::{
-    compose_prompt, compose_schema, preamble, Ask, Brief, ComposePart, ComposeSection, Telling,
+    compose_prompt, compose_schema, preamble, Ask, Brief, ComposePart, ComposeSection,
 };
 use super::{
     invalid, Diagram, DraftChapter, NewChapter, ReviewStoryAmendment, ReviewStoryDraft, StoryError,
@@ -356,13 +356,11 @@ where
     pub async fn write(&self) -> Result<ReviewStoryDraft, StoryError> {
         let about = self.brief.about();
         let sections = self.sections();
-        let telling = self.brief.subject.telling();
         let most = self.limits.most_hunks;
         let longest = preamble(
             Ask::Part {
                 number: most,
                 of: most,
-                telling,
             },
             &about,
         )
@@ -371,11 +369,7 @@ where
         let of = parts.len();
         if of == 1 {
             return self
-                .read_parts::<ReviewStoryDraft>(
-                    &parts,
-                    |_| Ask::Story(telling),
-                    (&sections, &about, 0),
-                )
+                .read_parts::<ReviewStoryDraft>(&parts, |_| Ask::Story, (&sections, &about, 0))
                 .await?
                 .pop()
                 .ok_or_else(|| invalid("The model wrote no review story. Try again."));
@@ -383,15 +377,11 @@ where
         let read = self
             .read_parts::<ReviewStoryDraft>(
                 &parts,
-                |number| Ask::Part {
-                    number,
-                    of,
-                    telling,
-                },
+                |number| Ask::Part { number, of },
                 (&sections, &about, 0),
             )
             .await?;
-        self.compose(telling, &about, read).await
+        self.compose(&about, read).await
     }
 
     pub async fn amend(&self, outline: &StoryOutline) -> Result<ReviewStoryAmendment, StoryError> {
@@ -549,7 +539,6 @@ where
 
     async fn compose(
         &self,
-        telling: Telling,
         about: &str,
         parts: Vec<ReviewStoryDraft>,
     ) -> Result<ReviewStoryDraft, StoryError> {
@@ -566,7 +555,7 @@ where
                     .collect()
             })
             .collect();
-        let prompt = compose_prompt(telling, about, &self.compose_parts(&parts, &ids));
+        let prompt = compose_prompt(about, &self.compose_parts(&parts, &ids));
         let explanation = parts
             .iter()
             .map(|part| part.explanation.trim())
@@ -592,7 +581,7 @@ where
             None
         } else {
             self.progress.enter(ReviewStoryPhase::Composing);
-            self.composed(telling, prompt).await?
+            self.composed(prompt).await?
         };
         Ok(match composed {
             Some(composed) => composed.told(explanation, sections),
@@ -639,14 +628,10 @@ where
             .collect()
     }
 
-    async fn composed(
-        &self,
-        telling: Telling,
-        prompt: String,
-    ) -> Result<Option<Composed>, StoryError> {
+    async fn composed(&self, prompt: String) -> Result<Option<Composed>, StoryError> {
         for _ in 0..2 {
             match self
-                .answer::<Composed>(prompt.clone(), compose_schema(telling))
+                .answer::<Composed>(prompt.clone(), compose_schema())
                 .await
             {
                 Ok(composed) => return Ok(Some(composed)),

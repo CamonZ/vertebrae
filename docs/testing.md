@@ -202,7 +202,7 @@ review thread events, chat deletion, cache loss, and delivery of discussions
 queued offline. Only the peer reaches Sacrum over a `SacrumLink`, which can also
 lose one reply and list the catalog entities written. The GUI suite keeps
 `selection_discussions_sync.feature`: only it fails when a deletion made in one
-window leaves the discussion on screen in another window's open Changes view.
+window leaves the discussion on screen in a file open in another window.
 
 `crates/daemon-acceptance/tests/features/workflow_editor.feature` sends the
 workflow editor's requests (factory, steps, harness, order, step transitions,

@@ -1,74 +1,42 @@
 /**
- * A chat's discussion operations that face GitHub: starting a discussion of
- * a GitHub thread's lines, sending discussions and threads to the main chat
- * with the threads they read, and saving a discussion's links to threads.
- * The provider owns capture, catalog sync and turns; this owns how those
- * meet the PR's threads.
+ * A chat's discussion operations that face GitHub: sending discussions to
+ * the main chat with the threads they read, and saving a discussion's links
+ * to threads.
  */
-import { useCallback, useMemo, type RefObject } from "react";
-import { commands, type GithubReviewThread } from "../../bindings";
-import { errorMessage } from "../../query/commandResult";
+import { useMemo, type RefObject } from "react";
+import type { GithubReviewThread } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import type { PendingGithubThreadComment } from "./assistantTextComments";
-import { unwrapAnchor } from "./reviewAnchors";
 import {
   contextThreads,
   isOutdated,
   type CodeSelection,
   type SelectionDiscussions,
 } from "./selectionDiscussions";
-import type {
-  DiscussionActions,
-  GithubDiscussResult,
-} from "./selectionDiscussionState";
+import type { DiscussionActions } from "./selectionDiscussionState";
 import type { useSelectionDiscussionCatalog } from "./useSelectionDiscussionCatalog";
-import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 import {
   discussionPlace,
-  githubDiscussionAnchor,
-  githubDiscussionTarget,
   githubThreadAttachment,
-  githubThreadPlace,
 } from "./workspace/githubReview/githubDiscussion";
-import type { PlacedThread } from "./workspace/githubReview/model";
-
-const UNAVAILABLE: GithubDiscussResult = { opened: false, error: null };
 
 type Catalog = ReturnType<typeof useSelectionDiscussionCatalog>;
 
 export type GithubDiscussionActions = Pick<
   DiscussionActions,
-  "discussGithub" | "attachThread" | "attachGithub" | "link" | "unlink"
+  "attachThread" | "link" | "unlink"
 >;
 
 export function useGithubDiscussionActions({
   controller,
-  canAsk,
-  parentChatId,
-  projectPath,
-  worktreePath,
-  comparison,
-  mapSnapshot,
-  snapshotRef,
-  capturing,
   mounted,
   callbacks,
   githubThread,
   saveLinks,
   reportCatalogError,
-  focus,
 }: {
   controller: SelectionDiscussions;
-  canAsk: boolean;
-  parentChatId?: string;
-  projectPath?: string | null;
-  worktreePath: string;
-  comparison: Catalog["comparison"];
-  mapSnapshot: Catalog["mapSnapshot"];
-  snapshotRef: RefObject<WorktreeSnapshot | null>;
-  /** Shared with the provider's own captures: one capture at a time. */
-  capturing: RefObject<boolean>;
   mounted: RefObject<boolean>;
   /** The chat's latest callbacks, read when used. */
   callbacks: RefObject<{
@@ -82,90 +50,9 @@ export function useGithubDiscussionActions({
   githubThread(id: string | null): GithubReviewThread | undefined;
   saveLinks: Catalog["saveLinks"];
   reportCatalogError(error: unknown): void;
-  /** Ask for the caret in a discussion's composer. */
-  focus(id: string): void;
 }): GithubDiscussionActions {
-  // A new discussion of a thread's lines that reads the thread; any number
-  // of them can share the lines (the card lists those already there).
-  const discussGithub = useCallback(
-    async (placed: PlacedThread): Promise<GithubDiscussResult> => {
-      const shown = comparison();
-      const target = shown && githubDiscussionTarget(placed, shown);
-      if (
-        !canAsk ||
-        !parentChatId ||
-        !projectPath ||
-        capturing.current ||
-        !target
-      )
-        return UNAVAILABLE;
-      capturing.current = true;
-      const id = crypto.randomUUID();
-      const generation = getProjectScopeGeneration();
-      try {
-        const capture = await unwrapAnchor(
-          commands.captureReviewAnchor({
-            worktree: worktreePath,
-            threadId: id,
-            location: target.location,
-            range: target.range,
-            subject: {
-              kind: "github_thread",
-              githubThreadId: target.githubThreadId,
-            },
-            parent: { chatId: parentChatId, projectPath },
-          })
-        );
-        if (!mounted.current || generation !== getProjectScopeGeneration())
-          return UNAVAILABLE;
-        controller.ask(
-          githubDiscussionAnchor(
-            target,
-            capture.code.replace(/\n$/, ""),
-            snapshotRef.current
-          ),
-          id,
-          capture,
-          [
-            {
-              kind: "context",
-              threadId: target.githubThreadId,
-              commentId: null,
-            },
-          ]
-        );
-        // Its own anchor places it from now on: an outdated thread's lines
-        // are mapped onto the shown comparison like any discussion's.
-        if (snapshotRef.current) mapSnapshot(snapshotRef.current);
-        focus(id);
-        return { opened: true, id };
-      } catch (error) {
-        // Said on the thread's card, where it was asked for.
-        return generation === getProjectScopeGeneration()
-          ? { opened: false, error: errorMessage(error) }
-          : UNAVAILABLE;
-      } finally {
-        capturing.current = false;
-      }
-    },
-    [
-      canAsk,
-      capturing,
-      comparison,
-      controller,
-      focus,
-      mapSnapshot,
-      mounted,
-      parentChatId,
-      projectPath,
-      snapshotRef,
-      worktreePath,
-    ]
-  );
-
   return useMemo<GithubDiscussionActions>(
     () => ({
-      discussGithub,
       // A discussion that reads GitHub threads goes with each of them and
       // its transcript, one attachment per thread; one that reads none goes
       // as its selection and question.
@@ -197,22 +84,6 @@ export function useGithubDiscussionActions({
             )
           );
       },
-      // The thread alone: each of its discussions sends itself.
-      attachGithub: (placed) => {
-        callbacks.current.onAttachGithub?.(
-          githubThreadAttachment(
-            placed.thread.id,
-            placed.thread,
-            githubThreadPlace(
-              placed,
-              comparison() ?? null,
-              snapshotRef.current
-            ),
-            null,
-            `github-thread-${placed.thread.id}`
-          )
-        );
-      },
       // Saved first: a failure throws to the post that asked, which offers
       // Link discussion and never posts again. A save that answers after a
       // project switch touches nothing here.
@@ -237,14 +108,11 @@ export function useGithubDiscussionActions({
     }),
     [
       callbacks,
-      comparison,
       controller,
-      discussGithub,
       githubThread,
       mounted,
       reportCatalogError,
       saveLinks,
-      snapshotRef,
     ]
   );
 }

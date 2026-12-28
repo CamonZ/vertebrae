@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
-  DIFF_COMPOSER_GITHUB_SHORTCUT,
   DIFF_COMPOSER_SEND_SHORTCUT,
   DIFF_COMPOSER_SUBMIT_SHORTCUT,
   DISCUSSION_EDIT_SHORTCUT,
@@ -45,16 +44,10 @@ interface EditorProps {
   onSendToMain?: (() => void) | undefined;
   /** Has the agent change the code, where there is no main chat. */
   onEdit?: ((request: string) => void) | undefined;
-  actions?: ReactNode;
-  onPostToGithub?: (() => void) | null | undefined;
-  githubTarget?: string | null;
-  locked?: boolean;
-  held?: boolean;
   disabled?: boolean;
 }
 
-interface EditorKeys extends Pick<EditorProps, "onCancel" | "onSubmit" | "onSendToMain" | "onPostToGithub"> {
-  locked: boolean;
+interface EditorKeys extends Pick<EditorProps, "onCancel" | "onSubmit" | "onSendToMain"> {
   canSubmit: boolean;
   onEdit: (() => void) | undefined;
 }
@@ -67,17 +60,15 @@ function sendShifted({ canSubmit, onEdit, onSendToMain }: EditorKeys, repeat: bo
 
 function send(event: KeyboardEvent<HTMLTextAreaElement>, keys: EditorKeys) {
   const { altKey, shiftKey, repeat } = event;
-  if (altKey) {
-    if (!shiftKey && !repeat) keys.onPostToGithub?.();
-  } else if (shiftKey) sendShifted(keys, repeat);
+  if (altKey) return;
+  if (shiftKey) sendShifted(keys, repeat);
   else if (keys.canSubmit) keys.onSubmit();
 }
 
 function handleEditorKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, keys: EditorKeys) {
   const { key } = event;
   if (event.nativeEvent.isComposing || (key !== "Escape" && key !== "Enter")) return;
-  if (keys.locked) event.preventDefault();
-  else if (key === "Escape") {
+  if (key === "Escape") {
     event.preventDefault();
     keys.onCancel();
   } else if (event.metaKey || event.ctrlKey) {
@@ -89,15 +80,13 @@ function handleEditorKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, keys: Ed
 const submitKeys = shortcutText(DIFF_COMPOSER_SUBMIT_SHORTCUT);
 const sendKeys = shortcutText(DIFF_COMPOSER_SEND_SHORTCUT);
 const editKeys = shortcutText(DISCUSSION_EDIT_SHORTCUT);
-const githubKeys = shortcutText(DIFF_COMPOSER_GITHUB_SHORTCUT);
 
-function EditorHint({ submitLabel, onSendToMain, onEdit, onPostToGithub, githubTarget }: Pick<EditorProps, "submitLabel" | "onSendToMain" | "onEdit" | "onPostToGithub" | "githubTarget">) {
+function EditorHint({ submitLabel, onSendToMain, onEdit }: Pick<EditorProps, "submitLabel" | "onSendToMain" | "onEdit">) {
   return (
     <span className="diff-comment-editor-hint" aria-hidden="true">
       <kbd>{submitKeys}</kbd> {submitLabel.toLowerCase()}
       {onSendToMain && <>{" · "}<kbd>{sendKeys}</kbd> send to main chat</>}
       {onEdit && <>{" · "}<kbd>{editKeys}</kbd> edit code</>}
-      {onPostToGithub !== undefined && <>{" · "}<kbd>{githubKeys}</kbd> comment on GitHub{githubTarget && ` → ${githubTarget}`}</>}
       {" · "}<kbd>esc</kbd> cancel
     </span>
   );
@@ -105,9 +94,9 @@ function EditorHint({ submitLabel, onSendToMain, onEdit, onPostToGithub, githubT
 
 export function CommentEditor({
   label, placeholder, value, onChange, submitLabel, testIdPrefix, onSubmit, onCancel,
-  onSendToMain, onEdit, actions, onPostToGithub, githubTarget, locked = false, held = false, disabled,
+  onSendToMain, onEdit, disabled,
 }: EditorProps): ReactNode {
-  const canSubmit = Boolean(value.trim()) && !disabled && !locked;
+  const canSubmit = Boolean(value.trim()) && !disabled;
   const edit = onEdit && (() => { onEdit(value.trim()); });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useKeepFocus(inputRef);
@@ -124,20 +113,18 @@ export function CommentEditor({
         data-testid={`${testIdPrefix}-input`}
         value={value}
         rows={2}
-        readOnly={locked || held}
         onChange={(e) => { onChange(e.target.value); }}
-        onKeyDown={(e) => { handleEditorKeyDown(e, { locked, canSubmit, onCancel, onSubmit, onSendToMain, onEdit: edit, onPostToGithub }); }}
+        onKeyDown={(e) => { handleEditorKeyDown(e, { canSubmit, onCancel, onSubmit, onSendToMain, onEdit: edit }); }}
       />
       <div className="diff-comment-editor-actions">
-        <EditorHint {...{ submitLabel, onSendToMain, onEdit, onPostToGithub }} githubTarget={githubTarget ?? null} />
+        <EditorHint {...{ submitLabel, onSendToMain, onEdit }} />
         <div className="diff-comment-editor-buttons">
-          <button type="button" title="Cancel (Esc)" disabled={locked} onClick={onCancel}>Cancel</button>
+          <button type="button" title="Cancel (Esc)" onClick={onCancel}>Cancel</button>
           {onSendToMain && (
-            <button type="button" title={`${DIFF_COMPOSER_SEND_SHORTCUT.label} (${sendKeys})`} aria-keyshortcuts="Meta+Shift+Enter" disabled={locked} onClick={onSendToMain}>
+            <button type="button" title={`${DIFF_COMPOSER_SEND_SHORTCUT.label} (${sendKeys})`} aria-keyshortcuts="Meta+Shift+Enter" onClick={onSendToMain}>
               Send to main chat
             </button>
           )}
-          {actions}
           {onEdit && (
             <button type="button" title={`Lets the agent change the code (${editKeys})`} aria-keyshortcuts="Meta+Shift+Enter" disabled={!canSubmit} onClick={edit}>
               Edit code

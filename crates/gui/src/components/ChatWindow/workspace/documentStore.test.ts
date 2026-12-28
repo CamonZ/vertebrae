@@ -1,6 +1,9 @@
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands as commandBindings, type FileBody } from "../../../bindings";
-import { closeDocument, documentOf, loadDocument, openDocument, overwriteDocument, saveDocument, saveDocuments, setDraft, useDocumentStore } from "./documentStore";
+import { required } from "../../../test/required";
+import { closeDocument, currentText, documentOf, isDirty, loadDocument, openDocument, overwriteDocument, saveDocument, saveDocuments, setDraft, useDocumentStore } from "./documentStore";
 
 const commands = vi.mocked(commandBindings);
 vi.mock("../../../bindings", () => ({ commands: { readWorktreeFile: vi.fn(), saveWorktreeFile: vi.fn() } }));
@@ -11,7 +14,7 @@ const text = (contents: string, revision: string): ReadResult => ({ status: "ok"
 const saved = (revision: string): SaveResult => ({ status: "ok", data: { kind: "saved", revision } });
 function deferred() { let resolve: (v: ReadResult) => void = () => {}; return { promise: new Promise<ReadResult>((r) => { resolve = r; }), resolve }; }
 async function openText(contents: string, revision: string, path = "f") {
-  read.mockResolvedValueOnce(text(contents, revision)); openDocument("/w", path, "file");
+  read.mockResolvedValueOnce(text(contents, revision)); openDocument("/w", path);
   await vi.waitFor(() => { expect(documentOf("/w", path)?.disk).toMatchObject({ revision }); });
 }
 beforeEach(() => { useDocumentStore.setState({ workspaces: {} }); read.mockReset(); save.mockReset(); });
@@ -20,14 +23,14 @@ describe("documentStore", () => {
   it("isolates worktrees and drops stale, closed, and reopened reads", async () => {
     const first = deferred();
     read.mockReturnValueOnce(first.promise).mockResolvedValueOnce(text("b", "rb"));
-    openDocument("/a", "same.txt", "file"); openDocument("/b", "same.txt", "file");
+    openDocument("/a", "same.txt"); openDocument("/b", "same.txt");
     await vi.waitFor(() => { expect(documentOf("/b", "same.txt")?.disk).toMatchObject({ contents: "b", revision: "rb" }); });
     closeDocument("/a", "same.txt"); first.resolve(text("late", "ra")); await first.promise;
     expect(documentOf("/a", "same.txt")).toBeUndefined();
 
     const closed = deferred();
     read.mockReturnValueOnce(closed.promise).mockResolvedValueOnce(text("cur", "r2"));
-    openDocument("/w", "f", "file"); closeDocument("/w", "f"); openDocument("/w", "f", "file");
+    openDocument("/w", "f"); closeDocument("/w", "f"); openDocument("/w", "f");
     await vi.waitFor(() => { expect(documentOf("/w", "f")?.disk).toMatchObject({ revision: "r2" }); });
     closed.resolve(text("stale", "r1")); await closed.promise;
     expect(documentOf("/w", "f")?.disk).toMatchObject({ revision: "r2" });
@@ -67,4 +70,18 @@ describe("documentStore", () => {
     expect(await saveDocuments("/w", ["a", "b"])).toEqual(["b"]);
     expect(documentOf("/w", "b")).toMatchObject({ draft: "b2", saveError: "denied" });
   });
+
+  it("keeps the last draft, through reopening too, and is dirty only while it differs from the disk", () =>
+    hegel.testAsync(async (tc) => {
+      useDocumentStore.setState({ workspaces: {} });
+      await openText("disk", "r1");
+      let contents = "disk";
+      for (const operation of tc.draw(gs.arrays(gs.sampledFrom(["reopen", "draft", "disk"] as const), { maxSize: 40 }))) {
+        if (operation === "reopen") openDocument("/w", "f");
+        else { contents = operation; setDraft("/w", "f", contents); }
+        const document = required(documentOf("/w", "f"));
+        expect(currentText(document)).toBe(contents);
+        expect(isDirty(document)).toBe(contents !== "disk");
+      }
+    }));
 });

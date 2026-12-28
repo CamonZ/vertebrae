@@ -4,11 +4,9 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { commands, type ReviewThread } from "../../bindings";
 import type { ChatSession } from "../../stores/chatStore";
-import { parsePatch } from "../thread/toolChange/diffLineMapper";
-import { placeWorktreeDiscussions, readSavedDiscussion, savedLinks } from "./restoreSelectionDiscussions";
+import { placeDiscussions, readSavedDiscussion, savedLinks } from "./restoreSelectionDiscussions";
 import { SelectionDiscussions } from "./selectionDiscussions";
 
-const PATCH = "diff --git a/old b/new\n--- a/old\n+++ b/new\n@@ -1 +1 @@\n-before\n+after\n";
 const thread = (threadId: string, side: "LEFT" | "RIGHT", parentChatId = "main"): ReviewThread => ({
   threadId, revision: 1, checkoutPath: null,
   payload: { parentChatId, path: side === "LEFT" ? "old" : "new", side, homeKind: "worktree", toolUseId: null, originalCommitId: "commit", originalBlobId: "blob", originalStartLine: 1, originalLine: 1, startLine: 1, line: 1, status: "open", outdatedNoted: false, originKind: "local", originRef: null },
@@ -33,12 +31,12 @@ it("loads only readable anchors from the saved checkout and attaches their sessi
   const saved = (await Promise.all(rows.map((r) => readSavedDiscussion(r, { worktreePath: "/checkout", parentChatId: "main" }, sessions, snippets)))).filter((r) => r !== null);
   expect(read.mock.calls.map(([p, id]) => [p, id])).toEqual([["/checkout", "left"], ["/checkout", "right"], ["/checkout", "missing-session"], ["/checkout", "tool"], ["/checkout", "unreadable"]]);
 
-  const restored = placeWorktreeDiscussions(saved, { files: parsePatch(PATCH), wholeBranch: false });
+  const restored = placeDiscussions(saved);
   expect(restored.map(({ sessionId, anchor }) => [sessionId, anchor.side, anchor.code])).toEqual([
     ["left", "old", "left"], ["right", "new", "right"], [null, "new", "missing-session"], [null, "new", "tool"], ["unreadable", "new", ""],
   ]);
   expect(required(restored[3]).anchor.home).toEqual({ kind: "tool_call", toolUseId: "tool-id" });
-  expect(placeWorktreeDiscussions(saved, { files: [], wholeBranch: false })[2]).toMatchObject({ status: { kind: "detached" }, anchor: { code: "missing-session" } });
+  expect(restored[2]).toMatchObject({ status: { kind: "detached" }, anchor: { code: "missing-session" } });
 
   const controller = new SelectionDiscussions();
   controller.restore([...restored, ...restored]);
@@ -60,14 +58,12 @@ it("restores a linked discussion at its own lines, with its links", () => {
       [{ kind: "context" as const, threadId: "PRRT_kwDOsynthetic1" }, { kind: "posted" as const, threadId: "PRRT_kwDOsynthetic1", commentId: "PRRC_kwDOsynthetic2" }],
     ]));
     const status = tc.draw(gs.sampledFrom(["open", "outdated"] as const));
-    const shown = tc.draw(gs.booleans());
     const row = thread("saved", "RIGHT");
-    const [restored] = placeWorktreeDiscussions(
-      [{ thread: { ...row, payload: { ...row.payload, originRef, status, links } }, home: { kind: "worktree" } as const, sessionId: null, code: "after" }],
-      { files: shown ? parsePatch(PATCH) : [], wholeBranch: false }
+    const [restored] = placeDiscussions(
+      [{ thread: { ...row, checkoutPath: "/checkout", payload: { ...row.payload, originRef, status, links } }, home: { kind: "worktree" } as const, ...(originRef && { fullFile: { checkout: "/checkout", turn: null } }), sessionId: null, code: "after" }]
     );
     expect(required(restored).links).toEqual((links ?? []).map((l) => ({ commentId: null, ...l })));
     expect(savedLinks({ links })).toEqual(required(restored).links);
-    expect(required(restored).status.kind).toBe(status === "outdated" ? "outdated" : shown ? "inline" : "detached");
+    expect(required(restored).status.kind).toBe(status === "outdated" ? "outdated" : originRef ? "inline" : "detached");
   }, { testCases: 100 });
 });

@@ -18,7 +18,7 @@ use vertebrae_core::{
 };
 use vertebrae_worktree_changes::{
     comparison::{load_comparison, ComparisonEndpoint, ComparisonRequest, WorktreeChanges},
-    scores::{score, Document, PullRequest, Run, RunError, Scored, Store, LOGICAL_NAME},
+    scores::{score, Document, Run, RunError, Store, LOGICAL_NAME},
     units::units,
 };
 
@@ -147,7 +147,7 @@ fn load_worktree(root: &Path) -> WorktreeChanges {
     .unwrap()
 }
 
-fn load_pr(root: &Path) -> WorktreeChanges {
+fn load_commit(root: &Path) -> WorktreeChanges {
     load_comparison(
         root,
         ComparisonRequest {
@@ -212,12 +212,6 @@ fn score_store_merges_incrementally_across_edits_cancellations_and_comparisons(t
         .build()
         .unwrap();
 
-    let pr = PullRequest {
-        owner: "acme".into(),
-        repo: "app".into(),
-        number: 42,
-    };
-
     let mut reference: HashMap<String, Scores> = HashMap::new();
     let steps = tc.draw(gs::integers::<usize>().min_value(2).max_value(7));
 
@@ -259,13 +253,11 @@ fn score_store_merges_incrementally_across_edits_cancellations_and_comparisons(t
                 let changes = load_worktree(root);
                 let writes_before = artifacts.write_count();
                 let emitted = Mutex::new(0usize);
-                let scored = Scored::new(&changes.comparison, None, root.display().to_string());
                 let run = Run {
                     root: root.to_owned(),
                     comparison: changes.comparison,
                     files: changes.files,
                     title: String::new(),
-                    scored,
                 };
                 runtime.block_on(async {
                     score(
@@ -291,27 +283,21 @@ fn score_store_merges_incrementally_across_edits_cancellations_and_comparisons(t
             }
         }
 
-        let is_pr = tc.draw(gs::booleans());
-        let use_daemon = !is_pr && tc.draw(gs::booleans());
+        let committed = tc.draw(gs::booleans());
+        let use_daemon = !committed && tc.draw(gs::booleans());
         let cancel_at = tc.draw(gs::integers::<usize>().min_value(0).max_value(8));
         let unavailable_at = tc.draw(gs::integers::<usize>().min_value(0).max_value(8));
 
-        let changes = if is_pr {
-            load_pr(root)
+        let changes = if committed {
+            load_commit(root)
         } else {
             load_worktree(root)
         };
-        let scored = Scored::new(
-            &changes.comparison,
-            is_pr.then(|| pr.clone()),
-            root.display().to_string(),
-        );
         let run = Run {
             root: root.to_owned(),
             comparison: changes.comparison,
             files: changes.files,
             title: "Score the task".into(),
-            scored,
         };
 
         let store = if use_daemon {
@@ -463,7 +449,6 @@ fn cancelling_after_n_units_preserves_them_and_restarts_score_only_the_rest(tc: 
     let seen = AtomicUsize::new(0);
     let first_run = Run {
         root: root.to_owned(),
-        scored: Scored::new(&changes.comparison, None, root.display().to_string()),
         comparison: changes.comparison,
         files: changes.files,
         title: "Task".into(),
@@ -501,7 +486,6 @@ fn cancelling_after_n_units_preserves_them_and_restarts_score_only_the_rest(tc: 
     let changes_again = load_worktree(root);
     let second_run = Run {
         root: root.to_owned(),
-        scored: Scored::new(&changes_again.comparison, None, root.display().to_string()),
         comparison: changes_again.comparison,
         files: changes_again.files,
         title: "Task".into(),
@@ -545,10 +529,7 @@ async fn two_interleaved_writers_never_lose_each_others_units() {
     let gui_writer = async {
         for i in 0..10 {
             let key = format!("gui-{i}");
-            gui_store
-                .merge(&[(key.clone(), fake(&key))], None)
-                .await
-                .unwrap();
+            gui_store.merge(&[(key.clone(), fake(&key))]).await.unwrap();
             tokio::task::yield_now().await;
         }
     };
@@ -557,7 +538,7 @@ async fn two_interleaved_writers_never_lose_each_others_units() {
         for i in 0..10 {
             let key = format!("daemon-{i}");
             daemon_store
-                .merge(&[(key.clone(), fake(&key))], None)
+                .merge(&[(key.clone(), fake(&key))])
                 .await
                 .unwrap();
             tokio::task::yield_now().await;
@@ -636,7 +617,6 @@ fn multi_file_batched_scoring_preserves_units_across_scorer_and_emit_stops(tc: T
 
     let first_run = Run {
         root: root.to_owned(),
-        scored: Scored::new(&changes.comparison, None, root.display().to_string()),
         comparison: changes.comparison,
         files: changes.files,
         title: "Multi".into(),
@@ -700,7 +680,6 @@ fn multi_file_batched_scoring_preserves_units_across_scorer_and_emit_stops(tc: T
     let changes_again = load_worktree(root);
     let second_run = Run {
         root: root.to_owned(),
-        scored: Scored::new(&changes_again.comparison, None, root.display().to_string()),
         comparison: changes_again.comparison,
         files: changes_again.files,
         title: "Multi".into(),

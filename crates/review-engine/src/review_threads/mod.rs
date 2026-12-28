@@ -384,16 +384,6 @@ pub struct MappedReviewThread {
     pub status: ReviewMappingStatus,
 }
 
-/// Where a selection's lines are in another version of the file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct MappedReviewRange {
-    pub start_line: Option<u32>,
-    pub line: Option<u32>,
-    pub status: ReviewMappingStatus,
-}
-
 /// A discussion (chat session `session_id`) on `thread`, in `worktree`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

@@ -4,7 +4,6 @@ import {
   type ReviewAnchorLocation,
 } from "../../bindings";
 import { unwrapCommand } from "../../query/commandResult";
-import type { ComparisonSnapshot } from "../../bindings";
 import type { CodeSelection } from "./selectionDiscussions";
 
 const anchorErrors: Record<ReviewAnchorError, string> = {
@@ -32,8 +31,7 @@ export function supportsInlineDiscussion(anchor: CodeSelection): boolean {
 
 export function reviewLocation(
   anchor: CodeSelection,
-  chatId: string,
-  comparison?: ComparisonSnapshot
+  chatId: string
 ): ReviewAnchorLocation {
   const side = anchor.side === "old" ? "LEFT" : "RIGHT";
   const { home } = anchor;
@@ -50,14 +48,7 @@ export function reviewLocation(
   return {
     path: side === "LEFT" ? anchor.file.oldPath ?? anchor.path : anchor.path,
     side,
-    source: {
-      kind: "worktree",
-      commit: side === "LEFT"
-        ? comparison?.base_commit ?? null
-        : comparison && !comparison.working_tree
-          ? comparison.target_commit
-          : null,
-    },
+    source: { kind: "worktree", commit: null },
   };
 }
 

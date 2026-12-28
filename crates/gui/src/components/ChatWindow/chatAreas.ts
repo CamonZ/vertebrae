@@ -3,7 +3,7 @@ import type { FocusEvent } from "react";
 const COMPOSER_SELECTOR = '[data-testid="local-chat-composer"]';
 
 /**
- * Marks the shown section of a chat's side column: Changes, Discussions or
+ * Marks the shown section of a chat's side column: Files, Discussions or
  * Background tasks.
  */
 export const CHAT_AREA_ATTRIBUTE = "data-chat-area";

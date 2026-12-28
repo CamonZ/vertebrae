@@ -1,11 +1,10 @@
 /**
  * Whether some lines are on the PR's published diff, unchanged, and where:
- * what a new GitHub thread on them needs. A line discussion and a selection
- * in Changes both ask.
+ * what a new GitHub thread on them needs. A line discussion asks.
  */
 import { useEffect, useState } from "react";
 import type {
-  MappedReviewRange,
+  MappedReviewThread,
   ReviewThreadSide,
 } from "../../../../bindings";
 import type { NewThreadPlace } from "./threadWrites";
@@ -28,13 +27,13 @@ export type PublishedPlace =
 export interface PlaceQuery {
   path: string;
   side: ReviewThreadSide;
-  map(): Promise<Pick<MappedReviewRange, "status" | "startLine" | "line">>;
+  map(): Promise<Pick<MappedReviewThread, "status" | "startLine" | "line">>;
 }
 
 /** What a mapping onto the PR's side says of the lines; null for an error. */
 export function placeOf(
   query: Pick<PlaceQuery, "path" | "side">,
-  mapped: Pick<MappedReviewRange, "status" | "startLine" | "line"> | null
+  mapped: Pick<MappedReviewThread, "status" | "startLine" | "line"> | null
 ): PublishedPlace {
   if (!mapped || mapped.status === "unavailable")
     return { kind: "unavailable" };

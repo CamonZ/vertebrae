@@ -20,7 +20,7 @@ interface Model {
 const TARGETED = {
   send: (m: Model, target: string) => ask(m.backend, target),
   draft: (_: Model, target: string) => { act(() => { discussion().setDraft(target, { question: "Unsent", comments: [] }); }); return Promise.resolve(); },
-  reopen: (_: Model, target: string) => { act(() => { discussion().reopen(target, { inPlace: true }); }); return Promise.resolve(); },
+  reopen: (_: Model, target: string) => { act(() => { discussion().reopen(target); }); return Promise.resolve(); },
   delete: async (m: Model, target: string) => {
     for (const s of sessionsOf(target)) m.deletedSessions.add(s.id);
     await deleteDiscussion(target);

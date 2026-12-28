@@ -35,7 +35,7 @@ interface ReviewReadingProps {
   setCommentsOpen: (open: boolean) => void;
 }
 
-/** The pull request's comments on the shown revision's lines, as the Changes view has them. */
+/** The pull request's comments on the shown revision's lines. */
 function useComments(
   { detail, remote, pane, setTab, commentsOpen, setCommentsOpen }: ReviewReadingProps,
   { revision: { changes, parsed }, show }: ReviewPlace
@@ -52,7 +52,7 @@ function useComments(
     worktreePath: root,
     prBranch: branch,
     pr: {
-      association: pr && { status: "linked", branch, repo: `${pr.owner}/${pr.repo}`, pr, readOnly: false },
+      number: pr?.number ?? null,
       reviewThreads,
       openThreads: openThreadCount(reviewThreads),
     },

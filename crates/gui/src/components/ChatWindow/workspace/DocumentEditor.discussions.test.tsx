@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { expect, it, vi } from "vitest";
 import { commands, type ReviewThread } from "../../../bindings";
 import type { ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
-import { placeWorktreeDiscussions, readSavedDiscussion } from "../restoreSelectionDiscussions";
+import { placeDiscussions, readSavedDiscussion } from "../restoreSelectionDiscussions";
 import { SelectionDiscussionContext } from "../selectionDiscussionState";
 import { EMPTY_DISCUSSION_DRAFT, discussionFirstTurn, type CodeSelection, type SelectionThread } from "../selectionDiscussions";
 import DocumentEditor from "./DocumentEditor";
@@ -27,17 +27,17 @@ function FileFixture({ turn, dirty = false, row, discuss = vi.fn() }: {
 }) {
   const [threads, setThreads] = useState<SelectionThread[]>([]);
   useEffect(() => {
-    if (row) void readSavedDiscussion(row, { worktreePath: checkout, parentChatId: "chat" }, [], new Map()).then((r) => { if (r) setThreads(placeWorktreeDiscussions([r], null)); });
+    if (row) void readSavedDiscussion(row, { worktreePath: checkout, parentChatId: "chat" }, [], new Map()).then((r) => { if (r) setThreads(placeDiscussions([r])); });
   }, [row]);
   const ctx: NonNullable<React.ContextType<typeof SelectionDiscussionContext>> = {
-    canAsk: true, canAskFullFile: true, threads, activeId: null, selection: null, select: vi.fn(), discuss, discussEntity: vi.fn(),
-    reopen: vi.fn(), send: vi.fn(), attach: vi.fn(), cancel: vi.fn(), deleteDiscussion: vi.fn(() => Promise.resolve()), reconcile: vi.fn(),
-    toggleCollapsed: vi.fn(), focusTaken: vi.fn(), discussGithub: vi.fn(() => Promise.resolve({ opened: true as const, id: "d-1" })),
-    attachThread: vi.fn(), canAttachGithub: false, attachGithub: vi.fn(), revealed: vi.fn(), draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
-    setDraft: vi.fn(), linkedTo: vi.fn(() => []), revealGithub: vi.fn(), link: vi.fn(() => Promise.resolve()), unlink: vi.fn(),
-    reveal: null, focusRequest: null, collapsed: new Set(), anchorError: null,
+    canAsk: true, canAskFullFile: true, threads, activeId: null, selection: null, select: vi.fn(), discuss,
+    reopen: vi.fn(), send: vi.fn(), attach: vi.fn(), cancel: vi.fn(), deleteDiscussion: vi.fn(() => Promise.resolve()),
+    toggleCollapsed: vi.fn(), focusTaken: vi.fn(),
+    attachThread: vi.fn(), draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
+    setDraft: vi.fn(), link: vi.fn(() => Promise.resolve()), unlink: vi.fn(() => Promise.resolve()),
+    focusRequest: null, collapsed: new Set(), anchorError: null,
   };
-  return <SelectionDiscussionContext.Provider value={ctx}><DocumentEditor key={turn?.turnId ?? "latest"} path="a.txt" view="file" contents={"saved first\nsaved second\nthird"} baseline={null} onChange={() => {}} readOnly={turn !== null} dirty={dirty} discussionSource={{ checkout, turn }} /></SelectionDiscussionContext.Provider>;
+  return <SelectionDiscussionContext.Provider value={ctx}><DocumentEditor key={turn?.turnId ?? "latest"} path="a.txt" contents={"saved first\nsaved second\nthird"} onChange={() => {}} dirty={dirty} discussionSource={{ checkout, turn }} /></SelectionDiscussionContext.Provider>;
 }
 
 it("discusses a full-file range in file coordinates and blocks unsaved text", async () => {

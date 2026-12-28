@@ -72,6 +72,6 @@ it("sends Shift+Cmd+Enter to main chat, cancels on Esc, enters transcript direct
   const comment = required(selectionAttachment(anchor, "c1", "Apply this", false, { id, responseId: "reply", itemId: null, quote: "carefully", contextBefore: "", contextAfter: "" }));
   const plain = required(selectionAttachment(anchor, "c1", "Apply this", false));
   expect(formatTextCommentsForReply([comment], "")).toBe(
-    formatTextCommentsForReply([plain], "").replace("1. All Changes · ", "1. Discussion · ").replace("\n\n   Apply this", `\n\n   From discussion ${id}:\n   > carefully\n\n   Apply this`)
+    formatTextCommentsForReply([plain], "").replace("1. File · ", "1. Discussion · ").replace("\n\n   Apply this", `\n\n   From discussion ${id}:\n   > carefully\n\n   Apply this`)
   );
 });

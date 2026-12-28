@@ -128,7 +128,7 @@ export const ARTIFACT_SAVE_SHORTCUT = def(["meta"], ["s", "S"], "S", "Save the a
 
 export const SIDE_COLUMN_SHORTCUTS = {
   toggle: def(["meta", "shift"], ["b", "B"], "B", "Show or hide the side column", ["KeyB"]),
-  changes: def(["ctrl", "meta"], ["1"], "1", "Show or hide Changes", ["Digit1"]),
+  files: def(["ctrl", "meta"], ["1"], "1", "Show or hide Files", ["Digit1"]),
   discussions: def(["ctrl", "meta"], ["2"], "2", "Show or hide Discussions", ["Digit2"]),
   background: def(["ctrl", "meta"], ["3"], "3", "Show or hide Background tasks", ["Digit3"]),
 } as const satisfies Record<string, ChatShortcutDefinition>;
@@ -140,33 +140,6 @@ export function shortcutTooltip(label: string, shortcut: ChatShortcutDefinition)
   return keys ? `${label} · ${keys}` : label;
 }
 
-export const CHANGES_COMMANDS = {
-  showPrChanges: "Show PR changes",
-  showWorktreeChanges: "Show worktree changes",
-  base: "Choose base",
-  target: "Choose compare target",
-  files: "Show file list",
-  hideFiles: "Hide file list",
-  diff: "Open full diff",
-  file: "Open full file",
-  external: "Open in external editor",
-  unified: "Unified diff",
-  split: "Split diff",
-  walk: "Walk changes hunk by hunk",
-  lineDiff: "Read changes as one diff",
-  refresh: "Refresh changes",
-  showChecks: "Show PR checks",
-  hideChecks: "Hide PR checks",
-  refreshPr: "Refresh PR",
-  openPr: "Open PR on GitHub",
-  linkPr: "Link PR…",
-  unlinkPr: "Unlink PR (local only)",
-  showReview: "Show review threads",
-  hideReview: "Hide review threads",
-  nextThread: "Next GitHub thread",
-  previousThread: "Previous GitHub thread",
-} as const;
-
 export const CHANGES_VIEWED_KEY = "v";
 
 export const CHANGED_FILE_LIST_KEYS = {
@@ -175,17 +148,9 @@ export const CHANGED_FILE_LIST_KEYS = {
   directions: { ArrowUp: -1, ArrowDown: 1 },
 } as const;
 
-export const COMPARISON_KEYS = [
-  { keys: ["Type", "⌫"], label: "Filter options" },
-  { keys: ["↑", "↓", "Home", "End"], label: "Navigate options" },
-  { keys: ["↵"], label: "Select option" },
-  { keys: ["Esc"], label: "Close picker" },
-];
-
 export const DIFF_COPY_SHORTCUT = def(["meta"], ["c", "C"], "C", "Copy selected code");
 export const DIFF_COMPOSER_SUBMIT_SHORTCUT = def(["meta"], ["Enter"], "↵", "Create inline discussion");
 export const DIFF_COMPOSER_SEND_SHORTCUT = def(["meta", "shift"], ["Enter"], "↵", "Send to main chat");
-export const DIFF_COMPOSER_GITHUB_SHORTCUT = def(["meta", "alt"], ["Enter"], "↵", "Comment on GitHub");
 export const DIFF_COMMENT_KEYS = ["c", "Enter"] as const;
 export const DISCUSSION_OPEN_KEY = "o";
 export const CHANGES_REVIEW_KEY = "r";
@@ -193,7 +158,6 @@ export const CHANGES_THREAD_STEP_CODES: Readonly<Partial<Record<string, -1 | 1>>
   BracketLeft: -1,
   BracketRight: 1,
 };
-export const GITHUB_THREAD_DISCUSS_KEY = "c";
 export const DISCUSSION_ASK_SHORTCUT = def(["meta"], ["Enter"], "↵", "Ask follow-up");
 export const DISCUSSION_SEND_SHORTCUT = def(["meta", "shift"], ["Enter"], "↵", "Send to main chat");
 /** In a review, which has no main chat to send to. */
@@ -213,117 +177,67 @@ export interface KeyHint {
   splitOnly?: boolean;
 }
 
-export const CHANGES_UNVIEW_HINT: KeyHint = { keys: ["⇧", "V"], label: "Unmark last viewed file" };
-
 const modifierKeys = (shortcut: ChatShortcutDefinition) => presentChatShortcut(shortcut)?.keys ?? [];
 const hintOf = (shortcut: ChatShortcutDefinition, label = shortcut.label): KeyHint => ({
   keys: modifierKeys(shortcut),
   label,
 });
 
-export const CHANGES_FILE_JUMP_KEYS = {
-  previous: { keys: ["⌥", "⇧", "↑"], label: "Previous file" },
-  next: { keys: ["⌥", "⇧", "↓"], label: "Next file" },
-} as const satisfies Record<string, KeyHint>;
-
-const FILE_JUMP_HINTS: KeyHint[] = [CHANGES_FILE_JUMP_KEYS.previous, CHANGES_FILE_JUMP_KEYS.next];
-const PALETTE_HINTS: KeyHint[] = [
-  { keys: ["/"], label: "Find file" },
-  { keys: ["⌘", "K"], label: "Changes commands" },
-];
-const RESIZE_HINTS: KeyHint[] = [
-  { keys: ["⌥", "← / →"], label: "Resize panel" },
-  { keys: ["⌥", "="], label: "Cycle panel width" },
+const FILE_JUMP_HINTS: KeyHint[] = [
+  { keys: ["⌥", "⇧", "↑"], label: "Previous file or chapter" },
+  { keys: ["⌥", "⇧", "↓"], label: "Next file or chapter" },
 ];
 const THREAD_STEP_HINT: KeyHint = { keys: ["[ / ]"], label: "Previous / next GitHub thread" };
 
-export const CHANGES_HINT_GROUPS: readonly { title: string; hints: readonly KeyHint[] }[] = [
+/** The keys of a branch review's diff, by situation. */
+export const REVIEW_HINT_GROUPS: readonly { title: string; hints: readonly KeyHint[] }[] = [
   {
-    title: "Changes",
-    hints: [
-      hintOf(PANE_SHORTCUT),
-      ...FILE_JUMP_HINTS,
-      ...PALETTE_HINTS,
-      { keys: ["↓"], label: "Line cursor (from a file heading)" },
-      { keys: [CHANGES_VIEWED_KEY], label: "Mark file viewed" },
-      CHANGES_UNVIEW_HINT,
-      { keys: [CHANGES_REVIEW_KEY], label: "Show or hide review threads" },
-      THREAD_STEP_HINT,
-      ...RESIZE_HINTS,
-    ],
-  },
-  {
-    title: "Changes · hunk walk",
+    title: "Review",
     hints: [
       { keys: ["⌥", "↑ / ↓"], label: "Previous / next hunk" },
       ...FILE_JUMP_HINTS,
       { keys: [CHANGES_VIEWED_KEY], label: "Mark hunk reviewed, go to next" },
+      { keys: [CHANGES_REVIEW_KEY], label: "Show or hide review threads" },
       THREAD_STEP_HINT,
     ],
   },
   {
-    title: "Changes · file list",
+    title: "Review · file list",
     hints: [
       { keys: CHANGED_FILE_LIST_KEYS.keys, label: CHANGED_FILE_LIST_KEYS.label },
       { keys: ["↵"], label: "Show file" },
-      ...FILE_JUMP_HINTS,
-      ...PALETTE_HINTS,
     ],
   },
-  { title: "Changes · base and compare pickers", hints: COMPARISON_KEYS },
   {
-    title: "Changes · line cursor",
+    title: "Review · line cursor",
     hints: [
       { keys: ["↑", "↓"], label: "Move line cursor" },
       { keys: ["⇧", "↑ / ↓"], label: "Extend selection" },
-      { keys: ["⌥", "↑ / ↓"], label: "Previous / next hunk or comment" },
-      ...FILE_JUMP_HINTS,
       { keys: ["←", "→"], label: "Switch side", splitOnly: true },
-      { keys: ["← / →"], label: "Past the edge: chat / next area" },
       hintOf(DIFF_COPY_SHORTCUT),
       { keys: ["c / ↵"], label: "Discuss selection" },
       { keys: [DISCUSSION_OPEN_KEY], label: "Open discussion or GitHub thread at line" },
-      THREAD_STEP_HINT,
       hintOf(DISCUSSION_COLLAPSE_SHORTCUT, "Collapse or expand the discussion at line"),
-      { keys: [CHANGES_VIEWED_KEY], label: "Mark file viewed, go to next" },
-      CHANGES_UNVIEW_HINT,
-      ...PALETTE_HINTS,
-      { keys: ["Esc"], label: "Single line / back to chat" },
+      { keys: ["Esc"], label: "Single line / back to the walk" },
     ],
   },
   {
-    title: "Changes · GitHub thread",
+    title: "Review · unchanged lines",
     hints: [
-      THREAD_STEP_HINT,
-      { keys: [GITHUB_THREAD_DISCUSS_KEY], label: "Discuss inline" },
-      hintOf(DIFF_COMPOSER_SEND_SHORTCUT),
-      { keys: ["Esc"], label: "Close thread" },
-    ],
-  },
-  {
-    title: "Changes · unchanged lines",
-    hints: [
-      { keys: ["↑", "↓"], label: "Move line cursor" },
       { keys: ["↵"], label: "Expand toward where you came from" },
       { keys: ["⌥", "↵"], label: "Expand the other way" },
-      { keys: ["⌥", "↑ / ↓"], label: "Previous / next hunk or comment" },
-      ...FILE_JUMP_HINTS,
-      { keys: [CHANGES_VIEWED_KEY], label: "Mark file viewed, go to next" },
-      CHANGES_UNVIEW_HINT,
-      { keys: ["Esc"], label: "Back to chat" },
     ],
   },
   {
-    title: "Changes · comment box",
+    title: "Code · comment box",
     hints: [
       hintOf(DIFF_COMPOSER_SUBMIT_SHORTCUT),
-      hintOf(DIFF_COMPOSER_SEND_SHORTCUT),
-      hintOf(DIFF_COMPOSER_GITHUB_SHORTCUT, "Comment on GitHub (linked PR)"),
+      hintOf(DIFF_COMPOSER_SEND_SHORTCUT, "Send to main chat, or edit code in a review"),
       { keys: ["Esc"], label: "Cancel and return to line" },
     ],
   },
   {
-    title: "Changes · inline discussion",
+    title: "Code · inline discussion",
     hints: [
       { keys: ["↵"], label: "Open discussion (on its marker)" },
       hintOf(DISCUSSION_ASK_SHORTCUT),
@@ -338,7 +252,6 @@ export const CHANGES_HINT_GROUPS: readonly { title: string; hints: readonly KeyH
 export const DISCUSSION_LIST_KEYS = {
   move: { keys: ["↑", "↓"], label: "Previous / next discussion" },
   reply: { keys: ["↵"], label: "Open and reply" },
-  showCode: { keys: [DISCUSSION_OPEN_KEY], label: "Show its code in Changes" },
   copy: hintOf(DIFF_COPY_SHORTCUT, "Copy original code"),
   fold: { keys: ["← / →"], label: "Fold / unfold earlier turns" },
 } as const satisfies Record<string, KeyHint>;

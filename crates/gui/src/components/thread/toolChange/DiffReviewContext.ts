@@ -4,7 +4,7 @@ import type {
   PendingDiffComment,
 } from "../../ChatWindow/assistantTextComments";
 import type { Placement, WorktreeSnapshot } from "./diffComments";
-import type { FilePatch, LineSpan, ToolPatch } from "./diffLineMapper";
+import type { FilePatch, LineSpan } from "./diffLineMapper";
 
 /** A request to bring one comment into view. */
 export interface DiffReviewFocus {
@@ -21,17 +21,14 @@ export interface NewDiffComment {
 }
 
 /**
- * Pending diff comments shared by the conversation's inline tool-call diffs
- * and the Changes overlay. Provided by ChatWindow, which owns the pending
- * comment list.
+ * Pending comments on code, for the diffs of a chat's tool calls. A branch
+ * review has none, but gives the code it shows.
  */
 export interface DiffReviewValue {
   comments: readonly PendingDiffComment[];
-  /** Where each comment is drawn (home patch and projections). */
+  /** Where each comment is drawn. */
   placements: readonly Placement[];
-  /** Recorded tool-call patches, oldest first. */
-  chain: readonly ToolPatch[];
-  /** The All Changes patch as last loaded. */
+  /** The review's diff; null in a chat. */
   worktree: WorktreeSnapshot | null;
   focus: DiffReviewFocus | null;
   /** The comment whose composer chip is hovered or pinned. */

@@ -30,12 +30,6 @@ pub struct ComparisonRequest {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-pub struct ComparisonChoice {
-    pub label: String,
-    pub endpoint: ComparisonEndpoint,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ComparisonSnapshot {
     pub base_commit: String,
     pub selected_base_commit: String,
@@ -49,41 +43,6 @@ pub struct DiffTotals {
     pub additions: u32,
     pub deletions: u32,
     pub binary_files: u32,
-}
-
-pub fn choices(root: &Path) -> Result<Vec<ComparisonChoice>, GitError> {
-    let repo = git::repository(root)?;
-    let mut choices = Vec::new();
-
-    for reference in repo.references()? {
-        let reference = reference?;
-        if reference.is_branch() || reference.is_remote() {
-            let name = git::utf8_path(reference.name_bytes())?;
-            choices.push(ComparisonChoice {
-                label: name.clone(),
-                endpoint: ComparisonEndpoint::Ref(name),
-            });
-        }
-        if choices.len() > 2_000 {
-            return Err(GitError::TooManyEntries(choices.len()));
-        }
-    }
-
-    for path in git::worktree_roots(&repo)? {
-        let path = path
-            .to_str()
-            .ok_or_else(|| GitError::Malformed("non-UTF-8 worktree path".into()))?;
-        choices.push(ComparisonChoice {
-            label: format!("Worktree · {path}"),
-            endpoint: ComparisonEndpoint::Worktree(path.into()),
-        });
-
-        if choices.len() > 2_000 {
-            return Err(GitError::TooManyEntries(choices.len()));
-        }
-    }
-
-    Ok(choices)
 }
 
 pub fn resolve_commit(root: &Path, reference: &str) -> Result<String, GitError> {
@@ -796,11 +755,6 @@ mod comparison_tests {
             .files
             .iter()
             .any(|file| file.path == "a-later" && file.status == FileStatus::Deleted));
-        assert!(choices(root).unwrap().iter().any(|c| matches!(
-            &c.endpoint,
-            ComparisonEndpoint::Worktree(path)
-                if Path::new(path).canonicalize().unwrap() == linked.canonicalize().unwrap()
-        )));
         let selected = merged.comparison.target_commit;
         git_ok(root, &["update-ref", "refs/heads/feature-B", "feature-A"]);
         assert!(matches!(

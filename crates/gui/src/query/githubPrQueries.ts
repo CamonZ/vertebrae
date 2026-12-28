@@ -162,18 +162,18 @@ function save(path: string, branch: string, link: BranchLink) {
     if (!sameLink(chatPrLinkOf(session), link)) useChatStore.getState().setSessionPrLink(session.id, link);
 }
 
-export function setLink(
+function setLink(
   path: string,
   branch: string,
   repo: WorktreeGithub | null,
-  pr: GithubPullRequest | null
+  pr: GithubPullRequest
 ) {
   if (repo?.status !== "github") return;
   save(path, branch, {
     worktreePath: path,
     branch,
-    head: !pr || isOwnHead(repo, pr) ? prHead(repo) : null,
-    pr: pr ? linkedPrFrom(repo.host, pr) : null,
+    head: isOwnHead(repo, pr) ? prHead(repo) : null,
+    pr: linkedPrFrom(repo.host, pr),
     changedAt: new Date().toISOString(),
   });
 }
@@ -296,6 +296,5 @@ export function useBranchPr(path: string, branch: string) {
   }, [path, branch, link, pr, resolved, candidate, fresh]);
   if (candidate && !link && resolved?.status === "github")
     entry.link = { pr: linkedPrFrom(resolved.host, candidate), worktreePath: path, branch, changedAt: null };
-  if (pr?.state === "merged") entry.newer = candidate;
   return entry;
 }

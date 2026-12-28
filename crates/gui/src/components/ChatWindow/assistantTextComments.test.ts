@@ -65,14 +65,14 @@ describe("assistant text comments", () => {
   it("formats text, diff, and mixed comments with follow-ups and fence widening", () => {
     expect(formatTextCommentsForReply([baseText], "")).toBe("Comments on the previous response:\n\n1. Selected text:\n   > **x**\n\n   What is x?");
     expect(formatTextCommentsForReply([worktreeComment], "")).toBe(
-      "Review comments on the worktree changes:\n\n1. All Changes · src/a.ts:12 (new)\n   ```diff\n   @@ -10,3 +10,3 @@\n    ctx\n   -old\n   +new\n   ```\n\n   Rename this."
+      "Review comments on the worktree changes:\n\n1. File · src/a.ts:12 (new)\n   ```diff\n   @@ -10,3 +10,3 @@\n    ctx\n   -old\n   +new\n   ```\n\n   Rename this."
     );
     expect(formatTextCommentsForReply([toolComment], "")).toContain(
       "1. Tool call Edit src/b.ts · src/b.ts:4-6 (old) [outdated]\n   ```diff\n   @@ -3,4 +3,1 @@\n    ctx\n   -a\n   -b\n   -c\n   ```\n\n   Why removed?\n   Explain."
     );
     const mixed = formatTextCommentsForReply([baseText, worktreeComment], "Thanks.");
     expect(mixed).toContain("Comments on the previous response and on the worktree changes:");
-    expect(mixed).toContain("2. All Changes · src/a.ts:12 (new)");
+    expect(mixed).toContain("2. File · src/a.ts:12 (new)");
     expect(mixed).toContain("Follow-up:\nThanks.");
 
     const fenced = formatTextCommentsForReply([{ ...toolComment, outdated: false, home: { kind: "tool_call", toolUseId: "t1" }, hunk: "@@ -1 +1 @@\n-a\n+```ts" }], "");

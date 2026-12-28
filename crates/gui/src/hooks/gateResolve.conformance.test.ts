@@ -5,7 +5,7 @@ import type { StepExecution, TaskRun } from "../bindings";
 import { phaseOf, type ChatSession } from "../chat/chatSession";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { isLocalChatLifecycleBusy, getLocalChatLifecycle, lookupChat, useChatStore } from "../stores/chatStore";
-import { deferred } from "../test/digDeeperFixture";
+import { deferred } from "../test/deferred";
 import { saveTrace, type Observation } from "../test/modelTrace";
 import { required } from "../test/required";
 import * as route from "./localChatEventBridge";

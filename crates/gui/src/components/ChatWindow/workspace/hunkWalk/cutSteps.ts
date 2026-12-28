@@ -8,18 +8,16 @@ import {
   canonicalPath,
   type FilePatch,
 } from "../../../thread/toolChange/diffLineMapper";
-import { fnv1a64 } from "../../../../utils/fnv1a64";
 import { newFileHunk, walkSteps, type WalkStep } from "./walkSteps";
 
-/** A new file's patch, to cut into pieces; `key` changes with the patch. */
-export interface NewFile {
+/** A new file's patch, to cut into pieces. */
+interface NewFile {
   path: string;
   patch: string;
-  key: string;
 }
 
 /** Each file's own parsed patch, in the files' order. */
-export function filePatches(
+function filePatches(
   files: readonly WorktreeChange[],
   parsed: BackgroundOutputs["patch"]
 ): (FilePatch | undefined)[] {
@@ -31,19 +29,19 @@ export function filePatches(
   );
 }
 
-export function newFilesOf(
+function newFilesOf(
   files: readonly WorktreeChange[],
   patches: readonly (FilePatch | undefined)[]
 ): NewFile[] {
   return files.flatMap((file, index) =>
     !file.marker && newFileHunk(patches[index])
-      ? [{ path: file.path, patch: file.patch, key: fnv1a64(file.patch) }]
+      ? [{ path: file.path, patch: file.patch }]
       : []
   );
 }
 
 /** New files cut into pieces by the backend (at declarations). */
-export async function cutNewFiles(
+async function cutNewFiles(
   files: readonly NewFile[]
 ): Promise<(LineSpan[] | null)[]> {
   const result = await commands.walkPieces(

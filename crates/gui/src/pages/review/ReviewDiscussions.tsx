@@ -52,7 +52,6 @@ const nothing = () => undefined;
 const NO_COMMENTS = {
   comments: [],
   placements: [],
-  chain: [],
   focus: null,
   addComment: nothing,
   updateComment: nothing,
@@ -61,12 +60,6 @@ const NO_COMMENTS = {
 
 /** A review's discussions link to no GitHub thread, and start from lines alone. */
 const LINES_ONLY = {
-  discussEntity: () => Promise.resolve(),
-  discussGithub: () => Promise.resolve({ opened: false as const, error: null }),
-  linkedTo: () => [],
-  canAttachGithub: false,
-  attachGithub: nothing,
-  revealGithub: nothing,
   link: () => Promise.resolve(),
   unlink: () => Promise.resolve(),
 } satisfies Partial<DiscussionActions>;
@@ -243,9 +236,6 @@ export function ReviewDiscussions({
           setError(errorMessage(failed));
         }
       },
-      reconcile: (next) => {
-        controller.reconcile(next);
-      },
       toggleCollapsed: (id) => {
         setCollapsed((shown) => {
           const next = new Set(shown);
@@ -259,9 +249,6 @@ export function ReviewDiscussions({
       focusLeft: (id) => {
         // An edit moves its discussion when it changes the lines it is on.
         if (controller.getSnapshot().activeId === id) setFocusRequest(id);
-      },
-      revealed: (nonce) => {
-        controller.revealed(nonce);
       },
       draft: (id) => controller.draft(id),
       setDraft: (id, draft) => {

@@ -15,7 +15,7 @@ const mkComment = (body: string): PendingDiffComment => ({
 });
 
 const mkReview = (comments: PendingDiffComment[], removeComment = vi.fn()): DiffReviewValue => ({
-  comments, placements: [], chain: [], worktree: null, focus: null,
+  comments, placements: [], worktree: null, focus: null,
   addComment: vi.fn(), updateComment: vi.fn(), removeComment,
 });
 
@@ -31,7 +31,7 @@ describe("DiffCommentThread", () => {
       </DiffReviewContext.Provider>
     );
     expect(screen.getByText("Why X?")).toHaveClass("diff-comment-body");
-    expect(screen.getByText(/All Changes · app\.py:3 \(new\)/)).toHaveClass("diff-comment-where");
+    expect(screen.getByText(/File · app\.py:3 \(new\)/)).toHaveClass("diff-comment-where");
     fireEvent.click(screen.getByRole("button", { name: "Remove diff comment" }));
     expect(remove).toHaveBeenCalledWith("c1");
 

@@ -4,7 +4,6 @@ mod catalog_workspace;
 mod chat;
 mod chat_association;
 mod chat_catalog;
-mod comparison_scoring;
 mod github;
 mod projects;
 mod reviews;
@@ -44,7 +43,6 @@ pub struct LocalServerState {
     pub realtime_tx: broadcast::Sender<RealtimeUpdate>,
     pub review_event_tx: broadcast::Sender<WsEventPayload>,
     pub review_threads_cache: vertebrae_review_engine::github::ReviewThreadsCache,
-    pub comparison_scoring_jobs: Arc<vertebrae_review_engine::comparison_scoring::Jobs>,
     auth_machine: Mutex<LocalServerAuthMachine>,
     auth_trace: Mutex<Option<Vec<TraceObservation>>>,
     next_conn_seq: AtomicU64,
@@ -71,9 +69,6 @@ impl LocalServerState {
             realtime_tx,
             review_event_tx,
             review_threads_cache: vertebrae_review_engine::github::ReviewThreadsCache::default(),
-            comparison_scoring_jobs: Arc::new(
-                vertebrae_review_engine::comparison_scoring::Jobs::default(),
-            ),
             auth_machine: Mutex::new(LocalServerAuthMachine::new()),
             auth_trace: Mutex::new(None),
             next_conn_seq: AtomicU64::new(1),
@@ -305,19 +300,11 @@ async fn dispatch_inner(
             .await
         }
         LocalServerRequest::WalkPieces { files } => catalog_workspace::walk_pieces(files).await,
-        LocalServerRequest::CompareChangedSymbols {
-            worktree_path,
-            comparison,
-            paths,
-        } => catalog_workspace::compare_changed_symbols(worktree_path, comparison, paths).await,
         LocalServerRequest::CodeIntelligence {
             worktree_path,
             snapshot,
             request,
         } => catalog_workspace::code_intelligence(worktree_path, snapshot, request).await,
-        LocalServerRequest::ListComparisonChoices { worktree_path } => {
-            catalog_workspace::list_comparison_choices(worktree_path).await
-        }
         LocalServerRequest::ListWorktreeDirectory {
             worktree_path,
             path,
@@ -339,28 +326,6 @@ async fn dispatch_inner(
         } => {
             catalog_workspace::save_worktree_file(worktree_path, path, contents, expected_revision)
                 .await
-        }
-        LocalServerRequest::StartComparisonScoring {
-            worktree_path,
-            comparison,
-            files,
-            target,
-            job_id,
-        } => {
-            comparison_scoring::start_comparison_scoring(
-                state,
-                comparison_scoring::StartScoringInput {
-                    worktree_path,
-                    comparison,
-                    files,
-                    target,
-                    job_id,
-                },
-            )
-            .await
-        }
-        LocalServerRequest::StopComparisonScoring { id } => {
-            Ok(comparison_scoring::stop_comparison_scoring(state, &id))
         }
         LocalServerRequest::ResolveChatCheckout {
             project_root,
@@ -539,12 +504,6 @@ async fn dispatch_inner(
         LocalServerRequest::MapReviewThreads { worktree, threads } => {
             chat_catalog::map_review_threads(worktree, threads).await
         }
-        LocalServerRequest::MapReviewSelection {
-            worktree,
-            from,
-            range,
-            onto,
-        } => chat_catalog::map_review_selection(worktree, from, range, onto).await,
         LocalServerRequest::FollowDiscussionEdit { request } => {
             chat_catalog::follow_discussion_edit(state, request).await
         }
@@ -890,17 +849,6 @@ async fn dispatch_inner(
             branch,
         } => github::resolve_worktree_github(worktree_path, branch).await,
         LocalServerRequest::PollGithubPrs { requests } => github::poll_github_prs(requests).await,
-        LocalServerRequest::ListGithubOpenPrs {
-            worktree_path,
-            branch,
-            repo,
-        } => github::list_github_open_prs(worktree_path, branch, repo).await,
-        LocalServerRequest::GetGithubPr {
-            worktree_path,
-            branch,
-            repo,
-            pr_number,
-        } => github::get_github_pr(worktree_path, branch, repo, pr_number).await,
         LocalServerRequest::RerunGithubPrCheck {
             worktree_path,
             branch,
@@ -919,11 +867,6 @@ async fn dispatch_inner(
             worktree_path,
             branch,
         } => github::get_worktree_published_head(worktree_path, branch).await,
-        LocalServerRequest::LoadPrChanges {
-            worktree_path,
-            branch,
-            pr,
-        } => github::load_pr_changes(worktree_path, branch, pr).await,
         LocalServerRequest::GetGithubPrReviewThreads {
             worktree_path,
             branch,
@@ -966,33 +909,6 @@ async fn dispatch_inner(
             worktree_path,
             request,
         } => github::map_worktree_pr_review_threads(worktree_path, request).await,
-        LocalServerRequest::GenerateReviewStory { request } => {
-            github::generate_review_story(state, request).await
-        }
-        LocalServerRequest::AmendReviewStory { request, story } => {
-            github::amend_review_story(state, request, story).await
-        }
-        LocalServerRequest::StopReviewStory { request_id } => {
-            Ok(github::stop_review_story(state, request_id))
-        }
-        LocalServerRequest::LoadReviewStory { ticket_id, pr } => {
-            github::load_review_story(state, ticket_id, pr).await
-        }
-        LocalServerRequest::SaveReviewStory {
-            ticket_id,
-            pr,
-            meta,
-            body,
-        } => github::save_review_story(state, ticket_id, pr, meta, body).await,
-        LocalServerRequest::LoadLocalReviewStory { pr, head } => {
-            github::load_local_review_story(pr, head).await
-        }
-        LocalServerRequest::SaveLocalReviewStory { pr, head, body } => {
-            github::save_local_review_story(pr, head, body).await
-        }
-        LocalServerRequest::ForgetLocalReviewStories { pr } => {
-            github::forget_local_review_stories(pr).await
-        }
         LocalServerRequest::ListReviews { project_id } => reviews::list(state, project_id).await,
         LocalServerRequest::ListReviewBranches { project_id } => {
             reviews::branches(state, project_id).await

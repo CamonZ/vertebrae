@@ -123,7 +123,7 @@ describe("useChatKeyboardShortcuts", () => {
     expect(fireKey({ key: "B", code: "KeyB", metaKey: true, shiftKey: true }).defaultPrevented).toBe(true);
     expect(d.toggleSideColumn).toHaveBeenCalledTimes(1);
 
-    for (const [code, section] of [["Digit1", "changes"], ["Digit2", "discussions"], ["Digit3", "background"]] as const) {
+    for (const [code, section] of [["Digit1", "files"], ["Digit2", "discussions"], ["Digit3", "background"]] as const) {
       expect(fireKey({ key: code.slice(-1), code, metaKey: true, ctrlKey: true }).defaultPrevented).toBe(true);
       expect(d.toggleSideSection).toHaveBeenLastCalledWith(section);
     }

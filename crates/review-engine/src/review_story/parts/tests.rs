@@ -5,20 +5,16 @@ use hegel::generators as gs;
 use serde_json::{json, Value};
 
 use super::super::prompt::{Brief, Subject, COMPOSE_RULES};
-use super::super::{ChapterOutline, DraftRef, PlacedRef, ReviewStoryPr};
+use super::super::{ChapterOutline, DraftRef, PlacedRef};
 use super::*;
 
-fn test_pr() -> ReviewStoryPr {
-    ReviewStoryPr {
-        owner: "acme".into(),
-        repo: "widgets".into(),
-        number: 42,
-    }
-}
+const SUBJECT: Subject<'_> = Subject {
+    branch: "feature",
+    base: "main",
+};
 
 fn hunk(id: &str, patch: &str) -> StoryHunk {
     StoryHunk {
-        walk_id: None,
         id: id.into(),
         path: "src/lib.rs".into(),
         scope: "impl Widget > fn spin".into(),
@@ -532,19 +528,13 @@ fn a_story_holds_exactly_the_hunks_its_runs_returned(tc: hegel::TestCase) {
         )),
         seen: Mutex::default(),
     };
-    let pr = test_pr();
     let phases = std::sync::Arc::new(Mutex::new(Vec::new()));
     let stop = StoryStop::default();
     let asking = Asking {
         brief: Brief {
-            subject: Subject::PullRequest {
-                pr: &pr,
-                title: Some("Add widgets"),
-            },
+            subject: SUBJECT,
             told: &[],
             hunks: &hunks,
-            scores: None,
-            ticket: None,
         },
         limits,
         ask: |question| fake.ask(question),
@@ -682,7 +672,6 @@ fn many_parts() -> Vec<StoryHunk> {
 
 #[tokio::test]
 async fn stopping_a_request_stops_every_part_in_flight_and_asks_no_more() {
-    let pr = test_pr();
     let hunks = many_parts();
     let stop = StoryStop::default();
     let model = Waiting {
@@ -693,14 +682,9 @@ async fn stopping_a_request_stops_every_part_in_flight_and_asks_no_more() {
     };
     let asking = Asking {
         brief: Brief {
-            subject: Subject::PullRequest {
-                pr: &pr,
-                title: Some("Add widgets"),
-            },
+            subject: SUBJECT,
             told: &[],
             hunks: &hunks,
-            scores: None,
-            ticket: None,
         },
         limits: SMALL,
         ask: |question| model.ask(question),
@@ -722,7 +706,6 @@ async fn stopping_a_request_stops_every_part_in_flight_and_asks_no_more() {
 
 #[tokio::test]
 async fn a_run_that_cannot_be_asked_again_stops_the_other_parts() {
-    let pr = test_pr();
     let hunks = many_parts();
     let stop = StoryStop::default();
     let model = Waiting {
@@ -733,14 +716,9 @@ async fn a_run_that_cannot_be_asked_again_stops_the_other_parts() {
     };
     let asking = Asking {
         brief: Brief {
-            subject: Subject::PullRequest {
-                pr: &pr,
-                title: Some("Add widgets"),
-            },
+            subject: SUBJECT,
             told: &[],
             hunks: &hunks,
-            scores: None,
-            ticket: None,
         },
         limits: SMALL,
         ask: |question| model.ask(question),
@@ -758,14 +736,9 @@ fn write_page(hunks: &[StoryHunk], ask: impl Fn(&str, &Value) -> Value) -> Revie
     let stop = StoryStop::default();
     let asking = Asking {
         brief: Brief {
-            subject: Subject::Branch {
-                name: "feature",
-                base: "main",
-            },
+            subject: SUBJECT,
             told: &[],
             hunks,
-            scores: None,
-            ticket: None,
         },
         limits: LIMITS,
         ask: |question: Question<()>| {
@@ -841,10 +814,10 @@ fn a_page_whose_parts_were_not_joined_still_says_what_nobody_verified() {
 }
 
 #[test]
-fn only_a_page_asks_for_diagrams() {
-    for (telling, has) in [(Telling::Walk, false), (Telling::Page, true)] {
-        let ask = Ask::Story(telling);
+fn a_story_asks_for_diagrams_and_one_of_its_parts_does_not() {
+    for (ask, has) in [(Ask::Story, true), (Ask::Part { number: 1, of: 2 }, false)] {
         assert_eq!(ask.schema()["properties"]["diagrams"].is_object(), has);
+        assert!(ask.schema()["properties"]["unverified"].is_object());
         assert_eq!(preamble(ask, "").contains("# Flow specs"), has);
     }
 }

@@ -5,7 +5,7 @@ import {
   WORKSPACE_SHORTCUTS,
   shortcutText,
 } from "./chatShortcuts";
-import { SIDE_SECTION_LABEL, type SideSection } from "../../stores/panels";
+import { SIDE_SECTION_LABEL, SIDE_SECTIONS, type SideSection } from "../../stores/panels";
 import { useDiscussionSummary } from "./selectionDiscussionState";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { WorkspaceChromeContext } from "./WorkspaceChromeContext";
@@ -18,6 +18,7 @@ import type { Level } from "../../bindings";
 import type { LinkedPr } from "../../query/prLinks";
 import { IdChip } from "../shared/HearthPrimitives";
 import { ChatHeaderPrChip } from "./GithubPr";
+import type { ChatReview } from "./useChatReview";
 import type { PrCheckCounts } from "./workspace/prChecksView";
 
 interface ChatHeaderProps {
@@ -30,7 +31,7 @@ interface ChatHeaderProps {
   onStartFresh?: () => void;
   sideSection?: SideSection | null;
   onToggleSection?: (section: SideSection) => void;
-  changesAvailable?: boolean;
+  filesAvailable?: boolean;
   backgroundAvailable?: boolean;
   backgroundRunning?: number;
   onMoveChat?: () => void;
@@ -46,7 +47,8 @@ interface ChatHeaderProps {
   linkedPr?: LinkedPr | null;
   linkedPrChecks?: PrCheckCounts | null;
   linkedPrOpenThreads?: number | null;
-  onOpenPrInChanges?: () => void;
+  /** The way to the review of the chat's branch, if it has one. */
+  review?: ChatReview | null;
 }
 
 export interface HeaderAction {
@@ -84,7 +86,7 @@ const strokeIcon = (d: string, size = "h-3.5 w-3.5", className?: string) => (
 const REFRESH_ICON_D = "M4 4v5h5M20 20v-5h-5M5.5 15a7 7 0 0011.8 1.2L20 15M4 9a7 7 0 0111.8-1.2L20 9";
 const TOGGLE_KEYS = shortcutText(SIDE_COLUMN_SHORTCUTS.toggle);
 const PANE_KEYS = shortcutText(PANE_SHORTCUT);
-const SIDE_SECTION_KEYS = new Set(["changes", "discussions", "background"]);
+const SIDE_SECTION_KEYS = new Set<string>(SIDE_SECTIONS);
 
 interface PaneControlProps {
   onClosePanel?: () => void;
@@ -206,7 +208,7 @@ export function ChatHeader({
   onStartFresh,
   sideSection = null,
   onToggleSection,
-  changesAvailable = false,
+  filesAvailable = false,
   backgroundAvailable = false,
   backgroundRunning = 0,
   onMoveChat,
@@ -222,7 +224,7 @@ export function ChatHeader({
   linkedPr = null,
   linkedPrChecks = null,
   linkedPrOpenThreads = null,
-  onOpenPrInChanges,
+  review = null,
 }: ChatHeaderProps) {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState(label);
@@ -322,18 +324,29 @@ export function ChatHeader({
   };
 
   const actions: HeaderAction[] = [
-    sectionAction("changes", {
-      show: changesAvailable,
-      ariaLabel: "Changes",
-      testId: "local-chat-view-changes",
+    {
+      key: "review",
+      title: review?.opening ? "Opening the review…" : `Open the review of ${review?.branch ?? ""}`,
+      ariaLabel: review?.opening ? "Opening the review" : "Open review",
+      onClick: () => review?.open(),
+      show: review !== null,
+      testId: "local-chat-open-review",
+      icon: review?.opening
+        ? strokeIcon(REFRESH_ICON_D, "h-3.5 w-3.5", "animate-spin")
+        : <SvgIcon size="h-3.5 w-3.5"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7M11 6h4a3 3 0 0 1 3 3v6.5M13.5 3.5 11 6l2.5 2.5" /></SvgIcon>,
+    },
+    sectionAction("files", {
+      show: filesAvailable,
+      ariaLabel: "Files",
+      testId: "local-chat-view-files",
       icon: (
         <SvgIcon size="h-3.5 w-3.5">
-          <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16M6 9h6M9 6v6M6 16h6" />
+          <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16M6 9h6M6 13h6M6 17h4" />
         </SvgIcon>
       ),
     }),
     sectionAction("discussions", {
-      show: changesAvailable || discussions.count > 0 || discussions.alert,
+      show: filesAvailable || discussions.count > 0 || discussions.alert,
       count: discussions.count,
       alert: discussions.alert,
       visibleWithContent: true,
@@ -420,7 +433,7 @@ export function ChatHeader({
             </span>
           )}
           {linkedPr && (
-            <ChatHeaderPrChip pr={linkedPr} checks={linkedPrChecks} openThreads={linkedPrOpenThreads} onOpenChanges={onOpenPrInChanges} />
+            <ChatHeaderPrChip pr={linkedPr} checks={linkedPrChecks} openThreads={linkedPrOpenThreads} onOpenReview={review?.open} />
           )}
           <ChatAttentionDot attention={attention} />
           {attention.state !== "idle" && CHAT_ATTENTION[attention.state].needsUser && (

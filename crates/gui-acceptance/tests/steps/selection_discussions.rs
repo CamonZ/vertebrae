@@ -29,6 +29,21 @@ function deep(root, selector) {
 }
 "#;
 
+/// The surfaces that show code to select: the fixture's open file, and the
+/// recorded tool patch in the transcript.
+const FILE: &str = "[aria-label='Document selection.ts']";
+const TOOL_PATCH: &str = "[data-testid='tool-change-block']";
+pub(super) const FILES_TOGGLE: &str = "[data-testid=local-chat-view-files]";
+
+/// The gutter cell of the selected line. A patch also numbers the removed line.
+fn selected_line(surface: &str) -> &'static str {
+    if surface == TOOL_PATCH {
+        r#"[data-column-number="2"][data-line-type="change-addition"]"#
+    } else {
+        r#"[data-column-number="2"]"#
+    }
+}
+
 fn fixture_home() -> &'static std::path::Path {
     let home = std::path::Path::new("/root");
     assert!(
@@ -135,7 +150,7 @@ pub async fn reset_ui_preferences(world: &GuiWorld) {
         .await;
 }
 
-#[given("a Changes selection fixture is open beside a drafted main conversation")]
+#[given("a file is open beside a drafted main conversation")]
 async fn fixture(world: &mut GuiWorld) {
     selection_fixture(world, false, "").await;
 }
@@ -379,17 +394,27 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
         std::fs::write(path, "").unwrap();
     }
 
-    gui_acceptance::click_pane_action(
-        &client,
-        "[data-testid=local-chat-view-changes]",
-        "open Changes alongside chat",
+    if !unborn {
+        open_fixture_file(&client).await;
+    }
+}
+
+/// Show the fixture's file in the chat's Files section.
+pub(super) async fn open_fixture_file(client: &fantoccini::Client) {
+    if client
+        .find(Locator::Css("[data-chat-area='files']"))
+        .await
+        .is_err()
+    {
+        gui_acceptance::click_pane_action(client, FILES_TOGGLE, "open Files beside the chat").await;
+    }
+    gui_acceptance::click_when_ready(
+        client,
+        Locator::Css("nav[aria-label='Worktree files'] button[title='selection.ts']"),
+        "open selection.ts",
     )
     .await;
-
-    if unborn {
-        return;
-    }
-    wait_for_changes_diff(&client, "real diff mounted").await;
+    wait_for_file(client).await;
 }
 
 /// Expand the chat workspace without its history column, so the side column
@@ -416,37 +441,42 @@ async fn widen_chat_for_side_column(client: &fantoccini::Client) {
     .await;
 }
 
-/// Wait until Changes shows the fixture's added line and its layout has
-/// settled: semantic results arrive after the diff mounts and insert label
-/// rows that shift lines, so a gesture measured earlier can miss its target.
-async fn wait_for_changes_diff(client: &fantoccini::Client, description: &str) {
+/// An open file keeps the contents it was read with; open it again to read what
+/// changed on disk.
+async fn reopen_fixture_file(client: &fantoccini::Client) {
+    gui_acceptance::click_when_ready(
+        client,
+        Locator::Css("[aria-label='Close selection.ts']"),
+        "close selection.ts",
+    )
+    .await;
+    open_fixture_file(client).await;
+}
+
+/// Wait until the open file shows the selected line and its layout has settled,
+/// so that a gesture measured now meets its target.
+async fn wait_for_file(client: &fantoccini::Client) {
     let script = format!(
         r#"{DEEP}
-            const changes = document.querySelector('[data-chat-area="changes"]');
-            const line = changes && deep(
-              changes,
-              '[data-column-number="2"][data-line-type="change-addition"]',
-            );
-            const settled = !!line &&
-              !!deep(changes, '[data-semantic]') &&
-              !deep(changes, '[data-semantic="pending"]');
-            const top = settled ? line.getBoundingClientRect().top : null;
-            const steady = top !== null && window.__vtbChangesLineTop === top;
-            window.__vtbChangesLineTop = top;
+            const file = document.querySelector(arguments[0]);
+            const line = file && deep(file, arguments[1]);
+            const top = line ? line.getBoundingClientRect().top : null;
+            const steady = top !== null && window.__vtbFileLineTop === top;
+            window.__vtbFileLineTop = top;
             return steady;
         "#
     );
     gui_acceptance::wait_for_js(
         client,
-        description,
+        "selection.ts is shown",
         &script,
-        vec![],
+        vec![json!(FILE), json!(selected_line(FILE))],
         Duration::from_secs(15),
     )
     .await;
 }
 
-// Establish a real paused reading position before opening Changes. A bare
+// Establish a real paused reading position before opening the file. A bare
 // scrollTop assignment does not express user intent to the chat's follow policy.
 async fn scroll_into_earlier_history(client: &fantoccini::Client) {
     let ready_script = r#"
@@ -568,25 +598,21 @@ async fn scroll_into_earlier_history(client: &fantoccini::Client) {
 }
 
 async fn gesture(world: &mut GuiWorld, drag: bool, shift: bool) {
-    gesture_on(world, "[data-chat-area='changes']", drag, shift).await;
+    gesture_on(world, FILE, drag, shift).await;
 }
 
 async fn gesture_on(world: &mut GuiWorld, surface: &str, drag: bool, shift: bool) {
     let wd = world.wd();
     let client = wd.lock().await;
 
-    // Scrolling re-renders the diff's rows, and semantic label rows mount a
-    // moment later and push lines down; a point measured straight after the
-    // scroll can land on a label instead of the line. Measure only once the
-    // line has held still for a few frames and the point hits it.
+    // Scrolling re-renders the rows, so a point measured straight after the
+    // scroll can miss the line. Measure only once the line has held still for
+    // a few frames and the point hits it.
     let selection_point_script = format!(
         r#"{DEEP}
             const done = arguments[arguments.length - 1];
             const panel = document.querySelector(arguments[0]);
-            const find = () => deep(
-              panel,
-              '[data-column-number="2"][data-line-type="change-addition"]',
-            );
+            const find = () => deep(panel, arguments[1]);
             find().scrollIntoView({{ block: "center", inline: "center", behavior: "instant" }});
 
             const hit = (x, y) => {{
@@ -622,13 +648,16 @@ async fn gesture_on(world: &mut GuiWorld, surface: &str, drag: bool, shift: bool
     );
 
     let measured = client
-        .execute_async(&selection_point_script, vec![json!(surface)])
+        .execute_async(
+            &selection_point_script,
+            vec![json!(surface), json!(selected_line(surface))],
+        )
         .await
         .unwrap();
     assert_eq!(
         measured["settled"],
         json!(true),
-        "the changed line on {surface} should hold still under the pointer: {measured}"
+        "the selected line on {surface} should hold still under the pointer: {measured}"
     );
     let x = measured["x"].as_i64().unwrap();
     let y = measured["y"].as_i64().unwrap();
@@ -662,12 +691,22 @@ async fn gesture_on(world: &mut GuiWorld, surface: &str, drag: bool, shift: bool
     client.release_actions().await.unwrap();
 }
 
-#[when("I select fixture code with the real diff renderer")]
+#[when("I select code in the open file")]
 async fn select(world: &mut GuiWorld) {
     gesture(world, false, false).await;
 }
 
-#[when("I exercise click drag shift-click and keyboard diff selections")]
+#[when("I select code in the recorded tool patch")]
+async fn select_in_patch(world: &mut GuiWorld) {
+    {
+        let client = world.webdriver.as_ref().unwrap().lock().await;
+        client.set_window_rect(0, 0, 1280, 1024).await.unwrap();
+        expand_tool_patch(&client).await;
+    }
+    gesture_on(world, TOOL_PATCH, false, false).await;
+}
+
+#[when("I exercise click drag shift-click and keyboard file selections")]
 async fn gestures(world: &mut GuiWorld) {
     gesture(world, false, false).await;
     gesture(world, true, false).await;
@@ -678,7 +717,7 @@ async fn gestures(world: &mut GuiWorld) {
 
     let region = client
         .find(Locator::Css(
-            "[data-chat-area='changes'] [aria-label='Code diff selection']",
+            "[aria-label='Document selection.ts'] [aria-label^='File lines.']",
         ))
         .await
         .unwrap();
@@ -689,26 +728,25 @@ async fn gestures(world: &mut GuiWorld) {
         .unwrap();
 }
 
-#[then("selection alone opens no editor and sends no model request")]
+#[then("selection alone opens no comment and sends no model request")]
 async fn passive(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
 
     let passive_selection_script = format!(
         r#"{DEEP}
-            const panel = document.querySelector('[data-chat-area="changes"]');
+            const panel = document.querySelector(arguments[0]);
             const selectedLine = deep(panel, "[data-line][data-selected-line]");
 
             return (
               !document.querySelector("[data-testid=diff-comment-draft-input]") &&
-              !document.querySelector('[aria-label^="Document " ]') &&
               !!selectedLine
             );
         "#
     );
 
     let result = client
-        .execute(&passive_selection_script, vec![])
+        .execute(&passive_selection_script, vec![json!(FILE)])
         .await
         .unwrap();
 
@@ -747,7 +785,7 @@ async fn draft(world: &mut GuiWorld) {
 
 #[when("I attach the selection to the main composer")]
 async fn attach(world: &mut GuiWorld) {
-    open_comment_dialog(world).await;
+    open_comment_dialog_on(world, TOOL_PATCH).await;
 
     {
         let wd = world.wd();
@@ -836,7 +874,7 @@ async fn main_context(_world: &mut GuiWorld) {
 }
 
 async fn open_comment_dialog(world: &mut GuiWorld) {
-    open_comment_dialog_on(world, "[data-chat-area='changes']").await;
+    open_comment_dialog_on(world, FILE).await;
 }
 
 async fn open_comment_dialog_on(world: &mut GuiWorld, surface: &str) {
@@ -907,7 +945,7 @@ async fn open_comment_dialog_on(world: &mut GuiWorld, surface: &str) {
     let dialog_open_script = r#"
             return (
               !!document.querySelector(
-                '[role=dialog][aria-label="Comment on selected code"]',
+                '[role=dialog][aria-label$="selected code"]',
               )
             );
         "#;
@@ -922,7 +960,7 @@ async fn open_comment_dialog_on(world: &mut GuiWorld, surface: &str) {
     .await;
 
     let model_disclosure_script = r#"
-        const dialog = document.querySelector('[role=dialog][aria-label="Comment on selected code"]');
+        const dialog = document.querySelector('[role=dialog][aria-label$="selected code"]');
 
         return dialog && !dialog.querySelector('[role=alert]') &&
           !dialog.textContent.includes('Next reply:');
@@ -1189,23 +1227,22 @@ async fn stored_discussion_identity(
         "start": thread["payload"]["startLine"], "line": thread["payload"]["line"]})
 }
 
-#[when("I close and reopen the Changes view")]
-async fn remount_changes(world: &mut GuiWorld) {
+#[when("I close and reopen the file with its section")]
+async fn remount_files(world: &mut GuiWorld) {
     let client = world.webdriver.as_ref().unwrap().lock().await;
     let project = world.project_id.as_deref().unwrap();
     let path = world.temp_dir.as_deref().unwrap();
     let before = stored_discussion_identity(&client, project, path).await;
-    let toggle = "[data-testid=local-chat-view-changes]";
-    gui_acceptance::click_pane_action(&client, toggle, "close Changes").await;
+    gui_acceptance::click_pane_action(&client, FILES_TOGGLE, "close Files").await;
     gui_acceptance::wait_for_js(
         &client,
-        "Changes is unmounted",
-        "return !document.querySelector('[data-chat-area=\"changes\"]');",
+        "Files is unmounted",
+        "return !document.querySelector('[data-chat-area=\"files\"]');",
         vec![],
         Duration::from_secs(10),
     )
     .await;
-    gui_acceptance::click_pane_action(&client, toggle, "reopen Changes").await;
+    open_fixture_file(&client).await;
     gui_acceptance::wait_for_js(
         &client,
         "the discussion returns after remount",
@@ -1292,7 +1329,7 @@ async fn outdated_after_restart(world: &mut GuiWorld) {
     );
 }
 
-#[then("the discussion stays out of chat history and resumes from its diff marker")]
+#[then("the discussion stays out of chat history and resumes from its marker")]
 async fn resume_after_restart(world: &mut GuiWorld) {
     verify_resume_after_restart(world, false).await;
 }
@@ -1363,20 +1400,9 @@ async fn verify_resume_after_restart(world: &mut GuiWorld, outdated: bool) {
         "open the saved parent conversation",
     )
     .await;
-    if client
-        .find(Locator::Css("[data-chat-area='changes']"))
-        .await
-        .is_err()
-    {
-        gui_acceptance::click_pane_action(
-            &client,
-            "[data-testid=local-chat-view-changes]",
-            "open Changes after restart",
-        )
-        .await;
-    }
+    open_fixture_file(&client).await;
     if outdated {
-        // A detached discussion is listed in Discussions, not on the diff.
+        // A detached discussion is listed in Discussions, not in the file.
         gui_acceptance::click_when_ready(
             &client,
             Locator::XPath("//*[@role='tab' and starts-with(normalize-space(.), 'Discussions')]"),
@@ -1441,7 +1467,7 @@ async fn verify_resume_after_restart(world: &mut GuiWorld, outdated: bool) {
     assert_eq!(after["discussionBinding"], before["discussionBinding"]);
 }
 
-#[when("I close and reopen the discussion through its diff marker")]
+#[when("I close and reopen the discussion through its marker")]
 async fn reopen(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
@@ -1456,7 +1482,7 @@ async fn reopen(world: &mut GuiWorld) {
     gui_acceptance::click_when_ready(
         &client,
         Locator::Css("[aria-label='Reopen selection discussion']"),
-        "reopen diff marker",
+        "reopen the marker",
     )
     .await;
 }
@@ -1485,17 +1511,10 @@ async fn reopened(world: &mut GuiWorld) {
     assert_eq!(result, json!(true));
 }
 
-#[when("I edit the selected file and try to close Changes")]
+#[when("I edit the selected file and try to close Files")]
 async fn dirty(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
-
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[aria-label='Open selection.ts']"),
-        "open document",
-    )
-    .await;
 
     let editable_document_script = format!(
         r#"{DEEP}
@@ -1538,7 +1557,7 @@ async fn dirty(world: &mut GuiWorld) {
         editor.send_keys("unsaved").await.unwrap();
 
         marked_unsaved = gui_acceptance::wait_until(
-            "document marked unsaved before closing Changes",
+            "document marked unsaved before closing Files",
             Duration::from_secs(5),
             || async {
                 client
@@ -1558,15 +1577,11 @@ async fn dirty(world: &mut GuiWorld) {
         panic!("{error}");
     }
 
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[data-testid=local-chat-view-changes]"),
-        "close dirty Changes",
-    )
-    .await;
+    gui_acceptance::click_when_ready(&client, Locator::Css(FILES_TOGGLE), "close dirty Files")
+        .await;
 }
 
-#[then("unsaved document protection keeps Changes open")]
+#[then("unsaved document protection keeps Files open")]
 async fn protected(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
@@ -1595,7 +1610,7 @@ async fn protected(world: &mut GuiWorld) {
     .await;
 
     let panel_open_script = r#"
-            return !!document.querySelector('[data-chat-area="changes"]');
+            return !!document.querySelector('[data-chat-area="files"]');
         "#;
 
     let result = client.execute(panel_open_script, vec![]).await.unwrap();
@@ -1945,8 +1960,8 @@ async fn themed_layout(world: &mut GuiWorld) {
     )
     .await;
 
-    // Widening reflows the Changes controls; clicking before it settles can
-    // land on whatever moved under the old position (a diff's fold toggle).
+    // Widening reflows the section; clicking before it settles can land on
+    // whatever moved under the old position.
     let hide_files_button = Locator::Css("[aria-label='Hide files']");
 
     if let Ok(button) = client.find(hide_files_button).await {
@@ -2371,13 +2386,14 @@ async fn moved_and_outdated_discussion(world: &mut GuiWorld) {
     let client = world.webdriver.as_ref().unwrap().lock().await;
 
     std::fs::write(&file, format!("// shift the discussion\n{original}")).unwrap();
+    reopen_fixture_file(&client).await;
     gui_acceptance::wait_for_js(
         &client,
         "discussion moves to line three",
         r#"
         const thread = document.querySelector('[data-testid="selection-mini-thread"]');
         return thread?.closest('.diff-comment-thread') &&
-          !!thread.querySelector('button[aria-label^="Highlight selected code: selection.ts:3 "]') &&
+          !!thread.querySelector('button[aria-label="Highlight selected code: selection.ts:3"]') &&
           !thread.textContent.includes('Outdated context');
         "#,
         vec![],
@@ -2386,11 +2402,11 @@ async fn moved_and_outdated_discussion(world: &mut GuiWorld) {
     .await;
 
     std::fs::write(&file, original.replace("42", "43")).unwrap();
-    // Changes re-maps the thread against the edit; outdated, it leaves
-    // Changes for the Discussions section.
+    // The thread is mapped again after the edit; outdated, it leaves the file
+    // for the Discussions section.
     gui_acceptance::wait_for_js(
         &client,
-        "outdated discussion leaves Changes",
+        "outdated discussion leaves the file",
         r#"return !document.querySelector('[data-testid="selection-mini-thread"]');"#,
         vec![],
         Duration::from_secs(10),
@@ -2417,32 +2433,11 @@ async fn moved_and_outdated_discussion(world: &mut GuiWorld) {
     .await;
 }
 
-#[then("Changes and tool patches offer inline Ask only after the first commit")]
+#[then("the tool patch offers inline Ask only after the first commit")]
 async fn first_commit_enables_inline_ask(world: &mut GuiWorld) {
-    const CHANGES: &str = "[data-chat-area='changes']";
-    const TOOL: &str = "[data-testid='tool-change-block']";
-    const TOGGLE: &str = "[data-testid=local-chat-view-changes]";
+    select_in_patch(world).await;
+    open_comment_dialog_on(world, TOOL_PATCH).await;
     let wd = world.wd();
-    {
-        let client = wd.lock().await;
-        client.set_window_rect(0, 0, 1280, 1024).await.unwrap();
-        gui_acceptance::wait_for_js(
-            &client,
-            "unborn Changes reports no baseline",
-            r#"const changes = document.querySelector(arguments[0]);
-            return !!changes?.querySelector('[role="alert"]') &&
-                !changes.querySelector('[aria-label="All file diffs"]');"#,
-            vec![json!(CHANGES)],
-            Duration::from_secs(15),
-        )
-        .await;
-        // A narrow chat shows Changes in place of the transcript; close it
-        // to reach the tool patch.
-        gui_acceptance::click_pane_action(&client, TOGGLE, "close Changes").await;
-        expand_tool_patch(&client).await;
-    }
-    gesture_on(world, TOOL, false, false).await;
-    open_comment_dialog_on(world, TOOL).await;
     {
         let client = wd.lock().await;
         assert!(
@@ -2454,12 +2449,7 @@ async fn first_commit_enables_inline_ask(world: &mut GuiWorld) {
                 .unwrap()
                 .is_empty()
         );
-        gui_acceptance::click_when_ready(
-            &client,
-            Locator::XPath("//div[@role='dialog']//button[normalize-space(.)='Cancel']"),
-            "close tool draft",
-        )
-        .await;
+        cancel_selection_draft(&client).await;
     }
 
     let path = world.temp_dir.as_deref().unwrap();
@@ -2482,31 +2472,29 @@ async fn first_commit_enables_inline_ask(world: &mut GuiWorld) {
         "const first = 1;\nconst selected = 42;\nconst third = 3;\n",
     )
     .unwrap();
-    for surface in [CHANGES, TOOL] {
-        {
-            let client = wd.lock().await;
-            gui_acceptance::click_pane_action(&client, TOGGLE, "toggle Changes").await;
-            if surface == CHANGES {
-                wait_for_changes_diff(&client, "first-commit Changes diff").await;
-            } else {
-                expand_tool_patch(&client).await;
-            }
-        }
-        gesture_on(world, surface, false, false).await;
-        open_comment_dialog_on(world, surface).await;
-        let client = wd.lock().await;
-        gui_acceptance::wait_for_js(&client, "inline Ask is available",
-            r#"const dialog = document.querySelector('[role=dialog][aria-label="Comment on selected code"]');
-            return [...(dialog?.querySelectorAll('button') ?? [])]
-                .some(button => button.textContent.trim() === 'Discuss inline');"#,
-            vec![], Duration::from_secs(10)).await;
-        gui_acceptance::click_when_ready(
-            &client,
-            Locator::XPath("//div[@role='dialog']//button[normalize-space(.)='Cancel']"),
-            "close selection draft",
-        )
-        .await;
-    }
+    gesture_on(world, TOOL_PATCH, false, false).await;
+    open_comment_dialog_on(world, TOOL_PATCH).await;
+    let client = wd.lock().await;
+    gui_acceptance::wait_for_js(
+        &client,
+        "inline Ask is available",
+        r#"const dialog = document.querySelector('[role=dialog][aria-label="Comment on selected code"]');
+        return [...(dialog?.querySelectorAll('button') ?? [])]
+            .some(button => button.textContent.trim() === 'Discuss inline');"#,
+        vec![],
+        Duration::from_secs(10),
+    )
+    .await;
+    cancel_selection_draft(&client).await;
+}
+
+async fn cancel_selection_draft(client: &fantoccini::Client) {
+    gui_acceptance::click_when_ready(
+        client,
+        Locator::XPath("//div[@role='dialog']//button[normalize-space(.)='Cancel']"),
+        "close selection draft",
+    )
+    .await;
 }
 
 /// Expand the recorded tool activity (once) and wait for its patch's line.
@@ -2729,39 +2717,24 @@ async fn discuss_full_file(world: &mut GuiWorld) {
     extend_fixture_file(world);
     let wd = world.wd();
     let client = wd.lock().await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[aria-label='Open selection.ts']"),
-        "open selection.ts",
-    )
-    .await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::XPath(
-            "//section[@aria-label='Document selection.ts']//button[normalize-space(.)='File']",
-        ),
-        "show the full file",
-    )
-    .await;
+    reopen_fixture_file(&client).await;
     let cursor_focused =
         r#"return document.activeElement?.getAttribute('aria-label')?.startsWith('File lines.');"#;
     gui_acceptance::wait_for_js(
         &client,
-        "File view puts focus on the line cursor",
+        "opening the file puts focus on the line cursor",
         cursor_focused,
         vec![],
         Duration::from_secs(5),
     )
     .await;
-    for tab in [
-        Locator::XPath(
-            "//nav[@aria-label='Open documents']//button[normalize-space(.)='All changes']",
-        ),
-        Locator::Css("nav[aria-label='Open documents'] button[title='selection.ts']"),
-    ] {
-        let button = client.find(tab).await.unwrap();
-        button.send_keys("\u{e007}").await.unwrap();
-    }
+    let tab = client
+        .find(Locator::Css(
+            "nav[aria-label='Open documents'] button[title='selection.ts']",
+        ))
+        .await
+        .unwrap();
+    tab.send_keys("\u{e007}").await.unwrap();
     gui_acceptance::wait_for_js(
         &client,
         "opening the tab immediately restores line-navigation focus",

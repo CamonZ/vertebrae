@@ -54,36 +54,3 @@ export function CloseGlyph() {
     </Glyph>
   );
 }
-
-/** Associate a PR with this branch locally. */
-export function LinkGlyph() {
-  return (
-    <Glyph>
-      <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
-      <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />
-    </Glyph>
-  );
-}
-
-/** Forget the local association; GitHub is untouched. */
-export function UnlinkGlyph() {
-  return (
-    <Glyph>
-      <path d="m15.5 12.5 3.9-3.9a4.5 4.5 0 0 0-6.4-6.4L9.1 6.1" />
-      <path d="m8.5 11.5-3.9 3.9a4.5 4.5 0 0 0 6.4 6.4l3.9-3.9" />
-      <path d="M4 4l2.5 2.5M20 20l-2.5-2.5" />
-    </Glyph>
-  );
-}
-
-/** Start a new PR on GitHub. */
-export function NewPrGlyph() {
-  return (
-    <Glyph>
-      <circle cx="6" cy="6" r="2.5" />
-      <circle cx="6" cy="18" r="2.5" />
-      <path d="M6 8.5v7" />
-      <path d="M18 9v9M13.5 13.5h9" />
-    </Glyph>
-  );
-}

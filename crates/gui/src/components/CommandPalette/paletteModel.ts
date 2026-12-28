@@ -4,7 +4,7 @@ import { formatEntityId } from "../shared/EntityId";
  * Scopes of the focused area in the chat workspace (decision 49d12c2c §4.1):
  * ⌘K opens on the innermost one; the others follow on Tab.
  */
-export type ContextScopeId = "chat" | "changes" | "discussions" | "background";
+export type ContextScopeId = "chat" | "files" | "discussions" | "background";
 
 export type PaletteScope =
   | "all"
@@ -17,7 +17,7 @@ export type PaletteScope =
 
 export const CONTEXT_SCOPE_LABEL: Record<ContextScopeId, string> = {
   chat: "This chat",
-  changes: "Changes",
+  files: "Files",
   discussions: "Discussions",
   background: "Background tasks",
 };

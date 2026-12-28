@@ -91,17 +91,18 @@ export function useFetchBranches() {
 }
 
 /** Open a branch's review, making it, checking the branch out and starting its story if needed. */
+export async function openBranchReview(projectId: string, { name, remote }: Pick<ReviewBranch, "name" | "remote">) {
+  // Without a model the review still opens; its page offers the story and says what is missing.
+  const model = await reviewStoryModel().catch(() => null);
+  return unwrapCommand(commands.openReview(projectId, { branch: name, remote, story: model && { model } }));
+}
+
 export function useOpenReview() {
   const scope = useSelectedProjectScope();
 
   return useMutation({
     mutationKey: [...queryKeys.project(scope), "openReview"],
-    mutationFn: async ({ name, remote }: ReviewBranch) => {
-      const { project_id } = requireProjectScope(scope);
-      // Without a model the review still opens; its page offers the story and says what is missing.
-      const model = await reviewStoryModel().catch(() => null);
-      return unwrapCommand(commands.openReview(project_id, { branch: name, remote, story: model && { model } }));
-    },
+    mutationFn: async (branch: ReviewBranch) => openBranchReview(requireProjectScope(scope).project_id, branch),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.reviews.list(scope) }),
   });
 }

@@ -10,6 +10,7 @@ import { formatEntityId } from "../shared/EntityId";
 import { createContext, useContext, type RefObject } from "react";
 import type { ShortcutDispatchState } from "../../hooks/useChatKeyboardShortcuts";
 import type { useChatSession } from "../../hooks/useChatSession";
+import type { ChatReview } from "./useChatReview";
 import { permissionModeOptions } from "./permissionModeOptions";
 import { SIDE_SECTIONS, type SideSection } from "../../stores/panels";
 import type {
@@ -105,7 +106,7 @@ export type WorkspaceCommands = Pick<
   | "toggleHistoryVisibility"
   | "toggleSideColumn"
   | "toggleSideSection"
-> & { openShortcutSheet(): void };
+> & { openShortcutSheet: () => void };
 
 /** The side column's entries, offered in This chat and in each section. */
 function sideColumnItems(
@@ -223,6 +224,8 @@ export interface ChatPaneCommands {
   setPermissionMode(value: string): void;
   /** Opens the composer's model settings; null when the chat has none. */
   openModelSettings: (() => void) | null;
+  /** Opens the review of the chat's branch; null when it has none. */
+  review: ChatReview | null;
   linkedTicket: { id: string; key?: string | null; title: string | null } | null;
   openTicket(id: string): void;
   moveChat?: PaletteItem | undefined;
@@ -254,6 +257,14 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
           }),
         ]
       : []),
+    ...(commands.review
+      ? [
+          paletteOnlyItem("chat", "review", "Open review", commands.review.open, {
+            hint: commands.review.branch,
+            keywords: "changes diff branch",
+          }),
+        ]
+      : []),
     ...(linkedTicket
       ? [
           paletteOnlyItem(
@@ -279,14 +290,15 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
 
 /**
  * This chat's scope for a ChatWindow whose root is `ref`: the workspace
- * entries plus the chat's own (stop, permission mode, model, linked
- * ticket, clear messages).
+ * entries plus the chat's own (stop, permission mode, model, review,
+ * linked ticket, clear messages).
  */
 export function useChatWindowPalette(
   ref: RefObject<HTMLElement | null>,
   chat: ReturnType<typeof useChatSession>,
   association: { ticketId: string | null; ticketTitle: string | null } | null,
   openModelSettings: RefObject<(() => void) | null>,
+  review: ChatReview | null,
   moveChat?: PaletteItem
 ) {
   const openTask = useUIStore((state) => state.openTask);
@@ -306,6 +318,7 @@ export function useChatWindowPalette(
       permissionMode: session.permissionMode ?? "default",
       setPermissionMode: chat.handlePermissionModeChange,
       openModelSettings: openModelSettings.current,
+      review,
       linkedTicket: ticketId
         ? {
             id: ticketId,

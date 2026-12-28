@@ -114,7 +114,7 @@ fn tip(repo: &git2::Repository, branch: &str) -> Result<git2::Oid, GitError> {
 }
 
 /// The uncommitted files over `head`'s tree, as a commit. A file both staged
-/// and edited since is taken from disk, as the Changes view shows it.
+/// and edited since is taken from disk, as a working-tree comparison shows it.
 fn uncommitted(
     repo: &git2::Repository,
     worktree: &Path,

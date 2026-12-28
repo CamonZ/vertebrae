@@ -44,7 +44,7 @@ function drawChat(tc: hegel.TestCase, index: number): TaskChat {
   return {
     sessionId: `chat-${String(index)}`,
     attention: { state, reason: null, since: asks ? minutesAgo(tc.draw(minutes)) : null },
-    hasOwnWorktree: tc.draw(gs.booleans()),
+    hasBranch: tc.draw(gs.booleans()),
   };
 }
 

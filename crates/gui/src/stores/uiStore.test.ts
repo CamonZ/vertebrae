@@ -73,19 +73,21 @@ test("viewed markers survive a restart and are bounded and account-specific", ()
   expect(store().connection.viewed["512"]).toBe("read");
 });
 test("side column and focus memory are isolated by chat and checkout", () => {
+  const at = (path: string) => ({ path, range: { start: 1, end: 1 } });
+  const x = { cursor: at("x") };
   const ui = store();
-  ui.show("a", "changes");
-  ui.saveChanges("a", "/w", { activePath: "x" });
+  ui.show("a", "files");
+  ui.saveChanges("a", "/w", x);
   const before = store();
-  ui.saveChanges("a", "/w", { activePath: "x" });
-  ui.show("a", "changes");
+  ui.saveChanges("a", "/w", x);
+  ui.show("a", "files");
   expect(store()).toBe(before);
-  ui.saveChanges("a", "/other", { activePath: "y" });
+  ui.saveChanges("a", "/other", { cursor: at("y") });
   ui.closeColumn("a");
   expect(store().chatViews.bySession.a).toMatchObject({
     open: false,
-    section: "changes",
-    changes: { "/w": { activePath: "x" }, "/other": { activePath: "y" } },
+    section: "files",
+    changes: { "/w": { cursor: at("x") }, "/other": { cursor: at("y") } },
   });
   saveChatFocusArea("a", "side");
   saveChatFocusArea("b", "transcript");
@@ -93,12 +95,12 @@ test("side column and focus memory are isolated by chat and checkout", () => {
   expect(chatFocusArea("a")).toBe("composer");
   expect(chatFocusArea("b")).toBe("transcript");
   expect(store().chatViews.bySession).toEqual({});
-  const counts = { changes: null, discussions: 0, background: 1 };
-  expect(openingSection(null, counts)).toBe("changes");
+  const counts = { files: null, discussions: 0, background: 1 };
+  expect(openingSection(null, counts)).toBe("files");
   expect(openingSection("discussions", counts)).toBe("discussions");
-  expect(openingSection(null, counts, (s) => s !== "changes")).toBe("background");
-  expect(cycleSection("background", 1, (s) => s !== "changes")).toBe("discussions");
-  expect(cycleSection("changes", -1)).toBe("background");
+  expect(openingSection(null, counts, (s) => s !== "files")).toBe("background");
+  expect(cycleSection("background", 1, (s) => s !== "files")).toBe("discussions");
+  expect(cycleSection("files", -1)).toBe("background");
 });
 test("restores the first visible anchor until following the tail or forgetting the chat", () => {
   function box(top: number) {

@@ -161,7 +161,7 @@ Git read failure drops the affected windows and clears the baseline. Recording
 on return to the intended branch uses a fresh baseline; commits on the intended
 branch remain supported. These checks do not lock Git against an external branch
 switch, and a switch away and back entirely between checks is not observable.
-The Changes view still displays the checkout's current contents; the guard
+The Files section still displays the checkout's current contents; the guard
 controls persisted per-tool deltas, not that live workspace browser.
 
 Discarded tool IDs stay retired until the turn ends. A later completion for a

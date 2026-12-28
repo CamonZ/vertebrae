@@ -7,7 +7,7 @@ import {
   CHAT_SEARCH_SHORTCUT,
   CHAT_HISTORY_SHORTCUT,
   BACKGROUND_LIST_HINTS,
-  CHANGES_HINT_GROUPS,
+  REVIEW_HINT_GROUPS,
   DISCUSSION_LIST_HINTS,
   SIDE_COLUMN_SHORTCUTS,
   STOP_GENERATION_SHORTCUT,
@@ -26,10 +26,10 @@ function hint(shortcut: ChatShortcutDefinition) {
   };
 }
 
-/** Changes bindings by situation, each listed once (in its first group). */
-function changesSections() {
+/** The bindings of code being reviewed, by situation, each listed once (in its first group). */
+function reviewSections() {
   const listed = new Set<string>();
-  return CHANGES_HINT_GROUPS.map(({ title, hints }) => ({
+  return REVIEW_HINT_GROUPS.map(({ title, hints }) => ({
     title,
     shortcuts: hints
       .filter(({ keys, label }) => {
@@ -61,10 +61,12 @@ export const CHAT_SHORTCUT_SECTIONS = [
       hint(CHAT_SEARCH_SHORTCUT),
       hint(CHAT_HISTORY_SHORTCUT),
       hint(SIDE_COLUMN_SHORTCUTS.toggle),
-      hint(SIDE_COLUMN_SHORTCUTS.changes),
+      hint(SIDE_COLUMN_SHORTCUTS.files),
       hint(SIDE_COLUMN_SHORTCUTS.discussions),
       hint(SIDE_COLUMN_SHORTCUTS.background),
       { keys: ["← / →"], label: "Switch section (section tabs focused)" },
+      { keys: ["⌥", "← / →"], label: "Resize panel" },
+      { keys: ["⌥", "="], label: "Cycle panel width" },
       { keys: ["Esc"], label: "Close hints or focused panel" },
     ],
   },
@@ -72,7 +74,7 @@ export const CHAT_SHORTCUT_SECTIONS = [
     title: "Transcript",
     shortcuts: TRANSCRIPT_HINTS.map(({ keys, label }) => ({ keys, label })),
   },
-  ...changesSections(),
+  ...reviewSections(),
   {
     title: "Discussions",
     shortcuts: DISCUSSION_LIST_HINTS.map(({ keys, label }) => ({

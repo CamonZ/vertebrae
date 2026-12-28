@@ -1,5 +1,5 @@
 import { required } from "../../../test/required";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeViewDiffItem } from "@pierre/diffs/react";
@@ -65,9 +65,9 @@ function sides(patch: string, semantic: SemanticOutcome | null): ChangeSides {
   return { old: txt(old), new: txt(next), semantic };
 }
 const loader = (out: (c: WorktreeChange) => Promise<SemanticOutcome>) => async (c: WorktreeChange, sem: boolean) => sides(c.patch, sem ? await out(c) : null);
-function AllChangesView(props: Omit<AllChangesViewProps, "parsedPatches" | "jumpTarget" | "onOpen">) {
+function AllChangesView(props: Omit<AllChangesViewProps, "parsedPatches" | "jumpTarget">) {
   const parsedPatches = useMemo(() => preparePatches({ kind: "patch", patches: props.files.map((f) => f.patch), review: true }), [props.files]);
-  return <AllChangesRenderer {...props} parsedPatches={parsedPatches} jumpTarget={null} onOpen={() => {}} />;
+  return <AllChangesRenderer {...props} parsedPatches={parsedPatches} jumpTarget={null} />;
 }
 const load = vi.fn(loader((f) => Promise.resolve(required(results[f.path]))));
 
@@ -89,10 +89,9 @@ describe("AllChangesView semantic data", () => {
     expect(screen.getByRole("region", { name: "diff notes.md" })).not.toHaveTextContent("line diff");
   });
 
-  it("tracks pending/ready/off states, per-file re-versioning, viewed toggle, and moved summary", async () => {
+  it("tracks pending/ready/off states, per-file re-versioning, and moved summary", async () => {
     const pending = new Map<string, (o: SemanticOutcome) => void>();
-    const onViewedChange = vi.fn();
-    const { container, rerender } = render(<AllChangesView files={files} loadSides={loader((f) => new Promise((r) => pending.set(f.path, r)))} viewedPaths={new Set(["f.ts"])} onViewedChange={onViewedChange} />);
+    const { container, rerender } = render(<AllChangesView files={files} loadSides={loader((f) => new Promise((r) => pending.set(f.path, r)))} />);
     await act(async () => {});
     const heading = () => container.querySelector('[data-changes-path="f.ts"]');
     const ver = (p: string) => screen.getByRole("region", { name: `diff ${p}` }).getAttribute("data-version");
@@ -102,8 +101,6 @@ describe("AllChangesView semantic data", () => {
     expect(heading()).toHaveAttribute("data-semantic", "ready");
     await act(async () => { required(pending.get("notes.md"))(required(results["notes.md"])); });
     expect([ver("f.ts"), ver("notes.md") !== "0"]).toEqual([settled, true]);
-    fireEvent.click(screen.getByRole("button", { name: "Toggle diff for f.ts" }));
-    expect(onViewedChange).toHaveBeenCalledWith("f.ts", false);
     rerender(<AllChangesView files={files} />);
     await act(async () => {});
     expect(heading()).toHaveAttribute("data-semantic", "off");

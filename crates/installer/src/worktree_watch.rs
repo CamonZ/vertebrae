@@ -1,4 +1,4 @@
-//! Tauri-free debounced filesystem watcher for Changes views.
+//! Tauri-free debounced filesystem watcher for views of a checkout.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -3,12 +3,12 @@ name = "vertebrae-review-engine"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.86"
-description = "Tauri-free review engine: review threads, Git line anchoring, PR review stories, and comparison scoring"
+description = "Tauri-free review engine: review threads, Git line anchoring, review stories, and GitHub reads"
 license = "Apache-2.0"
 
 [features]
 default = []
-specta = ["dep:specta", "vertebrae-core/specta"]
+specta = ["dep:specta"]
 
 [dependencies]
 futures = "0.3"
@@ -20,11 +20,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
 uuid = { version = "1.0", features = ["v4", "serde"] }
-vertebrae-code-scoring = { path = "../code-scoring" }
-vertebrae-core = { path = "../core" }
 vertebrae-github = { path = "../github" }
-vertebrae-installer = { path = "../installer" }
-vertebrae-sacrum-client = { path = "../sacrum-client" }
 vertebrae-worktree-changes = { path = "../worktree-changes" }
 
 [dev-dependencies]

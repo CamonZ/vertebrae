@@ -6,7 +6,7 @@ import {
   type Ref,
 } from "react";
 import type { CodeViewDiffItem } from "@pierre/diffs/react";
-import { draw, drawn } from "./scoreDots.pierre.fixture";
+import { draw, drawn } from "./pierreRows.fixture";
 
 export const CodeView = forwardRef(function CodeView(
   props: {

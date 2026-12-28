@@ -56,7 +56,7 @@ function resolveFocusTarget(
   }
 }
 
-/** What Changes needs to draw and drive the GitHub threads on its diff. */
+/** What the diff needs to draw and drive the GitHub threads on its diff. */
 export interface GithubDiffThreads {
   model: GithubReviewModel;
   /** Threads expanded in the diff (under their line, or a file's outdated group). */
@@ -94,9 +94,9 @@ const without = (set: ReadonlySet<string>, ids: readonly string[]) => {
 };
 
 /**
- * One controller for the GitHub threads Changes shows: which are expanded
+ * One controller for the GitHub threads the diff shows: which are expanded
  * in the diff and in the Review rail, which card takes focus, and where
- * focus returns to. Kept by Changes itself so a comparison switch (which
+ * focus returns to. Kept by the page itself so a comparison switch (which
  * remounts the diff) keeps threads open. Focus targets are resolved inside
  * `pane`, never the whole document, so two panes do not steal focus.
  */

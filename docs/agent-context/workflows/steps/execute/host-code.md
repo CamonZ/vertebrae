@@ -1,6 +1,6 @@
 # Splitting a worktree's changes
 
-Purpose: give a workflow the same view of a ticket worktree's changes that the GUI's Changes view has, without shelling out or an LLM step.
+Purpose: give a workflow the same view of a ticket worktree's changes that the GUI's review page has, without shelling out or an LLM step.
 Use this when: a self-review, story or review step needs the units a branch changes, or quick heuristic signals about them before deciding what to look at closely.
 
 `split_changes` and `score` take one options map and read the worktree's
@@ -35,8 +35,7 @@ names the declarations it touches, such as `function modified run`. Other
 units have no `fingerprint`.
 
 Hunk keys depend on the ticket's title, so a split resolves the ticket the
-same way `score` does. Without one it uses an empty title, as the GUI does when
-no ticket is selected. It needs neither the scorer nor the model.
+same way `score` does. Without one it uses an empty title. It needs neither the scorer nor the model.
 
 With `include_patches: true` hunk units also carry their byte-bounded patch
 text and classifier hints; see [Hunk patches and hints](host-code-patches.md).

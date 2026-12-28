@@ -2,8 +2,7 @@ import { phaseOf } from "../../chat/sessionPhase";
 import { commands, type LocalChatDiscussionBinding, type ReviewThread } from "../../bindings";
 import { errorMessage } from "../../query/commandResult";
 import type { ChatSession } from "../../stores/chatStore";
-import { canonicalPath, spanRows } from "../thread/toolChange/diffLineMapper";
-import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
+import { canonicalPath } from "../thread/toolChange/diffLineMapper";
 import {
   wireLink,
   type DiscussionLink,
@@ -153,9 +152,9 @@ export async function readSavedDiscussion(
   }
 }
 
-export function placeWorktreeDiscussions(
-  records: readonly SavedDiscussion[],
-  snapshot: WorktreeSnapshot | null
+/** A line of the branch's diff is not shown in a chat: its discussion is detached. */
+export function placeDiscussions(
+  records: readonly SavedDiscussion[]
 ): SelectionThread[] {
   return records.map(
     ({
@@ -170,16 +169,9 @@ export function placeWorktreeDiscussions(
       const entity = entityFromOrigin(payload.originRef);
       const home =
         savedHome.kind === "worktree"
-          ? { ...savedHome, wholeBranch: snapshot?.wholeBranch ?? false }
+          ? { ...savedHome, wholeBranch: false }
           : savedHome;
-      const worktreeFile =
-        !fullFile && home.kind === "worktree"
-          ? snapshot?.files.find(
-              (file) =>
-                (side === "old" ? file.oldPath : file.newPath) === payload.path
-            )
-          : undefined;
-      const file = worktreeFile ?? {
+      const file = {
         oldPath: side === "old" ? payload.path : null,
         newPath: side === "new" ? payload.path : null,
         hunks: [],
@@ -215,9 +207,7 @@ export function placeWorktreeDiscussions(
           : {
               kind: outdated
                 ? "outdated"
-                : !fullFile &&
-                    home.kind === "worktree" &&
-                    (!worktreeFile || !spanRows(worktreeFile, anchor))
+                : !fullFile && home.kind === "worktree"
                   ? "detached"
                   : "inline",
             },

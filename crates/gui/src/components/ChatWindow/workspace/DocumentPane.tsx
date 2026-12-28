@@ -1,16 +1,11 @@
-import { CHANGES_COMMANDS } from "../chatShortcuts";
 import { OpenInExternalEditor } from "./OpenInExternalEditor";
-import type { DiffPreferences } from "../../../utils/codeAppearance";
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
-import type { WorktreeChange } from "../../../bindings";
+import { lazy, Suspense, type ReactNode } from "react";
 import {
   currentText,
   isDirty,
-  loadBaseline,
   overwriteDocument,
   reloadDocument,
   setDraft,
-  setView,
   useDocumentStore,
   type Body,
 } from "./documentStore";
@@ -18,32 +13,18 @@ import type { FileReveal } from "./sourceRoute";
 
 type Doc = ReturnType<typeof useDocumentStore.getState>["workspaces"][string]["documents"][string];
 
-function resolveDocumentMode(change: WorktreeChange | undefined, document: Doc | undefined) {
-  const diffable = change != null && change.marker == null;
-  const deleted = change?.status === "deleted" && document?.disk.kind === "missing";
-  const view = deleted ? ("diff" as const) : diffable ? document?.view : ("file" as const);
-  return { diffable, deleted, view };
-}
-
 const DocumentEditor = lazy(() => import("./DocumentEditor"));
 
 export interface DocumentPaneProps {
   worktreePath: string;
   path: string;
-  /** The file's entry in the changes list, when it has one. */
-  change: WorktreeChange | undefined;
-  baselineCommit: string | null;
-  /** Bumped whenever the changes list reloads, so baselines are re-read. */
-  changesGeneration: number;
   onSave: (path: string) => void;
   onSaved: () => void;
-  diffStyle?: DiffPreferences["diffStyle"];
-  /** Lines to select, and scroll to unless already `scrolled`, in the file view. */
+  /** Lines to select, and scroll to unless already `scrolled`. */
   reveal?: (FileReveal & { scrolled: boolean }) | null;
   onRevealed?: () => void;
   /** Called on every edit of the document. */
   onEdited?: () => void;
-  onFileView?: () => void;
   focusCursor?: (cursor: HTMLElement) => void;
 }
 
@@ -51,12 +32,12 @@ function lookup<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
-function unavailable(body: Body, side: string): string | null {
+function unavailable(body: Body): string | null {
   switch (body.kind) {
     case "binary":
-      return `Binary ${side} — not shown`;
+      return "Binary file — not shown";
     case "too_large":
-      return `${side} exceeds the 2 MiB edit limit — not shown`;
+      return "This file exceeds the 2 MiB edit limit — not shown";
     case "unreadable":
     case "error":
       return body.message;
@@ -67,74 +48,35 @@ function unavailable(body: Body, side: string): string | null {
   }
 }
 
-function renderDiffBody(
-  document: Doc,
-  path: string,
-  deleted: boolean,
-  text: string | null,
-  diffStyle: DiffPreferences["diffStyle"] | undefined,
-  edit: (next: string) => void,
-): ReactNode {
-  const baseline = document.baseline?.body ?? { kind: "loading" as const };
-  const problem = unavailable(baseline, "baseline");
-  if (baseline.kind === "loading") return <p role="status">Loading baseline…</p>;
-  if (problem) return <p className="changes-file-fallback">{problem}</p>;
-  if (deleted && baseline.kind !== "text") {
-    return <p className="changes-file-fallback">This file is deleted and has no baseline contents.</p>;
-  }
-  return (
-    <Suspense fallback={<p role="status">Loading editor…</p>}>
-      <DocumentEditor
-        key={`diff:${String(document.seed)}`}
-        path={path}
-        view="diff"
-        {...(diffStyle ? { diffStyle } : {})}
-        contents={deleted ? null : text}
-        baseline={baseline.kind === "text" ? baseline.contents : null}
-        onChange={edit}
-      />
-    </Suspense>
-  );
-}
-
 function renderDocumentBody(
   document: Doc,
   props: {
     worktreePath: string;
     path: string;
-    deleted: boolean;
-    view: "diff" | "file" | undefined;
-    baselineCommit: string | null;
     dirty: boolean;
     text: string | null;
-    diffStyle: DiffPreferences["diffStyle"] | undefined;
     reveal: (FileReveal & { scrolled: boolean }) | null | undefined;
     onRevealed: (() => void) | undefined;
     focusCursor: ((cursor: HTMLElement) => void) | undefined;
     edit: (next: string) => void;
   },
 ): ReactNode {
-  const diskProblem = unavailable(document.disk, "file");
+  const diskProblem = unavailable(document.disk);
   if (document.disk.kind === "loading") return <p role="status">Loading file…</p>;
   if (diskProblem) return <p className="changes-file-fallback">{diskProblem}</p>;
-  if (document.disk.kind === "missing" && !props.deleted) {
+  if (document.disk.kind === "missing") {
     return <p className="changes-file-fallback">This file no longer exists.</p>;
-  }
-  if (props.view === "diff" && props.baselineCommit) {
-    return renderDiffBody(document, props.path, props.deleted, props.text, props.diffStyle, props.edit);
   }
   return (
     <Suspense fallback={<p role="status">Loading editor…</p>}>
       <DocumentEditor
-        key={`file:${String(document.seed)}`}
+        key={document.seed}
         path={props.path}
-        view="file"
         contents={props.text}
         displayedText={props.text}
         dirty={props.dirty}
         {...(props.focusCursor ? { focusCursor: props.focusCursor } : {})}
         discussionSource={{ checkout: props.worktreePath, turn: null }}
-        baseline={null}
         {...(props.reveal !== undefined ? { reveal: props.reveal } : {})}
         {...(props.onRevealed ? { onRevealed: props.onRevealed } : {})}
         onChange={props.edit}
@@ -176,54 +118,17 @@ function ConflictBanner({
   );
 }
 
-function ViewToggle({
-  view,
-  worktreePath,
-  path,
-  onFileView,
-}: {
-  view: "diff" | "file" | undefined;
-  worktreePath: string;
-  path: string;
-  onFileView?: () => void;
-}) {
-  return (
-    <div role="group" aria-label="Document view" className="document-views workspace-tabs">
-      <button
-        type="button"
-        aria-pressed={view === "diff"}
-        title={CHANGES_COMMANDS.diff}
-        onClick={() => { setView(worktreePath, path, "diff"); }}
-      >
-        Diff
-      </button>
-      <button
-        type="button"
-        aria-pressed={view === "file"}
-        title={CHANGES_COMMANDS.file}
-        onClick={() => { onFileView?.(); setView(worktreePath, path, "file"); }}
-      >
-        File
-      </button>
-    </div>
-  );
-}
-
 const OPENABLE_KINDS = new Set<Body["kind"]>(["text", "binary", "too_large"]);
 
 function DocumentToolbar({
-  worktreePath, path, document, dirty, diffable, deleted, view, revealLine, onSave, onFileView,
+  worktreePath, path, document, dirty, revealLine, onSave,
 }: {
   worktreePath: string;
   path: string;
   document: Doc;
   dirty: boolean;
-  diffable: boolean;
-  deleted: boolean;
-  view: "diff" | "file" | undefined;
   revealLine: number | undefined;
   onSave: (path: string) => void;
-  onFileView?: () => void;
 }) {
   const saveDisabled = !dirty || document.saving || document.conflict != null;
   return (
@@ -236,9 +141,6 @@ function DocumentToolbar({
       />
       <span className="document-path" title={path}>{path}</span>
       {dirty && <span className="document-dirty" role="status">Unsaved</span>}
-      {diffable && !deleted && (
-        <ViewToggle view={view} worktreePath={worktreePath} path={path} {...(onFileView ? { onFileView } : {})} />
-      )}
       <button
         type="button"
         className="document-save"
@@ -252,24 +154,15 @@ function DocumentToolbar({
   );
 }
 
-/** One open worktree file, as complete contents or as an editable diff. */
+/** One open worktree file, with its complete contents. */
 export function DocumentPane({
-  worktreePath, path, change, baselineCommit, changesGeneration,
-  onSave, onSaved, diffStyle, reveal, onRevealed, onEdited, onFileView, focusCursor,
+  worktreePath, path, onSave, onSaved, reveal, onRevealed, onEdited, focusCursor,
 }: DocumentPaneProps) {
   const edit = (next: string) => { setDraft(worktreePath, path, next); onEdited?.(); };
   const document = useDocumentStore((state) => {
     const ws = lookup(state.workspaces, worktreePath);
     return ws ? lookup(ws.documents, path) : undefined;
   });
-  const { diffable, deleted, view } = resolveDocumentMode(change, document);
-  const sourcePath = change?.old_path ?? path;
-  const baselineKey = `${String(baselineCommit)}:${sourcePath}:${String(changesGeneration)}`;
-
-  useEffect(() => {
-    if (view === "diff" && baselineCommit) void loadBaseline(worktreePath, path, sourcePath, baselineCommit, baselineKey);
-  }, [view, worktreePath, path, sourcePath, baselineCommit, baselineKey]);
-
   if (!document) return null;
   const dirty = isDirty(document);
   const text = currentText(document);
@@ -278,8 +171,7 @@ export function DocumentPane({
     <section aria-label={`Document ${path}`} data-changes-path={path} className="flex min-h-0 flex-1 flex-col gap-2">
       <DocumentToolbar
         worktreePath={worktreePath} path={path} document={document} dirty={dirty}
-        diffable={diffable} deleted={deleted} view={view} revealLine={reveal?.line}
-        onSave={onSave} {...(onFileView ? { onFileView } : {})}
+        revealLine={reveal?.line} onSave={onSave}
       />
       {document.saveError && <p role="alert">{document.saveError}</p>}
       {document.conflict && (
@@ -287,7 +179,7 @@ export function DocumentPane({
       )}
       <div className="document-body">
         {renderDocumentBody(document, {
-          worktreePath, path, deleted, view, baselineCommit, dirty, text, diffStyle, reveal, onRevealed, focusCursor, edit,
+          worktreePath, path, dirty, text, reveal, onRevealed, focusCursor, edit,
         })}
       </div>
     </section>

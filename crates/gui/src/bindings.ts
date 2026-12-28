@@ -1110,14 +1110,6 @@ async mapReviewThreads(worktree: string, threads: ReviewMappingRequest[]) : Prom
 async followDiscussionEdit(request: DiscussionEditRequest) : Promise<Result<boolean, ReviewAnchorError>> {
     return await localServerReviewAnchorResult("follow_discussion_edit", { request: request });
 },
-/**
- * Where lines `range` of the shown worktree `from` are in `onto` (such as
- * the PR's published side), unchanged. Reads only: nothing is retained or
- * saved.
- */
-async mapReviewSelection(worktree: string, from: ReviewAnchorLocation, range: ReviewLineRange, onto: ReviewAnchorLocation) : Promise<Result<MappedReviewRange, ReviewAnchorError>> {
-    return await localServerReviewAnchorResult("map_review_selection", { worktree: worktree, from: from, range: range, onto: onto });
-},
 async readReviewAnchor(worktree: string, threadId: string, range: ReviewLineRange) : Promise<Result<string, ReviewAnchorError>> {
     return await localServerReviewAnchorResult("read_review_anchor", { worktree: worktree, thread_id: threadId, range: range });
 },
@@ -1167,7 +1159,7 @@ async unwatchWorktree(watchId: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
- * Read a worktree only when the chat changes view is opened or refreshed.
+ * What a comparison of a worktree changes.
  */
 async loadWorktreeChanges(worktreePath: string, request: ComparisonRequest) : Promise<Result<WorktreeChanges, CommandError>> {
     return await localServerRpcResult("load_worktree_changes", { worktree_path: worktreePath, request }) as Promise<Result<WorktreeChanges, CommandError>>;
@@ -1202,21 +1194,6 @@ async resolveWorktreeGithub(worktreePath: string, branch: string) : Promise<Resu
  */
 async pollGithubPrs(requests: GithubPrPollRequest[]) : Promise<Result<GithubPrPollBatch, GithubFailure>> {
     return await localServerGithubResult("poll_github_prs", { requests });
-},
-/**
- * Open pull requests in `repo` (one of the worktree's GitHub remotes;
- * defaults to the base repository), most recently updated first, for
- * linking `branch` by hand.
- */
-async listGithubOpenPrs(worktreePath: string, branch: string, repo: string | null) : Promise<Result<GithubPullRequest[], GithubFailure>> {
-    return await localServerGithubResult("list_github_open_prs", { worktree_path: worktreePath, branch, repo });
-},
-/**
- * PR `pr_number` in `repo` (one of the worktree's GitHub remotes; defaults
- * to the base repository), read before the frontend links it.
- */
-async getGithubPr(worktreePath: string, branch: string, repo: string | null, prNumber: number) : Promise<Result<GithubPullRequest, GithubFailure>> {
-    return await localServerGithubResult("get_github_pr", { worktree_path: worktreePath, branch, repo, pr_number: prNumber });
 },
 /**
  * Re-run one failed GitHub Actions job (`checkId` from [`poll_github_prs`])
@@ -1263,57 +1240,6 @@ async writeGithubPrReviewThread(worktreePath: string, branch: string, repo: stri
  */
 async mapWorktreePrReviewThreads(worktreePath: string, request: GithubThreadMappingRequest) : Promise<Result<GithubThreadPosition[], GithubFailure>> {
     return await localServerGithubResult("map_worktree_pr_review_threads", { worktree_path: worktreePath, request });
-},
-/**
- * The PR's changes with the checked-out branch's local work, which is
- * marked line by line, and what local work exists.
- */
-async loadPrChanges(worktreePath: string, branch: string, pr: PublishedPr) : Promise<Result<PrChanges, GithubFailure>> {
-    return await localServerGithubResult("load_pr_changes", { worktree_path: worktreePath, branch, pr });
-},
-/**
- * Ask the discussion model for a story of every hunk in `request`.
- */
-async generateReviewStory(request: ReviewStoryRequest) : Promise<Result<ReviewStoryDraft, CommandError>> {
-    return await localServerRpcResult("generate_review_story", { request }) as Result<ReviewStoryDraft, CommandError>;
-},
-/**
- * Ask the discussion model where `request`'s hunks go in `story`.
- */
-async amendReviewStory(request: ReviewStoryRequest, story: StoryOutline) : Promise<Result<ReviewStoryAmendment, CommandError>> {
-    return await localServerRpcResult("amend_review_story", { request, story }) as Result<ReviewStoryAmendment, CommandError>;
-},
-/**
- * The story `ticket_id` keeps for `pr`, as saved; none when it keeps none.
- */
-async loadReviewStory(ticketId: string, pr: ReviewStoryPr) : Promise<Result<string | null, CommandError>> {
-    return await localServerRpcResult("load_review_story", { ticket_id: ticketId, pr }) as Result<string | null, CommandError>;
-},
-/**
- * Keep `body` as the story `ticket_id` has for `pr`, replacing the last.
- */
-async saveReviewStory(ticketId: string, pr: ReviewStoryPr, meta: ReviewStoryMeta, body: string) : Promise<Result<Artifact, CommandError>> {
-    return await localServerRpcResult("save_review_story", { ticket_id: ticketId, pr, meta, body }) as Result<Artifact, CommandError>;
-},
-/**
- * The story this app keeps for `pr`: for `head`, else its newest.
- */
-async loadLocalReviewStory(pr: ReviewStoryPr, head: string) : Promise<Result<string | null, CommandError>> {
-    return await localServerRpcResult("load_local_review_story", { pr, head }) as Result<string | null, CommandError>;
-},
-/**
- * Keep `body` in this app as `pr`'s newest story, for `head`.
- */
-async saveLocalReviewStory(pr: ReviewStoryPr, head: string, body: string) : Promise<Result<null, CommandError>> {
-    const res = await localServerRpcResult<undefined>("save_local_review_story", { pr, head, body });
-    return res.status === "ok" ? { status: "ok", data: null } : res;
-},
-/**
- * Forget the stories this app keeps for `pr` (once a ticket keeps it).
- */
-async forgetLocalReviewStories(pr: ReviewStoryPr) : Promise<Result<null, CommandError>> {
-    const res = await localServerRpcResult<undefined>("forget_local_review_stories", { pr });
-    return res.status === "ok" ? { status: "ok", data: null } : res;
 },
 /**
  * A project's reviews of branches, most recently updated first.
@@ -1465,37 +1391,12 @@ async updateReviewBranch(reviewId: string, prHead: string | null) : Promise<Resu
     return await localServerRpcResult<BranchUpdate>("update_review_branch", { review_id: reviewId, pr_head: prHead });
 },
 /**
- * Stop the story request `request_id` is writing or amending; false when
- * none runs.
- */
-async stopReviewStory(requestId: string) : Promise<boolean> {
-    const res = await localServerRpcResult<boolean>("stop_review_story", { request_id: requestId });
-    return res.status === "ok" ? res.data : false;
-},
-/**
- * Semantic edits and their one-hop call relations for a comparison.
- */
-async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot, paths: ChangedPath[]) : Promise<Result<ChangedSymbols, CodeIntelligenceError>> {
-    return await localServerCodeIntelligenceResult("compare_changed_symbols", { worktree_path: worktreePath, comparison, paths });
-},
-async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: WorktreeChange[], target: ScoreTarget | null, jobId?: string | null) : Promise<Result<string | null, string>> {
-    const res = await localServerRpcResult<string | null>("start_comparison_scoring", { worktree_path: worktreePath, comparison, files, target, job_id: jobId ?? null });
-    if (res.status === "error") return { status: "error", error: res.error.message };
-    return res;
-},
-async stopComparisonScoring(id: string) : Promise<void> {
-    await localServerRpcResult("stop_comparison_scoring", { id });
-},
-/**
  * The pieces a hunk walk reads each new file in: line spans covering it
  * from its first line to its last, one per code block. `None` for a file
  * that is not new or not cut (another language, or too slow to parse).
  */
 async walkPieces(files: NewFilePatch[]) : Promise<Result<(LineSpan[] | null)[], CommandError>> {
     return await localServerRpcResult("walk_pieces", { files }) as Promise<Result<(LineSpan[] | null)[], CommandError>>;
-},
-async listComparisonChoices(worktreePath: string) : Promise<Result<ComparisonChoice[], CommandError>> {
-    return await localServerRpcResult("list_comparison_choices", { worktree_path: worktreePath }) as Promise<Result<ComparisonChoice[], CommandError>>;
 },
 /**
  * List one worktree directory for the Files sidebar; `""` is the root.
@@ -1799,7 +1700,6 @@ worktreeChangedEvent: "worktree-changed-event"
 
 export const events = {
   localBackendProgressEvent: tauriEvents.localBackendProgressEvent,
-  reviewStoryProgress: makeLocalServerEvent<ReviewStoryProgress>("review-story-progress"),
   vertebraeModelSnapshot: tauriEvents.vertebraeModelSnapshot,
   worktreeChangedEvent: tauriEvents.worktreeChangedEvent,
   artifactChangedEvent: makeLocalServerEvent<ArtifactChangedEvent>("realtime:artifact_changed"),
@@ -2001,7 +1901,6 @@ export type BackendProject = { slug: string; key_prefix: string | null }
  * A beat of a diagram, and the chapter it shows.
  */
 export type BeatChapter = { beat: string; chapter: number }
-export type BoundaryEffect = { callee: string; site: SourceLocation; kind: EffectKind }
 /**
  * A review and where its branch is checked out now, if anywhere.
  */
@@ -2100,17 +1999,6 @@ export type ChangeSides = { old: FileBody; new: FileBody;
  * In semantic mode only.
  */
 semantic: SemanticOutcome | null }
-export type ChangedPath = { path: string; old_path: string | null }
-export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[];
-/**
- * Indices into the comparison's calls, on their respective sides.
- */
-effects: number[] }
-export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]; provider: ProviderId; incomplete: boolean }
-/**
- * An existing chapter an amendment may add hunks to.
- */
-export type ChapterOutline = { title: string; summary: string }
 export type ChatCheckoutStatus =
 /**
  * The associated worktree (or project root when none is associated) is a live directory.
@@ -2180,23 +2068,11 @@ export type CommandError = { message: string;
  * Absent when the daemon did not answer or the error came from the app.
  */
 code?: string }
-export type ComparisonCall = { side: Side; call: Call; changed_caller: number | null;
-/**
- * Changed candidates. The call still contains the provider's full
- * resolution, including unchanged candidates.
- */
-changed_targets: number[]; effect: EffectKind | null;
-/**
- * Recognized boundary calls made by an exact, unchanged callee.
- */
-callee_effects: BoundaryEffect[] }
-export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
 /**
  * Endpoints resolve to commits once per request. Only WorkingTree includes dirty files.
  */
 export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
 export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
-export type ComparisonScore = ({ kind: "hunk"; hunk: string } | { kind: "diff" } | { kind: "block" } | { kind: "function" } | { kind: "file" }) & { path: string; line: number; end_line: number; signals: Signal[]; scores: Scores }
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
  * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
@@ -2238,15 +2114,6 @@ on_path: boolean }
  * smell, its complement for a missing quality.
  */
 export type ConfidenceBand = "moderate" | "strong"
-export type ConfidenceBands = {
-/**
- * A review signal fires at this confidence.
- */
-fires_at: number;
-/**
- * A fired signal is strong from this confidence.
- */
-strong_at: number }
 export type CreateLocalChatSessionInput = { discussion?: boolean; harness: LocalChatHarnessKind; backend_session_id: string;
 /**
  * The review the chat was opened over.
@@ -2425,16 +2292,6 @@ export type DiscussionEditRequest = { projectId: string; worktree: string; sessi
  * The discussion model: a chat harness, its provider and model.
  */
 export type DiscussionModel = { harness: LocalChatHarnessKind; providerId?: string | null; modelId?: string | null; reasoningEffort?: string | null }
-/**
- * A chapter as the model wrote it.
- */
-export type DraftChapter = { title: string; summary: string; refs: DraftRef[] }
-export type DraftRef = {
-/**
- * A hunk id from the request, if the model kept to them.
- */
-hunk: string; why: string }
-export type EditKind = "added" | "removed" | "modified" | "renamed" | "moved" | "signature_changed"
 /**
  * What a known API touches.
  */
@@ -3050,10 +2907,6 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | Partial
  */
 export type Level = "epic" | "ticket" | "task"
 /**
- * An inclusive run of line numbers on one side of a file's diff.
- */
-export type LineRange = { start: number; end: number }
-/**
  * 1-based inclusive line range.
  */
 export type LineSpan = { start: number; end: number }
@@ -3292,35 +3145,6 @@ export type LocalDaemonStatus = { enrollment: DaemonEnrollment; computer_name: s
  * An application or editor command that can open local source/text files.
  */
 export type LocalFileEditor = { id: string; name: string; path: string }
-/**
- * One file's local-only lines in the PR view.
- */
-export type LocalLines = {
-/**
- * The file's path in the PR view (its new path).
- */
-path: string;
-/**
- * Added lines, by worktree line number, the PR head does not have.
- */
-additions: LineRange[];
-/**
- * Removed lines, by base line number, the PR head still has.
- */
-deletions: LineRange[] }
-/**
- * Local work the PR head does not have. Counted only while the worktree
- * has the PR's branch checked out: any other checkout's work is not the PR's.
- */
-export type LocalWork = {
-/**
- * Commits on the checked-out branch that are not on the PR head.
- */
-commits: number;
-/**
- * Staged, unstaged or untracked edits.
- */
-uncommitted: boolean }
 export type MachineAssets = { skills: AssetInstall; agent_context: AssetInstall }
 /**
  * Where a selection's lines are in another version of the file.
@@ -3332,7 +3156,6 @@ export type MappedReviewThread = { threadId: string; startLine: number | null; l
  */
 export type MarkerReason = "binary" | "too_large" | "baseline_unavailable" | "patch_limit" | "unreadable"
 export type NewArtifact = { filename: string; body: string; attachment: ArtifactAttachment; metadata: ArtifactLinkMetadata }
-export type NewChapter = { title: string; summary: string }
 /**
  * A changed file's patch, to cut into walk pieces when it is new.
  */
@@ -3522,17 +3345,11 @@ gone: number;
  * Linked to `chapters` by position, with each part's chunk.
  */
 diagrams: Diagram<number>[] }
-export type PlacedRef = { hunk: string; chapter: number; why: string }
 /**
  * Which probability is the concern: a smell fires when its probe is likely;
  * a missing quality fires when the quality its probe detects is unlikely.
  */
 export type Polarity = "smell" | "missing_quality"
-export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
-/**
- * Per file, the shown lines that are local only (not on the PR head).
- */
-localLines: LocalLines[] }
 /**
  * Task priority level
  */
@@ -3546,12 +3363,6 @@ export type Probe = { id: string;
  * Plain-English name; for a missing quality, it names the absence.
  */
 label: string; meaning: string; review: Review | null }
-export type ProbeCatalog = { bands: ConfidenceBands; heads: ProbeHead[] }
-export type ProbeHead = { name: string; scope: ProbeScope; probes: Probe[] }
-/**
- * The code unit a head scores, which is also the scope its signals describe.
- */
-export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test_pair"
 export type ProjectNameCheck = { status: "available"; slug: string } | { status: "already_added"; slug: string } | { status: "taken"; slug: string; path: string } | { status: "unusable" }
 export type ProjectNumbering = { key_prefix: string | null; key_prefix_locked: boolean; ticket_count: number }
 /**
@@ -3564,14 +3375,6 @@ export type ProjectSelection = { scope: ProjectScope | null; same_connection: bo
  */
 export type ProviderId = string
 export type ProviderSettings = { id: string; harness: string; endpoint: string; endpoint_hidden: boolean; models: string[]; default_model: string; api_key_env: string; has_api_key: boolean; key_storage: string; credential_override: boolean; environment_names: string[]; wire_api: string }
-/**
- * The PR's published commits, as GitHub last reported them.
- */
-export type PublishedPr = {
-/**
- * `owner/name`: one of the worktree's GitHub remotes.
- */
-repo: string; number: number; headOid: string; baseOid: string }
 export type QuestionPresentation = "approval" | "fixed_choice"
 export type QueueAction = "Inspect" | "Resume" | { Discard: string[] } | { Handled: string } | { Retry: string }
 export type QueueView = { reason: string | null; waiting: QueuedPrompt[]; uncertain: QueuedPrompt | null; paused: boolean; active: boolean }
@@ -3905,47 +3708,9 @@ export type ReviewStory = { explanation: string;
  */
 unverified: string[]; model: string | null; written_at: string; placement: Placement }
 /**
- * New chapters, if any, then where each hunk goes: `chapter` counts the
- * existing chapters first, then the new ones.
- */
-export type ReviewStoryAmendment = { chapters: NewChapter[]; refs: PlacedRef[] }
-/**
- * The story as the model wrote it.
- */
-export type ReviewStoryDraft = {
-/**
- * What the change does, in a few words.
- */
-title: string; explanation: string; chapters: DraftChapter[] }
-/**
- * What a saved story records about itself.
- */
-export type ReviewStoryMeta = { base: string; head: string; model: string }
-export type ReviewStoryPhase = { kind: "writing" } | { kind: "reading"; done: number; parts: number } | { kind: "composing" }
-/**
  * The PR a story is about.
  */
 export type ReviewStoryPr = { owner: string; repo: string; number: number }
-/**
- * How far the model has got with a story request.
- */
-export type ReviewStoryProgress = { requestId: string; phase: ReviewStoryPhase; progress: RunProgress }
-/**
- * What the model is given to write or amend a story from.
- */
-export type ReviewStoryRequest = { base?: string | null; head?: string | null; worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null;
-/**
- * The PR's linked ticket, read for context.
- */
-ticketId?: string | null;
-/**
- * Generating: every hunk of the PR. Amending: the hunks to place.
- */
-hunks: StoryHunk[];
-/**
- * Names this request's progress events.
- */
-requestId: string }
 export type ReviewThread = { threadId: string; revision: number; checkoutPath: string | null; payload: ReviewThreadInput }
 export type ReviewThreadCatalogRecovered = { projectId: string }
 export type ReviewThreadCatalogRecoveryNeeded = { projectId: string }
@@ -4008,22 +3773,9 @@ export type RouteConfig = { version?: number;
  * Opaque deterministic route configuration owned by Sacrum
  */
 route_config?: JsonValue | null }
-export type RunActivity = { kind: "starting" } | { kind: "tool"; summary: string } | { kind: "thinking" } | { kind: "writing" }
 export type RunHistoryLog = { id: string; step_execution_id: string; content: string | null; content_bytes: number; oversized: boolean; format: string; logical_key: string | null; item_started_at: string | null; inserted_at: string; updated_at: string }
 export type RunLogEntry = { step_execution: StepExecution; session_log: RunHistoryLog }
 export type RunLogPage = { task_run: TaskRun; entries: RunLogEntry[]; has_more: boolean; next_cursor: string | null }
-/**
- * What a structured run is doing, for whoever waits on it.
- */
-export type RunProgress = {
-/**
- * Tools the model has called so far.
- */
-tools: number;
-/**
- * What it is doing now: the last tool's summary, thinking or writing.
- */
-activity: RunActivity }
 export type RuntimeKind = "docker" | "podman"
 /**
  * Current Sacrum settings state for GUI onboarding.
@@ -4088,7 +3840,6 @@ export type ScopeSegment = { kind: DeclarationKind;
  * a word for the kind where there is none.
  */
 keyword: string; name: string; old_line: number | null; new_line: number | null }
-export type ScoreTarget = { kind: "ticket"; ticket_id: string } | { kind: "pull_request"; ticket_id: string; pr: ReviewStoryPr }
 export type Scores = { gguf_sha256: string; heads: Partial<{ [key in string]: Partial<{ [key in string]: number }> }>; ui_hidden_probes: string[] }
 export type SecretEdit = { action: "keep" } | { action: "replace"; value: string } | { action: "clear" } | { action: "migrate" }
 /**
@@ -4399,17 +4150,7 @@ export type StepType = "llm_inference" | "structured_inference" | "execute" | "r
  * StopRun command input. Provide either `task_run_id` or `task_id`.
  */
 export type StopRunRequest = { task_run_id: string | null; task_id: string | null }
-/**
- * A hunk as the model reads it: `id` is what its answer names it by.
- */
-export type StoryHunk = { walkId?: string | null; id: string; path: string;
-/**
- * The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
- * a file's top level or when unknown.
- */
-scope: string; patch: string }
 export type StoryMode = "fit" | "rewrite"
-export type StoryOutline = { explanation: string; chapters: ChapterOutline[] }
 /**
  * How a review's story is doing.
  */
@@ -4441,15 +4182,6 @@ state?: JsonValue | null;
  * Provider-shaped questions Sacrum resolves and validates for this step.
  */
 questions?: JsonValue | null }
-/**
- * A semantic declaration and its edit spans, in the comparison's diff file.
- */
-export type SymbolEdit = { path: string; old_path: string; index: number; old_revision: string | null; new_revision: string | null; declaration: DeclarationDiff }
-export type SymbolId = { path: string; scope: string[]; kind: DeclarationKind | null;
-/**
- * Distinguishes repeated declarations with the same scope path.
- */
-occurrence: number }
 /**
  * Identifies a definition in a request: its file, name and the line of
  * its name, as a [`CodeSymbol`] from an earlier answer reports them.

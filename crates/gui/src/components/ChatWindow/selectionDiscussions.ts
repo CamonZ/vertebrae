@@ -21,7 +21,7 @@ import {
   type ReviewSurface,
   type WorktreeSnapshot,
 } from "../thread/toolChange/diffComments";
-import { entityContext, sameEntity, type CodeEntity } from "./codeEntity";
+import { entityContext, type CodeEntity } from "./codeEntity";
 
 export interface FullFileSource {
   checkout: string;
@@ -96,9 +96,6 @@ export const postedLinks = (
   ...(read ? [{ kind: "context" as const, threadId, commentId: null }] : []),
 ];
 
-export const linksTo = ({ links }: Pick<SelectionThread, "links">, threadId: string) =>
-  links.some((link) => link.threadId === threadId);
-
 export type ThreadStatus =
   | { kind: "inline" | "detached" | "outdated" }
   | { kind: "unreadable"; message: string }
@@ -145,20 +142,16 @@ export function selectionAttachment(
   );
 }
 
-export const anchorsInChanges = (anchor: CodeSelection): boolean =>
-  anchor.home.kind === "worktree" && !anchor.fullFile;
-
-export type ThreadPlace = "detached" | "changes" | "transcript" | "document";
+export type ThreadPlace = "detached" | "transcript" | "document";
 
 export function threadPlace({ status, anchor }: SelectionThread): ThreadPlace {
   if (status.kind !== "inline") return "detached";
   if (anchor.fullFile) return "document";
-  return anchor.home.kind === "worktree" ? "changes" : "transcript";
+  return anchor.home.kind === "tool_call" ? "transcript" : "detached";
 }
 
 export const THREAD_PLACES: readonly ThreadPlace[] = [
   "detached",
-  "changes",
   "transcript",
   "document",
 ];
@@ -168,7 +161,6 @@ export function discussionList(
 ): Record<ThreadPlace, SelectionThread[]> {
   const groups: Record<ThreadPlace, SelectionThread[]> = {
     detached: [],
-    changes: [],
     transcript: [],
     document: [],
   };
@@ -210,12 +202,7 @@ export interface DiscussionState {
   selection: CodeSelection | null;
   threads: SelectionThread[];
   activeId: string | null;
-  reveal: RevealRequest | null;
 }
-
-export type RevealRequest =
-  | { kind: "github"; githubThreadId: string; nonce: number }
-  | { kind: "discussion"; id: string; nonce: number };
 
 export function captureCodeSelection(
   file: FilePatch,
@@ -336,10 +323,9 @@ export function discussionTurn(
 
 function mapThreadPosition(
   thread: SelectionThread,
-  position: MappedReviewThread | undefined,
-  snapshot: WorktreeSnapshot | null
+  position: MappedReviewThread | undefined
 ): SelectionThread {
-  if (!position || thread.status.kind === "unreadable" || thread.git.original.home.kind !== "worktree")
+  if (!position || thread.status.kind === "unreadable" || !thread.git.original.fullFile)
     return thread;
   if (position.status === "unavailable") {
     return {
@@ -348,31 +334,17 @@ function mapThreadPosition(
     };
   }
   const original = thread.git.original;
-  const file = original.fullFile
-    ? undefined
-    : snapshot?.files.find((f) =>
-        original.side === "old" ? f.oldPath === original.file.oldPath : f.newPath === original.path
-      );
   const outdated = position.status === "outdated";
   const anchor =
     outdated || position.startLine === null || position.line === null
       ? original
-      : {
-          ...original,
-          file: file ?? original.file,
-          path: file ? canonicalPath(file) : original.path,
-          startLine: position.startLine,
-          endLine: position.line,
-        };
-  const kind = outdated ? "outdated" : original.fullFile || (file && spanRows(file, anchor)) ? "inline" : "detached";
-  return { ...thread, anchor, status: { kind } };
+      : { ...original, startLine: position.startLine, endLine: position.line };
+  return { ...thread, anchor, status: { kind: outdated ? "outdated" : "inline" } };
 }
 
 export class SelectionDiscussions {
-  private state: DiscussionState = { selection: null, threads: [], activeId: null, reveal: null };
-  private snapshot: WorktreeSnapshot | null = null;
+  private state: DiscussionState = { selection: null, threads: [], activeId: null };
   private anchors: readonly ThreadAnchor[] = [];
-  private revealNonce = 0;
   private drafts = new Map<string, DiscussionDraft>();
   private listeners = new Set<() => void>();
 
@@ -406,8 +378,7 @@ export class SelectionDiscussions {
     anchor: CodeSelection,
     id: string,
     capture: ReviewAnchorIds,
-    links: readonly DiscussionLink[] = [],
-    entity?: CodeEntity
+    links: readonly DiscussionLink[] = []
   ): string {
     if (this.thread(id)) {
       this.publish({ ...this.state, activeId: id });
@@ -421,7 +392,6 @@ export class SelectionDiscussions {
       outdatedNoted: false,
       sessionId: null,
       links,
-      ...(entity && { entity }),
     };
     this.publishThreads([...this.state.threads, thread], { activeId: id });
     return id;
@@ -449,31 +419,14 @@ export class SelectionDiscussions {
     return thread;
   }
 
-  reopen(id: string | null, reveal = false) {
+  reopen(id: string | null) {
     const thread = this.state.threads.find((t) => t.id === id);
     if (id !== null && !thread) return;
-    const shown = reveal && thread && anchorsInChanges(thread.anchor);
     this.publish({
       ...this.state,
       activeId: id,
       selection: thread?.status.kind === "inline" ? thread.anchor : this.state.selection,
-      reveal: shown ? { kind: "discussion", id: thread.id, nonce: ++this.revealNonce } : this.state.reveal,
     });
-  }
-
-  threadFor(entity: CodeEntity): SelectionThread | undefined {
-    return this.state.threads.find((t) => t.entity && sameEntity(t.entity, entity));
-  }
-
-  revealGithub(githubThreadId: string) {
-    this.publish({
-      ...this.state,
-      reveal: { kind: "github", githubThreadId, nonce: ++this.revealNonce },
-    });
-  }
-
-  revealed(nonce: number) {
-    if (this.state.reveal?.nonce === nonce) this.publish({ ...this.state, reveal: null });
   }
 
   link(id: string, links: readonly DiscussionLink[]) {
@@ -482,10 +435,6 @@ export class SelectionDiscussions {
 
   unlink(id: string, link: DiscussionLink) {
     this.update(id, (t) => ({ ...t, links: t.links.filter((kept) => !sameLink(kept, link)) }));
-  }
-
-  linkedTo(githubThreadId: string): SelectionThread[] {
-    return this.state.threads.filter((t) => linksTo(t, githubThreadId));
   }
 
   draft(id: string): DiscussionDraft {
@@ -512,14 +461,13 @@ export class SelectionDiscussions {
     this.update(id, (t) => ({ ...t, sessionId, outdatedNoted: t.outdatedNoted || notedOutdated }));
   }
 
-  applyMappings(snapshot: WorktreeSnapshot | null, mappings: readonly MappedReviewThread[]) {
-    if (this.snapshot !== snapshot) return;
+  /** Places file discussions where Git found their lines. */
+  applyMappings(mappings: readonly MappedReviewThread[]) {
     const positions = new Map(mappings.map((row) => [row.threadId, row]));
-    this.publishThreads(this.state.threads.map((t) => mapThreadPosition(t, positions.get(t.id), snapshot)));
+    this.publishThreads(this.state.threads.map((t) => mapThreadPosition(t, positions.get(t.id))));
   }
 
   reconcile(snapshot: WorktreeSnapshot) {
-    this.snapshot = snapshot;
     const { selection } = this.state;
     if (selection?.home.kind !== "worktree" || selection.fullFile) return;
     const file = snapshot.files.find((f) => canonicalPath(f) === selection.path);

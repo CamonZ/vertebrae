@@ -8,7 +8,7 @@ import { branchLink } from "./githubPrQueries";
 import { queryClient } from "./queryClient";
 import { queryKeys } from "./queryKeys";
 
-export function githubReviewThreadsQuery(path: string, branch: string, pr: LinkedPr | null, force = false) {
+function githubReviewThreadsQuery(path: string, branch: string, pr: LinkedPr | null, force = false) {
   const repo = pr ? pr.owner + "/" + pr.repo : "";
   const number = pr?.number ?? 0;
   const queryKey = queryKeys.github.threads(path, branch, repo, number);

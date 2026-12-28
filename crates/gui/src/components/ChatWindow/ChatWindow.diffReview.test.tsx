@@ -1,14 +1,11 @@
-import { required } from "../../test/required";
 import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
-import { firePaneControl } from "../../test/paneControls";
-import { endPanelMotion } from "../../test/panelMotion";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { forwardRef, useImperativeHandle, type ReactNode } from "react";
 import { ChatWindow } from "./ChatWindow";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import { commands } from "../../bindings";
-import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import { filePatch, numbered } from "../thread/toolChange/diffPatchBuilder.test.helpers";
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -26,7 +23,6 @@ interface Annotated {
 const seen = vi.hoisted(() => ({
   scroll: vi.fn(),
   fileDiff: null as { lineAnnotations?: Annotated[] } | null,
-  items: [] as Array<{ id: string; annotations?: Annotated[] }>,
 }));
 
 vi.mock("@pierre/diffs/react", async (importOriginal) => {
@@ -38,27 +34,20 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
         items: Array<{ id: string; fileDiff: unknown; annotations?: Annotated[] }>;
         options?: { onGutterUtilityClick?: (range: unknown, context: unknown) => void };
         renderAnnotation?: (...args: unknown[]) => ReactNode;
-        renderCustomHeader?(item: unknown): ReactNode;
       },
       ref
     ) {
       useImperativeHandle(ref, () => ({ scrollTo: seen.scroll, getInstance: () => undefined }));
-      const inline = !props.renderCustomHeader;
-      if (inline) {
-        seen.fileDiff = { lineAnnotations: props.items[0]?.annotations };
-      } else {
-        seen.items = props.items;
-      }
+      seen.fileDiff = { lineAnnotations: props.items[0]?.annotations };
       return (
-        <div data-testid={inline ? "file-diff" : "code-view"}>
+        <div data-testid="file-diff">
           {props.items.map((item) => (
             <div key={item.id}>
-              {props.renderCustomHeader?.(item)}
               <button
                 type="button"
                 onClick={() => { props.options?.onGutterUtilityClick?.({ start: 6, end: 6, side: "additions" }, { item }); }}
               >
-                {inline ? "gutter file diff" : "gutter code view"}
+                gutter file diff
               </button>
               {item.annotations?.map((a) => (
                 <div key={a.lineNumber}>{props.renderAnnotation?.(a, item.fileDiff, item)}</div>
@@ -80,7 +69,6 @@ vi.mock("../../bindings", async () => {
       prewarmLocalChatSession: ok(false),
       releaseLocalChatStandby: ok(null),
       worktreeFileExists: ok(true),
-      listComparisonChoices: ok([]),
       loadWorktreeChanges: vi.fn(() => Promise.resolve({
         status: "ok",
         data: {
@@ -177,29 +165,26 @@ describe("ChatWindow diff review comments", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    seen.items = [];
     seen.fileDiff = null;
     useChatStore.setState({ sessions: {}, activeSessionId: null, paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null }, panelOpen: false });
   });
 
-  it("shares a tool-call comment with All Changes, then sends and clears it", async () => {
+  it("keeps a tool-call comment on its patch, then sends and clears it", async () => {
     seedSession();
-    render(<ChatWindow sessionId="test-session" />);
+    render(<ChatWindow sessionId="test-session" />, { wrapper: MemoryRouter });
     fireEvent.click(screen.getByRole("button", { name: /1 call for/ }));
     fireEvent.click(screen.getByRole("button", { name: /Raw arguments/ }));
     await addComment("gutter file diff", "Why X?");
 
     expect(screen.getByTestId("local-chat-pending-comments")).toHaveAttribute("aria-label", "1 comments queued for your reply");
 
-    firePaneControl("Changes");
-    await waitFor(() => { expect(seen.items).toHaveLength(1); });
     await waitFor(() => {
-      expect(required(seen.items[0]).annotations).toEqual([
+      expect(seen.fileDiff?.lineAnnotations).toEqual([
         { side: "additions", lineNumber: 6, metadata: { commentIds: [expect.any(String) as unknown], draft: false } },
       ]);
     });
+    expect(screen.getByText("Why X?")).toBeInTheDocument();
 
-    firePaneControl("Changes");
     fireEvent.click(screen.getByTitle("Start session"));
     await waitFor(() => {
       expect(mockedCommands.createLocalChatSession).toHaveBeenCalledWith(
@@ -209,59 +194,5 @@ describe("ChatWindow diff review comments", () => {
       );
     });
     await waitFor(() => { expect(screen.queryByTestId("local-chat-pending-comments")).toBeNull(); });
-  });
-
-  it("writes a comment in All Changes, shows it inline, and navigates back from its chip", async () => {
-    seedSession();
-    render(<ChatWindow sessionId="test-session" />);
-    fireEvent.click(screen.getByRole("button", { name: /1 call for/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Raw arguments/ }));
-    firePaneControl("Changes");
-    await waitFor(() => { expect(seen.items).toHaveLength(1); });
-    await addComment("gutter code view", "Rename X");
-    expect(required(seen.items[0]).annotations).toHaveLength(1);
-
-    firePaneControl("Changes");
-    endPanelMotion();
-    await waitFor(() => {
-      expect(seen.fileDiff?.lineAnnotations).toEqual([
-        { side: "additions", lineNumber: 6, metadata: { commentIds: [expect.any(String) as unknown], draft: false } },
-      ]);
-    });
-    expect(screen.getByText("Rename X")).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId("local-chat-comment-icon-1"));
-    expect(screen.getByRole("button", { name: "Changes" })).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("marks an All Changes comment outdated when the patch changes on refresh", async () => {
-    seedSession();
-    render(<ChatWindow sessionId="test-session" />);
-    firePaneControl("Changes");
-    await waitFor(() => { expect(seen.items).toHaveLength(1); });
-    await addComment("gutter code view", "Rename X");
-
-    const moved = filePatch({ path: "f.ts", before: BASE, after: ["top", ...WITH_X] });
-    mockedCommands.loadWorktreeChanges.mockResolvedValueOnce({
-      status: "ok",
-      data: {
-        base_branch: null,
-        base_unavailable: null,
-        comparison: { base_commit: "base-sha", selected_base_commit: "base-sha", target_commit: "head-sha", working_tree: true, merge_base: true },
-        totals: { additions: 2, deletions: 2, binary_files: 0 },
-        files: [{ path: "f.ts", old_path: null, status: "modified", marker: null, totals: { additions: 1, deletions: 1, binary_files: 0 }, patch: moved }],
-      },
-    });
-
-    const side = screen.getByRole("complementary", { name: "Side column" });
-    const refresh = focusedPaletteScopes(within(side).getByRole("region", { name: "Worktree changes" }))
-      .contexts.find((s) => s.id === "changes")?.items.find((i) => i.label === "Refresh changes");
-    await act(async () => { await required(refresh).run(); });
-
-    await waitFor(() => { expect(screen.getByText("outdated")).toBeInTheDocument(); });
-    firePaneControl("Changes");
-    endPanelMotion();
-    fireEvent.click(screen.getByTestId("local-chat-comment-icon-1"));
-    expect(screen.getByTestId("local-chat-comment-popover")).toHaveTextContent("outdated");
   });
 });

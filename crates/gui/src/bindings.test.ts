@@ -14,9 +14,8 @@ describe("bindings desktop-shell and local-server adapters", () => {
     resetLocalServerClientForTests();
   });
 
-  it("exposes all four Proxy-backed Tauri events on the merged events object", () => {
+  it("exposes the Proxy-backed Tauri events on the merged events object", () => {
     expect(typeof events.localBackendProgressEvent.listen).toBe("function");
-    expect(typeof events.reviewStoryProgress.listen).toBe("function");
     expect(typeof events.vertebraeModelSnapshot.listen).toBe("function");
     expect(typeof events.worktreeChangedEvent.listen).toBe("function");
   });
@@ -195,7 +194,7 @@ describe("bindings desktop-shell and local-server adapters", () => {
       fetchMock as unknown as typeof fetch,
     );
 
-    const parsed = await commands.getGithubPr("/tmp/repo", "main", null, 1);
+    const parsed = await commands.getGithubPrReviewThreads("/tmp/repo", "main", "o/r", 1, null);
     expect(parsed).toEqual({
       status: "error",
       error: {
@@ -210,7 +209,7 @@ describe("bindings desktop-shell and local-server adapters", () => {
       expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
     }
 
-    const fallback = await commands.getGithubPr("/tmp/repo", "main", null, 1);
+    const fallback = await commands.getGithubPrReviewThreads("/tmp/repo", "main", "o/r", 1, null);
     expect(fallback).toEqual({
       status: "error",
       error: {

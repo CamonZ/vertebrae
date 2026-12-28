@@ -6,7 +6,6 @@ import {
   useRef,
   type RefObject,
 } from "react";
-import { commands } from "../../bindings";
 import {
   openingSection,
   type SideColumnView,
@@ -30,7 +29,6 @@ export function useChatSideColumn({
   sessionId,
   view,
   worktreePath,
-  isMainCheckout,
   counts,
   register,
   panel,
@@ -43,21 +41,19 @@ export function useChatSideColumn({
   sessionId: string;
   /** The chat's column in the store (`useSideColumnView`). */
   view: SideColumnView;
-  /** The checkout Changes would show; Changes is unavailable without one. */
+  /** The checkout Files would show; Files is unavailable without one. */
   worktreePath: string | null | undefined;
-  /** The main checkout's Changes compares other refs, so it opens clean. */
-  isMainCheckout: boolean;
   /** What each section holds; null while it is not known yet. */
   counts: SideCounts;
   /** Hands ⌘⇧B and ⌃⌘1–3 the controls while this chat is in front. */
   register?: (controls: SideColumnControls | null) => void;
   /** The column; a section shown by a user action takes the keyboard. */
   panel: RefObject<HTMLElement | null>;
-  /** The foreground pane; a check that lands after it changed is dropped. */
+  /** The foreground pane. */
   active: boolean;
   /** Source evidence holds the column's slot meanwhile. */
   evidenceShown: boolean;
-  /** Leaving Changes with unsaved documents: ask about these first. */
+  /** Leaving Files with unsaved documents: ask about these first. */
   onDirty(paths: string[]): void;
   /** The column is about to close. */
   onClose(): void;
@@ -66,10 +62,10 @@ export function useChatSideColumn({
 }) {
   const show = useUIStore((state) => state.show);
   const close = useUIStore((state) => state.closeColumn);
-  const changesShown =
-    view.open && view.section === "changes" && !!worktreePath;
+  const filesShown =
+    view.open && view.section === "files" && !!worktreePath;
   const shownSection: SideSection | null =
-    view.open && !evidenceShown && (view.section !== "changes" || changesShown)
+    view.open && !evidenceShown && (view.section !== "files" || filesShown)
       ? view.section
       : null;
 
@@ -80,17 +76,17 @@ export function useChatSideColumn({
   const panelSection = shownSection ?? (presence.mounted ? view.section : null);
 
   const available = useCallback(
-    (section: SideSection) => section !== "changes" || !!worktreePath,
+    (section: SideSection) => section !== "files" || !!worktreePath,
     [worktreePath]
   );
 
   /** Close the column; open documents with unsaved edits ask first. */
   const requestClose = useCallback(() => {
-    const dirty = changesShown && worktreePath ? dirtyPaths(worktreePath) : [];
+    const dirty = filesShown && worktreePath ? dirtyPaths(worktreePath) : [];
     if (dirty.length) { onDirty(dirty); return; }
     onClose();
     close(sessionId);
-  }, [changesShown, worktreePath, onDirty, onClose, close, sessionId]);
+  }, [filesShown, worktreePath, onDirty, onClose, close, sessionId]);
 
   /** Keys go to the shown section's content once it is on screen. */
   const focusSection = useCallback(
@@ -124,63 +120,12 @@ export function useChatSideColumn({
     [shownSection, requestClose, select]
   );
 
-  // A worktree check that lands after the chat left the foreground (or
-  // unmounted, as hidden tabs do) is dropped.
-  const pendingCheck = useRef(false);
-  const inFront = useRef(active);
-  useEffect(() => {
-    inFront.current = active;
-    return () => {
-      inFront.current = false;
-    };
-  }, [active]);
-  /**
-   * ⌘⇧B on a chat with nothing to show yet: check its worktree on demand,
-   * including committed branch changes against the same default baseline as
-   * the Changes view, and open Changes when there are any.
-   */
-  const openChangesIfAny = useCallback((): boolean => {
-    if (!worktreePath) return false;
-    if (isMainCheckout) {
-      select("changes", true);
-      return true;
-    }
-    if (pendingCheck.current) return true;
-    pendingCheck.current = true;
-    const comparison = {
-      base: null,
-      target: { kind: "working_tree" as const },
-      merge_base: true,
-    };
-    void commands
-      .loadWorktreeChanges(worktreePath, comparison)
-      .then((result) => {
-        if (
-          inFront.current &&
-          result.status === "ok" &&
-          result.data.files.length > 0
-        ) {
-          show(sessionId, "changes");
-          focusSection();
-        }
-      })
-      .catch(() => {
-        // A failed check cannot establish that this worktree has changes.
-      })
-      .finally(() => {
-        pendingCheck.current = false;
-      });
-    return true;
-  }, [worktreePath, isMainCheckout, select, show, sessionId, focusSection]);
-
   /** ⌘⇧B: close the column, or open it where it was or on content. */
   const toggleColumn = useCallback((): boolean => {
     if (shownSection) {
       requestClose();
       return true;
     }
-    const hasContent = Object.values(counts).some((count) => (count ?? 0) > 0);
-    if (!view.section && !hasContent) return openChangesIfAny();
     const section = openingSection(view.section, counts, available);
     if (!section) return false;
     select(section, true);
@@ -192,7 +137,6 @@ export function useChatSideColumn({
     available,
     requestClose,
     select,
-    openChangesIfAny,
   ]);
 
   /** ⌃⌘1–3: a header toggle from the keyboard. */
@@ -253,7 +197,7 @@ export function useChatSideColumn({
   }, [register, active, toggleColumn, toggleSection, leaveExpanded]);
 
   return {
-    changesShown,
+    filesShown,
     shownSection,
     panelSection,
     panelMotion: presence.motionProps,

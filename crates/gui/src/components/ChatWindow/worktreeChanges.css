@@ -1,4 +1,4 @@
-/* The explorer is one tonal step above the Changes well: no border, no
+/* The explorer is one tonal step above the diff well: no border, no
    shadow (DESIGN.md surface roles). */
 .changes-files-panel {
   display: flex;
@@ -25,6 +25,13 @@
   border-bottom: 1px solid var(--color-line);
 }
 
+.files-tree-title {
+  flex: 1;
+  min-width: 0;
+  font: 500 var(--text-secondary)/1.4 var(--font-sans);
+  color: var(--color-fg-soft);
+}
+
 .is-collapsed .changes-files-header {
   justify-content: center;
   padding: 4px;
@@ -43,8 +50,6 @@
 /* Icon and small text buttons are raised controls: the stronger hover. */
 .changes-files-toggle,
 .changes-tab-close,
-.changes-open-button,
-.changes-viewed-button,
 .document-save,
 .document-conflict button {
   transition:
@@ -179,12 +184,6 @@
   font-size: var(--text-secondary);
 }
 
-.changes-modes {
-  flex: 1;
-  align-self: stretch;
-  border-bottom: 0;
-}
-
 .changes-file-item {
   display: flex;
   align-items: center;
@@ -223,22 +222,13 @@
   flex-basis: 100%;
 }
 
-.changes-tab-close,
-.changes-open-button,
-.changes-viewed-button {
+.changes-tab-close {
   display: grid;
   place-items: center;
   flex-shrink: 0;
   border-radius: var(--radius-md);
   color: var(--color-fg-mute);
   cursor: pointer;
-}
-
-/* Ghost buttons in the diff heading: no outline until hovered. */
-.changes-open-button,
-.changes-viewed-button {
-  padding: 2px 8px;
-  font: 500 var(--text-secondary)/1.4 var(--font-sans);
 }
 
 /* Open in an external editor sits among them (and in the document toolbar)
@@ -250,15 +240,7 @@
   font: 500 var(--text-secondary)/1.4 var(--font-sans);
 }
 
-/* Viewed is status, not an action: a quiet 10% tint when set. */
-.changes-viewed-button[aria-pressed="true"] {
-  background: color-mix(in oklch, var(--color-ok) 10%, transparent);
-  color: var(--color-ok);
-}
-
 .changes-tab-close:hover,
-.changes-open-button:hover,
-.changes-viewed-button:hover,
 .document-save:hover:not(:disabled),
 .document-conflict button:hover:not(:disabled) {
   background: var(--color-bg-hover-raised);
@@ -389,13 +371,6 @@
   color: var(--color-accent);
 }
 
-/* View toggles (Unified/Split, Diff/File) take the workspace tab treatment
-   (workspaceTabs.css); inline in a toolbar they drop the strip's rule. */
-.document-views.workspace-tabs {
-  align-self: stretch;
-  border-bottom: 0;
-}
-
 .document-save {
   padding: 2px 8px;
   border-radius: var(--radius-md);
@@ -503,176 +478,6 @@
   flex-wrap: wrap;
 }
 
-.changes-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-1);
-  font-family: var(--font-sans);
-}
-
-.changes-totals {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 12px;
-  font-size: var(--text-content);
-  font-weight: 600;
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
-}
-
-.changes-total-files {
-  color: var(--color-fg);
-}
-
-.changes-total-files > span {
-  font-weight: 400;
-  color: var(--color-fg-soft);
-}
-
-.changes-total-added {
-  color: var(--color-ok);
-}
-
-.changes-total-deleted {
-  color: var(--color-err);
-}
-
-.changes-total-viewed,
-.changes-total-binary {
-  font-size: var(--text-secondary);
-  font-weight: 400;
-  color: var(--color-fg-soft);
-}
-
-.changes-summary-note {
-  font-size: var(--text-secondary);
-  line-height: 1.5;
-  color: var(--color-fg-soft);
-}
-
-.changes-reading {
-  margin-left: auto;
-}
-
-/* A band of the Changes column: natural height, never sharing the space the
-   diff workspace fills. */
-.changes-comparison-controls {
-  display: flex;
-  flex: none;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.changes-comparison-controls label {
-  display: grid;
-  /* Selects size to their content (min 140px); the toolbar wraps instead of
-     truncating "master (default)". */
-  grid-template-columns: auto minmax(140px, 1fr);
-  flex: 1 1 260px;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-secondary);
-}
-
-.comparison-select {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-1);
-  font: 400 var(--text-content)/1.4 var(--font-sans);
-  color: var(--color-fg);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease);
-}
-
-.comparison-select-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.comparison-select-caret {
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  margin: -3px 2px 0;
-  border-right: 1px solid var(--color-fg-mute);
-  border-bottom: 1px solid var(--color-fg-mute);
-  transform: rotate(45deg);
-}
-
-.comparison-select:hover,
-.comparison-select[aria-expanded="true"] {
-  background: var(--color-bg-hover-raised);
-}
-
-.comparison-select[aria-expanded="true"] {
-  border-color: var(--color-fg-mute);
-}
-
-/* The base/compare menus float above the panel: the float layer
-   (DESIGN.md), whose --shadow-2 carries the hairline ring. */
-.comparison-options {
-  z-index: 1000;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 4px;
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  box-shadow:
-    var(--shadow-2),
-    inset 0 1px 0 var(--edge-lit);
-  font: 400 var(--text-content)/1.5 var(--font-sans);
-  color: var(--color-fg);
-}
-
-.comparison-option {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 7px 8px;
-  border-radius: var(--radius-md);
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.comparison-option[data-focused="true"] {
-  background: var(--color-selection);
-}
-
-.comparison-option[aria-selected="true"] {
-  font-weight: 500;
-}
-
-.comparison-option[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.comparison-option-check {
-  width: 14px;
-  flex-shrink: 0;
-  color: var(--color-fg-soft);
-}
-
 /* The custom header remains inside Pierre's sticky, virtualized file heading. */
 .changes-diff-heading {
   display: flex;
@@ -717,12 +522,6 @@
   user-select: text;
 }
 
-.comparison-filter {
-  padding: 4px 8px;
-  color: var(--color-fg-soft);
-  overflow-wrap: anywhere;
-}
-
 @container changes-diff (max-width: 230px) {
   .changes-diff-heading {
     gap: 2px 4px;
@@ -749,18 +548,6 @@
   }
 }
 
-.changes-keyboard-region {
-  container: changes-pane / inline-size;
-}
-
-@container changes-pane (max-width: 300px) {
-  .changes-comparison-controls label {
-    grid-template-columns: minmax(0, 1fr);
-    flex-basis: 0;
-    gap: 2px;
-  }
-}
-
 /* The line selection is the keyboard cursor: an accent bar while focused. */
 .diff-line-cursor-host:focus {
   --diff-line-cursor: var(--color-accent);
@@ -771,7 +558,7 @@
   --focus-overlay-inset: 0 8px 0 0;
 }
 
-/* The Changes focus edge spans the whole panel, scrollbar included, so the
+/* The diff's focus edge spans the whole pane, scrollbar included, so the
    track doesn't read as a strip outside the focused area. */
 .diff-line-cursor-host--changes {
   position: relative;
@@ -982,63 +769,13 @@ button.semantic-chip--moved:hover {
   white-space: nowrap;
 }
 
-.semantic-relations,
-.semantic-relations-status {
-  background: var(--color-bg-1);
-  color: var(--color-fg-mute);
-  font: var(--text-meta)/1.5 var(--font-sans);
-  padding: 4px 12px;
-}
-
-.semantic-relations {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  gap: 4px 8px;
-}
-
-.semantic-relations-list {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
-  padding-block-start: 4px;
-}
-
-.semantic-relations button,
-.semantic-relations summary {
-  cursor: pointer;
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-
-.semantic-relations button {
-  color: var(--color-fg-soft);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.semantic-relations :is(button, summary):hover {
-  color: var(--color-fg);
-}
-
-/* An empty comparison centres the side column's empty state in the pane. */
-.changes-empty {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .changes-files-toggle,
   .changes-tab-close,
-  .changes-open-button,
-  .changes-viewed-button,
   .document-save,
   .document-conflict button,
   .changes-file-row,
-  .files-tree-row,
-  .comparison-select {
+  .files-tree-row {
     transition: none;
   }
 }

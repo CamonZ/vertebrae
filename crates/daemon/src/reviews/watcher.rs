@@ -3,7 +3,7 @@
 //!
 //! Commits, rebases, base updates and worktrees that come or go are polled
 //! for: each look reads a few refs per project. Edits come from the file
-//! watcher the Changes view uses.
+//! watcher a chat's Files section uses.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -11,7 +11,7 @@ import { safeMs } from "./timeUtils";
 export interface TaskChat {
   sessionId: string;
   attention: ChatAttention;
-  hasOwnWorktree: boolean;
+  hasBranch: boolean;
 }
 
 export interface TaskEvidence {
@@ -137,14 +137,14 @@ const CHAT_FALLBACK_REASONS: Partial<Record<ChatAttentionState, string>> = {
   "your-turn": "The agent finished its turn",
 };
 
-function chatSignal({ sessionId, attention, hasOwnWorktree }: TaskChat): Signal {
+function chatSignal({ sessionId, attention, hasBranch }: TaskChat): Signal {
   const { state, since } = attention;
   if (state === "running") return { state, since, need: null, fromRun: false };
 
   const reason = attention.reason ?? CHAT_FALLBACK_REASONS[state];
   if (!reason) return IDLE;
 
-  const kind = state === "your-turn" && hasOwnWorktree ? "review-changes" : "open-chat";
+  const kind = state === "your-turn" && hasBranch ? "review-changes" : "open-chat";
   return needSignal(state, { reason, since, action: { kind, sessionId } }, false);
 }
 

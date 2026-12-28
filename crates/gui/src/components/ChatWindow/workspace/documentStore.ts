@@ -1,20 +1,11 @@
 import { create } from "zustand";
 import { commands, type FileBody } from "../../../bindings";
 
-export type DocumentView = "file" | "diff";
-
 /** A file side as last read; `error` is a failed command, not a file state. */
 export type Body =
   | { kind: "loading" }
   | FileBody
   | { kind: "error"; message: string };
-
-export interface Baseline {
-  /** Baseline selection, source path and changes generation it was read for. */
-  key: string;
-  identity: string;
-  body: Body;
-}
 
 export interface WorktreeDocument {
   path: string;
@@ -23,8 +14,6 @@ export interface WorktreeDocument {
   draft: string | null;
   /** Remounts the editor with the current contents when bumped. */
   seed: number;
-  view: DocumentView;
-  baseline: Baseline | null;
   /**
    * A save found the disk past the revision this draft was read from.
    * `revision` is the current one, absent when the file is gone or no longer
@@ -60,8 +49,12 @@ const EMPTY: Workspace = { order: [], active: null, documents: {} };
 let tokenSequence = 0;
 const nextToken = () => ++tokenSequence;
 
+export function workspaceIn({ workspaces }: DocumentStore, worktree: string): Workspace {
+  return workspaces[worktree] ?? EMPTY;
+}
+
 export function workspaceOf(worktree: string): Workspace {
-  return useDocumentStore.getState().workspaces[worktree] ?? EMPTY;
+  return workspaceIn(useDocumentStore.getState(), worktree);
 }
 
 export function documentOf(
@@ -152,8 +145,7 @@ export async function loadDocument(
 /** Open (or focus) a document; it stays open until explicitly closed. */
 export function openDocument(
   worktree: string,
-  path: string,
-  view: DocumentView
+  path: string
 ): void {
   const existing = documentOf(worktree, path);
   updateWorkspace(worktree, (workspace) => ({
@@ -168,8 +160,6 @@ export function openDocument(
             disk: { kind: "loading" },
             draft: null,
             seed: 0,
-            view,
-            baseline: null,
             conflict: null,
             saving: false,
             saveError: null,
@@ -178,7 +168,6 @@ export function openDocument(
         },
   }));
   if (!existing) void loadDocument(worktree, path);
-  else if (existing.view !== view) setView(worktree, path, view);
 }
 
 export function activate(worktree: string, path: string | null): void {
@@ -215,62 +204,6 @@ export function setDraft(worktree: string, path: string, text: string): void {
         : text,
     saveError: null,
   }));
-}
-
-export function setView(
-  worktree: string,
-  path: string,
-  view: DocumentView
-): void {
-  updateDocument(worktree, path, (document) =>
-    document.view === view ? {} : { view, seed: document.seed + 1 }
-  );
-}
-
-/** Read the baseline side of a diff once per baseline key. */
-export async function loadBaseline(
-  worktree: string,
-  path: string,
-  sourcePath: string,
-  commit: string,
-  key: string
-): Promise<void> {
-  const document = documentOf(worktree, path);
-  if (!document || document.baseline?.key === key) return;
-  const identity = JSON.stringify([commit, sourcePath]);
-  const previous =
-    document.baseline?.identity === identity
-      ? document.baseline.body
-      : undefined;
-  // Hide the previous side until the requested commit has been read.
-  updateDocument(worktree, path, () => ({
-    baseline: { key, identity, body: previous ?? { kind: "loading" } },
-  }));
-  let body: Body;
-  try {
-    const result = await commands.readWorktreeBaselineFile(
-      worktree,
-      sourcePath,
-      commit
-    );
-    body =
-      result.status === "ok"
-        ? result.data
-        : { kind: "error", message: result.error.message };
-  } catch (error) {
-    body = { kind: "error", message: message(error) };
-  }
-  updateDocument(worktree, path, (current) => {
-    if (current.baseline?.key !== key) return {};
-    const unchanged =
-      previous?.kind === body.kind &&
-      (body.kind !== "text" ||
-        (previous.kind === "text" && previous.revision === body.revision));
-    // Remount the diff editor only when the baseline it shows changed.
-    return unchanged
-      ? { baseline: { key, identity, body } }
-      : { baseline: { key, identity, body }, seed: current.seed + 1 };
-  });
 }
 
 async function write(

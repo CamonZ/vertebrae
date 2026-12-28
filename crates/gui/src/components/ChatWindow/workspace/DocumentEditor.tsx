@@ -4,7 +4,6 @@ import {
 } from "./useFullFileDiscussion";
 import type { FullFileSource } from "../selectionDiscussions";
 import type { ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
-import type { DiffPreferences } from "../../../utils/codeAppearance";
 import {
   useCallback,
   useEffect,
@@ -14,23 +13,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  DIFFS_TAG_NAME,
-  parseDiffFromFile,
-  type FileContents,
-} from "@pierre/diffs";
+import { DIFFS_TAG_NAME, type FileContents } from "@pierre/diffs";
 import { Editor } from "@pierre/diffs/edit";
 import {
   EditProvider,
   File,
-  FileDiff,
   WorkerPoolContext,
   type EditorFactory,
 } from "@pierre/diffs/react";
-import {
-  usePierreDiffOptions,
-  usePierreThemeOptions,
-} from "../../../hooks/useCodeAppearance";
+import { usePierreThemeOptions } from "../../../hooks/useCodeAppearance";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../../thread/toolChange/diffCursor";
 import { diffWorkerPool } from "../../thread/toolChange/diffWorkerPool";
 
@@ -44,22 +35,14 @@ const createEditor: EditorFactory<ReviewAnnotation, undefined> = (
 
 export interface DocumentEditorProps {
   path: string;
-  view: "file" | "diff";
-  /** Working contents at mount; `null` for a deleted file's diff. */
+  /** Contents at mount. */
   contents: string | null;
-  /** Baseline contents for the diff; `null` when the file is new. */
-  baseline: string | null;
-  onChange(text: string): void;
-  readOnly?: boolean;
+  onChange: (text: string) => void;
   discussionSource?: FullFileSource;
   focusCursor?(cursor: HTMLElement): void;
   displayedText?: string | null;
   dirty?: boolean;
-  diffStyle?: DiffPreferences["diffStyle"];
-  /**
-   * File view only: lines to select, and to scroll to once rendered unless
-   * already `scrolled`.
-   */
+  /** Lines to select, and to scroll to once rendered unless already `scrolled`. */
   reveal?: {
     line: number;
     endLine: number;
@@ -103,42 +86,27 @@ function scrollDocumentLine(
 const REVEAL_TIMEOUT_MS = 15_000;
 
 /**
- * Edit one document as a full file or as a diff against its complete
- * baseline. The parent remounts this component to apply new contents, so
+ * Edit one document as a full file. The parent remounts this component to apply new contents, so
  * the editor's own document is never fed back while it is being edited.
  * Loaded lazily so Pierre stays out of the main chunk.
  */
 export default function DocumentEditor({
   path,
-  view,
   contents,
-  baseline,
   onChange,
-  readOnly = false,
   discussionSource,
   focusCursor,
   displayedText,
   dirty = false,
-  diffStyle,
   reveal,
   onRevealed,
 }: DocumentEditorProps): ReactNode {
   const fileOptions = usePierreThemeOptions();
-  const preferences = usePierreDiffOptions();
-  const diffOptions = useMemo(
-    () => ({ ...preferences, ...(diffStyle ? { diffStyle } : {}) }),
-    [preferences, diffStyle]
-  );
 
   // Captured at mount: later prop changes arrive through a remount.
-  const [[file, fileDiff]] = useState(() => {
-    const working: FileContents | null =
-      contents == null ? null : { name: path, contents };
-    if (view === "file") return [working, null] as const;
-    const old: FileContents | null =
-      baseline == null ? null : { name: path, contents: baseline };
-    return [working, parseDiffFromFile(old, working)] as const;
-  });
+  const [file] = useState<FileContents | null>(() =>
+    contents == null ? null : { name: path, contents }
+  );
 
   const editChange = useRef(onChange);
   editChange.current = onChange;
@@ -198,10 +166,9 @@ export default function DocumentEditor({
     : fileOptions;
 
   // Pierre renders lines asynchronously into its shadow root; scroll once the
-  // first revealed line exists. A remount after the scroll (a save, a view
-  // change) keeps the selection without scrolling back.
+  // first revealed line exists. A remount after the scroll (a save) keeps the selection without scrolling back.
   useEffect(() => {
-    if (!revealPending || revealLine === undefined || view !== "file") return;
+    if (!revealPending || revealLine === undefined) return;
     let frame = 0;
     const deadline = performance.now() + REVEAL_TIMEOUT_MS;
     const scroll = () => {
@@ -212,20 +179,12 @@ export default function DocumentEditor({
     };
     scroll();
     return () => { cancelAnimationFrame(frame); };
-  }, [view, revealPending, revealLine, revealNonce]);
+  }, [revealPending, revealLine, revealNonce]);
 
   return (
     <WorkerPoolContext.Provider value={diffWorkerPool}>
       <EditProvider createEditor={createEditor}>
-        {fileDiff ? (
-          <FileDiff
-            fileDiff={fileDiff}
-            options={diffOptions}
-            edit={!readOnly && file != null}
-            onEditChange={onEditChange}
-            onEditComplete={acceptEdit}
-          />
-        ) : file ? (
+        {file && (
           <div
             ref={setHost}
             className={
@@ -262,13 +221,13 @@ export default function DocumentEditor({
                 renderAnnotation={
                   discussion.enabled ? discussion.renderAnnotation : undefined
                 }
-                edit={!readOnly}
+                edit
                 onEditChange={onEditChange}
                 onEditComplete={acceptEdit}
               />
             </div>
           </div>
-        ) : null}
+        )}
       </EditProvider>
     </WorkerPoolContext.Provider>
   );

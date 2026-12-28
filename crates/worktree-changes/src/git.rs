@@ -26,7 +26,7 @@ pub struct Limits {
     pub status_entries: usize,
     /// Largest patch text of one annotation.
     pub patch_bytes: usize,
-    /// Optional per-file patch cap used by the Changes view.
+    /// Optional per-file patch cap used by comparisons.
     pub file_patch_bytes: Option<usize>,
 }
 

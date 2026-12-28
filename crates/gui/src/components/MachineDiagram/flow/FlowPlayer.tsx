@@ -134,7 +134,7 @@ function useWidth(el: HTMLElement | null): number {
  * player floats centred over its foot: the transport, a hairline with one
  * dot per beat over it (paused by default), and the current beat's note over
  * that, which can be hidden. Story evidence and inspectors occupy the left panel.
- * The right side stays clear for the changes view. Beat and frame stepping, optional playback at a chosen speed, an
+ * The right side stays clear for the change list. Beat and frame stepping, optional playback at a chosen speed, an
  * arrangement selector (Before/After, or options A, B…) that keeps the beat
  * — or, for a migration told in phases, a phase strip, the story itself
  * moving the diagram from phase to phase —, hover/focus on a part to inspect its state and

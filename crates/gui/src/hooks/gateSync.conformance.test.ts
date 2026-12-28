@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun } from "../bindings";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { lookupChat, useChatStore } from "../stores/chatStore";
-import { deferred } from "../test/digDeeperFixture";
+import { deferred } from "../test/deferred";
 import { saveTrace, type Observation } from "../test/modelTrace";
 import { required } from "../test/required";
 import { syncGateChatsForRun } from "./useGateChatSync";

@@ -2,6 +2,7 @@ import { useUIStore } from "../../stores/uiStore";
 import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, act, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { ChatWindowManager } from "./ChatWindowManager";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
@@ -120,7 +121,7 @@ describe("ChatWindowManager", () => {
       paneLayout: { order: [{ id: "pane-s1", sessionId: "s1" }], activeId: "pane-s1" },
       panelOpen: true,
     });
-    render(<ChatWindowManager />);
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
 
     const panel = screen.getByTestId("chat-window-manager");
     expect(screen.getByTestId("chat-resize-handle")).toHaveAttribute("aria-valuenow", "384");
@@ -139,7 +140,7 @@ describe("ChatWindowManager", () => {
     vi.stubGlobal("innerWidth", 1800);
     useChatStore.setState({ panelOpen: true });
     act(() => { setConversationScope("all"); });
-    render(<ChatWindowManager />);
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
 
     expect(screen.getByTestId("chat-empty-workspace")).toHaveTextContent("No conversation open");
     expect(screen.queryByTestId("local-chat-mini-panel")).not.toBeInTheDocument();
@@ -163,7 +164,7 @@ describe("ChatWindowManager", () => {
     const second = useChatStore.getState().startFreshSessionInNewTab("Task Two");
     const third = useChatStore.getState().startFreshSessionInNewTab("Task Three");
 
-    render(<ChatWindowManager />);
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
 
     fireEvent.keyDown(window, { key: "¡", code: "Digit1", metaKey: true, altKey: true });
@@ -188,7 +189,7 @@ describe("ChatWindowManager", () => {
 
   it("toggles chat keyboard shortcut hints with Cmd+Shift+Slash", () => {
     useChatStore.getState().openSession("Task One");
-    render(<ChatWindowManager />);
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
 
     fireEvent.keyDown(window, { key: "/", metaKey: true, shiftKey: true });
     expect(screen.getByRole("dialog", { name: "Chat keyboard shortcuts" })).toBeInTheDocument();
@@ -207,7 +208,7 @@ describe("ChatWindowManager", () => {
     useChatStore.getState().addMessage(id, { kind: "user", text: "live question", timestamp: "2026-01-01T00:00:00Z" });
     useChatStore.getState().setBackendSessionId(id, "live-backend-session");
 
-    render(<ChatWindowManager />);
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     await user.click(await screen.findByLabelText("Delete local chat Live Task"));
 
@@ -227,7 +228,8 @@ describe("ChatWindowManager", () => {
       <>
         <button type="button">Outside chat</button>
         <ChatWindowManager />
-      </>
+      </>,
+      { wrapper: MemoryRouter }
     );
     const composer = screen.getByTestId("local-chat-composer");
     fireEvent.change(composer, { target: { value: "keep this draft" } });
@@ -244,7 +246,7 @@ describe("ChatWindowManager", () => {
 
   it("opens the active pane's find bar with Cmd+F and closes it with Escape", async () => {
     useChatStore.getState().openSession("Find chat", "/test/project");
-    render(<ChatWindowManager />);
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
 
     fireEvent.keyDown(window, { key: "f", code: "KeyF", metaKey: true });
     const input = await screen.findByTestId("pane-find-input");

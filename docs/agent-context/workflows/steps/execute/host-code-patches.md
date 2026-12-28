@@ -1,6 +1,6 @@
 # Hunk patches and hints
 
-Purpose: hand an agent the text of a branch's hunks, bounded, with the classifier hints the GUI gives a review story.
+Purpose: hand an agent the text of a branch's hunks, bounded, with the hints the code classifier gives each hunk.
 Use this when: a review or story step needs hunk diffs or hints without shelling out to `git diff` or re-parsing patches.
 
 `vtb::code::split_changes` takes the options in
@@ -14,7 +14,7 @@ By default a split returns no file contents or hunk text. With
   its rows (a new file's piece is its own one-hunk patch), cut to at most
   `max_patch_bytes` bytes without splitting a UTF-8 character.
 - `cut_short`: `true` when `patch` is shorter than the hunk.
-- `hints`: the classifier hints the GUI gives a review story for this hunk,
+- `hints`: the classifier hints for this hunk,
   such as `hunk_doing=plumbing, s5_2_shared_global_state`, read from the
   ticket's `code-scores` artifact for the units this split cut; `()` when the
   split has no ticket, the artifact is missing or from another model, or none

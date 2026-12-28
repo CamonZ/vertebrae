@@ -1,51 +1,3 @@
-/* The review story in the hunk walk: its controls above the step, then
-   what the story says about the step. The why line reads as the step's
-   lead; everything else is quiet. */
-.review-story-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  width: 100%;
-}
-
-.review-story-save {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.review-story-save input {
-  width: 14ch;
-  height: 26px;
-}
-
-.review-story-note,
-.review-story-count {
-  margin: 0;
-  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
-  color: var(--color-fg-soft);
-}
-
-.review-story-provenance {
-  margin-left: auto;
-}
-
-.review-story-note:empty {
-  display: none;
-}
-
-.review-story-count {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.review-story-error {
-  margin: 0;
-  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
-  color: var(--color-err);
-}
-
 .review-story-lead {
   display: flex;
   flex-direction: column;
@@ -172,47 +124,6 @@
   font: 500 var(--text-meta) / 1.5 var(--font-sans);
   color: var(--color-warn-fg);
   white-space: nowrap;
-}
-
-/* While the model writes: what it was given, how long it has taken and
-   what it is doing now, on one line that truncates the activity. */
-.review-story-status {
-  flex-basis: 100%;
-  min-width: 0;
-}
-
-.review-story-status:empty {
-  display: none;
-}
-
-.review-story-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
-  color: var(--color-fg-soft);
-}
-
-.review-story-progress-spinner {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  color: var(--color-accent);
-}
-
-.review-story-progress-what {
-  flex: none;
-  color: var(--color-fg);
-}
-
-.review-story-progress-now {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  color: var(--color-fg-mute);
 }
 
 /* The sidebar's queue in the story's order. The outline (the story's

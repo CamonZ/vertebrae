@@ -135,19 +135,6 @@
   color: var(--color-accent);
 }
 
-.selection-mini-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.selection-mini-link:hover {
-  text-decoration: underline;
-}
-
 .side-discussion-row[data-private] svg {
   flex: none;
   color: var(--color-accent);
@@ -411,7 +398,7 @@ button:has(> .selection-chip-label) {
   color: var(--color-fg);
 }
 
-/* A chat's side column (db5160ff): Changes · Discussions · Background tasks. */
+/* A chat's side column (db5160ff): Files · Discussions · Background tasks. */
 .chat-side-column {
   display: flex;
   flex: 1;
@@ -555,7 +542,7 @@ button:has(> .selection-chip-label) {
   color: var(--color-fg-soft);
   font: 400 var(--text-meta)/1.5 var(--font-mono);
 }
-/* An opened discussion's diff chunk, highlighted as in Changes. */
+/* An opened discussion's diff chunk, highlighted as on the review page. */
 .side-discussion-diff {
   max-height: 240px;
   margin: 4px 0 0;

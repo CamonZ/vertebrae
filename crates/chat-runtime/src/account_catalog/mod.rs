@@ -36,7 +36,7 @@ pub use history::{load_cached_local_chat_project_exclusions, load_local_chat_pro
 pub use relocation::move_local_chat;
 pub use review_anchors::{
     capture_review_anchor, check_review_anchor_worktree, follow_discussion_edit,
-    map_review_selection, map_review_threads, read_review_anchor, ReviewLineRange,
+    map_review_threads, read_review_anchor, ReviewLineRange,
 };
 pub use review_threads::{
     apply_review_thread_change, list_review_threads, put_review_thread, tombstone_review_thread,

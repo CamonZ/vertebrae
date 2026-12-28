@@ -6,8 +6,7 @@ use serde_json::{Map, Value, json};
 
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{
-    Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,
-    UpdateArtifactInput,
+    Artifact, CreateArtifactInput, GetArtifactByLogicalNameInput, UpdateArtifactInput,
 };
 use vertebrae_core::{ArtifactId, ProjectId, TaskId};
 
@@ -330,38 +329,6 @@ impl GraphqlClient {
                 Ok(None)
             }
             Err(error) => Err(error),
-        }
-    }
-
-    /// Write the one artifact a subject keeps under a logical name: replace
-    /// its filename, body and metadata, or attach a new one.
-    pub async fn put_artifact_by_logical_name(
-        &self,
-        address: GetArtifactByLogicalNameInput,
-        filename: String,
-        body: String,
-        metadata: ArtifactLinkMetadata,
-    ) -> ServiceResult<Artifact> {
-        match self.find_artifact_by_logical_name(address.clone()).await? {
-            Some(existing) => {
-                self.update_artifact(
-                    existing.id,
-                    UpdateArtifactInput::new()
-                        .with_filename(filename)
-                        .with_body(body)
-                        .with_metadata(metadata),
-                )
-                .await
-            }
-            None => {
-                self.create_artifact(
-                    CreateArtifactInput::new(filename, body)
-                        .with_subject(address.subject_type, address.subject_id)
-                        .with_logical_name(address.logical_name)
-                        .with_metadata(metadata),
-                )
-                .await
-            }
         }
     }
 }

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useState, type ReactNode, type Ref } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
@@ -39,12 +39,8 @@ function draw(item: CodeViewDiffItem) {
 
 interface Walked { jumpTarget: JumpTarget | null; step: WalkStep | null; }
 function Changes({ files, parsed, walked }: { files: readonly WorktreeChange[]; parsed: ReturnType<typeof preparePatches>; walked: Walked }) {
-  const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
   const lineFocus = useMemo(() => walked.step && stepFocus(walked.step), [walked.step]);
-  return (
-    <AllChangesView files={files} parsedPatches={parsed} jumpTarget={walked.jumpTarget} lineFocus={lineFocus} onOpen={() => {}} viewedPaths={viewed}
-      onViewedChange={(p, on) => { setViewed((cur) => { const next = new Set(cur); if (on) next.add(p); else next.delete(p); return next; }); }} />
-  );
+  return <AllChangesView files={files} parsedPatches={parsed} jumpTarget={walked.jumpTarget} lineFocus={lineFocus} />;
 }
 
 beforeEach(() => { scrollTo.mockReset(); vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; }); vi.stubGlobal("cancelAnimationFrame", () => {}); });
@@ -73,17 +69,16 @@ test("walk moves scroll the diff to the step, open its file, and focus exactly i
       const step = required(steps[index]); const start = stepStart(step);
       expect(scrollTo).toHaveBeenLastCalledWith({ type: "line", id: step.path, lineNumber: start.line, side: start.side === "old" ? "deletions" : "additions", align: "start", behavior: "smooth-auto" });
       expect(within(header(step.path)).getByRole("button", { name: `Toggle diff for ${step.path}` })).toHaveAttribute("aria-expanded", "true");
-      expect(header(step.path).querySelector(".changes-viewed-button")).toHaveAttribute("aria-pressed", "false");
     };
     act(() => {}); expectMoved(); expectFocus();
     for (let n = tc.draw(gs.integers({ minValue: 1, maxValue: 10 })); n > 0; n--) {
-      const action = tc.draw(gs.sampledFrom(["move", "pick", "fold", "viewed"] as const));
+      const action = tc.draw(gs.sampledFrom(["move", "pick", "fold"] as const));
       if (action === "move" || action === "pick") {
         const to = action === "pick" ? tc.draw(gs.integers({ minValue: 0, maxValue: steps.length - 1 })) : Math.min(Math.max(index + (tc.draw(gs.booleans()) ? 1 : -1), 0), steps.length - 1);
         view.rerender(<Changes files={files} parsed={parsed} walked={walkTo(to)} />); act(() => {}); expectMoved();
       } else {
         const path = tc.draw(gs.sampledFrom(files.map((f) => f.path)));
-        act(() => { fireEvent.click(within(header(path)).getByRole("button", { name: action === "fold" ? `Toggle diff for ${path}` : /^(✓ )?Viewed$/ })); });
+        act(() => { fireEvent.click(within(header(path)).getByRole("button", { name: `Toggle diff for ${path}` })); });
       }
       expectFocus();
     }

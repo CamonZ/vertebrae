@@ -46,8 +46,8 @@ it("clamps pointer drags on resize, cancels cleanly, and supports right-side key
   expect(h).toHaveAttribute("aria-valuenow", "340");
   unmount(); expect(required(obs.at(-1)).disconnect).toHaveBeenCalledOnce();
 
-  render(<Fixture initial={560} side="right" label="Resize Changes panel" />);
-  const r = withCapture(screen.getByRole("separator", { name: "Resize Changes panel" }));
+  render(<Fixture initial={560} side="right" label="Resize panel" />);
+  const r = withCapture(screen.getByRole("separator", { name: "Resize panel" }));
   act(() => { required(obs.at(-1)).notify(2400); });
   fireEvent.pointerDown(r, { button: 0, clientX: 800 }); fireEvent.pointerMove(r, { clientX: -600 }); fireEvent.pointerUp(r);
   expect(r).toHaveAttribute("aria-valuenow", "1960");

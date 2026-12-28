@@ -14,7 +14,7 @@ import { getProjectScopeGeneration, useProjectScopeGeneration } from "../../stor
 import {
   findDiscussionSession,
   matchesDiscussion,
-  placeWorktreeDiscussions,
+  placeDiscussions,
   readSavedDiscussion,
   sameCapture,
   savedLinks,
@@ -35,7 +35,6 @@ import {
   type SelectionDiscussions,
   type SelectionThread,
 } from "./selectionDiscussions";
-import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 
 interface Options {
   controller: SelectionDiscussions;
@@ -59,12 +58,10 @@ function followsOwnEdits(thread: SelectionThread): thread is SelectionThread & {
 
 function isMappableThread(
   thread: SelectionThread,
-  next: WorktreeSnapshot | null,
   ids: ReadonlySet<string> | undefined,
 ): boolean {
-  const { original } = thread.git;
-  if (original.home.kind !== "worktree" || original.fullFile?.turn) return false;
-  if (!next && !original.fullFile) return false;
+  const { fullFile } = thread.git.original;
+  if (!fullFile || fullFile.turn) return false;
   if (thread.status.kind === "unreadable") return false;
   return !ids || ids.has(thread.id);
 }
@@ -103,9 +100,8 @@ export function useSelectionDiscussionCatalog({
   controller, projectPath, parentChatId, worktreePath, report, reportMapping,
 }: Options) {
   const generation = useProjectScopeGeneration();
-  const snapshot = useRef<WorktreeSnapshot | null>(null);
   const scope = useRef<{
-    reconcile: (next: WorktreeSnapshot, changed: boolean) => void;
+    remap: () => void;
     noteWriter: () => ((threadId: string) => Promise<void>) | undefined;
     saveLinks: (
       threadId: string,
@@ -123,36 +119,35 @@ export function useSelectionDiscussionCatalog({
     let indexLoaded = false;
     let projectId: string | undefined;
     let refreshVersion = 0;
-    let snapshotVersion = 0;
+    let mappingVersion = 0;
     const rows = new SelectionDiscussionCatalogRows();
     const snippets = new Map<string, Promise<string>>();
     const positions = new SelectionDiscussionPositions();
     const following = new Set<string>();
     const followAgain = new Set<string>();
-    const followed = new Set<string>();
     const retiring = new Map<string, Promise<void>>();
     const release: (() => void)[] = [];
     const current = () => !disposed && generation === getProjectScopeGeneration();
     const reportCurrent = (error: unknown) => { if (current()) report(error); };
 
-    function mappingRequest({ id, git }: SelectionThread, next: WorktreeSnapshot | null): ReviewMappingRequest {
+    function mappingRequest({ id, git }: SelectionThread): ReviewMappingRequest {
       return {
         threadId: id,
         originalBlobId: git.capture.originalBlobId,
         range: reviewRange(git.original),
-        location: reviewLocation(git.original, parent, next?.comparison),
+        location: reviewLocation(git.original, parent),
       };
     }
 
-    function map(next: WorktreeSnapshot | null, ids?: ReadonlySet<string>) {
-      if (!ids) snapshotVersion++;
-      const version = snapshotVersion;
+    function map(ids?: ReadonlySet<string>) {
+      if (!ids) mappingVersion++;
+      const version = mappingVersion;
       const byCheckout = new Map<string, ReviewMappingRequest[]>();
       for (const thread of controller.getSnapshot().threads) {
-        if (!isMappableThread(thread, next, ids)) continue;
+        if (!isMappableThread(thread, ids)) continue;
         const checkout = thread.git.original.fullFile?.checkout ?? worktreePath;
         const requests = byCheckout.get(checkout) ?? [];
-        requests.push(mappingRequest(thread, next));
+        requests.push(mappingRequest(thread));
         byCheckout.set(checkout, requests);
       }
       if (!byCheckout.size) return;
@@ -160,15 +155,14 @@ export function useSelectionDiscussionCatalog({
         [...byCheckout].map(([checkout, requests]) => unwrapAnchor(commands.mapReviewThreads(checkout, requests))),
       )
         .then((results) => {
-          if (!current() || version !== snapshotVersion) return;
+          if (!current() || version !== mappingVersion) return;
           const live = results.flatMap((r) =>
             r.status === "fulfilled" ? r.value.filter(({ threadId }) => !rows.isDeleted(threadId)) : [],
           );
-          controller.applyMappings(next, live);
+          controller.applyMappings(live);
           const failed = results.find((r) => r.status === "rejected");
           reportMapping(failed?.reason ?? null);
           for (const { threadId } of live) savePosition(threadId);
-          for (const { threadId, status } of live) if (status === "outdated") followOnce(threadId);
         })
         .catch(reportCurrent);
     }
@@ -180,7 +174,7 @@ export function useSelectionDiscussionCatalog({
       following.add(id);
       void unwrapAnchor(
         commands.followDiscussionEdit({
-          projectId, worktree: worktreePath, sessionId: thread.sessionId, thread: mappingRequest(thread, snapshot.current),
+          projectId, worktree: worktreePath, sessionId: thread.sessionId, thread: mappingRequest(thread),
         }),
       )
         .catch(reportCurrent)
@@ -188,15 +182,6 @@ export function useSelectionDiscussionCatalog({
           following.delete(id);
           if (followAgain.delete(id) && current()) follow(id);
         });
-    }
-
-    function followOnce(id: string) {
-      const thread = controller.thread(id);
-      if (!thread) return;
-      const key = `${id}:${thread.git.capture.originalBlobId}`;
-      if (followed.has(key)) return;
-      followed.add(key);
-      follow(id);
     }
 
     function savePosition(id: string) {
@@ -242,9 +227,8 @@ export function useSelectionDiscussionCatalog({
         await unwrapCommand(commands.tombstoneReviewThread(await catalogProject(), id));
         await retire(id);
       },
-      reconcile(next, changed) {
-        map(next);
-        if (!changed) return;
+      remap() {
+        map();
         for (const thread of controller.getSnapshot().threads) {
           const row = rows.row(thread.id);
           if (row && thread.status.kind === "unreadable") observe(row);
@@ -281,7 +265,7 @@ export function useSelectionDiscussionCatalog({
       rows.set(row);
       const record = await readSavedDiscussion(row, binding, Object.values(useChatStore.getState().sessions), snippets);
       if (!record || !current() || rows.row(id) !== row) return;
-      const restored = placeWorktreeDiscussions([record], snapshot.current).at(0);
+      const restored = placeDiscussions([record]).at(0);
       if (!restored) return;
       const latest = controller.thread(id);
       const preserve = shouldPreserveProjection(latest, record.readError, recaptured, preservePending, previous, row);
@@ -291,7 +275,7 @@ export function useSelectionDiscussionCatalog({
 
     function observe(row: ReviewThread) {
       void apply(row)
-        .then((needsMapping) => { if (needsMapping && current()) map(snapshot.current, new Set([row.threadId])); })
+        .then((needsMapping) => { if (needsMapping && current()) map(new Set([row.threadId])); })
         .catch(reportCurrent);
     }
 
@@ -310,7 +294,7 @@ export function useSelectionDiscussionCatalog({
           }),
       );
       if (current() && refreshVersion === request) {
-        map(snapshot.current, new Set(restored.filter((id) => id !== null)));
+        map(new Set(restored.filter((id) => id !== null)));
       }
     }
 
@@ -381,13 +365,8 @@ export function useSelectionDiscussionCatalog({
     return () => { disposed = true; scope.current = null; stopListening(); };
   }, [controller, generation, parentChatId, projectPath, report, reportMapping, worktreePath]);
 
-  const mapSnapshot = useCallback((next: WorktreeSnapshot) => {
-    const changed = snapshot.current !== next;
-    snapshot.current = next;
-    scope.current?.reconcile(next, changed);
-  }, []);
+  const remap = useCallback(() => scope.current?.remap(), []);
   const noteWriter = useCallback(() => scope.current?.noteWriter(), []);
-  const comparison = useCallback(() => snapshot.current?.comparison, []);
   const deleteDiscussion = useCallback((id: string) => scope.current?.delete(id) ?? catalogClosed(), []);
   const saveLinks = useCallback(
     (id: string, change: { add: readonly DiscussionLink[] } | { remove: DiscussionLink }) =>
@@ -399,7 +378,7 @@ export function useSelectionDiscussionCatalog({
       ) ?? catalogClosed(),
     [],
   );
-  return { mapSnapshot, noteWriter, comparison, saveLinks, deleteDiscussion };
+  return { remap, noteWriter, saveLinks, deleteDiscussion };
 }
 
 function catalogClosed() {

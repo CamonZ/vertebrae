@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::{ReviewStoryPr, StoryHunk, StoryOutline, MAX_PATCH_BYTES};
+use super::{StoryHunk, StoryOutline, MAX_PATCH_BYTES};
 use vertebrae_worktree_changes::excerpt::cut;
 
 pub const INSTRUCTIONS: &str = "You write review stories for code changes. A review story lets a reviewer read a change's hunks in an order that makes sense of them. You may read files in the working directory for context. Do not modify files or run commands that change anything.";
@@ -33,22 +33,13 @@ const DIAGRAM_RULES: &str = "- diagrams: one to three, the most telling first, e
 
 const FLOW_GUIDE: &str = include_str!("flow_guide.md");
 
-/// What the story is written for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Telling {
-    /// Beside the hunks only.
-    Walk,
-    /// A page of its own too, with diagrams and what nobody verified.
-    Page,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub enum Ask<'a> {
-    Story(Telling),
+    /// A page of its own, with diagrams and what nobody verified.
+    Story,
     Part {
         number: usize,
         of: usize,
-        telling: Telling,
     },
     Amend(&'a StoryOutline),
 }
@@ -56,38 +47,27 @@ pub enum Ask<'a> {
 impl Ask<'_> {
     fn rules(&self) -> String {
         match self {
-            Ask::Story(Telling::Page) => format!(
-                "{}\n{UNVERIFIED_RULE}\n{DIAGRAM_RULES}\n\n# Flow specs\n{FLOW_GUIDE}",
-                Ask::Story(Telling::Walk).rules()
-            ),
-            Ask::Part {
-                number,
-                of,
-                telling: Telling::Page,
-            } => {
-                let telling = Telling::Walk;
-                let part = Ask::Part {
-                    number: *number,
-                    of: *of,
-                    telling,
-                };
-                format!("{}\n{UNVERIFIED_RULE}", part.rules())
-            }
-            Ask::Story(Telling::Walk) => format!(
+            Ask::Story => format!(
                 "Write the review story.
 - title: what the change does, in at most ten words, in sentence case, without a full stop.
 - explanation: two to five plain sentences on what the change does and why, for someone who has not read it.
 {CHAPTER_RULES}
 {WHY_RULE}
-{PLUMBING_RULE}"
+{PLUMBING_RULE}
+{UNVERIFIED_RULE}
+{DIAGRAM_RULES}
+
+# Flow specs
+{FLOW_GUIDE}"
             ),
-            Ask::Part { number, of, .. } => format!(
+            Ask::Part { number, of } => format!(
                 "This change is too large to read at once, so it is read in parts: this is part {number} of {of}. Write the story of this part's hunks only; its chapters are joined with the other parts' afterwards.
 - title: what this part's hunks do, in at most ten words.
 - explanation: one to three plain sentences on what this part's hunks do.
 {CHAPTER_RULES}
 {WHY_RULE}
-{PLUMBING_RULE}"
+{PLUMBING_RULE}
+{UNVERIFIED_RULE}"
             ),
             Ask::Amend(_) => format!(
                 "The code changed since its story was written. Place each hunk below in the story without rewriting the rest of it.
@@ -102,13 +82,11 @@ impl Ask<'_> {
 
     pub fn schema(&self) -> Value {
         match self {
-            Ask::Story(telling) => story_schema(*telling),
+            Ask::Story => page(story_properties()),
             // Its diagrams would show a part of the change.
-            Ask::Part { telling, .. } => {
+            Ask::Part { .. } => {
                 let mut asked = story_properties();
-                if *telling == Telling::Page {
-                    asked["unverified"] = unverified_schema();
-                }
+                asked["unverified"] = unverified_schema();
                 closed(asked)
             }
             Ask::Amend(_) => amend_schema(),
@@ -137,26 +115,20 @@ fn unverified_schema() -> Value {
 }
 
 /// `asked`, and what a page needs beside it.
-fn told_for(telling: Telling, mut asked: Value) -> Value {
-    if telling == Telling::Page {
-        let text = json!({ "type": "string" });
-        let chapter = json!({ "type": "integer", "minimum": 0 });
-        asked["unverified"] = unverified_schema();
-        asked["diagrams"] = list(closed(json!({
-            "title": text,
-            "source": text,
-            "shows": closed(json!({
-                "chapter": chapter,
-                "beats": list(closed(json!({ "beat": text, "chapter": chapter }))),
-            })),
-            "parts": list(closed(json!({ "part": text, "code": text }))),
-        })));
-    }
+fn page(mut asked: Value) -> Value {
+    let text = json!({ "type": "string" });
+    let chapter = json!({ "type": "integer", "minimum": 0 });
+    asked["unverified"] = unverified_schema();
+    asked["diagrams"] = list(closed(json!({
+        "title": text,
+        "source": text,
+        "shows": closed(json!({
+            "chapter": chapter,
+            "beats": list(closed(json!({ "beat": text, "chapter": chapter }))),
+        })),
+        "parts": list(closed(json!({ "part": text, "code": text }))),
+    })));
     closed(asked)
-}
-
-pub fn story_schema(telling: Telling) -> Value {
-    told_for(telling, story_properties())
 }
 
 fn story_properties() -> Value {
@@ -184,61 +156,25 @@ pub fn amend_schema() -> Value {
     }))
 }
 
-pub fn compose_schema(telling: Telling) -> Value {
+pub fn compose_schema() -> Value {
     let text = json!({ "type": "string" });
-    told_for(
-        telling,
-        json!({
+    page(json!({
+        "title": text,
+        "explanation": text,
+        "chapters": list(closed(json!({
             "title": text,
-            "explanation": text,
-            "chapters": list(closed(json!({
-                "title": text,
-                "summary": text,
-                "sections": list(text),
-            }))),
-        }),
-    )
+            "summary": text,
+            "sections": list(text),
+        }))),
+    }))
 }
 
-/// The ticket's title and description, for context.
-pub struct TicketContext {
-    pub title: String,
-    pub description: Option<String>,
-}
-
-/// What the hunks are the changes of.
+/// What the hunks are the changes of: a branch and the ref it is compared
+/// with.
 #[derive(Debug, Clone, Copy)]
-pub enum Subject<'a> {
-    PullRequest {
-        pr: &'a ReviewStoryPr,
-        title: Option<&'a str>,
-    },
-    /// A branch and the ref it is compared with.
-    Branch { name: &'a str, base: &'a str },
-}
-
-impl Subject<'_> {
-    /// Only a branch's review has a page.
-    pub fn telling(&self) -> Telling {
-        match self {
-            Self::PullRequest { .. } => Telling::Walk,
-            Self::Branch { .. } => Telling::Page,
-        }
-    }
-
-    fn heading(&self) -> String {
-        match self {
-            Self::PullRequest { pr, title } => {
-                let title = title.filter(|title| !title.trim().is_empty());
-                let title = title.map(|title| format!(": {title}")).unwrap_or_default();
-                format!(
-                    "# Pull request\n{}/{}#{}{title}",
-                    pr.owner, pr.repo, pr.number
-                )
-            }
-            Self::Branch { name, base } => format!("# Branch\n{name}, compared with {base}"),
-        }
-    }
+pub struct Subject<'a> {
+    pub branch: &'a str,
+    pub base: &'a str,
 }
 
 /// A hunk the story tells already, whose code changed since.
@@ -255,24 +191,12 @@ pub struct Brief<'a> {
     /// Of `hunks`, those only in need of a new reason.
     pub told: &'a [ToldHunk],
     pub hunks: &'a [StoryHunk],
-    pub scores: Option<&'a vertebrae_worktree_changes::scores::Document>,
-    pub ticket: Option<&'a TicketContext>,
 }
 
 impl Brief<'_> {
     pub fn about(&self) -> String {
-        let mut out = self.subject.heading();
-        if let Some(ticket) = self.ticket {
-            out.push_str(&format!("\n\n# Ticket\n{}", ticket.title));
-            if let Some(description) = ticket
-                .description
-                .as_deref()
-                .filter(|d| !d.trim().is_empty())
-            {
-                out.push_str(&format!("\n\n{description}"));
-            }
-        }
-        out
+        let Subject { branch, base } = self.subject;
+        format!("# Branch\n{branch}, compared with {base}")
     }
 
     pub fn hunk(&self, hunk: &StoryHunk) -> String {
@@ -280,14 +204,6 @@ impl Brief<'_> {
         let mut out = format!("\n## Hunk {}\nFile: {}\n", hunk.id, hunk.path);
         if !hunk.scope.is_empty() {
             out.push_str(&format!("In: {}\n", hunk.scope));
-        }
-        if let Some(hints) = self
-            .scores
-            .and_then(|document| document.hints(&hunk.path, hunk.walk_id.as_deref()?))
-        {
-            out.push_str(&format!(
-                "Classifier hints (group plumbing last and check flagged concerns): {hints}\n"
-            ));
         }
         if let Some(told) = self.told.iter().find(|told| told.hunk == hunk.id) {
             out.push_str(&format!(
@@ -364,13 +280,11 @@ pub struct ComposePart<'a> {
     pub sections: Vec<ComposeSection<'a>>,
 }
 
-pub fn compose_prompt(telling: Telling, about: &str, parts: &[ComposePart<'_>]) -> String {
+pub fn compose_prompt(about: &str, parts: &[ComposePart<'_>]) -> String {
     let mut out = String::from(COMPOSE_RULES);
-    if telling == Telling::Page {
-        out.push_str(&format!(
-            "\n{UNVERIFIED_RULE} Choose from what the parts name, leaving out what another part covers.\n{DIAGRAM_RULES}\n\n# Flow specs\n{FLOW_GUIDE}"
-        ));
-    }
+    out.push_str(&format!(
+        "\n{UNVERIFIED_RULE} Choose from what the parts name, leaving out what another part covers.\n{DIAGRAM_RULES}\n\n# Flow specs\n{FLOW_GUIDE}"
+    ));
     out.push_str(&format!("\n\n{about}\n\n# Parts\n"));
     for (index, part) in parts.iter().enumerate() {
         out.push_str(&format!("\n## Part {}\n{}\n", index + 1, part.explanation));
@@ -388,8 +302,6 @@ pub fn compose_prompt(telling: Telling, about: &str, parts: &[ComposePart<'_>]) 
             ));
         }
     }
-    if telling == Telling::Page {
-        out.push_str(&hunk_names(parts));
-    }
+    out.push_str(&hunk_names(parts));
     out
 }

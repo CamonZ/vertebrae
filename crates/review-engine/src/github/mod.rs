@@ -1,5 +1,5 @@
 //! Tauri-free GitHub reads and writes for chat worktree branches, PR checks,
-//! PR changes, and PR review-thread placement.
+//! and PR review-thread placement.
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
@@ -10,7 +10,6 @@ use vertebrae_github::{
 pub mod branch_prs;
 pub mod checks;
 pub mod git_context;
-pub mod pr_changes;
 pub mod review_threads;
 
 pub use branch_prs::{branch_prs, publishing_remote, BranchPr, PrBranch};
@@ -23,10 +22,6 @@ pub use checks::{
 pub use git_context::{
     push_remote_candidates, require_git_context, resolve_checkout_github, resolve_git_context,
     resolve_worktree_git_context, NotApplicable, WorktreeGitContext, WorktreeGithub,
-};
-pub use pr_changes::{
-    fetch as fetch_pr_commits, load_pr_changes_for_worktree, load_published, missing_commits,
-    LineRange, LocalLines, LocalWork, PrChanges, PublishedPr,
 };
 pub use review_threads::{
     map_worktree_threads, review_threads as fetch_review_threads, write_review_thread,

@@ -132,7 +132,7 @@ function usePublishedPlace(
   return usePlaceOnPr(query);
 }
 
-export const rangeLabel = ({ path, startLine, line }: NewThreadPlace) =>
+const rangeLabel = ({ path, startLine, line }: NewThreadPlace) =>
   `${path}:${startLine !== null ? `${String(startLine)}–${String(line)}` : line}`;
 
 /** Saves a discussion's links to what it posted, once GitHub has it. */
@@ -235,7 +235,7 @@ function DiscussionReplyButton({
 
 /**
  * A discussion's reply to one thread it reads, shown with the discussion
- * itself: wherever the discussion is open (Changes, Discussions), whether
+ * itself: wherever the discussion is open (Discussions, a document), whether
  * or not the thread's card is.
  */
 function DiscussionReplyComposer({

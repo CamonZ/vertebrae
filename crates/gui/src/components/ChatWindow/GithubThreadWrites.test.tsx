@@ -1,5 +1,5 @@
 import { required } from "../../test/required";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,13 +12,11 @@ import {
 import { useChatStore } from "../../stores/chatStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
-import { SelectionDiscussions, captureCodeSelection } from "./selectionDiscussions";
-import { parsePatch } from "../thread/toolChange/diffLineMapper";
+import { SelectionDiscussions } from "./selectionDiscussions";
 import { GithubThreadGroup } from "./workspace/githubReview/GithubThreadCard";
 import { ReviewRail } from "./workspace/githubReview/ReviewRail";
 import { buildReviewModel } from "./workspace/githubReview/model";
 import { anchored, applyThreadWrite, at, reviewThread } from "./workspace/githubReview/fixture";
-import { DiffCommentThread } from "../thread/toolChange/DiffCommentThread";
 import { ThreadWrites, type WriteAnswer } from "./workspace/githubReview/threadWrites";
 import { GithubWritesContext, type GithubWritesValue } from "./workspace/githubReview/threadWritesContext";
 
@@ -38,7 +36,6 @@ vi.mock("../../bindings", () => {
       getProjects: ok([{ path: "/project", project_id: "project-1" }]),
       captureReviewAnchor: ok({ originalBlobId: "blob", originalCommitId: "commit", code: "selected\n" }),
       mapReviewThreads: ok([]),
-      mapReviewSelection: vi.fn(),
       loadLocalChatSessionIndex: ok([]),
       listReviewThreads: ok([]),
       readReviewAnchor: ok("selected"),
@@ -99,11 +96,6 @@ class World {
   }
 }
 
-const fixtureFile = required(parsePatch("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+selected\n")[0]);
-const selectionAnchor = required(
-  captureCodeSelection(fixtureFile, { start: 1, end: 1, side: "additions" }, { kind: "worktree", wholeBranch: true })
-);
-
 let world = new World();
 let store = new ThreadWrites();
 let controller = new SelectionDiscussions();
@@ -146,12 +138,8 @@ function renderSurface(surface: Surface) {
   return render(
     <SelectionDiscussionProvider
       controller={controller}
-      snapshot={{
-        wholeBranch: true, files: [fixtureFile],
-        comparison: { base_commit: "a".repeat(40), selected_base_commit: "a".repeat(40), target_commit: "b".repeat(40), working_tree: true, merge_base: false },
-      }}
       worktreePath="/A" parentChatId="main-chat" projectPath="/project" harness="claude"
-      onOpen={vi.fn()} onAttach={vi.fn()} githubThreads={world.threads}
+      onAttach={vi.fn()} githubThreads={world.threads}
     >
       <ThreadSurface surface={surface} />
     </SelectionDiscussionProvider>
@@ -218,48 +206,5 @@ describe.each<Surface>(["diff", "rail"])("GitHub thread card in %s", (surface) =
     expect(screen.queryByRole("textbox", { name: "Reply to alice on GitHub" })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Undo" }));
     expect(screen.getByRole("textbox", { name: "Reply to alice on GitHub" })).toHaveValue("Thanks, fixed.");
-  });
-});
-
-describe("Comment on GitHub from a selection", () => {
-  it("posts typed text straight to GitHub and offers retry on failure", async () => {
-    commands.mapReviewSelection.mockResolvedValue({ status: "ok", data: { status: "open", startLine: 3, line: 3 } });
-    const posted = vi.fn();
-    world.answers = ["transient", "posted"];
-    render(
-      <SelectionDiscussionProvider
-        controller={controller}
-        snapshot={{
-          wholeBranch: true, files: [fixtureFile],
-          comparison: { base_commit: "a".repeat(40), selected_base_commit: "a".repeat(40), target_commit: "b".repeat(40), working_tree: true, merge_base: false },
-        }}
-        worktreePath="/A" parentChatId="main-chat" projectPath="/project" harness="claude"
-        onOpen={vi.fn()} onAttach={vi.fn()}
-      >
-        <GithubWritesContext.Provider value={writesValue(world.threads)}>
-          <DiffCommentThread
-            annotation={{ commentIds: [], draft: true }}
-            draftAnchor={selectionAnchor}
-            onGithubPosted={posted}
-            onCancelDraft={vi.fn()}
-            onDiscussDraft={vi.fn()}
-            onAttachDraft={vi.fn()}
-          />
-        </GithubWritesContext.Provider>
-      </SelectionDiscussionProvider>
-    );
-
-    const box = screen.getByRole("textbox", { name: "New selection discussion" });
-    fireEvent.change(box, { target: { value: "  Rename this?  " } });
-    const button = await screen.findByRole("button", { name: "Comment on GitHub" });
-    await waitFor(() => { expect(button).toBeEnabled(); });
-
-    await act(async () => { fireEvent.click(button); });
-    expect(box).toHaveValue("  Rename this?  ");
-    expect(posted).not.toHaveBeenCalled();
-
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry comment" })); });
-    expect(world.sends.at(-1)).toMatchObject({ kind: "start", path: "a", side: "RIGHT", line: 3, body: "Rename this?" });
-    expect(posted).toHaveBeenCalledOnce();
   });
 });

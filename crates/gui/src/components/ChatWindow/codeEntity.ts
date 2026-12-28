@@ -6,21 +6,6 @@ type RangedEntity = Extract<CodeEntity, { start: number }>;
 
 const ENTITY_ORIGIN = "entity:";
 
-const isRanged = (entity: CodeEntity): entity is RangedEntity =>
-  entity.kind === "function" ||
-  entity.kind === "block";
-
-export function entityKey(entity: CodeEntity): string {
-  return JSON.stringify(
-    isRanged(entity)
-      ? [entity.kind, entity.path, entity.start, entity.end]
-      : [entity.kind, entity.path]
-  );
-}
-
-export const sameEntity = (a: CodeEntity, b: CodeEntity) =>
-  entityKey(a) === entityKey(b);
-
 const lines = ({ path, start, end }: RangedEntity) =>
   `${path}:L${String(start)}-L${String(end)}`;
 

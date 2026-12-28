@@ -185,7 +185,7 @@
       "complexity": 1
     },
     "src/components/ChatWindow/GithubThreadWrites.test.tsx": {
-      "@typescript-eslint/require-await": 6
+      "@typescript-eslint/require-await": 4
     },
     "src/components/ChatWindow/LiveAssistantText.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
@@ -211,13 +211,11 @@
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/SelectionDiscussionContext.test.tsx": {
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/unbound-method": 11,
-      "max-lines": 1
+      "@typescript-eslint/require-await": 1,
+      "@typescript-eslint/unbound-method": 10
     },
     "src/components/ChatWindow/SelectionDiscussionContext.tsx": {
-      "@typescript-eslint/unbound-method": 3,
-      "complexity": 1,
+      "@typescript-eslint/unbound-method": 2,
       "max-lines": 1
     },
     "src/components/ChatWindow/SelectionDiscussionThread.tsx": {
@@ -234,7 +232,7 @@
       "@typescript-eslint/no-non-null-assertion": 1
     },
     "src/components/ChatWindow/SideDiscussions.test.tsx": {
-      "@typescript-eslint/require-await": 2,
+      "@typescript-eslint/require-await": 1,
       "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
@@ -256,35 +254,6 @@
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 5
     },
-    "src/components/ChatWindow/WorktreeChanges.hunkWalk.model.test.tsx": {
-      "@typescript-eslint/no-extraneous-class": 1,
-      "@typescript-eslint/unbound-method": 2
-    },
-    "src/components/ChatWindow/WorktreeChanges.prView.model.test.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
-    "src/components/ChatWindow/WorktreeChanges.reviewRail.test.tsx": {
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/require-await": 7
-    },
-    "src/components/ChatWindow/WorktreeChanges.sourceModel.property.test.tsx": {
-      "@typescript-eslint/unbound-method": 2,
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 6,
-      "@typescript-eslint/require-await": 3
-    },
-    "src/components/ChatWindow/WorktreeChanges.test.tsx": {
-      "@typescript-eslint/unbound-method": 7
-    },
-    "src/components/ChatWindow/WorktreeChanges.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/unbound-method": 4,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
     "src/components/ChatWindow/assistantTextComments.property.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
@@ -301,8 +270,7 @@
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/chatShortcuts.ts": {
-      "@typescript-eslint/no-deprecated": 1,
-      "max-lines": 1
+      "@typescript-eslint/no-deprecated": 1
     },
     "src/components/ChatWindow/commentHighlight.property.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
@@ -316,9 +284,6 @@
     },
     "src/components/ChatWindow/restoreSelectionDiscussions.ts": {
       "complexity": 2
-    },
-    "src/components/ChatWindow/reviewAnchors.ts": {
-      "complexity": 1
     },
     "src/components/ChatWindow/run/HumanInputGate.tsx": {
       "complexity": 1,
@@ -342,7 +307,7 @@
       "complexity": 1
     },
     "src/components/ChatWindow/selectionDiscussions.ts": {
-      "complexity": 2,
+      "complexity": 1,
       "max-lines": 1
     },
     "src/components/ChatWindow/sentCommentSet.ts": {
@@ -359,11 +324,6 @@
       "max-lines": 1,
       "max-depth": 1
     },
-    "src/components/ChatWindow/useChatSideColumn.test.ts": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2
-    },
     "src/components/ChatWindow/useChatSideColumn.ts": {
       "@typescript-eslint/unbound-method": 3
     },
@@ -376,8 +336,7 @@
       "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/ChatWindow/useGithubDiscussionActions.ts": {
-      "@typescript-eslint/unbound-method": 4,
-      "complexity": 1
+      "@typescript-eslint/unbound-method": 3
     },
     "src/components/ChatWindow/useHistorySidebarModel.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
@@ -406,7 +365,7 @@
       "@typescript-eslint/require-await": 3
     },
     "src/components/ChatWindow/workspace/AllChangesView.tsx": {
-      "complexity": 3,
+      "complexity": 2,
       "max-lines": 1
     },
     "src/components/ChatWindow/workspace/ChangedFilesList.tsx": {
@@ -415,30 +374,12 @@
       "complexity": 1,
       "@typescript-eslint/no-non-null-assertion": 1
     },
-    "src/components/ChatWindow/workspace/ChangesFilesHeader.tsx": {
-      "@typescript-eslint/unbound-method": 2
-    },
-    "src/components/ChatWindow/workspace/ChangesNotices.tsx": {
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/ChangesSummary.tsx": {
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/ComparisonControls.tsx": {
-      "@typescript-eslint/unbound-method": 2
-    },
-    "src/components/ChatWindow/workspace/ComparisonSelect.tsx": {
-      "complexity": 2,
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/ChatWindow/workspace/DocumentEditor.discussions.test.tsx": {
       "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/DocumentEditor.tsx": {
       "complexity": 2,
-      "@typescript-eslint/unbound-method": 3,
+      "@typescript-eslint/unbound-method": 2,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/FilesTree.test.tsx": {
@@ -449,25 +390,14 @@
       "@typescript-eslint/unbound-method": 1,
       "complexity": 1
     },
-    "src/components/ChatWindow/workspace/HistoricalDocument.tsx": {
-      "@typescript-eslint/unbound-method": 1
-    },
     "src/components/ChatWindow/workspace/OpenDocumentTabs.tsx": {
-      "@typescript-eslint/unbound-method": 3
+      "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/workspace/OpenInExternalEditor.test.tsx": {
       "@typescript-eslint/unbound-method": 4
     },
     "src/components/ChatWindow/workspace/OpenInExternalEditor.tsx": {
       "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/PrAssociationBar.test.tsx": {
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/require-await": 1
-    },
-    "src/components/ChatWindow/workspace/PrAssociationBar.tsx": {
-      "complexity": 2,
-      "max-lines": 1
     },
     "src/components/ChatWindow/workspace/PrChecks.test.tsx": {
       "@typescript-eslint/unbound-method": 3,
@@ -479,9 +409,7 @@
     },
     "src/components/ChatWindow/workspace/SemanticLabel.tsx": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 5,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/restrict-template-expressions": 1
+      "@typescript-eslint/unbound-method": 3
     },
     "src/components/ChatWindow/workspace/SourceEvidence.tsx": {
       "complexity": 1,
@@ -511,27 +439,13 @@
       "complexity": 1,
       "@typescript-eslint/unbound-method": 1
     },
-    "src/components/ChatWindow/workspace/changesPalette.ts": {
-      "complexity": 2,
-      "@typescript-eslint/unbound-method": 4,
-      "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/comparisonScores.model.test.tsx": {
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/require-await": 4,
-      "@typescript-eslint/no-floating-promises": 2
-    },
-    "src/components/ChatWindow/workspace/documentModes.property.test.ts": {
-      "@typescript-eslint/unbound-method": 1
-    },
     "src/components/ChatWindow/workspace/documentStore.test.ts": {
       "@typescript-eslint/unbound-method": 2,
       "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/documentStore.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-dynamic-delete": 1,
-      "max-lines": 1
+      "@typescript-eslint/no-dynamic-delete": 1
     },
     "src/components/ChatWindow/workspace/githubReview/DiscussionGithub.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,
@@ -548,18 +462,9 @@
       "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/unbound-method": 1
     },
-    "src/components/ChatWindow/workspace/githubReview/SelectionGithub.tsx": {
-      "complexity": 1
-    },
     "src/components/ChatWindow/workspace/githubReview/diffAnnotations.ts": {
       "complexity": 1,
       "max-depth": 2
-    },
-    "src/components/ChatWindow/workspace/githubReview/githubDiscussion.property.test.ts": {
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/githubReview/githubDiscussion.ts": {
-      "complexity": 2
     },
     "src/components/ChatWindow/workspace/githubReview/includeThreads.ts": {
       "complexity": 1
@@ -593,15 +498,7 @@
     "src/components/ChatWindow/workspace/githubReview/useWorktreeReview.ts": {
       "@typescript-eslint/unbound-method": 3
     },
-    "src/components/ChatWindow/workspace/hunkWalk/HunkRead.tsx": {
-      "complexity": 1
-    },
     "src/components/ChatWindow/workspace/hunkWalk/HunkWalk.tsx": {
-      "@typescript-eslint/unbound-method": 1
-    },
-    "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.ts": {
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "@typescript-eslint/no-dynamic-delete": 1,
       "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/useHunkWalk.ts": {
@@ -617,19 +514,8 @@
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/ChatWindow/workspace/localLines.property.test.tsx": {
-      "max-depth": 1
-    },
     "src/components/ChatWindow/workspace/prChecksView.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
-    },
-    "src/components/ChatWindow/workspace/relatedSymbols.ts": {
-      "@typescript-eslint/unbound-method": 1,
-      "complexity": 1,
-      "@typescript-eslint/no-unsafe-argument": 1,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/no-unsafe-call": 1,
-      "@typescript-eslint/no-unsafe-member-access": 1
     },
     "src/components/ChatWindow/workspace/resolveSource.test.ts": {
       "@typescript-eslint/require-await": 2,
@@ -645,16 +531,6 @@
     "src/components/ChatWindow/workspace/resolveTurnSource.ts": {
       "complexity": 1
     },
-    "src/components/ChatWindow/workspace/reviewStory/StoryControls.test.tsx": {
-      "@typescript-eslint/require-await": 1
-    },
-    "src/components/ChatWindow/workspace/reviewStory/StoryControls.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/unbound-method": 4
-    },
-    "src/components/ChatWindow/workspace/reviewStory/StoryProgressNote.tsx": {
-      "@typescript-eslint/switch-exhaustiveness-check": 2
-    },
     "src/components/ChatWindow/workspace/reviewStory/StoryQueue.tsx": {
       "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-unnecessary-condition": 6
@@ -662,55 +538,12 @@
     "src/components/ChatWindow/workspace/reviewStory/StoryStepLead.tsx": {
       "@typescript-eslint/restrict-template-expressions": 1
     },
-    "src/components/ChatWindow/workspace/reviewStory/reviewStory.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "max-lines": 1,
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/reviewStory/storyWalkOrder.model.test.tsx": {
-      "@typescript-eslint/require-await": 2,
-      "complexity": 1,
-      "max-depth": 3
-    },
-    "src/components/ChatWindow/workspace/reviewStory/useReviewStory.test.tsx": {
-      "@typescript-eslint/require-await": 7,
-      "@typescript-eslint/unbound-method": 2
-    },
-    "src/components/ChatWindow/workspace/reviewStory/useReviewStory.ts": {
-      "complexity": 1,
-      "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/reviewStory/useStoryWalk.ts": {
-      "@typescript-eslint/unbound-method": 1
-    },
-    "src/components/ChatWindow/workspace/scopeSignals.ts": {
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/scoreStream.property.test.ts": {
-      "complexity": 1,
-      "max-depth": 6
-    },
     "src/components/ChatWindow/workspace/semanticFacts.ts": {
       "complexity": 2
     },
     "src/components/ChatWindow/workspace/semanticHunks.ts": {
       "complexity": 4,
       "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/signals/SignalChip.test.tsx": {
-      "@typescript-eslint/require-await": 1
-    },
-    "src/components/ChatWindow/workspace/signals/SignalChip.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "max-lines": 1,
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/sourceRoute.property.test.ts": {
-      "complexity": 1
-    },
-    "src/components/ChatWindow/workspace/sourceRoute.ts": {
-      "complexity": 1
     },
     "src/components/ChatWindow/workspace/useChangeFiles.ts": {
       "complexity": 1,
@@ -729,15 +562,6 @@
       "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 1
     },
-    "src/components/ChatWindow/workspace/useWorktreeChangesLoad.test.ts": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/require-await": 2
-    },
-    "src/components/ChatWindow/workspace/useWorktreeChangesLoad.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 3,
-      "max-depth": 2
-    },
     "src/components/ChatWindow/workspace/useWorktreeWatch.test.ts": {
       "@typescript-eslint/unbound-method": 2,
       "@typescript-eslint/require-await": 2
@@ -747,10 +571,6 @@
     },
     "src/components/ChatWindow/workspace/viewportAnchor.ts": {
       "complexity": 1
-    },
-    "src/components/ChatWindow/worktreePreparation.test.tsx": {
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-extraneous-class": 2
     },
     "src/components/CommandPalette/ChatsTree.tsx": {
       "@typescript-eslint/unbound-method": 1,
@@ -2393,15 +2213,11 @@
     "src/components/thread/toolChange/ToolChangeBlock.tsx": {
       "complexity": 1
     },
-    "src/components/thread/toolChange/diffComments.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 1
-    },
     "src/components/thread/toolChange/diffCursor.ts": {
       "complexity": 1
     },
     "src/components/thread/toolChange/diffLineMapper.ts": {
-      "complexity": 3,
-      "max-lines": 1
+      "complexity": 3
     },
     "src/components/thread/toolChange/diffWorkerPool.test.ts": {
       "@typescript-eslint/no-extraneous-class": 1
@@ -2454,9 +2270,6 @@
       "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-confusing-void-expression": 1
     },
-    "src/probeCatalog.generated.ts": {
-      "max-lines": 1
-    },
     "src/query/listSnapshot.test.ts": {
       "@typescript-eslint/require-await": 1
     },
@@ -2491,9 +2304,9 @@
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/test/fakeGithub.ts": {
-      "@typescript-eslint/restrict-template-expressions": 7,
+      "@typescript-eslint/restrict-template-expressions": 6,
       "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/require-await": 7,
+      "@typescript-eslint/require-await": 5,
       "max-lines": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },

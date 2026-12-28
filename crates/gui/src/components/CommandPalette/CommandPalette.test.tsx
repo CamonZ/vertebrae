@@ -201,19 +201,19 @@ describe("CommandPalette", () => {
     });
   });
 
-  it("offers a surface's own items under a Changes tab for one opening", () => {
+  it("offers a surface's own items under a Files tab for one opening", () => {
     const run = vi.fn();
     renderPalette("/tasks");
     act(() =>
-      useUIStore.getState().openPalette("changes", [
+      useUIStore.getState().openPalette("files", [
         {
-          id: "changes",
-          label: "Changes",
+          id: "files",
+          label: "Files",
           items: [
             {
-              id: "changes-base",
-              scope: "changes",
-              label: "Choose base",
+              id: "files-first",
+              scope: "files",
+              label: "First file",
               access: "palette-only",
               run,
             },
@@ -222,9 +222,9 @@ describe("CommandPalette", () => {
       ])
     );
     expect(
-      screen.getByRole("option", { name: /Choose base/ })
+      screen.getByRole("option", { name: /First file/ })
     ).toHaveTextContent("palette only");
-    expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute(
       "aria-selected",
       "true"
     );
@@ -235,7 +235,7 @@ describe("CommandPalette", () => {
     expect(useUIStore.getState().overlay.kind).toBe("none");
 
     openPalette();
-    expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Files" })).toBeNull();
   });
 
   it("lists Switch project with its ⌘O key and hands over to the project switcher", () => {

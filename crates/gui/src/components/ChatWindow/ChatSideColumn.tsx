@@ -15,7 +15,7 @@ import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 export const SIDE_COLUMN_BESIDE_MIN_WIDTH = 1100;
 
 /**
- * A chat's side column: Changes · Discussions · Background tasks behind one
+ * A chat's side column: Files · Discussions · Background tasks behind one
  * switcher (decision 49d12c2c §1). It always shows its own chat's content.
  * The switcher is a tab group: ←/→ move between sections while it has
  * focus, ↓ enters the section; ⌃⌘1–3 show a section from anywhere in the

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 use vertebrae_worktree_changes::comparison::{
-    choices, load_comparison, ComparisonEndpoint, ComparisonRequest, WorktreeChanges,
+    load_comparison, ComparisonEndpoint, ComparisonRequest, WorktreeChanges,
 };
 use vertebrae_worktree_changes::git::{self, Limits, MarkerReason};
 use vertebrae_worktree_changes::patch::FileStatus;
@@ -219,19 +219,7 @@ fn assert_changes_digest(changes: &WorktreeChanges) -> String {
 fn representative_repo_preserves_ordering_semantics_and_digests() {
     let repo = build_representative_repo(60, 50, 20, 10);
 
-    // 1. Packed refs + linked worktree choices
-    let all_choices = choices(&repo.root).expect("choices");
-    assert!(all_choices.iter().any(|c| matches!(
-        &c.endpoint,
-        ComparisonEndpoint::Ref(name) if name == "refs/heads/packed-0049"
-    )));
-    assert!(all_choices.iter().any(|c| matches!(
-        &c.endpoint,
-        ComparisonEndpoint::Worktree(path)
-            if Path::new(path).canonicalize().ok() == repo.linked.canonicalize().ok()
-    )));
-
-    // 2. Uncommitted (HEAD -> WorkingTree)
+    // 1. Uncommitted (HEAD -> WorkingTree)
     let uncommitted = load_comparison(
         &repo.root,
         ComparisonRequest {
@@ -281,7 +269,7 @@ fn representative_repo_preserves_ordering_semantics_and_digests() {
     sorted_markers.sort_unstable();
     assert_eq!(marker_paths, sorted_markers);
 
-    // 3. Commit-to-commit (main -> feature)
+    // 2. Commit-to-commit (main -> feature)
     let commit_to_commit = load_comparison(
         &repo.root,
         ComparisonRequest {
@@ -310,7 +298,7 @@ fn representative_repo_preserves_ordering_semantics_and_digests() {
         .iter()
         .any(|f| f.path == "committed_bin.dat" && f.marker == Some(MarkerReason::Binary)));
 
-    // 4. Linked worktree endpoint (main -> linked worktree)
+    // 3. Linked worktree endpoint (main -> linked worktree)
     let linked_cmp = load_comparison(
         &repo.root,
         ComparisonRequest {
@@ -324,7 +312,7 @@ fn representative_repo_preserves_ordering_semantics_and_digests() {
     assert_eq!(linked_cmp.files[0].path, "linked_only.txt");
     assert_eq!(linked_cmp.totals.additions, 1);
 
-    // 5. Snapshot settle agreement (Content + Opaque oversized files)
+    // 4. Snapshot settle agreement (Content + Opaque oversized files)
     let limits = Limits::default();
     let snap_a = git::snapshot(&repo.root, &limits, "feature").expect("snap a");
     let snap_b = git::snapshot(&repo.root, &limits, "feature").expect("snap b");
@@ -478,9 +466,6 @@ fn profile_worktree_comparison_and_refresh() {
         .expect("linked worktree")
     });
 
-    let (med_choices, mean_choices, all_choices) =
-        measure(iterations, || choices(&repo.root).expect("choices"));
-
     let limits = Limits::default();
     let snap_ref = git::snapshot(&repo.root, &limits, "feature").expect("snap ref");
     let (med_snap, mean_snap, agreed) = measure(iterations, || {
@@ -531,12 +516,6 @@ fn profile_worktree_comparison_and_refresh() {
         linked.totals.deletions,
         linked.totals.binary_files,
         assert_changes_digest(&linked),
-    );
-    println!(
-        "choices (300 packed refs):  median={:?} mean={:?} count={}",
-        med_choices,
-        mean_choices,
-        all_choices.len(),
     );
     println!(
         "snapshot + agrees_with:     median={:?} mean={:?} dirty={}",

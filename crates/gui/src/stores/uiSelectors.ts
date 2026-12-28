@@ -7,13 +7,11 @@ import {
   type EntityPanelSelection,
   viewOf,
   NO_CHANGES_MEMORY,
-  type ChangesViewMemory,
   type SideColumnState,
   type SideColumnView,
   type DiffCursor,
 } from "./panels";
 import { useCallback, useMemo, type Dispatch, type SetStateAction } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { useUIStore } from "./uiStore";
 
 // Read only on mount. Scrolling and focus changes should not notify subscribers.
@@ -150,7 +148,7 @@ export function useSideColumnView(sessionId: string): SideColumnView {
   return useUIStore((state) => viewOf(state.chatViews, sessionId));
 }
 
-/** One chat's Changes of one checkout. */
+/** One diff: who shows it, and of which checkout. */
 export interface ChangesKey {
   sessionId: string;
   worktreePath: string;
@@ -160,23 +158,10 @@ function memoryOf(state: Pick<SideColumnState, "bySession">, key: ChangesKey) {
   return viewOf(state, key.sessionId).changes[key.worktreePath] ?? NO_CHANGES_MEMORY;
 }
 
-/**
- * A chat's Changes view of one checkout, without the line cursor: a cursor
- * move re-renders only the diff that reads it (`useChangesCursor`).
- */
-export function useChangesView(key: ChangesKey): Omit<ChangesViewMemory, "cursor"> {
-  return useUIStore(
-    useShallow((state) => {
-      const { base, target, activePath, reviewOpen, source, walk } = memoryOf(state.chatViews, key);
-      return { base, target, activePath, reviewOpen, source, walk };
-    })
-  );
-}
-
 /** The line cursor as it is now, for a handler that does not show it. */
 export const changesCursor = (key: ChangesKey) => memoryOf(useUIStore.getState().chatViews, key).cursor;
 
-/** The line cursor of a chat's Changes, as a state pair. */
+/** A diff's line cursor, as a state pair. */
 export function useChangesCursor({
   sessionId,
   worktreePath,

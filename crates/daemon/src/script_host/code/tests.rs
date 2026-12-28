@@ -17,7 +17,7 @@ use vertebrae_code_scoring::wire::{self, Priority, Rejection, Request, Response}
 use vertebrae_code_scoring::{Outcome, Scores, pinned, scorer};
 use vertebrae_core::models::ExecuteConfig;
 use vertebrae_worktree_changes::comparison::{self, ComparisonEndpoint, ComparisonRequest};
-use vertebrae_worktree_changes::scores::{Document, PullRequest, PullRequestScores, UnitRef};
+use vertebrae_worktree_changes::scores::{Document, UnitRef};
 use vertebrae_worktree_changes::units::{self, UnitScope};
 use vertebrae_worktree_changes::walk::{self, StepKind};
 use wiremock::{MockServer, Request as HttpRequest, Respond, ResponseTemplate};
@@ -677,11 +677,11 @@ proptest! {
 }
 
 /// Without patches a split never reads the `code-scores` artifact. With
-/// them, each hunk's hints are what the GUI's `Document::hints` reads for
-/// that hunk from the artifact a score wrote, and the full default budget
+/// them, each hunk's hints are what `Document::hints_among` reads for that
+/// hunk from the artifact a score wrote, and the full default budget
 /// keeps short hunks whole.
 #[tokio::test(flavor = "multi_thread")]
-async fn split_changes_patches_carry_the_guis_classifier_hints() {
+async fn split_changes_patches_carry_classifier_hints() {
     let fixture = Fixture::new(&[true, false], &[false, true]);
     let sacrum = Sacrum::default();
     let server = test_support::sacrum(sacrum.clone()).await;
@@ -719,17 +719,8 @@ async fn split_changes_patches_carry_the_guis_classifier_hints() {
     )
     .await;
 
-    let mut document: Document = serde_json::from_value(sacrum.document().unwrap()).unwrap();
-    document.pull_request = Some(PullRequestScores {
-        pr: PullRequest {
-            owner: "o".into(),
-            repo: "r".into(),
-            number: 1,
-        },
-        base: "base".into(),
-        head: "head".into(),
-        units: unit_refs(&fixture.root),
-    });
+    let document: Document = serde_json::from_value(sacrum.document().unwrap()).unwrap();
+    let units = unit_refs(&fixture.root);
 
     let walked = walk_hunks(&fixture.root);
     let hunks = hunk_units(&split);
@@ -742,7 +733,11 @@ async fn split_changes_patches_carry_the_guis_classifier_hints() {
     for (path, unit) in &hunks {
         let id = unit["hunk"].as_str().unwrap();
 
-        assert_eq!(unit["hints"], json!(document.hints(path, id)), "{id}");
+        assert_eq!(
+            unit["hints"],
+            json!(document.hints_among(&units, path, id)),
+            "{id}"
+        );
         assert_eq!(unit["cut_short"], false, "{id}");
         assert_eq!(
             unit["patch"].as_str(),
