@@ -144,6 +144,14 @@ the saved thread and conversation records, and how a discussion's agent is
 started and resumed. Each scenario restarts the daemon and reads the records
 back. The `selection_discussions_*` GUI features keep what needs the renderer:
 selection, markers, stale notes, drafts, Settings and reopening.
+
+`crates/daemon-acceptance/tests/features/review_anchors.feature` covers what the
+anchors do to the repository itself: mapping across a branch switch, commit and
+rebase, untouched staged and unstaged edits, refused captures before the first
+commit, and Git refs that are released after a thread or its main conversation
+is deleted. `support/git_fixture.rs` provides the project folder and the `git`
+helper for both features.
+
 `crates/daemon-acceptance/tests/features/realtime_changes.feature` subscribes
 before each task, workflow, step and TaskRun change made with the CLI, waits for
 the event of that project and entity, and compares it with fresh daemon and CLI

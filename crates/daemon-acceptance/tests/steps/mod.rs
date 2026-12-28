@@ -21,6 +21,7 @@ pub mod local_chat;
 pub mod mocks;
 pub mod project_init;
 pub mod realtime_changes;
+pub mod review_anchors;
 pub mod review_discussions;
 pub mod review_sync;
 pub mod run_logs;
