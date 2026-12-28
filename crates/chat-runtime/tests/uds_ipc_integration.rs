@@ -1333,7 +1333,7 @@ async fn uds_stream_cursor_everystate_conform_trace() {
         .join("\n");
     std::fs::write(&trace_path, format!("{jsonl}\n")).unwrap();
 
-    if let Ok(status) = Command::new("everystate")
+    let status = Command::new("everystate")
         .args([
             "conform",
             "-stutter",
@@ -1344,12 +1344,15 @@ async fn uds_stream_cursor_everystate_conform_trace() {
                 "/../../verification/stream-cursor/StreamCursor.tla"
             ),
         ])
-        .status()
-    {
-        assert!(
+        .status();
+    match status {
+        Ok(status) => assert!(
             status.success(),
             "everystate conform failed on UDS StreamCursor trace with status {status}"
-        );
+        ),
+        // Skip only when everystate is not installed, not when it fails to launch.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => panic!("failed to launch everystate conform: {err}"),
     }
 
     server.shutdown().await;

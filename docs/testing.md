@@ -109,7 +109,7 @@ installed one:
 |---|---|---|
 | GitHub auth, Claude (parity, runtime, settings, deadlines), Codex (models, launcher), model picker, code-scoring client, daemon (startup, reviews, `vtb::cmd`, `vtb::code`), installer version query, chat runtime Claude capabilities, GUI enrollment | A script the test wrote | `fake_executable` |
 | `spawn_retries_while_a_fixture_is_open_for_writing` in the harness | A script held open for writing on purpose | The production launch retry it tests |
-| Chat runtime trace conformance | Shared `everystate` install | CI installs it before the tests. Only the turn delivery test installs it when missing; the others skip |
+| Chat runtime trace conformance | Shared `everystate` install | CI installs it before the tests. Only the turn delivery tests install it when missing; the others skip, but fail on any other launch error |
 | Daemon hook script in `settings_synthesis` | `bash` with the script as an argument | The script is only read |
 | Daemon, CLI and acceptance tests | Binaries Cargo built, or the running test binary | Built before the tests start and never written by them |
 | ACP launch resolution, Docker CLI lookup, installer staging and PATH lookup, worktree changes | Nothing; the tests only inspect the file | None needed |
@@ -124,6 +124,66 @@ Remaining risks:
   `set_mode` with an executable mode when reviewing tests.
 - Python tests under `scripts/tests` write and run executables. They finish
   writing before they start parallel launches, so no fork inherits the handle.
+
+### Stress run for executable launches
+
+[stress-exec-busy.py](../scripts/stress-exec-busy.py) checks on Linux that the
+safeguards above hold. CI does not run it; run it after changing how tests launch
+executables. It builds master from before the fixes (`6d8f025c`) and `HEAD`,
+normally and with coverage instrumentation, and runs the same tests from both
+with the same number of test threads, alternating between them:
+
+- the fixture tests in the table above, each package a fixed number of times;
+- the `everystate conform` tests with one shared install, as in CI; and
+- the turn delivery ones with nothing installed, so parallel tests fetch it.
+
+First it holds the fixture launcher, and then the native everystate binary, open
+for writing, and requires the tests that launch them to fail with `ETXTBSY`. It
+fails if that goes unnoticed, or if any test on `HEAD` fails, is skipped or times
+out. It never retries. A baseline that did not fail is only reported.
+
+It tests commits, not uncommitted changes. It needs Linux, the
+[Tauri system packages](https://v2.tauri.app/start/prerequisites/#linux), CMake,
+libclang, Node with npm, Forge, `cargo-llvm-cov` 0.9.1, about 20 GB of disk, and
+`everystate` absent from `PATH`:
+
+```bash
+scripts/stress-exec-busy.py            # about 5 minutes after the builds
+scripts/stress-exec-busy.py --scale 5  # five times as many iterations
+```
+
+On macOS, run it in a Linux container of the acceptance GUI image with `nodejs`,
+`npm`, `build-essential` and `libclang-dev` added, as an unprivileged user and on
+a clone inside the container. Results, exact commands and the logs of failed runs
+are in `target/exec-busy`: `report.md`, `report.json` and `logs/`.
+
+Results on 2026-12-28, Linux 6.8 arm64 with 10 CPUs, 8 test threads and 4 suites at
+a time. Iterations that failed with `ETXTBSY`, before / after the fixes:
+
+| Suite | Iterations per revision and mode | Normal | Instrumented |
+|---|---|---|---|
+| GUI enrollment | 400 | 46 / 0 | 63 / 0 |
+| Installer | 200 | 0 / 0 | 0 / 0 |
+| Chat runtime Claude capabilities | 400 | 0 / 0 | 0 / 0 |
+| GitHub auth | 60 | 0 / 0 | 0 / 0 |
+| Code scoring | 30 | 0 / 0 | 0 / 0 |
+| Harness, daemon | 15 each | 0 / 0 | 0 / 0 |
+| Everystate, shared install | 40 | 0 / 0 | 0 / 0 |
+| Everystate, cold install | 40 | 0 / 0 | 1 / 0 |
+
+After the fixes nothing failed for any reason, and all four open-writer checks were
+detected. The runs took 281 s, and the first builds about 5 minutes. Limits:
+
+- Only GUI enrollment failed often enough to compare rates. The installer race
+  appeared once in each mode in an earlier run and the cold install race once
+  here. The other suites did not reproduce it, so their zeros say little.
+- Before the fixes, the installer's timeout test also failed in 7 of 200 iterations
+  in each mode without printing the cause, and one cold install per mode failed in
+  another way. In an earlier run npm reported that a parallel install had already
+  created the file.
+- GitHub auth tests ran one at a time before the fixes, so they could not race.
+- CI runs on x64. The run leaves out the daemon's review story tests, which launch
+  no created file and sometimes fail on both revisions for an unrelated reason.
 
 ### Property tests
 
