@@ -1,0 +1,65 @@
+test daemon_recovery_conforms_and_drains_once ... FAILED
+test everystate_conform_jsonl_trace_for_retries_crashes_and_double_turn_ended ... FAILED
+test paused_discard_conforms_through_client ... ok
+
+failures:
+
+---- daemon_recovery_conforms_and_drains_once stdout ----
+
+thread 'daemon_recovery_conforms_and_drains_once' (16891) panicked at crates/chat-runtime/tests/turn_delivery_integration.rs:662:5:
+everystate conform failed: stdout= stderr=node:internal/child_process:420
+    throw new ErrnoException(err, 'spawn');
+          ^
+
+Error: spawn ETXTBSY
+    at ChildProcess.spawn (node:internal/child_process:420:11)
+    at spawn (node:child_process:787:9)
+    at file:///home/user/.npm/_npx/cache/node_modules/everystate/bin/everystate.mjs:26:17
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -26,
+  code: 'ETXTBSY',
+  syscall: 'spawn'
+}
+
+Node.js v22.23.5
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- everystate_conform_jsonl_trace_for_retries_crashes_and_double_turn_ended stdout ----
+
+thread 'everystate_conform_jsonl_trace_for_retries_crashes_and_double_turn_ended' (16898) panicked at crates/chat-runtime/tests/turn_delivery_integration.rs:662:5:
+everystate conform failed: stdout= stderr=node:internal/child_process:420
+    throw new ErrnoException(err, 'spawn');
+          ^
+
+Error: spawn ETXTBSY
+    at ChildProcess.spawn (node:internal/child_process:420:11)
+    at spawn (node:child_process:787:9)
+    at file:///home/user/.npm/_npx/cache/node_modules/everystate/bin/everystate.mjs:26:17
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  errno: -26,
+  code: 'ETXTBSY',
+  syscall: 'spawn'
+}
+
+Node.js v22.23.5
+
+
+
+failures:
+    daemon_recovery_conforms_and_drains_once
+    everystate_conform_jsonl_trace_for_retries_crashes_and_double_turn_ended
+
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.90s
+
+[1m[91merror[0m: test failed, to rerun pass `-p vertebrae-chat-runtime --test turn_delivery_integration`
+forge: 335 units from the store (834.4 MB hardlinked & copied; 187.8 s of rustc skipped), 212 compiled (0 added to the store)
+
+real	6m11.495s
+user	19m40.768s
+sys	2m15.262s
+##[error]Process completed with exit code 101.

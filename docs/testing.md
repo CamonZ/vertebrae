@@ -35,6 +35,14 @@ Rust trace conformance (`TLA+ trace conformance`) runs independently on Ubuntu
 coverage completion. All three jobs must pass `Check & Test`. The local `rust`,
 `tla-conform`, `formal`, and `full` profiles remain unchanged.
 
+When the Rust checks or coverage step fails because Linux would not run a file
+still open for writing (`spawn ETXTBSY` or `Text file busy (os error 26)`),
+[summarize-exec-busy.py](../scripts/summarize-exec-busy.py) adds the failing
+tests and a job link to the job summary. It prints no log text, retries nothing,
+and leaves the exit code alone. To check a saved log, run
+`python3 scripts/summarize-exec-busy.py job.log`; first remove the timestamps
+GitHub puts on each line of a downloaded log.
+
 The script resolves paths from the repository root, fails on the first failed
 profile command, and does not run acceptance tests or mutate the local Sacrum
 database. GUI prerequisites are installed with `bun install --frozen-lockfile` in `crates/gui`. GitHub
