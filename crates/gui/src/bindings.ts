@@ -3543,7 +3543,19 @@ export type BranchPr =
 /**
  * The commit it had on GitHub when this was read.
  */
-head: string } | { status: "failed"; failure: GithubFailure }
+head: string;
+/**
+ * Set once it was merged.
+ */
+merged: BranchMerge | null } | { status: "failed"; failure: GithubFailure }
+/**
+ * The merge of a pull request.
+ */
+export type BranchMerge = { at: string;
+/**
+ * The commit its base had before.
+ */
+base: string }
 /**
  * The pull requests of a project's branches, in the order asked, and the
  * checkout to ask for the rest of each from.
@@ -3685,6 +3697,19 @@ export type ReviewLineRange = { startLine: number; line: number }
 export type ReviewMappingRequest = { threadId: string; originalBlobId: string; range: ReviewLineRange; location: ReviewAnchorLocation }
 export type ReviewMappingStatus = "open" | "outdated" | "unavailable"
 /**
+ * The merge a review's branch ended in.
+ */
+export type ReviewMerge = {
+/**
+ * None when nothing tells.
+ */
+at: string | null;
+/**
+ * Its commits cannot be found, so the revision does not show what it
+ * changed.
+ */
+commits_missing: boolean }
+/**
  * A review of a branch, with its current revision.
  */
 export type ReviewRecord = { id: string; project_id: string; branch: string;
@@ -3699,7 +3724,11 @@ reviewed_count: number;
 /**
  * How many of its findings are open.
  */
-open_finding_count: number; created_at: string;
+open_finding_count: number;
+/**
+ * Set while the current revision is a merged branch with no commit since.
+ */
+merged: ReviewMerge | null; created_at: string;
 /**
  * When its current revision was made.
  */

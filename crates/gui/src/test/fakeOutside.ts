@@ -49,7 +49,7 @@ export class Outside {
   update: BranchUpdate = { kind: "updated" };
 
   open(pr: Partial<GithubPullRequest> = {}) {
-    this.answer = { status: "found", host: "github.com", pr: { ...pullRequest, ...pr }, head: PR_HEAD };
+    this.answer = { status: "found", host: "github.com", pr: { ...pullRequest, ...pr }, head: PR_HEAD, merged: null };
   }
 
   standing = (): BranchStanding => ({ sync: this.sync, remote: this.remote, local: "e".repeat(40), pushed: this.pushed });

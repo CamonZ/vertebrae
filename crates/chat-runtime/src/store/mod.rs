@@ -32,7 +32,9 @@ pub use review_discussions::{
 };
 pub use review_edits::{ReviewEditRecord, ReviewEditStatus, RevisionStep};
 pub use review_stories::{FinishedStory, StoryMode, StoryRecord, StoryWrite};
-pub use reviews::{NewReview, NewRevision, ReviewRecord, ReviewRevision, RevisionHolder};
+pub use reviews::{
+    NewReview, NewRevision, ReviewMerge, ReviewRecord, ReviewRevision, RevisionHolder, StoredMerge,
+};
 pub use schema::CURRENT_SCHEMA_VERSION;
 pub use types::{
     AcpTranscriptEntry, AnnotationRecord, CatalogEntryRecord, ConversationRecord, ImportReport,

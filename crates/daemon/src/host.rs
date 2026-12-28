@@ -27,10 +27,11 @@ use vertebrae_sacrum_client::{VertebraeConfigFile, load_config_file};
 
 use crate::config::ProjectEntry;
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
+use crate::local_server::handlers::github::github_lookup;
 use crate::renewal::ReenrollmentReason;
 use crate::reviews::{
     BranchReviewChanged, EVENT_CAPACITY, EndConversation, Projects, ReviewService, Sessions,
-    ask_through,
+    ask_through, find_through,
 };
 
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
@@ -240,6 +241,7 @@ impl LocalHost {
         let reviews = ReviewService::new(
             store.clone(),
             projects,
+            find_through(github_lookup),
             Sessions {
                 end: end_conversation,
                 ask: ask_through(Arc::clone(&host.manager)),

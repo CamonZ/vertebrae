@@ -178,6 +178,8 @@ export function useReviewRemote(review: ReviewRecord) {
     cancel,
     refresh,
     standing,
+    /** Known also when `standing` is left out, as for a merged pull request. */
+    branchMissing: known?.sync.state === "no_branch",
     standingError: standings.error,
     remote,
     update,

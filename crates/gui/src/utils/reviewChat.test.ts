@@ -85,6 +85,21 @@ test("a chat opened over a review works in its checkout and is told which review
   expect(readRecord(JSON.parse(JSON.stringify(session.association)))).toEqual(session.association);
 });
 
+test("a chat over a merged branch is told where its changes begin", async () => {
+  const known = getReview.getMockImplementation();
+  getReview.mockImplementation(async (id: string) => {
+    const answer = (await required(known)(id)) as { data: BranchReviewDetail };
+    const { review } = answer.data;
+    review.merged = { at: null, commits_missing: false };
+    review.revision = { capture: { merge_base: "a1b2c3" } } as BranchReviewDetail["review"]["revision"];
+    return answer;
+  });
+  at(reviewPath("r1"));
+  const session = await openChat();
+
+  expect(sessionLaunchInput(session, "backend", knownWorkingDir(session)).review?.base).toBe("a1b2c3");
+});
+
 test("each review has its own chat, and the project's is not one of them", async () => {
   at("/tasks");
   const project = await openChat();

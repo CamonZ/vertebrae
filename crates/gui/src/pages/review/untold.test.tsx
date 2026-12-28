@@ -116,6 +116,19 @@ describe("what is known without a story", () => {
     expect(headings(page)).toEqual(["Add widgets", "Spin them", "Size", "What to check", "Changes"]);
   });
 
+  test("is the merged commits once the branch is merged and deleted", async () => {
+    const daemon = withCommits();
+    Object.assign(daemon, { merged: { at: null, commits_missing: false }, worktree: null, intent: { kind: "commits" } });
+    daemon.outside.sync = { state: "no_branch" };
+    const page = await open(daemon);
+
+    expect(await screen.findByText("Merged into origin/main")).toBeVisible();
+    expect(await screen.findByText("From the commit messages")).toBeVisible();
+    expect(headings(page)).toEqual(["Add widgets", "Spin them", "Size", "What to check", "Changes"]);
+    expect(within(page).getByText(/2 files · 3 chunks/)).toBeVisible();
+    expect(within(screen.getByRole("list", { name: "By area" })).getAllByRole("listitem")).toHaveLength(2);
+  });
+
   test("leaves out what there is none of", async () => {
     const page = await open(new Daemon(FILES));
 

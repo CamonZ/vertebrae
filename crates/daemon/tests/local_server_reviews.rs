@@ -463,6 +463,8 @@ fn the_typescript_export_has_the_review_types() {
         "BranchUpdate",
         "UpdateRefusal",
         "ReviewRecord",
+        "ReviewMerge",
+        "BranchMerge",
         "ReviewRevision",
         "ChangeChunk",
         "NewStory",

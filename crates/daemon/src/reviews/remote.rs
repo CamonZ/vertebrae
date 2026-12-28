@@ -69,17 +69,19 @@ pub enum UpdateRefusal {
 }
 
 impl ReviewService {
-    /// Asks GitHub; what it could not say is in each branch's own answer.
+    /// Asks GitHub; what it could not say is in each branch's own answer. The
+    /// reviews of merged ones are brought up to date without waiting for it.
     pub async fn branch_prs<L: PrLookup>(
-        &self,
+        self: &Arc<Self>,
         project_id: String,
         branches: Vec<PrBranch>,
         lookup: &L,
     ) -> Result<BranchPrs, ReviewError> {
         let root = self.main_checkout(&project_id).await?;
-        let prs = branch_prs(root.clone(), branches, lookup)
+        let prs = branch_prs(root.clone(), branches.clone(), lookup)
             .await
             .map_err(|failure| ReviewError::Unavailable(failure.message))?;
+        self.learn_merges(&project_id, &branches, &prs);
 
         Ok(BranchPrs {
             root: root.to_string_lossy().into_owned(),

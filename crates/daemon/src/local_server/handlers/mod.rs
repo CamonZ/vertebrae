@@ -4,7 +4,7 @@ mod catalog_workspace;
 mod chat;
 mod chat_association;
 mod chat_catalog;
-mod github;
+pub(crate) mod github;
 mod projects;
 mod reviews;
 mod sacrum;

@@ -76,6 +76,15 @@ pub enum PullRequestState {
     Closed,
 }
 
+/// How a pull request was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestMerge {
+    /// An RFC 3339 time.
+    pub at: String,
+    /// The commit its base branch had.
+    pub base_oid: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestSummary {
     pub number: u64,

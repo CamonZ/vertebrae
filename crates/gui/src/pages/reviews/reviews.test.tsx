@@ -57,7 +57,7 @@ function review(branch: string, chunks = 3, reviewed = 0): BranchReview {
     review: {
       id, project_id: testProjectScope.project_id, branch, base: "refs/remotes/origin/master", ticket_id: null, pr: null,
       revision: { id: "rev", review_id: id, number: 1, capture, chunk_count: chunks, created_at: at },
-      reviewed_count: reviewed, open_finding_count: 0, created_at: at, updated_at: at,
+      reviewed_count: reviewed, open_finding_count: 0, merged: null, created_at: at, updated_at: at,
     },
     worktree: null, story: NO_STORY,
   };
@@ -74,7 +74,7 @@ const SIZE: BranchSize = { files: 2, chunks: 5, uncommitted: 1 };
 
 const standing = (sync: BranchSync): BranchStanding => ({ sync, remote: "origin", local: "a", pushed: null });
 const HEAD = "d".repeat(40);
-const found = (state: "open" | "merged" = "open"): BranchPr => ({ status: "found", host: "github.com", pr: { ...pullRequest, state }, head: HEAD });
+const found = (state: "open" | "merged" = "open"): BranchPr => ({ status: "found", host: "github.com", pr: { ...pullRequest, state }, head: HEAD, merged: null });
 
 function Shell() {
   useReviewChangeListener();

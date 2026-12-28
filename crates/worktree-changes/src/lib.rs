@@ -17,6 +17,7 @@ pub mod findings;
 pub mod fingerprint;
 pub mod git;
 pub mod intelligence;
+pub mod merged;
 pub mod outline;
 pub mod patch;
 pub mod scores;

@@ -12,6 +12,7 @@ use super::*;
 
 mod edits;
 mod findings;
+mod merges;
 mod remote;
 mod scripts;
 mod stories;
@@ -39,6 +40,8 @@ struct World {
     ended: Arc<Mutex<Vec<String>>>,
     model: Arc<stories::Model>,
     turns: WorktreeTurns,
+    /// The pull requests on GitHub, by branch.
+    prs: merges::Prs,
 }
 
 impl World {
@@ -52,10 +55,12 @@ impl World {
         let ending = Arc::clone(&ended);
         let model = Arc::new(stories::Model::default());
         let turns = WorktreeTurns::default();
+        let prs = merges::Prs::default();
         let world = Self {
             service: ReviewService::new(
                 store,
                 Arc::new(move |id| (id == PROJECT).then(|| project.clone())),
+                merges::find(&prs),
                 Sessions {
                     end: Arc::new(move |id| {
                         ending.lock().unwrap().push(id);
@@ -68,6 +73,7 @@ impl World {
             ),
             ended,
             turns,
+            prs,
             model,
             events: receiver,
             dir,
@@ -111,6 +117,7 @@ impl World {
         ReviewService::new(
             LocalChatStore::open(self.root().join("local-chat.db")).unwrap(),
             Arc::new(move |_| Some(project.clone())),
+            merges::find(&self.prs),
             Sessions {
                 end: Arc::new(|_| Box::pin(async {})),
                 ask: stories::ask(&self.model),

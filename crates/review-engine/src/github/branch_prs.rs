@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use vertebrae_github::{BranchPullRequest, GitHubError, PullRequestText, RepoRef};
+use vertebrae_github::{
+    BranchPullRequest, GitHubError, PullRequestMerge, PullRequestText, RepoRef,
+};
 use vertebrae_worktree_changes::git;
 
 use super::{
@@ -39,10 +41,30 @@ pub enum BranchPr {
         pr: Box<GithubPullRequest>,
         /// The commit it had on GitHub when this was read.
         head: String,
+        /// Set once it was merged.
+        merged: Option<BranchMerge>,
     },
     Failed {
         failure: GithubFailure,
     },
+}
+
+/// The merge of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct BranchMerge {
+    pub at: String,
+    /// The commit its base had before.
+    pub base: String,
+}
+
+impl From<PullRequestMerge> for BranchMerge {
+    fn from(merge: PullRequestMerge) -> Self {
+        Self {
+            at: merge.at,
+            base: merge.base_oid,
+        }
+    }
 }
 
 type Listed = Result<HashMap<String, Vec<BranchPullRequest>>, GitHubError>;
@@ -167,6 +189,7 @@ async fn known<L: PrLookup>(
                 &read.pull_request,
             )?),
             head: read.head_sha,
+            merged: read.merged.map(BranchMerge::from),
         })
     };
 
@@ -212,6 +235,7 @@ fn chosen(context: &WorktreeGitContext, listed: &[(&RepoRef, Listed)]) -> Branch
                     host: repo.host.clone(),
                     pr: Box::new(found),
                     head: pr.head_oid.clone(),
+                    merged: pr.merged.clone().map(BranchMerge::from),
                 },
                 Err(failure) => BranchPr::Failed { failure },
             }

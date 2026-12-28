@@ -1,4 +1,4 @@
-import type { BranchStanding } from "../../bindings";
+import type { BranchStanding, ReviewRecord } from "../../bindings";
 import { Button } from "../../components/atoms/Button";
 import { GitHubGlyph, PrNumber, PrStateBadge } from "../../components/ChatWindow/GithubPr";
 import { REVIEW_TOGGLE_ATTRIBUTE } from "../../components/ChatWindow/workspace/githubReview/useReviewController";
@@ -9,7 +9,8 @@ import { useRefreshReviews } from "../../hooks/useRefreshReviews";
 import { useChecksFreshness } from "../../hooks/useWorktreePr";
 import { openThreadCount } from "../../query/githubPrView";
 import type { LinkedPr } from "../../query/prLinks";
-import { shortSha } from "../../utils/gitRef";
+import { formatDateTime } from "../../utils/formatDateTime";
+import { shortRef, shortSha } from "../../utils/gitRef";
 import { isAbsoluteHttpUrl, openExternalUrl } from "../../utils/openExternalUrl";
 import { Refresh } from "../reviews/Refresh";
 import { isBehind, refusalSentence, syncSentence } from "../reviews/branchSync";
@@ -147,10 +148,26 @@ function SyncState({ remote: { standing, standingError, remote, head, pr, update
 }
 
 /**
+ * The branch has landed: what it does not share with its remote is no longer
+ * work to do, except commits that are only there.
+ */
+function Merged({ at, base, remote }: { at: string | null; base: string; remote: ReviewRemote }) {
+  return (
+    <>
+      <span role="status">
+        Merged into {shortRef(base)}
+        {at && <> on <time dateTime={at}>{formatDateTime(at)}</time></>}
+      </span>
+      {remote.standing?.sync.state === "behind" && <SyncState remote={remote} />}
+    </>
+  );
+}
+
+/**
  * Where the branch stands outside this machine: its pull request with the
  * checks and comments, and what the two sides do not share.
  */
-export function BranchBar({ remote, checks, comments }: { remote: ReviewRemote; checks: BarEntry; comments: BarEntry }) {
+export function BranchBar({ review: { merged, base }, remote, checks, comments }: { review: ReviewRecord; remote: ReviewRemote; checks: BarEntry; comments: BarEntry }) {
   const { pr } = remote;
   return (
     <div className="review-bar" role="group" aria-label="Branch status">
@@ -165,7 +182,7 @@ export function BranchBar({ remote, checks, comments }: { remote: ReviewRemote; 
       )}
       <span className="review-sync">
         <OutOfDate remote={remote} />
-        <SyncState remote={remote} />
+        {merged ? <Merged at={merged.at} base={base} remote={remote} /> : <SyncState remote={remote} />}
         <Refresh readAt={remote.lookup.readAt} />
       </span>
     </div>

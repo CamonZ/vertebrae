@@ -8,6 +8,7 @@ import type {
   ReviewEdit,
   ReviewTicket,
   ReviewIntent,
+  ReviewMerge,
   ChangeChunk,
   LocalChatHarnessCatalog,
   Outline,
@@ -75,6 +76,7 @@ export class Daemon {
   marks = new Set<string>();
   worktree: BranchReviewDetail["worktree"] = { path: "/w/feature", main: false, rebasing: false };
   uncommitted = false;
+  merged: ReviewMerge | null = null;
   /** Paths whose contents are binary: listed without a patch. */
   binary = new Set<string>();
   failing = new Map<string, string>();
@@ -105,6 +107,7 @@ export class Daemon {
         pr: null,
         reviewed_count: this.marks.size,
         open_finding_count: this.findings.filter(isOpen).length,
+        merged: this.merged,
         created_at: "",
         updated_at: "",
         revision: {

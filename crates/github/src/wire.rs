@@ -1,5 +1,6 @@
 use crate::{
-    error::bounded_message, GitHubError, PullRequestState, PullRequestSummary, PullRequestText,
+    error::bounded_message, GitHubError, PullRequestMerge, PullRequestState, PullRequestSummary,
+    PullRequestText,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -46,6 +47,23 @@ pub(crate) struct GraphQlPullRequestNode {
     pub url: String,
     pub author: Option<GraphQlActor>,
     pub updated_at: Option<String>,
+}
+
+/// Beside a [`GraphQlPullRequestNode`], in the queries that ask for it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GraphQlMerge {
+    merged_at: Option<String>,
+    base_ref_oid: Option<String>,
+}
+
+impl From<GraphQlMerge> for Option<PullRequestMerge> {
+    fn from(merge: GraphQlMerge) -> Self {
+        Some(PullRequestMerge {
+            at: merge.merged_at?,
+            base_oid: merge.base_ref_oid?,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -162,6 +180,8 @@ pub(crate) struct ChecksRepoData {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChecksPullRequestNode {
+    #[serde(flatten)]
+    pub merge: GraphQlMerge,
     #[serde(flatten)]
     pub summary: GraphQlPullRequestNode,
     pub head_ref_oid: String,

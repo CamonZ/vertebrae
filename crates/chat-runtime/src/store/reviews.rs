@@ -4,12 +4,14 @@
 //! current revision: its newest. Revisions are written once; the schema
 //! refuses to update one.
 
+use chrono::{DateTime, SecondsFormat};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_syntax::semantic::LineSpan;
 use vertebrae_worktree_changes::capture::{Capture, OmittedFile};
 use vertebrae_worktree_changes::chunks::ChangeChunk;
+use vertebrae_worktree_changes::merged::Merge;
 
 use super::{LocalChatStore, StoreError};
 
@@ -29,9 +31,34 @@ pub struct ReviewRecord {
     pub reviewed_count: u32,
     /// How many of its findings are open.
     pub open_finding_count: u32,
+    /// Set while the current revision is a merged branch with no commit since.
+    pub merged: Option<ReviewMerge>,
     pub created_at: String,
     /// When its current revision was made.
     pub updated_at: String,
+}
+
+/// The merge a review's branch ended in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReviewMerge {
+    /// None when nothing tells.
+    pub at: Option<String>,
+    /// Its commits cannot be found, so the revision does not show what it
+    /// changed.
+    pub commits_missing: bool,
+}
+
+/// What is kept of the last merge of a review's branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredMerge {
+    Known(Merge),
+    /// It was merged, but its commits cannot be found. `shown` is the head of
+    /// the revision that is empty for it.
+    Missing {
+        shown: String,
+        at: Option<i64>,
+    },
 }
 
 /// What a review's branch held at one moment. Never changes.
@@ -92,10 +119,12 @@ const SELECT_REVIEW: &str = ", r.id, r.project_id, r.branch, r.base, r.ticket_id
         (SELECT COUNT(*) FROM review_chunks c
           JOIN review_marks m ON m.review_id = r.id AND m.fingerprint = c.fingerprint
          WHERE c.revision_id = v.id),
-        (SELECT COUNT(*) FROM review_findings f WHERE f.review_id = r.id AND f.status = 'open')
+        (SELECT COUNT(*) FROM review_findings f WHERE f.review_id = r.id AND f.status = 'open'),
+        g.review_id IS NOT NULL, g.merged_at, g.merge_base IS NULL
      FROM reviews r
      JOIN review_revisions v ON v.review_id = r.id
-      AND v.number = (SELECT MAX(number) FROM review_revisions WHERE review_id = r.id)";
+      AND v.number = (SELECT MAX(number) FROM review_revisions WHERE review_id = r.id)
+     LEFT JOIN review_merges g ON g.review_id = r.id AND g.head = v.head";
 
 pub(super) fn json_column<T: serde::de::DeserializeOwned>(
     index: usize,
@@ -126,6 +155,13 @@ fn revision(row: &Row<'_>) -> rusqlite::Result<ReviewRevision> {
 
 fn review(row: &Row<'_>) -> rusqlite::Result<ReviewRecord> {
     let pr: Option<String> = row.get(14)?;
+    let merged_at: Option<i64> = row.get(20)?;
+    let merged = row.get::<_, bool>(19)?.then_some(ReviewMerge {
+        at: merged_at
+            .and_then(|at| DateTime::from_timestamp(at, 0))
+            .map(|at| at.to_rfc3339_opts(SecondsFormat::Micros, true)),
+        commits_missing: row.get(21)?,
+    });
 
     Ok(ReviewRecord {
         revision: revision(row)?,
@@ -139,6 +175,7 @@ fn review(row: &Row<'_>) -> rusqlite::Result<ReviewRecord> {
         updated_at: row.get(16)?,
         reviewed_count: row.get(17)?,
         open_finding_count: row.get(18)?,
+        merged,
     })
 }
 
@@ -263,6 +300,68 @@ impl LocalChatStore {
             tx.commit()?;
 
             Ok(updated)
+        })
+    }
+
+    /// Keep `merge` as the review's last one, or forget the one there was.
+    /// Fails when the review is gone.
+    pub fn set_review_merge(
+        &self,
+        review_id: &str,
+        merge: Option<&StoredMerge>,
+    ) -> Result<(), StoreError> {
+        let (head, merge_base, commit, at) = match merge {
+            None => {
+                return self.with_conn(|conn| {
+                    conn.execute(
+                        "DELETE FROM review_merges WHERE review_id = ?1",
+                        [review_id],
+                    )?;
+                    Ok(())
+                });
+            }
+            Some(StoredMerge::Known(merge)) => (
+                &merge.head,
+                Some(&merge.merge_base),
+                merge.commit.as_ref(),
+                merge.at,
+            ),
+            Some(StoredMerge::Missing { shown, at }) => (shown, None, None, *at),
+        };
+
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO review_merges
+                    (review_id, head, merge_base, merge_commit, merged_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![review_id, head, merge_base, commit, at],
+            )?;
+
+            Ok(())
+        })
+    }
+
+    pub fn review_merge(&self, review_id: &str) -> Result<Option<StoredMerge>, StoreError> {
+        self.with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT head, merge_base, merge_commit, merged_at
+                     FROM review_merges WHERE review_id = ?1",
+                    [review_id],
+                    |row| {
+                        let (head, at) = (row.get(0)?, row.get(3)?);
+                        Ok(match row.get(1)? {
+                            Some(merge_base) => StoredMerge::Known(Merge {
+                                head,
+                                merge_base,
+                                commit: row.get(2)?,
+                                at,
+                            }),
+                            None => StoredMerge::Missing { shown: head, at },
+                        })
+                    },
+                )
+                .optional()?)
         })
     }
 

@@ -13,7 +13,7 @@ pub mod ci_run;
 pub mod git_context;
 pub mod review_threads;
 
-pub use branch_prs::{branch_prs, pr_text, publishing_remote, BranchPr, PrBranch};
+pub use branch_prs::{branch_prs, pr_text, publishing_remote, BranchMerge, BranchPr, PrBranch};
 pub use checks::{
     cancel_check, poll, published_head, rerun_check, GithubBranchPrs, GithubCheckCancel,
     GithubCheckOutcome, GithubCheckRerun, GithubCheckStatus, GithubOpenPrsPoll, GithubPolledPr,

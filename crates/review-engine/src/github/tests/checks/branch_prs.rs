@@ -1,8 +1,9 @@
 //! Which pull request a branch is shown with.
 
 use super::*;
-use crate::github::{branch_prs, pr_text, publishing_remote, BranchPr, PrBranch};
+use crate::github::{branch_prs, pr_text, publishing_remote, BranchMerge, BranchPr, PrBranch};
 use crate::review_story::ReviewStoryPr;
+use vertebrae_github::PullRequestMerge;
 
 fn of_branch(
     number: u64,
@@ -17,6 +18,10 @@ fn of_branch(
             ..summary(number, "feature/x", Some(head_repo))
         },
         head_oid: format!("head-{number}"),
+        merged: (state == PullRequestState::Merged).then(|| PullRequestMerge {
+            at: updated.into(),
+            base_oid: "base".into(),
+        }),
     }
 }
 
@@ -67,6 +72,13 @@ async fn an_open_pull_request_goes_first_then_the_last_updated() {
     prs.remove(1);
     let last = found(&answer(&prs), &[ORIGIN], wanted("feature/x")).await;
     assert_eq!(number(&last), 3);
+    let merged = found(&answer(&prs[..1]), &[ORIGIN], wanted("feature/x")).await;
+    let at = |merge: BranchMerge| (merge.at, merge.base);
+    assert!(matches!(
+        merged,
+        BranchPr::Found { merged: Some(merge), .. }
+            if at(merge.clone()) == ("2026-12-03".into(), "base".into())
+    ));
     let fork = found(&answer(&prs[2..]), &[ORIGIN], wanted("feature/x")).await;
     assert_eq!(fork, BranchPr::None);
 }

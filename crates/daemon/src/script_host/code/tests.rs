@@ -1262,6 +1262,7 @@ async fn the_documented_review_report_example_keeps_its_findings() {
     let reviews = ReviewService::new(
         LocalChatStore::open(data.path().join("local-chat.db")).unwrap(),
         Arc::new(move |_| Some(project.clone())),
+        Arc::new(|_, _| Box::pin(std::future::ready(None))),
         Sessions {
             end: Arc::new(|_| Box::pin(async {})),
             ask: Arc::new(|_| Box::pin(std::future::pending())),

@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use crate::checkouts::Checkouts;
 use crate::comparison::{load_comparison, ComparisonEndpoint, ComparisonRequest};
 use crate::git::{self, GitError, Limits};
+use crate::merged;
 use crate::walk;
 
 /// Its modification time is when every remote was last fetched for reviews.
@@ -144,14 +145,23 @@ pub fn measure(
         (None, None) => ComparisonEndpoint::Ref(format!("refs/heads/{branch}")),
     };
 
-    let changes = load_comparison(
-        worktree.unwrap_or(root),
-        ComparisonRequest {
-            base: Some(ComparisonEndpoint::Ref(base.to_owned())),
+    let compare = |base: &str, target, merge_base| {
+        let base = Some(ComparisonEndpoint::Ref(base.to_owned()));
+        let request = ComparisonRequest {
+            base,
             target,
-            merge_base: true,
-        },
-    )?;
+            merge_base,
+        };
+        load_comparison(worktree.unwrap_or(root), request)
+    };
+    let mut changes = compare(base, target, true)?;
+    if changes.files.is_empty() {
+        let tip = &changes.comparison.target_commit;
+        if let Some(merge) = merged::landed(root, tip, base)? {
+            let target = ComparisonEndpoint::Ref(merge.head);
+            changes = compare(&merge.merge_base, target, false)?;
+        }
+    }
     let chunks = changes
         .files
         .iter()

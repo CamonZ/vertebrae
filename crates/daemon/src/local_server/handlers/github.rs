@@ -65,7 +65,7 @@ fn user_gh_auth() -> GhCliAuth {
     }
 }
 
-pub(super) fn github_lookup() -> GitHubLookup {
+pub(crate) fn github_lookup() -> GitHubLookup {
     GitHubLookup::with_auth_factory(Arc::new(user_gh_auth))
 }
 

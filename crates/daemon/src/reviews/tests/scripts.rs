@@ -332,6 +332,7 @@ async fn a_project_kept_in_a_linked_worktree_reviews_that_worktrees_branch() {
     let service = ReviewService::new(
         world.service.store.clone(),
         Arc::new(move |_| Some(project.clone())),
+        merges::no_prs(),
         Sessions {
             end: Arc::new(|_| Box::pin(async {})),
             ask: stories::ask(&world.model),
