@@ -142,8 +142,19 @@ Run only this feature with
 driver for the daemon's part of review discussions: anchors and their positions,
 the saved thread and conversation records, and how a discussion's agent is
 started and resumed. Each scenario restarts the daemon and reads the records
-back. The `selection_discussions_*` GUI features keep what needs the renderer:
-selection, markers, stale notes, drafts, Settings and reopening.
+back. A discussion's Read call in its transcript is checked in
+`SelectionDiscussionContext.test.tsx`, and a saved patch discussion that was
+never asked in `ChatWindow.diffReview.test.tsx`, both in
+`crates/gui/src/components/ChatWindow`. The GUI features keep what needs the
+renderer:
+
+| `selection_discussions_*` journey | Browser failure only it catches |
+|---|---|
+| Outdated note survives a restart | The marker does not move with its line, or an outdated discussion is missing from Discussions, or repeats its note, once the app restarts |
+| Unchanged line in a full file | The keyboard cursor scrolls out of view, or typing loses focus after a discussion in the file is closed |
+| Dedicated inline model | The Settings controls do not save the model across a reload, or a discussion launches without it |
+| Captured discussion resumes after a restart | Closing Files or asking inline moves the main transcript or loses its draft, or the marker does not come back in the file after a restart |
+| Recorded file and its turn | A link opens the wrong turn's text, or the discussion shows on another version of the file |
 
 `crates/daemon-acceptance/tests/features/review_anchors.feature` covers what the
 anchors do to the repository itself: mapping across a branch switch, commit and
@@ -187,6 +198,16 @@ the provider's title process. The mocks record each process's directory in
 `launches.jsonl`, each Codex thread's in `codex_threads.jsonl` and each title
 prompt in `titles.jsonl` under `MOCK_CAPTURE_DIR`. They write no transcripts;
 the scenario saves one in the daemon's home before replaying it.
+
+| GUI journey | Browser failure only it catches |
+|---|---|
+| `account_project_tasks` (interleaved updates) | Switching projects reloads the webview, or the list shows the other project's tasks or misses a change made meanwhile |
+| `account_project_tasks` (gate chat) | A reply that finishes while another project is shown is lost or repeated in the open chat, or its gate does not close there |
+| `account_project_tasks` (live title) | After a restart in another project, the conversation browser shows an old task title or ignores a rename |
+| `project_chat_plus` (Claude) | A fresh chat is launched in the project shown before the switch |
+| `project_chat_plus` (Codex) | The provider picker does not change the provider, or changing it loses the project directory |
+| `local_chat_lifecycle` (completed filter) | The filter cannot be toggled in the running app, or saved chats do not reach the drawn hierarchy |
+| `task_search` (Tasks and Board) | The search button does not open the palette, live tasks do not reach it, or Enter does not open the result |
 
 `crates/daemon-acceptance/tests/features/run_logs.feature` follows a run's log
 events over the local API and compares them with fresh `GetRunLogPage`,

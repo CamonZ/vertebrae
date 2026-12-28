@@ -1,11 +1,12 @@
 import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { forwardRef, useImperativeHandle, type ReactNode } from "react";
 import { ChatWindow } from "./ChatWindow";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
-import { commands } from "../../bindings";
+import { commands, type ReviewThread } from "../../bindings";
+import { required } from "../../test/required";
 import { filePatch, numbered } from "../thread/toolChange/diffPatchBuilder.test.helpers";
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -124,6 +125,18 @@ vi.mock("../../bindings", async () => {
   };
 });
 
+/** Anchored on the tool call's patch; the app closed before a question was sent. */
+const SAVED_THREAD: ReviewThread = {
+  threadId: "saved",
+  revision: 1,
+  checkoutPath: "/worktree",
+  payload: {
+    parentChatId: "test-session", path: "f.ts", side: "RIGHT", homeKind: "tool_call", toolUseId: "t1",
+    originalCommitId: "commit", originalBlobId: "blob", originalStartLine: 6, originalLine: 6, startLine: 6, line: 6,
+    status: "open", outdatedNoted: false, originKind: "local", originRef: null,
+  },
+};
+
 function seedSession() {
   const session: ChatSession = {
     id: "test-session",
@@ -132,6 +145,7 @@ function seedSession() {
     harness: "claude",
     backendSessionId: null,
     providerResumeId: null,
+    projectPath: "/test/project",
     association: {
       ticketId: null, ticketTitle: null, worktreePath: "/worktree", branch: "feature",
       lastProcessedAt: null, processedAtCount: 0, awaitingWorktree: null, recentWorktrees: [],
@@ -194,5 +208,34 @@ describe("ChatWindow diff review comments", () => {
       );
     });
     await waitFor(() => { expect(screen.queryByTestId("local-chat-pending-comments")).toBeNull(); });
+  });
+
+  it("restores a discussion that was never asked on its recorded patch, and asks its first question", async () => {
+    mockedCommands.getProjects.mockResolvedValue({ status: "ok", data: [{ path: "/test/project", project_id: "project", slug: "project" }] });
+    mockedCommands.listReviewThreads.mockResolvedValue({ status: "ok", data: [SAVED_THREAD] });
+    mockedCommands.readReviewAnchor.mockResolvedValue({ status: "ok", data: "X\n" });
+    seedSession();
+    render(<ChatWindow sessionId="test-session" />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByRole("button", { name: /1 call for/ }));
+
+    const marker = await within(await screen.findByTestId("tool-change-block")).findByRole("button", { name: "Reopen selection discussion" });
+    expect(marker).toHaveTextContent("f.ts:6");
+    expect(seen.fileDiff?.lineAnnotations).toMatchObject([{ side: "additions", lineNumber: 6 }]);
+    expect(mockedCommands.createLocalChatSession.mock.calls).toEqual([]);
+
+    fireEvent.click(marker);
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask about selected code" }), { target: { value: "Why add X?" } });
+    const ask = screen.getByRole("button", { name: "Ask" });
+    await waitFor(() => { expect(ask).toBeEnabled(); });
+    fireEvent.click(ask);
+
+    await waitFor(() => { expect(mockedCommands.createLocalChatSession.mock.calls).toHaveLength(1); });
+    const launch = required(mockedCommands.createLocalChatSession.mock.calls[0])[0];
+    expect(launch).toMatchObject({ discussion: true, provider_resume_id: null });
+    expect(launch.initial_prompt).toContain('"code":"X"');
+    expect(launch.initial_prompt).toContain("Question: Why add X?");
+    expect(Object.values(useChatStore.getState().sessions).map((session) => session.discussion).filter(Boolean)).toEqual([
+      { parentChatId: "test-session", reviewThreadId: "saved", worktreePath: "/worktree" },
+    ]);
   });
 });

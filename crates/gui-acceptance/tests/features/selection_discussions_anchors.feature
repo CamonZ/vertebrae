@@ -1,11 +1,5 @@
 @selection_discussions
 Feature: Track review thread anchors through file edits
-  Scenario: A live discussion moves with its lines and shows stale context after an edit
-    Given a file is open beside a drafted main conversation
-    When I select code in the open file
-    And I ask about that selection and follow up
-    Then the discussion follows shifted lines and shows the original snippet when edited
-
   Scenario: The outdated note survives collapsing the thread and restarting the GUI
     Given a file is open beside a drafted main conversation
     When I select code in the open file
