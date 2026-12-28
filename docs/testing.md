@@ -1085,7 +1085,8 @@ python3 scripts/acceptance.py gui --prebuilt "$PWD/test-output/gui-runtime/runti
 
 Acceptance producers restore Cargo and Bun downloads, the Forge store, and the
 native object cache. Each producer builds in a job-private target directory.
-Pushes to `master` can save a new cache. CI Rust checks, TLA+ trace conformance,
+Pushes to `master` save a new acceptance cache only when no entry matches its
+exact key. CI Rust checks, TLA+ trace conformance,
 acceptance producers and release builds expire Forge store entries older than
 seven days before saving. The previous 2 GB limit removed recently compiled units
 from larger stores even when it freed very few bytes.
@@ -1094,8 +1095,23 @@ For a warm-run comparison, check the matched restore key, the Forge reuse count
 at the start and end of the job, and the units and bytes removed by GC. Compare
 the build phase durations and the archive transfer times separately.
 `VTB_ACCEPTANCE_BUILD_CACHE_DIR` enables bind mounts for producer caches.
-Acceptance keys include runner platform, suite, toolchain and image inputs,
-lockfile and commit, with restore prefixes for earlier compatible builds.
+Acceptance keys include runner platform, suite, toolchain and image inputs, and a
+hash of the lockfiles, Cargo manifests and `docker/acceptance-build.sh`. The commit
+is not part of the key: Forge recompiles changed workspace crates on every hit, and
+per-commit entries added almost no units while evicting each other from GitHub's 10 GB
+repository limit. A changed dependency input restores the latest entry for the same
+toolchain and saves one new entry from `master`.
+
+`actions/cache` also separates entries by its literal paths and compression. Entries
+written with gzip are not restored on a runner with zstd, and homelab and
+GitHub-hosted runners do not share entries because their temporary directories
+differ. The first run after either changes is a cold build, not an eviction. Fork
+pull requests run hosted without a matching entry and build cold. The job summary
+records the restored key and whether zstd is installed. Confirm `cache.tzst` in the
+restore and save logs.
+
+`.github/actions/setup-compose` keeps the runner's Docker Compose when it is exactly
+the pinned version and installs that version otherwise.
 Local source runs compile with Forge in the runner container and persist its store
 and native cache in the named Forge volume. GUI source runs use Bun for the frozen
 install, sidecars, and Vite. Explicit cache directories are locked, as

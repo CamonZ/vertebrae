@@ -1,0 +1,22 @@
+name: Set up Docker Compose
+description: Use the runner's Docker Compose when it is the pinned version, or install that version
+runs:
+  using: composite
+  steps:
+    - name: Check preinstalled Docker Compose
+      id: preinstalled
+      shell: bash
+      env:
+        COMPOSE_VERSION: v2.38.2
+      run: |
+        installed=$(docker compose version --short 2>/dev/null || true)
+        satisfied=false
+        if [[ "v${installed#v}" == "$COMPOSE_VERSION" ]]; then satisfied=true; fi
+        echo "Preinstalled Docker Compose: ${installed:-none} (required $COMPOSE_VERSION, satisfied: $satisfied)"
+        echo "satisfied=$satisfied" >> "$GITHUB_OUTPUT"
+
+    - name: Install pinned Docker Compose
+      if: steps.preinstalled.outputs.satisfied != 'true'
+      uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
+      with:
+        version: v2.38.2

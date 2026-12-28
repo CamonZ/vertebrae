@@ -27,9 +27,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
-        with:
-          version: v2.38.2
+        uses: ./.github/actions/setup-compose
 
       - name: Verify Docker Compose
         run: docker compose version
@@ -67,15 +65,30 @@ jobs:
             ${{ runner.temp }}/acceptance-build-cache/npm
             ${{ runner.temp }}/acceptance-build-cache/forge/store
             ${{ runner.temp }}/acceptance-build-cache/forge/native-cache
-          key: acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          # Forge validates compilation inputs on each hit, including after a lockfile change.
+          # Forge validates compilation inputs on each hit and recompiles workspace crates.
+          # Key on what selects dependency units, so source-only commits reuse one entry.
+          key: acceptance-build-forge-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'crates/gui/bun.lock', 'docker/acceptance-build.sh') }}
           restore-keys: |
-            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
-            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-
+            acceptance-build-forge-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-
+
+      - name: Record acceptance build cache use
+        env:
+          EXACT_HIT: ${{ steps.build-cache.outputs.cache-hit }}
+          PRIMARY_KEY: ${{ steps.build-cache.outputs.cache-primary-key }}
+          RESTORED_KEY: ${{ steps.build-cache.outputs.cache-matched-key }}
+          SUITE: ${{ inputs.suite }}
+        run: |
+          {
+            echo "### Acceptance $SUITE build cache"
+            echo "- Primary key: $PRIMARY_KEY"
+            echo "- Restored key: ${RESTORED_KEY:-none} (exact: ${EXACT_HIT:-false})"
+            # actions/cache compresses with zstd when it is installed and gzip otherwise.
+            echo "- zstd: $(zstd --version 2>/dev/null || echo 'not installed, gzip in use')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build suite runtime once
         env:
-          VTB_FORGE_GC_MAX_AGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && '7d' || '' }}
+          VTB_FORGE_GC_MAX_AGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true' && '7d' || '' }}
           VTB_ACCEPTANCE_BUILD_CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
           VTB_ACCEPTANCE_CACHE_KEY: build-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.suite }}
           VTB_ACCEPTANCE_OUTPUT: ${{ github.workspace }}/test-output/acceptance-build
