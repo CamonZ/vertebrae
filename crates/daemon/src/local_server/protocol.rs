@@ -54,8 +54,9 @@ use vertebrae_core::{
     service::TaskLevel,
 };
 use vertebrae_review_engine::github::{
-    GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads, GithubThreadMappingRequest,
-    GithubThreadPosition, GithubThreadWrite, GithubThreadWritten, PrBranch, WorktreeGithub,
+    GithubCiRun, GithubCiRunRequest, GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads,
+    GithubThreadMappingRequest, GithubThreadPosition, GithubThreadWrite, GithubThreadWritten,
+    PrBranch, WorktreeGithub,
 };
 use vertebrae_review_engine::review_findings::ReportedFindings;
 use vertebrae_review_engine::review_threads::{
@@ -1272,6 +1273,9 @@ pub enum LocalServerRequest {
     PollGithubPrs {
         requests: Vec<GithubPrPollRequest>,
     },
+    GetGithubCiRun {
+        request: GithubCiRunRequest,
+    },
     RerunGithubPrCheck {
         worktree_path: String,
         branch: String,
@@ -1625,6 +1629,7 @@ pub enum LocalServerResult {
     RealtimeStatus(RealtimeStatusPayload),
     WorktreeGithub(WorktreeGithub),
     GithubPrPollBatch(GithubPrPollBatch),
+    GithubCiRun(Box<GithubCiRun>),
     GithubPrReviewThreads(GithubPrReviewThreads),
     GithubThreadWritten(GithubThreadWritten),
     GithubThreadPositions(Vec<GithubThreadPosition>),

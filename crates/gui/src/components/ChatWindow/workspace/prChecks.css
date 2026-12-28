@@ -118,6 +118,15 @@
   color: var(--color-fg-soft);
 }
 
+.pr-checks-drawer[data-view="timeline"] {
+  max-height: 60vh;
+}
+
+.pr-checks-view {
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+
 .pr-checks-list {
   display: flex;
   flex-direction: column;

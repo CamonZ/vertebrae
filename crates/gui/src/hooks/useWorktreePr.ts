@@ -95,7 +95,7 @@ export function useWorktreePr(worktreePath?: string | null, ref?: string | null)
   };
 }
 
-function useNow(intervalMs: number | null): number {
+export function useNow(intervalMs: number | null): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());

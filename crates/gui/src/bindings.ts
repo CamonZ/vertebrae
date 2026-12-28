@@ -1196,6 +1196,13 @@ async pollGithubPrs(requests: GithubPrPollRequest[]) : Promise<Result<GithubPrPo
     return await localServerGithubResult("poll_github_prs", { requests });
 },
 /**
+ * One attempt of a workflow run as a timeline: its jobs' times, what each
+ * needed and the chain that set the run's length.
+ */
+async getGithubCiRun(request: GithubCiRunRequest) : Promise<Result<GithubCiRun, GithubFailure>> {
+    return await localServerGithubResult("get_github_ci_run", { request });
+},
+/**
  * Re-run one failed GitHub Actions job (`checkId` from [`poll_github_prs`])
  * of PR `pr_number` in `repo`, which must be a GitHub remote of the
  * worktree. Posts to GitHub.
@@ -2588,6 +2595,83 @@ export type GithubErrorKind = "gh_missing" | "auth_expired" | "rate_limited" | "
  * A transient failure the request never got past: retrying may help.
  */
 "other"
+/**
+ * The jobs that set the run's length: from the last to end, each time the
+ * job it needed that ended last.
+ */
+export type GithubCiChain =
+/**
+ * Job IDs, first to last.
+ */
+{ status: "known"; jobs: string[] } |
+/**
+ * The run is still going, so its last job is not known.
+ */
+{ status: "unfinished" } |
+/**
+ * A workflow file could not be read.
+ */
+{ status: "unreadable"; path: string; failure: GithubFailure } |
+/**
+ * The workflow files do not account for the run's jobs.
+ */
+{ status: "unmatched"; reason: string }
+export type GithubCiJob = { id: string; name: string; url: string | null; status: GithubCheckStatus; outcome: GithubCheckOutcome | null; part: GithubCiJobPart; createdAt: string | null;
+/**
+ * `None` while the job waits for a runner, or if it never got one.
+ */
+startedAt: string | null; completedAt: string | null;
+/**
+ * `None` when the workflow files do not say.
+ */
+needs: GithubCiNeed[] | null }
+/**
+ * What a job did in the attempt shown.
+ */
+export type GithubCiJobPart =
+/**
+ * It ran, or waited to.
+ */
+"ran" | "skipped" |
+/**
+ * It finished in an earlier attempt and was not run again.
+ */
+"kept"
+/**
+ * One entry of a job's `needs`.
+ */
+export type GithubCiNeed = {
+/**
+ * Its name in the workflow file.
+ */
+key: string;
+/**
+ * The IDs of the jobs it stands for: several for a matrix or a called
+ * workflow.
+ */
+jobs: string[] }
+export type GithubCiRun = { id: string;
+/**
+ * The workflow's name.
+ */
+name: string; url: string | null; attempt: number; latestAttempt: number; finished: boolean;
+/**
+ * In order of start; those still waiting come last.
+ */
+jobs: GithubCiJob[]; chain: GithubCiChain }
+export type GithubCiRunRequest = { host: string;
+/**
+ * `owner/name`.
+ */
+repo: string;
+/**
+ * The workflow run, as a check's `actionsRun` names it.
+ */
+run: string;
+/**
+ * The latest attempt when left out.
+ */
+attempt: number | null }
 export type GithubFailure = { kind: GithubErrorKind; message: string; retryAfterSecs: number | null }
 export type GithubOpenPrsPoll =
 /**

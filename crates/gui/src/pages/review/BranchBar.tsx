@@ -12,6 +12,7 @@ import { shortSha } from "../../utils/gitRef";
 import { isAbsoluteHttpUrl, openExternalUrl } from "../../utils/openExternalUrl";
 import { isBehind, refusalSentence, syncSentence } from "../reviews/branchSync";
 import { plural } from "../reviews/reviewRows";
+import { CiTimeline } from "./CiTimeline";
 import type { ReviewRemote } from "./useReviewRemote";
 import "../../components/ChatWindow/workspace/prAssociation.css";
 import "../../components/ChatWindow/workspace/githubReview/githubReview.css";
@@ -75,6 +76,7 @@ function Checks({ remote, pr, checks: { open, onToggle } }: { remote: ReviewRemo
       {open && entry.snapshot && (
         <PrChecksDrawer
           id={CHECKS_ID} prNumber={pr.number} checks={checks} truncated={entry.snapshot.truncated} now={now}
+          timeline={<CiTimeline pr={pr} checks={entry.snapshot.checks} truncated={entry.snapshot.truncated} />}
           onRerun={(id) => void rerun(id)} onCancel={(id) => void cancel(id)}
         />
       )}

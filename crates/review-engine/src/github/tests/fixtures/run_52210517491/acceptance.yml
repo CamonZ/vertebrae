@@ -1,0 +1,175 @@
+# acceptance.yml as run 52210517491 used it, without its steps.
+name: Acceptance Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cli-image:
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-images.yml
+    with:
+      suite: cli
+
+  cli-build:
+    needs: [cli-image]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-build.yml
+    with:
+      suite: cli
+      runner: ubuntu-latest
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+
+  cli-runtime:
+    needs: [cli-image]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/acceptance-runtime-ready.yml
+    with:
+      suite: cli
+
+  cli-shards:
+    needs: [cli-runtime]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-shards.yml
+    with:
+      suite: cli
+      shards: '[1, 2]'
+      homelab-shards: '[2]'
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+
+  daemon-image:
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-images.yml
+    with:
+      suite: daemon
+
+  daemon-build:
+    needs: [daemon-image]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-build.yml
+    with:
+      suite: daemon
+      runner: ubuntu-latest
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+
+  daemon-runtime:
+    needs: [daemon-image]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/acceptance-runtime-ready.yml
+    with:
+      suite: daemon
+
+  daemon-shards:
+    needs: [daemon-runtime]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-shards.yml
+    with:
+      suite: daemon
+      shards: '[1, 2, 3, 4, 5, 6]'
+      homelab-shards: '[2, 4]'
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+
+  gui-image:
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-images.yml
+    with:
+      suite: gui
+
+  gui-build:
+    needs: [gui-image]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-build.yml
+    with:
+      suite: gui
+      runner: homelab
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+
+  gui-runtime:
+    needs: [gui-image]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/acceptance-runtime-ready.yml
+    with:
+      suite: gui
+
+  gui-shards:
+    needs: [gui-runtime]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/acceptance-shards.yml
+    with:
+      suite: gui
+      shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
+      homelab-shards: '[]'
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+
+  publish-images:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [cli-image, daemon-image, gui-image]
+    name: Publish ${{ matrix.suite }} runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cli, daemon, gui]
+
+  colima:
+    needs: [gui-image]
+    name: Colima GUI project setup
+    # The x64 QEMU guest stalled during image pulls and imports on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    env:
+      COLIMA_VERSION: v0.10.3
+      VTB_ACCEPTANCE_CACHE_KEY: colima-${{ github.run_id }}-${{ github.run_attempt }}
+      VTB_ACCEPTANCE_OUTPUT: ${{ github.workspace }}/test-output/colima
+
+  acceptance-summary:
+    name: Acceptance Tests
+    if: always()
+    needs: [cli-build, cli-shards, daemon-build, daemon-shards, gui-build, gui-shards]
+    runs-on: ubuntu-latest

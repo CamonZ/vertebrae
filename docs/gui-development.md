@@ -1485,6 +1485,14 @@ saves the marks (`useReviewMarks`).
   every 5 minutes, or every 30 seconds after a push it does not show yet. Each
   part says on its own what is missing: no pull request, not signed in, or no
   answer. None of them holds up the diff.
+- **The checks' timeline** (`CiTimeline`, **Timeline** in the opened checks)
+  draws a bar per job on one axis for all the pull request's workflow runs.
+  `useCiRuns` reads each run (`get_github_ci_run`): again when its checks change,
+  and every 30 seconds until it ends. `ciBars.ts` is the pure part: spans, ticks
+  and the words for a bar. Skipped jobs, jobs a rerun kept and checks without
+  times are named under their workflow, not drawn. A run that cannot be read is
+  drawn from the checks' own times. The bars are one tab stop; ↑, ↓, Home and
+  End move over them.
 - **Comments** (`useWorktreeReview`) are on their lines, with
   reply and resolve, and all in the Review list (`r`; `[` and `]` step), also
   those whose line is gone.
