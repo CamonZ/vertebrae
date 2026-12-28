@@ -23,6 +23,7 @@ import { PROJECT_SWITCHER_SHORTCUT } from "../ProjectSwitcher/projectSwitcherMod
 import { draftFactoryName } from "../WorkflowPanel/workflowFields";
 import {
   openDestination,
+  openNewReview,
   RAIL_DESTINATIONS,
   SETTINGS_DESTINATION,
   shortcutLabel,
@@ -299,6 +300,14 @@ function PaletteDialog({
         run: () => { openTaskDraft(tasks); },
       },
       {
+        id: "action-new-review",
+        scope: "actions",
+        label: "New review",
+        keywords: "create start branch diff changes pull request code",
+        everywhere: true,
+        run: () => { openNewReview(navigate); },
+      },
+      {
         id: "action-new-artifact",
         scope: "actions",
         label: "New artifact",
@@ -508,6 +517,7 @@ function PaletteDialog({
   const options = useCommandOptions(contexts, scope, query, close);
   const normalGroups = useMemo(() => {
     const order = [...contexts.map((context) => context.id), ...GROUP_ORDER];
+    const isFocusedArea = contexts.some((context) => context.id === scope);
     const customPercent = Number(
       /^(?:(?:reading )?text size|font size)\s+(\d{2,3})%?$/i.exec(
         query.trim()
@@ -531,7 +541,9 @@ function PaletteDialog({
           ...(id === "actions" ? customSize : []),
           ...rankByLabel(
             items.filter(
-              (item) => item.scope === id && matchesQuery(item, query)
+              (item) =>
+                (item.scope === id || (isFocusedArea && item.everywhere)) &&
+                matchesQuery(item, query)
             ),
             query
           ),

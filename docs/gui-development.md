@@ -1421,6 +1421,10 @@ changes. `useHunkWalk`, `ChangesQueue`, `HunkWalk` and `AllChangesView` take
 steps, a place and marks, and do not know where those come from. The daemon
 saves the marks (`useReviewMarks`).
 
+- **From the keyboard.** ⌘K offers **New review** on every page, also in the
+  focused area's own scope (`everywhere` on a `PaletteItem`). It opens
+  `/reviews/new` in the branch search. ↓ goes from the search to the first
+  branch, ↑ on the first branch goes back, and ↵ opens the branch in focus.
 - **From a chat.** **Open review** in the chat's header and the command palette,
   and a click on its pull request, open the review of the chat's branch
   (`useChatReview`). A branch without a review gets one, whose story is then

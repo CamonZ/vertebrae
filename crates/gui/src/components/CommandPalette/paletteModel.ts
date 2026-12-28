@@ -50,6 +50,8 @@ export interface PaletteItem {
   keywords?: string;
   /** Context actions only: their key, or marked palette-only. */
   access?: PaletteAccess;
+  /** Also listed in the focused area's own scopes, after their items. */
+  everywhere?: boolean;
   run: () => void | Promise<void>;
 }
 

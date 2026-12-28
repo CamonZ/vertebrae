@@ -384,6 +384,13 @@ describe("CommandPalette", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it.each(["review", "branch", "diff"])("finds New review by '%s'", (query) => {
+    renderPalette();
+    openPalette();
+    type(query);
+    expect(screen.getByRole("option", { name: "New review" })).toBeVisible();
+  });
+
   it("narrows results with scope tabs and Tab cycles scopes", () => {
     renderPalette();
     const dialog = openPalette();
@@ -463,6 +470,27 @@ describe("contextual scopes", () => {
   beforeEach(() => {
     useUIStore.getState().closePalette();
   });
+
+  it.each(["", "new review", "branch", "diff"])(
+    "offers New review once beside a focused area's own commands for '%s'",
+    (query) => {
+      render(
+        <MemoryRouter>
+          <CommandPalette />
+          <Pane />
+          <LocationProbe />
+        </MemoryRouter>
+      );
+      act(() => { screen.getByRole("button", { name: "Thread row" }).focus(); });
+      openPalette();
+      type(query);
+      expect(screen.getAllByRole("option").at(-1)).toHaveTextContent("New review");
+      fireEvent.click(screen.getByRole("tab", { name: "All" }));
+      expect(screen.getAllByRole("option", { name: "New review" })).toHaveLength(1);
+      fireEvent.click(screen.getByRole("option", { name: "New review" }));
+      expect(screen.getByTestId("location")).toHaveTextContent("/reviews/new");
+    }
+  );
 
   it("⌘K opens on the focused section; Tab and ⇧Tab walk section, chat, Chats, app scopes", () => {
     render(

@@ -1,5 +1,5 @@
 import type { NavigateFunction } from "react-router-dom";
-import { REVIEWS_PATH } from "../reviewRoutes";
+import { NEW_REVIEW_PATH, REVIEWS_PATH } from "../reviewRoutes";
 import { applyChatIntent } from "./chatVisibility";
 
 export type AppDestinationId = "attention" | "tasks" | "artifacts" | "daemons" | "design" | "chat" | "reviews" | "settings";
@@ -67,4 +67,12 @@ export function openDestination(destination: AppDestination, navigate: NavigateF
   }
 
   void navigate(destination.route, { state: { chatIntent: "show-page" } });
+}
+
+/** Navigates even from New review itself, so its search takes focus again. */
+export function openNewReview(navigate: NavigateFunction) {
+  const isShown = window.location.pathname === NEW_REVIEW_PATH;
+  if (isShown) applyChatIntent("show-page");
+
+  void navigate(NEW_REVIEW_PATH, { replace: isShown, state: { chatIntent: "show-page" } });
 }
