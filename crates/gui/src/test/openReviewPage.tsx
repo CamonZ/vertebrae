@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { expect, vi } from "vitest";
 import { localServerRpcResult } from "../localServerClient";
@@ -8,8 +9,8 @@ import { reviewPath } from "../reviewRoutes";
 import type { Daemon } from "./fakeReviews";
 import { PaneFrame } from "./PaneFrame";
 
-/** The page of a daemon's review, with `localServerRpcResult` mocked by the test. */
-export function openReviewPage(daemon: Daemon, ready: Promise<void> = Promise.resolve()) {
+/** The page of a daemon's review, with `localServerRpcResult` mocked by the test; `beside` is what the app shows around it. */
+export function openReviewPage(daemon: Daemon, ready: Promise<void> = Promise.resolve(), beside: ReactNode = null) {
   vi.mocked(localServerRpcResult).mockImplementation(async (op, params = {}) => {
     await ready;
     const message = daemon.failing.get(op);
@@ -24,6 +25,7 @@ export function openReviewPage(daemon: Daemon, ready: Promise<void> = Promise.re
             <Route path={reviewPath(":reviewId")} element={<ReviewPage />} />
           </Routes>
         </PaneFrame>
+        {beside}
       </MemoryRouter>
     </QueryClientProvider>
   );

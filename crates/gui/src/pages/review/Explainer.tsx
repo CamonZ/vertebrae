@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useState, type ComponentProps } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import type { BranchReviewDetail } from "../../bindings";
 import { useFlowRegistry } from "../../components/MachineDiagram/flow";
 import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
 import { MarkdownContent } from "../../components/shared/MarkdownContent";
 import { paneEntry } from "../../panes/paneAttributes";
 import { Chapters } from "./Chapters";
-import { chapterAtBeat, placeShowing, playable, type PlayableDiagram } from "./diagrams";
+import { chapterAtBeat, placeShowing, playable, type DiagramPlace, type PlayableDiagram } from "./diagrams";
 import { HowItWorks } from "./HowItWorks";
 import { useReadingFocus } from "./useReadingFocus";
 import { useReviewMarks } from "./useReviewMarks";
@@ -13,25 +13,51 @@ import type { ReviewPlace } from "./useReviewPlace";
 import { WhatToCheck } from "./WhatToCheck";
 import "./explainer.css";
 
+export interface ExplainerPlace {
+  /** The page it is a place on: see `pageOf`. */
+  page: string;
+  /** The diagram on screen, and its beat. */
+  shown: DiagramPlace;
+  /** The chapters that diagram showed, and the code was on. */
+  chapter: number | null;
+  codeChapter: number | null;
+  scrollTop: number;
+}
+
 interface ExplainerProps extends Pick<ComponentProps<typeof WhatToCheck>, "remote" | "placedOf" | "onChecks" | "onComment" | "onFinding"> {
   detail: BranchReviewDetail;
   reading: ReviewPlace;
   /** Position of the chapter the reader comes back from. */
   lastRead: number | null;
+  /** Where the reader left this view, which it opens on again. */
+  kept: RefObject<ExplainerPlace | null>;
   onOpen: (step: WalkStep) => void;
   onRead: () => void;
 }
 
 const NONE: readonly never[] = [];
 
+/** Other diagrams are another page: none of its places hold. */
+const pageOf = (diagrams: readonly PlayableDiagram[]) => diagrams.map(({ source }) => source).join("\n");
+
+/** The chapter the code is on, read or not. */
+const chapterOf = ({ story, current }: ReviewPlace) => (current && story?.byStep.get(current.id)?.chapter) ?? null;
+
+/** The diagram as it was left, unless the reader went on to a chapter it does not show. */
+function openingPlace(diagrams: readonly PlayableDiagram[], lastRead: number | null, codeChapter: number | null, left: ExplainerPlace | null): DiagramPlace {
+  const isLeftThere = left && (left.codeChapter === codeChapter || left.chapter === lastRead);
+  return isLeftThere ? left.shown : placeShowing(diagrams, lastRead);
+}
+
 /** Which diagram is on screen, from where it opened, and the beat it is on. */
-function useShownDiagram(diagrams: readonly PlayableDiagram[], lastRead: number | null) {
-  const [place, setPlace] = useState(() => placeShowing(diagrams, lastRead));
+function useShownDiagram(diagrams: readonly PlayableDiagram[], opening: () => DiagramPlace) {
+  const [place, setPlace] = useState(opening);
   const [beat, setBeat] = useState(place.beat);
   const diagram = diagrams.at(place.at);
 
   return {
     place,
+    beat,
     chapter: diagram ? chapterAtBeat(diagram, beat) : null,
     onBeat: useCallback((next: string | undefined) => { setBeat(next); }, []),
     choose: (at: number) => {
@@ -41,11 +67,28 @@ function useShownDiagram(diagrams: readonly PlayableDiagram[], lastRead: number 
   };
 }
 
-function Page({ detail, reading, lastRead, diagrams, onOpen, onRead, ...checks }: ExplainerProps & { diagrams: readonly PlayableDiagram[] }) {
+/** Opens the page scrolled as it was left, and keeps its place when it goes. */
+function useKeptPlace(page: RefObject<HTMLElement | null>, kept: RefObject<ExplainerPlace | null>, left: ExplainerPlace | null, now: Omit<ExplainerPlace, "scrollTop">) {
+  const latest = useRef(now);
+  latest.current = now;
+
+  useLayoutEffect(() => {
+    const element = page.current;
+    if (!element) return;
+    if (left) element.scrollTop = left.scrollTop;
+    return () => { kept.current = { ...latest.current, scrollTop: element.scrollTop }; };
+  }, [page, kept, left]);
+}
+
+function Page({ detail, reading, lastRead, kept, diagrams, onOpen, onRead, ...checks }: ExplainerProps & { diagrams: readonly PlayableDiagram[] }) {
   const page = useReadingFocus<HTMLDivElement>();
   const { story, findings, revision: { steps } } = reading;
   const { reviewed } = useReviewMarks(detail, steps);
-  const { place, chapter, onBeat, choose } = useShownDiagram(diagrams, lastRead);
+  const id = pageOf(diagrams);
+  const [left] = useState(() => (kept.current?.page === id ? kept.current : null));
+  const codeChapter = chapterOf(reading);
+  const { place, beat, chapter, onBeat, choose } = useShownDiagram(diagrams, () => openingPlace(diagrams, lastRead, codeChapter, left));
+  useKeptPlace(page, kept, left, { page: id, shown: { at: place.at, beat }, chapter, codeChapter });
   // Fitting a stale story in comes first, where it can be done.
   const canFit = detail.story.stale !== null && detail.worktree !== null && detail.story.status.kind !== "writing";
 
@@ -82,6 +125,5 @@ export function Explainer(props: ExplainerProps) {
   const told = props.reading.story?.diagrams ?? NONE;
   const diagrams = useMemo(() => playable(told, registry), [told, registry]);
 
-  // Other diagrams are another page: none of its places hold.
-  return <Page key={diagrams.map(({ source }) => source).join("\n")} {...props} diagrams={diagrams} />;
+  return <Page key={pageOf(diagrams)} {...props} diagrams={diagrams} />;
 }

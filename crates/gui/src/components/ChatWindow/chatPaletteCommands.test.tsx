@@ -6,7 +6,7 @@ import type { PaletteItem } from "../CommandPalette/paletteModel";
 import { contextScope, focusedPaletteScopes, usePaletteScope } from "../CommandPalette/paletteScopes";
 import { CHAT_SHORTCUT_SECTIONS } from "./ChatShortcutHints";
 import { WorkspaceCommandsContext, chatPaneItems, useChatPaletteScope, workspaceChatItems, type ChatPaneCommands, type WorkspaceCommands } from "./chatPaletteCommands";
-import { BACKGROUND_LIST_KEYS, CHANGES_VIEWED_KEY, DISCUSSION_LIST_KEYS, SIDE_COLUMN_SHORTCUTS, WORKSPACE_SHORTCUTS, keyHintText, shortcutText } from "./chatShortcuts";
+import { BACKGROUND_LIST_KEYS, CHANGES_VIEWED_KEY, DISCUSSION_LIST_KEYS, REVIEW_SWITCH_VIEW, SIDE_COLUMN_SHORTCUTS, WORKSPACE_SHORTCUTS, keyHintText, shortcutText } from "./chatShortcuts";
 
 const workspace = (): WorkspaceCommands => ({
   toggleExpanded: vi.fn(), focusPaneByOffset: vi.fn(), focusNeedingYou: vi.fn(), moveActivePane: vi.fn(),
@@ -87,7 +87,7 @@ describe("chatPaletteCommands", () => {
     void review?.run();
     expect(commands.review?.open).toHaveBeenCalledOnce();
     expect(items.filter((i) => /changes/i.test(i.label))).toEqual([]);
-    expect(CHAT_SHORTCUT_SECTIONS.flatMap(({ title, shortcuts }) => [title, ...shortcuts.map(({ label }) => label)]).filter((text) => /\bChanges\b/.test(text))).toEqual([]);
+    expect(CHAT_SHORTCUT_SECTIONS.flatMap(({ title, shortcuts }) => [title, ...shortcuts.map(({ label }) => label)]).filter((text) => /\bChanges\b/.test(text))).toEqual([REVIEW_SWITCH_VIEW.label]);
   });
 
   it("matches all palette keys against the shortcut sheet and gates moveChat", () => {

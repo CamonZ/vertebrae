@@ -1,10 +1,15 @@
 import type { DiscussionBinding } from "../../chat/chatSession";
 import { formatEntityId } from "../shared/EntityId";
 /**
- * Scopes of the focused area in the chat workspace (decision 49d12c2c §4.1):
- * ⌘K opens on the innermost one; the others follow on Tab.
+ * Scopes of the focused area, in the chat workspace (decision 49d12c2c §4.1)
+ * or on a review: ⌘K opens on the innermost one; the others follow on Tab.
  */
-export type ContextScopeId = "chat" | "files" | "discussions" | "background";
+export type ContextScopeId =
+  | "chat"
+  | "files"
+  | "discussions"
+  | "background"
+  | "review";
 
 export type PaletteScope =
   | "all"
@@ -20,6 +25,7 @@ export const CONTEXT_SCOPE_LABEL: Record<ContextScopeId, string> = {
   files: "Files",
   discussions: "Discussions",
   background: "Background tasks",
+  review: "This review",
 };
 
 /**

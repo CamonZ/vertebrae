@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from "react";
+import { useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import type { BranchReviewDetail } from "../../bindings";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import { ReviewRail } from "../../components/ChatWindow/workspace/githubReview/ReviewRail";
@@ -11,12 +11,15 @@ import { useWorktreeReview } from "../../components/ChatWindow/workspace/githubR
 import { openThreadCount } from "../../query/githubPrView";
 import { shortRef } from "../../utils/gitRef";
 import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
-import { Explainer } from "./Explainer";
-import type { Tab } from "./ReviewHeader";
+import { Explainer, type ExplainerPlace } from "./Explainer";
 import { ReviewDiscussions } from "./ReviewDiscussions";
 import { ReviewWalk } from "./ReviewWalk";
 import { useReviewPlace, type ReviewPlace, type Subject } from "./useReviewPlace";
 import type { ReviewRemote } from "./useReviewRemote";
+import type { Tab } from "./useViewSwitch";
+
+/** What the page asks of the code it shows. */
+export type CodeHandle = Pick<ReviewPlace, "keepLine">;
 
 /** The branch alone says which pull request is its own: no link can change. */
 const alwaysLinked = () => true;
@@ -29,7 +32,8 @@ interface ReviewReadingProps {
   /** The whole page, whose bar opens the list of comments. */
   pane: RefObject<HTMLElement | null>;
   tab: Tab;
-  setTab: (tab: Tab) => void;
+  showCode: () => void;
+  code: Ref<CodeHandle>;
   openChecks: () => void;
   commentsOpen: boolean;
   setCommentsOpen: (open: boolean) => void;
@@ -37,7 +41,7 @@ interface ReviewReadingProps {
 
 /** The pull request's comments on the shown revision's lines. */
 function useComments(
-  { detail, remote, pane, setTab, commentsOpen, setCommentsOpen }: ReviewReadingProps,
+  { detail, remote, pane, showCode, commentsOpen, setCommentsOpen }: ReviewReadingProps,
   { revision: { changes, parsed }, show }: ReviewPlace
 ) {
   const { branch } = detail.review;
@@ -68,7 +72,7 @@ function useComments(
     hideFiles: noFileList,
     jumpToFile: (path, focusHeader = false, location) => {
       show({ ...location, path, focusHeader });
-      setTab("changes");
+      showCode();
     },
   });
 }
@@ -78,11 +82,12 @@ const isEmpty = ({ revision: { steps }, findings }: ReviewPlace, tab: Tab) =>
   steps.length === 0 && (tab === "changes" || findings.length === 0);
 
 /** What the page is on: the change explained, or its code. */
-function View({ detail, remote, tab, setTab, openChecks, reading, comments }: ReviewReadingProps & {
+function View({ detail, remote, tab, showCode, openChecks, reading, comments }: ReviewReadingProps & {
   reading: ReviewPlace;
   comments: ReturnType<typeof useComments>;
 }) {
   const { story, current, goTo } = reading;
+  const explainerPlace = useRef<ExplainerPlace | null>(null);
   const { placement: { model }, revealThread } = comments;
   /** Whether the code was read yet: until then the page opens on no chapter. */
   const [hasRead, setHasRead] = useState(tab === "changes");
@@ -105,18 +110,19 @@ function View({ detail, remote, tab, setTab, openChecks, reading, comments }: Re
       reading={reading}
       remote={remote}
       lastRead={read?.chapter ?? null}
+      kept={explainerPlace}
       placedOf={(id) => model?.byThread.get(id)}
       onChecks={openChecks}
       onComment={revealThread}
       onFinding={(step, line) => {
         goTo(step, { path: step.path, side: "new", line });
-        setTab("changes");
+        showCode();
       }}
       onOpen={(step: WalkStep) => {
         goTo(step);
-        setTab("changes");
+        showCode();
       }}
-      onRead={() => { setTab("changes"); }}
+      onRead={showCode}
     />
   );
 }
@@ -126,6 +132,8 @@ export function ReviewReading(props: ReviewReadingProps) {
   const { detail, remote, latest } = props;
   const { id, branch } = detail.review;
   const reading = useReviewPlace(id, latest);
+  const { keepLine } = reading;
+  useImperativeHandle(props.code, () => ({ keepLine }), [keepLine]);
   const comments = useComments(props, reading);
   const writes = useGithubWritesValue(
     useThreadWritesStore(id), remote.root, branch, remote.pr, remote.entry.reviewThreads.data, alwaysLinked

@@ -147,6 +147,24 @@ test("coming back from a chapter's code opens the diagram on the beat that shows
   expect(screen.getByRole("radio", { name: "Turning" })).toBeChecked();
 });
 
+test("coming back from code that was not read on finds the diagram as it was left", async () => {
+  const daemon = new Daemon(FILES);
+  daemon.tell(CHAPTERS, { diagrams: [diagram("Turning", 0), diagram("Halting", 1, {}, { reads: 2 })] });
+  open(daemon);
+  await player();
+  await userEvent.click(screen.getByRole("radio", { name: "Halting" }));
+  fireEvent.keyDown(await player(), { key: "ArrowRight" });
+  expect(marked()).toContain("Resting");
+
+  await userEvent.keyboard("e");
+  expect(await position()).toHaveTextContent("Hunk 1 of 3");
+  await userEvent.keyboard("e");
+
+  await waitFor(() => { expect(screen.getByTestId("flow-player")).toHaveAttribute("data-beat", "1"); });
+  expect(screen.getByRole("radio", { name: "Halting" })).toBeChecked();
+  expect(marked()).toContain("Resting");
+});
+
 test("a long list of chapters scrolls to the marked one, and the page stays where it is", async () => {
   const height = 30;
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
