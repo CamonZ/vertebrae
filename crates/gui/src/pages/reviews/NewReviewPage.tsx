@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { NavigationType, useNavigate, useNavigationType } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import type { ReviewBranch, ReviewBranches } from "../../bindings";
 import { Button } from "../../components/atoms/Button";
 import { SearchInput } from "../../components/molecules/SearchInput";
@@ -7,6 +7,7 @@ import { useBranchPrs } from "../../hooks/useBranchRemotes";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { useBranchBeingOpened, useFetchBranches, useOpenReview, useReviewBranches, useReviews } from "../../hooks/useReviews";
 import { paneEntry } from "../../panes/paneAttributes";
+import { moveRow, rowMoveOf } from "../../panes/rows";
 import { REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { isSelectedProject, projectScopeKey, useSelectedProjectScope } from "../../stores/projectSelection";
 import { formatRelative } from "../../utils/formatRelative";
@@ -121,6 +122,29 @@ function Branches({ data, search, choosing }: { data: ReviewBranches; search: st
   );
 }
 
+const BRANCH_TARGETS = "[data-row-target]";
+
+/** Lets ↑ and ↓ cross between the search and the branches. The page's pane moves between the branches themselves. */
+function useSearchAndBranchKeys() {
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+
+  const onArrow = (event: KeyboardEvent) => {
+    const move = rowMoveOf(event);
+    if (!list.current || event.defaultPrevented || event.nativeEvent.isComposing) return;
+
+    if (move === "next" && event.target === search.current) {
+      event.preventDefault();
+      moveRow(list.current, BRANCH_TARGETS, null, "next");
+    } else if (move === "previous" && event.target === list.current.querySelector(BRANCH_TARGETS)) {
+      event.preventDefault();
+      search.current?.focus();
+    }
+  };
+
+  return { search, list, onArrow };
+}
+
 function BranchPicker() {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
@@ -129,14 +153,26 @@ function BranchPicker() {
   const { failed, choose } = choosing;
   const goBack = () => void navigate(REVIEWS_PATH);
   // Coming back, focus belongs to the row that was opened, not to the search.
-  const entry = useNavigationType() === NavigationType.Pop ? {} : paneEntry;
+  const isReturning = useNavigationType() === NavigationType.Pop;
+  const { key: visit } = useLocation();
+  const { search: searchInput, list, onArrow } = useSearchAndBranchKeys();
+
+  // Also when a chat beside the page, or a branch on it, has focus.
+  useEffect(() => {
+    if (!isReturning) searchInput.current?.focus();
+  }, [visit, isReturning, searchInput]);
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    onArrow(event);
+    if (event.key === "Escape" && !event.defaultPrevented) goBack();
+  };
 
   return (
-    <div className="list-col" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) goBack(); }}>
+    <div className="list-col" onKeyDown={onKeyDown}>
       <header className="list-head reviews-head">
         <Button size="sm" variant="ghost" onClick={goBack}>← Reviews</Button>
         <h1>New review</h1>
-        <SearchInput className="reviews-search" aria-label="Find a branch" placeholder="Find a branch, local or remote" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={search} onChange={setSearch} {...entry} />
+        <SearchInput ref={searchInput} className="reviews-search" aria-label="Find a branch" placeholder="Find a branch, local or remote" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={search} onChange={setSearch} {...(isReturning ? {} : paneEntry)} />
       </header>
       {failed && (
         <Notice message={`${failed.message}. Fix that and try again, or choose another branch.`} onRetry={() => { choose(failed.branch); }} />
@@ -147,7 +183,7 @@ function BranchPicker() {
           <span>Branch</span><span>Pull request</span><span>Changes</span><span className="reviews-end">Last commit</span><span />
         </div>
       )}
-      <div className="list">
+      <div ref={list} className="list">
         {!data && !error && <p role="status" className="reviews-quiet">Reading the branches…</p>}
         {data && <Branches data={data} search={search} choosing={choosing} />}
       </div>
