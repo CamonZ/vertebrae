@@ -240,6 +240,22 @@ The GUI features keep one journey per browser failure:
 | A rejected resolution is explained | Live run events do not move the open chat to the next attempt or close it |
 | No artifact, and no direct answer | Resolve or the direct answer is offered on a gate that cannot take it |
 
+`crates/daemon-acceptance/tests/features/fleet_lifecycle.feature` registers,
+renames, re-issues and unregisters a daemon over that API, then enrolls one and
+waits for its telemetry. It compares events and fleet reads with Sacrum and
+checks that replaced credentials are refused and never logged.
+`project_initialization.feature` initializes a directory, selects the project
+and reads the scope back over a new connection. Grouping, search, inspector
+fields and the project form are in the `DaemonsPage`, `DaemonInspector` and
+`AddProjectPanel` tests.
+
+| GUI journey | Browser failure only it catches |
+|---|---|
+| `daemons_fleet` (pending daemon) | The fleet page, inspector, token dialog or confirmation cannot be used in the running app, or a change does not refresh the open inspector and list |
+| `daemons_fleet` (telemetry) | Activation and telemetry of a daemon enrolled with the displayed token do not reach the open page |
+| `local_backend_podman_setup` (creates a project) | The running app does not load on a project it has just initialized and selected |
+| `local_backend_colima` | The first-project form, folder dialog or resulting title-bar selection fails in the running app |
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

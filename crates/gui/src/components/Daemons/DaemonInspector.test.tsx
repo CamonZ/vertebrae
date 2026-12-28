@@ -98,6 +98,54 @@ describe("DaemonInspector", () => {
     );
   });
 
+  it("shows a daemon's telemetry once it reports", () => {
+    const pending: Daemon = {
+      ...daemon,
+      status: "pending",
+      enrolled_at: null,
+    };
+    const props = {
+      isLoading: false,
+      error: null,
+      onClose: vi.fn(),
+      onReissue: vi.fn(),
+      onUnregister: vi.fn(),
+      onExitAnimationEnd: vi.fn(),
+    };
+    const field = (label: string) =>
+      screen.getByText(label, { selector: "dt" }).nextElementSibling;
+    const { rerender } = render(
+      <DaemonInspector daemon={pending} {...props} />
+    );
+    expect(field("Binary version")).toHaveTextContent("Unavailable");
+    expect(field("Connection")).toHaveTextContent("Unavailable");
+
+    rerender(
+      <DaemonInspector
+        daemon={{
+          ...daemon,
+          os: "linux",
+          daemon_version: "0.1.0",
+          connection_status: "online",
+          health: "healthy",
+          capabilities: {
+            providers: { anthropic: true, openai: true },
+            harnesses: { claude_code: true, codex: true },
+          },
+        }}
+        {...props}
+      />
+    );
+    expect(screen.getByTestId("daemon-inspector-status")).toHaveTextContent(
+      "Active"
+    );
+    expect(field("Operating system")).toHaveTextContent("linux");
+    expect(field("Binary version")).toHaveTextContent("0.1.0");
+    expect(field("Connection")).toHaveTextContent("online");
+    expect(field("Health")).toHaveTextContent("healthy");
+    expect(field("Capability readiness")).toHaveTextContent(/^4\/4 ready$/);
+  });
+
   it("fires close, re-issue, and confirmed unregister actions", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

@@ -94,6 +94,11 @@ pub struct DaemonWorld {
 
     /// The gate run and chat used by the human input scenarios.
     pub human_gate: steps::human_input_gate::GateState,
+
+    /// The daemon and credentials issued by the fleet scenarios.
+    pub fleet: steps::fleet::FleetState,
+    /// Results of the project initialization scenarios.
+    pub project_init: steps::project_init::ProjectInitState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -176,6 +181,9 @@ impl DaemonWorld {
             review_sync: None,
 
             human_gate: Default::default(),
+
+            fleet: Default::default(),
+            project_init: Default::default(),
         }
     }
 
@@ -273,17 +281,20 @@ impl DaemonWorld {
         assert!(self.daemon.is_none(), "daemon already running for scenario");
         let daemon = self
             .enroll_daemon_home(daemon_id, enrollment_token, projects)
-            .await;
+            .await
+            .unwrap_or_else(|output| panic!("standalone enrollment failed: {output}"));
         self.managed_plugin_root = Some(daemon.data_dir());
         self.daemon = Some(daemon);
     }
 
-    async fn enroll_daemon_home(
+    /// Enroll a new home that no scenario daemon owns yet. `Err` holds the
+    /// output of a refused enrollment.
+    pub async fn enroll_daemon_home(
         &self,
         daemon_id: &str,
         enrollment_token: &str,
         projects: &[(&str, &str)],
-    ) -> StandaloneDaemon {
+    ) -> Result<StandaloneDaemon, String> {
         let sacrum_url = self.daemon_sacrum_url.as_ref().unwrap_or(&self.sacrum_url);
         let mut config = format!("[sacrum]\nurl = \"{sacrum_url}\"\n");
         if self.daemon_has_account_token {
@@ -341,7 +352,8 @@ impl DaemonWorld {
         assert!(self.peer_daemon.is_none(), "peer daemon already enrolled");
         let peer = self
             .enroll_daemon_home(daemon_id, enrollment_token, projects)
-            .await;
+            .await
+            .unwrap_or_else(|output| panic!("standalone enrollment failed: {output}"));
         self.peer_daemon = Some(peer);
     }
 
