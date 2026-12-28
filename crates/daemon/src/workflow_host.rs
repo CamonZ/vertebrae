@@ -158,6 +158,7 @@ async fn run_supervisor_cycle(
         identity.clone(),
         hooks.capabilities.clone(),
     )
+    .with_reviews(daemon_host.local_host().reviews().cloned())
     .with_workflow_observer(Arc::new(move |event| {
         observer_host.transition_workflow(event);
     }));

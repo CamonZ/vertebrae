@@ -59,6 +59,14 @@ impl Checkouts {
         self.by_branch.get(branch)
     }
 
+    /// The branch checked out at `root`, a canonical path.
+    pub fn at(&self, root: &Path) -> Option<&str> {
+        self.by_branch
+            .iter()
+            .find(|(_, checkout)| checkout.path == root)
+            .map(|(branch, _)| branch.as_str())
+    }
+
     /// Whether a registered worktree of `branch` has lost its directory.
     pub fn is_missing(&self, branch: &str) -> bool {
         self.missing.contains(branch)
@@ -182,6 +190,8 @@ mod tests {
                 rebasing: false
             }
         );
+        assert_eq!(checkouts.at(&one.canonicalize().unwrap()), Some("one"));
+        assert_eq!(checkouts.at(linked.path()), None);
         assert_eq!(checkouts.of("main"), None);
         assert_eq!(checkouts.of("two"), None);
         assert!(checkouts.is_missing("two") && !checkouts.is_missing("one"));

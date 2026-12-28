@@ -16,9 +16,14 @@ is replaced. Otherwise it is kept and the result has `complete: false`.
 
 It returns `#{ ticket, complete, preamble, findings, omitted }`. `omitted`
 counts the findings past `limit`. Each finding is
-`#{ path, kind, lines, unit_key, signal, meaning, verify, guidance }`, plus
+`#{ key, path, kind, lines, unit_key, signal, meaning, verify, guidance }`, plus
 `hunk` for a hunk, where `signal` is `#{ id, head, label, confidence, band }`
-and `band` is `moderate` or `strong`. `unit_key` is the scored unit's `key`,
+and `band` is `moderate` or `strong`. `key` names the finding by its signal,
+file and function, such as `aposd_fn/<signal>:src/lib.rs:Store > open`. It has
+no line number, so it stays the same when code above the function moves; use it
+to [report findings to a review](host-reviews.md). Functions of the same name
+in one file are numbered in order. `lines` is `()` for a file the branch
+deletes or empties. `unit_key` is the scored unit's `key`,
 the same one `split_changes` returns and the `code-scores` artifact stores its
 scores under. It changes when the unit's scored input does, so key cached
 per-unit work by it. Findings are ordered by band, then by the importance

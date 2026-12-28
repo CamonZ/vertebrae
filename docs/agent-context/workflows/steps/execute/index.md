@@ -25,6 +25,10 @@ and persists its validated JSON result. Execute has no provider harness.
   Load when: a script hands hunk diffs or classifier hints to an agent, or bounds patch text for a prompt.
 - [Scoring a worktree's changes](host-code-score.md): `vtb::code::score`, the shared `code-scores` artifact, heuristic findings and the `unavailable` error.
   Load when: a script reviews a ticket worktree with code-score findings, or `score` raises `unavailable`.
+- [Reporting to a branch's review](host-reviews.md): `vtb::reviews::open` and `update_story`, errors, and a code scores example.
+  Load when: a script opens a review of a branch, starts or updates its story, or `vtb::reviews` raises an error.
+- [Review findings](host-review-findings.md): `vtb::reviews::report`, `findings` and `resolve`, finding fields, keys that last, and repeated or complete reports.
+  Load when: a script reports, reads or closes findings on a review.
 - [Regex and time helpers](regex-time.md): bounded regex matching, capture/replacement, supported ISO 8601 timestamps, and millisecond arithmetic.
   Load when: scripts need regex matching, timestamp parsing, formatting, comparison or arithmetic.
 - [JSON and text helpers](json-text.md): `vtb::json::validate` against a JSON Schema, `vtb::json::extract` from raw or fenced JSON, and `vtb::text::truncate_bytes`.

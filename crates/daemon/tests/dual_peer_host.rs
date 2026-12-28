@@ -1,7 +1,7 @@
 //! Integration tests for the dual-peer `DaemonHost` (`LocalHost` + `WorkflowHost`).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -271,6 +271,8 @@ async fn workflow_host_connects_refreshes_credentials_and_retires_while_local_ho
         now + chrono::Duration::days(30),
     );
     let renew_calls = Arc::new(AtomicUsize::new(0));
+    let scripts_reach_reviews = Arc::new(AtomicBool::new(false));
+    let reviews_given = Arc::clone(&scripts_reach_reviews);
     let allow_renew = Arc::new(tokio::sync::Notify::new());
     let renewer = Arc::new(ScriptedRenewer {
         calls: Arc::clone(&renew_calls),
@@ -283,6 +285,7 @@ async fn workflow_host_connects_refreshes_credentials_and_retires_while_local_ho
         capabilities: test_capabilities(),
         poll_interval: Duration::from_millis(25),
         customize_config: Some(Arc::new(move |cfg| {
+            reviews_given.store(cfg.reviews.is_some(), Ordering::SeqCst);
             cfg.renewer = renewer.clone();
             cfg.renewal = RenewalPolicy {
                 lead: Duration::from_secs(60),
@@ -305,6 +308,7 @@ async fn workflow_host_connects_refreshes_credentials_and_retires_while_local_ho
         }
     );
     assert_local_host_serves_chats(&host).await;
+    assert!(scripts_reach_reviews.load(Ordering::SeqCst));
 
     // 2. Allow live credential refresh to complete -> triggers reconnect;
     // the second join returns daemon_not_found -> identity retires.

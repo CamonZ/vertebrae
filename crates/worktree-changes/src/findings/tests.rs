@@ -60,6 +60,7 @@ fn draw_unit(tc: &TestCase, probes: &[(&'static str, &'static str)]) -> UnitScor
             start,
             end: start + length,
         },
+        name: String::new(),
         key: String::new(),
         scores: Scores {
             gguf_sha256: String::new(),
@@ -184,6 +185,7 @@ fn equally_strong_signals_rank_by_the_importance_of_the_hunk_they_overlap() {
                 start: lines.0,
                 end: lines.1,
             },
+            name: String::new(),
             key: String::new(),
             scores: Scores {
                 gguf_sha256: String::new(),
@@ -232,4 +234,38 @@ fn equally_strong_signals_rank_by_the_importance_of_the_hunk_they_overlap() {
         .collect();
 
     assert_eq!(ranked, vec![(19, 0.9), (1, 0.1), (40, 0.0)]);
+}
+
+/// Every finding has a key of its own, which moving all the code down does
+/// not change, nor does leaving some of them out.
+#[hegel::test(test_cases = 200)]
+fn keys_are_unique_and_hold_when_code_moves(tc: TestCase) {
+    let probes = probes();
+    let count = tc.draw(gs::integers::<usize>().max_value(8));
+    let mut units: Vec<UnitScore> = (0..count)
+        .map(|_| UnitScore {
+            name: tc
+                .draw(gs::sampled_from(vec!["", "f", "f#2", "S > f"]))
+                .into(),
+            ..draw_unit(&tc, &probes)
+        })
+        .collect();
+    let keys = |units: &[UnitScore], min_confidence, prefix: &str| -> Vec<String> {
+        findings(units, min_confidence, |path| path.starts_with(prefix))
+            .into_iter()
+            .map(|finding| finding.key)
+            .collect()
+    };
+
+    let all = keys(&units, 0.0, "");
+    let distinct: HashSet<&String> = all.iter().collect();
+    assert_eq!(distinct.len(), all.len(), "{all:?}");
+    let some = keys(&units, 0.8, "src/");
+    assert!(some.iter().all(|key| all.contains(key)));
+
+    for unit in &mut units {
+        unit.lines.start += 40;
+        unit.lines.end += 40;
+    }
+    assert_eq!(keys(&units, 0.0, ""), all);
 }

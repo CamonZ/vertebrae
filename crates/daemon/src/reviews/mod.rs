@@ -38,7 +38,7 @@ use vertebrae_worktree_changes::capture::{self, Capture};
 use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
 use vertebrae_worktree_changes::chunks::{ChangeChunk, changes, chunks};
 use vertebrae_worktree_changes::comparison::WorktreeChanges;
-use vertebrae_worktree_changes::git::{GitError, Limits, status};
+use vertebrae_worktree_changes::git::{GitError, Limits, repository as git_repository, status};
 
 use crate::config::ProjectEntry;
 
@@ -73,6 +73,9 @@ pub type EndConversation = Arc<dyn Fn(String) -> BoxFuture<'static, ()> + Send +
 struct Project {
     /// The key in `[projects.<slug>]`, which names its worktrees.
     slug: String,
+    /// The directory it is configured at, which holds the main checkout or
+    /// is it.
+    root: PathBuf,
     main: PathBuf,
 }
 
@@ -236,6 +239,54 @@ impl ReviewService {
     ) -> Result<BranchReview, ReviewError> {
         let service = Arc::clone(self);
         to_the_end(async move { service.open_now(&project_id, request).await }).await
+    }
+
+    /// The branch checked out at `directory`, one of the project's checkouts
+    /// or the project's own directory.
+    pub async fn branch_at(
+        &self,
+        project_id: &str,
+        directory: PathBuf,
+    ) -> Result<String, ReviewError> {
+        let project = self.project(project_id).await?;
+
+        blocking(move || {
+            let shown = directory.display();
+            let at = directory.canonicalize().map_err(|error| {
+                ReviewError::Unavailable(format!("Worktree {shown} is gone: {error}"))
+            })?;
+            let checkouts = Checkouts::read(&project.main)?;
+            // The project's directory may hold its checkout instead of being it.
+            let holds_main = || {
+                project.root.canonicalize().is_ok_and(|root| root == at)
+                    && git_repository(&at).is_err()
+            };
+            checkouts
+                .at(&at)
+                .or_else(|| holds_main().then(|| checkouts.at(&project.main)).flatten())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    ReviewError::Invalid(format!(
+                        "No branch of this project is checked out at {shown}"
+                    ))
+                })
+        })
+        .await
+    }
+
+    /// Fails unless the review is one of the project's.
+    pub async fn check_project(
+        &self,
+        project_id: &str,
+        review_id: &str,
+    ) -> Result<(), ReviewError> {
+        let (store, id) = (self.store.clone(), review_id.to_owned());
+        let review = blocking(move || known(&store, &id)).await?;
+        if review.project_id != project_id {
+            return Err(ReviewError::NotFound(format!("No review {review_id}")));
+        }
+
+        Ok(())
     }
 
     async fn open_now(
@@ -660,6 +711,7 @@ impl ReviewService {
 
         Ok(Project {
             slug,
+            root: PathBuf::from(path),
             main: PathBuf::from(main.path),
         })
     }

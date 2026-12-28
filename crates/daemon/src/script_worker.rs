@@ -26,6 +26,7 @@ use vertebrae_core::{ServiceError, ServiceResult, StepExecutionId, TaskId, TaskR
 
 use crate::actors::step_executor::{StepResult, step_result_for_schema_error};
 use crate::output_validator::{CompiledSchema, SchemaError};
+use crate::reviews::ReviewService;
 
 pub const SCRIPT_CONTEXT_NAMESPACES: [&str; 6] = [
     "task",
@@ -51,7 +52,7 @@ impl std::fmt::Debug for ScriptWorker {
 
 impl Default for ScriptWorker {
     fn default() -> Self {
-        Self::with_host_api(Arc::new(register_host_api))
+        Self::with_reviews(None)
     }
 }
 
@@ -294,11 +295,6 @@ impl From<HostError> for Box<EvalAltResult> {
     }
 }
 
-/// Production host modules, registered on every attempt's engine.
-fn register_host_api(engine: &mut Engine, host: &HostContext) {
-    crate::script_host::register(engine, host);
-}
-
 pub struct ScriptAttempt {
     cancellation: Arc<AtomicBool>,
     cancel_tx: watch::Sender<bool>,
@@ -346,6 +342,14 @@ impl ScriptAttempt {
 }
 
 impl ScriptWorker {
+    /// The production host modules, with `reviews` behind `vtb::reviews`.
+    /// Without it, that module's functions are `unavailable`.
+    pub fn with_reviews(reviews: Option<Arc<ReviewService>>) -> Self {
+        Self::with_host_api(Arc::new(move |engine, host| {
+            crate::script_host::register(engine, host, reviews.as_ref());
+        }))
+    }
+
     pub fn with_host_api(host_api: HostApi) -> Self {
         Self { host_api }
     }

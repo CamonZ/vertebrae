@@ -28,6 +28,7 @@ use crate::renewal::{
     CredentialRenewer, CredentialStatus, ReenrollmentReason, ReenrollmentSignal, RenewalOutcome,
     RenewalPolicy, SacrumCredentialRenewer, credential_status, renew_with_retry,
 };
+use crate::reviews::ReviewService;
 use crate::telemetry::{DaemonReport, HEARTBEAT_INTERVAL};
 
 const PROJECT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -268,6 +269,8 @@ pub struct DaemonConfig {
     pub renewer: Arc<dyn CredentialRenewer>,
     pub reenrollment: ReenrollmentSignal,
     pub workflow_observer: Option<Arc<dyn Fn(WorkflowHostEvent) + Send + Sync>>,
+    /// What `vtb::reviews` calls: the service local clients use too.
+    pub reviews: Option<Arc<ReviewService>>,
 }
 
 impl DaemonConfig {
@@ -284,7 +287,13 @@ impl DaemonConfig {
             renewer: Arc::new(SacrumCredentialRenewer::default()),
             reenrollment: ReenrollmentSignal::default(),
             workflow_observer: None,
+            reviews: None,
         }
+    }
+
+    pub fn with_reviews(mut self, reviews: Option<Arc<ReviewService>>) -> Self {
+        self.reviews = reviews;
+        self
     }
 
     pub fn with_workflow_observer(
@@ -466,7 +475,9 @@ impl Actor for DaemonSupervisor {
         );
         Ok(DaemonState {
             model,
-            script_worker: Arc::new(crate::script_worker::ScriptWorker::default()),
+            script_worker: Arc::new(crate::script_worker::ScriptWorker::with_reviews(
+                args.reviews.clone(),
+            )),
             harness_startups,
             socket,
             config: args,

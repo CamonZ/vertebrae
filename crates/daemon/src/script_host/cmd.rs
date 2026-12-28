@@ -515,7 +515,7 @@ mod tests {
         let writer = Arc::downgrade(&scope.services);
         let (logs, mut registered) = tokio::sync::mpsc::unbounded_channel();
         let worker = ScriptWorker::with_host_api(Arc::new(move |engine, host| {
-            crate::script_host::register(engine, host);
+            crate::script_host::register(engine, host, None);
             logs.send(host.log.clone()).unwrap();
         }));
 
