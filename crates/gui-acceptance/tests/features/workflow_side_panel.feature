@@ -1,9 +1,10 @@
 Feature: Workflow side panel
   The workflow side panel creates and edits a workflow, its steps, step
-  transitions and routes; every change is persisted in Sacrum and visible
-  through the CLI.
+  transitions and routes. Daemon acceptance (workflow_editor.feature) checks
+  that the same requests persist, and workflowEditorSurfaces.test.tsx the
+  factory, route and harness controls. These scenarios need a real browser.
 
-  Scenario: A workflow created with three steps in the GUI matches the CLI
+  Scenario: A workflow created with three steps in the GUI opens in its panel
     Given the GUI is on the pipeline view
     And I select factory "No Factory"
     When I click on the element with test id "atlas-new-workflow"
@@ -15,11 +16,9 @@ Feature: Workflow side panel
     And I add the step "Build" in the open workflow panel
     And I add the step "Review" in the open workflow panel
     Then the open workflow panel should list the steps "Plan, Build, Review" within 5 seconds
-    And the workflow "Side Panel Created" should have the steps "Plan, Build, Review" via the CLI
-    And the workflow "Side Panel Created" should have factory "Side Panel Factory" via the CLI
     And the "Factory" field in the element with test id "workflow-properties" should show "Side Panel Factory" within 5 seconds
 
-  Scenario: The Atlas canvas opens the same workflow and edits made there persist
+  Scenario: The Atlas canvas opens a workflow and shows an edit made in its panel
     Given I create a workflow with:
       | name         | Side Panel Canvas  |
       | factory_name | Side Panel Canvas Factory |
@@ -31,7 +30,6 @@ Feature: Workflow side panel
     And the open workflow panel should list the steps "Draft" within 10 seconds
     When I set the "Factory" field to "" in the element with test id "workflow-properties"
     Then the "Factory" field in the element with test id "workflow-properties" should show "No factory" within 10 seconds
-    And the workflow "Side Panel Canvas" should have factory "" via the CLI
 
   Scenario: Reordering steps in the panel changes their order in the CLI
     Given I create a workflow with:
@@ -65,24 +63,11 @@ Feature: Workflow side panel
     When I add a transition to "Build" in the step editor
     And I add a transition to "Review" in the step editor
     And I save the open step
-    Then the step "Plan" of workflow "Side Panel Transitions" should transition to "Build, Review" via the CLI
-    When I edit the open step
+    And I edit the open step
     And I remove the transition to "Review" in the step editor
     And I save the open step
-    Then the step "Plan" of workflow "Side Panel Transitions" should transition to "Build" via the CLI
-
-  Scenario: Routes added and removed in the panel are persisted
-    Given I create a workflow "Side Panel Route Target" via the CLI
-    And I create a workflow "Side Panel Route Source" via the CLI
-    And the GUI is on the pipeline view
-    And I select factory "No Factory"
-    When I click on the element with test id "workflow-region-Side Panel Route Source"
-    And I add a route to "Side Panel Route Target" in the open workflow panel
-    Then the GUI element with test id "workflow-route-out" should contain text "Side Panel Route Target" within 10 seconds
-    And the workflow "Side Panel Route Source" should route to "Side Panel Route Target" via the CLI
-    When I remove the route to "Side Panel Route Target" in the open workflow panel
-    Then the GUI should not show an element with test id "workflow-route-out" within 10 seconds
-    And the workflow "Side Panel Route Source" should route to "" via the CLI
+    And I edit the open step
+    Then the step editor should offer transitions to exactly "Review"
 
   Scenario: Deleting a workflow shows its assigned task count before confirming
     Given I create a workflow with:
@@ -105,4 +90,4 @@ Feature: Workflow side panel
     Then the GUI element with test id "workflow-delete-task-count" should contain text "No tasks are assigned to this workflow." within 10 seconds
     When I click the "Confirm Delete" button in the element with test id "workflow-delete-confirmation"
     Then the GUI should not show an element with test id "workflow-panel" within 10 seconds
-    And the workflow "Side Panel Delete" should not exist via the CLI
+    And the GUI should not show an element with test id "workflow-region-Side Panel Delete" within 10 seconds
