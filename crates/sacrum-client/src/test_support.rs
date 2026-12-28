@@ -1045,6 +1045,26 @@ impl Memory {
         Ok(())
     }
 
+    /// The in-memory execution model has no conversation id to store.
+    pub(crate) async fn record_native_session_id(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<()> {
+        if self
+            .state
+            .lock()
+            .unwrap()
+            .executions
+            .contains_key(&execution_id)
+        {
+            Ok(())
+        } else {
+            Err(ServiceError::validation_failed(format!(
+                "execution not found: {execution_id}"
+            )))
+        }
+    }
+
     pub(crate) async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()> {
         let s = self.state.lock().unwrap();
         let task = s.tasks.values().find(|t| t.id == task_id).ok_or_else(|| {

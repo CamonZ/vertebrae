@@ -459,15 +459,11 @@ pub(crate) async fn report_native_session_id(
     execution_id: &str,
     native_session_id: &str,
 ) -> Result<(), String> {
-    let params = vertebrae_core::execution_service::UpdateExecutionStatusParams::new(
-        vertebrae_core::models::ExecutionStatus::InProgress,
-    )
-    .with_native_session_id(native_session_id);
-    svc.update_execution_status(
+    svc.record_native_session_id(
         execution_id
             .parse()
             .map_err(|e| format!("Failed to report provider session id: {e}"))?,
-        params,
+        native_session_id,
     )
     .await
     .map_err(|e| format!("Failed to report provider session id: {e}"))

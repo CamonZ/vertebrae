@@ -351,8 +351,11 @@ struct SessionAgent {
 
 impl SessionAgent {
     async fn spawn(capabilities: &str) -> Self {
+        Self::spawn_on(provider_execution_server().await, capabilities).await
+    }
+
+    async fn spawn_on(server: wiremock::MockServer, capabilities: &str) -> Self {
         let worktree = tempfile::tempdir().unwrap();
-        let server = provider_execution_server().await;
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../harness/tests/acp/fixtures/session_agent.py");
         let mut config = test_execute_config(
@@ -412,9 +415,11 @@ impl SessionAgent {
     async fn settled(&self, ids: &[&str]) -> Vec<serde_json::Value> {
         execution_updates(&self.server, |updates| {
             ids.iter().all(|id| {
-                attempt_updates(updates, id)
-                    .iter()
-                    .any(|update| update["status"] != "in_progress")
+                attempt_updates(updates, id).iter().any(|update| {
+                    update["status"]
+                        .as_str()
+                        .is_some_and(|status| status != "in_progress")
+                })
             })
         })
         .await
@@ -492,7 +497,7 @@ async fn acp_steps_resume_and_fork_the_bound_agent_session() {
         .iter()
         .position(|update| update["native_session_id"].is_string())
         .unwrap_or_else(|| panic!("native id must be reported: {first:?}"));
-    assert_eq!(first[reported]["status"], "in_progress");
+    assert!(first[reported].get("status").is_none(), "{first:?}");
     assert_eq!(native_session_ids(&first), vec![reply.session.as_str()]);
     assert_eq!(reply.model, "chosen");
     assert_eq!(reply.transcript, ["first"]);
@@ -545,6 +550,74 @@ async fn acp_steps_resume_and_fork_the_bound_agent_session() {
         completed_reply(&source_after_forks).transcript,
         ["first", "second", "third"]
     );
+    agent.stop().await;
+}
+
+/// Sacrum stores whatever status an update carries. A cancel it accepts while
+/// the provider session is starting must outlive the session id reported next.
+#[tokio::test]
+async fn reporting_the_session_id_keeps_a_cancel_accepted_during_startup() {
+    use wiremock::{Mock, ResponseTemplate, matchers::method};
+    let status = Arc::new(std::sync::Mutex::new(String::from("started")));
+    let remote = Arc::clone(&status);
+    let server = session_log_server(|_| {}).await;
+    Mock::given(method("POST"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: serde_json::Value = request.body_json().unwrap();
+            let vars = &body["variables"];
+            let mut status = remote.lock().unwrap();
+            if vars["native_session_id"].is_string() {
+                *status = "cancelling".into();
+            }
+            if let Some(update) = vars["status"].as_str() {
+                *status = update.into();
+            }
+            let execution = serde_json::json!({
+                "id": vars["id"],
+                "task_id": vertebrae_core::fixture_id("session-task"),
+                "workflow_id": vertebrae_core::fixture_id("workflow"),
+                "step_name": "step",
+                "inserted_at": "2026-12-28T00:00:00Z",
+                "status": *status,
+            });
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"update_step_execution": execution, "step_execution": execution}
+            }))
+        })
+        .mount(&server)
+        .await;
+    let agent = SessionAgent::spawn_on(server, "resume,fork,close").await;
+    agent.hold();
+    agent.hold_turn("cancelled-attempt", new_session()).await;
+    assert_eq!(*status.lock().unwrap(), "cancelling");
+
+    agent
+        .project
+        .cast(ProjectMessage::CancelStep {
+            step_execution_id: vertebrae_core::fixture_id("cancelled-attempt"),
+            task_id: vertebrae_core::fixture_id("session-task"),
+        })
+        .unwrap();
+    // The turn may only end once the supervisor has journaled the cancel.
+    let receipt = agent.worktree.path().join(format!(
+        "receipts/{}.json",
+        vertebrae_core::fixture_id("cancelled-attempt")
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(
+            serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap(),
+            Receipt::Pending(_)
+        ) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cancellation was not journaled");
+    agent.release();
+    let updates = agent.settled(&["cancelled-attempt"]).await;
+
+    assert_eq!(updates.last().unwrap()["status"], "cancelled");
+    assert_eq!(*status.lock().unwrap(), "cancelled");
     agent.stop().await;
 }
 

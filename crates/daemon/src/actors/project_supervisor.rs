@@ -923,9 +923,12 @@ impl ProjectSupervisor {
                 return Ok(());
             }
             match self.remote_execution(id, state).await {
-                RemoteExecutionMatch::Cancelling => {}
+                // Sacrum marks an execution cancelling before it sends the
+                // cancel. Reading it as active means a concurrent
+                // `in_progress` update replaced that, not that it was undone.
+                RemoteExecutionMatch::Cancelling | RemoteExecutionMatch::Active => {}
                 RemoteExecutionMatch::Terminal(_) => return state.receipts.acknowledge(id),
-                RemoteExecutionMatch::Active | RemoteExecutionMatch::Unverified => return Ok(()),
+                RemoteExecutionMatch::Unverified => return Ok(()),
             }
         }
         let local_status = params.status;

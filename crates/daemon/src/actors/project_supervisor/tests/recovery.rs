@@ -406,73 +406,144 @@ async fn individual_cancel_finalizes_once_after_executor_cleanup() {
     exercise_cancellation("cancel-individual-outage", true, true).await;
 }
 
-async fn exercise_cancellation(project: &str, read_outage: bool, individual: bool) {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path().join("receipts");
-    let server = session_log_server(|_| {}).await;
-    let backend = Arc::new(Mutex::new(ReconciliationBackend::default()));
-    let responder = Arc::clone(&backend);
+/// A script execution that runs until it is cancelled, on a scripted Sacrum.
+struct HangingExecution {
+    id: String,
+    root: tempfile::TempDir,
+    server: wiremock::MockServer,
+    backend: Arc<Mutex<ReconciliationBackend>>,
+    actor: ActorRef<ProjectMessage>,
+    handle: tokio::task::JoinHandle<()>,
+}
 
-    Mock::given(method("POST"))
-        .respond_with(move |r: &Request| responder.lock().unwrap().respond(r))
-        .mount(&server)
-        .await;
+impl HangingExecution {
+    async fn start(project: &str, read_mode: RemoteReadMode) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("receipts");
+        let server = session_log_server(|_| {}).await;
+        let backend = Arc::new(Mutex::new(ReconciliationBackend {
+            read_mode,
+            ..ReconciliationBackend::default()
+        }));
+        let responder = Arc::clone(&backend);
+        Mock::given(method("POST"))
+            .respond_with(move |r: &Request| responder.lock().unwrap().respond(r))
+            .mount(&server)
+            .await;
+        let worker = Arc::new(ScriptWorker::with_host_api(
+            crate::script_worker::test_support::hanging_host_api(),
+        ));
+        let mut config = test_execute_config(&server, worker, dir.clone());
+        config.project_id = project.into();
+        config.project_root = root.path().into();
+        let (actor, handle) = Actor::spawn(None, ProjectSupervisor, config).await.unwrap();
 
-    let worker = Arc::new(ScriptWorker::with_host_api(
-        crate::script_worker::test_support::hanging_host_api(),
-    ));
-    let mut config = test_execute_config(&server, worker, dir.clone());
-    config.project_id = project.into();
-    config.project_root = temp.path().into();
-
-    if read_outage {
-        backend.lock().unwrap().read_mode = RemoteReadMode::Unavailable;
-    }
-
-    let (actor, handle) = Actor::spawn(None, ProjectSupervisor, config).await.unwrap();
-
-    let exec_id = vertebrae_core::fixture_id("cancel-A");
-    let task_id = vertebrae_core::fixture_id("execute-task");
-    let mut payload = execute_payload();
-    payload["id"] = json!(exec_id);
-    payload["script"] = json!("test::hang()");
-
-    actor
-        .cast(ProjectMessage::ChannelEvent(msg(
-            "daemon:test",
-            "run_step",
-            payload,
-        )))
-        .unwrap();
-
-    wait_until(|| {
-        Receipts::open(dir.clone()).err().is_some()
-            && std::fs::read(dir.join(format!("{exec_id}.json")))
+        let id = vertebrae_core::fixture_id("cancel-A");
+        let mut payload = execute_payload();
+        payload["id"] = json!(id);
+        payload["script"] = json!("test::hang()");
+        actor
+            .cast(ProjectMessage::ChannelEvent(msg(
+                "daemon:test",
+                "run_step",
+                payload,
+            )))
+            .unwrap();
+        wait_until(|| {
+            std::fs::read(dir.join(format!("{id}.json")))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
                 .is_some_and(|receipt| matches!(receipt, Receipt::Started))
-    })
+        })
+        .await;
+        Self {
+            id,
+            root,
+            server,
+            backend,
+            actor,
+            handle,
+        }
+    }
+
+    fn cancel(&self) {
+        self.actor
+            .cast(ProjectMessage::CancelStep {
+                step_execution_id: self.id.clone(),
+                task_id: vertebrae_core::fixture_id("execute-task"),
+            })
+            .unwrap();
+    }
+}
+
+/// The daemon's own `in_progress` update can replace `cancelling` on Sacrum,
+/// and Sacrum can be unreachable when the executor ends. Either way the
+/// cancellation is delivered once, without a restart.
+#[tokio::test]
+async fn cancellation_is_delivered_when_sacrum_reads_in_progress_or_was_unreachable() {
+    for (project, read_mode) in [
+        (
+            "cancel-overwritten",
+            RemoteReadMode::ActiveStatus("in_progress"),
+        ),
+        ("cancel-unreachable", RemoteReadMode::Unavailable),
+    ] {
+        let execution = HangingExecution::start(project, read_mode).await;
+        let backend = &execution.backend;
+        let dir = execution.root.path().join("receipts");
+        execution.cancel();
+        wait_until(|| !backend.lock().unwrap().read_requests.is_empty()).await;
+        backend.lock().unwrap().read_mode = RemoteReadMode::ActiveStatus("in_progress");
+
+        // No message is sent: the supervisor's own timer has to retry.
+        wait_until(|| acknowledged(&dir, "cancel-A")).await;
+
+        execution.actor.stop(None);
+        execution.handle.await.unwrap();
+        let backend = backend.lock().unwrap();
+        assert_eq!(backend.update_requests.len(), 1, "{project}");
+        assert_eq!(
+            backend.update_requests[0]["status"], "cancelled",
+            "{project}"
+        );
+    }
+}
+
+async fn exercise_cancellation(project: &str, read_outage: bool, individual: bool) {
+    let execution = HangingExecution::start(
+        project,
+        if read_outage {
+            RemoteReadMode::Unavailable
+        } else {
+            RemoteReadMode::Normal
+        },
+    )
     .await;
+    let dir = execution.root.path().join("receipts");
 
     let read_mode = if individual {
         RemoteReadMode::ActiveStatus("cancelling")
     } else {
-        backend
+        execution
+            .backend
             .lock()
             .unwrap()
-            .commit_terminal(&exec_id, "cancelled", None);
+            .commit_terminal(&execution.id, "cancelled", None);
         RemoteReadMode::Normal
     };
     if !read_outage {
-        backend.lock().unwrap().read_mode = read_mode.clone();
+        execution.backend.lock().unwrap().read_mode = read_mode.clone();
     }
 
-    actor
-        .cast(ProjectMessage::CancelStep {
-            step_execution_id: exec_id.clone(),
-            task_id,
-        })
-        .unwrap();
+    execution.cancel();
+    let HangingExecution {
+        id: exec_id,
+        root: temp,
+        server,
+        backend,
+        actor,
+        handle,
+    } = execution;
 
     let (actor, handle) = if read_outage {
         wait_until(|| !backend.lock().unwrap().read_requests.is_empty()).await;
