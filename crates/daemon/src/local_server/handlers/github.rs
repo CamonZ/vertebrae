@@ -10,9 +10,9 @@ use std::sync::Arc;
 use vertebrae_chat_runtime::shell_environment::{ShellEnvironment, user_shell_environment};
 use vertebrae_github::GhCliAuth;
 use vertebrae_review_engine::github::{
-    GitHubLookup, GithubFailure, GithubPrPollRequest, GithubThreadMappingRequest,
-    GithubThreadWrite, checks, fetch_review_threads, map_worktree_threads, require_git_context,
-    resolve_checkout_github, write_review_thread,
+    GitHubLookup, GithubCiRunRequest, GithubFailure, GithubPrPollRequest,
+    GithubThreadMappingRequest, GithubThreadWrite, checks, ci_run, fetch_review_threads,
+    map_worktree_threads, require_git_context, resolve_checkout_github, write_review_thread,
 };
 
 use crate::local_server::handlers::LocalServerState;
@@ -91,6 +91,15 @@ pub(super) async fn poll_github_prs(
     Ok(LocalServerResult::GithubPrPollBatch(
         checks::poll(requests, &github_lookup()).await,
     ))
+}
+
+pub(super) async fn get_github_ci_run(
+    request: GithubCiRunRequest,
+) -> Result<LocalServerResult, ApiError> {
+    ci_run(&request, &github_lookup())
+        .await
+        .map(|run| LocalServerResult::GithubCiRun(Box::new(run)))
+        .map_err(map_github_error)
 }
 
 pub(super) async fn rerun_github_pr_check(

@@ -849,6 +849,7 @@ async fn dispatch_inner(
             branch,
         } => github::resolve_worktree_github(worktree_path, branch).await,
         LocalServerRequest::PollGithubPrs { requests } => github::poll_github_prs(requests).await,
+        LocalServerRequest::GetGithubCiRun { request } => github::get_github_ci_run(request).await,
         LocalServerRequest::RerunGithubPrCheck {
             worktree_path,
             branch,

@@ -394,13 +394,11 @@ impl PrLookup for GitHubLookup {
     }
 }
 
-fn repo_ref(request: &GithubPrPollRequest) -> Result<RepoRef, GithubFailure> {
-    request
-        .repo
-        .split_once('/')
+pub(super) fn parse_repo(host: &str, repo: &str) -> Result<RepoRef, GithubFailure> {
+    repo.split_once('/')
         .filter(|(owner, name)| !owner.is_empty() && !name.is_empty() && !name.contains('/'))
-        .map(|(owner, name)| RepoRef::new(request.host.clone(), owner, name))
-        .ok_or_else(|| GithubFailure::other(format!("{:?} is not owner/name", request.repo)))
+        .map(|(owner, name)| RepoRef::new(host, owner, name))
+        .ok_or_else(|| GithubFailure::other(format!("{repo:?} is not owner/name")))
 }
 
 fn summaries(
@@ -521,7 +519,7 @@ async fn poll_remote<L: PrLookup>(
     request.branches.dedup();
     request.numbers.sort_unstable();
     request.numbers.dedup();
-    let repo = match repo_ref(&request) {
+    let repo = match parse_repo(&request.host, &request.repo) {
         Ok(repo) => repo,
         Err(failure) => {
             let pull_requests = request

@@ -594,6 +594,19 @@ one review per branch, and opening it again returns it.
   stored; nor are their comments. An open one wins, then the last updated. One
   whose head is in a fork is not the branch's own. `get_branch_prs` answers per
   branch, so one that fails or has no GitHub remote does not hide the others.
+- **CI time** (`review_engine::github::ci_run`, `get_github_ci_run`) is read per
+  workflow run and attempt, and never stored. The jobs' times come from the
+  Actions REST API. What each job needs is only in the workflow files, read at
+  the run's commit and, for the reusable workflows in `referenced_workflows`, at
+  theirs. A pull request's run is made from a merge commit that GitHub names
+  only through a workflow called from the same repository; without one, the file
+  is read at the PR's head. GitHub lists jobs by name, so a name is matched to
+  the job that made it (its `name` with a gap per expression, matrix values,
+  `caller / job` for calls). The chain goes from the last job to end to the
+  needed job that ended last, through skipped jobs, and stops at jobs kept from
+  an earlier attempt. An unreadable file, a name that fits no job or several, or
+  a job that started before one it needs had ended gives the reason in place of
+  a chain, never a guess. Files are cached by commit in `vertebrae-github`.
 - **Standing** (`worktree_changes::sync`) is worked out from the commit graph on
   each read: not pushed, in sync, ahead, behind or diverged, against the PR's
   head or else the branch of the same name on its remote. The configured

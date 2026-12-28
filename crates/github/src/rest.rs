@@ -1,10 +1,11 @@
-//! REST writes (Actions re-run and cancel). Reads go through GraphQL.
+//! REST requests: Actions re-run and cancel, and reads of workflow runs. Other
+//! reads go through GraphQL.
 
 use crate::{
     client::{map_transport_error, read_checked_response},
     GitHubClient, GitHubError, GitHubToken,
 };
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::{ACCEPT, AUTHORIZATION};
 
 impl GitHubClient {
     /// `segments` are percent-encoded individually, so owner, repository and
@@ -21,6 +22,25 @@ impl GitHubClient {
             url.query_pairs_mut().extend_pairs(query);
         }
         Ok(url)
+    }
+
+    /// GET of the media type `accept`.
+    pub(crate) async fn rest_get(
+        &self,
+        token: &GitHubToken,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        accept: &str,
+    ) -> Result<Vec<u8>, GitHubError> {
+        let response = self
+            .http
+            .get(self.rest_url(segments, query)?)
+            .header(AUTHORIZATION, format!("Bearer {}", token.expose()))
+            .header(ACCEPT, accept)
+            .send()
+            .await
+            .map_err(map_transport_error)?;
+        read_checked_response(response).await
     }
 
     /// POST without a body; any 2xx counts as accepted.

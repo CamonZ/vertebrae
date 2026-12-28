@@ -287,6 +287,7 @@ fn github_errors_map_to_typed_failure_kinds() {
 }
 
 mod checks;
+mod ci_run;
 
 #[tokio::test]
 async fn checkout_context_follows_git_head_and_tracks_the_remote_branch_across_rename() {

@@ -1,0 +1,25 @@
+# acceptance-build.yml as run 52210517491 used it, without its steps.
+name: Build acceptance runtime
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+    secrets:
+      GHCR_TOKEN:
+        required: false
+
+jobs:
+  build:
+    name: Build acceptance ${{ inputs.suite }}
+    # Keep fork pull requests on GitHub-hosted runners.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || inputs.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read

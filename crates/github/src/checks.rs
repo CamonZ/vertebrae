@@ -124,7 +124,7 @@ pub enum CheckOutcome {
 }
 
 impl CheckOutcome {
-    fn status(self) -> CheckStatus {
+    pub(crate) fn status(self) -> CheckStatus {
         match self {
             Self::Success | Self::Neutral | Self::Skipped => CheckStatus::Passed,
             Self::Failure
@@ -137,7 +137,7 @@ impl CheckOutcome {
         }
     }
 
-    fn parse_conclusion(raw: &str) -> Option<Self> {
+    pub(crate) fn parse_conclusion(raw: &str) -> Option<Self> {
         Some(match raw {
             "SUCCESS" => Self::Success,
             "NEUTRAL" => Self::Neutral,

@@ -3,6 +3,7 @@ import type {
   BranchStanding,
   BranchSync,
   BranchUpdate,
+  GithubCiRun,
   GithubPrCheck,
   GithubPullRequest,
   GithubReviewThread,
@@ -34,6 +35,7 @@ export class Outside {
   remote: string | null = "origin";
   pushed: string | null = PR_HEAD;
   checks: GithubPrCheck[] = [];
+  run: GithubCiRun | null = null;
   threads: GithubReviewThread[] = [];
   placements = new Map<string, GithubThreadPlacement>();
   update: BranchUpdate = { kind: "updated" };
@@ -73,6 +75,8 @@ export class Outside {
           holdOffSecs: null,
         };
       }
+      case "get_github_ci_run":
+        return this.run;
       case "get_github_pr_review_threads":
         return { repo: name, prNumber, pullRequestId: "PR_1", headOid: PR_HEAD, baseOid: "f".repeat(40), viewerLogin: "me", threads: this.threads, truncated: false };
       case "map_worktree_pr_review_threads":

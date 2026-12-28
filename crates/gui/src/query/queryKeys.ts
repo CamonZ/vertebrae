@@ -27,6 +27,11 @@ export const queryKeys = {
       ["github", "remote", key, branches, numbers] as const,
     checks: (path: string, branch: string, repo: string, number: number) =>
       ["github", "checks", path, branch, repo, number] as const,
+    ciRunsOf: (host: string, repo: string) =>
+      ["github", "ci-run", host, repo] as const,
+    /** One attempt of a workflow run; the latest is `null`. */
+    ciRun: (host: string, repo: string, run: string, attempt: number | null) =>
+      ["github", "ci-run", host, repo, run, attempt] as const,
     threads: (path: string, branch: string, repo: string, number: number) =>
       ["github", "threads", path, branch, repo, number] as const,
   },

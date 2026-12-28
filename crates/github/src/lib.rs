@@ -1,8 +1,9 @@
 //! GitHub adapter with `gh` CLI authentication: pull requests and their
 //! checks over GraphQL, batched per repository, and Actions job re-runs and
-//! workflow-run cancels over REST, and review threads with their replies,
+//! workflow-run cancels and reads over REST, and review threads with their replies,
 //! resolution and new threads over GraphQL.
 
+mod actions_runs;
 mod auth;
 mod branch_prs;
 mod checks;
@@ -18,6 +19,7 @@ mod step_cache;
 mod types;
 mod wire;
 
+pub use actions_runs::{ActionsJob, ActionsRun, ReferencedWorkflow};
 pub use auth::{GhCliAuth, GitHubToken};
 pub use branch_prs::BranchPullRequest;
 pub use checks::{

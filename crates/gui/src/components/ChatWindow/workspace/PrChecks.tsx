@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Reac
 import type { GithubPrCheck } from "../../../bindings";
 import { isAbsoluteHttpUrl, openExternalUrl } from "../../../utils/openExternalUrl";
 import { Button } from "../../atoms/Button";
+import { SegmentedControl } from "../../molecules/SegmentedControl";
 import { Spinner } from "../../Spinner";
 import { ExternalLinkGlyph } from "../GithubPr";
 import { CloseGlyph, RefreshGlyph, RerunGlyph, StopGlyph } from "../githubActionGlyphs";
@@ -396,11 +397,19 @@ export function PrChecksList({
 }
 
 export function PrChecksDrawer({
-  id, ...list
-}: { id: string } & Omit<Parameters<typeof PrChecksList>[0], "dense">) {
+  id, timeline, ...list
+}: { id: string; timeline?: ReactNode } & Omit<Parameters<typeof PrChecksList>[0], "dense">) {
+  const [view, setView] = useState<"list" | "timeline">("list");
+  const showsTimeline = timeline !== undefined && view === "timeline";
   return (
-    <div id={id} className="pr-checks-drawer" data-testid="pr-checks-drawer">
-      <PrChecksList {...list} />
+    <div id={id} className="pr-checks-drawer" data-view={view} data-testid="pr-checks-drawer">
+      {timeline !== undefined && list.checks.length > 0 && (
+        <SegmentedControl
+          ariaLabel="Show checks as" className="pr-checks-view" value={view} onChange={setView}
+          options={[{ value: "list", label: "List" }, { value: "timeline", label: "Timeline" }]}
+        />
+      )}
+      {showsTimeline ? timeline : <PrChecksList {...list} />}
     </div>
   );
 }

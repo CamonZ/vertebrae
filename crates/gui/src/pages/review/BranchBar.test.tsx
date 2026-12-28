@@ -189,6 +189,30 @@ describe("the pull request", () => {
     expect(await screen.findByText("Merged")).toBeVisible();
   });
 
+  test("a merged one's checks open as a list, and as a timeline of its run", async () => {
+    const daemon = new Daemon(FILES);
+    daemon.outside.open({ state: "merged" });
+    daemon.outside.checks = [check("build", "passed")];
+    daemon.outside.run = {
+      id: "1", name: "CI", url: null, attempt: 1, latestAttempt: 1, finished: true, chain: { status: "known", jobs: ["9"] },
+      jobs: [{
+        id: "9", name: "build", url: null, status: "passed", outcome: "success", part: "ran", needs: [],
+        createdAt: "2026-12-28T02:00:00Z", startedAt: "2026-12-28T02:00:10Z", completedAt: "2026-12-28T02:01:15Z",
+      }],
+    };
+    open(daemon);
+    const status = await bar();
+    await userEvent.click(await status.findByRole("button", { name: /1passed/ }));
+    expect(status.getByRole("list", { name: "Checks on PR #7" })).toBeVisible();
+    expect(daemon.calls("get_github_ci_run")).toHaveLength(0);
+
+    await userEvent.click(status.getByRole("radio", { name: "Timeline" }));
+    expect(await status.findByRole("button", { name: /^build, passed.*Ran 1m 5s · Waited 10s for a runner/ })).toBeVisible();
+    expect(daemon.calls("get_github_ci_run")).toEqual([
+      ["get_github_ci_run", { request: { host: "github.com", repo: "example/demo-repo", run: "1", attempt: null } }],
+    ]);
+  });
+
   test("comments are on their lines, and can be resolved", async () => {
     const daemon = new Daemon(FILES);
     daemon.outside.open();

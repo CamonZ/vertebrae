@@ -1,0 +1,37 @@
+# acceptance-shards.yml as run 52210517491 used it, without its steps.
+name: Run acceptance shards
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        required: true
+        type: string
+      shards:
+        required: true
+        type: string
+      homelab-shards:
+        required: true
+        type: string
+    secrets:
+      GHCR_TOKEN:
+        required: false
+
+jobs:
+  shards:
+    name: Acceptance ${{ inputs.suite }} (${{ matrix.shard }}/${{ strategy.job-total }})
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    # Keep fork pull requests on GitHub-hosted runners.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || (contains(fromJSON(inputs.homelab-shards), matrix.shard) && 'homelab' || 'ubuntu-latest') }}
+    env:
+      # Pin the source; bumping it also invalidates the image archive cache.
+      POSTGRES_IMAGE_SOURCE: public.ecr.aws/docker/library/postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+      # docker save/load preserves tags, but not registry digest references.
+      VTB_ACCEPTANCE_POSTGRES_IMAGE: vtb-acceptance-postgres:ci
+    permissions:
+      contents: read
+      packages: read

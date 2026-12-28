@@ -1,0 +1,225 @@
+/* A pull request's CI time: a row per job, on one axis for all workflows.
+   Status colours are the check list's. Jobs off the chain are paler. */
+
+.ci-timeline {
+  --ci-name: clamp(150px, 36%, 320px);
+  --ci-length: 76px;
+  --ci-gap: 8px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--color-fg-soft);
+}
+
+.ci-timeline p,
+.ci-timeline h3 {
+  margin: 0;
+}
+
+.ci-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.ci-timeline strong,
+.ci-timeline h3 {
+  font: 600 var(--text-secondary) / var(--leading-normal) var(--font-sans);
+  color: var(--color-fg);
+}
+
+.ci-legend,
+.ci-legend > span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.ci-legend {
+  column-gap: 16px;
+}
+
+.ci-legend i {
+  width: 20px;
+}
+
+.ci-legend b {
+  font-weight: 600;
+  color: var(--color-fg);
+}
+
+.ci-axis,
+.ci-row {
+  display: grid;
+  grid-template-columns: var(--ci-name) minmax(0, 1fr) var(--ci-length);
+  gap: var(--ci-gap);
+  padding: 0 6px;
+}
+
+.ci-axis {
+  position: sticky;
+  z-index: 1;
+  top: -6px;
+  flex-shrink: 0;
+  height: 22px;
+  background: var(--color-bg-1);
+  box-shadow: 0 1px 0 var(--color-line);
+}
+
+.ci-axis > div {
+  position: relative;
+  grid-column: 2;
+}
+
+.ci-tick {
+  position: absolute;
+  bottom: 0;
+  padding: 0 0 2px 4px;
+  border-left: 1px solid var(--color-line-strong);
+  font: 400 var(--text-meta) / 1.2 var(--font-mono);
+  color: var(--color-fg-mute);
+  white-space: nowrap;
+}
+
+.ci-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ci-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 24px;
+  padding: 0 6px;
+}
+
+.ci-total,
+.ci-length {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ci-note {
+  padding: 0 6px;
+  color: var(--color-fg-mute);
+  overflow-wrap: anywhere;
+}
+
+.ci-note summary {
+  min-height: 24px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.ci-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ci-row {
+  align-items: center;
+  width: 100%;
+  min-height: 24px;
+  /* Clear of the axis above and the detail below, which stay in view. */
+  scroll-margin-block: 24px 80px;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-fg-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ci-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.ci-row[data-chain] {
+  font-weight: 600;
+  color: var(--color-fg);
+}
+
+.ci-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ci-name > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ci-length {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ci-track {
+  position: relative;
+  height: 12px;
+}
+
+.ci-wait,
+.ci-bar {
+  display: block;
+  min-width: 2px;
+}
+
+.ci-track > * {
+  position: absolute;
+}
+
+/* A thin line, not a bar: nothing ran. */
+.ci-wait {
+  top: 5px;
+  height: 2px;
+  background: var(--color-fg-mute);
+}
+
+.ci-bar {
+  --ci-status: var(--color-fg-mute);
+
+  top: 0;
+  height: 12px;
+  border: 1px solid var(--ci-status);
+  border-radius: 2px;
+  background: color-mix(in oklch, var(--ci-status) 25%, transparent);
+}
+
+.ci-bar.is-passed {
+  --ci-status: var(--color-ok);
+}
+
+.ci-bar.is-failed {
+  --ci-status: var(--color-err);
+}
+
+.ci-bar.is-running {
+  --ci-status: var(--color-info);
+}
+
+[data-chain] .ci-bar {
+  background: var(--ci-status);
+}
+
+/* Keeps its height from job to job, so that nothing moves under the pointer. */
+.ci-detail {
+  position: sticky;
+  z-index: 1;
+  bottom: -6px;
+  min-height: calc(3 * var(--leading-normal) * 1em + 12px);
+  padding: 6px;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-bg-1);
+  overflow-wrap: anywhere;
+}

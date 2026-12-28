@@ -9,6 +9,7 @@ use vertebrae_github::{
 
 pub mod branch_prs;
 pub mod checks;
+pub mod ci_run;
 pub mod git_context;
 pub mod review_threads;
 
@@ -18,6 +19,10 @@ pub use checks::{
     GithubCheckOutcome, GithubCheckRerun, GithubCheckStatus, GithubOpenPrsPoll, GithubPolledPr,
     GithubPolledPrResult, GithubPrCheck, GithubPrChecks, GithubPrPollBatch, GithubPrPollRequest,
     GithubRemotePoll, PrLookup, LOW_RATE_LIMIT_REMAINING, OPEN_PR_PAGES,
+};
+pub use ci_run::{
+    ci_run, GithubCiChain, GithubCiJob, GithubCiJobPart, GithubCiNeed, GithubCiRun,
+    GithubCiRunRequest, RunLookup,
 };
 pub use git_context::{
     push_remote_candidates, require_git_context, resolve_checkout_github, resolve_git_context,

@@ -1,0 +1,17 @@
+# acceptance-runtime-ready.yml as run 52210517491 used it, without its steps.
+name: Wait for acceptance runtime
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        required: true
+        type: string
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read

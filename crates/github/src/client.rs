@@ -1,4 +1,7 @@
 use crate::{
+    actions_runs::WorkflowFileCache, rate_limit::RateLimitStatus, step_cache::FailedStepCache,
+};
+use crate::{
     auth::GitHubToken,
     error::bounded_message,
     wire::{
@@ -7,7 +10,6 @@ use crate::{
     },
     GitHubError, OpenPrSearchResult, PullRequestSummary, RepoRef,
 };
-use crate::{rate_limit::RateLimitStatus, step_cache::FailedStepCache};
 use reqwest::{
     header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT},
     StatusCode,
@@ -83,6 +85,7 @@ pub struct GitHubClient {
     pub(crate) base_url: url::Url,
     /// Steps of failed check runs, read once per run.
     pub(crate) failed_steps: Arc<FailedStepCache>,
+    pub(crate) workflow_files: Arc<WorkflowFileCache>,
 }
 
 fn validate_base_url(raw: &str) -> Result<url::Url, GitHubError> {
@@ -152,6 +155,7 @@ impl GitHubClient {
             http,
             base_url,
             failed_steps: Arc::default(),
+            workflow_files: Arc::default(),
         })
     }
 
