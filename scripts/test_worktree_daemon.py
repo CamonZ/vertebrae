@@ -87,6 +87,29 @@ class WorktreeDaemon(unittest.TestCase):
         control(home, "ensure", self.binary)
         self.assertEqual((home / "starts").read_text(), "fixed\n")
 
+    def test_daemon_is_told_its_directory_without_leaking_it(self):
+        home = self.homes[0]
+        self.binary.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$@" "$VTB_WORKTREE_ROOT" "[$VTB_WORKTREE_DAEMON_DIR]" > seen\n'
+            "exec sleep 120\n"
+        )
+        # Relative to the caller, while the daemon runs inside the directory.
+        subprocess.run(
+            [sys.executable, CONTROLLER, home.name, "ensure", self.binary],
+            cwd=home.parent,
+            env={**os.environ, "VTB_WORKTREE_DAEMON_DIR": home.name},
+            check=True,
+            timeout=20,
+        )
+
+        flag, directory, root, override = (home / "seen").read_text().splitlines()
+        self.assertEqual(flag, "--data-dir")
+        self.assertTrue(Path(directory).is_absolute())
+        self.assertTrue(Path(directory).samefile(home))
+        self.assertTrue(Path(root).samefile(CONTROLLER.resolve().parents[1]))
+        self.assertEqual(override, "[]")
+
     def test_stale_pid_is_never_signalled(self):
         home = self.homes[0]
         home.mkdir()

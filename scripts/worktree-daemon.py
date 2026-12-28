@@ -1,9 +1,12 @@
 import fcntl
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
+
+CHECKOUT = Path(__file__).resolve().parents[1]
 
 
 def claim_lease(lock):
@@ -15,8 +18,15 @@ def claim_lease(lock):
 
 
 def supervise(directory, lease):
+    # Name the directory as an argument. The daemon's own children inherit its
+    # environment, and may launch another checkout.
+    environment = {**os.environ, "VTB_WORKTREE_ROOT": str(CHECKOUT)}
+    environment.pop("VTB_WORKTREE_DAEMON_DIR", None)
     with subprocess.Popen(
-        [directory / "vtb-daemon"], pass_fds=(lease,), cwd=directory
+        [directory / "vtb-daemon", "--data-dir", directory],
+        pass_fds=(lease,),
+        cwd=directory,
+        env=environment,
     ) as daemon:
         (directory / "pid").write_text(str(daemon.pid))
 
@@ -89,7 +99,9 @@ def control(directory, action, args):
 
 if __name__ == "__main__":
     home, command, *arguments = sys.argv[1:]
+    # The daemon runs inside this directory, where a relative path would differ.
+    home = Path(home).absolute()
     if command == "supervise":
-        supervise(Path(home), int(arguments[0]))
+        supervise(home, int(arguments[0]))
     else:
-        control(Path(home), command, arguments)
+        control(home, command, arguments)

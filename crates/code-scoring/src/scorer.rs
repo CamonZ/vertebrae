@@ -16,8 +16,10 @@ use crate::wire::{
     ResponseError, Units,
 };
 use crate::{Job, Outcome};
+use sha2::{Digest, Sha256};
 use std::{
-    fmt, io,
+    fmt, fs, io,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -34,13 +36,49 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(20);
 const ATTEMPTS: usize = 3;
 
-/// The scorer's private directory under `data_dir`: its socket, lock and log.
+/// The longest socket path macOS accepts, without its trailing NUL.
+const MAX_SOCKET_PATH_BYTES: usize = 103;
+
+/// The scorer's private directory under `data_dir`: its lock, log and socket.
 pub fn directory(data_dir: &Path) -> PathBuf {
     data_dir.join("scorer")
 }
 
+/// The scorer's socket, in [`directory`] unless that path is too long to bind.
+/// The fallback is a short directory of its own for each `data_dir`.
 pub fn socket_path(data_dir: &Path) -> PathBuf {
-    directory(data_dir).join("scorer.sock")
+    let preferred = directory(data_dir).join("scorer.sock");
+    if preferred.as_os_str().len() <= MAX_SOCKET_PATH_BYTES {
+        return preferred;
+    }
+
+    let digest = Sha256::digest(data_dir.as_os_str().as_bytes());
+    let key: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Path::new("/tmp")
+        .join(format!("vtb-scorer-{key}"))
+        .join("scorer.sock")
+}
+
+/// Whether the socket of `data_dir` is safe to use. Its fallback directory
+/// sits in `/tmp`, where another user could have created it first.
+pub fn socket_is_trusted(data_dir: &Path) -> bool {
+    let socket = socket_path(data_dir);
+    let Some(parent) = socket.parent() else {
+        return false;
+    };
+    if parent == directory(data_dir) {
+        return true;
+    }
+
+    match (fs::symlink_metadata(parent), fs::metadata(data_dir)) {
+        (Ok(parent), Ok(data)) => {
+            parent.is_dir() && parent.uid() == data.uid() && parent.mode() & 0o077 == 0
+        }
+        _ => false,
+    }
 }
 
 /// Sends jobs to the scorer of `data_dir`, starting `program` (a
@@ -209,7 +247,7 @@ impl Client {
     async fn connect(&self) -> Result<UnixStream, ClientError> {
         let socket = socket_path(&self.data_dir);
 
-        if let Ok(stream) = UnixStream::connect(&socket).await {
+        if let Some(stream) = self.dial(&socket).await {
             return Ok(stream);
         }
 
@@ -253,6 +291,13 @@ impl Client {
         }
     }
 
+    async fn dial(&self, socket: &Path) -> Option<UnixStream> {
+        if !socket_is_trusted(&self.data_dir) {
+            return None;
+        }
+        UnixStream::connect(socket).await.ok()
+    }
+
     /// Waits for the started `child`, or the scorer that beat it, to listen.
     async fn listening(&self, socket: &Path, child: &mut Child) -> Result<UnixStream, ClientError> {
         let deadline = Instant::now() + self.start_timeout;
@@ -260,7 +305,7 @@ impl Client {
         loop {
             tokio::time::sleep(POLL).await;
 
-            if let Ok(stream) = UnixStream::connect(socket).await {
+            if let Some(stream) = self.dial(socket).await {
                 return Ok(stream);
             }
 

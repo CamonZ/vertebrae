@@ -32,6 +32,9 @@ use vertebrae_harness::HarnessFactoryConfig;
     about = "Vertebrae local application and workflow execution daemon"
 )]
 struct DaemonCli {
+    /// Keep this daemon's data, lock and IPC here instead of the default directory.
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<DaemonCommand>,
 }
@@ -210,7 +213,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Acquire the daemon-lifetime lock and boot LocalHost unconditionally,
     // even when unenrolled, offline, or retired.
-    let data_dir = vertebrae_daemon::resolve_daemon_data_dir()?;
+    let data_dir = cli
+        .data_dir
+        .map_or_else(vertebrae_daemon::resolve_daemon_data_dir, Ok)?;
     let daemon_host = Arc::new(DaemonHost::start_in(&data_dir)?);
     tracing::info!(
         lock_path = %daemon_host.lock_path().display(),

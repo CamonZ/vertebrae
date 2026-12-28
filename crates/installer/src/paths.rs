@@ -18,35 +18,66 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::checkout;
 use crate::error::InstallerError;
 
+/// The user's home, or a checkout's own home when running from a checkout, so
+/// development never touches the installed app's files.
 fn home() -> Result<PathBuf, InstallerError> {
-    dirs::home_dir().ok_or(InstallerError::HomeDir)
+    let home = dirs::home_dir();
+    match checkout::root() {
+        Some(root) => Ok(checkout::app_home(&root, home)),
+        None => home.ok_or(InstallerError::HomeDir),
+    }
 }
 
 /// Return the single per-OS data directory shared by every Vertebrae client.
 ///
 /// This is the one place app data (staged binaries, GUI state, ...) lives, so
 /// the CLI, daemon, and GUI all agree on it instead of each rolling their own
-/// (bundle-id) directory.
+/// (bundle-id) directory. A build running from a checkout on macOS uses the
+/// same layout under that checkout's `test-output/macos-gui-home`.
 ///
 /// - macOS: `~/Library/Application Support/Vertebrae`
 /// - Linux / other Unix: `~/.local/share/vertebrae`
 pub fn data_dir() -> Result<PathBuf, InstallerError> {
-    let home = home()?;
+    Ok(data_dir_in(&home()?))
+}
 
+/// [`data_dir`] of the user's own home, even when running from a checkout.
+///
+/// Only for state tied to the user's shared `config.toml`, such as the local
+/// backend that file points at.
+pub fn user_data_dir() -> Result<PathBuf, InstallerError> {
+    dirs::home_dir()
+        .map(|home| data_dir_in(&home))
+        .ok_or(InstallerError::HomeDir)
+}
+
+fn data_dir_in(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
-        Ok(home
-            .join("Library")
+        home.join("Library")
             .join("Application Support")
-            .join("Vertebrae"))
+            .join("Vertebrae")
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(home.join(".local").join("share").join("vertebrae"))
+        home.join(".local").join("share").join("vertebrae")
     }
+}
+
+/// The directory for a checkout's own daemon enrollment, or `None` for an
+/// installed app, which keeps it beside the user's `config.toml`.
+///
+/// Two daemons sharing one enrollment would rotate each other's credentials
+/// and compete for the same work.
+pub fn checkout_enrollment_dir() -> Option<PathBuf> {
+    let root = checkout::root()?;
+    // The config directory's name, which differs from the data directory's
+    // only in case and so is the same place on most macOS volumes.
+    Some(data_dir_in(&checkout::app_home(&root, dirs::home_dir())).with_file_name("vertebrae"))
 }
 
 /// Return the directory where we stage Vertebrae binaries before symlinking

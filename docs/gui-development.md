@@ -81,6 +81,20 @@ the port it was started with and keeps running after the app quits, so run
 
 ### Verify daemon isolation on macOS
 
+Any debug or release build running from a checkout on macOS keeps its daemon,
+data, IPC, enrollment and staged tools under that checkout's
+`test-output/macos-gui-home`, even when started directly with
+`bun run tauri:dev`. It never falls back to the installed app's
+`~/Library/Application Support/Vertebrae`. A direct start still shares your
+`config.toml`, managed local backend and provider logins. Use the launcher for
+a private backend.
+
+The checkout is found from the executable's location. If you build into a
+`CARGO_TARGET_DIR` outside the checkout, set `VTB_WORKTREE_DAEMON_DIR` or use
+the launcher. An explicit `VTB_WORKTREE_DAEMON_DIR` always wins for the
+daemon's data and IPC. Socket paths too long for macOS move to a short `/tmp`
+directory named after a hash of the data directory.
+
 The launcher uses machine setup to enroll and start a private daemon after
 the sidecars build. Its process, log and binary live under
 `test-output/macos-gui-home/daemon`. The launcher shell uses the checkout's
@@ -103,7 +117,9 @@ process signals its own child.
    daemon build, wait for that checkout to go idle, then stop and start it.
    Quit and stop A when finished.
 
-Run `python3 scripts/test_worktree_daemon.py` for isolated process checks.
+Run `python3 scripts/test_worktree_daemon.py` for isolated process checks, and
+`forge test -p vertebrae-daemon --test worktree_isolation` to run daemons from
+two checkouts beside a regular install in a test home.
 
 For Linux GUI acceptance, see
 [GUI-managed Docker smoke tests](testing.md#gui-managed-docker-smoke-tests).

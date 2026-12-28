@@ -213,12 +213,12 @@ impl fmt::Debug for ResolvedConfig {
     }
 }
 
+/// Where this daemon keeps its enrollment: beside the shared configuration, or
+/// inside the checkout for a daemon running from one.
 pub fn daemon_config_path() -> Result<PathBuf, ConfigError> {
-    config_path()
-        .and_then(|path| {
-            path.parent()
-                .map(|parent| parent.join(DAEMON_CONFIG_FILENAME))
-        })
+    vertebrae_installer::checkout_enrollment_dir()
+        .or_else(|| config_path().and_then(|path| path.parent().map(Path::to_path_buf)))
+        .map(|directory| directory.join(DAEMON_CONFIG_FILENAME))
         .ok_or_else(|| ConfigError::LoadFailed("could not determine config directory".to_string()))
 }
 

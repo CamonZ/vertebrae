@@ -98,12 +98,16 @@ pub fn read_local_server_connection() -> Result<LocalServerConnection, String> {
     })
 }
 
-/// The worktree daemon's directory, or `None` when `VTB_WORKTREE_DAEMON_DIR` is
-/// unset or empty.
+/// The worktree daemon's directory: `VTB_WORKTREE_DAEMON_DIR` when set,
+/// otherwise the one inside the checkout this process runs from. `None` for an
+/// installed app.
 pub fn worktree_directory() -> Option<PathBuf> {
     std::env::var_os(WORKTREE_DAEMON_DIR_ENV)
         .filter(|directory| !directory.is_empty())
-        .map(PathBuf::from)
+        // The daemon runs in another directory, so a relative path would name
+        // a different place there.
+        .map(|directory| std::path::absolute(&directory).unwrap_or_else(|_| directory.into()))
+        .or_else(|| crate::checkout::root().map(|root| crate::checkout::daemon_directory(&root)))
 }
 
 /// The data directory of the daemon this process belongs with: the worktree

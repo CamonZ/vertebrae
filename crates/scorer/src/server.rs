@@ -7,7 +7,7 @@ use std::{
     fs::{self, File, OpenOptions},
     future,
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     pin::Pin,
     sync::mpsc as sync_mpsc,
@@ -186,6 +186,7 @@ where
     };
 
     let socket = scorer::socket_path(&config.data_dir);
+    prepare_socket_directory(&config.data_dir, &socket)?;
     let listener = listen(&socket)?;
     tracing::info!(socket = %socket.display(), "scorer listening");
 
@@ -232,6 +233,23 @@ where
     tracing::info!(?exit, "scorer stopped");
 
     exit
+}
+
+/// Creates the short directory a long data directory's socket falls back to.
+fn prepare_socket_directory(data_dir: &Path, socket: &Path) -> io::Result<()> {
+    if let Some(parent) = socket.parent() {
+        match fs::DirBuilder::new().mode(0o700).create(parent) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
+        }
+    }
+    if scorer::socket_is_trusted(data_dir) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{} is not in a private directory", socket.display()),
+    ))
 }
 
 /// Replaces a socket left by a scorer that did not exit cleanly; the lock

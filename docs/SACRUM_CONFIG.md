@@ -242,7 +242,8 @@ The command calls `/api/daemon/exchange`, then stores the server-issued stable
 ID, access token, refresh token and both expiries in the protected sibling file
 `daemon.toml` (0600 on Unix), beside the shared configuration. On macOS this
 is `~/Library/Application Support/vertebrae/daemon.toml`; on Linux it is normally
-`~/.config/vertebrae/daemon.toml`. Neither token is ever
+`~/.config/vertebrae/daemon.toml`. A daemon running from a checkout on macOS
+keeps its own copy under `test-output/macos-gui-home` there. Neither token is ever
 printed. Re-enrollment for the same identity requires `--replace-existing`;
 an attempt to replace a different configured identity is rejected. A corrupt
 or partial file is reported without its contents and is never replaced automatically.
