@@ -69,9 +69,22 @@ jobs:
           echo "$FORGE_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Run Rust checks
+        id: rust-checks
+        shell: bash
         run: |
+          # Exit with the checks' own code, not tee's.
           runuser --preserve-environment -u podmantest -- env HOME=/home/podmantest \
-            scripts/validate.sh rust-checks
+            scripts/validate.sh rust-checks 2>&1 | tee "$RUNNER_TEMP/rust-checks.log" || exit "${PIPESTATUS[0]}"
+
+      - name: Report busy executables
+        if: failure() && steps.rust-checks.outcome == 'failure'
+        env:
+          JOB_ID: ${{ job.check_run_id }}
+        shell: bash
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          python3 scripts/summarize-exec-busy.py "$RUNNER_TEMP/rust-checks.log" \
+            "$run_url${JOB_ID:+/job/$JOB_ID}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record Forge cache use
         if: always() && steps.rust-checks-cache.outcome == 'success'
@@ -166,9 +179,22 @@ jobs:
           echo "${everystate%/*}" >> "$GITHUB_PATH"
 
       - name: Run instrumented tests and require 75% line coverage
+        id: rust-coverage
+        shell: bash
         run: |
           ccache --zero-stats
-          scripts/validate.sh rust-coverage
+          # Exit with the tests' own code, not tee's.
+          scripts/validate.sh rust-coverage 2>&1 | tee "$RUNNER_TEMP/rust-coverage.log" || exit "${PIPESTATUS[0]}"
+
+      - name: Report busy executables
+        if: failure() && steps.rust-coverage.outcome == 'failure'
+        env:
+          JOB_ID: ${{ job.check_run_id }}
+        shell: bash
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          python3 scripts/summarize-exec-busy.py "$RUNNER_TEMP/rust-coverage.log" \
+            "$run_url${JOB_ID:+/job/$JOB_ID}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record coverage cache use
         if: always() && steps.coverage-cache.outcome == 'success'
