@@ -1,0 +1,107 @@
+/* A finding: a card on its line in the diff, and a line that opens in the
+   Explainer's list. */
+.review-finding-card {
+  margin: 6px 10px;
+  font: 400 var(--text-secondary) / var(--leading-normal) var(--font-sans);
+  white-space: normal;
+}
+
+.review-finding-badges {
+  display: flex;
+  gap: 4px;
+}
+
+.review-finding-body {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.review-finding-body > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.review-finding-body h4 {
+  font: 500 var(--text-content) / 1.35 var(--font-sans);
+  letter-spacing: 0;
+  color: var(--color-fg);
+}
+
+.review-finding-body strong {
+  font-weight: 500;
+  color: var(--color-fg);
+}
+
+.review-finding-body .markdown-content,
+.review-finding-body .markdown-content p {
+  font: inherit;
+}
+
+.review-finding-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 8px;
+}
+
+.review-finding-error {
+  margin: 0;
+  padding: 0 10px 8px;
+  color: var(--color-err);
+  overflow-wrap: anywhere;
+}
+
+.review-finding-fold {
+  display: grid;
+  grid-column: 1 / 4;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  color: var(--color-fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-finding-fold::before {
+  content: "▸" / "";
+  color: var(--color-fg-mute);
+  font-size: var(--text-secondary);
+}
+
+.review-finding-fold[aria-expanded="true"]::before {
+  content: "▾" / "";
+}
+
+.review-finding-fold:hover {
+  background: var(--color-bg-hover);
+}
+
+/* Under the title: past the fold mark and the kind, less the body's padding. */
+.review-finding-more {
+  max-width: 80ch;
+  padding-left: calc(6.75rem + 6px);
+  font-size: var(--text-secondary);
+}
+
+.review-closed {
+  margin-top: 8px;
+  color: var(--color-fg-mute);
+  font-size: var(--text-secondary);
+}
+
+.review-closed > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+/* The severity, and what became of it. */
+.review-closed .review-check {
+  grid-template-columns: 0.75rem 9.5rem minmax(0, 1fr) auto;
+}
+
+.review-closed .review-finding-more {
+  padding-left: calc(10.25rem + 6px);
+}

@@ -13,7 +13,7 @@ import type { ReviewPlace } from "./useReviewPlace";
 import { WhatToCheck } from "./WhatToCheck";
 import "./explainer.css";
 
-interface ExplainerProps extends Pick<ComponentProps<typeof WhatToCheck>, "remote" | "placedOf" | "onChecks" | "onComment"> {
+interface ExplainerProps extends Pick<ComponentProps<typeof WhatToCheck>, "remote" | "placedOf" | "onChecks" | "onComment" | "onFinding"> {
   detail: BranchReviewDetail;
   reading: ReviewPlace;
   /** Position of the chapter the reader comes back from. */
@@ -43,7 +43,7 @@ function useShownDiagram(diagrams: readonly PlayableDiagram[], lastRead: number 
 
 function Page({ detail, reading, lastRead, diagrams, onOpen, onRead, ...checks }: ExplainerProps & { diagrams: readonly PlayableDiagram[] }) {
   const page = useReadingFocus<HTMLDivElement>();
-  const { story, revision: { steps } } = reading;
+  const { story, findings, revision: { steps } } = reading;
   const { reviewed } = useReviewMarks(detail, steps);
   const { place, chapter, onBeat, choose } = useShownDiagram(diagrams, lastRead);
   // Fitting a stale story in comes first, where it can be done.
@@ -57,7 +57,7 @@ function Page({ detail, reading, lastRead, diagrams, onOpen, onRead, ...checks }
             ? <MarkdownContent text={story.explanation} />
             : <p className="review-meta">The summary, diagrams and chapters appear here once the story is written.</p>}
         </section>
-        <WhatToCheck {...checks} unverified={story?.unverified ?? NONE} />
+        <WhatToCheck {...checks} reviewId={detail.review.id} findings={findings} steps={steps} unverified={story?.unverified ?? NONE} />
         <Chapters
           chapters={story?.chapters ?? NONE}
           steps={steps}

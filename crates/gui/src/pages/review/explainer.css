@@ -44,19 +44,23 @@
   font-family: var(--font-serif);
 }
 
-/* One line per check: its kind, what it is, where it is. */
+/* One line per check: a finding's fold mark, its kind, what it is, where it is. */
 .review-checks > h2 {
   margin-bottom: 8px;
 }
 
 .review-check {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 0.75rem 6rem minmax(0, 1fr) auto;
   gap: 8px;
   align-items: baseline;
   min-height: 36px;
   padding: 8px 0;
   border-top: 1px solid var(--color-line);
+}
+
+li.review-check::before {
+  content: "";
 }
 
 .review-check-what {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { PlacedFinding } from "../../bindings";
 import type { JumpTarget } from "../../components/ChatWindow/workspace/AllChangesView";
 import {
   stepAt,
@@ -12,10 +13,11 @@ import { lineAfterMove, stepAfterMove } from "./reviewPlace";
 import type { Revision } from "./revision";
 import type { ToldStory } from "./story";
 
-/** A revision, and its story once it has one. */
+/** A revision, its story once it has one, and what was found on it. */
 export interface Subject {
   revision: Revision;
   story: ToldStory | null;
+  findings: readonly PlacedFinding[];
 }
 
 export type Order = "story" | "file";
@@ -58,6 +60,10 @@ function opened(subject: Subject, nonce: number): Reading {
     moved: false,
   };
 }
+
+/** The findings can change alone; nothing moves then. */
+const withFindings = (shown: Reading, { findings }: Subject): Reading =>
+  shown.findings === findings ? shown : { ...shown, findings };
 
 /** Lines are picked to ask about, or a discussion is open. */
 function isAsking(reviewId: string) {
@@ -125,7 +131,7 @@ export function useReviewPlace(reviewId: string, latest: Subject) {
     const asking = isAsking(reviewId);
     setReading((shown) =>
       shown.revision === latest.revision && shown.story === latest.story
-        ? shown
+        ? withFindings(shown, latest)
         : carriedOver(
             { ...shown, moved: shown.moved || asking },
             latest,

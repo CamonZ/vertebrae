@@ -232,12 +232,11 @@ test("a failed check and an open comment are listed, and lead to where they are"
 test("a list with nothing in it proves nothing, and one that could not be read says so", async () => {
   const daemon = new Daemon(FILES);
   open(daemon);
-  expect(await screen.findByText("Nothing is listed. That does not prove the change correct.")).toBeVisible();
+  expect(await screen.findByText("No open findings. That does not prove the change correct.")).toBeVisible();
   expect(screen.getByText("The summary, diagrams and chapters appear here once the story is written.")).toBeVisible();
   cleanup();
 
   daemon.outside.answer = { status: "failed", failure: { kind: "other", message: "offline", retryAfterSecs: null } };
   open(daemon);
   expect(await screen.findByText("The pull request could not be read, so its checks and comments are not here.")).toBeVisible();
-  expect(screen.queryByText(/^Nothing is listed/)).toBeNull();
 });

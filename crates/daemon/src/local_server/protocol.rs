@@ -59,6 +59,7 @@ use vertebrae_review_engine::github::{
     GithubThreadMappingRequest, GithubThreadPosition, GithubThreadWrite, GithubThreadWritten,
     PrBranch, PrChanges, PublishedPr, WorktreeGithub,
 };
+use vertebrae_review_engine::review_findings::ReportedFindings;
 use vertebrae_review_engine::review_story::{
     ReviewStoryAmendment, ReviewStoryDraft, ReviewStoryMeta, ReviewStoryPhase, ReviewStoryPr,
     StoryHunk, StoryOutline,
@@ -88,7 +89,7 @@ use vertebrae_worktree_changes::{
 use crate::host::WorkflowHostState;
 use crate::reviews::{
     BranchPrs, BranchReview, BranchReviewChanged, BranchReviewDetail, BranchStanding, BranchUpdate,
-    OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, SyncBranch,
+    OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, ReviewReport, SyncBranch,
     WorktreeRemoval,
 };
 pub use crate::story_run::DiscussionModelDto;
@@ -1514,6 +1515,31 @@ pub enum LocalServerRequest {
     DeleteReviewDiscussion {
         discussion_id: String,
     },
+    /// Take in what a source found wrong with a revision, whole or not at
+    /// all.
+    ReportReviewFindings {
+        review_id: String,
+        report: ReviewReport,
+    },
+    /// A source says one of its findings is fixed.
+    ResolveReviewFinding {
+        review_id: String,
+        source: String,
+        key: String,
+        #[serde(default)]
+        #[specta(optional)]
+        note: Option<String>,
+    },
+    /// The user says a finding does not apply, and why.
+    DismissReviewFinding {
+        review_id: String,
+        finding_id: String,
+        reason: String,
+    },
+    ReopenReviewFinding {
+        review_id: String,
+        finding_id: String,
+    },
     /// Fit a review's story to the code, or write a new one. Returns once
     /// that has begun.
     UpdateBranchStory {
@@ -1651,6 +1677,7 @@ pub enum LocalServerResult {
     BranchReviewDetail(Box<BranchReviewDetail>),
     ReviewChanges(Box<ReviewChanges>),
     ReviewDiscussion(Box<ReviewDiscussion>),
+    ReportedFindings(ReportedFindings),
     WorktreeRemoval(WorktreeRemoval),
     BranchPrs(BranchPrs),
     BranchStandings(Vec<BranchStanding>),

@@ -7,6 +7,7 @@ import type { StoryState } from "../../bindings";
 import { localServerRpcResult } from "../../localServerClient";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "../../reviewRoutes";
 import { initializeProjectScope } from "../../stores/projectSelection";
+import { finding } from "../../test/fakeFindings";
 import { CATALOG, Daemon, NO_STORY } from "../../test/fakeReviews";
 import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
@@ -75,4 +76,13 @@ it("a review opens without a story when no model can write one", async () => {
 
   await waitFor(() => { expect(screen.getByText("The review")).toBeVisible(); });
   expect(daemon.calls("open_review")[0]?.[1]).toMatchObject({ request: { branch: "feature/new", story: null } });
+});
+
+it.each([[0, "None open"], [2, "2 open"]])("a review with %i open findings says so, whatever was closed", async (count, says) => {
+  const open_ = Array.from({ length: count }, (_, at) => finding(String(at), { kind: "whole_change" }));
+  daemon.findings = [...open_, finding("closed", { kind: "gone" }, { status: { kind: "withdrawn" } })];
+  open(REVIEWS_PATH);
+
+  const button = await screen.findByRole("button", { name: "feature/x" });
+  expect(within(required(button.closest("li"))).getByText(says)).toBeVisible();
 });

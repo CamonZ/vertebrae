@@ -45,7 +45,8 @@ function useReviewEvents(reviewId: string, refresh: () => void) {
 }
 
 /**
- * A review, and what its current revision changed with the story over it.
+ * A review, and what its current revision changed, with the story and the
+ * findings over it.
  * `subject` stays the last one read while the next loads, or fails to: the
  * page never goes blank as the branch moves.
  */
@@ -68,15 +69,17 @@ export function useReview(reviewId: string) {
       : skipToken,
     structuralSharing: false,
   });
-  const { told, chunks } = detail.data ?? {};
+  const { told, chunks, findings } = detail.data ?? {};
   const loaded = revision.data;
+  // Apart from the findings: a story that stays keeps its identity.
+  const story = useMemo(
+    () => (loaded && told && chunks ? toldStory(told, chunks, loaded.steps) : null),
+    [loaded, told, chunks]
+  );
   const latest = useMemo(
     (): Subject | undefined =>
-      loaded && {
-        revision: loaded,
-        story: told && chunks ? toldStory(told, chunks, loaded.steps) : null,
-      },
-    [loaded, told, chunks]
+      loaded && findings && { revision: loaded, story, findings },
+    [loaded, story, findings]
   );
   const [read, setRead] = useState<Subject>();
   if (latest && latest !== read) setRead(latest);

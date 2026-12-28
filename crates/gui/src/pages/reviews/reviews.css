@@ -2,7 +2,7 @@
 .reviews-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr) minmax(0, 5fr) 5rem 6rem;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr) minmax(0, 5fr) 5rem 5rem 6rem;
   gap: var(--s-3);
   align-items: center;
   min-height: 36px;

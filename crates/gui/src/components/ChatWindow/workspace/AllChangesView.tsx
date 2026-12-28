@@ -1,7 +1,7 @@
 import { CHANGES_COMMANDS } from "../chatShortcuts";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
 import type { DiffPreferences } from "../../../utils/codeAppearance";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CodeView, WorkerPoolContext, type CodeViewAnnotationArgs, type CodeViewDiffItem, type CodeViewHandle } from "@pierre/diffs/react";
 import type { CodeViewItem, CodeViewRenderedItem, SelectedLineRange } from "@pierre/diffs";
 import type { LocalLines, WorktreeChange } from "../../../bindings";
@@ -28,7 +28,7 @@ import { useChangeFiles, type LoadSides, type SemanticFile, type ChangeFile } fr
 import { useSemanticMode } from "./useSemanticMode";
 import { GITHUB_MARKERS_CSS } from "./githubReview/markers";
 import { GithubAnnotationThreads, GithubOutdatedPill } from "./githubReview/GithubThreadCard";
-import { githubCursorStops, paintGithubMarkers, useReportShownLines, withGithubAnnotations } from "./githubReview/diffAnnotations";
+import { githubCursorStops, paintGithubMarkers, useReportShownLines, withGithubAnnotations, withLineNotes, type LineNote } from "./githubReview/diffAnnotations";
 import type { LineShown } from "./githubReview/model";
 import { exposeViewportAnchor, type ViewportAnchor } from "./viewportAnchor";
 import type { GithubDiffThreads } from "./githubReview/useReviewController";
@@ -43,6 +43,12 @@ export interface JumpTarget extends SourceLocation {
   focusHeader?: boolean;
   keep?: true;
   smooth?: true;
+}
+
+/** Cards on lines the diff shows. */
+export interface LineNotes {
+  byPath: ReadonlyMap<string, readonly LineNote[]>;
+  render: (id: string) => ReactNode;
 }
 
 export interface AllChangesViewProps {
@@ -63,6 +69,7 @@ export interface AllChangesViewProps {
   github?: GithubDiffThreads | null;
   localLines?: readonly LocalLines[] | null;
   onLinesShown?: (shown: LineShown) => void;
+  notes?: LineNotes | null;
   viewportRef?: RefObject<(() => ViewportAnchor | null) | null>;
 }
 
@@ -350,6 +357,7 @@ export default function AllChangesView({
   github = null,
   localLines = null,
   onLinesShown,
+  notes = null,
   viewportRef,
 }: AllChangesViewProps): ReactNode {
   const onToggleViewed = onViewedChange ? (path: string) => { onViewedChange(path, !viewedPaths.has(path)); } : undefined;
@@ -467,9 +475,14 @@ export default function AllChangesView({
     return () => { cancelAnimationFrame(frame); };
   }, [pathOf, requestFile]);
 
+  const notesByPath = notes?.byPath;
+  const notedAnnotationsFor = useCallback(
+    (id: string) => withLineNotes(notesByPath?.get(id) ?? [], annotationsFor(id)),
+    [notesByPath, annotationsFor]
+  );
   const reviewItems = useMemo(
-    () => items.map((patchItem) => buildReviewItem(patchItem, pathOf, fileDiffFor, annotationsFor, dots, semantic, github, collapsedPaths, itemVersions.current)),
-    [items, pathOf, annotationsFor, dots, collapsedPaths, fileDiffFor, semantic, github]
+    () => items.map((patchItem) => buildReviewItem(patchItem, pathOf, fileDiffFor, notedAnnotationsFor, dots, semantic, github, collapsedPaths, itemVersions.current)),
+    [items, pathOf, notedAnnotationsFor, dots, collapsedPaths, fileDiffFor, semantic, github]
   );
 
   useEffect(() => { markCursor(gapCursor); }, [markCursor, gapCursor]);
@@ -540,13 +553,14 @@ export default function AllChangesView({
     setHandFolds((cur) => new Map(cur).set(path, "folded"));
   };
 
-  const renderAnnotation = review.enabled || semanticOn || github || dots.any
+  const renderAnnotation = review.enabled || semanticOn || github || notes || dots.any
     ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
         const [annotation, , item] = args;
         const path = pathOf(item.id);
         return (
           <>
             {"side" in annotation && path === item.id && dots.readsAt(path, annotation)}
+            {notes && annotation.metadata.noteIds?.map((id) => <Fragment key={id}>{notes.render(id)}</Fragment>)}
             {review.enabled && hasReviewContent(annotation.metadata) ? review.renderAnnotation(annotation) : null}
             {github && "side" in annotation && (
               <GithubAnnotationThreads github={github} path={path} lineNumber={annotation.lineNumber} metadata={annotation.metadata} view={viewRef.current} />

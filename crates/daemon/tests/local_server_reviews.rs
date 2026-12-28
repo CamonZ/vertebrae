@@ -239,6 +239,45 @@ async fn reviews_are_served_and_their_changes_pushed() {
     let detail = rpc(&server, "get_review", by_id.clone()).await;
     assert_eq!(detail["data"]["value"]["discussions"], json!([]));
 
+    let revision = &current["data"]["value"]["review"]["revision"]["id"];
+    let report = |key: &str, line: u32| {
+        json!({ "review_id": review_id, "report": {
+            "source": "s", "revision": revision, "complete": true,
+            "findings": [{ "key": key, "kind": "design", "severity": "low", "title": "t",
+                "problem": "p", "path": "new.txt", "lines": { "start": line, "end": line } }]
+        } })
+    };
+    let bad = rpc(&server, "report_review_findings", report("bad", 9)).await;
+    assert_eq!(bad["error"]["code"], "invalid");
+    assert_eq!(
+        bad["error"]["message"],
+        "Finding \"bad\": lines 9–9 are outside new.txt, which has 1"
+    );
+    let reported = rpc(&server, "report_review_findings", report("one", 1)).await;
+    assert_eq!(reported["data"]["value"]["created"], json!(["one"]));
+    let finding = async || {
+        let detail = rpc(&server, "get_review", by_id.clone()).await;
+        detail["data"]["value"]["findings"][0].clone()
+    };
+    let one = finding().await;
+    assert_eq!(one["placement"], json!({ "kind": "in_place", "line": 1 }));
+    assert_eq!(one["finding"]["status"], json!({ "kind": "open" }));
+    let named = json!({ "review_id": review_id, "finding_id": one["finding"]["id"] });
+    let mut dismiss = named.clone();
+    dismiss["reason"] = json!("Meant.");
+    rpc(&server, "dismiss_review_finding", dismiss).await;
+    assert_eq!(
+        finding().await["finding"]["status"],
+        json!({ "kind": "dismissed", "by": "you", "reason": "Meant." })
+    );
+    rpc(&server, "reopen_review_finding", named).await;
+    let fixed = json!({ "review_id": review_id, "source": "s", "key": "one" });
+    rpc(&server, "resolve_review_finding", fixed).await;
+    assert_eq!(
+        finding().await["finding"]["status"],
+        json!({ "kind": "fixed", "by": "s", "note": null })
+    );
+
     let removed = rpc(&server, "remove_review_worktree", remove(true)).await;
     assert_eq!(removed["data"]["value"], json!({ "kind": "removed" }));
 
@@ -270,6 +309,11 @@ fn the_typescript_export_has_the_review_types() {
         "ReviewChanges",
         "ReviewDiscussion",
         "ReviewDiscussionAnchor",
+        "ReviewReport",
+        "FindingInput",
+        "PlacedFinding",
+        "FindingPlacement",
+        "ReportedFindings",
         "LocalChatReviewContext",
         "OpenReviewRequest",
         "WorktreeRemoval",

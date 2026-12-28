@@ -7,7 +7,7 @@ use vertebrae_review_engine::github::PrBranch;
 
 use crate::local_server::handlers::{LocalServerState, github::github_lookup};
 use crate::local_server::protocol::{ApiError, LocalServerResult};
-use crate::reviews::{OpenReviewRequest, ReviewError, ReviewService, SyncBranch};
+use crate::reviews::{OpenReviewRequest, ReviewError, ReviewReport, ReviewService, SyncBranch};
 use crate::story_run::DiscussionModelDto;
 
 type Handled = Result<LocalServerResult, ApiError>;
@@ -111,6 +111,60 @@ pub(super) async fn start_discussion(
 pub(super) async fn delete_discussion(state: &LocalServerState, discussion_id: String) -> Handled {
     service(state)?
         .delete_discussion(discussion_id)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
+pub(super) async fn report_findings(
+    state: &LocalServerState,
+    review_id: String,
+    report: ReviewReport,
+) -> Handled {
+    let reported = service(state)?.report_findings(review_id, report).await;
+
+    Ok(LocalServerResult::ReportedFindings(
+        reported.map_err(failed)?,
+    ))
+}
+
+pub(super) async fn resolve_finding(
+    state: &LocalServerState,
+    review_id: String,
+    source: String,
+    key: String,
+    note: Option<String>,
+) -> Handled {
+    service(state)?
+        .resolve_finding(review_id, source, key, note)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
+pub(super) async fn dismiss_finding(
+    state: &LocalServerState,
+    review_id: String,
+    finding_id: String,
+    reason: String,
+) -> Handled {
+    service(state)?
+        .dismiss_finding(review_id, finding_id, reason)
+        .await
+        .map_err(failed)?;
+
+    Ok(LocalServerResult::Unit)
+}
+
+pub(super) async fn reopen_finding(
+    state: &LocalServerState,
+    review_id: String,
+    finding_id: String,
+) -> Handled {
+    service(state)?
+        .reopen_finding(review_id, finding_id)
         .await
         .map_err(failed)?;
 

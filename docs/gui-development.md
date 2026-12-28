@@ -1448,6 +1448,12 @@ saved by the daemon (`useReviewMarks`).
   Its `ChatSession` has the discussion's ID and a `ReviewDiscussionBinding`,
   which keeps it out of the chat lists, and out of the session index that syncs.
   Closing the page lets an answer finish (`discussionSessions.ts`).
+- **Findings** come placed on the current revision, and change on screen with it
+  (`useReviewPlace`). An open one is a card on its line (`FindingCard`, drawn
+  through `AllChangesView`'s `notes`), if the diff shows that line. All are in
+  What to check: the open ones between the pull request's comments and what
+  nobody verified, the closed ones folded. Both places dismiss, with a reason,
+  and reopen (`useFindingStatus`).
 - **When the branch moves,** `branch_review_changed` reads the review again. The
   shown revision stays until the next is cut and parsed, then they are swapped
   in one step. `reviewPlace.ts` keeps the reader on the same chunk and line.

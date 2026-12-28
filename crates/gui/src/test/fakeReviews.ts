@@ -14,11 +14,14 @@ import type {
   GithubReviewThread,
   GithubThreadPlacement,
   LocalChatHarnessCatalog,
+  PlacedFinding,
   Placement,
   StoryState,
   WorktreeChange,
 } from "../bindings";
 import { emitLocalServerEvent, localServerRpcResult } from "../localServerClient";
+import { isOpen } from "../pages/review/findings";
+import { changed } from "./fakeFindings";
 import { testProjectScope } from "./projectScope";
 import { required } from "./required";
 import { fnv1a64 } from "../utils/fnv1a64";
@@ -159,6 +162,7 @@ export class Daemon {
   discussions: ReviewDiscussion[] = [];
   story: StoryState = NO_STORY;
   told: BranchReviewDetail["told"] = null;
+  findings: PlacedFinding[] = [];
 
   constructor(files: Files) {
     this.revisions.push(files);
@@ -176,6 +180,7 @@ export class Daemon {
         ticket_id: null,
         pr: null,
         reviewed_count: this.marks.size,
+        open_finding_count: this.findings.filter(isOpen).length,
         created_at: "",
         updated_at: "",
         revision: {
@@ -193,6 +198,7 @@ export class Daemon {
       chunks: chunksOf(files),
       reviewed: [...this.marks],
       discussions: this.discussions,
+      findings: this.findings,
     };
   }
 
@@ -233,6 +239,10 @@ export class Daemon {
         return this.start(params.anchor as ReviewDiscussionAnchor, String(params.question));
       case "delete_review_discussion":
         this.discussions = this.discussions.filter(({ discussion }) => discussion.id !== params.discussion_id);
+        return undefined;
+      case "dismiss_review_finding":
+      case "reopen_review_finding":
+        this.findings = this.findings.map((placed) => changed(placed, params));
         return undefined;
       default:
         return this.storyAnswer(op, params);

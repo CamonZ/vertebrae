@@ -15,35 +15,24 @@ interface LineAnnotation {
   metadata: ReviewAnnotation;
 }
 
-/**
- * Adds the expanded GitHub threads to a file's annotations: a marker's open
- * threads join its line's slot (one slot per line), and the file's open
- * outdated threads join the slot of its first diff row. Both can share a
- * slot; `GithubAnnotationThreads` draws each.
- */
-export function withGithubAnnotations(
-  github: GithubDiffThreads | null,
-  path: string,
+/** What a line's one slot also holds. */
+interface LineExtra {
+  side: DiffSideName;
+  lineNumber: number;
+  metadata: Partial<ReviewAnnotation>;
+}
+
+/** Something to show under a line of a file's new side, by its id. */
+export interface LineNote {
+  line: number;
+  id: string;
+}
+
+/** Joins each extra to its line's annotation, one slot per line. */
+function joinLines(
   annotations: readonly LineAnnotation[],
-  firstRow: { side: DiffSideName; lineNumber: number } | null
+  extra: readonly LineExtra[]
 ): LineAnnotation[] {
-  if (!github) return [...annotations];
-  const isOpen = (threadId: string) => github.openThreads.has(threadId);
-  const extra: {
-    side: DiffSideName;
-    lineNumber: number;
-    metadata: Partial<ReviewAnnotation>;
-  }[] = [];
-  for (const marker of github.model.markersByPath.get(path) ?? [])
-    if (marker.threads.some(({ thread }) => isOpen(thread.id)))
-      extra.push({
-        side: marker.side,
-        lineNumber: marker.line,
-        metadata: { githubMarker: marker.key },
-      });
-  const outdated = github.model.outdatedByPath.get(path) ?? [];
-  if (firstRow && outdated.some(({ thread }) => isOpen(thread.id)))
-    extra.push({ ...firstRow, metadata: { githubOutdated: true } });
   if (extra.length === 0) return [...annotations];
   const merged = new Map(
     annotations.map((annotation) => [
@@ -64,6 +53,53 @@ export function withGithubAnnotations(
     });
   }
   return [...merged.values()];
+}
+
+/** Adds a file's notes to its annotations; a line's notes share its slot. */
+export function withLineNotes(
+  notes: readonly LineNote[],
+  annotations: readonly LineAnnotation[]
+): LineAnnotation[] {
+  const byLine = new Map<number, string[]>();
+  for (const { line, id } of notes)
+    byLine.set(line, [...(byLine.get(line) ?? []), id]);
+
+  return joinLines(
+    annotations,
+    [...byLine].map(([lineNumber, noteIds]) => ({
+      side: "additions",
+      lineNumber,
+      metadata: { noteIds },
+    }))
+  );
+}
+
+/**
+ * Adds the expanded GitHub threads to a file's annotations: a marker's open
+ * threads join its line's slot (one slot per line), and the file's open
+ * outdated threads join the slot of its first diff row. Both can share a
+ * slot; `GithubAnnotationThreads` draws each.
+ */
+export function withGithubAnnotations(
+  github: GithubDiffThreads | null,
+  path: string,
+  annotations: readonly LineAnnotation[],
+  firstRow: { side: DiffSideName; lineNumber: number } | null
+): LineAnnotation[] {
+  if (!github) return [...annotations];
+  const isOpen = (threadId: string) => github.openThreads.has(threadId);
+  const extra: LineExtra[] = [];
+  for (const marker of github.model.markersByPath.get(path) ?? [])
+    if (marker.threads.some(({ thread }) => isOpen(thread.id)))
+      extra.push({
+        side: marker.side,
+        lineNumber: marker.line,
+        metadata: { githubMarker: marker.key },
+      });
+  const outdated = github.model.outdatedByPath.get(path) ?? [];
+  if (firstRow && outdated.some(({ thread }) => isOpen(thread.id)))
+    extra.push({ ...firstRow, metadata: { githubOutdated: true } });
+  return joinLines(annotations, extra);
 }
 
 /**

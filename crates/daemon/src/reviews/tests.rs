@@ -10,6 +10,7 @@ use vertebrae_review_engine::review_threads::ReviewThreadSide;
 
 use super::*;
 
+mod findings;
 mod remote;
 mod stories;
 

@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -315,6 +315,35 @@ CREATE TABLE IF NOT EXISTS review_story_writes (
 ) WITHOUT ROWID;
 "#;
 
+// `number` keeps the order they were first reported in.
+const SCHEMA_V8: &str = r#"
+CREATE TABLE IF NOT EXISTS review_findings (
+    number INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    review_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    key TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'fixed', 'dismissed', 'withdrawn')),
+    finding_json TEXT NOT NULL,
+    UNIQUE (review_id, source, key),
+    FOREIGN KEY (review_id) REFERENCES reviews (id) ON DELETE CASCADE,
+    FOREIGN KEY (revision_id, review_id) REFERENCES review_revisions (id, review_id)
+);
+"#;
+
+/// What takes a database to each version from the one before, from 1 on.
+const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
+    SCHEMA_V1,
+    "ALTER TABLE conversations ADD COLUMN catalog_metadata_json TEXT;",
+    SCHEMA_V3,
+    SCHEMA_V4,
+    SCHEMA_V5,
+    SCHEMA_V6,
+    SCHEMA_V7,
+    SCHEMA_V8,
+];
+
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
@@ -333,53 +362,13 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
         });
     }
 
-    if current < 1 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA_V1)?;
-        tx.pragma_update(None, "user_version", 1_u32)?;
-        tx.commit()?;
-    }
-
-    if current < 2 {
-        let tx = conn.transaction()?;
-        tx.execute_batch("ALTER TABLE conversations ADD COLUMN catalog_metadata_json TEXT;")?;
-        tx.pragma_update(None, "user_version", 2_u32)?;
-        tx.commit()?;
-    }
-
-    if current < 3 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA_V3)?;
-        tx.pragma_update(None, "user_version", 3_u32)?;
-        tx.commit()?;
-    }
-
-    if current < 4 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA_V4)?;
-        tx.pragma_update(None, "user_version", 4_u32)?;
-        tx.commit()?;
-    }
-
-    if current < 5 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA_V5)?;
-        tx.pragma_update(None, "user_version", 5_u32)?;
-        tx.commit()?;
-    }
-
-    if current < 6 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA_V6)?;
-        tx.pragma_update(None, "user_version", 6_u32)?;
-        tx.commit()?;
-    }
-
-    if current < 7 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA_V7)?;
-        tx.pragma_update(None, "user_version", 7_u32)?;
-        tx.commit()?;
+    for (version, migration) in (1_u32..).zip(MIGRATIONS) {
+        if current < version {
+            let tx = conn.transaction()?;
+            tx.execute_batch(migration)?;
+            tx.pragma_update(None, "user_version", version)?;
+            tx.commit()?;
+        }
     }
 
     let final_version: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;

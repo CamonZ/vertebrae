@@ -57,7 +57,7 @@ function review(branch: string, chunks = 3, reviewed = 0): BranchReview {
     review: {
       id, project_id: testProjectScope.project_id, branch, base: "refs/remotes/origin/master", ticket_id: null, pr: null,
       revision: { id: "rev", review_id: id, number: 1, capture, chunk_count: chunks, created_at: at },
-      reviewed_count: reviewed, created_at: at, updated_at: at,
+      reviewed_count: reviewed, open_finding_count: 0, created_at: at, updated_at: at,
     },
     worktree: null, story: NO_STORY,
   };

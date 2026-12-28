@@ -47,6 +47,8 @@ import {
 } from "./ReviewDiscussionList";
 import { ReviewDiscussions } from "./ReviewDiscussions";
 import { revisionSnapshot, stepOf } from "./discussionPlaces";
+import { FindingCard } from "./FindingCard";
+import { findingNotes } from "./findings";
 import type { Revision } from "./revision";
 import { hasLineKeys, scrollDiff } from "./scrollKeys";
 import type { ToldStory } from "./story";
@@ -141,7 +143,7 @@ export function ReviewWalk({
   const section = useReadingFocus();
   const fileList = useRef<HTMLElement>(null);
   const reviewId = detail.review.id;
-  const { revision, story, order, place, jump, viewport, goTo, setOrder } =
+  const { revision, story, findings, order, place, jump, viewport, goTo, setOrder } =
     reading;
   const told = order === "story" ? story : null;
   const { root, changes, parsed, steps } = revision;
@@ -161,12 +163,18 @@ export function ReviewWalk({
   });
   const { step } = walk;
   const lineFocus = useMemo(() => step && stepFocus(step), [step]);
+  const notesByPath = useMemo(() => findingNotes(findings, steps), [findings, steps]);
+  const renderFinding = (id: string) => {
+    const placed = findings.find(({ finding }) => finding.id === id);
+    return placed && <FindingCard reviewId={reviewId} placed={placed} onFocusLost={focusWalk} />;
+  };
   const loadSides = useCallback(
     (change: WorktreeChange, semantic: boolean) =>
       loadChangeSides(root, changes.comparison, change, semantic),
     [root, changes]
   );
 
+  const focusWalk = () => { section.current?.focus({ preventScroll: true }); };
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     handleChangesKeyDown(event, {
       blocked: false,
@@ -199,7 +207,7 @@ export function ReviewWalk({
 
   const backToWalk = () => {
     clearCursor(reviewId);
-    section.current?.focus({ preventScroll: true });
+    focusWalk();
   };
   const showLines = (lines: CodeSelection) => {
     const holding = stepOf(steps, lines);
@@ -260,6 +268,7 @@ export function ReviewWalk({
                   onExit={backToWalk}
                   github={comments.diff}
                   onLinesShown={comments.onLinesShown}
+                  notes={{ byPath: notesByPath, render: renderFinding }}
                 />
               </Suspense>
             </div>

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 pub use git_source::{commit_file, open_head, read_text, working_file, Source};
 pub use line_map::{map_range, numbered_lines, LineMap, ReviewLineRange};
-pub use revisions::{follow, text_at, DiscussedLines};
+pub use revisions::{file_at, follow, text_at, DiscussedLines};
 
 /// Why an anchor could not be read or followed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

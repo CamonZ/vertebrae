@@ -1026,6 +1026,24 @@ async fn dispatch_inner(
         LocalServerRequest::DeleteReviewDiscussion { discussion_id } => {
             reviews::delete_discussion(state, discussion_id).await
         }
+        LocalServerRequest::ReportReviewFindings { review_id, report } => {
+            reviews::report_findings(state, review_id, report).await
+        }
+        LocalServerRequest::ResolveReviewFinding {
+            review_id,
+            source,
+            key,
+            note,
+        } => reviews::resolve_finding(state, review_id, source, key, note).await,
+        LocalServerRequest::DismissReviewFinding {
+            review_id,
+            finding_id,
+            reason,
+        } => reviews::dismiss_finding(state, review_id, finding_id, reason).await,
+        LocalServerRequest::ReopenReviewFinding {
+            review_id,
+            finding_id,
+        } => reviews::reopen_finding(state, review_id, finding_id).await,
         LocalServerRequest::UpdateBranchStory {
             review_id,
             mode,

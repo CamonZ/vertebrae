@@ -552,7 +552,7 @@
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/diffAnnotations.ts": {
-      "complexity": 2,
+      "complexity": 1,
       "max-depth": 2
     },
     "src/components/ChatWindow/workspace/githubReview/githubDiscussion.property.test.ts": {

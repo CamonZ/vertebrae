@@ -100,6 +100,7 @@ pub(crate) fn ask_for_tests() -> ReviewAsk {
                 created_at: "now".into(),
             },
             reviewed_count: 0,
+            open_finding_count: 0,
             created_at: "now".into(),
             updated_at: "now".into(),
         },

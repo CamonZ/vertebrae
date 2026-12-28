@@ -12,6 +12,7 @@ mod branches;
 mod checkout;
 mod discussions;
 mod error;
+mod findings;
 mod git;
 mod locks;
 mod remote;
@@ -45,6 +46,7 @@ pub use branches::{ReviewBranch, ReviewBranches};
 pub use discussions::ReviewDiscussion;
 pub use error::ReviewError;
 use error::blocking;
+pub use findings::{PlacedFinding, ReviewReport};
 use locks::{Locks, Turn};
 pub use remote::{BranchPrs, BranchStanding, BranchUpdate, SyncBranch, UpdateRefusal};
 use stories::Writes;
@@ -127,6 +129,8 @@ pub struct BranchReviewDetail {
     pub reviewed: Vec<String>,
     /// Oldest first, also those whose lines are gone.
     pub discussions: Vec<ReviewDiscussion>,
+    /// The worst first, also those that are closed or whose code is gone.
+    pub findings: Vec<PlacedFinding>,
     pub story: StoryState,
     /// The story there is, over `chunks`.
     pub told: Option<ReviewStory>,
@@ -166,8 +170,8 @@ pub enum RemovalRefusal {
     Git { message: String },
 }
 
-/// Pushed when a review is opened, gets a revision, a worktree, a mark or a
-/// discussion, its story is begun or ends, or it goes.
+/// Pushed when a review is opened, gets a revision, a worktree, a mark, a
+/// discussion or a report, a finding is closed or reopened, its story is begun or ends, or it goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchReviewChanged {
@@ -402,9 +406,11 @@ impl ReviewService {
         let checkouts = self.checkouts(&review.project_id).await;
         let main = self.main_checkout(&review.project_id).await.ok();
         let store = self.store.clone();
-        let (review, chunks, discussions) = blocking(move || {
-            let placed = discussions::placed(&store, main.as_deref(), &review, &chunks)?;
-            Ok::<_, ReviewError>((review, chunks, placed))
+        let (review, chunks, discussions, findings) = blocking(move || {
+            let main = main.as_deref();
+            let discussions = discussions::placed(&store, main, &review, &chunks)?;
+            let findings = findings::placed(&store, main, &review, &chunks)?;
+            Ok::<_, ReviewError>((review, chunks, discussions, findings))
         })
         .await?;
 
@@ -414,6 +420,7 @@ impl ReviewService {
             chunks,
             reviewed,
             discussions,
+            findings,
             story,
             told,
         })
