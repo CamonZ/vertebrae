@@ -1,8 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LocalChatDiscussionBinding } from "../bindings";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { replaceSessions } from "../query/localChatSessionQueries";
 import { useChatStore } from "../stores/chatStore";
+import { normalizeLocalChatSession, toIndexEntry } from "../utils/localChatIndex";
 import type { LocalChatSessionSummary } from "../utils/localChatPersistence";
 import { useLocalChatHistory } from "./useLocalChatHistory";
 
@@ -79,6 +81,22 @@ describe("useLocalChatHistory", () => {
 
     act(() => { seed([]); });
     await waitFor(() => { expect(result.current.localSessionGroups).toHaveLength(0); });
+  });
+
+  it("lists a synchronized main chat but not the discussion linked to it", async () => {
+    const synced = (id: string, discussionBinding: LocalChatDiscussionBinding | null = null) =>
+      normalizeLocalChatSession({
+        ...toIndexEntry({ ...summary({ id, label: id }), status: "open", messages: [], backendSessionId: null }),
+        discussionBinding,
+      });
+    const rows = [synced("main"), synced("discussion", { parentChatId: "main", reviewThreadId: "thread", worktreePath: null })];
+    replaceSessions(Object.fromEntries(rows.flatMap((row) => (row ? [[row.id, row]] : []))), true);
+
+    const { result } = renderHook(() => useLocalChatHistory());
+    await waitFor(() => {
+      expect(result.current.currentProject?.sessions.map((s) => s.id)).toEqual(["main"]);
+    });
+    expect(result.current.localSessionGroups.flatMap((g) => g.sessions.map((s) => s.id))).toEqual(["main"]);
   });
 
   it("returns null on path errors and warns while scoping to current project when getProjects fails", async () => {

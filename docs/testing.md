@@ -196,6 +196,13 @@ the delivered JSON from the failure message into the fixture. In GUI acceptance
 `execute_session_logs.feature` and `run_pane_streaming_text.feature` keep one
 live and reloaded run each. `StreamingMock` scripts the streamed message for
 both suites.
+`review_sync.feature` uses that driver with two daemons that share an account,
+an installation ID and two projects, but not their homes or caches. It covers
+review thread events, chat deletion, cache loss, and delivery of discussions
+queued offline. Only the peer reaches Sacrum over a `SacrumLink`, which can also
+lose one reply and list the catalog entities written. The GUI suite keeps
+`selection_discussions_sync.feature`: only it fails when a deletion made in one
+window leaves the discussion on screen in another window's open Changes view.
 
 ### Rhai execute demo
 
