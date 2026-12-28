@@ -185,6 +185,15 @@ impl GraphqlClient {
         self
     }
 
+    /// Send every request over a Unix socket, so concurrency tests do not depend
+    /// on free TCP ports. Drops the constructor's default headers; the client
+    /// must authenticate with a [`SharedBearerToken`].
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn with_unix_socket(mut self, path: &std::path::Path) -> reqwest::Result<Self> {
+        self.client = Client::builder().unix_socket(path).build()?;
+        Ok(self)
+    }
+
     /// Get the project ID this client is configured for
     pub fn project_id(&self) -> &str {
         &self.project_id

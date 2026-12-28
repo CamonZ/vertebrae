@@ -714,100 +714,231 @@ fn enrolled_daemon_toml_without_renewal_settings_is_renewed_automatically() {
     );
 }
 
+/// Reports the messages a [`CredentialCoordinator`] sends its supervisor.
+#[cfg(unix)]
+struct RecordingSupervisor;
+
+#[cfg(unix)]
+impl Actor for RecordingSupervisor {
+    type Msg = DaemonMessage;
+    type State = tokio::sync::mpsc::UnboundedSender<DaemonMessage>;
+    type Arguments = Self::State;
+
+    async fn pre_start(
+        &self,
+        _myself: ActorRef<Self::Msg>,
+        messages: Self::Arguments,
+    ) -> Result<Self::State, ActorProcessingErr> {
+        Ok(messages)
+    }
+
+    async fn handle(
+        &self,
+        _myself: ActorRef<Self::Msg>,
+        message: Self::Msg,
+        messages: &mut Self::State,
+    ) -> Result<(), ActorProcessingErr> {
+        let _ = messages.send(message);
+        Ok(())
+    }
+}
+
+/// Counts callers as they join the refresh. The count rises in the same poll
+/// that starts or queues the caller's refresh, so on a current-thread runtime
+/// an observer that sees it knows the caller is already waiting.
+#[cfg(unix)]
+struct CountedRecovery {
+    coordinator: Arc<CredentialCoordinator>,
+    arrived: tokio::sync::watch::Sender<usize>,
+}
+
+#[cfg(unix)]
+impl CountedRecovery {
+    async fn tick(&self) -> Result<DaemonIdentity, ReenrollmentReason> {
+        self.arrived.send_modify(|arrived| *arrived += 1);
+        self.coordinator.refresh(None).await
+    }
+}
+
+#[cfg(unix)]
+#[async_trait::async_trait]
+impl vertebrae_sacrum_client::DaemonCredentialRecovery for CountedRecovery {
+    async fn recover(
+        &self,
+        rejected: &str,
+    ) -> Result<(), vertebrae_sacrum_client::SacrumClientError> {
+        self.arrived.send_modify(|arrived| *arrived += 1);
+        self.coordinator.recover(rejected).await
+    }
+}
+
+/// Serve GraphQL on a Unix socket: only the renewed token is accepted, and
+/// every bearer header is recorded.
+#[cfg(unix)]
+fn spawn_graphql_peer(
+    listener: tokio::net::UnixListener,
+) -> (
+    tokio::task::JoinHandle<()>,
+    Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    use hyper::service::service_fn;
+    use hyper_util::rt::TokioIo;
+
+    let bearers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = bearers.clone();
+    let server = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let recorded = recorded.clone();
+            connections.spawn(async move {
+                let service = service_fn(|request: hyper::Request<hyper::body::Incoming>| {
+                    let bearer = request.headers()["authorization"]
+                        .to_str()
+                        .unwrap()
+                        .to_string();
+                    let status = if bearer == "Bearer renewed-secret" {
+                        200
+                    } else {
+                        401
+                    };
+                    recorded.lock().unwrap().push(bearer);
+                    std::future::ready(
+                        hyper::Response::builder()
+                            .status(status)
+                            .body(r#"{"data":{"value":true}}"#.to_string()),
+                    )
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    });
+    (server, bearers)
+}
+
+/// Hold one refresh open until every request has been answered 401 and every
+/// tick has fired, then check that they all shared its outcome.
+///
+/// The requests go through the real client over a Unix socket. With TCP the
+/// wave failed whenever a busy host ran out of loopback ports.
+#[cfg(unix)]
 async fn concurrent_refresh_wave(requests: usize, ticks: usize, reject: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
     use vertebrae_sacrum_client::DaemonCredentialRecovery;
-    use wiremock::{
-        Mock, MockServer, ResponseTemplate,
-        matchers::{header, method},
-    };
 
     let renewer = ScriptedRenewer::new(reject);
-    let (config, mut sockets) = renewal_config(renewer.clone()).await;
-
-    let mut startup = config.clone();
-    startup.identity.access_token_expires_at =
-        (Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
-    let (actor, handle) = Actor::spawn(None, DaemonSupervisor, startup).await.unwrap();
-    assert_eq!(next_token(&mut sockets).await, "expiring-secret");
-
+    let mut identity = sample_daemon_config().identity;
+    identity.access_token = "expiring-secret".into();
+    // Inside the default five-minute access-token lead window.
+    identity.access_token_expires_at = (Utc::now() + chrono::Duration::minutes(2)).to_rfc3339();
+    let (messages_tx, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let (actor, handle) = Actor::spawn(None, RecordingSupervisor, messages_tx)
+        .await
+        .unwrap();
     let token = SharedBearerToken::new("expiring-secret");
     let coordinator = Arc::new(CredentialCoordinator {
-        identity: tokio::sync::Mutex::new(config.identity),
+        identity: tokio::sync::Mutex::new(identity),
         token: token.clone(),
         renewer: renewer.clone(),
-        policy: config.renewal,
-        signal: config.reenrollment,
+        policy: RenewalPolicy::default(),
+        signal: ReenrollmentSignal::default(),
         actor: actor.clone(),
     });
+    let recovery = Arc::new(CountedRecovery {
+        coordinator: coordinator.clone(),
+        arrived: tokio::sync::watch::Sender::new(0),
+    });
 
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(header("authorization", "Bearer expiring-secret"))
-        .respond_with(ResponseTemplate::new(401))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(header("authorization", "Bearer renewed-secret"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {"value": true}})),
-        )
-        .expect(if reject { 0 } else { requests as u64 })
-        .mount(&server)
-        .await;
-
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("graphql.sock");
+    let (server, bearers) = spawn_graphql_peer(tokio::net::UnixListener::bind(&socket).unwrap());
     let client = GraphqlClient::new_with_daemon_credential(
-        SacrumConfig::new(server.uri(), String::new(), "project".into()),
+        SacrumConfig::new("http://sacrum.test".into(), String::new(), "project".into()),
         "daemon",
         token.clone(),
     )
-    .with_daemon_credential_recovery(coordinator.clone());
+    .with_daemon_credential_recovery(recovery.clone())
+    .with_unix_socket(&socket)
+    .unwrap();
 
-    let requests_future = futures::future::join_all((0..requests).map(|_| {
+    let requests_future = join_all((0..requests).map(|_| {
         client.execute::<bool>("query Value { value }", serde_json::Value::Null, "value")
     }));
-    let ticks_future = futures::future::join_all((0..ticks).map(|_| coordinator.refresh(None)));
+    let ticks_future = join_all((0..ticks).map(|_| recovery.tick()));
     let release = async {
-        while renewer.renewals.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        let mut arrived = recovery.arrived.subscribe();
+        arrived
+            .wait_for(|arrived| *arrived == requests + ticks)
+            .await
+            .unwrap();
+        assert_eq!(
+            renewer.renewals.load(SeqCst),
+            1,
+            "waiters share one refresh"
+        );
         renewer.release.notify_one();
     };
+    let (results, tick_results, ()) = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::join!(requests_future, ticks_future, release)
+    })
+    .await
+    .expect("every caller joins the refresh and finishes");
 
-    let (results, _, ()) = tokio::join!(requests_future, ticks_future, release);
+    for result in &results {
+        assert_eq!(result.is_err(), reject, "request result: {result:?}");
+    }
+    for result in &tick_results {
+        assert_eq!(result.is_err(), reject, "tick result: {result:?}");
+    }
+    let mut expected_bearers = vec!["Bearer expiring-secret"; requests];
+    if !reject {
+        expected_bearers.extend(vec!["Bearer renewed-secret"; requests]);
+    }
+    assert_eq!(*bearers.lock().unwrap(), expected_bearers);
 
-    assert!(results.iter().all(|result| if reject {
-        result.is_err()
-    } else {
-        matches!(result, Ok(true))
-    }));
-    assert_eq!(
-        renewer.renewals.load(std::sync::atomic::Ordering::SeqCst),
-        1
-    );
+    // A 401 for the old token that arrives late reuses the settled outcome.
+    let late = coordinator.recover("expiring-secret").await;
+    assert_eq!(late.is_err(), reject, "late 401: {late:?}");
+    assert_eq!(renewer.renewals.load(SeqCst), 1);
 
     if reject {
         assert!(token.get().is_empty());
-
-        let before = server.received_requests().await.unwrap().len();
         assert!(
             client
                 .execute_void("query Value { value }", serde_json::Value::Null)
                 .await
                 .is_err()
         );
-        assert_eq!(server.received_requests().await.unwrap().len(), before);
-        assert!(coordinator.recover("expiring-secret").await.is_err());
+        assert_eq!(
+            bearers.lock().unwrap().len(),
+            requests,
+            "an invalidated client sends nothing"
+        );
     } else {
         assert_eq!(renewer.persisted.lock().unwrap().len(), 1);
         assert_eq!(token.get(), "renewed-secret");
     }
 
-    actor.stop(None);
+    server.abort();
+    actor.drain().unwrap();
     handle.await.unwrap();
+    let message = messages.recv().await.unwrap();
+    assert!(
+        match &message {
+            DaemonMessage::CredentialRenewed(next) =>
+                !reject && next.access_token == "renewed-secret",
+            DaemonMessage::ReenrollmentRequired(reason) =>
+                reject && *reason == ReenrollmentReason::CredentialRejected,
+            _ => false,
+        },
+        "supervisor was told {message:?}"
+    );
+    assert!(messages.recv().await.is_none(), "supervisor is told once");
 }
 
+#[cfg(unix)]
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(24))]
     #[test]
@@ -816,6 +947,15 @@ proptest::proptest! {
     }
 }
 
+/// The input of a recorded Proptest failure (VTB-2561), kept as a plain test
+/// so it does not depend on Proptest's seed format.
+#[cfg(unix)]
+#[tokio::test]
+async fn ten_concurrent_401s_and_three_timer_ticks_share_one_refresh() {
+    concurrent_refresh_wave(10, 3, false).await;
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn rejected_refresh_invalidates_all_existing_http_clients() {
     concurrent_refresh_wave(4, 4, true).await;
