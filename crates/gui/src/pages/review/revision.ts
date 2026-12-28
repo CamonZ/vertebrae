@@ -1,5 +1,5 @@
 import type { BackgroundOutputs } from "../../background/types";
-import { commands, type WorktreeChanges } from "../../bindings";
+import { commands, type Outline, type WorktreeChanges } from "../../bindings";
 import { cutSteps } from "../../components/ChatWindow/workspace/hunkWalk/cutSteps";
 import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
 import { inDiffOrder } from "../../components/ChatWindow/workspace/diffOrder";
@@ -15,18 +15,19 @@ export interface Revision {
   changes: WorktreeChanges;
   parsed: BackgroundOutputs["patch"];
   steps: readonly WalkStep[];
+  outline: Outline;
 }
 
 export async function loadRevision(
   id: string,
   signal: AbortSignal
 ): Promise<Revision> {
-  const { root, changes } = await unwrapCommand(commands.getReviewChanges(id));
+  const { root, changes, outline } = await unwrapCommand(commands.getReviewChanges(id));
   const { files, parsed } = inDiffOrder(
     changes.files,
     await parseChanges(changes.files, signal)
   );
   const steps = await cutSteps(files, parsed);
 
-  return { id, root, changes: { ...changes, files }, parsed, steps };
+  return { id, root, changes: { ...changes, files }, parsed, steps, outline };
 }

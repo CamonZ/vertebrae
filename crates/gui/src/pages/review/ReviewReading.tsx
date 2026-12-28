@@ -16,6 +16,7 @@ import { ReviewDiscussions } from "./ReviewDiscussions";
 import { ReviewWalk } from "./ReviewWalk";
 import { useReviewPlace, type ReviewPlace, type Subject } from "./useReviewPlace";
 import type { ReviewRemote } from "./useReviewRemote";
+import type { StoryWriting } from "./useStoryWriting";
 import type { Tab } from "./useViewSwitch";
 
 /** What the page asks of the code it shows. */
@@ -29,6 +30,7 @@ interface ReviewReadingProps {
   detail: BranchReviewDetail;
   latest: Subject;
   remote: ReviewRemote;
+  writing: StoryWriting;
   /** The whole page, whose bar opens the list of comments. */
   pane: RefObject<HTMLElement | null>;
   tab: Tab;
@@ -82,7 +84,7 @@ const isEmpty = ({ revision: { steps }, findings }: ReviewPlace, tab: Tab) =>
   steps.length === 0 && (tab === "changes" || findings.length === 0);
 
 /** What the page is on: the change explained, or its code. */
-function View({ detail, remote, tab, showCode, openChecks, reading, comments }: ReviewReadingProps & {
+function View({ detail, remote, writing, tab, showCode, openChecks, reading, comments }: ReviewReadingProps & {
   reading: ReviewPlace;
   comments: ReturnType<typeof useComments>;
 }) {
@@ -109,6 +111,7 @@ function View({ detail, remote, tab, showCode, openChecks, reading, comments }: 
       detail={detail}
       reading={reading}
       remote={remote}
+      writing={writing}
       lastRead={read?.chapter ?? null}
       kept={explainerPlace}
       placedOf={(id) => model?.byThread.get(id)}

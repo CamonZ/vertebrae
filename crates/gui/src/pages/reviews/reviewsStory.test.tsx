@@ -70,12 +70,14 @@ it.each<[string, Partial<StoryState>, string[]]>([
   expect(await row.findByText("In sync")).toBeVisible();
 });
 
-it("a review opens without a story when no model can write one", async () => {
-  open(NEW_REVIEW_PATH, { ...CATALOG, providers: [] });
+it("creating a review asks for no story, and looks for no model", async () => {
+  open(NEW_REVIEW_PATH);
   await userEvent.click(await screen.findByRole("button", { name: "feature/new" }));
 
   await waitFor(() => { expect(screen.getByText("The review")).toBeVisible(); });
-  expect(daemon.calls("open_review")[0]?.[1]).toMatchObject({ request: { branch: "feature/new", story: null } });
+  expect(daemon.calls("open_review")[0]?.[1]).toEqual({ project_id: testProjectScope.project_id, request: { branch: "feature/new", remote: null } });
+  expect(daemon.calls("get_supported_local_chat_harnesses")).toEqual([]);
+  expect(daemon.calls("update_branch_story")).toEqual([]);
 });
 
 it.each([[0, "None open"], [2, "2 open"]])("a review with %i open findings says so, whatever was closed", async (count, says) => {

@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::Mutex as TestMutex};
 use vertebrae_github::{
     BranchPullRequest, CheckCancel, CheckOutcome, CheckRerun, CheckStatus, OpenPrSearchResult,
     PullRequestCheck, PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads,
-    RateLimitStatus, RepoRef, ReviewThreadWrite, WrittenReviewThread,
+    PullRequestText, RateLimitStatus, RepoRef, ReviewThreadWrite, WrittenReviewThread,
 };
 
 fn check(id: &str, status: CheckStatus, job: Option<u64>) -> PullRequestCheck {
@@ -68,6 +68,7 @@ fn demo() -> RepoRef {
 struct FakeLookup {
     open: HashMap<String, Result<OpenPrSearchResult, GitHubError>>,
     of_branches: HashMap<String, Result<HashMap<String, Vec<BranchPullRequest>>, GitHubError>>,
+    texts: HashMap<u64, PullRequestText>,
     checks: HashMap<String, Result<PullRequestChecksBatch, GitHubError>>,
     threads: HashMap<String, Result<PullRequestReviewThreads, GitHubError>>,
     write_result: Option<Result<(), GitHubError>>,
@@ -125,6 +126,18 @@ impl PrLookup for FakeLookup {
     ) -> Result<PullRequestSummary, GitHubError> {
         self.record(format!("pr {} {number}", repo.full_name()));
         Err(missing(number.to_string()))
+    }
+
+    async fn pull_request_text(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> Result<PullRequestText, GitHubError> {
+        self.record(format!("text {} {number}", repo.full_name()));
+        self.texts
+            .get(&number)
+            .cloned()
+            .ok_or_else(|| missing(number.to_string()))
     }
 
     async fn checks(

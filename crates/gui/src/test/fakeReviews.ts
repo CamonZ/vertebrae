@@ -7,8 +7,10 @@ import type {
   ReviewDiscussionAnchor,
   ReviewEdit,
   ReviewTicket,
+  ReviewIntent,
   ChangeChunk,
   LocalChatHarnessCatalog,
+  Outline,
   PlacedFinding,
   Placement,
   StoryState,
@@ -83,6 +85,8 @@ export class Daemon {
   told: BranchReviewDetail["told"] = null;
   findings: PlacedFinding[] = [];
   ticket: ReviewTicket | null = null;
+  intent: ReviewIntent = { kind: "commits" };
+  commits: Outline["commits"] = [];
 
   constructor(files: Files) {
     this.revisions.push(files);
@@ -134,20 +138,24 @@ export class Daemon {
         return { files: 1, chunks: 1, uncommitted: 0 };
       case "get_review":
         return this.detail();
+      case "get_review_intent":
+        return this.intent;
       case "get_review_changes":
         return this.changes(params);
-      case "set_chunk_reviewed": {
-        const fingerprint = String(params.fingerprint);
-        if (params.reviewed) this.marks.add(fingerprint);
-        else this.marks.delete(fingerprint);
-        return null;
-      }
+      case "set_chunk_reviewed":
+        return this.mark(String(params.fingerprint), Boolean(params.reviewed));
       case "open_review":
         this.worktree = { path: "/w/feature", main: false, rebasing: false };
         return this.detail();
       default:
         return this.answerDiscussion(op, params);
     }
+  }
+
+  private mark(fingerprint: string, reviewed: boolean) {
+    if (reviewed) this.marks.add(fingerprint);
+    else this.marks.delete(fingerprint);
+    return null;
   }
 
   private answerDiscussion(op: string, params: Record<string, unknown>): unknown {
@@ -232,6 +240,19 @@ export class Daemon {
     return started;
   }
 
+  private outline(files: Files): Outline {
+    const chunks = Object.values(files).flat().length;
+    return {
+      commits: this.commits,
+      commits_left_out: 0,
+      size: { files: Object.keys(files).length, chunks, additions: chunks, deletions: chunks },
+      areas: Object.entries(files).map(([path, { length }]) => ({
+        path: `src/${path.replace(/\W/g, "")}`,
+        size: { files: 1, chunks: length, additions: length, deletions: length },
+      })),
+    };
+  }
+
   private changes(params: Record<string, unknown>) {
     const files = required(this.revisions[Number(String(params.revision_id).slice(4)) - 1]);
     return {
@@ -243,6 +264,7 @@ export class Daemon {
         comparison: { base_commit: "a", selected_base_commit: "a", target_commit: "b", working_tree: false, merge_base: false },
         totals: { additions: 0, deletions: 0, binary_files: 0 },
       },
+      outline: this.outline(files),
     };
   }
 

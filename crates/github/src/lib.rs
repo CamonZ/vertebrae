@@ -37,4 +37,6 @@ pub use review_thread_writes::{
 pub use review_threads::{
     DiffSide, PullRequestReviewThreads, ReviewAuthor, ReviewComment, ReviewThread,
 };
-pub use types::{OpenPrSearchResult, PullRequestState, PullRequestSummary, RepoRef};
+pub use types::{
+    OpenPrSearchResult, PullRequestState, PullRequestSummary, PullRequestText, RepoRef,
+};

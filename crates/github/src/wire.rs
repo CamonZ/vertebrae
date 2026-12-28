@@ -1,4 +1,6 @@
-use crate::{error::bounded_message, GitHubError, PullRequestState, PullRequestSummary};
+use crate::{
+    error::bounded_message, GitHubError, PullRequestState, PullRequestSummary, PullRequestText,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -128,6 +130,17 @@ pub(crate) struct PullRequestByNumberData {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PullRequestByNumberRepoData {
     pub pull_request: Option<GraphQlPullRequestNode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PullRequestTextData {
+    pub repository: Option<PullRequestTextRepoData>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PullRequestTextRepoData {
+    pub pull_request: Option<PullRequestText>,
 }
 
 /// `repository { viewerPermission prN: pullRequest(...) }` with one alias per

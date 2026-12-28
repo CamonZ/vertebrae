@@ -71,7 +71,7 @@ export function toldStory(
     ...chapters,
     {
       title: NEW_SINCE_STORY,
-      summary: "These chunks are new since the story was written. Fit them in to give each its place.",
+      summary: "These chunks are new since the story was written. Update the story to give each its place.",
       kind: "new",
       entries: [...unplaced].map(untold),
     },

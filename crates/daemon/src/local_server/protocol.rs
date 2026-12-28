@@ -59,6 +59,7 @@ use vertebrae_review_engine::github::{
     PrBranch, WorktreeGithub,
 };
 use vertebrae_review_engine::review_findings::ReportedFindings;
+use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_review_engine::review_threads::{
     CapturedReviewAnchor, DiscussionEditRequest, MappedReviewThread, ReviewAnchorError,
     ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
@@ -82,8 +83,8 @@ use vertebrae_worktree_changes::{
 use crate::host::WorkflowHostState;
 use crate::reviews::{
     BranchPrs, BranchReview, BranchReviewChanged, BranchReviewDetail, BranchStanding, BranchUpdate,
-    EditUndo, OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, ReviewReport,
-    ReviewTicket, SyncBranch, WorktreeRemoval,
+    EditUndo, OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, ReviewIntent,
+    ReviewReport, ReviewTicket, SyncBranch, WorktreeRemoval,
 };
 pub use crate::story_run::DiscussionModelDto;
 
@@ -1424,6 +1425,12 @@ pub enum LocalServerRequest {
     GetReviewChanges {
         revision_id: String,
     },
+    /// What the review's branch is for: what its pull request `pr` says,
+    /// else its ticket, else its commits.
+    GetReviewIntent {
+        review_id: String,
+        pr: Option<ReviewStoryPr>,
+    },
     /// Mark the review's chunks with this fingerprint reviewed or unread.
     SetChunkReviewed {
         review_id: String,
@@ -1619,6 +1626,7 @@ pub enum LocalServerResult {
     BranchReview(Box<BranchReview>),
     BranchReviewDetail(Box<BranchReviewDetail>),
     ReviewChanges(Box<ReviewChanges>),
+    ReviewIntent(ReviewIntent),
     ReviewDiscussion(Box<ReviewDiscussion>),
     EditUndo(EditUndo),
     ReportedFindings(ReportedFindings),

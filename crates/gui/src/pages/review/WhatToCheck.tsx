@@ -86,7 +86,7 @@ export function WhatToCheck({ reviewId, remote, placedOf, findings, steps, unver
   };
 
   return (
-    <section ref={section} tabIndex={-1} data-focus-halo="none" className="review-checks" aria-label="What to check">
+    <section ref={section} tabIndex={-1} data-focus-halo="none" className="review-checks" data-held="first" aria-label="What to check">
       <h2>What to check</h2>
       {gap && <p role="status" className="review-meta">{gap}</p>}
       {open.length === 0 && <p className="review-meta">No open findings. That does not prove the change correct.</p>}

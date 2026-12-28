@@ -14,7 +14,6 @@ const commands = vi.hoisted(() => ({
   listReviews: vi.fn<typeof bindings.listReviews>(), openReview: vi.fn<typeof bindings.openReview>(),
   getProjects: vi.fn<typeof bindings.getProjects>(), setCurrentProject: vi.fn<typeof bindings.setCurrentProject>(),
 }));
-vi.mock("../../utils/reviewStoryModel", () => ({ reviewStoryModel: () => Promise.reject(new Error("No model")) }));
 vi.mock("../../bindings", () => ({ commands }));
 
 const review = (id: string, branch: string, project_id = testProjectScope.project_id) => ({ id, branch, project_id }) as ReviewRecord;
@@ -64,7 +63,7 @@ it("makes the review of a branch that has none, once however often it is asked",
   follow();
   follow();
   await waitFor(() => { expect(address()).toBe(reviewPath("r-new")); });
-  expect(commands.openReview).toHaveBeenCalledExactlyOnceWith("project-a", { branch: "feature/retry", remote: null, story: null });
+  expect(commands.openReview).toHaveBeenCalledExactlyOnceWith("project-a", { branch: "feature/retry", remote: null });
 });
 
 it("selects the chat's project first when another one is shown", async () => {

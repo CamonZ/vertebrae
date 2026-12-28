@@ -934,6 +934,9 @@ async fn dispatch_inner(
         LocalServerRequest::GetReviewChanges { revision_id } => {
             reviews::changes(state, revision_id).await
         }
+        LocalServerRequest::GetReviewIntent { review_id, pr } => {
+            reviews::intent(state, review_id, pr).await
+        }
         LocalServerRequest::SetChunkReviewed {
             review_id,
             fingerprint,

@@ -45,7 +45,7 @@ export function HowItWorks({ diagrams, place, onChoose, onBeat, onOpen }: {
   if (!diagram) return null;
 
   return (
-    <section className="review-how" aria-label="How it works">
+    <section className="review-how" data-held="first" aria-label="How it works">
       <header>
         <h2>How it works</h2>
         {diagrams.length > 1 && (

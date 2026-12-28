@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { Button } from "../../components/atoms/Button";
+import { contextScope, usePaletteScope } from "../../components/CommandPalette/paletteScopes";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import type { BranchReviewDetail, ReviewRecord } from "../../bindings";
 import { paneEntry } from "../../panes/paneAttributes";
@@ -13,7 +14,9 @@ import { StoryNotice } from "./StoryNotice";
 import { useCheckOut, useReview } from "./useReview";
 import type { Subject } from "./useReviewPlace";
 import { useReviewRemote } from "./useReviewRemote";
-import { useViewSwitch } from "./useViewSwitch";
+import { storyCommands } from "./storyActions";
+import { useStoryWriting } from "./useStoryWriting";
+import { focusView, useViewSwitch } from "./useViewSwitch";
 import "./review.css";
 
 /** The branch has no checkout: what is shown can no longer change. */
@@ -119,11 +122,13 @@ function LoadedReview({
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [checksOpen, setChecksOpen] = useState(false);
   const code = useRef<CodeHandle>(null);
-  const { tab, switchTo, showCode } = useViewSwitch({
+  const writing = useStoryWriting(detail.review.id);
+  const { tab, switchTo, showCode, commands } = useViewSwitch({
     page: pane,
     enabled: detail.review.revision.chunk_count > 0,
     onLeaveCode: () => { code.current?.keepLine(); },
   });
+  usePaletteScope(pane, () => [contextScope("review", [...commands, ...storyCommands(detail, writing)])]);
   if (scope && detail.review.project_id !== scope.project_id)
     return <Navigate to={REVIEWS_PATH} replace />;
 
@@ -146,12 +151,13 @@ function LoadedReview({
       />
       {!detail.worktree && <NotCheckedOut review={detail.review} />}
       {error && <LoadFailure error={error} retry={retry} />}
-      <StoryNotice detail={detail} />
+      <StoryNotice detail={detail} writing={writing} onAnswered={() => { focusView(pane.current); }} />
       {subject ? (
         <ReviewReading
           detail={detail}
           latest={subject}
           remote={remote}
+          writing={writing}
           pane={pane}
           tab={tab}
           showCode={showCode}

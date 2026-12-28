@@ -20,14 +20,33 @@ pub struct ReviewTicket {
 }
 
 impl ReviewService {
-    /// The ticket of each review, in the order asked: the one the review
-    /// names, else the only one of `tasks` whose worktree is on its branch.
+    /// The ticket of each review, in the order asked. One without a key has
+    /// no name to show, and is left out.
     pub async fn tickets(
         &self,
         project_id: String,
         review_ids: Vec<String>,
         tasks: Vec<TaskCheckout>,
     ) -> Result<Vec<Option<ReviewTicket>>, ReviewError> {
+        let found = self.ticket_tasks(project_id, review_ids, tasks).await?;
+        let named = |task: TaskCheckout| {
+            Some(ReviewTicket {
+                id: task.id.to_string(),
+                key: task.key?.to_string(),
+            })
+        };
+
+        Ok(found.into_iter().map(|task| task.and_then(named)).collect())
+    }
+
+    /// The task each review is for, in the order asked: the one the review
+    /// names, else the only one of `tasks` whose worktree is on its branch.
+    pub(super) async fn ticket_tasks(
+        &self,
+        project_id: String,
+        review_ids: Vec<String>,
+        tasks: Vec<TaskCheckout>,
+    ) -> Result<Vec<Option<TaskCheckout>>, ReviewError> {
         let checkouts = self.checkouts(&project_id).await;
         let store = self.store.clone();
 
@@ -36,18 +55,14 @@ impl ReviewService {
             let by_branch = tickets_by_branch(&tasks, &checkouts);
             let ticket_of = |id: &String| {
                 let review = reviews.iter().find(|review| review.id == *id)?;
-                let task = match &review.ticket_id {
+                match &review.ticket_id {
                     Some(named) => tasks.iter().find(|task| task.id.to_string() == *named),
                     None => match by_branch.get(review.branch.as_str())?.as_slice() {
                         [only] => Some(*only),
                         _ => None,
                     },
-                }?;
-
-                Some(ReviewTicket {
-                    id: task.id.to_string(),
-                    key: task.key.as_ref()?.to_string(),
-                })
+                }
+                .cloned()
             };
 
             Ok::<_, ReviewError>(review_ids.iter().map(ticket_of).collect())

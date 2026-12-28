@@ -193,6 +193,17 @@ async fn creating_a_review_starts_its_story_and_the_review_is_there_meanwhile() 
 }
 
 #[tokio::test]
+async fn opening_a_review_without_asking_for_a_story_asks_no_model() {
+    let world = World::new();
+    let made = world.open("feature").await.unwrap();
+    let again = world.open("feature").await.unwrap();
+
+    assert_eq!(made.story.status, StoryStatus::None);
+    assert_eq!(again.story.status, StoryStatus::None);
+    assert_eq!(world.model.asked(), 0);
+}
+
+#[tokio::test]
 async fn a_rebase_that_changes_no_chunk_leaves_the_story_current() {
     let (world, path) = World::with_changes();
     let id = world.open_with_story().await.review.id;

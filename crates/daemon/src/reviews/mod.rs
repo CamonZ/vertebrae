@@ -15,6 +15,7 @@ mod edits;
 mod error;
 mod findings;
 mod git;
+mod intent;
 mod locks;
 mod remote;
 mod stories;
@@ -42,6 +43,7 @@ use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
 use vertebrae_worktree_changes::chunks::{ChangeChunk, changes, chunks};
 use vertebrae_worktree_changes::comparison::WorktreeChanges;
 use vertebrae_worktree_changes::git::{GitError, Limits, repository as git_repository, status};
+use vertebrae_worktree_changes::outline::{Outline, outline};
 
 use crate::config::ProjectEntry;
 
@@ -51,6 +53,7 @@ pub use edits::{EditUndo, ReviewEdit};
 pub use error::ReviewError;
 use error::blocking;
 pub use findings::{PlacedFinding, ReviewReport};
+pub use intent::ReviewIntent;
 use locks::{Locks, Turn};
 pub use remote::{BranchPrs, BranchStanding, BranchUpdate, SyncBranch, UpdateRefusal};
 use stories::Writes;
@@ -154,6 +157,7 @@ pub struct ReviewChanges {
     /// commits. It need not have the review's branch checked out.
     pub root: String,
     pub changes: WorktreeChanges,
+    pub outline: Outline,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -512,8 +516,11 @@ impl ReviewService {
         let main = self.main_checkout(&review.project_id).await?;
 
         blocking(move || {
+            let changes = changes(&main, &revision.capture)?;
+
             Ok::<_, ReviewError>(ReviewChanges {
-                changes: changes(&main, &revision.capture)?,
+                outline: outline(&main, &revision.capture, &changes.files)?,
+                changes,
                 root: main.to_string_lossy().into_owned(),
             })
         })

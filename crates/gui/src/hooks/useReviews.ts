@@ -9,7 +9,6 @@ import {
   useSelectedProjectScope,
 } from "../stores/projectSelection";
 import { inTurn } from "../utils/inTurn";
-import { reviewStoryModel } from "../utils/reviewStoryModel";
 
 /** Files change unannounced, so a visit measures again; filtering the rows does not. */
 const SIZE_STALE_TIME_MS = 10_000;
@@ -91,11 +90,9 @@ export function useFetchBranches() {
   return useMutation({ mutationFn: () => fetchBranches(scope) });
 }
 
-/** Open a branch's review, making it, checking the branch out and starting its story if needed. */
+/** Open a branch's review, making it and checking the branch out if needed. Its story is asked for on its page. */
 export async function openBranchReview(projectId: string, { name, remote }: Pick<ReviewBranch, "name" | "remote">) {
-  // Without a model the review still opens; its page offers the story and says what is missing.
-  const model = await reviewStoryModel().catch(() => null);
-  return unwrapCommand(commands.openReview(projectId, { branch: name, remote, story: model && { model } }));
+  return unwrapCommand(commands.openReview(projectId, { branch: name, remote }));
 }
 
 export function useOpenReview() {
