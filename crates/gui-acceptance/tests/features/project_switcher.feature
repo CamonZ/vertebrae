@@ -10,9 +10,10 @@ Feature: Title-bar project switcher
   config.toml via getProjects() on open, so the second project appears as a
   switchable entry.
 
-  # The Tauri project initialization commands are exercised end-to-end in
-  # project_creation.feature; the frontend dialog interaction remains covered
-  # by the ProjectSwitcher component tests.
+  # The daemon suite's project_initialization.feature covers the project
+  # initialization requests, local_backend_podman_setup.feature loads the app on
+  # a newly initialized project, and local_backend_colima.feature and the
+  # AddProjectPanel component tests cover the form.
 
   Background:
     Given the GUI is showing the task list

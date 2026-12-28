@@ -97,6 +97,9 @@ describe("DaemonsPage", () => {
     expect(screen.getByTestId("daemon-group-count-active")).toHaveTextContent("1");
     await user.click(screen.getByTestId("daemon-group-toggle-active"));
     expect(screen.queryByTestId("daemon-row-active-1")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("daemon-group-toggle-active"));
+    expect(screen.getByTestId("daemon-row-active-1")).toBeInTheDocument();
+    await user.click(screen.getByTestId("daemon-group-toggle-active"));
 
     await user.type(screen.getByRole("searchbox", { name: "Search daemons" }), "alpha-host");
     expect(screen.getByTestId("daemon-row-active-1")).toBeInTheDocument();

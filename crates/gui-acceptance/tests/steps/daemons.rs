@@ -219,27 +219,6 @@ async fn renamed_daemon_is_in_inspector(world: &mut GuiWorld, timeout: u64) {
     world.screenshot(&client, "renamed-daemon-inspector").await;
 }
 
-#[when("I search for the registered daemon")]
-async fn search_for_registered_daemon(world: &mut GuiWorld) {
-    let name = registered_daemon_name(world).to_string();
-    let wd = world.wd();
-    let client = wd.lock().await;
-    let input = client
-        .wait()
-        .at_most(Duration::from_secs(10))
-        .for_element(Locator::Css("[data-testid='daemons-search']"))
-        .await
-        .expect("daemon search input was not rendered");
-    gui_acceptance::wait_actionable(&input).await;
-    input
-        .send_keys(&name)
-        .await
-        .expect("failed to search for the registered daemon");
-    world
-        .screenshot(&client, "searched-registered-daemon")
-        .await;
-}
-
 #[when("I open the registered daemon inspector")]
 async fn open_registered_daemon_inspector(world: &mut GuiWorld) {
     let name = registered_daemon_name(world).to_string();
@@ -255,38 +234,6 @@ async fn open_registered_daemon_inspector(world: &mut GuiWorld) {
     row.click().await.expect("failed to open daemon inspector");
     world
         .screenshot(&client, "registered-daemon-inspector-open")
-        .await;
-}
-
-#[then(expr = "the daemon group {string} should be expanded within {int} seconds")]
-async fn daemon_group_expanded(world: &mut GuiWorld, status: String, timeout: u64) {
-    assert_daemon_group_expanded(world, &status, true, timeout).await;
-}
-
-#[then(expr = "the daemon group {string} should be collapsed within {int} seconds")]
-async fn daemon_group_collapsed(world: &mut GuiWorld, status: String, timeout: u64) {
-    assert_daemon_group_expanded(world, &status, false, timeout).await;
-}
-
-async fn assert_daemon_group_expanded(
-    world: &mut GuiWorld,
-    status: &str,
-    expected: bool,
-    timeout: u64,
-) {
-    let test_id = format!("daemon-group-toggle-{status}");
-    let wd = world.wd();
-    let client = wd.lock().await;
-    gui_acceptance::wait_for_js(
-        &client,
-        &format!("daemon group '{status}' expanded={expected}"),
-        "return document.querySelector(`[data-testid='${arguments[0]}']`)?.getAttribute('aria-expanded') === arguments[1];",
-        vec![test_id.into(), (if expected { "true" } else { "false" }).into()],
-        Duration::from_secs(timeout),
-    )
-    .await;
-    world
-        .screenshot(&client, &format!("assert-group-{status}-{expected}"))
         .await;
 }
 

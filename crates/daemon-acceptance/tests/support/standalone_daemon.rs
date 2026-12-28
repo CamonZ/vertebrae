@@ -19,14 +19,15 @@ pub struct StandaloneDaemon {
 }
 
 impl StandaloneDaemon {
-    /// Create a home holding `config` and run `vtb-daemon enroll` in it.
+    /// Create a home holding `config` and run `vtb-daemon enroll` in it. A
+    /// refused enrollment removes the home and returns what the command printed.
     pub async fn enroll(
         binary: &Path,
         sacrum_url: &str,
         daemon_id: &str,
         enrollment_token: &str,
         config: &str,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let daemon = Self {
             binary: binary.to_path_buf(),
             home: PathBuf::from(format!(
@@ -73,13 +74,14 @@ impl StandaloneDaemon {
             .wait_with_output()
             .await
             .expect("wait for standalone enrollment");
-        assert!(
-            output.status.success(),
-            "standalone enrollment failed: stdout={} stderr={}",
+        if output.status.success() {
+            return Ok(daemon);
+        }
+        Err(format!(
+            "stdout={} stderr={}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
-        );
-        daemon
+        ))
     }
 
     pub fn home(&self) -> &Path {
