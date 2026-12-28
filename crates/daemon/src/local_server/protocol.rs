@@ -82,7 +82,7 @@ use crate::host::WorkflowHostState;
 use crate::reviews::{
     BranchPrs, BranchReview, BranchReviewChanged, BranchReviewDetail, BranchStanding, BranchUpdate,
     EditUndo, OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, ReviewReport,
-    SyncBranch, WorktreeRemoval,
+    ReviewTicket, SyncBranch, WorktreeRemoval,
 };
 pub use crate::story_run::DiscussionModelDto;
 
@@ -1386,6 +1386,12 @@ pub enum LocalServerRequest {
     ListReviews {
         project_id: String,
     },
+    /// The ticket each review is for, in the order asked; null when that is
+    /// not one ticket. The project must be the active one.
+    GetReviewTickets {
+        project_id: String,
+        review_ids: Vec<String>,
+    },
     /// The branches a review can start from, as of the last fetch.
     ListReviewBranches {
         project_id: String,
@@ -1605,6 +1611,7 @@ pub enum LocalServerResult {
     ReviewBranches(ReviewBranches),
     BranchSize(BranchSize),
     BranchReviews(Vec<BranchReview>),
+    ReviewTickets(Vec<Option<ReviewTicket>>),
     BranchReview(Box<BranchReview>),
     BranchReviewDetail(Box<BranchReviewDetail>),
     ReviewChanges(Box<ReviewChanges>),

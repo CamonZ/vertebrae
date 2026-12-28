@@ -240,6 +240,18 @@ pub const GET_TASK_SUMMARY: &str = r#"
 "#;
 
 /// Get only a task title by ID.
+pub const TASK_CHECKOUTS: &str = r#"
+    query TaskCheckouts($project_id: Uuid4!, $includeArchived: Boolean) {
+        tasks(project_id: $project_id, includeArchived: $includeArchived) {
+            id
+            key
+            level
+            archived
+            worktree
+        }
+    }
+"#;
+
 pub const GET_TASK_TITLE: &str = r#"
     query GetTaskTitle($id: Uuid4!) {
         task(id: $id) {

@@ -32,27 +32,60 @@
   font-size: var(--text-secondary);
 }
 
-.reviews-row-title {
-  color: var(--fg);
-  font-size: var(--text-content);
-  font-weight: 500;
-  text-align: left;
+/* The target lies under what the row says, so its tooltips and the ticket
+   stay in reach; a press on them is passed on to it (`TargetRow`). */
+.reviews-target-row {
+  isolation: isolate;
   cursor: pointer;
 }
 
-/* The title's target is the whole row. */
-.reviews-row-title::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
-.reviews-row-title[aria-disabled] {
-  color: var(--fg-mute);
+.reviews-target-row:has(> [aria-disabled]) {
   cursor: default;
 }
 
-.reviews-branch-name {
+.reviews-row > .reviews-row-target {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  cursor: inherit;
+}
+
+.reviews-row > .reviews-change {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.reviews-row .reviews-row-title {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-content);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.reviews-target-row > [aria-disabled] ~ .reviews-row-title {
+  color: var(--fg-mute);
+}
+
+/* Also in a review's header. */
+.review-ticket {
+  flex: none;
+  min-height: 24px;
+  padding: 0 var(--s-1);
+  border-radius: var(--radius-md);
+  color: var(--fg-mute);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+
+.review-ticket:hover {
+  background: var(--color-bg-hover);
+  color: var(--fg);
+}
+
+.reviews-row .reviews-branch-name {
   font-family: var(--mono);
   font-size: var(--text-secondary);
 }

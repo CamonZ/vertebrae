@@ -1,19 +1,21 @@
 import { useMemo, type ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
-import type { BranchReview } from "../../bindings";
+import type { BranchReview, ReviewTicket } from "../../bindings";
 import { Badge } from "../../components/atoms/Badge";
 import { Button } from "../../components/atoms/Button";
 import { EmptyState } from "../../components/molecules/EmptyState";
 import { useMinuteClock } from "../../hooks/useMinuteClock";
 import { useBranchRemotes } from "../../hooks/useBranchRemotes";
 import { useReviews } from "../../hooks/useReviews";
+import { useReviewTickets } from "../../hooks/useReviewTickets";
 import { useShellHeader } from "../../hooks/useShellHeader";
-import { openingRow, rowTargetMark } from "../../panes/rows";
 import { NEW_REVIEW_PATH, reviewPath } from "../../reviewRoutes";
 import { formatRelative } from "../../utils/formatRelative";
 import { Notice } from "./Notice";
 import { PrsMissing, RemoteCell } from "./RemoteCell";
 import { reviewTitle, storyLabel } from "./reviewRows";
+import { RowLink, TargetRow } from "./RowTarget";
+import { TicketKey } from "./TicketKey";
 
 function NewReviewButton() {
   const navigate = useNavigate();
@@ -36,34 +38,38 @@ function StoryCell({ story }: { story: BranchReview["story"] }) {
 /** A review's branch, as its pull request is looked for. */
 const branchOf = ({ review }: BranchReview) => ({ name: review.branch, remote: null, pr: review.pr });
 
-function ReviewRow({ item, now, remote }: { item: BranchReview; now: Date; remote: ComponentProps<typeof RemoteCell> }) {
-  const navigate = useNavigate();
+function ReviewRow({ item, now, remote, ticket }: { item: BranchReview; now: Date; remote: ComponentProps<typeof RemoteCell>; ticket: ReviewTicket | null }) {
   const { id, branch, revision, reviewed_count, open_finding_count, updated_at } = item.review;
+  const title = reviewTitle(item);
 
   return (
-    <li className="reviews-row" {...openingRow(id)}>
-      <button type="button" className="reviews-row-title" title={reviewTitle(item)} {...rowTargetMark} onClick={() => void navigate(reviewPath(id))}>
-        {reviewTitle(item)}
-      </button>
+    <TargetRow id={id} target={<RowLink name={title} to={reviewPath(id)} />}>
+      <div className="reviews-change">
+        <span className="reviews-row-title" title={title} aria-hidden="true">{title}</span>
+        {ticket && <TicketKey ticket={ticket} />}
+      </div>
       <span className="reviews-data" title={branch}>{branch}</span>
       <RemoteCell {...remote} />
       <StoryCell story={item.story} />
       <span>{open_finding_count === 0 ? "None open" : `${String(open_finding_count)} open`}</span>
       <span className="reviews-data reviews-end">{reviewed_count}/{revision.chunk_count}</span>
       <span className="reviews-data reviews-end">{formatRelative(updated_at, now)}</span>
-    </li>
+    </TargetRow>
   );
 }
 
 function ReviewList({ reviews }: { reviews: readonly BranchReview[] }) {
   const now = new Date(useMinuteClock());
   const { remoteOf, lookup } = useBranchRemotes(reviews.map(branchOf));
+  const ticketOf = useReviewTickets(reviews.map(({ review }) => review.id));
 
   return (
     <>
       <PrsMissing lookup={lookup} />
       <ul role="list" aria-label="Reviews">
-        {reviews.map((item) => <ReviewRow key={item.review.id} item={item} now={now} remote={remoteOf(branchOf(item))} />)}
+        {reviews.map((item) => (
+          <ReviewRow key={item.review.id} item={item} now={now} remote={remoteOf(branchOf(item))} ticket={ticketOf(item.review.id)} />
+        ))}
       </ul>
     </>
   );

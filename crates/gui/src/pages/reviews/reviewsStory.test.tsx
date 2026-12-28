@@ -61,8 +61,8 @@ it.each<[string, Partial<StoryState>, string[]]>([
   daemon.outside.open();
   open(REVIEWS_PATH);
 
-  const button = await screen.findByRole("button", { name: title });
-  const row = within(required(button.closest("li")));
+  const link = await screen.findByRole("link", { name: title });
+  const row = within(required(link.closest("li")));
   for (const text of says) expect(row.getByText(text)).toBeVisible();
   expect(row.queryAllByText("Stale")).toHaveLength(says.includes("Stale") ? 1 : 0);
   expect(row.getAllByText("feature/x")).not.toHaveLength(0);
@@ -83,6 +83,6 @@ it.each([[0, "None open"], [2, "2 open"]])("a review with %i open findings says 
   daemon.findings = [...open_, finding("closed", { kind: "gone" }, { status: { kind: "withdrawn" } })];
   open(REVIEWS_PATH);
 
-  const button = await screen.findByRole("button", { name: "feature/x" });
-  expect(within(required(button.closest("li"))).getByText(says)).toBeVisible();
+  const link = await screen.findByRole("link", { name: "feature/x" });
+  expect(within(required(link.closest("li"))).getByText(says)).toBeVisible();
 });

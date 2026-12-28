@@ -15,6 +15,9 @@ use vertebrae_daemon::host::{LocalHost, WorkflowHostState};
 use vertebrae_daemon::local_server::{
     LocalServer, LocalServerConfig, LocalServerState, export_typescript_bindings,
 };
+use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
+use wiremock::matchers::body_string_contains;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn git(directory: &Path, args: &[&str]) {
     let mut command = std::process::Command::new("git");
@@ -48,6 +51,10 @@ fn git(directory: &Path, args: &[&str]) {
 }
 
 async fn serve(root: &Path) -> LocalServer {
+    serve_with(root, None).await
+}
+
+async fn serve_with(root: &Path, sacrum: Option<GraphqlClient>) -> LocalServer {
     let app = root.join("app");
     std::fs::create_dir(&app).expect("app");
     git(&app, &["init", "-q", "-b", "main"]);
@@ -70,6 +77,10 @@ async fn serve(root: &Path) -> LocalServer {
         workflow,
         PathAuthorizer::with_roots(Vec::new()),
     );
+    let state = match sacrum {
+        Some(client) => state.with_sacrum_client(Arc::new(client)).await,
+        None => state,
+    };
     LocalServer::bind(Arc::new(state)).await.expect("bind")
 }
 
@@ -304,6 +315,44 @@ async fn reviews_are_served_and_their_changes_pushed() {
     server.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_review_is_served_with_the_ticket_checked_out_on_its_branch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("root");
+    let ticket = "11111111-2222-4333-8444-555555555555";
+    let sacrum = MockServer::start().await;
+    Mock::given(body_string_contains("TaskCheckouts"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "tasks": [{
+                "id": ticket, "key": "VTB-7", "level": "ticket", "archived": false,
+                "worktree": root.join("atlas-feature"),
+            }] } })),
+        )
+        .mount(&sacrum)
+        .await;
+    let client = GraphqlClient::new(SacrumConfig {
+        base_url: sacrum.uri(),
+        api_token: "token".into(),
+        project_id: "p1".into(),
+    });
+    let server = serve_with(&root, Some(client)).await;
+    let open = json!({ "project_id": "p1", "request": { "branch": "feature" } });
+    let opened = rpc(&server, "open_review", open).await;
+    let id = &opened["data"]["value"]["review"]["id"];
+
+    let asked = json!({ "project_id": "p1", "review_ids": [id, "none"] });
+    let tickets = rpc(&server, "get_review_tickets", asked).await;
+    assert_eq!(
+        tickets["data"]["value"],
+        json!([{ "id": ticket, "key": "VTB-7" }, null])
+    );
+    let other = json!({ "project_id": "p2", "review_ids": [id] });
+    let refused = rpc(&server, "get_review_tickets", other).await;
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+
+    server.shutdown().await;
+}
+
 #[test]
 fn the_typescript_export_has_the_review_types() {
     let exported = export_typescript_bindings().expect("export");
@@ -322,6 +371,7 @@ fn the_typescript_export_has_the_review_types() {
         "ReviewEditStatus",
         "EditUndo",
         "ReviewReport",
+        "ReviewTicket",
         "FindingInput",
         "PlacedFinding",
         "FindingPlacement",

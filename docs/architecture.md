@@ -461,7 +461,8 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 ### Reviews of Branches
 
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes
-through the local server (`list_reviews`, `open_review`, `get_review`,
+through the local server (`list_reviews`, `get_review_tickets`,
+`open_review`, `get_review`,
 `get_review_changes`, `set_chunk_reviewed`, `start_review_discussion`,
 `delete_review_discussion`, `get_review_edit_changes`, `undo_review_edit`,
 `fix_review_finding`, `report_review_findings`,
@@ -579,6 +580,12 @@ one review per branch, and opening it again returns it.
     Where it is now (in place, changed or gone) is worked out on every read, by
     its chunk's content, then by the chunk's declaration, and never stored: code
     that goes does not close a finding.
+- **Ticket** (`reviews/tickets.rs`). A review is for the ticket it names
+  (`ticket_id`), else for the one ticket whose worktree is on its branch now.
+  With none or several, or when the named one is gone, it has no ticket.
+  Epics, tasks and archived tickets do not count for a branch.
+  `get_review_tickets` works it out on each read, apart from `list_reviews`,
+  because it asks Sacrum and reviews are read without it.
 - **Checkout.** A branch is reviewed where it is checked out. Otherwise the
   daemon makes a worktree beside the main checkout, named
   `<project slug>-<ticket short id>` when the branch names a ticket

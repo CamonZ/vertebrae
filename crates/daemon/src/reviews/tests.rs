@@ -15,6 +15,7 @@ mod findings;
 mod remote;
 mod scripts;
 mod stories;
+mod tickets;
 
 const PROJECT: &str = "p1";
 /// Not what the main checkout's directory is called.

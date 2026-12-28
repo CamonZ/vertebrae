@@ -98,13 +98,13 @@ afterEach(() => {
 });
 
 it.each([
-  { from: "Reviews by mouse", path: REVIEWS_PATH, branch: "feature/x", choose: clickInWebKit },
-  { from: "Reviews by keyboard", path: REVIEWS_PATH, branch: "feature/x", choose: press },
-  { from: "New review by mouse", path: NEW_REVIEW_PATH, branch: "feature/new", choose: clickInWebKit },
-  { from: "New review by keyboard", path: NEW_REVIEW_PATH, branch: "feature/new", choose: press },
-])("a review opened from $from is read by keyboard at once", async ({ path, branch, choose }) => {
+  { from: "Reviews by mouse", path: REVIEWS_PATH, role: "link", branch: "feature/x", choose: clickInWebKit },
+  { from: "Reviews by keyboard", path: REVIEWS_PATH, role: "link", branch: "feature/x", choose: press },
+  { from: "New review by mouse", path: NEW_REVIEW_PATH, role: "button", branch: "feature/new", choose: clickInWebKit },
+  { from: "New review by keyboard", path: NEW_REVIEW_PATH, role: "button", branch: "feature/new", choose: press },
+])("a review opened from $from is read by keyboard at once", async ({ path, role, branch, choose }) => {
   openAt(path);
-  await choose(await screen.findByRole("button", { name: branch }));
+  await choose(await screen.findByRole(role, { name: branch }));
   await showChanges();
   await screen.findByText("Hunk 1 of 3 · 0 reviewed");
   await screen.findByText("some code");

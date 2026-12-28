@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{
-    BlockerNode, CodeRef, Section, SectionType, StepType, Task, TaskFilter, TaskRun,
+    BlockerNode, CodeRef, Level, Section, SectionType, StepType, Task, TaskFilter, TaskRun,
 };
 use vertebrae_core::service::{CreateTaskOptions, TaskShowBundle, UpdateTaskOptions};
 
@@ -12,12 +12,23 @@ use crate::hydration::{WorkflowIndex, WorkflowWithStepSummaries, hydrate_task};
 use crate::queries::executions::TASK_RUN_FIELDS;
 use crate::queries::tasks;
 use crate::queries::workflows as wf_queries;
-use vertebrae_core::{StepId, TaskId, WorkflowId};
+use vertebrae_core::{StepId, TaskId, TaskKey, WorkflowId};
 
 /// Display-only task title.
 #[derive(Debug, Deserialize)]
 struct TaskTitle {
     title: String,
+}
+
+/// Where a task's work is checked out, and what names the task.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TaskCheckout {
+    pub id: TaskId,
+    pub key: Option<TaskKey>,
+    pub level: Level,
+    #[serde(default)]
+    pub archived: bool,
+    pub worktree: Option<String>,
 }
 
 /// Related roots for `vtb show`.
@@ -450,6 +461,16 @@ impl GraphqlClient {
         in_memory!(self, list_tasks(filter));
         let tasks = self.fetch_task_list(filter).await?;
         Ok(self.fetch_lookups().await.hydrate_all(tasks))
+    }
+
+    /// Every task of the project, archived ones too, with only what
+    /// [`TaskCheckout`] holds.
+    pub async fn list_task_checkouts(&self) -> ServiceResult<Vec<TaskCheckout>> {
+        in_memory!(self, list_task_checkouts());
+        let variables = json!({ "project_id": self.project_id, "includeArchived": true });
+        Ok(self
+            .execute(tasks::TASK_CHECKOUTS, variables, "tasks")
+            .await?)
     }
 
     pub async fn list_tasks_for_display(
@@ -1932,6 +1953,43 @@ mod tests {
                 "list query requested {detail_field}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn task_checkouts_ask_for_archived_tasks_and_little_of_each() {
+        let server = MockServer::start().await;
+        Mock::given(body_string_contains("TaskCheckouts"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "tasks": [
+                { "id": fid("one"), "key": "VTB-1", "level": "ticket", "archived": true, "worktree": "/w/one" },
+                { "id": fid("two"), "key": null, "level": "epic", "archived": false, "worktree": null }
+            ] } })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tasks = create_wiremock_service(&server.uri())
+            .list_task_checkouts()
+            .await
+            .unwrap();
+
+        let checkout =
+            |id, key: Option<&str>, level, archived, worktree: Option<&str>| TaskCheckout {
+                id: Id::fixture(id),
+                key: key.map(|key| key.parse().unwrap()),
+                level,
+                archived,
+                worktree: worktree.map(Into::into),
+            };
+        assert_eq!(
+            tasks,
+            [
+                checkout("one", Some("VTB-1"), Level::Ticket, true, Some("/w/one")),
+                checkout("two", None, Level::Epic, false, None),
+            ]
+        );
+        let bodies = captured_graphql_bodies(&server).await;
+        assert_eq!(bodies[0]["variables"]["includeArchived"], json!(true));
+        assert!(!bodies[0]["query"].as_str().unwrap().contains("sections"));
     }
 
     #[tokio::test]

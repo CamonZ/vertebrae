@@ -42,6 +42,7 @@ pub use project::{
     CreateProjectRequest, ProjectListResponse, ProjectResponse, UpdateProjectRequest,
 };
 
+pub use task_service::TaskCheckout;
 pub use workflow_service::{
     PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,
     PipelineTaskCountsResponse, PipelineWorkflowResponse, PipelineWorkflowTransitionResponse,
