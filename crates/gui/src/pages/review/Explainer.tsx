@@ -95,10 +95,14 @@ function useKeptPlace(page: RefObject<HTMLElement | null>, kept: RefObject<Expla
 }
 
 /** The way to the review's first story, or what it is missing. */
-function askForStory(detail: BranchReviewDetail, writing: StoryWriting) {
+function askForStory(detail: BranchReviewDetail, writing: StoryWriting, branchMissing: boolean | undefined) {
   // While it is written, or once that failed, the notice above has the way on.
   if (detail.story.status.kind !== "none" || detail.review.revision.chunk_count === 0) return null;
-  if (!canBeWritten(detail)) return <p className="review-meta">Writing a story needs the branch checked out.</p>;
+  if (!canBeWritten(detail)) {
+    // A merged branch is often deleted: then there is nothing to check out.
+    if (detail.review.merged && branchMissing !== false) return null;
+    return <p className="review-meta">Writing a story needs the branch checked out.</p>;
+  }
 
   return (
     <Button
@@ -128,7 +132,7 @@ function Summary({ detail, writing, remote, reading, hasReadOn }: SummaryProps) 
     <>
       {story
         ? <section className="review-summary" aria-label="Summary"><MarkdownContent text={story.explanation} /></section>
-        : <KnownSummary intent={intent} commits={outline.commits} action={askForStory(detail, writing)} />}
+        : <KnownSummary intent={intent} commits={outline.commits} action={askForStory(detail, writing, remote.branchMissing)} />}
       {(!story || hasReadOn) && (
         <>
           <ChangeSizes outline={outline} />

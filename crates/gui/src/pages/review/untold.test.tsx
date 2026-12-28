@@ -211,6 +211,41 @@ describe("asking for a story", () => {
     expect(writes(daemon).at(-1)).toMatchObject({ mode: "fit" });
   });
 
+  const NEEDS_CHECKOUT = "Writing a story needs the branch checked out.";
+  const mergedAway = () => Object.assign(withCommits(), { merged: { at: null, commits_missing: false }, worktree: null });
+
+  test.each(["no", "a merged"])("of a merged branch with %s pull request says it needs a checkout only while the branch exists", async (pr) => {
+    const daemon = mergedAway();
+    if (pr !== "no") daemon.outside.open({ state: "merged" });
+    await open(daemon);
+    expect(await screen.findByText(NEEDS_CHECKOUT)).toBeVisible();
+    cleanup();
+
+    daemon.outside.sync = { state: "no_branch" };
+    await open(daemon);
+    await waitFor(() => { expect(screen.queryByText(NEEDS_CHECKOUT)).toBeNull(); });
+    expect(screen.getByText("They were missing.")).toBeVisible();
+  });
+
+  test("of a merged and deleted branch never says it needs a checkout, not even before that is known", async () => {
+    const daemon = mergedAway();
+    daemon.outside.sync = { state: "no_branch" };
+    let answer = () => {};
+    const known = new Promise<void>((resolve) => { answer = resolve; });
+    const reply = daemon.answer.bind(daemon);
+    daemon.answer = (op, params) => (op === "get_branch_standings" ? known.then(() => reply(op, params)) : reply(op, params));
+    const page = await open(daemon);
+    await screen.findByText("From the commit messages");
+    expect(daemon.calls("get_branch_standings")).not.toHaveLength(0);
+    expect(screen.queryByText(NEEDS_CHECKOUT)).toBeNull();
+
+    answer();
+    // The page's own notice goes once the answer is in.
+    await waitFor(() => { expect(screen.queryByText(/is not checked out/)).toBeNull(); });
+    expect(screen.queryByText(NEEDS_CHECKOUT)).toBeNull();
+    expect(headings(page)).toEqual(["Add widgets", "Spin them", "Size", "What to check", "Changes"]);
+  });
+
   test("Rewrite story asks first, by keyboard alone, and gives the keys back", async () => {
     const daemon = withCommits();
     daemon.tell({ Spinning: [0, 1, 2] });

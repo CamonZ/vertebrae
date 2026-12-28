@@ -20,7 +20,7 @@ import { focusView, useViewSwitch } from "./useViewSwitch";
 import "./review.css";
 
 /** The branch has no checkout: what is shown can no longer change. */
-function NotCheckedOut({ review, branchMissing }: { review: ReviewRecord; branchMissing: boolean }) {
+function NotCheckedOut({ review, branchMissing }: { review: ReviewRecord; branchMissing: boolean | undefined }) {
   const checkOut = useCheckOut(review);
   // A merged branch is often deleted: then there is nothing to check out.
   if (review.merged && branchMissing) return null;
