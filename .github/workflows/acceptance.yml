@@ -50,7 +50,7 @@ jobs:
     with:
       suite: cli
       shards: '[1, 2]'
-      homelab-shards: '[2]'
+      homelab-shards: '[1, 2]'
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
 
@@ -92,7 +92,7 @@ jobs:
     with:
       suite: daemon
       shards: '[1, 2, 3, 4, 5, 6]'
-      homelab-shards: '[2, 4]'
+      homelab-shards: '[2, 3, 4, 5]'
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
 
@@ -134,7 +134,7 @@ jobs:
     with:
       suite: gui
       shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
-      homelab-shards: '[]'
+      homelab-shards: '[5, 6]'
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
 

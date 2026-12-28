@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile, cp } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile, cp } from "node:fs/promises";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import test from "node:test";
 
 const scriptsDirectory = fileURLToPath(new URL(".", import.meta.url));
 
-test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", async () => {
+test("publishes only macOS assets and prunes Linux assets from the rolling master channel", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-assets-"));
   const binDirectory = join(directory, "bin");
   const releaseInput = join(directory, "release-input");
@@ -27,7 +27,7 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
       env: {
         GH_LOG: logPath,
         GH_ASSETS:
-          "stale-master-asset\ngui-latest.json\nlatest-x86_64-unknown-linux-gnu.json\nvtb-1.2.3-build-x86_64-unknown-linux-gnu",
+          "stale-master-asset\ngui-latest.json\nlatest-aarch64-apple-darwin.json\nvtb-1.2.3-build-aarch64-apple-darwin\nlatest-x86_64-unknown-linux-gnu.json",
         GH_TOKEN: "test-token",
         ...signingKeys,
         ARTIFACT_TAG: "channel-master",
@@ -42,50 +42,53 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
     });
 
     assert.equal(
-      await readFile(join(directory, "gui-assets/vertebrae-gui-linux-x86_64-1.2.3-build.AppImage"), "utf8"),
-      "linux app",
-    );
-    assert.equal(
-      await readFile(join(directory, "gui-assets/vertebrae-gui-linux-x86_64-1.2.3-build.AppImage.sig"), "utf8"),
-      "linux signature\n",
-    );
-    assert.equal(
       await readFile(join(directory, "gui-assets/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz"), "utf8"),
       "mac app",
     );
+    assert.equal(
+      await readFile(join(directory, "gui-assets/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz.sig"), "utf8"),
+      "mac signature\n",
+    );
 
     const manifest = JSON.parse(await readFile(join(directory, "gui-assets/gui-latest.json"), "utf8"));
-    assert.equal(
-      manifest.platforms["linux-x86_64"].url,
-      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vertebrae-gui-linux-x86_64-1.2.3-build.AppImage",
-    );
-    assert.equal(manifest.platforms["linux-x86_64"].signature, "linux signature");
+    assert.deepEqual(manifest.platforms, {
+      "darwin-aarch64": {
+        url: "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz",
+        signature: "mac signature",
+      },
+    });
+    assert.deepEqual((await readdir(join(directory, "manifests"))).sort(), [
+      "latest-aarch64-apple-darwin.json",
+      "latest-v2-aarch64-apple-darwin.json",
+    ]);
     const componentManifest = JSON.parse(
       await readFile(
-        join(directory, "manifests/latest-v2-x86_64-unknown-linux-gnu.json"),
+        join(directory, "manifests/latest-v2-aarch64-apple-darwin.json"),
         "utf8",
       ),
     );
     assert.equal(
       componentManifest.components.cli.url,
-      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-1.2.3-build-x86_64-unknown-linux-gnu",
+      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-1.2.3-build-aarch64-apple-darwin",
     );
     assert.equal(
       componentManifest.components.scorer.url,
-      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-scorer-1.2.3-build-x86_64-unknown-linux-gnu",
+      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-scorer-1.2.3-build-aarch64-apple-darwin",
     );
 
     const masterGhLog = await readFile(logPath, "utf8");
     assert.match(masterGhLog, /release create channel-master/);
     assert.match(masterGhLog, /release delete-asset channel-master stale-master-asset --yes/);
+    assert.match(masterGhLog, /release delete-asset channel-master latest-x86_64-unknown-linux-gnu\.json --yes/);
+    assertUploadsOnlyMacos(masterGhLog);
     assert.doesNotMatch(
       masterGhLog,
-      /release delete-asset channel-master vtb-1\.2\.3-build-x86_64-unknown-linux-gnu --yes/,
+      /release delete-asset channel-master vtb-1\.2\.3-build-aarch64-apple-darwin --yes/,
     );
     assert.doesNotMatch(masterGhLog, /release delete-asset channel-master gui-latest\.json --yes/);
     assert.doesNotMatch(
       masterGhLog,
-      /release delete-asset channel-master latest-x86_64-unknown-linux-gnu\.json --yes/,
+      /release delete-asset channel-master latest-aarch64-apple-darwin\.json --yes/,
     );
 
     await runPublisher({
@@ -109,10 +112,12 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
       await readFile(join(directory, "gui-assets/gui-latest.json"), "utf8"),
     );
     assert.equal(
-      stableManifest.platforms["linux-x86_64"].url,
-      "https://github.com/CamonZ/vertebrae/releases/download/v1.2.3/vertebrae-gui-linux-x86_64-1.2.3-build.AppImage",
+      stableManifest.platforms["darwin-aarch64"].url,
+      "https://github.com/CamonZ/vertebrae/releases/download/v1.2.3/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz",
     );
+    assert.deepEqual(Object.keys(stableManifest.platforms), ["darwin-aarch64"]);
     const stableGhLog = await readFile(logPath, "utf8");
+    assertUploadsOnlyMacos(stableGhLog);
     assert.match(stableGhLog, /release create v1.2.3/);
     assert.match(stableGhLog, /release create channel-release/);
     assert.doesNotMatch(stableGhLog.slice(masterGhLog.length), /release delete-asset/);
@@ -133,6 +138,9 @@ test("publishes when the channel release already exists", async () => {
     await mkdir(join(directory, "scripts"), { recursive: true });
     await writeFakeGh(binDirectory);
     await writeReleaseInputs(releaseInput);
+    const strayInput = join(releaseInput, "binaries-x86_64-unknown-linux-gnu");
+    await mkdir(strayInput);
+    await writeFile(join(strayInput, "vtb-1.2.3-build-x86_64-unknown-linux-gnu"), "stray");
 
     await runPublisher({
       cwd: directory,
@@ -152,8 +160,9 @@ test("publishes when the channel release already exists", async () => {
       },
     });
 
-    const ghCommands = (await readFile(logPath, "utf8")).trim().split("\n");
-    assert.equal(ghCommands[0], "release view channel-master");
+    const ghLog = await readFile(logPath, "utf8");
+    assert.equal(ghLog.split("\n")[0], "release view channel-master");
+    assertUploadsOnlyMacos(ghLog);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -223,32 +232,33 @@ test("successive releases publish matching legacy and v2 update metadata", async
       assert.deepEqual(currentGui, gui);
       assert.equal(gui.version, version);
 
-      for (const [target, platform] of [
-        ["aarch64-apple-darwin", "darwin-aarch64"],
-        ["x86_64-unknown-linux-gnu", "linux-x86_64"],
-      ]) {
-        const legacy = JSON.parse(await readFile(join(channel, `latest-${target}.json`), "utf8"));
-        const current = JSON.parse(await readFile(join(channel, `latest-v2-${target}.json`), "utf8"));
-        assert.equal(legacy.components.gui.url, gui.platforms[platform].url);
-        assert.equal(current.components.gui.url, legacy.components.gui.url);
-        assert.equal(current.schema, 2);
-        assert.ok(current.components.scorer);
-        assert.equal(Boolean(legacy.components.scorer), format === "legacy-five");
-        assert.equal(acceptsLegacyManifest(legacy, reader), true);
-        assert.equal(acceptsLegacyManifest(legacy, otherReader), false);
-        assert.equal(acceptsLegacyManifest(current, reader), false);
-        for (const artifact of Object.values(current.components)) {
-          await readFile(join(channel, artifact.url.split("/").at(-1)));
-        }
-
-        legacy.components.cli.url += "-tampered";
-        assert.equal(acceptsLegacyManifest(legacy, reader), false);
+      const legacy = JSON.parse(await readFile(join(channel, "latest-aarch64-apple-darwin.json"), "utf8"));
+      const current = JSON.parse(await readFile(join(channel, "latest-v2-aarch64-apple-darwin.json"), "utf8"));
+      assert.equal(legacy.components.gui.url, gui.platforms["darwin-aarch64"].url);
+      assert.equal(current.components.gui.url, legacy.components.gui.url);
+      assert.equal(current.schema, 2);
+      assert.ok(current.components.scorer);
+      assert.equal(Boolean(legacy.components.scorer), format === "legacy-five");
+      assert.equal(acceptsLegacyManifest(legacy, reader), true);
+      assert.equal(acceptsLegacyManifest(legacy, otherReader), false);
+      assert.equal(acceptsLegacyManifest(current, reader), false);
+      for (const artifact of Object.values(current.components)) {
+        await readFile(join(channel, artifact.url.split("/").at(-1)));
       }
+
+      legacy.components.cli.url += "-tampered";
+      assert.equal(acceptsLegacyManifest(legacy, reader), false);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+function assertUploadsOnlyMacos(ghLog) {
+  const uploads = ghLog.split("\n").filter((command) => command.startsWith("release upload "));
+  assert.ok(uploads.length > 0);
+  assert.doesNotMatch(uploads.join("\n"), /linux|appimage/i);
+}
 
 async function writeFakeGh(binDirectory) {
   await writeFile(
@@ -288,24 +298,17 @@ async function writeFakeGh(binDirectory) {
 
 async function writeReleaseInputs(releaseInput, version = "1.2.3") {
   await mkdir(join(releaseInput, "gui-aarch64-apple-darwin"), { recursive: true });
-  await mkdir(join(releaseInput, "gui-x86_64-unknown-linux-gnu"), { recursive: true });
 
   await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz`), "mac app");
   await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz.sig`), "mac signature\n");
-  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", `Vertebrae_${version}_amd64.AppImage`), "linux app");
-  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", `Vertebrae_${version}_amd64.AppImage.sig`), "linux signature\n");
 
-  for (const target of [
-    "aarch64-apple-darwin",
-    "x86_64-unknown-linux-gnu",
-  ]) {
-    const targetDirectory = join(releaseInput, `binaries-${target}`);
-    await mkdir(targetDirectory, { recursive: true });
-    await writeFile(join(targetDirectory, `vtb-${version}-build-${target}`), "cli");
-    await writeFile(join(targetDirectory, `vtb-daemon-${version}-build-${target}`), "daemon");
-    await writeFile(join(targetDirectory, `vtb-gate-${version}-build-${target}`), "gate");
-    await writeFile(join(targetDirectory, `vtb-scorer-${version}-build-${target}`), "scorer");
-  }
+  const target = "aarch64-apple-darwin";
+  const targetDirectory = join(releaseInput, `binaries-${target}`);
+  await mkdir(targetDirectory, { recursive: true });
+  await writeFile(join(targetDirectory, `vtb-${version}-build-${target}`), "cli");
+  await writeFile(join(targetDirectory, `vtb-daemon-${version}-build-${target}`), "daemon");
+  await writeFile(join(targetDirectory, `vtb-gate-${version}-build-${target}`), "gate");
+  await writeFile(join(targetDirectory, `vtb-scorer-${version}-build-${target}`), "scorer");
 }
 
 async function runPublisher({ cwd, env }) {

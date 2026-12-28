@@ -57,13 +57,20 @@ class RunnerTests(unittest.TestCase):
         )
         actual = [(suite, json.loads(shards), json.loads(homelab)) for suite, shards, homelab in entries]
         self.assertEqual(actual, [
-            ("cli", [1, 2], [2]),
-            ("daemon", [1, 2, 3, 4, 5, 6], [2, 4]),
-            ("gui", [1, 2, 3, 4, 5, 6, 7, 8], []),
+            ("cli", [1, 2], [1, 2]),
+            ("daemon", [1, 2, 3, 4, 5, 6], [2, 3, 4, 5]),
+            ("gui", [1, 2, 3, 4, 5, 6, 7, 8], [5, 6]),
         ])
         self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", shard_job)
-        self.assertIn("contains(fromJSON(inputs.homelab-shards), matrix.shard) && 'homelab' || 'ubuntu-latest'",
-                      shard_job)
+        self.assertEqual(sum(len(shards) for _, shards, _ in actual), 16)
+        self.assertEqual(sum(len(homelab) for _, _, homelab in actual), 8)
+        # Fork pull requests short-circuit to GitHub-hosted runners before the homelab list is read.
+        self.assertIn(
+            "runs-on: ${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || "
+            "(contains(fromJSON(inputs.homelab-shards), matrix.shard) && 'homelab' || 'ubuntu-latest') }}\n",
+            shard_job,
+        )
         self.assertIn("--shard-count ${{ strategy.job-total }}", shard_job)
         self.assertIn("fail-fast: false", shard_job)
         self.assertNotIn("max-parallel:", shard_job)
@@ -354,6 +361,25 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("docker/acceptance-build-cache.yml", command)
             self.assertEqual(restored_env["VTB_ACCEPTANCE_BUILD_CACHE_DIR"], str(cache))
             lock.assert_any_call(str(cache))
+
+    @patch.object(runner.subprocess, "run")
+    def test_failed_backend_keeps_its_container_logs_and_status(self, _volume_create):
+        def fail_backend(args, _env, _output, phase):
+            self.calls.append((phase, args))
+            return 3 if phase == "backend" else 0
+
+        with patch.object(runner, "run", side_effect=fail_backend):
+            status = runner.execute(["cli"], self.env, Path("unused"))
+
+        self.assertEqual(status, 3)
+        self.assertEqual([phase for phase, _ in self.calls], ["backend", "backend-logs", "cleanup"])
+        self.assertEqual(self.calls[1][1][-5:], ["logs", "--no-color", "--timestamps", "postgres", "sacrum"])
+
+    def test_postgres_health_check_ignores_the_temporary_init_server(self):
+        compose = (runner.ROOT / "docker-compose.yml").read_text()
+        postgres = compose.split("\n  postgres:\n", 1)[1].split("\n  sacrum:\n", 1)[0]
+
+        self.assertIn('"pg_isready -h 127.0.0.1 -U postgres"', postgres)
 
     @patch.object(runner.subprocess, "run")
     def test_failed_suite_does_not_skip_other_suites_and_cleanup(self, volume_create):

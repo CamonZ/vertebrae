@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -10,7 +10,7 @@ import test from "node:test";
 const execFileAsync = promisify(execFile);
 const workflowPath = new URL("../.github/workflows/release.yml", import.meta.url);
 const releaseAssetUrl =
-  "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-x86_64-unknown-linux-gnu.json";
+  "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-aarch64-apple-darwin.json";
 
 test("fetches the master manifest through a release-asset redirect", async () => {
   const workflow = await readFile(workflowPath, "utf8");
@@ -45,56 +45,44 @@ test("fetches the master manifest through a release-asset redirect", async () =>
   }
 });
 
-test("resolves linux/amd64 digest from both single-object and OCI index manifests", async () => {
-  const workflow = await readFile(workflowPath, "utf8");
-  const jqFilter = workflow.match(/digest="\$\(jq -er '([\s\S]*?)' "\$manifest"\)"/)?.[1];
-  assert.ok(jqFilter, "the release workflow must extract the linux-image digest with jq");
-
-  const expectedDigest = "sha256:" + "a".repeat(64);
-  const singleObject = JSON.stringify({
-    Descriptor: { digest: expectedDigest, platform: { os: "linux", architecture: "amd64" } },
-  });
-  const ociIndexArray = JSON.stringify([
-    {
-      Descriptor: { digest: "sha256:" + "0".repeat(64), platform: { os: "unknown", architecture: "unknown" } },
-    },
-    {
-      Descriptor: { digest: expectedDigest, platform: { os: "linux", architecture: "amd64" } },
-    },
-  ]);
-
-  for (const payload of [singleObject, ociIndexArray]) {
-    const stdout = execFileSync("jq", ["-er", jqFilter], {
-      encoding: "utf8",
-      input: payload,
-    });
-    assert.equal(stdout.trim(), expectedDigest);
-  }
-});
-
-test("release workflow uses target-scoped GUI artifacts, Forge store cache, and omits Linux ARM64", async () => {
+test("release workflow builds and publishes only macOS from target-scoped artifacts", async () => {
   const caller = await readFile(workflowPath, "utf8");
   const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  const jobs = [...caller.split("\njobs:\n")[1].matchAll(/^  ([\w-]+):$/gm)].map((match) => match[1]);
+  assert.deepEqual(jobs, ["metadata", "macos-build", "check-macos-scorer", "publish"]);
+  assert.deepEqual([...caller.matchAll(/^      target: (.+)$/gm)].map((match) => match[1]), ["aarch64-apple-darwin"]);
   assert.match(caller, /macos-build:\n    needs: metadata\n/);
-  assert.match(caller, /linux-build:\n    needs: \[metadata, linux-image\]/);
-  assert.match(caller, /publish:\n    needs: \[metadata, macos-build, linux-build\]/);
+  assert.match(caller, /publish:\n    needs: \[metadata, macos-build\]\n/);
   assert.match(workflow, /name: gui-\$\{\{ inputs\.target \}\}/);
-  assert.doesNotMatch(caller, /aarch64-unknown-linux-gnu/);
   assert.match(workflow, /FORGE_NATIVE_CACHE: '1'/);
   assert.match(workflow, /\.forge\/store/);
   assert.match(workflow, /\.forge\/native-cache/);
   assert.match(workflow, /store gc --older-than 7d/);
 });
 
-test("both release targets launch Tauri through the checked-out Bun package script", async () => {
+test("release workflows keep no Linux image, target, packaging, metadata or build dependency", async () => {
+  for (const name of ["release.yml", "release-build.yml"]) {
+    const workflow = await readFile(new URL(name, workflowPath), "utf8");
+    assert.doesNotMatch(
+      workflow,
+      /linux|homelab|appimage|docker|ghcr\.io|container:|packages: |\/root\/|apt-get|\.deb\b|\brpm\b/i,
+      name,
+    );
+  }
+  await assert.rejects(access(new URL("../docker/release.Dockerfile", import.meta.url)), { code: "ENOENT" });
+});
+
+test("the release target launches Tauri through the checked-out Bun package script", async () => {
   const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
   assert.doesNotMatch(workflow, /actions\/setup-node|\bnpm (?:ci|run)\b|\bnode \.\.\//);
   assert.match(workflow, /VTB_RUST_DRIVER: forge/);
-  for (const os of ["macOS", "Linux"]) {
-    const start = workflow.indexOf(`      - name: Build GUI bundle (${os})`);
-    assert.notEqual(start, -1);
-    const step = workflow.slice(start, workflow.indexOf("\n      - ", start + 1));
-    assert.match(step, /bun run --bun tauri:build --target "\$TARGET"/);
+  assert.equal(workflow.match(/tauri:build/g).length, 1);
+  const start = workflow.indexOf("      - name: Build GUI bundle (macOS)");
+  assert.notEqual(start, -1);
+  const step = workflow.slice(start, workflow.indexOf("\n      - ", start + 1));
+  assert.match(step, /bun run --bun tauri:build --target "\$TARGET"/);
+  for (const secret of ["TAURI_SIGNING_PRIVATE_KEY", "APPLE_CERTIFICATE", "APPLE_SIGNING_IDENTITY", "APPLE_KEY_P8"]) {
+    assert.ok(step.includes(secret + ": ${{ secrets." + secret + " }}"), secret);
   }
 });
 
@@ -105,7 +93,7 @@ function extractMasterManifestFetch(workflow) {
   assert.ok(step, "the release workflow must define the master manifest step");
 
   const command = step.match(
-    /curl --fail[\s\S]*?latest-x86_64-unknown-linux-gnu\.json"/,
+    /curl --fail[\s\S]*?latest-aarch64-apple-darwin\.json"/,
   )?.[0];
   assert.ok(command, "the master manifest step must fetch its release asset");
 
@@ -153,12 +141,8 @@ test("release routing uses local runners only for protected pushes", async () =>
   const script = caller.match(/id: routing\n[\s\S]*?run: \|\n([\s\S]*?)\n      - uses: actions\/checkout@v4/)?.[1];
   assert.ok(script);
   assert.match(caller, /ref: \$\{\{ github\.sha \}\}/);
-  for (const platform of ["linux", "macos"]) {
-    assert.ok(caller.includes(platform + "_runner: ${{ steps.routing.outputs." + platform + " }}"));
-    assert.ok(caller.includes("os: ${{ needs.metadata.outputs." + platform + "_runner }}"));
-  }
-  const build = await readFile(new URL("release-build.yml", workflowPath), "utf8");
-  assert.match(build, /Build GUI bundle \(macOS\)\n +if: inputs.target == 'aarch64-apple-darwin'/);
+  assert.ok(caller.includes("macos_runner: ${{ steps.routing.outputs.macos }}"));
+  assert.ok(caller.includes("os: ${{ needs.metadata.outputs.macos_runner }}"));
 
   const route = async (overrides = {}) => {
     const dir = await mkdtemp(join(tmpdir(), "release-routing-"));
@@ -177,8 +161,8 @@ test("release routing uses local runners only for protected pushes", async () =>
       await rm(dir, { recursive: true, force: true });
     }
   };
-  const hosted = "linux=ubuntu-latest\nmacos=macos-26\n";
-  const local = "linux=homelab\nmacos=vertebrae-release\n";
+  const hosted = "macos=macos-26\n";
+  const local = "macos=vertebrae-release\n";
   assert.equal(await route(), local);
   assert.equal(await route({ GITHUB_REF: "refs/tags/v1.2.3" }), local);
   assert.equal(await route({ PROTECTED_REF: "false" }), hosted);

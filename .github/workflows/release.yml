@@ -31,7 +31,6 @@ jobs:
     name: Resolve release metadata
     runs-on: ubuntu-latest
     outputs:
-      linux_runner: ${{ steps.routing.outputs.linux }}
       macos_runner: ${{ steps.routing.outputs.macos }}
       channel: ${{ steps.resolve.outputs.channel }}
       channel_tag: ${{ steps.resolve.outputs.channel_tag }}
@@ -40,7 +39,7 @@ jobs:
       source_sha: ${{ steps.resolve.outputs.source_sha }}
       artifact_tag: ${{ steps.resolve.outputs.artifact_tag }}
     steps:
-      - name: Validate release ref and select runners
+      - name: Validate release ref and select runner
         id: routing
         shell: bash
         env:
@@ -52,12 +51,10 @@ jobs:
             echo "::error::Select master or a release tag"
             exit 1
           fi
-          linux=ubuntu-latest
           macos="macos-26"
           case "$GITHUB_EVENT_NAME" in
             push)
               if [[ "$PROTECTED_REF" == true ]]; then
-                linux=homelab
                 macos=vertebrae-release
               fi
               ;;
@@ -69,7 +66,6 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-          echo "linux=$linux" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
@@ -79,7 +75,7 @@ jobs:
         id: current_master
         run: |
           if current_version="$(curl --fail --location --silent --show-error \
-            "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-x86_64-unknown-linux-gnu.json" \
+            "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-aarch64-apple-darwin.json" \
             | jq -r '.components.gui.version // empty')"; then
             printf 'version=%s\n' "$current_version" >> "$GITHUB_OUTPUT"
           else
@@ -95,55 +91,10 @@ jobs:
           PREVIOUS_MASTER_VERSION: ${{ steps.current_master.outputs.version }}
         run: bun scripts/resolve-release-metadata.mjs >> "$GITHUB_OUTPUT"
 
-  linux-image:
-    name: Prepare Linux release environment
-    needs: metadata
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      image: ${{ steps.image.outputs.image }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.metadata.outputs.source_sha }}
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Reuse or provision content-addressed Linux image
-        id: image
-        shell: bash
-        run: |
-          set -euo pipefail
-          repository="${GITHUB_REPOSITORY,,}"
-          fingerprint="$(sha256sum docker/release.Dockerfile | cut -d ' ' -f 1)"
-          image="ghcr.io/$repository/release-linux:$fingerprint"
-          manifest="$RUNNER_TEMP/release-image.json"
-          if ! docker manifest inspect --verbose "$image" > "$manifest"; then
-            docker build --platform linux/amd64 -f docker/release.Dockerfile -t "$image" .
-            docker push "$image"
-            docker manifest inspect --verbose "$image" > "$manifest"
-          fi
-          # Resolve the linux/amd64 digest without downloading image layers.
-          # BuildKit may push either a single manifest object or an OCI index array.
-          digest="$(jq -er '
-            if type == "array" then
-              map(select(.Descriptor.platform.os == "linux" and .Descriptor.platform.architecture == "amd64"))[0].Descriptor.digest
-            else
-              .Descriptor.digest
-            end
-          ' "$manifest")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          printf 'image=%s@%s\n' "${image%:*}" "$digest" >> "$GITHUB_OUTPUT"
-
   macos-build:
     needs: metadata
     permissions:
       contents: read
-      packages: read
     uses: ./.github/workflows/release-build.yml
     with:
       os: ${{ needs.metadata.outputs.macos_runner }}
@@ -171,26 +122,8 @@ jobs:
             tar -tzf "$archive" | grep -E '(^|/)Contents/MacOS/vtb-scorer$'
           done
 
-  linux-build:
-    needs: [metadata, linux-image]
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/release-build.yml
-    with:
-      os: ${{ needs.metadata.outputs.linux_runner }}
-      target: x86_64-unknown-linux-gnu
-      channel: ${{ needs.metadata.outputs.channel }}
-      channel_tag: ${{ needs.metadata.outputs.channel_tag }}
-      version: ${{ needs.metadata.outputs.version }}
-      build: ${{ needs.metadata.outputs.build }}
-      source_sha: ${{ needs.metadata.outputs.source_sha }}
-      image: ${{ needs.linux-image.outputs.image }}
-      cache_epoch: ${{ inputs.cache_epoch || 'warm' }}
-    secrets: inherit
-
   publish:
-    needs: [metadata, macos-build, linux-build]
+    needs: [metadata, macos-build]
     runs-on: ubuntu-latest
     environment:
       name: ${{ needs.metadata.outputs.channel }}

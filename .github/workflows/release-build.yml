@@ -24,8 +24,6 @@ on:
       source_sha:
         required: true
         type: string
-      image:
-        type: string
       cache_epoch:
         default: warm
         type: string
@@ -35,13 +33,7 @@ jobs:
     name: Build ${{ inputs.target }}
     permissions:
       contents: read
-      packages: read
     runs-on: ${{ inputs.os }}
-    container:
-      image: ${{ inputs.image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     defaults:
       run:
         shell: bash
@@ -60,7 +52,6 @@ jobs:
       FORGE_NATIVE_CACHE: '1'
       TARGET: ${{ inputs.target }}
       SIDECAR_PREBUILT_DIR: ${{ github.workspace }}/target/${{ inputs.target }}/release
-      APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,13 +64,10 @@ jobs:
       - name: Configure Forge
         id: build-tools
         env:
-          RUST_CACHE_INPUTS: ${{ endsWith(inputs.target, '-linux-gnu') && hashFiles('docker/release.Dockerfile', '.cargo/config*', 'scripts/install-forge.sh') || hashFiles('.cargo/config*', 'scripts/install-forge.sh') }}
+          RUST_CACHE_INPUTS: ${{ hashFiles('.cargo/config*', 'scripts/install-forge.sh') }}
         run: |
           echo "cache-inputs=$RUST_CACHE_INPUTS" >> "$GITHUB_OUTPUT"
           forge_home="${HOME}/.forge"
-          if [[ "$(id -u)" -eq 0 ]]; then
-            forge_home=/root/.forge
-          fi
           echo "FORGE_HOME=$forge_home" >> "$GITHUB_ENV"
           echo "$forge_home/bin" >> "$GITHUB_PATH"
       - name: Restore Cargo downloads and Forge objects
@@ -91,7 +79,6 @@ jobs:
             ~/.cargo/git
             .forge/store
             ~/.forge/native-cache
-            /root/.forge/native-cache
           key: release-forge-v1-forge-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ inputs.target }}-rust1.99.1-release-${{ steps.build-tools.outputs.cache-inputs }}-${{ hashFiles('Cargo.lock') }}-${{ inputs.source_sha }}
           # Forge validates compilation inputs on each hit, including after a lockfile change.
           restore-keys: |
@@ -127,7 +114,6 @@ jobs:
           bun ../../scripts/configure-gui-release.mjs src-tauri/tauri.conf.json
         working-directory: crates/gui
       - name: Build GUI bundle (macOS)
-        if: inputs.target == 'aarch64-apple-darwin'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -155,14 +141,6 @@ jobs:
 
           bun run --bun tauri:build --target "$TARGET"
           bash ../../scripts/check-macos-gui-links.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app/Contents/MacOS/gui"
-        working-directory: crates/gui
-      - name: Build GUI bundle (Linux)
-        if: endsWith(inputs.target, '-linux-gnu')
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          bun run --bun tauri:build --target "$TARGET"
         working-directory: crates/gui
       - uses: actions/upload-artifact@v4
         with:
@@ -208,5 +186,4 @@ jobs:
             ~/.cargo/git
             .forge/store
             ~/.forge/native-cache
-            /root/.forge/native-cache
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}

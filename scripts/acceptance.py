@@ -480,6 +480,10 @@ def execute(suites, env, output):
         status = prepare_images(suites, env, output)
         if not status:
             status = run(compose + ["up", "--wait", "postgres", "sacrum"], env, output, "backend")
+            if status:
+                # Cleanup removes the containers, so keep their logs to explain the failure.
+                run(compose + ["logs", "--no-color", "--timestamps", "postgres", "sacrum"],
+                    env, output, "backend-logs")
         if not status:
             status = run(compose + ["run", "--rm", "seeder"], env, output, "seed")
         if not status:

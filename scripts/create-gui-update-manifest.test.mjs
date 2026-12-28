@@ -41,9 +41,8 @@ test("publishes only supported GUI platforms", async () => {
 
     assert.equal(result.status, 0, result.stderr);
     const manifest = JSON.parse(await readFile(outputPath, "utf8"));
-    assert.deepEqual(Object.keys(manifest.platforms), ["darwin-aarch64", "linux-x86_64"]);
+    assert.deepEqual(Object.keys(manifest.platforms), ["darwin-aarch64"]);
     assert.equal(manifest.platforms["darwin-aarch64"].signature, "aarch64-signature");
-    assert.equal(manifest.platforms["linux-x86_64"].signature, "linux-signature");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
