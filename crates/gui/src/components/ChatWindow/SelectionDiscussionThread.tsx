@@ -1,5 +1,5 @@
 import { phaseOf } from "../../chat/sessionPhase";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInlineScrollFollow } from "./useInlineScrollFollow";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
@@ -25,6 +25,7 @@ import { collapseTurns, earlierTurnsLabel } from "./discussionTurns";
 import {
   DISCUSSION_ASK_SHORTCUT,
   DISCUSSION_COLLAPSE_SHORTCUT,
+  DISCUSSION_EDIT_SHORTCUT,
   DISCUSSION_SEND_SHORTCUT,
   DISCUSSION_OPEN_KEY,
   matchesChatShortcut,
@@ -44,6 +45,7 @@ import { DeleteDiscussionButton } from "./DeleteDiscussionButton";
 const collapseKeys = shortcutText(DISCUSSION_COLLAPSE_SHORTCUT);
 const askKeys = shortcutText(DISCUSSION_ASK_SHORTCUT);
 const sendKeys = shortcutText(DISCUSSION_SEND_SHORTCUT);
+const editKeys = shortcutText(DISCUSSION_EDIT_SHORTCUT);
 const NO_MESSAGES: never[] = [];
 
 const Icon16 = ({ d, round }: { d: string; round?: boolean }) => (
@@ -131,12 +133,20 @@ export function MiniThread({
   const notice = anchorNotice(thread.status);
   const githubWrite = useDiscussionGithub(thread, discussion, session?.messages ?? NO_MESSAGES);
 
-  const { focusRequest, focusTaken } = discussion;
+  const { focusRequest, focusTaken, focusLeft } = discussion;
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    return () => {
+      if (composer && document.activeElement === composer) focusLeft?.(thread.id);
+    };
+  }, [focusLeft, thread.id]);
   useEffect(() => {
     if (focusRequest !== thread.id) return;
     const focus = () => {
       const composer = composerRef.current;
-      if (composer && document.activeElement !== composer) composer.focus();
+      if (!composer || document.activeElement === composer) return;
+      composer.focus();
+      composer.setSelectionRange(composer.value.length, composer.value.length);
     };
     focus();
     let frame = requestAnimationFrame(() => {
@@ -162,12 +172,19 @@ export function MiniThread({
     onClosed?.(thread.anchor);
   };
   const unreadable = thread.status.kind === "unreadable";
-  const canAsk = !unreadable && !activeTurn && (!!question.trim() || comments.length > 0) && !choice?.error;
-  const ask = () => {
+  const { editing } = discussion;
+  const edits = discussion.editsOf?.(thread.id);
+  const underWay = edits?.underWay ?? null;
+  const canAsk = !unreadable && !activeTurn && !underWay && (!!question.trim() || comments.length > 0) && !choice?.error;
+  const deliver = (send: (id: string, text: string) => void) => {
     if (!canAsk) return;
-    discussion.send(thread.id, comments.length ? formatTextCommentsForReply(comments, question) : question);
+    send(thread.id, comments.length ? formatTextCommentsForReply(comments, question) : question);
     setDraft(EMPTY_DISCUSSION_DRAFT);
+    // The button pressed is disabled next, which would leave the focus nowhere.
+    composerRef.current?.focus();
   };
+  const ask = () => { deliver((id, text) => { discussion.send(id, text); }); };
+  const edit = editing && (() => { deliver((id, text) => { editing.ask(id, text); }); });
 
   const addComment = (anchor: TextSelectionAnchor, body: string) => {
     setDraft({ ...draft, comments: [...comments, { ...anchor, kind: "text", id: crypto.randomUUID(), body }] });
@@ -300,11 +317,14 @@ export function MiniThread({
         onAddComment={addComment}
         onSendToMain={sendCommentToMain}
       />
-      {activeTurn && (
+      {activeTurn ? (
         <div className="selection-mini-thinking">
-          <ThinkingIndicator label={activeTurn.phase === "stopping" ? "Stopping…" : undefined} style={thinkingStyle} />
+          <ThinkingIndicator label={activeTurn.phase === "stopping" ? "Stopping…" : (underWay ?? undefined)} style={thinkingStyle} />
         </div>
+      ) : (
+        underWay && <p role="status">{underWay}</p>
       )}
+      {edits?.made}
       <p className="sr-only" data-testid="selection-mini-announcement" role="status" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
@@ -339,7 +359,9 @@ export function MiniThread({
             onChange={(e) => { setDraft({ ...draft, question: e.target.value }); }}
             rows={3}
             placeholder={
-              github && !session?.messages.length
+              editing
+                ? "Ask, or say what to change…"
+                : github && !session?.messages.length
                 ? "Ask privately about these lines and the thread…"
                 : "Ask a follow-up question…"
             }
@@ -348,7 +370,7 @@ export function MiniThread({
               if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
               event.preventDefault();
               if (event.repeat) return;
-              if (event.shiftKey) sendToMain?.();
+              if (event.shiftKey) (edit ?? sendToMain)?.();
               else ask();
             }}
           />
@@ -360,7 +382,7 @@ export function MiniThread({
               disabled={activeTurn.phase === "stopping"}
               onClick={() => { discussion.cancel(thread.id); }}
             >
-              Cancel response
+              {underWay ? "Stop the edit" : "Cancel response"}
             </button>
           )}
           {githubWrite.action}
@@ -373,6 +395,17 @@ export function MiniThread({
               onClick={sendToMain}
             >
               Send to main chat
+            </button>
+          )}
+          {edit && (
+            <button
+              type="button"
+              disabled={!canAsk}
+              title={`Lets the agent change the code (${editKeys})`}
+              aria-keyshortcuts="Meta+Shift+Enter"
+              onClick={edit}
+            >
+              Edit code
             </button>
           )}
           <button type="submit" data-primary disabled={!canAsk} title={`Ask (${askKeys})`} aria-keyshortcuts="Meta+Enter">

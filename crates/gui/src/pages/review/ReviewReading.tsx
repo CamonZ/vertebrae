@@ -13,6 +13,7 @@ import { shortRef } from "../../utils/gitRef";
 import type { WalkStep } from "../../components/ChatWindow/workspace/hunkWalk/walkSteps";
 import { Explainer } from "./Explainer";
 import type { Tab } from "./ReviewHeader";
+import { ReviewDiscussions } from "./ReviewDiscussions";
 import { ReviewWalk } from "./ReviewWalk";
 import { useReviewPlace, type ReviewPlace, type Subject } from "./useReviewPlace";
 import type { ReviewRemote } from "./useReviewRemote";
@@ -134,7 +135,9 @@ export function ReviewReading(props: ReviewReadingProps) {
   return (
     <GithubWritesContext.Provider value={writes}>
       <div className="review-reading">
-        <View {...props} reading={reading} comments={comments} />
+        <ReviewDiscussions detail={detail} revision={reading.revision}>
+          <View {...props} reading={reading} comments={comments} />
+        </ReviewDiscussions>
         {comments.showRail && (
           <ReviewRail
             railRef={comments.railRef}

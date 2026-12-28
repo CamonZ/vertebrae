@@ -174,6 +174,7 @@ async fn headless_mid_turn_queue_single_delivery_across_claude_codex_and_acp() {
                     provider_resume_id: None,
                     gate: None,
                     review: None,
+                    edit: false,
                 },
                 LocalChatEventSink::inert(),
                 Arc::new(|_| Ok(())),
@@ -988,6 +989,7 @@ async fn open_client(
                 provider_resume_id: None,
                 gate: None,
                 review: None,
+                edit: false,
             },
         ))
         .await

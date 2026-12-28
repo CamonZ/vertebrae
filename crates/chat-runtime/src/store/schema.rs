@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 9;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -332,6 +332,31 @@ CREATE TABLE IF NOT EXISTS review_findings (
 );
 "#;
 
+// `number` keeps the order they were asked in. The revisions are held for the
+// discussion, which takes its edits along. An edit without `after_revision_id`
+// changed nothing yet.
+const SCHEMA_V9: &str = r#"
+ALTER TABLE review_discussions ADD COLUMN finding_id TEXT;
+
+CREATE TABLE IF NOT EXISTS review_edits (
+    number INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    discussion_id TEXT NOT NULL REFERENCES review_discussions (id) ON DELETE CASCADE,
+    request TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'done', 'failed', 'stopped')),
+    error TEXT,
+    before_revision_id TEXT REFERENCES review_revisions (id),
+    after_revision_id TEXT REFERENCES review_revisions (id),
+    files_json TEXT NOT NULL DEFAULT '[]',
+    undo_before_revision_id TEXT REFERENCES review_revisions (id),
+    undo_after_revision_id TEXT REFERENCES review_revisions (id),
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_edits_discussion
+    ON review_edits (discussion_id, number);
+"#;
+
 /// What takes a database to each version from the one before, from 1 on.
 const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V1,
@@ -342,6 +367,7 @@ const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V6,
     SCHEMA_V7,
     SCHEMA_V8,
+    SCHEMA_V9,
 ];
 
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run

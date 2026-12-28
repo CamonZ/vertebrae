@@ -15,7 +15,7 @@ use vertebrae_worktree_changes::sync::{self, BranchSync, Standing};
 
 use super::branches::FETCHING;
 use super::error::{ReviewError, blocking};
-use super::{BranchReviewChange, PATHS_NAMED, ReviewService, checkout, git, to_the_end};
+use super::{BranchReviewChange, EDIT_RUNS, PATHS_NAMED, ReviewService, checkout, git, to_the_end};
 
 /// A branch to compare: with its pull request's head, or without one with
 /// the same branch on its remote.
@@ -168,6 +168,10 @@ impl ReviewService {
                 _ => return Ok(refused(UpdateRefusal::NotBehind)),
             };
 
+            if service.edit_runs(&review.id).await? {
+                let message = EDIT_RUNS.to_owned();
+                return Ok(refused(UpdateRefusal::Git { message }));
+            }
             let moved = fast_forward(&main, &review.branch, &local, &published).await?;
             if let Some(reason) = moved {
                 return Ok(refused(reason));

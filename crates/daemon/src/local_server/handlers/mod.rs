@@ -1026,6 +1026,14 @@ async fn dispatch_inner(
         LocalServerRequest::DeleteReviewDiscussion { discussion_id } => {
             reviews::delete_discussion(state, discussion_id).await
         }
+        LocalServerRequest::GetReviewEditChanges { edit_id } => {
+            reviews::edit_changes(state, edit_id).await
+        }
+        LocalServerRequest::UndoReviewEdit { edit_id } => reviews::undo_edit(state, edit_id).await,
+        LocalServerRequest::FixReviewFinding {
+            review_id,
+            finding_id,
+        } => reviews::fix_finding(state, review_id, finding_id).await,
         LocalServerRequest::ReportReviewFindings { review_id, report } => {
             reviews::report_findings(state, review_id, report).await
         }

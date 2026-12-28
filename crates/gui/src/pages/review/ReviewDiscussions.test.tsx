@@ -1,126 +1,31 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { forwardRef, useImperativeHandle, type ReactNode, type Ref } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { localServerRpcResult } from "../../localServerClient";
-import { reviewPath } from "../../reviewRoutes";
 import { useChatStore } from "../../stores/chatStore";
-import { initializeProjectScope } from "../../stores/projectSelection";
 import { useLocalChatDefaultsStore } from "../../utils/localChatDefaults";
-import { Daemon, type Files } from "../../test/fakeReviews";
-import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
+import { seen } from "../../test/fakeCodeView";
+import { Daemon } from "../../test/fakeReviews";
+import { askOnFirstLine, cleanUp, FILES, launches, open, prepare, reading } from "../../test/openDiscussions";
 import { showChanges } from "../../test/openReviewPage";
-import { PaneFrame } from "../../test/PaneFrame";
-import { testProjectScope } from "../../test/projectScope";
 import { required } from "../../test/required";
 
 vi.mock("../../localServerClient", async (original) => ({
   ...(await original<typeof import("../../localServerClient")>()),
   localServerRpcResult: vi.fn(),
 }));
-
-interface Annotation { side: string; lineNumber: number; metadata: unknown }
-interface CodeViewProps {
-  items: { id: string; annotations?: Annotation[] }[];
-  selectedLines?: unknown;
-  containerRef?: Ref<HTMLDivElement>;
-  className?: string;
-  renderAnnotation?: (...args: unknown[]) => ReactNode;
-}
-
-/** What the diff was last given, and told to scroll to. */
-const seen = vi.hoisted(() => ({ selected: null as unknown, scrollTo: vi.fn() }));
 vi.mock("@pierre/diffs/react", async (original) => ({
   ...(await original<typeof import("@pierre/diffs/react")>()),
-  CodeView: forwardRef(function CodeView(props: CodeViewProps, ref) {
-    useImperativeHandle(ref, () => ({ scrollTo: seen.scrollTo, getInstance: () => undefined }));
-    seen.selected = props.selectedLines;
-    return (
-      <div ref={props.containerRef} className={props.className}>
-        {props.items.map((item) =>
-          item.annotations?.map((a) => (
-            <div key={`${item.id}${a.side}${String(a.lineNumber)}`} data-testid={`${item.id}:${String(a.lineNumber)}`}>
-              {props.renderAnnotation?.(a, null, item)}
-            </div>
-          ))
-        )}
-      </div>
-    );
-  }),
+  ...(await import("../../test/fakeCodeView")),
 }));
 
-// Loaded now, so no test waits for the diff to load.
-import "../../components/ChatWindow/workspace/AllChangesView";
-import { ReviewPage } from "./ReviewPage";
-import { discussionsOf } from "./discussionSessions";
-
-const claude = required(inlineDiscussionCatalog.providers[0]);
-const catalog = {
-  ...inlineDiscussionCatalog,
-  providers: [
-    ...inlineDiscussionCatalog.providers,
-    { ...claude, id: "grok", label: "Grok", harness: "acp", custom: true, models: [{ id: "grok-1", label: "Grok" }], default_model_id: "grok-1", discovered: { ...required(inlineDiscussionCatalog.harnesses[0]), harness: "acp" } },
-  ],
-};
-const FILES: Files = { "a.rs": ["one", "two"], "b.rs": ["three"] };
-
-function open(daemon: Daemon) {
-  daemon.failing.set("load_change_sides", "Not read here");
-  vi.mocked(localServerRpcResult).mockImplementation((op, params = {}) => {
-    const message = daemon.failing.get(op);
-    const data = op === "get_supported_local_chat_harnesses" ? catalog : daemon.answer(op, params);
-    return Promise.resolve(message ? { status: "error", error: { message } } : { status: "ok", data: data as never });
-  });
-  return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })}>
-      <MemoryRouter initialEntries={[reviewPath("r1")]}>
-        <PaneFrame>
-          <Routes>
-            <Route path={reviewPath(":reviewId")} element={<ReviewPage />} />
-          </Routes>
-        </PaneFrame>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-}
-
 const list = () => screen.getByRole("navigation", { name: "Discussions" });
-const reading = async () => {
-  await showChanges();
-  return screen.findByRole("group", { name: "Code diff selection" });
-};
 const line = (path: string, start: number, side = "additions") => ({ id: path, range: { start, end: start, side } });
-const launches = (daemon: Daemon) =>
-  daemon.calls("create_local_chat_session").map(([, params]) => (params as { input: Record<string, unknown> }).input);
 
-async function askOnFirstLine(daemon: Daemon, question: string) {
-  const user = userEvent.setup();
-  open(daemon);
-  await reading();
-  await user.keyboard("cc");
-  await user.type(await screen.findByRole("textbox", { name: "New selection discussion" }), question);
-  await waitFor(() => { expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled(); });
-  await user.keyboard("{Meta>}{Enter}{/Meta}");
-  await screen.findByRole("region", { name: "Selection discussion" });
-  return user;
-}
-
-beforeEach(() => {
-  initializeProjectScope(testProjectScope);
-  Element.prototype.scrollIntoView = vi.fn();
-});
-
+beforeEach(prepare);
 afterEach(() => {
-  cleanup();
-  for (const { id } of discussionsOf("r1").getSnapshot().threads) discussionsOf("r1").remove(id);
-  useChatStore.getState().reset();
-  useLocalChatDefaultsStore.setState({ defaultProvider: null });
-  vi.mocked(localServerRpcResult).mockReset();
+  cleanUp();
   seen.selected = null;
   seen.scrollTo.mockReset();
-  initializeProjectScope(null);
 });
 
 test("c picks the chunk's line, the arrows move it, and c again asks there", async () => {

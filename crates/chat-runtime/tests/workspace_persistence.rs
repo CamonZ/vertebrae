@@ -244,6 +244,7 @@ fn migration_v2_to_v3_preserves_existing_data_and_corrupt_attachments_degrade() 
             "DROP TABLE IF EXISTS chat_workspace_panes;
              DROP TABLE IF EXISTS chat_workspace_state;
              DROP TABLE IF EXISTS chat_composer_drafts;
+             ALTER TABLE review_discussions DROP COLUMN finding_id;
              PRAGMA user_version = 2;",
         )
         .unwrap();

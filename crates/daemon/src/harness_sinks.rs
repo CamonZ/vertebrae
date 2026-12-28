@@ -321,6 +321,7 @@ pub(crate) fn build_request_config(
 ) -> RequestConfig {
     RequestConfig {
         read_only: false,
+        files_only: false,
         working_directory: harness
             .uses_local_process()
             .then(|| config.working_dir().to_path_buf()),

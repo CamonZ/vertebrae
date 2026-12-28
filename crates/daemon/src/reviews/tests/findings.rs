@@ -30,7 +30,7 @@ fn report(source: &str, revision: &str, findings: Vec<Value>) -> ReviewReport {
 }
 
 impl World {
-    async fn report(
+    pub(super) async fn report(
         &self,
         review: &ReviewRecord,
         source: &str,
@@ -42,7 +42,7 @@ impl World {
             .await
     }
 
-    async fn findings(&self, review_id: &str) -> Vec<PlacedFinding> {
+    pub(super) async fn findings(&self, review_id: &str) -> Vec<PlacedFinding> {
         self.service.get(review_id.into()).await.unwrap().findings
     }
 }

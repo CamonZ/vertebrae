@@ -16,8 +16,8 @@ pub(super) struct Model {
     /// Files it leaves out of its answers.
     leaves_out: Mutex<Vec<String>>,
     fails: Mutex<Option<String>>,
-    /// While set, it answers only once stopped.
-    hangs: Mutex<bool>,
+    /// While set, it does not answer.
+    pub(super) hangs: Mutex<bool>,
     /// The prompts it was asked.
     asked: Mutex<Vec<String>>,
 }
@@ -41,9 +41,11 @@ impl Model {
         assert!(run.working_dir.is_dir());
         let prompt = run.question.prompt;
         self.asked.lock().unwrap().push(prompt.clone());
-        if *self.hangs.lock().unwrap() {
-            run.stop.stopped().await;
-            return Err(failure("stopped"));
+        while *self.hangs.lock().unwrap() {
+            tokio::select! {
+                () = run.stop.stopped() => return Err(failure("stopped")),
+                () = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
         }
         if let Some(message) = &*self.fails.lock().unwrap() {
             return Err(failure(message));
@@ -79,7 +81,7 @@ impl Model {
         })
     }
 
-    fn asked(&self) -> usize {
+    pub(super) fn asked(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
 
@@ -92,7 +94,7 @@ const TWO: &str = "fn a() -> u32 {\n    1\n}\n\n\n\n\n\n\n\nfn b() -> u32 {\n   
 
 impl World {
     /// `feature`, checked out with changes no review has seen yet.
-    fn with_changes() -> (Self, PathBuf) {
+    pub(super) fn with_changes() -> (Self, PathBuf) {
         let world = Self::new();
         write(&world.app(), "a.rs", TWO);
         commit(&world.app(), "two functions");
@@ -112,7 +114,7 @@ impl World {
         (world, path)
     }
 
-    async fn open_with_story(&self) -> BranchReview {
+    pub(super) async fn open_with_story(&self) -> BranchReview {
         let request = OpenReviewRequest {
             branch: "feature".into(),
             story: Some(NewStory::default()),
@@ -122,7 +124,7 @@ impl World {
     }
 
     /// The review once nothing is being written.
-    async fn written(&self, id: &str) -> BranchReviewDetail {
+    pub(super) async fn written(&self, id: &str) -> BranchReviewDetail {
         for _ in 0..400 {
             let detail = self.service.get(id.into()).await.unwrap();
             if !matches!(detail.story.status, StoryStatus::Writing { .. }) {

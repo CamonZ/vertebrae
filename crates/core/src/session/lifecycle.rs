@@ -22,6 +22,11 @@ pub struct RequestConfig {
     /// The factory rejects adapters without support for this policy.
     #[serde(default)]
     pub read_only: bool,
+    /// Constrain this runtime to reading, and to changing files in its working
+    /// directory, without asking for approvals.
+    /// The factory rejects adapters without support for this policy.
+    #[serde(default)]
+    pub files_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +50,14 @@ pub struct RequestConfig {
     pub developer_instructions: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
+}
+
+impl RequestConfig {
+    /// Whether the runtime gets nothing that its agent or the user configured:
+    /// no servers, plugins, hooks or approvals.
+    pub fn locked_down(&self) -> bool {
+        self.read_only || self.files_only
+    }
 }
 
 /// How a started session enters its provider conversation.

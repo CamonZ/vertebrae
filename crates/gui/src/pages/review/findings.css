@@ -43,6 +43,7 @@
 
 .review-finding-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 0 10px 8px;
@@ -52,6 +53,14 @@
   margin: 0;
   padding: 0 10px 8px;
   color: var(--color-err);
+  overflow-wrap: anywhere;
+}
+
+/* After the buttons, on a line of its own. */
+.review-finding-refused {
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 

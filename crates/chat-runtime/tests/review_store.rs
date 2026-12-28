@@ -4,8 +4,8 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 use vertebrae_chat_runtime::store::{
     new_review_discussion_id, ConversationRecord, FinishedStory, LocalChatStore, NewReview,
-    NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor, RevisionHolder, StoryMode,
-    CURRENT_SCHEMA_VERSION,
+    NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor, ReviewEditStatus, RevisionHolder,
+    RevisionStep, StoryMode, CURRENT_SCHEMA_VERSION,
 };
 use vertebrae_review_engine::review_anchors::ReviewLineRange;
 use vertebrae_review_engine::review_findings::{read_findings, FindingReport};
@@ -224,7 +224,8 @@ fn a_version_3_database_opens_with_its_conversations() {
     store(&dir).upsert_conversation(&conversation).unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_findings;
+        "DROP TABLE review_edits;
+         DROP TABLE review_findings;
          DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
@@ -258,7 +259,8 @@ fn a_version_4_database_opens_with_its_reviews() {
         .unwrap();
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_findings;
+        "DROP TABLE review_edits;
+         DROP TABLE review_findings;
          DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
@@ -286,7 +288,8 @@ fn a_version_5_database_opens_with_its_marks_and_takes_a_story() {
     drop(before);
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_findings;
+        "DROP TABLE review_edits;
+         DROP TABLE review_findings;
          DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
@@ -379,6 +382,7 @@ fn a_discussion_is_refused_on_another_reviews_revision() {
                 review_id: review,
                 anchor: &anchor(revision),
                 question: "Why?",
+                finding_id: None,
             },
             &at(2),
         );
@@ -433,6 +437,7 @@ fn every_discussion_has_one_owner_and_goes_only_with_it(tc: hegel::TestCase) {
                             review_id: review,
                             anchor: &anchor(revision),
                             question: "Why?",
+                            finding_id: None,
                         },
                         &now,
                     )
@@ -526,6 +531,7 @@ fn a_version_6_database_opens_with_its_discussions_and_takes_a_story() {
                 review_id: "r",
                 anchor: &anchor("v1"),
                 question: "Why?",
+                finding_id: None,
             },
             &at(2),
         )
@@ -537,7 +543,9 @@ fn a_version_6_database_opens_with_its_discussions_and_takes_a_story() {
     drop(before);
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_findings;
+        "DROP TABLE review_edits;
+         ALTER TABLE review_discussions DROP COLUMN finding_id;
+         DROP TABLE review_findings;
          DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          PRAGMA user_version = 6;",
@@ -578,8 +586,13 @@ fn a_version_7_database_opens_with_its_story_and_takes_a_report() {
     let kept = before.review_story("r").unwrap();
     drop(before);
     let conn = Connection::open(dir.path().join("local-chat.db")).unwrap();
-    conn.execute_batch("DROP TABLE review_findings; PRAGMA user_version = 7;")
-        .unwrap();
+    conn.execute_batch(
+        "DROP TABLE review_edits;
+         ALTER TABLE review_discussions DROP COLUMN finding_id;
+         DROP TABLE review_findings;
+         PRAGMA user_version = 7;",
+    )
+    .unwrap();
     drop(conn);
 
     let store = store(&dir);
@@ -712,4 +725,89 @@ fn a_write_that_fails_or_is_interrupted_keeps_the_story_and_can_be_retried() {
 
     assert_eq!(store.review_story("r").unwrap(), kept);
     begin("w5");
+}
+
+#[test]
+fn an_edit_holds_its_revisions_and_goes_with_its_discussion() {
+    let dir = TempDir::new().unwrap();
+    let store = reviewed(&dir);
+    let id = new_review_discussion_id();
+    let discussion = NewReviewDiscussion {
+        id: &id,
+        review_id: "r",
+        anchor: &anchor("v1"),
+        question: "Fix this",
+        finding_id: Some("f"),
+    };
+    let kept = store.create_review_discussion(discussion, &at(2)).unwrap();
+    assert_eq!(kept.finding_id.as_deref(), Some("f"));
+    let revise = |revision: &str| {
+        let next = new_revision(revision);
+        store.add_review_revision("r", &next, &at(3)).unwrap();
+    };
+    let revisions = || -> Vec<String> {
+        store.prune_review_revisions("r", &at(59)).unwrap();
+        let kept = store.review_revisions("r").unwrap();
+        kept.into_iter().map(|revision| revision.id).collect()
+    };
+    let step = |before: &str, after: &str| {
+        Some(RevisionStep {
+            before: before.into(),
+            after: after.into(),
+        })
+    };
+
+    assert!(store.create_review_edit("e0", "gone", "x", &at(3)).is_err());
+    for edit in ["e1", "e2"] {
+        store
+            .create_review_edit(edit, &id, "Shorten it", &at(3))
+            .unwrap();
+    }
+    revise("v2");
+    assert!(!store.review_edit_runs("r").unwrap(), "both wait");
+    assert!(store.begin_review_edit("e1", "v2").unwrap());
+    assert!(!store.begin_review_edit("e1", "v2").unwrap());
+    assert!(store.review_edit_runs("r").unwrap());
+    assert_eq!(store.unfinished_review_edits().unwrap().len(), 2);
+
+    revise("v3");
+    let files = ["a.rs".to_owned()];
+    let failed = ReviewEditStatus::Failed {
+        error: "no model".into(),
+    };
+    assert!(store
+        .finish_review_edit("e1", &failed, Some(("v3", &files)))
+        .unwrap());
+    let late = store.finish_review_edit("e1", &ReviewEditStatus::Done, None);
+    assert!(!late.unwrap(), "it was over");
+    assert!(store
+        .finish_review_edit("e2", &ReviewEditStatus::Stopped, None)
+        .unwrap());
+    assert_eq!(store.unfinished_review_edits().unwrap(), []);
+    revise("v4");
+    store
+        .undo_review_edit("e1", &step("v3", "v4").unwrap())
+        .unwrap();
+    revise("v5");
+
+    let edits = store.review_edits("r").unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        (&edits[0].status, &edits[0].files[..]),
+        (&failed, &files[..])
+    );
+    assert_eq!(
+        (&edits[0].made, &edits[0].undone),
+        (&step("v2", "v3"), &step("v3", "v4"))
+    );
+    assert_eq!(
+        (&edits[1].status, &edits[1].made),
+        (&ReviewEditStatus::Stopped, &None)
+    );
+    assert_eq!(store.review_edit("e1").unwrap().as_ref(), Some(&edits[0]));
+    assert_eq!(revisions(), ["v1", "v2", "v3", "v4", "v5"]);
+
+    assert!(store.delete_review_discussion(&id).unwrap());
+    assert_eq!(store.review_edits("r").unwrap(), []);
+    assert_eq!(revisions(), ["v5"]);
 }

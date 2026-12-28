@@ -963,6 +963,7 @@ async fn exercise_closed_gui(gate: Option<vertebrae_chat_runtime::LocalChatGateB
                 initial_prompt: None,
                 gate: Some(binding.clone()),
                 review: None,
+                edit: false,
                 discussion: false,
             },
         ))

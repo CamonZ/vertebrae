@@ -78,6 +78,8 @@ pub struct ReviewDiscussionRecord {
     pub anchor: ReviewDiscussionAnchor,
     /// What was first asked, which names the discussion.
     pub question: String,
+    /// The finding it was started to fix, which an edit in it closes.
+    pub finding_id: Option<String>,
     /// `None` until an agent has started.
     pub agent: Option<ReviewDiscussionAgent>,
     pub created_at: String,
@@ -90,10 +92,12 @@ pub struct NewReviewDiscussion<'a> {
     pub review_id: &'a str,
     pub anchor: &'a ReviewDiscussionAnchor,
     pub question: &'a str,
+    /// The finding it is to fix.
+    pub finding_id: Option<&'a str>,
 }
 
 const SELECT: &str = "SELECT id, review_id, revision_id, path, side, start_line, end_line, code,
-        chunk, reason, finding, agent_json, provider_resume_id, created_at, question
+        chunk, reason, finding, agent_json, provider_resume_id, created_at, question, finding_id
      FROM review_discussions";
 
 fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
@@ -133,6 +137,7 @@ fn discussion(row: &Row<'_>) -> rusqlite::Result<ReviewDiscussionRecord> {
             finding: row.get(10)?,
         },
         question: row.get(14)?,
+        finding_id: row.get(15)?,
         agent,
         created_at: row.get(13)?,
     })
@@ -154,6 +159,7 @@ impl LocalChatStore {
             review_id,
             anchor,
             question,
+            finding_id,
         }: NewReviewDiscussion<'_>,
         now: &str,
     ) -> Result<ReviewDiscussionRecord, StoreError> {
@@ -167,8 +173,8 @@ impl LocalChatStore {
             tx.execute(
                 "INSERT INTO review_discussions
                     (id, review_id, revision_id, path, side, start_line, end_line, code,
-                     chunk, reason, finding, question, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                     chunk, reason, finding, question, created_at, finding_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     id,
                     review_id,
@@ -182,7 +188,8 @@ impl LocalChatStore {
                     anchor.reason,
                     anchor.finding,
                     question,
-                    now
+                    now,
+                    finding_id
                 ],
             )?;
             tx.execute(

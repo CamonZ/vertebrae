@@ -1,12 +1,9 @@
 import {
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import {
   diffCommentHomeLabel,
@@ -23,17 +20,10 @@ import {
 } from "../../ChatWindow/workspace/githubReview/includeThreads";
 import { authorOf } from "../../ChatWindow/workspace/githubReview/model";
 import { DiscussionModelNotice, InlineSelectionDiscussion } from "../../ChatWindow/SelectionDiscussionThread";
-import {
-  DIFF_COMPOSER_GITHUB_SHORTCUT,
-  DIFF_COMPOSER_SEND_SHORTCUT,
-  DIFF_COMPOSER_SUBMIT_SHORTCUT,
-  shortcutText,
-} from "../../ChatWindow/chatShortcuts";
 import { EditGlyph, TrashGlyph } from "../../ChatWindow/commentIcons";
 import { DiffReviewContext, type DiffReviewFocus } from "./DiffReviewContext";
 import { useSelectionGithub } from "../../ChatWindow/workspace/githubReview/SelectionGithub";
-import { focusKeepProps } from "../../../utils/focusKeep";
-import { useKeepFocus } from "../../../hooks/useKeepFocus";
+import { CommentEditor } from "./CommentEditor";
 
 export interface ReviewAnnotation {
   commentIds: string[];
@@ -50,30 +40,6 @@ export function hasReviewContent(annotation: ReviewAnnotation): boolean {
     !annotation.labelOnly &&
     (annotation.draft || annotation.commentIds.length > 0 || (annotation.threadIds?.length ?? 0) > 0)
   );
-}
-
-function fitTextarea(el: HTMLTextAreaElement) {
-  const borders = el.offsetHeight - el.clientHeight;
-  el.style.height = "auto";
-  el.style.height = `${String(el.scrollHeight + borders)}px`;
-}
-
-function useFocusOnMount(ref: RefObject<HTMLTextAreaElement | null>) {
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let frame = 0;
-    let attempts = 0;
-    const attempt = () => {
-      if (!el.isConnected || document.activeElement === el) return;
-      const active = document.activeElement;
-      if (attempts > 0 && (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement)) return;
-      el.focus({ preventScroll: true });
-      if (document.activeElement !== el && ++attempts < 30) frame = requestAnimationFrame(attempt);
-    };
-    attempt();
-    return () => { cancelAnimationFrame(frame); };
-  }, [ref]);
 }
 
 function CommentCard({ comment, focus }: { comment: PendingDiffComment; focus: DiffReviewFocus | null }): ReactNode {
@@ -141,100 +107,20 @@ function CommentCard({ comment, focus }: { comment: PendingDiffComment; focus: D
   );
 }
 
-interface EditorProps {
-  label: string;
-  placeholder?: string;
-  value: string;
-  onChange: (value: string) => void;
-  submitLabel: string;
-  testIdPrefix: string;
-  onSubmit: () => void;
-  onCancel: () => void;
-  onSendToMain?: (() => void) | undefined;
-  actions?: ReactNode;
-  onPostToGithub?: (() => void) | null | undefined;
-  githubTarget?: string | null;
-  locked?: boolean;
-  held?: boolean;
-  disabled?: boolean;
-}
-
-function handleEditorKeyDown(
-  event: KeyboardEvent<HTMLTextAreaElement>,
-  opts: { locked: boolean; canSubmit: boolean; onCancel(): void; onSubmit(): void; onSendToMain?: (() => void) | undefined; onPostToGithub?: (() => void) | null | undefined }
-) {
-  if (event.nativeEvent.isComposing) return;
-  if (opts.locked) {
-    if (event.key === "Escape" || event.key === "Enter") event.preventDefault();
-    return;
-  }
-  if (event.key === "Escape") { event.preventDefault(); opts.onCancel(); return; }
-  if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-  event.preventDefault();
-  if (event.altKey) { if (!event.shiftKey && !event.repeat) opts.onPostToGithub?.(); }
-  else if (event.shiftKey) opts.onSendToMain?.();
-  else if (opts.canSubmit) opts.onSubmit();
-}
-
-function CommentEditor({
-  label, placeholder, value, onChange, submitLabel, testIdPrefix, onSubmit, onCancel,
-  onSendToMain, actions, onPostToGithub, githubTarget, locked = false, held = false, disabled,
-}: EditorProps): ReactNode {
-  const submitKeys = shortcutText(DIFF_COMPOSER_SUBMIT_SHORTCUT);
-  const sendKeys = shortcutText(DIFF_COMPOSER_SEND_SHORTCUT);
-  const githubKeys = shortcutText(DIFF_COMPOSER_GITHUB_SHORTCUT);
-  const canSubmit = Boolean(value.trim()) && !disabled && !locked;
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  useKeepFocus(inputRef);
-  useFocusOnMount(inputRef);
-  useLayoutEffect(() => { if (inputRef.current) fitTextarea(inputRef.current); }, [value]);
-  return (
-    <div className="diff-comment-editor">
-      <textarea
-        ref={inputRef}
-        autoFocus
-        {...focusKeepProps}
-        aria-label={label}
-        placeholder={placeholder}
-        data-testid={`${testIdPrefix}-input`}
-        value={value}
-        rows={2}
-        readOnly={locked || held}
-        onChange={(e) => { onChange(e.target.value); }}
-        onKeyDown={(e) => { handleEditorKeyDown(e, { locked, canSubmit, onCancel, onSubmit, onSendToMain, onPostToGithub }); }}
-      />
-      <div className="diff-comment-editor-actions">
-        <span className="diff-comment-editor-hint" aria-hidden="true">
-          <kbd>{submitKeys}</kbd> {submitLabel.toLowerCase()}
-          {onSendToMain && <>{" · "}<kbd>{sendKeys}</kbd> send to main chat</>}
-          {onPostToGithub !== undefined && <>{" · "}<kbd>{githubKeys}</kbd> comment on GitHub{githubTarget && ` → ${githubTarget}`}</>}
-          {" · "}<kbd>esc</kbd> cancel
-        </span>
-        <div className="diff-comment-editor-buttons">
-          <button type="button" title="Cancel (Esc)" disabled={locked} onClick={onCancel}>Cancel</button>
-          {onSendToMain && (
-            <button type="button" title={`${DIFF_COMPOSER_SEND_SHORTCUT.label} (${sendKeys})`} aria-keyshortcuts="Meta+Shift+Enter" disabled={locked} onClick={onSendToMain}>
-              Send to main chat
-            </button>
-          )}
-          {actions}
-          <button type="button" data-primary data-testid={`${testIdPrefix}-submit`} title={`${submitLabel} (${submitKeys})`} aria-keyshortcuts="Meta+Enter" disabled={!canSubmit} onClick={onSubmit}>
-            {submitLabel}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+function draftPlaceholder(asks: boolean, edits: boolean) {
+  if (edits) return "Ask about these lines, or say what to change…";
+  return asks ? "Ask about selected code…" : "Write a comment…";
 }
 
 export function DiffCommentThread({
-  annotation, onSaveDraft, onCancelDraft, onDiscussDraft, onAttachDraft,
+  annotation, onSaveDraft, onCancelDraft, onDiscussDraft, onEditDraft, onAttachDraft,
   draftAnchor, onGithubPosted, onDiscussionClosed,
 }: {
   annotation: ReviewAnnotation;
   onSaveDraft?: (body: string) => void;
   onCancelDraft: () => void;
   onDiscussDraft?: (body: string, links: readonly DiscussionLink[]) => void;
+  onEditDraft?: (request: string) => void;
   onAttachDraft?: (body: string) => void;
   draftAnchor?: CodeSelection | null;
   onGithubPosted?: () => void;
@@ -286,13 +172,14 @@ export function DiffCommentThread({
           <CommentEditor
             disabled={Boolean(onDiscussDraft && choice?.error)}
             label={onSaveDraft && !asksOnly ? "New diff comment" : "New selection discussion"}
-            placeholder={onDiscussDraft ? "Ask about selected code…" : "Write a comment…"}
+            placeholder={draftPlaceholder(Boolean(onDiscussDraft), Boolean(onEditDraft))}
             value={draft}
             onChange={setDraft}
             submitLabel={onDiscussDraft ? (asksOnly ? "Ask" : "Discuss inline") : "Add comment"}
             testIdPrefix="diff-comment-draft"
             onSubmit={submitDraft}
             onSendToMain={onAttachDraft && !asksOnly ? () => { onAttachDraft(draft.trim()); } : undefined}
+            onEdit={onEditDraft}
             actions={github.action}
             onPostToGithub={github.action ? github.post : undefined}
             githubTarget={github.target}

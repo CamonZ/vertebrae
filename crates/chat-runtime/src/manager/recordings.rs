@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::worktree_delta::{resolve_recording_worktree, RecorderConfig, RecordingTap};
+use crate::worktree_turns::TurnHold;
 use crate::{LocalChatAnnotationStore, LocalChatSessionError};
 
 #[derive(Default)]
@@ -15,10 +16,12 @@ pub(super) struct Recordings {
     pub(super) config: RecorderConfig,
 }
 
+#[derive(Clone)]
 struct Recording {
     chat_session_id: String,
     project_root: Option<String>,
     tap: RecordingTap,
+    turns: TurnHold,
 }
 
 impl Recordings {
@@ -29,7 +32,7 @@ impl Recordings {
         backend_session_id: &str,
         chat_session_id: &str,
         project_root: Option<String>,
-        tap: RecordingTap,
+        (tap, turns): (RecordingTap, TurnHold),
     ) {
         self.lock().insert(
             backend_session_id.to_string(),
@@ -37,6 +40,7 @@ impl Recordings {
                 chat_session_id: chat_session_id.to_string(),
                 project_root,
                 tap,
+                turns,
             },
         );
     }
@@ -50,19 +54,18 @@ impl Recordings {
         worktree_path: Option<String>,
         intended_branch: Option<String>,
     ) -> Result<(), LocalChatSessionError> {
-        let (chat_session_id, project_root, tap) = {
-            let live = self.lock();
-            let recording = live.get(backend_session_id).ok_or_else(|| {
-                LocalChatSessionError::SessionNotFound(backend_session_id.to_string())
-            })?;
-            (
-                recording.chat_session_id.clone(),
-                recording.project_root.clone(),
-                recording.tap.clone(),
-            )
-        };
+        let recording = self.lock().get(backend_session_id).cloned();
+        let Recording {
+            chat_session_id,
+            project_root,
+            tap,
+            turns,
+        } = recording.ok_or_else(|| {
+            LocalChatSessionError::SessionNotFound(backend_session_id.to_string())
+        })?;
         let Some(worktree_path) = worktree_path else {
             log::info!("[LOCAL_CHAT] recording cleared for session {backend_session_id}");
+            turns.work_in(None);
             tap.stop();
             return Ok(());
         };
@@ -81,6 +84,7 @@ impl Recordings {
                 return Err(LocalChatSessionError::InvalidRecordingWorktree(error));
             }
         };
+        turns.work_in(Some(worktree.clone()));
         if tap.targets(&worktree, intended_branch.as_deref()) {
             log::info!(
                 "[LOCAL_CHAT] recording already targets {} for session {backend_session_id}",

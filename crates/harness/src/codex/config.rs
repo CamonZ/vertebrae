@@ -19,6 +19,8 @@ enum SandboxPolicy {
     #[default]
     Inherited,
     ReadOnly,
+    /// Files in the working directory may change, and nothing is asked.
+    Files,
     Writable(PermissionMode),
     Turn(PermissionMode),
 }
@@ -39,13 +41,22 @@ impl CodexPermissionConfig {
         self.policy = SandboxPolicy::ReadOnly;
     }
 
+    pub fn restrict_to_files(&mut self) {
+        self.policy = SandboxPolicy::Files;
+    }
+
     pub fn apply_to_params(&self, params: &mut Value) {
         match &self.policy {
             SandboxPolicy::Inherited => {}
-            SandboxPolicy::ReadOnly => {
+            SandboxPolicy::ReadOnly | SandboxPolicy::Files => {
+                let sandbox = if self.policy == SandboxPolicy::Files {
+                    "workspaceWrite"
+                } else {
+                    "readOnly"
+                };
                 params["approvalPolicy"] = json!("never");
                 params["approvalsReviewer"] = json!("user");
-                params["sandboxPolicy"] = json!({"type":"readOnly"});
+                params["sandboxPolicy"] = json!({"type":sandbox});
             }
             SandboxPolicy::Writable(mode) | SandboxPolicy::Turn(mode) => {
                 let (approval, reviewer, profile, sandbox) = match mode {
@@ -82,6 +93,7 @@ impl CodexPermissionConfig {
     pub fn turn_override(&self, mode: &PermissionMode) -> Self {
         let policy = match self.policy {
             SandboxPolicy::ReadOnly => SandboxPolicy::ReadOnly,
+            SandboxPolicy::Files => SandboxPolicy::Files,
             SandboxPolicy::Inherited | SandboxPolicy::Writable(_) | SandboxPolicy::Turn(_) => {
                 SandboxPolicy::Turn(mode.clone())
             }
@@ -319,10 +331,17 @@ mod discussion_tests {
     }
 
     #[test]
-    fn read_only_policy_cannot_be_escalated_by_a_turn() {
-        let mut permission = CodexPermissionConfig::default();
-        permission.restrict_to_read_only();
+    fn a_locked_policy_cannot_be_escalated_by_a_turn() {
+        let mut read_only = CodexPermissionConfig::default();
+        read_only.restrict_to_read_only();
+        let mut files = CodexPermissionConfig::default();
+        files.restrict_to_files();
 
+        never_escalates(&read_only, "readOnly");
+        never_escalates(&files, "workspaceWrite");
+    }
+
+    fn never_escalates(permission: &CodexPermissionConfig, sandbox: &str) {
         for mode in [
             PermissionMode::BypassPermissions,
             PermissionMode::Auto,
@@ -335,7 +354,7 @@ mod discussion_tests {
             let mut params = json!({});
             locked.apply_to_params(&mut params);
 
-            assert_eq!(params["sandboxPolicy"], json!({"type": "readOnly"}));
+            assert_eq!(params["sandboxPolicy"], json!({"type": sandbox}));
             assert_eq!(params["approvalPolicy"], "never");
             assert!(params.get("permissions").is_none());
         }

@@ -196,6 +196,8 @@ export const CHANGES_THREAD_STEP_CODES: Readonly<Partial<Record<string, -1 | 1>>
 export const GITHUB_THREAD_DISCUSS_KEY = "c";
 export const DISCUSSION_ASK_SHORTCUT = def(["meta"], ["Enter"], "↵", "Ask follow-up");
 export const DISCUSSION_SEND_SHORTCUT = def(["meta", "shift"], ["Enter"], "↵", "Send to main chat");
+/** In a review, which has no main chat to send to. */
+export const DISCUSSION_EDIT_SHORTCUT = def(["meta", "shift"], ["Enter"], "↵", "Edit code");
 export const DISCUSSION_COLLAPSE_SHORTCUT = def(["meta", "shift"], ["e", "E"], "E", "Collapse or expand earlier turns");
 export const TRANSCRIPT_COMMENT_SHORTCUT = def(["meta"], ["Enter"], "↵", "Comment on selection (assistant text)");
 

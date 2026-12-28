@@ -89,8 +89,8 @@ use vertebrae_worktree_changes::{
 use crate::host::WorkflowHostState;
 use crate::reviews::{
     BranchPrs, BranchReview, BranchReviewChanged, BranchReviewDetail, BranchStanding, BranchUpdate,
-    OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, ReviewReport, SyncBranch,
-    WorktreeRemoval,
+    EditUndo, OpenReviewRequest, ReviewBranches, ReviewChanges, ReviewDiscussion, ReviewReport,
+    SyncBranch, WorktreeRemoval,
 };
 pub use crate::story_run::DiscussionModelDto;
 
@@ -1515,6 +1515,20 @@ pub enum LocalServerRequest {
     DeleteReviewDiscussion {
         discussion_id: String,
     },
+    /// What an edit asked for in a discussion changed.
+    GetReviewEditChanges {
+        edit_id: String,
+    },
+    /// Take back what an edit changed; refused when those lines changed since.
+    UndoReviewEdit {
+        edit_id: String,
+    },
+    /// Start a discussion on a finding's code, to be edited in. The finding is
+    /// fixed once an edit there changed something.
+    FixReviewFinding {
+        review_id: String,
+        finding_id: String,
+    },
     /// Take in what a source found wrong with a revision, whole or not at
     /// all.
     ReportReviewFindings {
@@ -1677,6 +1691,7 @@ pub enum LocalServerResult {
     BranchReviewDetail(Box<BranchReviewDetail>),
     ReviewChanges(Box<ReviewChanges>),
     ReviewDiscussion(Box<ReviewDiscussion>),
+    EditUndo(EditUndo),
     ReportedFindings(ReportedFindings),
     WorktreeRemoval(WorktreeRemoval),
     BranchPrs(BranchPrs),

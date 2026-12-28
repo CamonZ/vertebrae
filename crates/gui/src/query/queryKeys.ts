@@ -192,6 +192,8 @@ export const queryKeys = {
   /** A revision never changes, so nothing invalidates its changes. */
   reviewChanges: (revisionId: string) =>
     ["reviewChanges", revisionId] as const,
+  /** Nor does what an edit changed. */
+  reviewEditChanges: (editId: string) => ["reviewEditChanges", editId] as const,
   /** Gate fields derived by Rust from an `output_schema`, keyed by its JSON. */
   gateFields: (schemaJson: string) => ["gateFields", schemaJson] as const,
   humanInputDrafts: {

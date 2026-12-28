@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useMutation } from "@tanstack/react-query";
 import type { FindingKind, FindingSeverity, FindingStatus, PlacedFinding } from "../../bindings";
 import { Badge } from "../../components/atoms/Badge";
 import { Button } from "../../components/atoms/Button";
@@ -6,6 +7,7 @@ import { Input } from "../../components/atoms/Input";
 import { MarkdownContent } from "../../components/shared/MarkdownContent";
 import { useKeepFocus } from "../../hooks/useKeepFocus";
 import { isOpen, lineOf } from "./findings";
+import { FixFindingContext } from "./ReviewDiscussions";
 import { useFindingStatus } from "./useFindingStatus";
 import "../../components/ChatWindow/workspace/githubReview/githubReview.css";
 import "./findings.css";
@@ -97,8 +99,29 @@ function DismissForm({ isSaving, onDismiss, onCancel }: { isSaving: boolean; onD
   );
 }
 
-/** What a person can do with a finding: dismiss it, saying why, or reopen it. */
-function Actions({ reviewId, placed }: { reviewId: string; placed: PlacedFinding }) {
+/** Has an agent fix a finding, in a discussion on its code. */
+function FixButton({ findingId, onStarted }: { findingId: string; onStarted: (() => void) | undefined }) {
+  const start = useContext(FixFindingContext);
+  const fix = useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      const refused = await start?.(findingId);
+      if (refused) throw new Error(refused);
+    },
+    onSuccess: () => { onStarted?.(); },
+  });
+  if (!start) return null;
+
+  return (
+    <>
+      <Button size="sm" variant="secondary" title="Lets the agent change the code" disabled={fix.isPending} onClick={() => { fix.mutate(); }}>Fix</Button>
+      {fix.error && <p role="alert" className="review-finding-refused">{fix.error.message}</p>}
+    </>
+  );
+}
+
+/** What a person can do with a finding: have it fixed, dismiss it, saying why, or reopen it. */
+function Actions({ reviewId, placed, canFix, onFix }: { reviewId: string; placed: PlacedFinding; canFix: boolean; onFix?: (() => void) | undefined }) {
   const [form, setForm] = useState<"unopened" | "open" | "cancelled">("unopened");
   const change = useFindingStatus(reviewId, placed.finding.id);
   const isDismissing = isOpen(placed) && form === "open";
@@ -121,6 +144,7 @@ function Actions({ reviewId, placed }: { reviewId: string; placed: PlacedFinding
         />
       ) : (
         <div className="review-finding-actions">
+          {isOpen(placed) && canFix && <FixButton findingId={placed.finding.id} onStarted={onFix} />}
           {isOpen(placed) ? (
             <Button key="dismiss" size="sm" variant="secondary" autoFocus={form === "cancelled"} onClick={() => { setForm("open"); }}>Dismiss</Button>
           ) : (
@@ -172,7 +196,7 @@ export function FindingCard({ reviewId, placed, onFocusLost }: FindingProps) {
         <h4>{title}</h4>
         <Facts placed={placed} />
       </div>
-      <Actions reviewId={reviewId} placed={placed} />
+      <Actions reviewId={reviewId} placed={placed} canFix />
     </article>
   );
 }
@@ -210,7 +234,7 @@ export function FindingRow({ reviewId, placed, onFocusLost, onOpen }: FindingPro
               <Facts placed={placed} />
               <p className="review-meta">{originOf(placed)}</p>
             </div>
-            <Actions reviewId={reviewId} placed={placed} />
+            <Actions reviewId={reviewId} placed={placed} canFix={onOpen !== null} onFix={onOpen ?? undefined} />
           </div>
         )}
       </article>

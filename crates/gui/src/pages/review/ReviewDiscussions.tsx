@@ -1,4 +1,5 @@
 import {
+  createContext,
   useCallback,
   useEffect,
   useMemo,
@@ -7,7 +8,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { commands, type BranchReviewDetail } from "../../bindings";
+import {
+  commands,
+  type BranchReviewDetail,
+  type ReviewDiscussion,
+} from "../../bindings";
 import type { CodeSelection } from "../../components/ChatWindow/selectionDiscussions";
 import {
   cancelDiscussionTurn,
@@ -26,24 +31,20 @@ import {
   DiffReviewContext,
   type DiffReviewValue,
 } from "../../components/thread/toolChange/DiffReviewContext";
-import { useDiscussionModel } from "../../hooks/useDiscussionModel";
 import { unwrapCommand } from "../../query";
 import { errorMessage } from "../../query/commandResult";
 import { lookupChat } from "../../stores/chatStore";
-import type { DiscussionModel } from "../../utils/inlineDiscussionModel";
-import {
-  sessionProviderId,
-  useLocalChatDefaultsStore,
-} from "../../utils/localChatDefaults";
-import { DEFAULT_LOCAL_CHAT_HARNESS } from "../../utils/localChatIndex";
 import { anchorOf, revisionSnapshot, threadOf } from "./discussionPlaces";
+import { DiscussionEdits, underWay } from "./DiscussionEdits";
 import {
-  askDiscussion,
   discussionsOf,
   forgetDiscussion,
+  sendToDiscussion,
   syncDiscussions,
+  type Mode,
 } from "./discussionSessions";
 import type { Revision } from "./revision";
+import { useAskModel } from "./useAskModel";
 
 const nothing = () => undefined;
 
@@ -70,48 +71,13 @@ const LINES_ONLY = {
   unlink: () => Promise.resolve(),
 } satisfies Partial<DiscussionActions>;
 
-/** What an ask runs on: the inline discussion choice, else what a new chat would. */
-function useAskModel(
-  wanted: boolean,
-  branch: string,
-  checkedOut: boolean
-): DiscussionModel {
-  const { defaultProvider, defaults } = useLocalChatDefaultsStore();
-  const harness = defaultProvider?.harness ?? DEFAULT_LOCAL_CHAT_HARNESS;
-  const providerId = sessionProviderId({
-    harness,
-    providerId: defaultProvider?.id ?? null,
-  });
-  const { modelId, reasoningEffort, speedTier, personality } =
-    defaults[providerId] ?? {};
-  const model = useDiscussionModel(
-    {
-      harness,
-      providerId,
-      modelId: modelId ?? null,
-      reasoningEffort: reasoningEffort ?? null,
-      speedTier: speedTier ?? null,
-      personality: personality ?? null,
-    },
-    wanted
-  );
-
-  return useMemo(() => {
-    const refuse = (error: string): DiscussionModel => ({
-      label: model.label,
-      error,
-      want: model.want,
-      ready: () => Promise.resolve({ label: model.label, error }),
-    });
-    if (!checkedOut)
-      return refuse(`${branch} is not checked out. Check it out to ask.`);
-    if (model.error === null && model.harness === "acp")
-      return refuse(
-        "This provider cannot be kept from changing code. Open Settings → Diffs & code editor → Inline discussions to choose Claude or Codex."
-      );
-    return model;
-  }, [model, branch, checkedOut]);
-}
+/**
+ * Has an agent fix a finding, in a discussion that opens on its code. Resolves
+ * to why it was not started, or null.
+ */
+export const FixFindingContext = createContext<
+  ((findingId: string) => Promise<string | null>) | null
+>(null);
 
 /**
  * Lets the diff inside ask about its lines, in discussions the review owns.
@@ -166,14 +132,14 @@ export function ReviewDiscussions({
   const starting = useRef(false);
 
   const send = useCallback(
-    async (id: string, text: string) => {
+    async (id: string, text: string, mode: Mode) => {
       const choice = await latest.current.model.ready();
       const {
         checkout: at,
         revision: { root },
       } = latest.current;
       if (choice.error !== null || !at) return;
-      await askDiscussion(id, text, choice, at, {
+      await sendToDiscussion(id, text, mode, choice, at, {
         reviewId,
         projectPath: root,
       });
@@ -181,13 +147,30 @@ export function ReviewDiscussions({
     [reviewId]
   );
 
+  const deliver = useCallback(
+    (id: string, text: string, mode: Mode) => {
+      void send(id, text, mode).catch((failed: unknown) => {
+        setError(errorMessage(failed));
+      });
+    },
+    [send]
+  );
+
+  /** Opens a discussion the daemon started, and sends what it is about. */
+  const open = useCallback(
+    (started: ReviewDiscussion, mode: Mode) => {
+      const { id, question } = started.discussion;
+      controller.restore([threadOf(started, latest.current.snapshot)]);
+      controller.reopen(id);
+      setFocusRequest(id);
+      deliver(id, question, mode);
+    },
+    [controller, deliver]
+  );
+
   const start = useCallback(
-    async (selection: CodeSelection, question: string) => {
-      const {
-        revision: { steps },
-        snapshot: shown,
-      } = latest.current;
-      const anchor = anchorOf(selection, steps);
+    async (selection: CodeSelection, question: string, mode: Mode) => {
+      const anchor = anchorOf(selection, latest.current.revision.steps);
       if (!anchor || !question.trim() || starting.current) return false;
       starting.current = true;
       setError(null);
@@ -195,13 +178,7 @@ export function ReviewDiscussions({
         const started = await unwrapCommand(
           commands.startReviewDiscussion(reviewId, anchor, question)
         );
-        const { id } = started.discussion;
-        controller.restore([threadOf(started, shown)]);
-        controller.reopen(id);
-        setFocusRequest(id);
-        void send(id, question).catch((failed: unknown) => {
-          setError(errorMessage(failed));
-        });
+        open(started, mode);
         return true;
       } catch (failed) {
         setError(errorMessage(failed));
@@ -210,7 +187,25 @@ export function ReviewDiscussions({
         starting.current = false;
       }
     },
-    [controller, reviewId, send]
+    [reviewId, open]
+  );
+
+  const fix = useCallback(
+    async (findingId: string) => {
+      // Refused here, so that no discussion is left without an edit.
+      const choice = await latest.current.model.ready();
+      if (choice.error !== null) return choice.error;
+      try {
+        open(
+          await unwrapCommand(commands.fixReviewFinding(reviewId, findingId)),
+          "edit"
+        );
+        return null;
+      } catch (failed) {
+        return errorMessage(failed);
+      }
+    },
+    [reviewId, open]
   );
 
   const actions = useMemo<DiscussionActions>(
@@ -220,7 +215,13 @@ export function ReviewDiscussions({
       select: (anchor) => {
         controller.select(anchor);
       },
-      discuss: (anchor, question) => start(anchor, question),
+      discuss: (anchor, question) => start(anchor, question, "ask"),
+      editing: {
+        start: (anchor, request) => start(anchor, request, "edit"),
+        ask: (id, request) => {
+          deliver(id, request, "edit");
+        },
+      },
       reopen: (id, options) => {
         controller.reopen(id);
         setFocusRequest(id && options?.focus ? id : null);
@@ -228,9 +229,7 @@ export function ReviewDiscussions({
           refreshDiscussionSession(id);
       },
       send: (id, text) => {
-        void send(id, text).catch((failed: unknown) => {
-          setError(errorMessage(failed));
-        });
+        deliver(id, text, "ask");
       },
       cancel: (id) => {
         cancelDiscussionTurn(controller, id);
@@ -257,6 +256,10 @@ export function ReviewDiscussions({
       focusTaken: (id) => {
         setFocusRequest((asked) => (asked === id ? null : asked));
       },
+      focusLeft: (id) => {
+        // An edit moves its discussion when it changes the lines it is on.
+        if (controller.getSnapshot().activeId === id) setFocusRequest(id);
+      },
       revealed: (nonce) => {
         controller.revealed(nonce);
       },
@@ -265,7 +268,7 @@ export function ReviewDiscussions({
         controller.setDraft(id, draft);
       },
     }),
-    [controller, send, start]
+    [controller, deliver, start]
   );
 
   const value = useMemo<DiscussionValue>(
@@ -275,8 +278,17 @@ export function ReviewDiscussions({
       collapsed,
       focusRequest,
       anchorError: error,
+      editsOf: (id) => {
+        const edits =
+          discussions.find(({ discussion }) => discussion.id === id)?.edits ??
+          [];
+        return {
+          underWay: underWay(edits),
+          made: <DiscussionEdits reviewId={reviewId} edits={edits} />,
+        };
+      },
     }),
-    [state, actions, collapsed, focusRequest, error]
+    [state, actions, collapsed, focusRequest, error, discussions, reviewId]
   );
   const diff = useMemo<DiffReviewValue>(
     () => ({ ...NO_COMMENTS, worktree: snapshot }),
@@ -294,7 +306,9 @@ export function ReviewDiscussions({
               value={state.selection}
             >
               <SelectionDiscussionContext.Provider value={value}>
-                {children}
+                <FixFindingContext.Provider value={fix}>
+                  {children}
+                </FixFindingContext.Provider>
               </SelectionDiscussionContext.Provider>
             </SelectionDiscussionSelectionContext.Provider>
           </SelectionDiscussionAnchorsContext.Provider>

@@ -1,4 +1,4 @@
-import { optionalPhase, phaseOf } from "../chat/chatSession";
+import { isReviewEdit, optionalPhase, phaseOf } from "../chat/chatSession";
 import { useUIStore } from "../stores/uiStore";
 import { commands } from "../bindings";
 import type { CreateLocalChatSessionInput, PermissionMode } from "../bindings";
@@ -19,6 +19,7 @@ function optionalSessionLaunchFields(
       : {}),
     ...(session.providerId ? { provider_id: session.providerId } : {}),
     ...(session.discussion ? { discussion: true } : {}),
+    ...(isReviewEdit(session) ? { edit: true } : {}),
     ...(session.gate?.project_id ? { project_id: session.gate.project_id } : {}),
     // A gate that no longer waits would fail validation; the chat resumes
     // unbound and re-entry rebinds it live.

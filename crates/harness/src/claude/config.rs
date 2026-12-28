@@ -29,6 +29,10 @@ pub(crate) const CLAUDE_REASONING_EFFORTS: &[&str] =
 /// working directory and never change state.
 pub(crate) const CLAUDE_READ_ONLY_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
 
+/// What a run that may change files has besides: its commands could change
+/// what nobody sees, so it has none.
+const CLAUDE_FILE_TOOLS: &[&str] = &["Edit", "Write"];
+
 pub(crate) fn claude_model_supports_fast_mode(model: &str) -> bool {
     if model == "claude-opus-5-6" || model.starts_with("claude-opus-5-6-") {
         return false;
@@ -338,10 +342,21 @@ impl ClaudeProviderConfig {
     /// Without a permission prompt tool, Claude denies any request that needs
     /// approval, so reads stay inside the working directory.
     pub fn restrict_to_read_only(&mut self) {
+        self.lock_down(CLAUDE_READ_ONLY_TOOLS.join(","), PermissionMode::Default);
+    }
+
+    /// Like [`Self::restrict_to_read_only`], and files in the working
+    /// directory may be changed without asking. Changes elsewhere are denied.
+    pub fn restrict_to_files(&mut self) {
+        let tools = [CLAUDE_READ_ONLY_TOOLS, CLAUDE_FILE_TOOLS].concat();
+        self.lock_down(tools.join(","), PermissionMode::AcceptEdits);
+    }
+
+    fn lock_down(&mut self, tools: String, mode: PermissionMode) {
         let settings = json!({"disableAllHooks": true}).to_string();
         let arguments = [
             "--tools".into(),
-            CLAUDE_READ_ONLY_TOOLS.join(","),
+            tools,
             "--safe-mode".into(),
             "--setting-sources".into(),
             "".into(),
@@ -353,7 +368,7 @@ impl ClaudeProviderConfig {
         self.prelude.settings_path = None;
         self.mcp_policy = ClaudeMcpPolicy::Disabled;
         self.permission_prompt_tool = None;
-        self.permission_mode = Some(vertebrae_core::PermissionMode::Default);
+        self.permission_mode = Some(mode);
         self.plugin_roots.clear();
         self.installed_skills_roots.clear();
         self.agent_paths.clear();
@@ -386,7 +401,7 @@ impl ClaudeProviderConfig {
         let program = self.resolve_executable()?;
         let mut args = Vec::new();
         let declares_mcp_servers = self.append_settings_and_prelude(request, &mut args);
-        append_persistent_stream_args(mode, request.read_only, &mut args);
+        append_persistent_stream_args(mode, request.locked_down(), &mut args);
         args.extend(
             self.mcp_policy
                 .cli_args(self.mcp_config.as_ref(), declares_mcp_servers),
@@ -498,7 +513,7 @@ fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
 
 fn append_persistent_stream_args(
     mode: ClaudeLaunchMode<'_>,
-    read_only: bool,
+    locked_down: bool,
     args: &mut Vec<String>,
 ) {
     if matches!(mode, ClaudeLaunchMode::OneShot { .. }) {
@@ -514,7 +529,7 @@ fn append_persistent_stream_args(
         "--include-partial-messages".into(),
         "--replay-user-messages".into(),
     ]);
-    if !read_only {
+    if !locked_down {
         args.push("--allow-dangerously-skip-permissions".into());
     }
 }

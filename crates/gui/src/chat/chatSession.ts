@@ -200,6 +200,8 @@ export function phaseActivity(p: SessionPhase) {
 export interface ReviewDiscussionBinding {
   reviewId: string;
   worktreePath: string | null;
+  /** Its backend session is for one edit of the code; else it only reads. */
+  edit?: true;
   parentChatId?: never;
   reviewThreadId?: never;
 }
@@ -209,6 +211,10 @@ export type DiscussionBinding = LocalChatDiscussionBinding | ReviewDiscussionBin
 
 export const isReviewDiscussion = ({ discussion }: Pick<ChatSession, "discussion">): boolean =>
   discussion !== undefined && "reviewId" in discussion;
+
+/** Its agent may change the review's code, for the one turn it is started with. */
+export const isReviewEdit = ({ discussion }: Pick<ChatSession, "discussion">): boolean =>
+  discussion !== undefined && "reviewId" in discussion && discussion.edit === true;
 
 export interface ChatSession {
   /** Absent only on legacy snapshots before hydration. Flat runtime fields are accepted only from legacy snapshots. */

@@ -15,8 +15,8 @@ use vertebrae_worktree_changes::chunks::ChangeChunk;
 
 use super::diagrams::{Diagram, Numbers};
 use super::{
-    ChapterOutline, NewChapter, ReviewStoryAmendment, ReviewStoryDraft, StoryHunk, StoryOutline,
-    ToldHunk,
+    ChapterOutline, NewChapter, PlacedRef, ReviewStoryAmendment, ReviewStoryDraft, StoryHunk,
+    StoryOutline, ToldHunk,
 };
 
 /// A review's story as kept, told of the chunks of one revision.
@@ -494,6 +494,60 @@ impl Fit {
             diagrams,
             ..self.story
         }
+    }
+}
+
+impl Story {
+    /// This story of `story_of` as one of `now`, which an edit whose reason is
+    /// known made out of `seen`. What it changed keeps its place and its
+    /// reason. What it added is told for `reason`, in the chapter of the
+    /// nearest change of the same file, or in the last.
+    ///
+    /// `None` when the story was stale on `seen`: it stays as it is.
+    pub fn after_edit(
+        self,
+        story_of: &[ChangeChunk],
+        seen: &[ChangeChunk],
+        now: &[ChangeChunk],
+        reason: &str,
+    ) -> Option<Self> {
+        if self.place(story_of, seen).staleness().is_some() {
+            return None;
+        }
+        let mut placement = self.place(story_of, now);
+        for chunk in placement.chapters.iter_mut().flat_map(|c| &mut c.chunks) {
+            chunk.changed = false;
+        }
+
+        let last = count(placement.chapters.len().saturating_sub(1));
+        let refs = placement.new.iter().enumerate().map(|(index, &chunk)| {
+            let path = &now[chunk as usize].path;
+            let near = placement
+                .chapters
+                .iter()
+                .enumerate()
+                .flat_map(|(at, chapter)| chapter.chunks.iter().map(move |told| (at, told.chunk)))
+                .filter(|(_, told)| now[*told as usize].path == *path)
+                .min_by_key(|(_, told)| told.abs_diff(chunk));
+
+            PlacedRef {
+                hunk: hunk_id(index),
+                chapter: near.map_or(last, |(at, _)| count(at)),
+                why: reason.to_owned(),
+            }
+        });
+        let refs: Vec<_> = refs.collect();
+        let chapters = placement.chapters.is_empty() && !refs.is_empty();
+        let chapters = chapters.then(|| NewChapter {
+            title: "Changed in a discussion".to_owned(),
+            summary: String::new(),
+        });
+        let amendment = ReviewStoryAmendment {
+            chapters: chapters.into_iter().collect(),
+            refs,
+        };
+
+        Some(Fit::new(self, placement).apply(amendment, now))
     }
 }
 

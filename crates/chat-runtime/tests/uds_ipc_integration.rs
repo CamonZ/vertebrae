@@ -230,6 +230,7 @@ fn create_session_input(session_id: &str, working_dir: &Path) -> CreateLocalChat
         initial_prompt: None,
         gate: None,
         review: None,
+        edit: false,
         discussion: false,
     }
 }

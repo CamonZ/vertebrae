@@ -2,17 +2,26 @@ use super::{
     shared::{LocalChatControlSink, LocalChatHarnessEventSink},
     Error, Input, Policy, Provider, Runtime, Settings,
 };
-use crate::{permissions::PermissionBridge, LocalChatProviderSelection};
+use crate::{
+    permissions::PermissionBridge, worktree_turns::EditOutcome, LocalChatProviderSelection,
+};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, Weak,
+    },
 };
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::{
+    sync::{oneshot, Notify},
+    task::JoinHandle,
+};
 use tracing::Instrument;
 use vertebrae_core::{
     session::{
-        HarnessError, HarnessRuntime, RequestConfig, SendTurnRequest, SessionHandle, SessionMode,
-        SpeedTier, StartSessionRequest, TurnHandle, TurnId, TurnSettings,
+        CompletionStatus, HarnessError, HarnessRuntime, RequestConfig, SendTurnRequest,
+        SessionHandle, SessionMode, SpeedTier, StartSessionRequest, TurnHandle, TurnId,
+        TurnOutcome, TurnSettings,
     },
     AgentConfig, ProviderId,
 };
@@ -67,7 +76,8 @@ impl Launch {
     ) -> Result<Self, Error> {
         config.speed_tier = input.speed_tier.as_deref().and_then(SpeedTier::parse);
         config.developer_instructions = Some(input.developer_instructions());
-        config.read_only = input.ask.is_some();
+        config.read_only = input.ask.as_ref().is_some_and(|ask| !ask.edit);
+        config.files_only = input.ask.as_ref().is_some_and(|ask| ask.edit);
         config.working_directory = config
             .working_directory
             .or_else(|| input.working_dir.as_ref().map(Into::into));
@@ -129,6 +139,32 @@ struct Flight {
     task: JoinHandle<()>,
     _release: Option<oneshot::Sender<()>>,
     handle: Option<Arc<dyn TurnHandle>>,
+    /// Gives the turn up while it waits for another to stop changing files.
+    stop: Arc<Notify>,
+    waiting: Arc<AtomicBool>,
+}
+
+/// What a turn passes before it is given to the provider.
+struct Gate {
+    accepted: Option<oneshot::Sender<Result<(), Error>>>,
+    stop: Arc<Notify>,
+    waiting: Arc<AtomicBool>,
+}
+
+const WAITS_FOR_EDIT: &str =
+    "A discussion is changing this branch's files. This message is sent when it is done.";
+
+fn edit_outcome(outcome: TurnOutcome) -> EditOutcome {
+    match outcome.status {
+        CompletionStatus::Completed => EditOutcome::Done,
+        CompletionStatus::Interrupted | CompletionStatus::Cancelled => EditOutcome::Stopped,
+        CompletionStatus::Failed => EditOutcome::Failed(
+            outcome
+                .error
+                .or(outcome.result_text)
+                .unwrap_or_else(|| "The agent stopped with an error".into()),
+        ),
+    }
 }
 
 pub(crate) struct InteractiveSession {
@@ -142,7 +178,7 @@ pub(crate) struct InteractiveSession {
     observer: std::sync::OnceLock<Box<dyn SessionObserver>>,
     provider: Option<LocalChatProviderSelection>,
     /// No turn may choose a permission mode.
-    read_only: bool,
+    fixed_permissions: bool,
 }
 
 impl Sessions {
@@ -171,7 +207,7 @@ impl Sessions {
             Opening {
                 id,
                 provider: input.provider.clone(),
-                read_only: input.ask.is_some(),
+                fixed_permissions: input.ask.is_some(),
             },
             runtime,
             policy,
@@ -187,7 +223,7 @@ impl Sessions {
 struct Opening<'a> {
     id: &'a str,
     provider: Option<LocalChatProviderSelection>,
-    read_only: bool,
+    fixed_permissions: bool,
 }
 
 impl InteractiveSession {
@@ -195,7 +231,7 @@ impl InteractiveSession {
         Opening {
             id,
             provider,
-            read_only,
+            fixed_permissions,
         }: Opening<'_>,
         runtime: &Runtime,
         policy: &'static Policy,
@@ -205,7 +241,7 @@ impl InteractiveSession {
             registry,
             policy,
             provider,
-            read_only,
+            fixed_permissions,
             slot: Mutex::new(SessionSlot::Reserved),
             turn: Mutex::default(),
             events: Arc::new(LocalChatHarnessEventSink::attached(
@@ -226,7 +262,7 @@ impl InteractiveSession {
             Opening {
                 id,
                 provider: None,
-                read_only: false,
+                fixed_permissions: false,
             },
             runtime,
             &super::claude::ClaudeLocalChatHarness::POLICY,
@@ -394,6 +430,7 @@ impl InteractiveSession {
         if let Some(flight) = lock(&self.turn).take() {
             flight.task.abort();
         }
+        self.runtime.turn_hold.end(EditOutcome::Stopped);
 
         self.deny();
         if let Some(observer) = self.observer.get() {
@@ -490,6 +527,15 @@ impl InteractiveSession {
             "Turn interrupted",
         );
 
+        let waiting = lock(&self.turn)
+            .as_ref()
+            .filter(|flight| flight.waiting.load(Ordering::Acquire))
+            .map(|flight| flight.stop.clone());
+        if let Some(stop) = waiting {
+            stop.notify_one();
+            return Ok(());
+        }
+
         let turn = self.active_turn();
         if turn.is_none() && expected.is_some() {
             if let Some(error) = self.policy.missing_turn_error {
@@ -507,7 +553,7 @@ impl InteractiveSession {
     }
 
     fn turn_settings(&self, mut settings: Settings) -> Result<TurnSettings, Error> {
-        if self.read_only {
+        if self.fixed_permissions {
             settings.permission_mode = None;
         }
         let custom = self.provider.as_ref().map(|p| {
@@ -562,12 +608,20 @@ impl InteractiveSession {
                 .filter(|owner| owner.harness_kind() == crate::LocalChatHarnessKind::Claude)
                 .and_then(|owner| owner.bind_turn(request.turn_id.as_str()));
             let accepted = (!self.policy.background_send).then_some(tx);
-            let job = self.clone().submit(handle.clone(), request, accepted);
+            let (stop, waiting) = (Arc::<Notify>::default(), Arc::<AtomicBool>::default());
+            let gate = Gate {
+                accepted,
+                stop: stop.clone(),
+                waiting: waiting.clone(),
+            };
+            let job = self.clone().submit(handle.clone(), request, gate);
             let task = tokio::spawn(job);
             *turn = Some(Flight {
                 task,
                 handle: None,
                 _release: release,
+                stop,
+                waiting,
             });
         }
 
@@ -578,13 +632,66 @@ impl InteractiveSession {
             .map_err(|_| Error::SendFailed("Session closed while sending turn".into()))?
     }
 
+    /// Wait until the turn may change files. One that has to is accepted
+    /// already, and can be stopped. False when it is not to run.
+    async fn may_change_files(&self, id: &TurnId, gate: &mut Gate) -> bool {
+        let Gate {
+            accepted,
+            stop,
+            waiting,
+        } = gate;
+        let hold = &self.runtime.turn_hold;
+        let mut waits = || {
+            waiting.store(true, Ordering::Release);
+            if let Some(tx) = accepted.take() {
+                let _ = tx.send(Ok(()));
+            }
+            // The review shows that an edit waits.
+            if !hold.edits() {
+                let _ = self.events.emit_warning(WAITS_FOR_EDIT);
+            }
+        };
+        let begun = tokio::select! {
+            begun = hold.begin(&mut waits) => Some(begun),
+            () = stop.notified() => None,
+        };
+        waiting.store(false, Ordering::Release);
+
+        match begun {
+            Some(Ok(())) => return true,
+            Some(Err(reason)) => {
+                lock(&self.turn).take();
+                hold.end(EditOutcome::Failed(reason.clone()));
+                self.refuse(accepted.take(), Error::SendFailed(reason));
+            }
+            None => {
+                lock(&self.turn).take();
+                hold.end(EditOutcome::Stopped);
+                let _ = self.events.emit_stopped(id);
+            }
+        }
+        false
+    }
+
+    fn refuse(&self, accepted: Option<oneshot::Sender<Result<(), Error>>>, error: Error) {
+        if let Some(tx) = accepted {
+            let _ = tx.send(Err(error));
+        } else {
+            let _ = self.events.emit_error(error.to_string());
+        }
+    }
+
     async fn submit(
         self: Arc<Self>,
         handle: Arc<dyn SessionHandle>,
         request: SendTurnRequest,
-        accepted: Option<oneshot::Sender<Result<(), Error>>>,
+        mut gate: Gate,
     ) {
         let id = request.turn_id.clone();
+        if !self.may_change_files(&id, &mut gate).await {
+            return;
+        }
+        let accepted = gate.accepted;
         let observer = self.observer.get();
         let span = observer.map_or_else(tracing::Span::none, |o| {
             o.trace(self.id(), &id, request.content.len())
@@ -610,11 +717,9 @@ impl InteractiveSession {
                 }
                 lock(&self.turn).take();
                 let error = failure(error, Error::SendFailed);
-                if let Some(tx) = accepted {
-                    let _ = tx.send(Err(error));
-                } else {
-                    let _ = self.events.emit_error(error.to_string());
-                }
+                let ended = EditOutcome::Failed(error.to_string());
+                self.runtime.turn_hold.end(ended);
+                self.refuse(accepted, error);
                 return;
             }
         };
@@ -626,13 +731,18 @@ impl InteractiveSession {
             let _ = tx.send(Ok(()));
         }
 
-        let status = match turn.await_outcome().await {
-            Ok(outcome) => super::shared::completion_status_name(&outcome.status),
+        let (status, ended) = match turn.await_outcome().await {
+            Ok(outcome) => (
+                super::shared::completion_status_name(&outcome.status),
+                edit_outcome(outcome),
+            ),
             Err(error) => {
-                let _ = self.events.emit_error(error.to_string());
-                "error"
+                let error = error.to_string();
+                let _ = self.events.emit_error(error.clone());
+                ("error", EditOutcome::Failed(error))
             }
         };
+        self.runtime.turn_hold.end(ended);
 
         if let Some(o) = observer {
             o.settled(&span, status);

@@ -329,6 +329,8 @@ fn thread_params(
     if request_config.read_only {
         // thread/start/resume use `sandbox`; turn/start uses sandboxPolicy.
         params["sandbox"] = json!("read-only");
+    } else if request_config.files_only {
+        params["sandbox"] = json!("workspace-write");
     }
 
     if let Some(thread_config) = thread_config(config, request_config) {
@@ -370,11 +372,11 @@ fn thread_config(
     request_config: &vertebrae_core::session::RequestConfig,
 ) -> Option<Value> {
     let mut table = serde_json::Map::new();
-    if request_config.read_only {
+    if request_config.locked_down() {
         table.insert("mcp_servers".into(), json!({}));
-        // The shell tool is how Codex reads files. The native read-only
-        // sandbox, with approvals disabled, rejects every write or network
-        // access it attempts; other tool families stay off.
+        // The shell tool is how Codex reads files. The native sandbox, with
+        // approvals disabled, rejects every network access and every write
+        // its policy does not allow; other tool families stay off.
         let features = json!({
             "shell_tool": true,
             "unified_exec": false,
@@ -667,6 +669,25 @@ mod tests {
         turn.apply_to_params(&mut params);
         assert_eq!(params["sandboxPolicy"], json!({"type":"readOnly"}));
         assert_eq!(params["approvalPolicy"], "never");
+    }
+
+    #[test]
+    fn a_thread_that_changes_files_differs_from_a_reading_one_only_in_its_sandbox() {
+        let request = |files_only: bool| vertebrae_core::session::RequestConfig {
+            read_only: !files_only,
+            files_only,
+            ..Default::default()
+        };
+        let mut reading = CodexProviderConfig::default();
+        reading.permission.restrict_to_read_only();
+        let mut changing = CodexProviderConfig::default();
+        changing.permission.restrict_to_files();
+
+        let mut expected = thread_params(&reading, &request(false));
+        expected["sandbox"] = json!("workspace-write");
+        expected["sandboxPolicy"] = json!({"type": "workspaceWrite"});
+
+        assert_eq!(thread_params(&changing, &request(true)), expected);
     }
 
     #[test]

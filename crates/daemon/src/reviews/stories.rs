@@ -27,7 +27,7 @@ use vertebrae_worktree_changes::checkouts::Checkouts;
 use vertebrae_worktree_changes::chunks::{ChangeChunk, chunks_with_text};
 
 use super::error::blocking;
-use super::{BranchReviewChange, ReviewError, ReviewService, known, timestamp, to_the_end};
+use super::{BranchReviewChange, ReviewError, ReviewService, edits, known, timestamp, to_the_end};
 use crate::story_run::{self, DiscussionModelDto, StoryRun};
 
 const INTERRUPTED: &str = "Writing was interrupted when Vertebrae stopped.";
@@ -363,6 +363,16 @@ impl ReviewService {
             }
         })
         .await;
+        // An edit may have come while it was written.
+        if let (Ok(true), Ok((review, _turn))) =
+            (&ended, self.in_turn(writing.review.id.clone()).await)
+        {
+            let store = self.store.clone();
+            let carried = blocking(move || edits::carry_story(&store, &review.id)).await;
+            if let Err(error) = carried {
+                tracing::warn!(%error, review = writing.review.id, "review story not brought along");
+            }
+        }
         self.writes.ended(&writing.review.id, &writing.id);
         match ended {
             Ok(true) => self.changed(&writing.review, BranchReviewChange::Updated),
@@ -457,7 +467,7 @@ impl ReviewService {
             },
             limits: LIMITS,
             ask: |question| {
-                (self.ask)(ModelRun {
+                (self.sessions.ask)(ModelRun {
                     working_dir: writing.working_dir.clone(),
                     model: writing.model.clone(),
                     question,

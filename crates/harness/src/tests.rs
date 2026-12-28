@@ -154,10 +154,10 @@ fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Launch policy: caller-supplied agent options can never widen the
-/// read-only Claude launch.
+/// Launch policy: caller-supplied agent options can never widen a Claude
+/// launch that only reads, or only changes files.
 #[hegel::test]
-fn read_only_claude_launch_policy_holds_for_generated_agent_configs(tc: hegel::TestCase) {
+fn locked_down_claude_launch_policy_holds_for_generated_agent_configs(tc: hegel::TestCase) {
     use hegel::generators as gs;
 
     let tool_names = [
@@ -218,8 +218,10 @@ fn read_only_claude_launch_policy_holds_for_generated_agent_configs(tc: hegel::T
     let resolved = factory
         .resolve_provider(Some(StepHarness::Claude), &agent)
         .unwrap();
+    let files_only = tc.draw(gs::booleans());
     let request = RequestConfig {
-        read_only: true,
+        read_only: !files_only,
+        files_only,
         working_directory: Some(directory.path().to_path_buf()),
         model: tc
             .draw(gs::optional(gs::sampled_from(&["opus", "sonnet"][..])))
@@ -255,9 +257,13 @@ fn read_only_claude_launch_policy_holds_for_generated_agent_configs(tc: hegel::T
     };
     let args = provider.command_spec(mode, &request).unwrap().args;
 
-    assert_eq!(flag_values(&args, "--tools"), ["Read,Grep,Glob"]);
+    let (tools, permission_mode) = match files_only {
+        true => ("Read,Grep,Glob,Edit,Write", "acceptEdits"),
+        false => ("Read,Grep,Glob", "default"),
+    };
+    assert_eq!(flag_values(&args, "--tools"), [tools]);
     assert_eq!(flag_values(&args, "--mcp-config"), [r#"{"mcpServers":{}}"#]);
-    assert_eq!(flag_values(&args, "--permission-mode"), ["default"]);
+    assert_eq!(flag_values(&args, "--permission-mode"), [permission_mode]);
     for absent in [
         "--allowed-tools",
         "--plugin-dir",
@@ -359,20 +365,22 @@ fn claude_connects_only_to_the_mcp_servers_its_policy_allows() {
 }
 
 #[test]
-fn read_only_policy_rejects_unsupported_harnesses_before_launch() {
+fn locked_down_policies_reject_unsupported_harnesses_before_launch() {
     let factory = HarnessRuntimeFactory::new(HarnessFactoryConfig::default());
-    let request_config = RequestConfig {
-        read_only: true,
-        ..Default::default()
-    };
-    let options = HarnessRuntimeOptions {
-        agent_config: AgentConfig::default(),
-        request_config,
-    };
+    for (read_only, files_only) in [(true, false), (false, true)] {
+        let options = HarnessRuntimeOptions {
+            agent_config: AgentConfig::default(),
+            request_config: RequestConfig {
+                read_only,
+                files_only,
+                ..Default::default()
+            },
+        };
 
-    let result = factory.create_for_harness(Some(StepHarness::Acp), options);
+        let result = factory.create_for_harness(Some(StepHarness::Acp), options);
 
-    assert!(matches!(result, Err(HarnessError::Unsupported(_))));
+        assert!(matches!(result, Err(HarnessError::Unsupported(_))));
+    }
 }
 
 #[test]

@@ -11,6 +11,7 @@
 mod branches;
 mod checkout;
 mod discussions;
+mod edits;
 mod error;
 mod findings;
 mod git;
@@ -20,7 +21,7 @@ mod stories;
 mod watcher;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use futures::future::BoxFuture;
@@ -31,8 +32,9 @@ use uuid::Uuid;
 use vertebrae_chat_intelligence::association::get_main_chat_worktree;
 use vertebrae_chat_runtime::store::{
     LocalChatStore, NewReview, NewReviewDiscussion, NewRevision, ReviewDiscussionAnchor,
-    ReviewRecord, ReviewRevision, new_review_discussion_id,
+    ReviewEditRecord, ReviewRecord, ReviewRevision, new_review_discussion_id,
 };
+use vertebrae_chat_runtime::worktree_turns::WorktreeTurns;
 use vertebrae_review_engine::review_story::ReviewStoryPr;
 use vertebrae_worktree_changes::capture::{self, Capture};
 use vertebrae_worktree_changes::checkouts::{self, Checkout, Checkouts};
@@ -44,6 +46,7 @@ use crate::config::ProjectEntry;
 
 pub use branches::{ReviewBranch, ReviewBranches};
 pub use discussions::ReviewDiscussion;
+pub use edits::{EditUndo, ReviewEdit};
 pub use error::ReviewError;
 use error::blocking;
 pub use findings::{PlacedFinding, ReviewReport};
@@ -61,6 +64,8 @@ pub const EVENT_CAPACITY: usize = 128;
 const REPLACED_KEPT: TimeDelta = TimeDelta::hours(2);
 /// Uncommitted paths named when a removal is refused.
 const PATHS_NAMED: usize = 20;
+
+const EDIT_RUNS: &str = "An edit asked for in a discussion is changing its files.";
 
 /// Finds a configured project by its ID.
 pub type Projects = Arc<dyn Fn(&str) -> Option<ProjectEntry> + Send + Sync>;
@@ -191,13 +196,21 @@ pub enum BranchReviewChange {
     Deleted,
 }
 
+/// What reviews need of the sessions agents run in.
+pub struct Sessions {
+    pub end: EndConversation,
+    pub ask: AskModel,
+    pub turns: WorktreeTurns,
+}
+
 pub struct ReviewService {
     store: LocalChatStore,
     projects: Projects,
-    end_conversation: EndConversation,
+    sessions: Sessions,
     locks: Locks,
-    ask: AskModel,
     writes: Writes,
+    /// Edits the last daemon did not see the end of.
+    unsettled: Mutex<Vec<ReviewEditRecord>>,
     events: broadcast::Sender<BranchReviewChanged>,
 }
 
@@ -205,18 +218,21 @@ impl ReviewService {
     pub fn new(
         store: LocalChatStore,
         projects: Projects,
-        end_conversation: EndConversation,
-        ask: AskModel,
+        sessions: Sessions,
         events: broadcast::Sender<BranchReviewChanged>,
     ) -> Arc<Self> {
         stories::interrupt(&store);
+        let unsettled = store.unfinished_review_edits().unwrap_or_else(|error| {
+            tracing::warn!(%error, "interrupted edits not read");
+            Vec::new()
+        });
         Arc::new(Self {
             store,
             projects,
-            end_conversation,
+            sessions,
             locks: Locks::default(),
-            ask,
             writes: Writes::default(),
+            unsettled: Mutex::new(unsettled),
             events,
         })
     }
@@ -411,6 +427,10 @@ impl ReviewService {
         main: &Path,
         review: ReviewRecord,
     ) -> Result<ReviewRecord, ReviewError> {
+        // The one it ends with is made then.
+        if self.edit_runs(&review.id).await? {
+            return Ok(review);
+        }
         let (store, main) = (self.store.clone(), main.to_owned());
         let before = review.revision.number;
         let review = blocking(move || refresh(&store, &main, review)).await?;
@@ -558,11 +578,20 @@ impl ReviewService {
                     review_id: &review.id,
                     anchor: &anchor,
                     question: question.trim(),
+                    finding_id: None,
                 },
                 &now,
             )?;
             let lines = Some(discussions::read_on(&anchor));
-            Ok::<_, ReviewError>((review, ReviewDiscussion { discussion, lines }))
+            let edits = Vec::new();
+            Ok::<_, ReviewError>((
+                review,
+                ReviewDiscussion {
+                    discussion,
+                    lines,
+                    edits,
+                },
+            ))
         })
         .await?;
         self.changed(&review, BranchReviewChange::Updated);
@@ -585,10 +614,14 @@ impl ReviewService {
                 known(&store, &discussion.review_id)
             })
             .await?;
-            (service.end_conversation)(discussion_id.clone()).await;
+            (service.sessions.end)(discussion_id.clone()).await;
             let store = service.store.clone();
             blocking(move || store.delete_review_discussion(&discussion_id)).await?;
             service.changed(&review, BranchReviewChange::Updated);
+            // An edit cut short by this leaves its changes to be seen.
+            let (review, _turn) = service.in_turn(review.id).await?;
+            let main = service.main_checkout(&review.project_id).await?;
+            service.refresh_or_keep(&main, review).await;
 
             Ok(())
         })
@@ -604,7 +637,7 @@ impl ReviewService {
             let main = service.main_checkout(&review.project_id).await.ok();
             let (store, id) = (service.store.clone(), review.id.clone());
             for owned in blocking(move || store.review_discussions(&id)).await? {
-                (service.end_conversation)(owned.id).await;
+                (service.sessions.end)(owned.id).await;
             }
             let (store, id) = (service.store.clone(), review.id.clone());
             blocking(move || {
@@ -639,6 +672,12 @@ impl ReviewService {
             let Some(checkout) = checkouts.of(&review.branch) else {
                 return Ok(WorktreeRemoval::Removed);
             };
+            if service.edit_runs(&review.id).await? {
+                let message = EDIT_RUNS.to_owned();
+                return Ok(WorktreeRemoval::Refused {
+                    reason: RemovalRefusal::Git { message },
+                });
+            }
             if let Some(reason) = refusal(checkout, discard_uncommitted).await? {
                 return Ok(WorktreeRemoval::Refused { reason });
             }
