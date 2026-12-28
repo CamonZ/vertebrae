@@ -15,6 +15,7 @@ This index is the source of truth for project documentation entrypoints.
 | [Testing](testing.md) | Local test commands, coverage, linting, and acceptance-test constraints |
 | [Forge Build Benchmarks](forge-build-benchmarks.md) | Reproducible macOS Forge edit-to-run benchmarks and Ubuntu 24.04 CI critical-path timings |
 | [Git Hooks](git-hooks.md) | Pre-commit hook setup and checks |
+| [GUI Acceptance Migration Audit](gui-acceptance-migration-audit.md) | Where each of the 117 original GUI scenarios is covered now, measured savings and open gaps |
 | [Skills Audit](skills-audit.md) | Installed skill inventory, live-help validation policy, and Sacrum parity findings |
 | [Agent Session Contract](agent-session-contract.md) | Assignment scope, authorization, verification, and handoff |
 | [Agent Guidelines](agent-guidelines.md) | Selective project-scoped guideline retrieval and provenance |
