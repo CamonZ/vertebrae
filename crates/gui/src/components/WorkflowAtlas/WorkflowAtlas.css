@@ -1260,7 +1260,7 @@
 }
 
 /* Canvas overlays stack top-left: the right side stays clear for the
-   connections list and the Changes view, the bottom-left for zoom. */
+   connections list and the change list, the bottom-left for zoom. */
 .uv-machine-overlays {
   position: absolute;
   z-index: 5;

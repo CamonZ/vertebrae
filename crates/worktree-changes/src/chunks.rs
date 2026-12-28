@@ -84,7 +84,7 @@ pub fn chunks_with_text(
         .collect())
 }
 
-/// Files the capture could not keep are listed as the Changes view lists
+/// Files the capture could not keep are listed as a comparison lists
 /// them: whole, without a patch.
 fn list_omitted(
     root: &Path,

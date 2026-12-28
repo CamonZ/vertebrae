@@ -1,18 +1,14 @@
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
 import type { ComparisonSnapshot, WorktreeChange } from "../../../../bindings";
-import type { WorktreePr } from "../../../../hooks/useWorktreePr";
+import type { PrReviewThreadsState } from "../../../../query/githubPrView";
 import type { DiffCursor } from "../../../../stores/panels";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../../../thread/toolChange/diffCursor";
-import type { DiscussionValue } from "../../selectionDiscussionState";
-import type { SelectionThread } from "../../selectionDiscussions";
-import type { ReviewEntry } from "../PrAssociationBar";
 import {
   hunksShow,
   stepThread,
@@ -28,8 +24,16 @@ import {
   useReviewController,
 } from "./useReviewController";
 
-/** Below this Changes width, opening the rail folds the file list. */
+/** Below this diff width, opening the rail folds the file list. */
 const RAIL_WITH_FILES_MIN_WIDTH = 960;
+
+/** What opens the rail, and how many threads it says are open. */
+interface ReviewEntry {
+  openCount: number | null;
+  status: "loading" | "ready" | "failed";
+  open: boolean;
+  onToggle: () => void;
+}
 
 interface HunkSpan {
   additionStart: number;
@@ -39,7 +43,7 @@ interface HunkSpan {
 }
 
 /**
- * Changes' GitHub review: the linked PR's threads placed on the shown
+ * The review page's GitHub threads: the linked PR's threads placed on the shown
  * comparison, the controller for what is expanded and where focus goes,
  * the Review rail's open state, and the review bar's entry into it.
  */
@@ -60,7 +64,7 @@ export function useWorktreeReview({
 }: {
   worktreePath: string;
   prBranch: string | null;
-  pr: Pick<WorktreePr, "association" | "reviewThreads" | "openThreads">;
+  pr: { number: number | null; reviewThreads: PrReviewThreadsState; openThreads: number };
   comparison: ComparisonSnapshot | null;
   generation: number;
   files: readonly WorktreeChange[];
@@ -77,10 +81,7 @@ export function useWorktreeReview({
     location?: { line: number; side: "old" | "new"; keep?: true }
   ): void;
 }) {
-  const prNumber =
-    prBranch && pr.association?.status === "linked"
-      ? pr.association.pr.number
-      : null;
+  const prNumber = prBranch ? pr.number : null;
   // Rows the diff shows, as it reports them (revealed context included);
   // until then each file's hunks. A thread elsewhere is read from the rail.
   const [reported, setReported] = useState<LineShown | null>(null);
@@ -104,7 +105,7 @@ export function useWorktreeReview({
   );
 
   const railRef = useRef<HTMLElement>(null);
-  // A narrow Changes pane lays the rail over the diff (githubReview.css).
+  // A narrow diff pane lays the rail over the diff (githubReview.css).
   const railCovers = useCallback(
     () =>
       !!railRef.current &&
@@ -164,16 +165,6 @@ export function useWorktreeReview({
     return "shown";
   };
 
-  const revealDiscussion = ({ anchor }: SelectionThread) => {
-    if (!files.some((file) => file.path === anchor.path)) return;
-
-    jumpToFile(anchor.path, false, {
-      line: anchor.endLine,
-      side: anchor.side,
-      keep: true,
-    });
-  };
-
   /**
    * `[` (-1) or `]` (1): the previous or next thread, shown with focus in its
    * card (the Review rail opens for one the diff cannot show). False when
@@ -215,7 +206,6 @@ export function useWorktreeReview({
     showRail,
     closeRail: () => { setReviewOpen(false); },
     revealThread,
-    revealDiscussion,
     stepThreads,
     review,
     onLinesShown,
@@ -227,38 +217,6 @@ function lastThread(
   id: string | null
 ): ThreadStepFrom {
   return id && model.byThread.has(id) ? { kind: "thread", id } : null;
-}
-
-/**
- * Show the GitHub thread a discussion asks to see (from Discussions or its
- * attachment chip), in the diff or the Review rail, once the threads are
- * placed; or a discussion anchored in Changes, at its lines.
- */
-export function useThreadRevealRequests(
-  review: Pick<
-    ReturnType<typeof useWorktreeReview>,
-    "placement" | "revealThread" | "revealDiscussion"
-  >,
-  discussion: Pick<DiscussionValue, "reveal" | "revealed" | "threads"> | null
-): void {
-  const request = discussion?.reveal ?? null;
-  const placed = review.placement.model;
-  const latest = useRef({ discussion, review });
-  latest.current = { discussion, review };
-  useEffect(() => {
-    const { discussion, review } = latest.current;
-    if (!request || !discussion) return;
-
-    if (request.kind === "discussion") {
-      const thread = discussion.threads.find(({ id }) => id === request.id);
-      if (thread) review.revealDiscussion(thread);
-      discussion.revealed(request.nonce);
-      return;
-    }
-
-    const shown = review.revealThread(request.githubThreadId);
-    if (shown !== "pending") discussion.revealed(request.nonce);
-  }, [request, placed]);
 }
 
 /**

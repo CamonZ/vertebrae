@@ -1,7 +1,6 @@
 //! `vtb::code`: split a ticket worktree's changes into scoring units and
-//! score them through `vertebrae-worktree-changes`, exactly as the GUI's
-//! Changes view does, so units, `Job::key`s and the ticket's `code-scores`
-//! artifact are shared between the two.
+//! score them through `vertebrae-worktree-changes`, which keeps the scores in
+//! the ticket's `code-scores` artifact.
 //!
 //! `split_changes` reads git, plus the ticket's `code-scores` artifact when
 //! it returns hunk patches with their classifier hints; its hunk units carry
@@ -24,7 +23,7 @@ use vertebrae_code_scoring::{pinned, wire::Priority};
 use vertebrae_core::ServiceError;
 use vertebrae_core::models::Task;
 use vertebrae_worktree_changes::comparison::{self, WorktreeChanges};
-use vertebrae_worktree_changes::scores::{self, Document, Run, RunError, Scored, Store, UnitScore};
+use vertebrae_worktree_changes::scores::{self, Document, Run, RunError, Store, UnitScore};
 use vertebrae_worktree_changes::{findings, fingerprint, units};
 
 use self::options::{ScoreOptions, SplitOptions, TicketRef, Worktree};
@@ -177,11 +176,6 @@ fn score(
     let changes = load(worktree)?;
     let run = Run {
         root: worktree.root.clone(),
-        scored: Scored::new(
-            &changes.comparison,
-            None,
-            worktree.root.display().to_string(),
-        ),
         comparison: changes.comparison,
         files: changes.files,
         title: ticket.title,

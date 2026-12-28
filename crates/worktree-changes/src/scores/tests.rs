@@ -11,13 +11,14 @@ fn scores_value(heads: Value) -> Scores {
     .unwrap()
 }
 
-fn pr_document(entries: Vec<(&str, UnitScope, (u32, u32), Value)>) -> Document {
-    let mut units = BTreeMap::new();
+/// Scores of units, and where each unit is.
+fn scored_units(entries: Vec<(&str, UnitScope, (u32, u32), Value)>) -> (Document, Vec<UnitRef>) {
+    let mut document = Document::empty();
     let mut refs = Vec::new();
 
     for (index, (path, scope, (start, end), heads)) in entries.into_iter().enumerate() {
         let key = format!("k-{index}");
-        units.insert(key.clone(), scores_value(heads));
+        document.units.insert(key.clone(), scores_value(heads));
         refs.push(UnitRef {
             path: path.to_owned(),
             scope,
@@ -26,21 +27,7 @@ fn pr_document(entries: Vec<(&str, UnitScope, (u32, u32), Value)>) -> Document {
         });
     }
 
-    Document {
-        version: VERSION,
-        model: pinned::version().to_owned(),
-        units,
-        pull_request: Some(PullRequestScores {
-            pr: PullRequest {
-                owner: "o".into(),
-                repo: "r".into(),
-                number: 1,
-            },
-            base: "b".into(),
-            head: "h".into(),
-            units: refs,
-        }),
-    }
+    (document, refs)
 }
 
 #[hegel::test]
@@ -54,7 +41,7 @@ fn hints_belong_to_the_hunk_and_its_file(tc: TestCase) {
         }
     });
 
-    let document = pr_document(vec![
+    let (document, units) = scored_units(vec![
         (
             "p",
             UnitScope::Hunk { id: "p#1:1".into() },
@@ -70,8 +57,8 @@ fn hints_belong_to_the_hunk_and_its_file(tc: TestCase) {
         ),
     ]);
 
-    assert_eq!(document.hints("p", "missing"), None);
-    assert_eq!(document.hints("q", "p#1:1"), None);
+    assert_eq!(document.hints_among(&units, "p", "missing"), None);
+    assert_eq!(document.hints_among(&units, "q", "p#1:1"), None);
 
     let mut expected = vec!["hunk_doing=plumbing"];
     if prob <= 0.5 {
@@ -80,12 +67,15 @@ fn hints_belong_to_the_hunk_and_its_file(tc: TestCase) {
     if prob >= 0.5 {
         expected.push("s5_2_shared_global_state");
     }
-    assert_eq!(document.hints("p", "p#1:1"), Some(expected.join(", ")));
+    assert_eq!(
+        document.hints_among(&units, "p", "p#1:1"),
+        Some(expected.join(", "))
+    );
 }
 
 #[test]
 fn function_probes_require_overlap_and_are_capped_after_filtering() {
-    let document = pr_document(vec![
+    let (document, units) = scored_units(vec![
         (
             "p",
             UnitScope::Hunk { id: "id".into() },
@@ -127,7 +117,7 @@ fn function_probes_require_overlap_and_are_capped_after_filtering() {
     ]);
 
     assert_eq!(
-        document.hints("p", "id").as_deref(),
+        document.hints_among(&units, "p", "id").as_deref(),
         Some(
             "s10_1_verbose_try_blocks_obscure_logic, s18_2_generic_container_for_structured_data, \
               s2_4_long_function_grown_over_time, s6_8_many_edge_case_branches, \
@@ -137,8 +127,8 @@ fn function_probes_require_overlap_and_are_capped_after_filtering() {
 }
 
 #[test]
-fn hints_among_a_working_tree_split_read_what_a_pr_snapshot_reads() {
-    let document = pr_document(vec![
+fn hints_need_the_hunk_among_the_units() {
+    let (document, units) = scored_units(vec![
         (
             "p",
             UnitScope::Hunk { id: "p#1:1".into() },
@@ -152,69 +142,23 @@ fn hints_among_a_working_tree_split_read_what_a_pr_snapshot_reads() {
             json!({"aposd_file": {"s5_2_shared_global_state": 1.0}}),
         ),
     ]);
-    let units = document.pull_request.clone().unwrap().units;
-    let working_tree = Document {
-        pull_request: None,
-        ..document.clone()
-    };
 
-    assert_eq!(working_tree.hints("p", "p#1:1"), None);
     assert_eq!(
-        working_tree.hints_among(&units, "p", "p#1:1"),
-        document.hints("p", "p#1:1")
-    );
-    assert_eq!(
-        working_tree.hints_among(&units, "p", "p#1:1").as_deref(),
+        document.hints_among(&units, "p", "p#1:1").as_deref(),
         Some("hunk_importance=high, s5_2_shared_global_state")
     );
-    assert_eq!(working_tree.hints_among(&[], "p", "p#1:1"), None);
+    assert_eq!(document.hints_among(&[], "p", "p#1:1"), None);
 }
 
-#[hegel::test]
-fn only_a_committed_pr_run_is_that_pr(tc: TestCase) {
-    let working_tree = tc.draw(gs::booleans());
-    let named = tc.draw(gs::booleans());
-    let pr = PullRequest {
-        owner: "o".into(),
-        repo: "r".into(),
-        number: 7,
-    };
-    let comparison = ComparisonSnapshot {
-        base_commit: "base".into(),
-        selected_base_commit: "base".into(),
-        target_commit: "head".into(),
-        working_tree,
-        merge_base: false,
-    };
+/// Artifacts written while scores could be a pull request's still hold it.
+#[test]
+fn a_document_that_names_a_pull_request_keeps_its_scores() {
+    let (document, _) = scored_units(vec![("p", UnitScope::Diff, (1, 2), json!({}))]);
+    let mut stored = serde_json::to_value(&document).unwrap();
+    stored["pull_request"] = json!({ "base": "b", "head": "h", "units": [] });
 
-    let scored = Scored::new(&comparison, named.then(|| pr.clone()), "/w".into());
-    let published = named && !working_tree;
-    assert_eq!(scored.is_pull_request(&pr, "base", "head"), published);
-
-    let other = PullRequest {
-        number: 8,
-        ..pr.clone()
-    };
-    assert!(!scored.is_pull_request(&other, "base", "head"));
-    assert!(!scored.is_pull_request(&pr, "base", "other"));
-    assert!(!scored.is_pull_request(&pr, "other", "head"));
-
-    let expected = match (working_tree, named) {
-        (true, _) => ScoredTarget::WorkingTree {
-            head: "head".into(),
-        },
-        (false, true) => ScoredTarget::PullRequest {
-            pr,
-            head: "head".into(),
-        },
-        (false, false) => ScoredTarget::Commit {
-            head: "head".into(),
-        },
-    };
-    assert_eq!(scored.target, expected);
-
-    let stored: Scored = serde_json::from_value(serde_json::to_value(&scored).unwrap()).unwrap();
-    assert_eq!(stored, scored);
+    let read: Document = serde_json::from_value(stored).unwrap();
+    assert_eq!(read, document);
 }
 
 #[derive(Default)]
@@ -332,7 +276,7 @@ fn score_batch_flushes_by_count_interval_and_completion_matching_oracle(tc: Test
     };
     let origin = Instant::now();
     let mut elapsed_ms = 0u64;
-    let mut batch = ScoreBatch::new(Some(&store), None, false, policy);
+    let mut batch = ScoreBatch::new(Some(&store), policy);
 
     let mut oracle_flushes = Vec::new();
     let mut oracle_pending = 0usize;
@@ -407,7 +351,7 @@ fn update_existing_sends_metadata_only_when_it_changes(tc: TestCase) {
 
     runtime.block_on(async {
         store
-            .merge(&[(first.key.clone(), first.scores.clone())], None)
+            .merge(&[(first.key.clone(), first.scores.clone())])
             .await
             .unwrap();
 
@@ -435,11 +379,11 @@ fn update_existing_sends_metadata_only_when_it_changes(tc: TestCase) {
         }
 
         store
-            .merge(&[(second.key.clone(), second.scores.clone())], None)
+            .merge(&[(second.key.clone(), second.scores.clone())])
             .await
             .unwrap();
         store
-            .merge(&[(third.key.clone(), third.scores.clone())], None)
+            .merge(&[(third.key.clone(), third.scores.clone())])
             .await
             .unwrap();
     });

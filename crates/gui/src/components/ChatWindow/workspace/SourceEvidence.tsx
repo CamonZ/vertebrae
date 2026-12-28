@@ -25,8 +25,8 @@ const lineSuffix = ({ line, endLine }: SourceLocation) =>
   line ? `:${String(line)}${endLine && endLine !== line ? `–${String(endLine)}` : ""}` : "";
 
 /**
- * Read-only Pierre view of flow code evidence that the Changes workspace
- * cannot show directly: an explicit commit or revision range.
+ * Read-only Pierre view of flow code evidence that a file tab
+ * cannot show: an explicit commit or revision range.
  */
 export function SourceEvidence({
   checkout,

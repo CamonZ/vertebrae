@@ -1,17 +1,13 @@
-//! Tauri-free PR review-story orchestration: hunk partitioning, prompting,
-//! multi-part composition, a review's stories, and the older per-PR ones in
-//! files and Sacrum artifacts.
+//! Tauri-free review-story orchestration: hunk partitioning, prompting,
+//! multi-part composition, and the stories told.
 
 pub mod diagrams;
-pub mod local;
 pub mod parts;
 pub mod prompt;
 pub mod told;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::time::Duration;
-use vertebrae_core::{ArtifactLinkMetadata, GetArtifactByLogicalNameInput};
 
 pub use diagrams::Diagram;
 pub use parts::{
@@ -19,9 +15,8 @@ pub use parts::{
     StoryRunFailure, StoryRunProgress, StoryRunProgressSink, StoryStop, LIMITS,
 };
 pub use prompt::{
-    amend_schema, compose_prompt, compose_schema, preamble, story_schema, Ask, Brief, ComposePart,
-    ComposeSection, Subject, Telling, TicketContext, ToldHunk, COMPOSE_RULES, INSTRUCTIONS,
-    WHY_RULE,
+    amend_schema, compose_prompt, compose_schema, preamble, Ask, Brief, ComposePart,
+    ComposeSection, Subject, ToldHunk, COMPOSE_RULES, INSTRUCTIONS, WHY_RULE,
 };
 
 /// A hunk's patch is cut to this many bytes in the prompt.
@@ -49,7 +44,7 @@ pub fn invalid(message: &str) -> StoryError {
     }
 }
 
-/// The PR a story is about.
+/// The PR of a reviewed branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -59,44 +54,11 @@ pub struct ReviewStoryPr {
     pub number: u32,
 }
 
-impl ReviewStoryPr {
-    /// The one name a ticket keeps the PR's story under.
-    pub fn logical_name(&self) -> String {
-        format!("review-story/{}/{}#{}", self.owner, self.repo, self.number)
-    }
-
-    pub fn filename(&self) -> String {
-        format!(
-            "review-story-{}-{}-{}.json",
-            self.owner, self.repo, self.number
-        )
-    }
-
-    pub fn validate(&self) -> Result<(), StoryError> {
-        // A name of dots alone ("." or "..") is a path step, never a name.
-        let part = |value: &str| {
-            value.chars().any(|c| c != '.')
-                && value
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
-        if part(&self.owner) && part(&self.repo) && self.number > 0 {
-            Ok(())
-        } else {
-            Err(invalid(
-                "Expected a GitHub owner, repository and PR number.",
-            ))
-        }
-    }
-}
-
 /// A hunk as the model reads it: `id` is what its answer names it by.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct StoryHunk {
-    #[cfg_attr(feature = "specta", specta(optional))]
-    pub walk_id: Option<String>,
     pub id: String,
     pub path: String,
     /// The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
@@ -177,111 +139,4 @@ pub struct PlacedRef {
     pub hunk: String,
     pub chapter: u32,
     pub why: String,
-}
-
-/// What a saved story records about itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct ReviewStoryMeta {
-    pub base: String,
-    pub head: String,
-    pub model: String,
-}
-
-pub fn address(ticket_id: String, pr: &ReviewStoryPr) -> GetArtifactByLogicalNameInput {
-    GetArtifactByLogicalNameInput::new("task", ticket_id, pr.logical_name())
-}
-
-/// The metadata a saved story carries: the PR, the commits it was written
-/// for, and the model that wrote it.
-pub fn story_metadata(pr: &ReviewStoryPr, meta: &ReviewStoryMeta) -> ArtifactLinkMetadata {
-    ArtifactLinkMetadata::new("review_story", "json", "discussion_model", "raw")
-        .with_extension("pr", json!(pr))
-        .with_extension("base", json!(meta.base))
-        .with_extension("head", json!(meta.head))
-        .with_extension("model", json!(meta.model))
-}
-
-/// Validate that a review story body is a JSON object.
-pub fn validate_story_body(body: &str) -> Result<(), StoryError> {
-    if serde_json::from_str::<Value>(body).is_ok_and(|value| value.is_object()) {
-        Ok(())
-    } else {
-        Err(invalid("A review story is a JSON object."))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pr() -> ReviewStoryPr {
-        ReviewStoryPr {
-            owner: "acme".into(),
-            repo: "widgets".into(),
-            number: 42,
-        }
-    }
-
-    #[test]
-    fn a_pr_keeps_one_story_name_on_its_ticket() {
-        assert_eq!(pr().logical_name(), "review-story/acme/widgets#42");
-        assert_eq!(
-            address("t-1".into(), &pr()),
-            GetArtifactByLogicalNameInput::new("task", "t-1", "review-story/acme/widgets#42")
-        );
-    }
-
-    #[test]
-    fn a_pr_names_a_github_repository() {
-        assert!(pr().validate().is_ok());
-        assert!(ReviewStoryPr {
-            repo: ".github".into(),
-            ..pr()
-        }
-        .validate()
-        .is_ok());
-        for bad in [
-            ReviewStoryPr {
-                owner: "".into(),
-                ..pr()
-            },
-            ReviewStoryPr {
-                repo: "a/b".into(),
-                ..pr()
-            },
-            ReviewStoryPr { number: 0, ..pr() },
-            ReviewStoryPr {
-                owner: "..".into(),
-                ..pr()
-            },
-            ReviewStoryPr {
-                repo: ".".into(),
-                ..pr()
-            },
-            ReviewStoryPr {
-                repo: "...".into(),
-                ..pr()
-            },
-        ] {
-            assert!(bad.validate().is_err());
-        }
-    }
-
-    #[test]
-    fn saved_stories_record_the_pr_commits_and_model() {
-        let metadata = story_metadata(
-            &pr(),
-            &ReviewStoryMeta {
-                base: "b1".into(),
-                head: "h1".into(),
-                model: "claude-sonnet-5-5".into(),
-            },
-        );
-        assert_eq!(metadata.content_kind, "review_story");
-        assert_eq!(
-            metadata.extensions["pr"],
-            json!({ "owner": "acme", "repo": "widgets", "number": 42 })
-        );
-    }
 }

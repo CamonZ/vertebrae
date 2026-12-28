@@ -8480,11 +8480,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
- "vertebrae-code-scoring",
- "vertebrae-core",
  "vertebrae-github",
- "vertebrae-installer",
- "vertebrae-sacrum-client",
  "vertebrae-worktree-changes",
 ]
 

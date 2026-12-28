@@ -22,7 +22,6 @@ import { authorOf } from "../../ChatWindow/workspace/githubReview/model";
 import { DiscussionModelNotice, InlineSelectionDiscussion } from "../../ChatWindow/SelectionDiscussionThread";
 import { EditGlyph, TrashGlyph } from "../../ChatWindow/commentIcons";
 import { DiffReviewContext, type DiffReviewFocus } from "./DiffReviewContext";
-import { useSelectionGithub } from "../../ChatWindow/workspace/githubReview/SelectionGithub";
 import { CommentEditor } from "./CommentEditor";
 
 export interface ReviewAnnotation {
@@ -114,7 +113,7 @@ function draftPlaceholder(asks: boolean, edits: boolean) {
 
 export function DiffCommentThread({
   annotation, onSaveDraft, onCancelDraft, onDiscussDraft, onEditDraft, onAttachDraft,
-  draftAnchor, onGithubPosted, onDiscussionClosed,
+  draftAnchor, onDiscussionClosed,
 }: {
   annotation: ReviewAnnotation;
   onSaveDraft?: (body: string) => void;
@@ -123,7 +122,6 @@ export function DiffCommentThread({
   onEditDraft?: (request: string) => void;
   onAttachDraft?: (body: string) => void;
   draftAnchor?: CodeSelection | null;
-  onGithubPosted?: () => void;
   onDiscussionClosed?: (anchor: CodeSelection) => void;
 }): ReactNode {
   const review = useContext(DiffReviewContext);
@@ -147,7 +145,6 @@ export function DiffCommentThread({
     if (onDiscussDraft) onDiscussDraft(body, included.map((threadId) => ({ kind: "context", threadId, commentId: null })));
     else onSaveDraft?.(body);
   };
-  const github = useSelectionGithub(annotation.draft ? (draftAnchor ?? null) : null, draft, () => { onGithubPosted?.(); });
 
   return (
     <div className="diff-comment-thread" data-owns-escape="">
@@ -180,14 +177,8 @@ export function DiffCommentThread({
             onSubmit={submitDraft}
             onSendToMain={onAttachDraft && !asksOnly ? () => { onAttachDraft(draft.trim()); } : undefined}
             onEdit={onEditDraft}
-            actions={github.action}
-            onPostToGithub={github.action ? github.post : undefined}
-            githubTarget={github.target}
-            locked={github.busy}
-            held={github.held}
-            onCancel={() => { github.reset(); onCancelDraft(); }}
+            onCancel={onCancelDraft}
           />
-          {github.status}
         </div>
       ) : null}
     </div>

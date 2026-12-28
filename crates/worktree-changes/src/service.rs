@@ -82,19 +82,6 @@ pub async fn walk_pieces(
     .map_err(|error| error.to_string())
 }
 
-pub async fn compare_changed_symbols(
-    worktree_path: String,
-    comparison: comparison::ComparisonSnapshot,
-    paths: Vec<sides::ChangedPath>,
-) -> Result<vertebrae_syntax::changed_symbols::ChangedSymbols, intelligence::CodeIntelligenceError>
-{
-    let limit = sides::GRAPH_TIME + std::time::Duration::from_secs(1);
-    intelligence::bounded(&INTELLIGENCE_IN_FLIGHT, limit, move || {
-        sides::changed_symbols(Path::new(&worktree_path), &comparison, paths)
-    })
-    .await
-}
-
 pub async fn code_intelligence(
     worktree_path: String,
     snapshot: intelligence::IntelligenceSnapshot,
@@ -105,12 +92,6 @@ pub async fn code_intelligence(
         intelligence::answer(Path::new(&worktree_path), &snapshot, &request)
     })
     .await
-}
-
-pub async fn list_comparison_choices(
-    worktree_path: String,
-) -> Result<Vec<comparison::ComparisonChoice>, String> {
-    blocking(move || comparison::choices(Path::new(&worktree_path))).await
 }
 
 pub async fn list_directory(

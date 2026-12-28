@@ -6,7 +6,7 @@ import { commands, type RunLogPage, type SessionLogCreatedEvent } from "../bindi
 import { runToThreads } from "../components/thread/normalize";
 import { useRunLogHistory } from "../hooks/useRunLogHistory";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
-import { deferred } from "../test/digDeeperFixture";
+import { deferred } from "../test/deferred";
 import { saveTrace, type Observation } from "../test/modelTrace";
 import { createMockStepExecution, createMockTaskRun } from "../test/test-utils";
 import { actions, current, line, load, seed, session } from "./chatFixture";

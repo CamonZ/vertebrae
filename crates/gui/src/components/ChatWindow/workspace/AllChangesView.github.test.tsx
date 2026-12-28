@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeViewDiffItem } from "@pierre/diffs/react";
 import AllChangesRenderer from "./AllChangesView";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
-import { ComparisonScores } from "./comparisonScores";
-import type { ComparisonScore, WorktreeChange } from "../../../bindings";
+import type { WorktreeChange } from "../../../bindings";
 import { buildReviewModel, type GithubReviewModel } from "./githubReview/model";
 import { anchored, at, outdated, reviewThread } from "./githubReview/fixture";
 import { useReviewController } from "./githubReview/useReviewController";
@@ -64,7 +63,7 @@ function View({ review, label }: { review: GithubReviewModel; label: string }) {
   const pane = useRef<HTMLDivElement>(null);
   const parsedPatches = useMemo(() => preparePatches({ kind: "patch", patches: files.map((f) => f.patch), review: true }), []);
   const { diff } = useReviewController(review, pane, () => false);
-  return <div ref={pane} tabIndex={-1} role="group" aria-label={label}><AllChangesRenderer files={files} parsedPatches={parsedPatches} jumpTarget={null} onOpen={() => {}} chatChanges={CHANGES} github={diff} /></div>;
+  return <div ref={pane} tabIndex={-1} role="group" aria-label={label}><AllChangesRenderer files={files} parsedPatches={parsedPatches} jumpTarget={null} chatChanges={CHANGES} github={diff} /></div>;
 }
 const shadow = (s: HTMLElement) => required(required(within(s).getByRole("region", { name: `diff ${PATH}` }).querySelector("[data-test-rows]")).shadowRoot);
 const marker = (l: number, s: HTMLElement) => shadow(s).querySelector<HTMLButtonElement>(`[data-line-index="${String(l)},1"] [data-gh-marker]`);
@@ -74,15 +73,13 @@ const fire = async (fn: () => unknown) => { await act(async () => { fn(); }); };
 beforeEach(() => { scrollTo.mockReset(); useUIStore.getState().forget(); vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; }); vi.stubGlobal("cancelAnimationFrame", () => {}); });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("GitHub review threads in Changes", () => {
+describe("GitHub review threads in a diff", () => {
   it("handles stacked markers, keyboard open, Esc focus after redraws, drift, outdated, resolved, and multi-pane", async () => {
     useUIStore.getState().saveChanges(CHANGES.sessionId, CHANGES.worktreePath, { cursor: { path: PATH, range: { start: 11, end: 11, side: "additions" } } });
-    const score: ComparisonScore = { path: PATH, kind: "block", line: 13, end_line: 14, scores: { gguf_sha256: "t", heads: { block_form: { checks: 0.6 } }, ui_hidden_probes: [] }, signals: [] };
     const review = model();
-    render(<ComparisonScores.Provider value={[score]}><View review={review} label="left" /><View review={review} label="right" /></ComparisonScores.Provider>);
+    render(<><View review={review} label="left" /><View review={review} label="right" /></>);
     await act(async () => {});
     const left = screen.getByRole("group", { name: "left" }); const right = screen.getByRole("group", { name: "right" });
-    expect(shadow(left).textContent).not.toMatch(/checks/);
 
     const sel = within(left).getByRole("group", { name: "Code diff selection" });
     await fire(() => fireEvent.keyDown(sel, { key: "ArrowDown", altKey: true }));

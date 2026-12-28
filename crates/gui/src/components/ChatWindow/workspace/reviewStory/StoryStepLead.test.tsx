@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { WalkStep } from "../hunkWalk/walkSteps";
-import type { StoryWalk, WalkChapter } from "./reviewStory";
+import type { ChapterWalk, WalkChapter } from "./reviewStory";
 import { StoryStepLead, StoryStepWhy } from "./StoryStepLead";
 
 /*
@@ -20,7 +20,7 @@ function walkWith(chapter: Omit<WalkChapter, "entries">, why: string | null) {
     explanation: "",
     chapters: [{ ...chapter, entries: [entry] }],
     byStep: new Map([[step.id, { chapter: 0, position: 0, entry }]]),
-  } as unknown as StoryWalk;
+  } as unknown as ChapterWalk;
 }
 
 test("the explanation, a chapter's summary and a why render as markdown", () => {

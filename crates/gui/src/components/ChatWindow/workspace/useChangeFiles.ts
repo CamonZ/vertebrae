@@ -97,7 +97,7 @@ export function changeFile(
 }
 
 /**
- * Per-file sides (and semantic views) for the Changes view, requested as
+ * Per-file sides (and semantic views) for the review page, requested as
  * files render so large comparisons only read what is looked at. State
  * resets with the view (keyed by comparison and mode); results for a
  * superseded patch are dropped.

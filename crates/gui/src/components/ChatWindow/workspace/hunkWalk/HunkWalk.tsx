@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { Button } from "../../../atoms";
 import type { HunkWalk as Walk } from "./useHunkWalk";
 import type { WalkStep } from "./walkSteps";
-import { HunkRead } from "./HunkRead";
 import "./hunkWalk.css";
 
 function Keys({ children }: { children: string }) {
@@ -14,8 +13,8 @@ function Keys({ children }: { children: string }) {
 }
 
 /**
- * Changes read one step at a time: a hunk of a modified file, or a code
- * block of a new one. The walk frames Changes' own diff (`children`), which
+ * A change read one step at a time: a hunk of a modified file, or a code
+ * block of a new one. The walk frames the diff (`children`), which
  * it moves to and focuses on the step: above it what is said of the step,
  * below it the moves, the walk's position and the reviewed mark. Without a
  * `walk` the diff stands alone, in the same place, so leaving and entering
@@ -79,12 +78,6 @@ function StepHeader({
       {controls}
       {renderStepLead?.(step, index)}
       {renderStepNote?.(step)}
-      <HunkRead
-        step={step}
-        opensFile={
-          steps.findIndex((other) => other.path === step.path) === index
-        }
-      />
     </header>
   );
 }

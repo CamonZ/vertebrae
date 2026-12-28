@@ -86,7 +86,7 @@ describe("ToolRow & ToolChangeBlock", () => {
     const comment = createDiffComment({ id: "c1", body: "Why X?", home: { kind: "tool_call", toolUseId: "t1", toolName: "Edit" }, file, span: { side: "new", startLine: 5, endLine: 5 } });
     if (!comment) throw new Error("expected comment");
     const reviewVal: DiffReviewValue = {
-      comments: [comment], placements: computePlacements([comment], chain, null), chain, worktree: null, focus: null,
+      comments: [comment], placements: computePlacements([comment], chain), worktree: null, focus: null,
       addComment: vi.fn(), updateComment: vi.fn(), removeComment: vi.fn(),
     };
     near.value = false;

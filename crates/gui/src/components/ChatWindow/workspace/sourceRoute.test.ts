@@ -1,55 +1,13 @@
-import { parseDiffFromFile } from "@pierre/diffs";
-import { describe, expect, it } from "vitest";
-import type { WorktreeChange } from "../../../bindings";
-import { routeSource } from "./sourceRoute";
+import { expect, it } from "vitest";
+import { revealOf } from "./sourceRoute";
 
-const lines = (n: number) => Array.from({ length: n }, (_, i) => `l${String(i + 1)}`);
-const text = (rows: string[]) => `${rows.join("\n")}\n`;
+it("reveals the lines a reference names in the working copy", () => {
+  expect(revealOf({ path: "f.ts", line: 3, endLine: 5, nonce: 4 })).toEqual({ path: "f.ts", line: 3, endLine: 5, nonce: 4 });
+  expect(revealOf({ path: "f.ts", line: 3, side: "new", nonce: 1 })).toEqual({ path: "f.ts", line: 3, endLine: 3, nonce: 1 });
+  expect(revealOf({ path: "f.ts", line: 9, endLine: 2, nonce: 1 })).toMatchObject({ line: 9, endLine: 9 });
+});
 
-function change(path: string, before: string[] | null, after: string[] | null, extra: Partial<WorktreeChange> = {}) {
-  const file: WorktreeChange = {
-    path, old_path: null, status: before == null ? "added" : after == null ? "deleted" : "modified",
-    marker: null, totals: { additions: 0, deletions: 0, binary_files: 0 }, patch: "", ...extra,
-  };
-  const diff = parseDiffFromFile(
-    before == null ? null : { name: path, contents: text(before) },
-    after == null ? null : { name: path, contents: text(after) }
-  );
-  return { file, parsed: { files: [diff] } };
-}
-
-const BEFORE = lines(30);
-const AFTER = [...BEFORE.slice(0, 9), "a", "b", ...BEFORE.slice(10, 19), ...BEFORE.slice(20)];
-const modified = change("f.ts", BEFORE, AFTER);
-const route = (target: Parameters<typeof routeSource>[0], entries = [modified]) =>
-  routeSource(target, entries.map((e) => e.file), entries.map((e) => e.parsed));
-
-describe("routeSource", () => {
-  it("routes changed ranges and pure deletions to diff, unchanged ranges to file", () => {
-    expect(route({ path: "f.ts", line: 8, endLine: 10, nonce: 1 })).toEqual({ view: "diff", target: { path: "f.ts", line: 8, endLine: 10, nonce: 1 } });
-    expect(route({ path: "f.ts", line: 10, side: "old", nonce: 2 }).view).toBe("diff");
-    expect(route({ path: "f.ts", line: 20, endLine: 21, nonce: 1 }).view).toBe("diff");
-    expect(route({ path: "f.ts", line: 22, nonce: 1 }).view).toBe("file");
-    expect(route({ path: "f.ts", line: 3, endLine: 5, nonce: 4 })).toEqual({ view: "file", path: "f.ts", reveal: { path: "f.ts", line: 3, endLine: 5, nonce: 4 } });
-  });
-
-  it("renumbers unchanged old-side lines and opens unmodified files in full", () => {
-    expect(route({ path: "f.ts", line: 15, endLine: 16, side: "old", nonce: 1 })).toMatchObject({ reveal: { line: 16, endLine: 17 } });
-    expect(route({ path: "f.ts", line: 25, side: "old", nonce: 1 })).toMatchObject({ reveal: { line: 25, endLine: 25 } });
-    expect(route({ path: "g.ts", line: 2, nonce: 1 }, [])).toEqual({ view: "file", path: "g.ts", reveal: { path: "g.ts", line: 2, endLine: 2, nonce: 1 } });
-    expect(route({ path: "g.ts", nonce: 1 }, [])).toEqual({ view: "file", path: "g.ts", reveal: null });
-  });
-
-  it("keeps whole-file, added, deleted, and binary changes in diff", () => {
-    expect(route({ path: "f.ts", nonce: 1 }).view).toBe("diff");
-    expect(route({ path: "new.ts", line: 1, nonce: 1 }, [change("new.ts", null, lines(3))]).view).toBe("diff");
-    expect(route({ path: "old.ts", line: 1, side: "old", nonce: 1 }, [change("old.ts", lines(3), null)]).view).toBe("diff");
-    expect(route({ path: "bin.dat", line: 1, nonce: 1 }, [change("bin.dat", lines(1), lines(1), { marker: "binary" })]).view).toBe("diff");
-  });
-
-  it("follows old-side references through renames", () => {
-    const renamed = change("next.ts", BEFORE, AFTER, { old_path: "prev.ts", status: "renamed" });
-    expect(route({ path: "prev.ts", line: 3, side: "old", nonce: 1 }, [renamed])).toMatchObject({ view: "file", path: "next.ts" });
-    expect(route({ path: "prev.ts", line: 10, side: "old", nonce: 1 }, [renamed])).toMatchObject({ view: "diff", target: { path: "next.ts" } });
-  });
+it("opens a file without lines, or with lines from before the change, at none", () => {
+  expect(revealOf({ path: "f.ts", nonce: 1 })).toBeNull();
+  expect(revealOf({ path: "f.ts", line: 3, side: "old", nonce: 1 })).toBeNull();
 });

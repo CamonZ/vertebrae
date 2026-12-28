@@ -1,35 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import type { LineSpan, WorktreeChange } from "../../../../bindings";
-import type { BackgroundOutputs } from "../../../../background/types";
-import {
-  cutNewFiles,
-  filePatches,
-  newFilesOf,
-  type NewFile,
-} from "./cutSteps";
+import { useMemo } from "react";
 import type { ReviewedSteps } from "./reviewedSteps";
 import {
   stepAt,
-  walkSteps,
   type WalkPlace,
   type WalkStep,
 } from "./walkSteps";
-
-/** Each new file's last cut, by path: the patch it was cut from and its pieces. */
-type Cuts = ReadonlyMap<
-  string,
-  { key: string; pieces: readonly LineSpan[] | null }
->;
-
-const NO_CUTS: Cuts = new Map();
-
-/** A file the request fails for stays one step. */
-function cutOrKeepWhole(files: readonly NewFile[]) {
-  return cutNewFiles(files).catch((error: unknown) => {
-    console.error("[hunk_walk] could not cut new files", error);
-    return files.map(() => null);
-  });
-}
 
 /**
  * The order the walk takes its steps in, and the groups ⌥⇧↑/↓ move
@@ -74,64 +49,10 @@ export interface HunkWalk {
 }
 
 /**
- * A comparison's walk steps in source order: modified files' hunks and new
- * files' code blocks. Null until new files are cut.
- */
-export function useWalkSteps(
-  files: readonly WorktreeChange[],
-  parsed: BackgroundOutputs["patch"] | null
-): readonly WalkStep[] | null {
-  const patches = useMemo(
-    () => parsed && filePatches(files, parsed),
-    [files, parsed]
-  );
-  const newFiles = useMemo(
-    () => patches && newFilesOf(files, patches),
-    [files, patches]
-  );
-  // A refresh keeps showing a file's last cut while its new text is cut.
-  const [cuts, setCuts] = useState<Cuts>(NO_CUTS);
-  useEffect(() => {
-    const stale = newFiles?.filter(
-      (file) => cuts.get(file.path)?.key !== file.key
-    );
-    if (!newFiles || !stale?.length) return;
-    let current = true;
-    void cutOrKeepWhole(stale).then((pieces) => {
-      if (!current) return;
-      const cut = new Map(
-        stale.map((file, i) => [
-          file.path,
-          { key: file.key, pieces: pieces[i] ?? null },
-        ])
-      );
-      setCuts(
-        (previous) =>
-          new Map(
-            newFiles.flatMap((file) => {
-              const entry = cut.get(file.path) ?? previous.get(file.path);
-              return entry ? [[file.path, entry] as const] : [];
-            })
-          )
-      );
-    });
-    return () => {
-      current = false;
-    };
-  }, [newFiles, cuts]);
-
-  const uncut = newFiles?.some((file) => !cuts.has(file.path)) ?? true;
-  return useMemo(() => {
-    if (!patches || uncut) return null;
-    return walkSteps(files, patches, (path) => cuts.get(path)?.pieces ?? null);
-  }, [files, patches, uncut, cuts]);
-}
-
-/**
  * A walk of a comparison hunk by hunk. The current step is wherever
- * Changes' place is (`place`, its jump target), so a jump made anywhere
+ * the page's place is (`place`, its jump target), so a jump made anywhere
  * (a reference, a GitHub thread, the file list) lands on the step holding
- * it. Moving calls `goTo` with the next step, for Changes to take its
+ * it. Moving calls `goTo` with the next step, for the page to take its
  * place there. A place finds its step in source order, so changing the
  * order keeps the current step, and reviewed marks are the steps' own
  * whatever the order.

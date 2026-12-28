@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { selectInShadowTreeLikeWebKit } from "../../../test/composedRanges";
 import type { WorktreeChange } from "../../../bindings";
 import PatchFiles from "../../thread/toolChange/PatchFiles";
+import { usePreferencesStore } from "../../../stores/preferencesStore";
 import AllChangesRenderer, { type AllChangesViewProps } from "./AllChangesView";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
 import { DiffReviewContext, type DiffReviewValue } from "../../thread/toolChange/DiffReviewContext";
-import { computePlacements, createDiffComment, parseWorktreeSnapshot } from "../../thread/toolChange/diffComments";
+import { computePlacements, createDiffComment } from "../../thread/toolChange/diffComments";
 import { parsePatch, type ToolPatch } from "../../thread/toolChange/diffLineMapper";
 import { filePatch, numbered } from "../../thread/toolChange/diffPatchBuilder.test.helpers";
 import type { PendingComment } from "../assistantTextComments";
@@ -50,16 +51,16 @@ const ALL = filePatch({ path: "f.ts", before: BASE, after: WITHOUT_L12 });
 const worktreeFiles: WorktreeChange[] = [{ path: "f.ts", old_path: null, status: "modified", marker: null, totals: { additions: 1, deletions: 1, binary_files: 0 }, patch: ALL }];
 
 let nextId = 0;
-function Harness({ children, focus = null }: { children: ReactNode; focus?: DiffReviewValue["focus"] }) {
+function Harness({ children }: { children: ReactNode }) {
   const [comments, setComments] = useState<PendingComment[]>([]);
   const chain = useMemo<ToolPatch[]>(() => [{ id: "tool-1", files: parsePatch(TOOL_1) }, { id: "tool-2", files: parsePatch(TOOL_2) }], []);
-  const worktree = useMemo(() => parseWorktreeSnapshot(false, [ALL]), []);
+  const worktree = useMemo(() => ({ wholeBranch: false, files: parsePatch(ALL) }), []);
   const value = useMemo<DiffReviewValue>(() => ({
-    comments: comments.filter((c) => c.kind === "diff"), placements: computePlacements(comments, chain, worktree), chain, worktree, focus,
+    comments: comments.filter((c) => c.kind === "diff"), placements: computePlacements(comments, chain), worktree, focus: null,
     addComment: (input) => { const c = createDiffComment({ ...input, id: `c${String(nextId++)}` }); if (c) setComments((cur) => [...cur, c]); },
     updateComment: (id, body) => { setComments((cur) => cur.map((c) => (c.id === id ? { ...c, body } : c))); },
     removeComment: (id) => { setComments((cur) => cur.filter((c) => c.id !== id)); },
-  }), [comments, chain, worktree, focus]);
+  }), [comments, chain, worktree]);
   return <DiffReviewContext.Provider value={value}>{children}</DiffReviewContext.Provider>;
 }
 
@@ -80,20 +81,20 @@ const addComment = (button: string, body: string) => {
 describe("diff review across PatchFiles and AllChangesView", () => {
   beforeEach(() => { seen.scrollTo.mockReset(); seen.fileDiffs.length = 0; seen.codeView = null; seen.range = { start: 6, end: 6, side: "additions" }; nextId = 0; });
 
-  const renderBoth = (focus: DiffReviewValue["focus"] = null) =>
-    render(<Harness focus={focus}><PatchFiles patch={TOOL_1} review={{ toolUseId: "tool-1", toolName: "Edit" }} /><AllChangesView files={worktreeFiles} jumpTarget={null} onOpen={vi.fn()} /></Harness>);
+  const renderBoth = () =>
+    render(<Harness><PatchFiles patch={TOOL_1} review={{ toolUseId: "tool-1", toolName: "Edit" }} /><AllChangesView files={worktreeFiles} jumpTarget={null} /></Harness>);
 
-  it("enables review gutter/selection only when review is present, and syncs add/edit/remove", () => {
+  it("enables review gutter/selection only when review is present, and keeps a comment on its own patch through edit and removal", () => {
     renderBoth();
     expect(lastFileDiff().options?.enableGutterUtility).toBe(true);
     expect(codeView().options?.enableLineSelection).toBe(true);
     addComment("gutter file diff", "Why X?");
     expect(lastFileDiff().lineAnnotations).toEqual([{ side: "additions", lineNumber: 6, metadata: { commentIds: ["c0"], draft: false } }]);
-    expect(codeItem().annotations).toEqual([{ side: "additions", lineNumber: 6, metadata: { commentIds: ["c0"], draft: false } }]);
+    expect(codeItem().annotations).toEqual([]);
     fireEvent.click(required(screen.getAllByRole("button", { name: "Edit diff comment" })[0]));
     fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "Explain X" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(screen.getAllByText("Explain X")).toHaveLength(2);
+    expect(screen.getAllByText("Explain X")).toHaveLength(1);
     fireEvent.click(required(screen.getAllByRole("button", { name: "Remove diff comment" })[0]));
     expect(lastFileDiff().lineAnnotations).toEqual([]);
     expect(codeItem().annotations).toEqual([]);
@@ -102,37 +103,37 @@ describe("diff review across PatchFiles and AllChangesView", () => {
     expect(lastFileDiff().options?.enableGutterUtility).toBeUndefined();
   });
 
-  it("maps deletions across tool calls, handles reversed ranges, and preserves comments through fold/focus", () => {
-    const view = render(<Harness><PatchFiles patch={TOOL_2} review={{ toolUseId: "tool-2" }} /><AllChangesView files={worktreeFiles} jumpTarget={null} onOpen={vi.fn()} /></Harness>);
+  it("comments on deleted lines and on ranges selected backwards", () => {
+    render(<Harness><PatchFiles patch={TOOL_2} review={{ toolUseId: "tool-2" }} /></Harness>);
     seen.range = { start: 13, end: 13, side: "deletions" };
     addComment("gutter file diff", "Why remove l12?");
-    expect(codeItem().annotations).toEqual([expect.objectContaining({ side: "deletions", lineNumber: 12 })]);
-    seen.range = { start: 6, end: 5, side: "additions" };
-    addComment("gutter code view", "Reversed range");
-    expect(screen.getAllByText(/f\.ts:5-6 \(new\)/).length).toBeGreaterThanOrEqual(1);
+    expect(lastFileDiff().lineAnnotations).toEqual([expect.objectContaining({ side: "deletions", lineNumber: 13 })]);
+    seen.range = { start: 12, end: 11, side: "additions" };
+    addComment("gutter file diff", "Reversed range");
+    expect(screen.getAllByText(/f\.ts:11-12 \(new\)/)).toHaveLength(1);
+  });
+
+  it("drops the selection and the unsent comment of a file folded away", () => {
+    renderBoth();
     const toggle = screen.getByRole("button", { name: "Toggle diff for f.ts" });
-    fireEvent.click(toggle);
-    expect(codeItem().collapsed).toBe(true);
-    view.rerender(<Harness focus={{ commentId: "c1", nonce: 1 }}><PatchFiles patch={TOOL_2} review={{ toolUseId: "tool-2" }} /><AllChangesView files={worktreeFiles} jumpTarget={null} onOpen={vi.fn()} /></Harness>);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(seen.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ type: "line", id: "f.ts", lineNumber: 6 }));
     act(() => codeView().onSelectedLinesChange?.({ id: "f.ts", range: { start: 5, end: 6, side: "additions" } }));
     fireEvent.click(screen.getByRole("button", { name: "gutter code view" }));
+    expect(screen.getByRole("textbox", { name: "New diff comment" })).toBeInTheDocument();
     fireEvent.click(toggle);
+    expect(codeItem().collapsed).toBe(true);
     expect(codeView().selectedLines).toBeNull();
     expect(screen.queryByRole("textbox", { name: "New diff comment" })).toBeNull();
   });
 });
 
-describe("Changes keyboard cursor and gap expansion", () => {
+describe("Diff keyboard cursor and gap expansion", () => {
   const G = filePatch({ path: "g.ts", before: ["g1"], after: ["g1", "g2"] });
   const keyboardFiles: WorktreeChange[] = [required(worktreeFiles[0]), { ...required(worktreeFiles[0]), path: "g.ts", patch: G }];
   const actions = {
-    canAsk: true, select: vi.fn(), discuss: vi.fn(() => Promise.resolve(true)), discussEntity: vi.fn(() => Promise.resolve()),
+    canAsk: true, select: vi.fn(), discuss: vi.fn(() => Promise.resolve(true)),
     attach: vi.fn(), reopen: vi.fn(), send: vi.fn(), cancel: vi.fn(), deleteDiscussion: vi.fn(async () => {}),
-    reconcile: vi.fn(), toggleCollapsed: vi.fn(), focusTaken: vi.fn(), discussGithub: vi.fn(() => Promise.resolve({ opened: true as const, id: "d-1" })),
-    attachThread: vi.fn(), canAttachGithub: false, attachGithub: vi.fn(), revealed: vi.fn(), draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
-    setDraft: vi.fn(), linkedTo: vi.fn(() => []), revealGithub: vi.fn(), link: vi.fn(async () => {}), unlink: vi.fn(),
+    toggleCollapsed: vi.fn(), focusTaken: vi.fn(), attachThread: vi.fn(), draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
+    setDraft: vi.fn(), link: vi.fn(async () => {}), unlink: vi.fn(async () => {}),
   } satisfies DiscussionActions;
   const writeText = vi.fn(() => Promise.resolve());
   const onExit = vi.fn();
@@ -145,17 +146,14 @@ describe("Changes keyboard cursor and gap expansion", () => {
   });
 
   function renderChanges(opts: { diffStyle?: "unified" | "split"; loadSides?: AllChangesViewProps["loadSides"] } = {}) {
-    function Viewed() {
-      const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
-      return <AllChangesView files={keyboardFiles} jumpTarget={null} onOpen={vi.fn()} onExit={onExit} diffStyle={opts.diffStyle} loadSides={opts.loadSides} viewedPaths={viewed} onViewedChange={(p, v) => { setViewed((c) => { const n = new Set(c); if (v) n.add(p); else n.delete(p); return n; }); }} />;
-    }
-    render(<Harness><SelectionDiscussionActionsContext.Provider value={actions}><Viewed /></SelectionDiscussionActionsContext.Provider></Harness>);
+    usePreferencesStore.getState().setDiffPreferences({ diffStyle: opts.diffStyle ?? "unified" });
+    render(<Harness><SelectionDiscussionActionsContext.Provider value={actions}><AllChangesView files={keyboardFiles} jumpTarget={null} onExit={onExit} {...(opts.loadSides ? { loadSides: opts.loadSides } : {})} /></SelectionDiscussionActionsContext.Provider></Harness>);
     const group = screen.getByRole("group", { name: "Code diff selection" });
     act(() => { group.focus(); });
     return group;
   }
 
-  it("copies ranges (yielding to shadow selection), switches split columns, marks viewed, and steps out on Esc", () => {
+  it("copies ranges (yielding to shadow selection), switches split columns, and steps out on Esc", () => {
     const group = renderChanges({ diffStyle: "split" });
     press("ArrowDown"); press("ArrowDown", { shiftKey: true }); press("c", { metaKey: true });
     expect(writeText).toHaveBeenCalledWith("l3\nl4");
@@ -169,7 +167,6 @@ describe("Changes keyboard cursor and gap expansion", () => {
     sel.mockRestore();
     press("Escape"); expect(onExit).not.toHaveBeenCalled();
     press("ArrowLeft"); expect(codeView().selectedLines).toEqual({ id: "f.ts", range: { start: 4, end: 4, side: "deletions" } });
-    press("v"); expect(codeView().selectedLines).toEqual({ id: "g.ts", range: { start: 1, end: 1, side: "additions" } });
     press("Escape"); expect(onExit).toHaveBeenCalledTimes(1);
   });
 

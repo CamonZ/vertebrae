@@ -224,12 +224,10 @@ export function renderChat(
     <MainChatCommentsContext.Provider value={main}>
       <SelectionDiscussionProvider
         controller={controller}
-        snapshot={null}
         worktreePath="/w"
         parentChatId="parent"
         projectPath="/project"
         harness="claude"
-        onOpen={vi.fn()}
         onAttach={vi.fn()}
         onAttachComment={onAttachComment}
       >

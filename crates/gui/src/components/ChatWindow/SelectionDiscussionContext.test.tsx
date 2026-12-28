@@ -2,7 +2,7 @@ import { required } from "../../test/required";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useContext, type ContextType } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -17,10 +17,6 @@ import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
 import { InlineSelectionDiscussion } from "./SelectionDiscussionThread";
 import { SelectionDiscussions, captureCodeSelection } from "./selectionDiscussions";
 import { parsePatch } from "../thread/toolChange/diffLineMapper";
-import type { PendingGithubThreadComment } from "./assistantTextComments";
-import { GithubThreadCard } from "./workspace/githubReview/GithubThreadCard";
-import { buildReviewModel } from "./workspace/githubReview/model";
-import { anchored, at, reviewThread } from "./workspace/githubReview/fixture";
 
 const transport = vi.hoisted(() => ({
   text: null as ((event: { payload: LocalChatTextEvent }) => void) | null,
@@ -85,7 +81,7 @@ type LiveDiscussion = NonNullable<ContextType<typeof SelectionDiscussionContext>
 let liveDiscussion: LiveDiscussion | null = null;
 const getLiveDiscussion = () => required(liveDiscussion);
 
-function Controls({ showThreads = true }: { showThreads?: boolean }) {
+function Controls() {
   const context = required(useContext(SelectionDiscussionContext));
   liveDiscussion = context;
   return (
@@ -95,7 +91,7 @@ function Controls({ showThreads = true }: { showThreads?: boolean }) {
         Open mini
       </button>
       <button onClick={() => { context.attach?.(anchor); }}>Attach fixture</button>
-      {showThreads && context.threads.map((t) => <InlineSelectionDiscussion key={t.id} threadId={t.id} />)}
+      {context.threads.map((t) => <InlineSelectionDiscussion key={t.id} threadId={t.id} />)}
     </>
   );
 }
@@ -146,13 +142,11 @@ function fixture(scope = "A", onAttach = vi.fn()) {
   return (
     <SelectionDiscussionProvider
       controller={controllerFor(scope)}
-      snapshot={null}
       key={scope}
       worktreePath={`/${scope}`}
       parentChatId={`parent-${scope}`}
       projectPath="/project"
       harness="claude"
-      onOpen={vi.fn()}
       onAttach={onAttach}
     >
       <Controls />
@@ -299,43 +293,4 @@ it("keeps the captured dedicated provider when switching preferences back to fol
     "Follow up",
     expect.objectContaining({ model_id: "dedicated" })
   );
-});
-
-it("sends a GitHub thread to main chat without starting a discussion, and c discusses it privately", async () => {
-  const GITHUB_THREAD = "PRRT_kwDOsynthetic1";
-  const githubThreadData = reviewThread(GITHUB_THREAD, { path: "a", line: 1, author: "alice", body: "Why retry here?" });
-  const placed = required(buildReviewModel(7, [githubThreadData], [at(GITHUB_THREAD, anchored(1))], false).byThread.get(GITHUB_THREAD));
-  const onAttachGithub = vi.fn<(comment: PendingGithubThreadComment) => void>();
-  const sha = (c: string) => c.repeat(40);
-
-  render(
-    <SelectionDiscussionProvider
-      controller={controllerFor("A")}
-      snapshot={{
-        wholeBranch: true,
-        files: fixtureFiles,
-        comparison: { base_commit: sha("a"), selected_base_commit: sha("a"), target_commit: sha("b"), working_tree: true, merge_base: false },
-      }}
-      worktreePath="/A" parentChatId="main-chat" projectPath="/project" harness="claude"
-      onOpen={vi.fn()} onAttach={vi.fn()} onAttachGithub={onAttachGithub} githubThreads={[githubThreadData]}
-    >
-      <Controls showThreads={false} />
-      <GithubThreadCard placed={placed} onClose={vi.fn()} />
-    </SelectionDiscussionProvider>
-  );
-
-  const card = screen.getByRole("region", { name: "GitHub thread from alice, line 1" });
-  fireEvent.click(within(card).getByRole("button", { name: "Send to main chat" }));
-  expect(onAttachGithub).toHaveBeenCalledWith(
-    expect.objectContaining({ kind: "github_thread", githubThreadId: GITHUB_THREAD, discussionId: null, author: "alice" })
-  );
-  expect(commands.createLocalChatSession).not.toHaveBeenCalled();
-
-  await waitFor(() => { expect(getLiveDiscussion().canAsk).toBe(true); });
-  card.focus();
-  await act(async () => { fireEvent.keyDown(card, { key: "c" }); });
-  expect(getLiveDiscussion().threads).toHaveLength(1);
-  expect(required(getLiveDiscussion().threads[0]).links).toEqual([
-    { kind: "context", threadId: GITHUB_THREAD, commentId: null },
-  ]);
 });

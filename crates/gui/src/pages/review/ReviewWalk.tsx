@@ -176,13 +176,7 @@ export function ReviewWalk({
   const focusWalk = () => { section.current?.focus({ preventScroll: true }); };
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     handleChangesKeyDown(event, {
-      blocked: false,
-      save: null,
-      findFile: null,
-      moveFile: null,
-      unviewLast: null,
       fileList: fileList.current,
-      toggleViewed: null,
       toggleReview: comments.review?.onToggle ?? null,
       stepThread: comments.review
         ? (origin, direction) => { comments.stepThreads(stepOrigin(origin, null), direction); }

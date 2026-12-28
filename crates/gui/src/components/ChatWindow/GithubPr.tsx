@@ -72,13 +72,13 @@ export function ChatHeaderPrChip({
   pr,
   checks = null,
   openThreads = null,
-  onOpenChanges,
+  onOpenReview,
 }: {
   pr: LinkedPr;
   checks?: PrCheckCounts | null;
   /** Unresolved review threads; null until they are read. */
   openThreads?: number | null;
-  onOpenChanges?: () => void;
+  onOpenReview?: () => void;
 }) {
   const shown = checks ? chipChecks(checks) : null;
   const checksText = checks ? ` · Checks: ${checkCountsLabel(checks)}` : "";
@@ -115,7 +115,7 @@ export function ChatHeaderPrChip({
       )}
     </>
   );
-  if (!onOpenChanges) {
+  if (!onOpenReview) {
     return (
       <span
         className="pr-header-chip"
@@ -130,10 +130,10 @@ export function ChatHeaderPrChip({
     <button
       type="button"
       className="pr-header-chip is-action"
-      aria-label={`${summary}. Review in Changes`}
+      aria-label={`${summary}. Open review`}
       title={summary}
       data-testid="chat-header-pr-chip"
-      onClick={onOpenChanges}
+      onClick={onOpenReview}
     >
       {content}
     </button>

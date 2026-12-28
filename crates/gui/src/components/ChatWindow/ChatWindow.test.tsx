@@ -7,6 +7,7 @@ import { endPanelMotion } from "../../test/panelMotion";
 import { useLocalChatDefaultsStore } from "../../utils/localChatDefaults";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { ChatWindow } from "./ChatWindow";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
@@ -35,7 +36,6 @@ vi.mock("../../bindings", async () => {
       worktreeFileExists: ok(true),
       readChatHistoryFile: ok({ kind: "text", contents: "recorded file", revision: "old" }),
       readWorktreeFile: ok({ kind: "text", contents: "file", revision: "r" }),
-      listComparisonChoices: ok([]),
       loadWorktreeChanges: ok({
         base_branch: null,
         base_unavailable: "No base",
@@ -45,8 +45,6 @@ vi.mock("../../bindings", async () => {
       }),
       resolveWorktreeGithub: vi.fn(),
       pollGithubPrs: vi.fn(),
-      listGithubOpenPrs: vi.fn(),
-      getGithubPr: vi.fn(),
       rerunGithubPrCheck: vi.fn(),
       cancelGithubPrCheck: vi.fn(),
       getWorktreePublishedHead: ok(null),
@@ -100,7 +98,7 @@ function renderSession(session: ChatSession, active = false) {
     sessions: { "test-session": session },
     ...(active ? { activeSessionId: "test-session", panelOpen: true } : {}),
   });
-  return render(<ChatWindow sessionId="test-session" />);
+  return render(<ChatWindow sessionId="test-session" />, { wrapper: MemoryRouter });
 }
 
 const worktreeAssociation = (worktreePath: string) => ({
@@ -123,7 +121,7 @@ describe("ChatWindow", () => {
   });
 
   it("returns null when session does not exist", () => {
-    const { container } = render(<ChatWindow sessionId="non-existent" />);
+    const { container } = render(<ChatWindow sessionId="non-existent" />, { wrapper: MemoryRouter });
     expect(container.innerHTML).toBe("");
   });
 
@@ -132,7 +130,7 @@ describe("ChatWindow", () => {
     expect(screen.getByTestId("local-chat-window")).toHaveAttribute("data-project-path", "/saved/parser");
     expect(screen.getByText("Refactor parser")).toBeVisible();
     expect(screen.getByTestId("local-chat-project-context")).toHaveTextContent("parser");
-    expect(screen.queryByTestId("local-chat-view-changes")).toBeNull();
+    expect(screen.queryByTestId("local-chat-view-files")).toBeNull();
   });
 
   it.each(["sending", "streaming"] as const)("queues drafts while %s", async (kind) => {
@@ -153,7 +151,7 @@ describe("ChatWindow", () => {
     });
   });
 
-  it("opens Changes on demand, preserves draft/scroll, and confirms before discarding unsaved docs", async () => {
+  it("opens Files on demand, preserves draft/scroll, and confirms before discarding unsaved docs", async () => {
     const { container } = renderSession(createSession({ association: worktreeAssociation("/dirty-wt") }));
     expect(mockedCommands.loadWorktreeChanges).not.toHaveBeenCalled();
 
@@ -167,9 +165,9 @@ describe("ChatWindow", () => {
     conversation.scrollTop = 123;
     fireEvent.scroll(conversation);
 
-    firePaneControl("Changes");
-    await screen.findByText("No changes against this baseline.");
-    expect(screen.getByRole("region", { name: "Worktree changes" })).toHaveAttribute("data-chat-area", "changes");
+    firePaneControl("Files");
+    await screen.findByText("No file open.");
+    expect(screen.getByRole("region", { name: "Files" })).toHaveAttribute("data-chat-area", "files");
 
     act(() => {
       useDocumentStore.setState({
@@ -180,7 +178,7 @@ describe("ChatWindow", () => {
             documents: {
               "a.txt": {
                 path: "a.txt", disk: { kind: "text", contents: "disk", revision: "r1" }, draft: "draft",
-                seed: 0, view: "file", baseline: null, conflict: null, saving: false, saveError: null, loadToken: 1,
+                seed: 0, conflict: null, saving: false, saveError: null, loadToken: 1,
               },
             },
           },
@@ -188,12 +186,12 @@ describe("ChatWindow", () => {
       });
     });
 
-    firePaneControl("Changes");
+    firePaneControl("Files");
     expect(await screen.findByRole("dialog", { name: "Unsaved changes" })).toHaveTextContent("a.txt has unsaved changes.");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    firePaneControl("Changes");
+    firePaneControl("Files");
     fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
     endPanelMotion();
 

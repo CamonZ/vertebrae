@@ -1,5 +1,5 @@
 import type { SelectedLineRange } from "@pierre/diffs";
-import type { ComparisonEndpoint, SavedProject } from "../bindings";
+import type { SavedProject } from "../bindings";
 import { sameProjectTarget, type ProjectTarget } from "../query/projectTarget";
 
 export const TASK_DETAIL_PANEL_ID = "task-detail";
@@ -185,17 +185,17 @@ export function reachBeside(panelId: string) {
 
 /**
  * Per-chat side column (decision 49d12c2c §1, §8): one column per chat with
- * a Changes · Discussions · Background tasks switcher. Hidden chats unmount,
+ * a Files · Discussions · Background tasks switcher. Hidden chats unmount,
  * so the column's view state lives here, keyed by session, rather than in
  * the chat's component state. Runtime only; forgotten with the chat's other
  * view memory (`forgetChatView`).
  */
-export type SideSection = "changes" | "discussions" | "background";
+export type SideSection = "files" | "discussions" | "background";
 
-export const SIDE_SECTIONS: readonly SideSection[] = ["changes", "discussions", "background"];
+export const SIDE_SECTIONS: readonly SideSection[] = ["files", "discussions", "background"];
 
 export const SIDE_SECTION_LABEL: Record<SideSection, string> = {
-  changes: "Changes",
+  files: "Files",
   discussions: "Discussions",
   background: "Background tasks",
 };
@@ -203,33 +203,19 @@ export const SIDE_SECTION_LABEL: Record<SideSection, string> = {
 export type DiffCursor = { path: string; range: SelectedLineRange } | null;
 
 /**
- * What Changes compares: the linked PR's own changes, or the worktree's
- * chosen base and target. Without a linked PR it is always the worktree.
+ * Where a diff was left: owned here, not by the view, so it is there when
+ * the view mounts again.
  */
-export type ChangesSource = "pr" | "worktree";
-
-/**
- * What a chat's Changes shows for one checkout: owned here, not by the
- * view, so it is where the view left it when it mounts again.
- */
-export interface ChangesViewMemory {
-  activePath: string | null;
-  base: ComparisonEndpoint | null;
-  target: ComparisonEndpoint;
+interface ChangesViewMemory {
   /** The keyboard line cursor (and its selection). */
   cursor: DiffCursor;
-  /** The Review rail (the linked PR's GitHub threads) is open beside the diff. */
-  reviewOpen: boolean;
-  source: ChangesSource;
-  /** The comparison is walked hunk by hunk instead of read as one diff. */
-  walk: boolean;
 }
 
 export interface SideColumnView {
   open: boolean;
   /** The section last shown; the column reopens on it. */
   section: SideSection | null;
-  /** Changes memory per checkout: a chat can browse more than one. */
+  /** Memory per diff shown. */
   changes: Readonly<Record<string, ChangesViewMemory>>;
 }
 
@@ -262,7 +248,7 @@ export type SideCounts = Readonly<Record<SideSection, number | null>>;
 
 /**
  * Where the column opens: its last section when that is still available,
- * else Changes for a chat with a checkout, else the first section with
+ * else Files for a chat with a checkout, else the first section with
  * content, else the first available one. An unknown count holds no content.
  */
 export function openingSection(
@@ -271,7 +257,7 @@ export function openingSection(
   available: (section: SideSection) => boolean = () => true
 ): SideSection | null {
   if (last && available(last)) return last;
-  if (available("changes")) return "changes";
+  if (available("files")) return "files";
 
   return (
     SIDE_SECTIONS.find((section) => available(section) && (counts[section] ?? 0) > 0) ??
@@ -284,15 +270,7 @@ export interface SideColumnState {
   bySession: Readonly<Record<string, SideColumnView>>;
 }
 
-export const NO_CHANGES_MEMORY: ChangesViewMemory = {
-  activePath: null,
-  base: null,
-  target: { kind: "working_tree" },
-  cursor: null,
-  reviewOpen: false,
-  source: "pr",
-  walk: false,
-};
+export const NO_CHANGES_MEMORY: ChangesViewMemory = { cursor: null };
 
 export function viewOf(state: Pick<SideColumnState, "bySession">, sessionId: string): SideColumnView {
   return state.bySession[sessionId] ?? CLOSED_SIDE_COLUMN;

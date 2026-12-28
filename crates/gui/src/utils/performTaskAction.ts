@@ -4,12 +4,7 @@ import { useUIStore } from "../stores/uiStore";
 import { applyChatIntent } from "./chatVisibility";
 import type { TaskAction } from "./taskSummary";
 
-async function openChatBesidePage(sessionId: string) {
-  applyChatIntent("reveal-chat");
-  await useChatStore.getState().selectPersistedSession(sessionId);
-}
-
-export async function performTaskAction(action: TaskAction, scope?: ProjectScope | null): Promise<void> {
+export async function performTaskAction(action: Exclude<TaskAction, { kind: "review-changes" }>, scope?: ProjectScope | null): Promise<void> {
   switch (action.kind) {
     case "answer-gate":
       useUIStore.getState().openTask(action.taskId);
@@ -19,10 +14,7 @@ export async function performTaskAction(action: TaskAction, scope?: ProjectScope
       useChatStore.getState().openRunPane({ taskId: action.taskId, runId: action.runId, ...(scope && { scope }) });
       return;
     case "open-chat":
-      await openChatBesidePage(action.sessionId);
-      return;
-    case "review-changes":
-      await openChatBesidePage(action.sessionId);
-      useUIStore.getState().show(action.sessionId, "changes");
+      applyChatIntent("reveal-chat");
+      await useChatStore.getState().selectPersistedSession(action.sessionId);
   }
 }

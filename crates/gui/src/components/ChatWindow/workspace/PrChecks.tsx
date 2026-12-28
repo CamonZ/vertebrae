@@ -54,7 +54,7 @@ export function ChecksRefreshLine({
       return <span className="pr-checks-refresh pr-assoc-mute" role="status"><Spinner className="h-3 w-3" /> Loading checks…</span>;
     case "fresh":
       return (
-        <span className="pr-checks-refresh pr-assoc-mute is-routine">
+        <span className="pr-checks-refresh pr-assoc-mute">
           Updated {formatAge(freshness.fetchedAt, now)}
           {freshness.head && (
             <>

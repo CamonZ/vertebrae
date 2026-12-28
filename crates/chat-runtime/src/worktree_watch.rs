@@ -1,5 +1,5 @@
 //! Tauri-free filesystem subscriptions for worktree delta recorders and
-//! Changes views.
+//! views of a checkout.
 use std::{
     path::{Path, PathBuf},
     sync::{

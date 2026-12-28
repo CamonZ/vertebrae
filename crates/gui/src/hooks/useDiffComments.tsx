@@ -58,7 +58,6 @@ export interface DiffCursorOptions {
   layout?: DiffLayout;
   onCursorMove?: (path: string, line: number, side: SelectionSide) => void;
   onExit?: () => void;
-  onToggleViewed?: (path: string) => void;
   page?: (direction: -1 | 1, extend: boolean) => void;
   context?: (path: string) => FileContext | undefined;
   onRevealGap?: (path: string, gap: number, reveal: GapReveal) => void;
@@ -85,7 +84,6 @@ function deriveCursorMeta(cursor: DiffCursorOptions) {
   const view: CursorView = cursor.onRevealGap && cursor.context ? { layout, context: cursor.context } : { layout };
   const optionalHandlers = {
     ...(cursor.onExit ? { onExit: cursor.onExit } : {}),
-    ...(cursor.onToggleViewed ? { onToggleViewed: cursor.onToggleViewed } : {}),
     ...(cursor.page ? { page: cursor.page } : {}),
     ...(cursor.onRevealGap ? { onRevealGap: cursor.onRevealGap } : {}),
     ...(cursor.onOpenAt ? { onOpenAt: cursor.onOpenAt } : {}),
@@ -253,7 +251,6 @@ export function useDiffComments(
           onCancelDraft={() => { setDraft(null); groupRef.current?.focus({ preventScroll: true }); }}
           {...(draft ? { draftAnchor: draft.anchor } : {})}
           {...draftDiscussion(discussion, draft?.anchor, clearStarted)}
-          onGithubPosted={() => { if (currentDraft.current === draft) clearDraft(); }}
           {...(discussion && draft
             ? { onAttachDraft: (body) => { discussion.attach?.(draft.anchor, false, body); clearDraft(); onExit?.(); } }
             : {})}

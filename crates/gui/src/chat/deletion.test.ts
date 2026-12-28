@@ -225,7 +225,7 @@ describe("local session management", () => {
       actions.addMessage(discussion, { kind: "user", text: "Why?", timestamp: at(1) });
       void persistLocalChatSession(session(discussion));
     } else if (mode === "side column") {
-      useUIStore.getState().show(first, "changes");
+      useUIStore.getState().show(first, "files");
       useUIStore.getState().closeColumn(first);
     }
 

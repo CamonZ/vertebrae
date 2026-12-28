@@ -853,7 +853,7 @@ snapshots (`vertebrae_core::session` `background.rs` defines the contract; the
 chat store's `stores/backgroundWork.ts` is the only projection). Subagents are not background work: they already appear
 with their threads in the threads panel. While a session has background work,
 the chat header shows a **Background tasks** toggle with the count of confirmed
-running commands. It opens a side panel in the same slot as Changes and
+running commands. It opens a side panel in the same slot as Files and
 Evidence, so opening one closes the others. The panel lists each command's
 description, latest provider progress and elapsed time when the provider
 reports a start. Terminal outcomes (completed, failed, cancelled, or ended
@@ -1386,7 +1386,7 @@ associated chats. Equal states put the longest wait first.
 | blocked, shown as "Needs an answer" | an associated chat has a pending permission, plan or question | Open chat |
 | error | the newest run failed and the task is open, or an associated chat errored | Open run, or Open chat |
 | needs-you | the run waits at a `human_input` step (the reason is its question), or a chat's turn-end check answered yes | Answer, or Open chat |
-| your-turn | an associated chat finished its turn | Review changes if the chat has its own worktree, else Open chat |
+| your-turn | an associated chat finished its turn | Review changes (the branch's review) if the chat has its own branch, else Open chat |
 | running | the run is queued, executing, stopping or waiting on child tasks, or a chat is working | none |
 | idle | none of the above | none |
 
@@ -1416,12 +1416,17 @@ Elapsed times share one minute clock (`useMinuteClock`).
 ## Reviews
 
 `pages/review` is a review's page (`/reviews/:reviewId`, `reviewRoutes.ts`). It
-reads a branch without a chat, with the same parts as the Changes panel:
-`useHunkWalk`, `ChangesQueue`, `HunkWalk` and `AllChangesView`. They take
-steps, a place and marks, and do not know where those come from. The Changes
-panel keeps its marks in local storage (`useReviewedSteps`); a review's are
-saved by the daemon (`useReviewMarks`).
+reads a branch without a chat, and is the only place that shows a branch's
+changes. `useHunkWalk`, `ChangesQueue`, `HunkWalk` and `AllChangesView` take
+steps, a place and marks, and do not know where those come from. The daemon
+saves the marks (`useReviewMarks`).
 
+- **From a chat.** **Open review** in the chat's header and the command palette,
+  and a click on its pull request, open the review of the chat's branch
+  (`useChatReview`). A branch without a review gets one, whose story is then
+  written as for any new review. A chat without a branch of its own offers
+  none. A chat of another project switches to that project first, as the page
+  shows only the selected project's reviews.
 - **Two tabs.** A review opens on the Explainer (`Explainer.tsx`): the story's
   summary, What to check, one diagram at a time, and the chapters at the right
   edge, or above the diagram when the page is 960px or narrower. At the edge, a
@@ -1432,7 +1437,7 @@ saved by the daemon (`useReviewMarks`).
   Coming back from code opens the first diagram and beat that show the chapter
   read last, else the first diagram. A part opens the code it stands for. A
   spec that does not compile is left out.
-- **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark, as in the panel.
+- **Keys:** ⌥↑/⌥↓ by chunk, with ⇧ by file, and v to mark.
   ↑/↓, Page Up/Down and Space scroll the diff. The page takes focus when it is
   ready, so none of them needs a click first.
 - **Asking on a line.** c puts the diff's line cursor on the chunk
@@ -1480,36 +1485,34 @@ saved by the daemon (`useReviewMarks`).
   every 5 minutes, or every 30 seconds after a push it does not show yet. Each
   part says on its own what is missing: no pull request, not signed in, or no
   answer. None of them holds up the diff.
-- **Comments** are the Changes panel's (`useWorktreeReview`): on their lines, with
+- **Comments** (`useWorktreeReview`) are on their lines, with
   reply and resolve, and all in the Review list (`r`; `[` and `]` step), also
   those whose line is gone.
 - **The branch lists** read pull requests and standings in one call per project
   (`useBranchRemotes`), after the rows are shown.
 
-## Changes view filesystem refresh
+## Files section filesystem refresh
 
-The Changes view opens with **Whole branch** selected: the current worktree
-(including local edits and untracked files) compared with its branch merge-base.
-**Uncommitted · working tree vs HEAD** remains selectable in the baseline
-dropdown. Empty results render a **No changes** status and retain the selector;
-baseline errors remain errors, with Uncommitted available for recovery.
+A chat's Files section (`WorktreeFiles`) shows its checkout: a tree whose
+changed files are marked, and the files open for reading and editing. The marks
+compare the working tree, including untracked files, with the branch's
+merge-base (`useFileStatuses`).
 
-The mounted Changes view owns a Rust `notify` watch of its worktree. Native
-notifications are batched in fixed 150 ms windows and invalidate the Git change
-list and loaded Files folders. `.git` internals and access-only events are
+The mounted section owns a Rust `notify` watch of its worktree. Native
+notifications are batched in fixed 150 ms windows and reload the marks and the
+loaded folders. `.git` internals and access-only events are
 filtered before queueing; Git's `check-ignore` filters ignored paths, retaining
 tracked files and ignore negations. Queue overflow, OS rescan requests and
 filtering failures conservatively invalidate the lists. Watch startup failure
-is visible in the view, where manual Refresh remains available.
+is visible in the section, and **Refresh files** stays in the command palette.
 
-The subscription is released on worktree changes, view unmount and native
-window destruction. Each mounted view has its own subscription identity, so
-notifications cannot refresh a different worktree. Git refreshes run serially
-and coalesce further invalidations into a pending read. Open documents retain
+The subscription is released on worktree changes, unmount and native
+window destruction. Each mounted section has its own subscription identity, so
+notifications cannot refresh a different worktree. Open documents retain
 their snapshot-at-read contents and drafts.
 
 The worktree-delta recorder uses the same native filesystem subscription
-implementation, owned by its runtime rather than the Changes view. A 25 ms
+implementation, owned by its runtime rather than the Files section. A 25 ms
 batch window coalesces file events before refreshing an idle checkpoint;
 there is no periodic idle Git polling. Tool boundaries take priority over
 filesystem signals, and an idle snapshot is discarded if a tool start was
@@ -1522,10 +1525,10 @@ Turn-based file history extends these observations with annotation-backed
 baselines and cumulative turn captures. See [Chat file references](chat-file-references.md)
 for historical/latest navigation, retention refs, capture limits and failure behavior.
 
-## Diff review comments
+## Chat side column and code comments
 
-The Changes icon in the conversation header toggles the chat's side column
-(Changes · Discussions · Background tasks), a resizable panel beside the
+The Files icon in the conversation header toggles the chat's side column
+(Files · Discussions · Background tasks), a resizable panel beside the
 mounted conversation. The main composer draft and conversation scroll survive
 opening and closing it. The splitter can use the available window width without
 a fixed pixel or percentage cap, keeping only a 180px usable minimum for each
@@ -1540,21 +1543,20 @@ to the compact chat. A chat the user expanded stays expanded when the column
 closes, and collapsing the panel while a section is shown closes the column.
 Below a 1100px chat width only source evidence (file references) replaces the
 transcript as the chat's view, keeping the composer.
-**⌘⇧B** toggles Changes for the active conversation only when its associated
-worktree has changed files against the default Changes baseline. The shortcut
-checks Git on demand, is inert without an associated worktree, and ignores a
-pending check if the pane, session, or worktree changes. It does not poll Git.
+**⌘⇧B** closes the column, or opens the section shown last. Without one it opens
+Files, and in a chat without a checkout, a section that has something to show.
+**⌃⌘1–3** show Files, Discussions and Background tasks. None of them reads Git.
 
-Click, drag and shift-click select code passively in both inline tool-call diffs
-and All Changes. Focus the Code diff selection region and use Up/Down (Shift to
-extend) for keyboard selection. Press the gutter **+** to open a comment dialog
+Click, drag and shift-click select code passively in inline tool-call diffs and
+in open files. Focus the code and use Up/Down (Shift to extend) for keyboard
+selection. Press the gutter **+** to open a comment dialog
 anchored beneath the selected lines. The selected
 range remains highlighted while composing, including after focus moves into the
 input; submitting either action clears it. Cancelling keeps the selection.
-The dialog offers
-**Discuss inline** and **Send to main chat**. Discuss inline submits the question
+The dialog offers **Discuss inline**, and on a tool-call diff also
+**Send to main chat**. Discuss inline submits the question
 to a read-only thread rendered at that code anchor; questions, answers and
-follow-ups stay together in the diff.
+follow-ups stay together in the code.
 
 Each thread's conversation is a hidden chat-store session (`discussion: true`)
 driven by the local chat lifecycle: the global event router streams its events,
@@ -1597,7 +1599,7 @@ every turn, so a mode change in the main chat applies to the discussion's next
 turn (normalized to what the discussion's harness supports). Approval requests
 reach the discussion thread through the shared permission bridge with the main
 chat's controls. A discussion records tool changes into the parent chat's
-association worktree, so its edits appear in Changes like any other. The
+association worktree, so its edits appear in the branch's review like any other. The
 discussion and the main chat may edit the same worktree at once; nothing locks
 it. Requests can still be attached to the main composer. One thread is
 active at a time; collapsed diff markers reopen prior discussions. Changed
@@ -1612,9 +1614,11 @@ still makes the anchor outdated, and a rebase clears the outdated note.
 Away from the diff, an opened anchored discussion in the Discussions section
 shows its diff chunk (`spanChunk`: the span's hunk rows plus up to three rows
 of context, as a one-hunk patch from `chunkPatch`). The chunk is drawn by a
-lazily loaded Pierre `PatchDiff` with the Changes view's diff options and the
+lazily loaded Pierre `PatchDiff` with the review page's diff options and the
 discussed lines selected. Listed rows stay one line each, and a detached
-discussion shows its original selection instead.
+discussion shows its original selection instead. A discussion started on a
+branch's diff, before that diff left the chat, is listed as detached too. It
+can still be read, asked and sent.
 
 Diff surfaces subscribe to stable discussion actions and anchor locations;
 streamed message state updates only the thread UI. Screen readers receive a
@@ -1622,32 +1626,24 @@ terminal status announcement rather than every streamed chunk. Discussion errors
 show readable recovery messages; diagnostics retain the request ID and error
 category without logging selected code or provider payloads.
 
-Users can still comment on lines of a worktree diff through **Comment on selection**
-in the inline tool-call diffs and the Changes panel's All Changes view.
-Comments are pending comments in `ChatWindow` (the `kind: "diff"` variant of
-`PendingComment`), sent with the next message by `formatTextCommentsForReply`
-and cleared on send. They are in-memory only; the DocumentEditor diff has none.
+A comment on lines of a tool-call diff is a pending comment in `ChatWindow` (the
+`kind: "diff"` variant of `PendingComment`), sent with the next message by
+`formatTextCommentsForReply` and cleared on send. Comments are in-memory only.
 
 - `thread/toolChange/diffLineMapper.ts` is the pure line arithmetic: it parses
-  patches into hunks and carries a line forward/backward through the ordered
-  chain of recorded tool-call patches (renames included) and onto the All
-  Changes patch. `diffComments.ts` turns that into per-surface placements and
-  marks All Changes comments outdated when a reload changes their hunk.
+  patches into hunks and finds the rows of a span. `diffComments.ts` places each
+  comment on the patch of its tool call.
 - `DiffReviewContext` carries comments and placements from `ChatWindow` to the
-  surfaces; `hooks/useDiffComments.tsx` builds each surface's Pierre
+  tool calls; `hooks/useDiffComments.tsx` builds each surface's Pierre
   annotations and gutter handler (separate from `usePierreDiffOptions`, which
-  is appearance only). Annotations share one slot per side and line.
-- All Changes is the canonical numbering. A comment is drawn on its home patch
-  and on the other patch where the same line exists: a tool-call line maps to
-  All Changes by shifting through later calls; an All Changes line maps to the
-  single call that added or removed it. Inline diffs stay gated by
-  `useNearViewport`, so their comments appear once the diff mounts.
+  is appearance only). Annotations share one slot per side and line. Inline
+  diffs mount near the viewport, so their comments appear once the diff mounts.
 - CodeView only republishes an item when its `version` changes, so
   `AllChangesView` bumps the version when annotations or the diff change.
 
-### GitHub review threads in Changes
+### GitHub review threads on the review page
 
-When the chat's pinned branch has a linked PR, Changes shows the PR's review
+When the branch has a pull request, its review page shows the PR's review
 threads, and the viewer can reply, resolve and reopen them (see
 [Posting to GitHub threads](#posting-to-github-threads)). GitHub reads and
 local placement are kept apart:
@@ -1662,11 +1658,9 @@ local placement are kept apart:
   reset whenever its link changes. A shown branch's threads are read with
   each fresh read of its PR, so they share the poller's cadence, its pause
   while the window is hidden, its backoff and GitHub's rate-limit hold-off.
-  Refreshing the PR re-reads them past the cache, and so does a PR read whose
+  They are re-read past the cache when a PR read's
   head differs from the threads' (`headOid`): after a push lands, GitHub's
-  new anchors are read rather than the cached ones. The PR bar's
-  fresh state names the head GitHub has ("PR head abc1234"), after
-  "Waiting for GitHub to pick up" while a push is out. One read per branch is in
+  new anchors are read rather than the cached ones. One read per branch is in
   flight at a time, an answer a later read replaced is dropped, and a failed
   read keeps the threads already shown. `useWorktreePr` exposes them and the
   open (unresolved) count.
@@ -1675,10 +1669,10 @@ local placement are kept apart:
   notification to the Activity panel.
 - `map_worktree_pr_review_threads` places each published anchor on the shown
   comparison through `src-tauri/src/review_anchors/`, the one line mapper
-  (Vertebrae discussions use it too). It reruns on every Changes load, so
-  local edits move threads without another GitHub read. A thread is placed:
+  (Vertebrae discussions use it too). It reruns when the shown revision changes,
+  so a branch that moves takes its threads along without another GitHub read. A thread is placed:
   - on its unchanged lines (a range for multi-line comments), possibly moved
-    by local edits or by a different comparison base;
+    by later edits;
   - edited, which keeps the published line and published code. The card
     names the published lines the edit changed (`editedLines`, from the same
     line map) and marks them in the published snippet; an edit that only
@@ -1687,7 +1681,7 @@ local placement are kept apart:
   - unverified, when the PR head isn't fetched locally;
   - unplaceable, when the anchor is invalid or the file can't be read;
   - at file level, or not shown in this comparison.
-- `workspace/githubReview/` holds the Changes side: `model.ts` (placement to
+- `workspace/githubReview/` holds the page's side: `model.ts` (placement to
   markers, outdated groups and the rail's files), `useGithubPlacement.ts`,
   `useReviewController.ts`, `useWorktreeReview.ts`, `markers.ts`,
   `diffAnnotations.tsx` (the `AllChangesView` adapter), `GithubThreadCard.tsx`
@@ -1704,16 +1698,15 @@ local placement are kept apart:
 - Each file header has an **Outdated n** pill that lists that file's outdated
   threads in the first diff row's annotation slot, beside any line threads
   there.
-- The Review rail lists every thread grouped by file in line order; the PR's
-  checks stay in the review bar's drawer. It opens from the PR bar's thread
-  count, the header PR chip, `r` anywhere in Changes outside text fields, or
-  **Show review threads** in the Changes palette; on a narrow Changes pane it folds the file list or overlays the
+- The Review rail lists every thread grouped by file in line order. It opens
+  from the bar's thread count or `r` outside text fields; on a narrow page it
+  folds the file list or overlays the
   diff. Choosing an entry shows its thread in the diff (an overlaying rail
   closes so it does not cover the thread). A thread the diff can't show
   expands in the rail instead.
 - Focus returns to what opened a card (a marker, an Outdated pill, a rail
   entry) and, when the rail closes, to the bar control that opened it.
-  Targets are logical and resolved inside the Changes pane, so Pierre's
+  Targets are logical and resolved inside the page's pane, so Pierre's
   recycled rows and a second pane never take the focus.
 - ⌥↑/⌥↓ stop at marker lines. `o` on a line without a Vertebrae discussion
   toggles its GitHub threads.
@@ -1722,14 +1715,10 @@ local placement are kept apart:
   rail entry, else from the line cursor, else from the last thread stepped
   to. The card stepped from closes; the next one opens where it can be read
   (the diff, else the rail, which opens) with focus in it. Stepping stops at
-  either end. The palette offers **Next/Previous GitHub thread**.
-- A focused card takes `c` (discuss inline, or show its discussion), ⌘⇧↵
-  (Send to main chat) and Esc (close). Keys typed in the discussion's
-  composer stay the composer's.
+  either end. Esc closes a focused card.
 - **Open on GitHub** is a neutral icon (GitHub glyph and external arrow) in
   the card's header.
-- Open threads and the rail survive comparison switches. A switch keeps the
-  topmost visible line in place.
+- Open threads and the rail survive a change of revision.
 
 #### Discussions linked to GitHub threads
 
@@ -1751,30 +1740,15 @@ same rules: node IDs only, a comment only on a `posted` link, each link
 once, at most 100 per discussion (Sacrum's limit). `origin_ref`
 holds only a full-file discussion's identity.
 
-A thread card's **Discuss privately** (never the GitHub glyph) starts a new
-discussion of that thread's lines, linked as `context`, with the
-same `SelectionDiscussions` controller and sessions as a selection. Once the
-thread has discussions the primary is **New discussion**: another peer, never
-a move. The card's actions reuse the selection composer's action row
-(`.diff-comment-editor-actions`): key hints, a neutral **Send to main chat**
-and that one accent primary.
+Discussions gain these links from what they post, and from the threads included
+when they start:
 
-- `githubDiscussion.ts` picks the lines to capture. A thread on a line is
-  captured from the shown side, exactly as a selection of those lines would
-  be. An outdated thread is captured from the commit its snippet came from
-  (`originalCommit` on the placement), then mapped onto the shown comparison
-  like any discussion. File-level, not-shown and unplaceable threads have no
-  lines, so there is no button.
 - `capture_review_anchor` takes a typed `subject`: a selection (its text is
   checked against the captured lines) or a GitHub thread (the lines are read
   as is). A GitHub subject needs worktree content and a GitHub node ID
   (`vertebrae_github::is_valid_node_id`), and adds the `context` link.
-- The card lists its linked discussions as chips (**Discussed privately**,
-  `Discussion · <lines>` or `Posted from discussion · <lines>`). A chip opens
-  the discussion where it is drawn. One that Changes cannot draw (detached or
-  outdated) opens inside the card, so it is always in view.
-- A discussion shows one chip per linked GitHub thread under its header;
-  each label shows the thread in Changes. **Reads thread by @x** has a
+- A discussion shows one chip per linked GitHub thread under its header.
+  **Reads thread by @x** has a
   dismiss that removes the `context` link; without it the chip reads
   **Thread by @x**. What the discussion posted there is a suffix
   (**· started here**, **· replied here**), so provenance stays visible
@@ -1785,36 +1759,22 @@ and that one accent primary.
   line-placed GitHub threads on its path and side that overlap the
   selection (`includeThreads.ts`). Included threads become `context` links of
   the new discussion.
-- Esc, close, resolution and comparison switches only close the discussion
-  view. The discussion and any unsent question (kept by the controller)
+- Esc and close only close the discussion view. The discussion and any unsent question (kept by the controller)
   stay.
-- **Send to main chat** on a card attaches the thread alone as a
-  `github_thread` pending comment: the code it is drawn on (an outdated
-  thread's original snippet), else GitHub's anchor lines without code, and the
-  GitHub comments. A discussion that reads threads sends one attachment for
+- **Send to main chat** in a chat's discussion that reads threads attaches one
+  `github_thread` pending comment for
   each thread it reads (`github-thread-<thread>-<discussion>`), each with
-  its questions and replies. Neither sends anything, and a discussion's draft
+  its questions and replies. It sends nothing, and the discussion's draft
   stays. Sending the same pair again replaces its attachment. The message is
   formatted like a diff comment, so the sent turn reads back into a code
-  card. Its chip shows the thread (`revealGithub`) and reopens its
-  discussion when it has one.
+  card. Its chip reopens the discussion.
 
 #### Posting to GitHub threads
 
 A card offers **Reply on GitHub**, **Resolve** and **Reopen** only where the
 thread read says the viewer may (`viewerCanReply`, `viewerCanResolve`,
 `viewerCanUnresolve`); without permission they are hidden. A private line
-discussion offers **Comment on GitHub** once its lines are on the PR. So
-does the selection box in Changes, beside **Send to main chat** and
-**Discuss inline**, with no private discussion: `map_review_selection` maps
-the shown lines onto the PR's published side (read only; nothing is
-retained), and the button or ⌘⌥↵ posts the typed text at once as a new
-thread. The button's tooltip and the box's hint row name the PR, lines and
-audience. The text is read only while the post is out and after a timeout
-until the check settles it, a failure keeps it with Retry (a timeout checks
-GitHub first), and a posted comment closes the selection, unless another
-selection has replaced it. Cancel or closing the selection forgets a failed
-post. Every
+discussion offers **Comment on GitHub** once its lines are on the PR. Every
 public action is neutral with the GitHub glyph; the accent stays on private
 actions.
 
@@ -1836,11 +1796,10 @@ actions.
   GitHub thread (`thread:<id>`, its reply and resolve state), per line
   discussion and PR (`comment:<scope>:<id>`), per discussion's reply to a
   thread it reads (`discussion-reply:<scope>:<discussion>:<thread>`, so two
-  discussions of one thread reply apart), plus the selection box's post
-  (`selection:<side>:<path>:<lines>`). They are separate from the unsent private
-  questions of `SelectionDiscussions`, so closing a card, Esc and comparison
-  switches keep both. `GithubWritesContext` (provided by `ChatWindow`)
-  binds the store to the linked PR.
+  discussions of one thread reply apart). They are separate from the unsent private
+  questions of `SelectionDiscussions`, so closing a card and Esc
+  keep both. `GithubWritesContext` (provided by `ChatWindow` and the review
+  page) binds the store to the linked PR.
 - The composer names the PR, the lines and the audience before posting. A
   click posts, and so does ⌘↵ (the hint, a live status, names the post it
   sends). **Discard** offers **Undo**, which takes the focus. **Reply on

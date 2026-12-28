@@ -161,7 +161,6 @@ export interface DiffKeyContext {
   setRevealing: (next: RevealingGap | null) => void;
   openComposer: (path: string, range: SelectedLineRange) => void;
   onExit?: () => void;
-  onToggleViewed?: (path: string) => void;
   page?: (direction: -1 | 1, extend: boolean) => void;
   onRevealGap?: (path: string, gap: number, reveal: GapReveal) => void;
   onOpenAt?: (path: string, side: SelectionSide, line: number) => boolean;
@@ -195,7 +194,6 @@ function handleEntryKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, g
   if (!plain) return;
   const path = entry.getAttribute(DIFF_CURSOR_ENTRY_ATTRIBUTE) ?? "";
   if (e.key === "Escape" && ctx.onExit) { e.preventDefault(); ctx.onExit(); }
-  else if (e.key === "v" && ctx.onToggleViewed) { e.preventDefault(); if (!e.repeat) ctx.onToggleViewed(path); }
   else if (e.key === "ArrowDown") enterFileFromHeading(e, ctx, group, path);
 }
 
@@ -221,7 +219,7 @@ function handleHorizontalKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyConte
 }
 
 function handleLineOpenKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, cursor: LineDiffCursor, thread: ThreadAnchor | undefined): boolean {
-  if (thread && ctx.discussion) { e.preventDefault(); if (!e.repeat) ctx.discussion.reopen(thread.id, { focus: true, inPlace: true }); return true; }
+  if (thread && ctx.discussion) { e.preventDefault(); if (!e.repeat) ctx.discussion.reopen(thread.id, { focus: true }); return true; }
   if (!ctx.onOpenAt) return false;
   if (e.repeat || ctx.onOpenAt(cursor.path, cursorSide(cursor), cursor.range.end)) { e.preventDefault(); return true; }
   return false;
@@ -289,18 +287,6 @@ function handleAltOrGapKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext
   return (expanding ? handleGapReveal(e, ctx, expanding) : false) || e.altKey;
 }
 
-function handleToggleViewedKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, current: DiffCursor): boolean {
-  if (e.key !== "v" || !ctx.onToggleViewed) return false;
-  e.preventDefault();
-  if (e.repeat) return true;
-  const at = ctx.files.findIndex((file) => canonicalPath(file) === current.path);
-  const next = moveCursor(ctx.files.slice(at + 1), ctx.view, null, 1, false);
-  ctx.onToggleViewed(current.path);
-  if (next) ctx.moveTo(next);
-  else ctx.setGapCursor(null);
-  return true;
-}
-
 function resolveEntryTarget(e: KeyboardEvent<HTMLDivElement>): HTMLElement | null | "ignore" {
   const group = e.currentTarget;
   if (e.target === group) return null;
@@ -310,7 +296,6 @@ function resolveEntryTarget(e: KeyboardEvent<HTMLDivElement>): HTMLElement | nul
 
 function handleCursorActionKey(e: KeyboardEvent<HTMLDivElement>, ctx: DiffKeyContext, plain: boolean, command: boolean) {
   if (handleNavigationKey(e, ctx, plain, command) || !ctx.current) return;
-  if (plain && handleToggleViewedKey(e, ctx, ctx.current)) return;
   if (ctx.current.kind === "line") handleLineActionKey(e, ctx, ctx.current, plain, command);
 }
 

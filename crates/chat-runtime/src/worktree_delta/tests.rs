@@ -19,7 +19,7 @@ use vertebrae_worktree_changes::comparison::{
     load_comparison, ComparisonEndpoint, ComparisonRequest, WorktreeChanges,
 };
 
-/// What the Changes view loads for uncommitted work.
+/// What a view of a checkout loads for uncommitted work.
 fn uncommitted(root: &Path) -> Result<WorktreeChanges, git::GitError> {
     load_comparison(
         root,
@@ -438,7 +438,7 @@ async fn idle_checkpoints_follow_filesystem_events_without_periodic_git_reads() 
     // Initial baseline plus the read closing watcher-registration startup.
     wait_for_checkpoint(1).await;
     // Longer than the removed 200 ms idle timer: a quiet worktree must not
-    // launch any further Git snapshots, even with no Changes view mounted.
+    // launch any further Git snapshots, even with no view mounted.
     let baseline = count();
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(count(), baseline);
@@ -772,7 +772,7 @@ async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_
             .await;
         session.annotation("toolu_2").await;
 
-        // The Changes view shares the observer and must also stay read-only.
+        // An open view shares the observer and must also stay read-only.
         uncommitted(worktree).unwrap();
 
         let expected = if worktree == &root {

@@ -256,7 +256,7 @@ async fn expect_thread_deleted(client: &Client, project: &str, id: Uuid) {
 }
 
 #[then("deleting the main chat removes the discussion in both GUI processes")]
-async fn cascade_updates_open_changes(world: &mut GuiWorld) {
+async fn cascade_updates_open_file(world: &mut GuiWorld) {
     let primary = world.webdriver.as_ref().unwrap().lock().await;
     let project = world.project_id.as_deref().unwrap();
     let slug = world.project_slug.as_deref().unwrap();
@@ -309,15 +309,10 @@ async fn cascade_updates_open_changes(world: &mut GuiWorld) {
         "open the saved parent conversation in the peer",
     )
     .await;
-    gui_acceptance::click_pane_action(
-        &peer,
-        "[data-testid=local-chat-view-changes]",
-        "open Changes in the second GUI",
-    )
-    .await;
-    gui_acceptance::wait_until("the peer Changes view displays the saved discussion", TIMEOUT, || async {
+    super::selection_discussions::open_fixture_file(&peer).await;
+    gui_acceptance::wait_until("the peer file displays the saved discussion", TIMEOUT, || async {
         let panel = peer.execute(
-            r#"const panel = document.querySelector('[data-chat-area="changes"]');
+            r#"const panel = document.querySelector('[data-chat-area="files"]');
                const marker = document.querySelector('[aria-label="Reopen selection discussion"]');
                return { visible: !!panel && !!marker,
                         contents: document.querySelector('[data-testid="local-chat-window"]')?.innerText.slice(0, 600) };"#,

@@ -4,10 +4,6 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
-[[bin]]
-name = "generate-probe-catalog"
-path = "src/bin/generate-probe-catalog.rs"
-
 [dependencies]
 specta = { version = "=2.0.0-rc.22", features = ["derive", "indexmap"] }
 anyhow = "1"

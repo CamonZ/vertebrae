@@ -33,8 +33,6 @@ type GithubCommands = Pick<
   typeof Commands,
   | "resolveWorktreeGithub"
   | "pollGithubPrs"
-  | "listGithubOpenPrs"
-  | "getGithubPr"
   | "rerunGithubPrCheck"
   | "cancelGithubPrCheck"
   | "getWorktreePublishedHead"
@@ -49,8 +47,6 @@ type GithubCommands = Pick<
 export const GITHUB_COMMANDS = [
   "resolveWorktreeGithub",
   "pollGithubPrs",
-  "listGithubOpenPrs",
-  "getGithubPr",
   "rerunGithubPrCheck",
   "cancelGithubPrCheck",
   "getWorktreePublishedHead",
@@ -271,39 +267,6 @@ export function installFakeGithub(commands: GithubCommands, world: FakeGithub) {
           remotes: requests.map((request) => pollRemote(world, request)),
           holdOffSecs: null,
         })
-  );
-  vi.mocked(commands.listGithubOpenPrs).mockImplementation(
-    async (worktreePath, branch, repo) => {
-      const at = resolve(worktreePath, branch);
-      if (at.status === "error") return at;
-      if (at.data.status !== "github")
-        return err(failure("other", at.data.reason));
-      const name = repo ?? at.data.baseRepo;
-      const failed = world.failRemote.get(name.toLowerCase());
-      if (failed) return err(failed);
-      return ok(
-        [...world.prs.values()].filter(
-          (pr) =>
-            `${pr.owner}/${pr.repo}`.toLowerCase() === name.toLowerCase() &&
-            (pr.state === "open" || pr.state === "draft")
-        )
-      );
-    }
-  );
-  vi.mocked(commands.getGithubPr).mockImplementation(
-    async (worktreePath, branch, repo, number) => {
-      const at = resolve(worktreePath, branch);
-      if (at.status === "error") return at;
-      if (at.data.status !== "github")
-        return err(failure("other", at.data.reason));
-      const name = repo ?? at.data.baseRepo;
-      const failed = world.failRemote.get(name.toLowerCase());
-      if (failed) return err(failed);
-      const pr = world.prs.get(prId(name, number));
-      return pr
-        ? ok(pr)
-        : err(failure("not_found", `PR #${number} was not found in ${name}`));
-    }
   );
   vi.mocked(commands.rerunGithubPrCheck).mockResolvedValue(ok(null));
   vi.mocked(commands.cancelGithubPrCheck).mockResolvedValue(ok(null));

@@ -6,7 +6,7 @@ import CodeSnippet from "../shared/CodeSnippet";
 import { languageOf, type DiscussedCode } from "./selectionDiscussions";
 
 /**
- * The code a discussion is about, highlighted as the Changes view shows it:
+ * The code a discussion is about, highlighted as the review page shows it:
  * its diff chunk with the discussed lines selected, or the selected code.
  * Loaded lazily so Pierre stays out of the main chunk.
  */

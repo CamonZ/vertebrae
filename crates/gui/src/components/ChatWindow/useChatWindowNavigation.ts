@@ -7,7 +7,7 @@ import { useToolAnnotation } from "../../hooks/useToolAnnotation";
 import type { TurnDocumentTarget, TurnDocumentVersion } from "./workspace/TurnDocument";
 import type { FileTarget } from "../shared/FileReferenceNavigationContext";
 import type { SourceLocation } from "../shared/EvidenceNavigationContext";
-import type { JumpTarget } from "./workspace/AllChangesView";
+import type { WorkingSource } from "./workspace/sourceRoute";
 import type { EvidenceTarget } from "./workspace/SourceEvidence";
 import {
   activate,
@@ -26,7 +26,7 @@ type SourceRequest = (
       nonce: number;
       version: TurnDocumentVersion;
     }
-  | { kind: "working"; worktreePath: string; target: JumpTarget }
+  | { kind: "working"; worktreePath: string; target: WorkingSource }
   | { kind: "checkout"; worktreePath: string }
 ) & { sessionId: string };
 
@@ -77,13 +77,13 @@ function buildTurnSourceRequest(
 }
 
 function resolveWorktreePath(
-  changesOpen: boolean,
+  filesOpen: boolean,
   source: SourceRequest | null,
   turnRoot: string | null,
   evidenceCheckout: string | undefined,
   ownWorktreePath: string | null | undefined
 ): string | undefined {
-  if (!changesOpen) return ownWorktreePath ?? undefined;
+  if (!filesOpen) return ownWorktreePath ?? undefined;
   if (source?.kind === "checkout") return source.worktreePath;
   return turnRoot ?? evidenceCheckout;
 }
@@ -125,12 +125,12 @@ export interface ChatWindowNavigationParams {
 }
 
 function resolveShownEvidence(
-  showChanges: boolean,
+  showFiles: boolean,
   evidence: EvidenceState | null,
   sessionId: string,
   evidenceCheckout: string | undefined
 ): EvidenceState | null {
-  if (showChanges || evidence?.sessionId !== sessionId) return null;
+  if (showFiles || evidence?.sessionId !== sessionId) return null;
   return evidence.fileReference || evidence.checkout === evidenceCheckout ? evidence : null;
 }
 
@@ -183,16 +183,16 @@ export function useChatWindowNavigation({
   const sideColumn = useSideColumnView(sessionId);
   const showSection = useUIStore((state) => state.show);
   const closeSideColumn = useUIStore((state) => state.closeColumn);
-  const changesOpen = sideColumn.open && sideColumn.section === "changes";
+  const filesOpen = sideColumn.open && sideColumn.section === "files";
 
-  // Dirty documents that block leaving the Changes view until resolved.
+  // Dirty documents that block leaving the Files section until resolved.
   const [leaving, setLeaving] = useState<string[] | null>(null);
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [sourceRequest, setSourceRequest] = useState<SourceRequest | null>(null);
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
   const nextSourceNonce = useRef(0);
 
-  const leaveChanges = useCallback(() => {
+  const leaveFiles = useCallback(() => {
     setSourceRequest(null);
     closeSideColumn(sessionId);
   }, [closeSideColumn, sessionId]);
@@ -215,7 +215,7 @@ export function useChatWindowNavigation({
       }
       setSourceRequest(action.request);
       setEvidence(null);
-      showSection(sessionId, "changes");
+      showSection(sessionId, "files");
     },
     [evidenceCheckout, sessionId, closeSideColumn, showSection]
   );
@@ -235,42 +235,40 @@ export function useChatWindowNavigation({
 
   const source = sourceRequest?.sessionId === sessionId ? sourceRequest : null;
   const turnRoot = useTurnRoot(source);
-  const worktreePath = resolveWorktreePath(changesOpen, source, turnRoot, evidenceCheckout, ownWorktreePath);
-  const shownEvidence = resolveShownEvidence(!!worktreePath && changesOpen, evidence, sessionId, evidenceCheckout);
+  const worktreePath = resolveWorktreePath(filesOpen, source, turnRoot, evidenceCheckout, ownWorktreePath);
+  const shownEvidence = resolveShownEvidence(!!worktreePath && filesOpen, evidence, sessionId, evidenceCheckout);
 
-  const openWorktreeChanges = useCallback(() => {
-    if (!ownWorktreePath) return;
-    setSourceRequest(null);
-    activate(ownWorktreePath, null);
-    showSection(sessionId, "changes");
-  }, [ownWorktreePath, sessionId, showSection]);
-
-  const leaveIfChangesOpen = useCallback(() => {
-    if (!changesOpen || !worktreePath) return;
+  const leaveIfFilesOpen = useCallback(() => {
+    if (!filesOpen || !worktreePath) return;
     const dirty = dirtyPaths(worktreePath);
     if (dirty.length > 0) setLeaving(dirty);
-    else leaveChanges();
-  }, [changesOpen, worktreePath, leaveChanges]);
+    else leaveFiles();
+  }, [filesOpen, worktreePath, leaveFiles]);
 
   const handleNavigateComment = useCallback(
     (id: string) => {
       const comment = pendingComments.find((candidate) => candidate.id === id);
-      if (comment?.kind === "github_thread") {
-        if (!ownWorktreePath) return;
-        openWorktreeChanges();
-        if (comment.discussionId) discussionsController.reopen(comment.discussionId);
-        discussionsController.revealGithub(comment.githubThreadId);
+      const discussionId =
+        comment?.kind === "github_thread" ? comment.discussionId
+        : comment?.kind === "diff" ? comment.discussion?.id
+        : null;
+      if (discussionId) {
+        discussionsController.reopen(discussionId);
+        showSection(sessionId, "discussions");
         return;
       }
       if (comment?.kind !== "diff") return;
-      if (comment.discussion) discussionsController.reopen(comment.discussion.id);
-      else focusComment(id);
-      if (comment.home.kind === "worktree") openWorktreeChanges();
-      else leaveIfChangesOpen();
+      if (comment.home.kind === "worktree") {
+        const { path, side, startLine: line, endLine } = comment;
+        openSource({ path, side, line, endLine });
+        return;
+      }
+      focusComment(id);
+      leaveIfFilesOpen();
     },
     [
-      pendingComments, ownWorktreePath, openWorktreeChanges, discussionsController,
-      focusComment, leaveIfChangesOpen,
+      pendingComments, sessionId, showSection, openSource, discussionsController,
+      focusComment, leaveIfFilesOpen,
     ]
   );
 
@@ -295,7 +293,7 @@ export function useChatWindowNavigation({
     if (!worktreePath) return;
     for (const path of leaving ?? []) discardDraft(worktreePath, path);
     setLeaving(null);
-    leaveChanges();
+    leaveFiles();
   };
 
   const saveLeaving = () => {
@@ -305,7 +303,7 @@ export function useChatWindowNavigation({
       .then((failed) => {
         const firstFailed = failed.at(0);
         if (firstFailed !== undefined) activate(worktreePath, firstFailed);
-        else leaveChanges();
+        else leaveFiles();
       })
       .finally(() => {
         setLeaveBusy(false);

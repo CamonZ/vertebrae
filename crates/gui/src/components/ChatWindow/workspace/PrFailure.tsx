@@ -5,7 +5,7 @@ function retryWaitText(seconds: number | null): string {
   return seconds < 90 ? `in ${String(seconds)}s` : `in ${String(Math.ceil(seconds / 60))} min`;
 }
 
-export function GhMissingText() {
+function GhMissingText() {
   return (
     <>
       GitHub CLI (<code>gh</code>) not found · install <code>gh</code> and run{" "}
@@ -14,7 +14,7 @@ export function GhMissingText() {
   );
 }
 
-export function AuthExpiredText() {
+function AuthExpiredText() {
   return (
     <>
       GitHub authentication expired · run <code>gh auth login</code> in your

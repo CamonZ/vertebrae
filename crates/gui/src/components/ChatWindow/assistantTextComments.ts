@@ -228,7 +228,7 @@ function textCommentEntry(comment: PendingTextComment, number: number): string {
 /** The label a message and a chip give the patch a diff comment lives on. */
 export function diffCommentHomeLabel(comment: PendingDiffComment): string {
   if (comment.discussion) return "Discussion";
-  if (comment.home.kind === "worktree") return "All Changes";
+  if (comment.home.kind === "worktree") return "File";
   const name = comment.home.toolName?.trim();
   return name ? `Tool call ${name} ${comment.path}` : `Tool call ${comment.path}`;
 }

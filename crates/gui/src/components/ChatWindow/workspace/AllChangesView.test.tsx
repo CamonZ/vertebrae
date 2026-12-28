@@ -1,14 +1,14 @@
 import { required } from "../../../test/required";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { forwardRef, useImperativeHandle, useMemo, type ReactNode, type Ref } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeViewDiffItem } from "@pierre/diffs/react";
 import AllChangesRenderer, { type AllChangesViewProps } from "./AllChangesView";
 import { inDiffOrder } from "./diffOrder";
-import { ComparisonScores } from "./comparisonScores";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
-import type { ComparisonScore, WorktreeChange } from "../../../bindings";
+import type { WorktreeChange } from "../../../bindings";
 
 const scrollTo = vi.fn();
 const containerScroll = vi.fn();
@@ -54,21 +54,19 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   vi.stubGlobal("cancelAnimationFrame", () => {});
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); usePreferencesStore.getState().resetDiffPreferences(); });
 
 describe("AllChangesView", () => {
   it("virtualizes text diffs, lists fallbacks, and preserves fileDiff on layout change", () => {
-    const onOpen = vi.fn();
-    const view = render(<AllChangesView files={files} jumpTarget={null} onOpen={onOpen} diffStyle="unified" />);
+    const view = render(<AllChangesView files={files} jumpTarget={null} />);
     expect(renderedItems.map((i) => i.id)).toEqual(["a.ts"]);
     expect([renderedItems[0]?.fileDiff.isPartial, renderedDiffStyle]).toEqual([true, "unified"]);
     expect(screen.getByText("Binary file — diff not shown")).toBeVisible();
     expect(screen.getByText("No text hunks (mode or metadata change).")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Open a.ts" }));
-    expect(onOpen).toHaveBeenCalledExactlyOnceWith("a.ts");
 
     const diff = required(renderedItems[0]).fileDiff;
-    view.rerender(<AllChangesView files={files} jumpTarget={null} onOpen={onOpen} diffStyle="split" />);
+    act(() => { usePreferencesStore.getState().setDiffPreferences({ diffStyle: "split" }); });
+    view.rerender(<AllChangesView files={files} jumpTarget={null} />);
     expect([renderedDiffStyle, required(renderedItems[0]).fileDiff]).toEqual(["split", diff]);
   });
 
@@ -84,7 +82,7 @@ describe("AllChangesView", () => {
 
   it("folds independently via toggle, keyboard, and name click unless selecting text", async () => {
     const user = userEvent.setup();
-    render(<AllChangesView files={twoFiles} jumpTarget={null} onOpen={vi.fn()} />);
+    render(<AllChangesView files={twoFiles} jumpTarget={null} />);
     const toggle = screen.getByRole("button", { name: "Toggle diff for a.ts" });
     const name = screen.getByText("a.ts", { selector: ".changes-diff-name" });
     const version = required(required(renderedItems[0]).version);
@@ -104,8 +102,8 @@ describe("AllChangesView", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("handles jump scrolling, focusHeader without unfolding, line ranges, and header signal chips", () => {
-    const props = { files, onOpen: vi.fn() };
+  it("handles jump scrolling, focusHeader without unfolding, and line ranges", () => {
+    const props = { files };
     const view = render(<AllChangesView {...props} jumpTarget={{ path: "a.ts", nonce: 1 }} />);
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ type: "item", id: "a.ts", align: "start" });
     view.rerender(<AllChangesView {...props} files={[...files]} jumpTarget={{ path: "a.ts", nonce: 1 }} />);
@@ -125,19 +123,5 @@ describe("AllChangesView", () => {
     view.rerender(<AllChangesView {...props} jumpTarget={{ path: "image.png", nonce: 4, focusHeader: true }} />);
     expect(containerScroll).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: "auto" });
     expect(document.activeElement).toHaveTextContent("image.png");
-
-    const unit = (kind: "file" | "diff", signals: ComparisonScore["signals"]): ComparisonScore => ({
-      kind, path: "a.ts", line: 1, end_line: 1, scores: { gguf_sha256: "m", ui_hidden_probes: [], heads: {} }, signals,
-    });
-    view.rerender(
-      <ComparisonScores.Provider value={[
-        unit("file", [{ head: "aposd_file", probe: "s4_4_interface_small_relative_to_functionality", confidence: 0.9, band: "strong" }, { head: "aposd_file", probe: "retired", confidence: 1, band: "strong" }]),
-        unit("diff", [{ head: "aposd_diff", probe: "s2_4_diff_adds_special_case", confidence: 0.9, band: "strong" }]),
-      ]}><AllChangesView {...props} jumpTarget={null} /></ComparisonScores.Provider>
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Model’s read of this file" }));
-    const fileGroup = screen.getByRole("group", { name: "Whole file signals" });
-    expect(Array.from(fileGroup.querySelectorAll("button"), (c) => [c.textContent, c.dataset.band])).toEqual([["shallow interface, strong signal", "strong"]]);
-    expect(screen.getByRole("group", { name: "Change signals" }).firstElementChild).toHaveTextContent(/^This change$/);
   });
 });

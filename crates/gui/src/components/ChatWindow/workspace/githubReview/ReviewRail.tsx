@@ -111,7 +111,7 @@ function ThreadsSection({
       ))}
       {model.truncated && (
         <p className="gh-mute gh-thread-note">
-          This PR has more threads than Changes reads; open GitHub for the rest.
+          This PR has more threads than are read here; open GitHub for the rest.
         </p>
       )}
     </>

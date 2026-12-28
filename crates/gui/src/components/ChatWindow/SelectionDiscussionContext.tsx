@@ -13,16 +13,13 @@ import {
 import { commands, type GithubReviewThread, type LocalChatHarnessKind } from "../../bindings";
 import type { DiscussionCommentOrigin, PendingGithubThreadComment } from "./assistantTextComments";
 import { errorMessage } from "../../query/commandResult";
-import { reviewLocation, supportsInlineDiscussion, unwrapAnchor } from "./reviewAnchors";
+import { supportsInlineDiscussion, unwrapAnchor } from "./reviewAnchors";
 import {
   SelectionDiscussions,
-  anchorsInChanges,
   isOutdated,
   type CodeSelection,
   type DiscussionLink,
 } from "./selectionDiscussions";
-import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
-import type { CodeEntity } from "./codeEntity";
 import {
   SelectionDiscussionModelContext,
   SelectionDiscussionContext,
@@ -46,8 +43,6 @@ interface SelectionDiscussionProviderProps {
   /** The chat's controller (`useChatDiscussions`). */
   controller: SelectionDiscussions;
   worktreePath: string;
-  /** The chat's last loaded review snapshot. Threads re-anchor against it even when closed. */
-  snapshot: WorktreeSnapshot | null;
   parentChatId?: string;
   projectPath?: string | null;
   harness: LocalChatHarnessKind;
@@ -56,8 +51,6 @@ interface SelectionDiscussionProviderProps {
   reasoningEffort?: string | null;
   speedTier?: string | null;
   personality?: string | null;
-  /** Show the chat's Changes, where an inline thread's anchor is. */
-  onOpen(): void;
   onAttach(anchor: CodeSelection, outdated?: boolean, question?: string): void;
   onAttachComment?:
     | ((anchor: CodeSelection, outdated: boolean, body: string, origin: DiscussionCommentOrigin) => void)
@@ -80,12 +73,10 @@ export function SelectionDiscussionProvider({
   reasoningEffort,
   speedTier,
   personality,
-  onOpen,
   onAttach,
   onAttachComment,
   onAttachGithub,
   githubThreads,
-  snapshot,
 }: SelectionDiscussionProviderProps) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 
@@ -96,7 +87,6 @@ export function SelectionDiscussionProvider({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [focusRequest, setFocusRequest] = useState<string | null>(null);
   const capabilityVersion = useRef(0);
-  const snapshotRef = useRef<WorktreeSnapshot | null>(null);
   const capturing = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -138,8 +128,8 @@ export function SelectionDiscussionProvider({
   const model = useDiscussionModel(mainSelection, hasDiscussionContext);
   const { ready } = model;
 
-  const callbacks = useRef({ onOpen, onAttach, onAttachComment, onAttachGithub, githubThreads });
-  callbacks.current = { onOpen, onAttach, onAttachComment, onAttachGithub, githubThreads };
+  const callbacks = useRef({ onAttach, onAttachComment, onAttachGithub, githubThreads });
+  callbacks.current = { onAttach, onAttachComment, onAttachGithub, githubThreads };
   const githubThread = useCallback(
     (id: string | null) =>
       id === null ? undefined : callbacks.current.githubThreads?.find((thread) => thread.id === id),
@@ -157,7 +147,7 @@ export function SelectionDiscussionProvider({
   const reportMapping = useCallback((error: unknown) => {
     setMappingError(error === null ? null : errorMessage(error));
   }, []);
-  const { mapSnapshot, noteWriter, comparison, saveLinks, deleteDiscussion } =
+  const { remap, noteWriter, saveLinks, deleteDiscussion } =
     useSelectionDiscussionCatalog({
       controller,
       projectPath,
@@ -166,23 +156,6 @@ export function SelectionDiscussionProvider({
       report: reportCatalogError,
       reportMapping,
     });
-  const reconcile = useCallback(
-    (nextSnapshot: WorktreeSnapshot) => {
-      const changed = snapshotRef.current !== nextSnapshot;
-      snapshotRef.current = nextSnapshot;
-      controller.reconcile(nextSnapshot);
-      if (changed) void checkAvailability();
-      mapSnapshot(nextSnapshot);
-    },
-    [checkAvailability, controller, mapSnapshot]
-  );
-  // Runs with the review snapshot so closing or never opening the side column still re-anchors.
-  const reconcileRef = useRef(reconcile);
-  reconcileRef.current = reconcile;
-  useEffect(() => {
-    if (snapshot) reconcileRef.current(snapshot);
-  }, [snapshot]);
-
   const send = useCallback(
     (id: string, text: string, { queue = false } = {}) =>
       sendDiscussionTurn({
@@ -207,8 +180,7 @@ export function SelectionDiscussionProvider({
     async (
       anchor: CodeSelection,
       question?: string,
-      links: readonly DiscussionLink[] = [],
-      entity?: CodeEntity
+      links: readonly DiscussionLink[] = []
     ): Promise<string | null> => {
       if (
         !(anchor.fullFile ? canAskFullFile : canAsk) ||
@@ -227,11 +199,9 @@ export function SelectionDiscussionProvider({
           controller,
           anchor,
           links,
-          entity,
           parentChatId,
           projectPath,
           worktreePath,
-          comparison: comparison(),
           isMounted: () => mounted.current,
           reportError: reportCatalogError,
         });
@@ -246,15 +216,14 @@ export function SelectionDiscussionProvider({
       }
       return id;
     },
-    [canAsk, canAskFullFile, comparison, controller, parentChatId, projectPath, reportCatalogError, send, worktreePath]
+    [canAsk, canAskFullFile, controller, parentChatId, projectPath, reportCatalogError, send, worktreePath]
   );
 
   const reopen = useCallback(
-    (id: string | null, options?: { focus?: boolean; inPlace?: boolean }) => {
+    (id: string | null, options?: { focus?: boolean }) => {
       const thread = id ? controller.thread(id) : undefined;
-      controller.reopen(id, !options?.inPlace);
+      controller.reopen(id);
       setFocusRequest(id && options?.focus ? id : null);
-      if (!options?.inPlace && thread && anchorsInChanges(thread.anchor)) callbacks.current.onOpen();
       if (thread?.sessionId) refreshDiscussionSession(thread.sessionId);
     },
     [controller]
@@ -276,40 +245,16 @@ export function SelectionDiscussionProvider({
     [reportCatalogError]
   );
 
-  const discussEntity = useCallback(
-    (anchor: CodeSelection, entity: CodeEntity, { first, followUp }: { first: string; followUp: string }) => {
-      const open = async () => {
-        const existing = controller.threadFor(entity)?.id;
-        const id = existing ?? (await latestStart.current(anchor, first, [], entity));
-        if (!id || !mounted.current) return;
-        reopen(id, { focus: true });
-        if (existing) void send(id, followUp, { queue: true }).catch(reportCatalogError);
-      };
-      return inLine(open, undefined);
-    },
-    [controller, inLine, reopen, reportCatalogError, send]
-  );
-
   const github = useGithubDiscussionActions({
     controller,
-    canAsk,
-    parentChatId,
-    projectPath,
-    worktreePath,
-    comparison,
-    mapSnapshot,
-    snapshotRef,
-    capturing,
     mounted,
     callbacks,
     githubThread,
     saveLinks,
     reportCatalogError,
-    focus: setFocusRequest,
   });
 
-  // Only whether the chat takes GitHub threads matters here: callbacks are read via ref.
-  const canAttachGithub = !!onAttachGithub;
+  // Only whether the chat takes comments matters here: callbacks are read via ref.
   const canCommentToMain = !!onAttachComment;
   const actions = useMemo<DiscussionActions>(
     () => ({
@@ -329,7 +274,6 @@ export function SelectionDiscussionProvider({
           return true;
         }, false);
       },
-      discussEntity,
       ...github,
       attach: (...args) => { callbacks.current.onAttach(...args); },
       commentToMain: canCommentToMain
@@ -343,17 +287,11 @@ export function SelectionDiscussionProvider({
             });
           }
         : undefined,
-      // A worktree location names no chat; only tool-call ones do.
-      locate: (anchor) =>
-        anchor.home.kind === "worktree" && !anchor.fullFile
-          ? reviewLocation(anchor, "", comparison())
-          : null,
-      canAttachGithub,
       reopen,
       send: (id, text) => { void send(id, text); },
       cancel,
       deleteDiscussion: (id) => deleteDiscussion(id).catch(reportCatalogError),
-      reconcile,
+      filesChanged: remap,
       toggleCollapsed: (id) => {
         setCollapsed((current) => {
           const next = new Set(current);
@@ -362,19 +300,13 @@ export function SelectionDiscussionProvider({
         });
       },
       focusTaken: (id) => { setFocusRequest((current) => (current === id ? null : current)); },
-      revealed: (nonce) => { controller.revealed(nonce); },
-      revealGithub: (threadId) => {
-        controller.revealGithub(threadId);
-        callbacks.current.onOpen();
-      },
-      linkedTo: (threadId) => controller.linkedTo(threadId),
       draft: (id) => controller.draft(id),
       setDraft: (id, draft) => { controller.setDraft(id, draft); },
     }),
     [
       controller, send, cancel, deleteDiscussion, reportCatalogError, canAsk, canAskFullFile,
-      inLine, discussEntity, reopen, github, comparison, canAttachGithub, canCommentToMain,
-      reconcile, checkAvailability,
+      inLine, reopen, github, canCommentToMain,
+      remap, checkAvailability,
     ]
   );
 

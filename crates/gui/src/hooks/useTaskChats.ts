@@ -1,6 +1,7 @@
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { chatBranchOf } from "../query/prLinks";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
 import { chatAttentionRecord, useUIStore } from "../stores/uiStore";
 import { readRecord } from "../utils/chatAssociation/state";
@@ -29,13 +30,13 @@ export function useTaskChats(): TaskChats {
     const chats: Partial<Record<string, TaskChat[]>> = {};
 
     for (const session of Object.values(state.sessions).filter(counted)) {
-      const { ticketId, worktreePath, defaultWorktree } = readRecord(session.association);
+      const { ticketId } = readRecord(session.association);
       if (!ticketId) continue;
 
       (chats[ticketId] ??= []).push({
         sessionId: session.id,
         attention: taskChatAttention(session, chatAttentionRecord(connection, session.id)),
-        hasOwnWorktree: Boolean(worktreePath) && !defaultWorktree,
+        hasBranch: chatBranchOf(session) !== null,
       });
     }
 

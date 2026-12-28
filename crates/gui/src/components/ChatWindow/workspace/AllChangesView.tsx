@@ -1,10 +1,8 @@
-import { CHANGES_COMMANDS } from "../chatShortcuts";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
-import type { DiffPreferences } from "../../../utils/codeAppearance";
-import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CodeView, WorkerPoolContext, type CodeViewAnnotationArgs, type CodeViewDiffItem, type CodeViewHandle } from "@pierre/diffs/react";
 import type { CodeViewItem, CodeViewRenderedItem, SelectedLineRange } from "@pierre/diffs";
-import type { LocalLines, WorktreeChange } from "../../../bindings";
+import type { WorktreeChange } from "../../../bindings";
 import { usePierreDiffOptions } from "../../../hooks/useCodeAppearance";
 import { useDiffComments } from "../../../hooks/useDiffComments";
 import { useChangesCursor, type ChangesKey } from "../../../stores/uiSelectors";
@@ -12,15 +10,12 @@ import { DIFF_CURSOR_ENTRY_ATTRIBUTE } from "../../thread/toolChange/diffCursor"
 import { GAP_BATCH } from "../../thread/toolChange/diffGaps";
 import { GAP_CURSOR_ATTRIBUTE, useChangeGaps } from "./useChangeGaps";
 import { hasReviewContent, type ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
-import { DiffReviewContext } from "../../thread/toolChange/DiffReviewContext";
 import type { BackgroundOutputs } from "../../../background/types";
 import { patchesByPathOf, withHeads, type HeadedPatch } from "./headedPatches";
 import { noDiffText } from "./diffOrder";
 import { CHANGES_CURSOR_CSS, changesCursorScrollBehavior, useChangesCursorOverlay } from "./useChangesCursorOverlay";
 import { COMMENTED_LINES_CSS, useCommentedLines } from "../../thread/toolChange/commentedLines";
 import { diffWorkerPool } from "../../thread/toolChange/diffWorkerPool";
-import { LOCAL_LINES_CSS, localLineCount, useLocalLines } from "./localLines";
-import { LocalLinesBadge } from "./LocalLinesBadge";
 import { LINE_FOCUS_CSS, useLineFocus, type LineFocus } from "./lineFocus";
 import { clickedCodeLine, pageChanges, type DiffLine } from "./changesCursorPointer";
 import { DeclarationCounts, FormattingBadge } from "./SemanticLabel";
@@ -33,8 +28,6 @@ import type { LineShown } from "./githubReview/model";
 import { exposeViewportAnchor, type ViewportAnchor } from "./viewportAnchor";
 import type { GithubDiffThreads } from "./githubReview/useReviewController";
 import { GithubReviewModelContext } from "./githubReview/includeThreads";
-import { SCORE_DOTS_CSS } from "./scoreDots/scoreDot";
-import { useScoreDots } from "./scoreDots/useScoreDots";
 import { hasTextSelection } from "../../../utils/textSelection";
 import { useScrollerFocusHandoff } from "./useScrollerFocusHandoff";
 
@@ -55,25 +48,16 @@ export interface AllChangesViewProps {
   files: readonly WorktreeChange[];
   parsedPatches: BackgroundOutputs["patch"];
   jumpTarget: JumpTarget | null;
-  /** Absent where a file cannot be opened from the diff. */
-  onOpen?: (path: string) => void;
-  renderExternalEditor?: (path: string) => ReactNode;
-  diffStyle?: DiffPreferences["diffStyle"];
-  onCursorFile?: (path: string) => void;
   onExit?: () => void;
-  viewedPaths?: ReadonlySet<string>;
-  onViewedChange?: (path: string, viewed: boolean) => void;
   loadSides?: LoadSides;
   lineFocus?: LineFocus | null;
   chatChanges?: ChangesKey;
   github?: GithubDiffThreads | null;
-  localLines?: readonly LocalLines[] | null;
   onLinesShown?: (shown: LineShown) => void;
   notes?: LineNotes | null;
   viewportRef?: RefObject<(() => ViewportAnchor | null) | null>;
 }
 
-const NO_PATHS: ReadonlySet<string> = new Set();
 const NO_CHANGES: ChangesKey = { sessionId: "", worktreePath: "" };
 const CURSOR_SCROLL_MARGIN = 80;
 const FALLBACK_ATTRIBUTE = "data-changes-fallback";
@@ -162,7 +146,6 @@ function buildReviewItem(
   pathOf: (id: string) => string,
   fileDiffFor: ReturnType<typeof useChangeGaps>["fileDiffFor"],
   annotationsFor: ReturnType<typeof useDiffComments>["annotationsFor"],
-  dots: ReturnType<typeof useScoreDots>,
   semantic: ReturnType<typeof useSemanticMode>,
   github: GithubDiffThreads | null,
   collapsedPaths: ReadonlySet<string>,
@@ -171,8 +154,7 @@ function buildReviewItem(
   const path = pathOf(patchItem.id);
   const own = patchItem.id === path;
   const item = own ? { ...patchItem, fileDiff: fileDiffFor(patchItem.id, patchItem.fileDiff) } : patchItem;
-  const reviewAnn = own ? withGithubAnnotations(github, item.id, annotationsFor(item.id), firstHunkLine(item.fileDiff.hunks)) : undefined;
-  const annotations = reviewAnn && dots.annotate(item.id, reviewAnn);
+  const annotations = own ? withGithubAnnotations(github, item.id, annotationsFor(item.id), firstHunkLine(item.fileDiff.hunks)) : undefined;
   const next = { fileDiff: item.fileDiff, signature: JSON.stringify(annotations ?? []), semantic: semantic.fileFor(path), collapsed: collapsedPaths.has(path) };
   const prev = itemVersions.get(item.id);
   const version = (prev?.version ?? 0) + (itemChanged(prev, next) ? 1 : 0);
@@ -191,31 +173,6 @@ function findSelectedLines(
     if (range) return { id: item.id, range };
   }
   return null;
-}
-
-function useCommentFocusEffect(
-  viewRef: RefObject<CodeViewHandle<ReviewAnnotation, undefined> | null>,
-  itemPaths: ReadonlyMap<string, string>,
-  collapsedPaths: ReadonlySet<string>,
-  expandPath: (path: string) => void,
-) {
-  const diffReview = useContext(DiffReviewContext);
-  const focus = diffReview?.focus ?? null;
-  const placements = diffReview?.placements;
-  const handledFocus = useRef<number | null>(null);
-  useEffect(() => {
-    if (!focus || !placements || handledFocus.current === focus.nonce) return;
-    const matches = placements.filter((p) => p.commentId === focus.commentId && p.surface.kind === "worktree");
-    const target = matches.find((p) => p.home) ?? matches.at(0);
-    if (!target || !itemPaths.has(target.path)) return;
-    if (collapsedPaths.has(target.path)) { expandPath(target.path); return; }
-    handledFocus.current = focus.nonce;
-    viewRef.current?.scrollTo(
-      target.endLine > 0
-        ? { type: "line", id: target.path, lineNumber: target.endLine, side: diffSide(target.side), align: "center" }
-        : { type: "item", id: target.path, align: "start" }
-    );
-  }, [focus, placements, itemPaths, collapsedPaths, expandPath, viewRef]);
 }
 
 function useChangesJumpEffect(
@@ -260,40 +217,31 @@ interface DiffHeaderProps {
   item: CodeViewItem<ReviewAnnotation>;
   path: string;
   collapsed: boolean;
-  viewed: boolean;
   jumpTarget: JumpTarget | null;
   jumpHeader: RefObject<HTMLButtonElement | null>;
   semantic: ReturnType<typeof useSemanticMode>;
-  dots: ReturnType<typeof useScoreDots>;
   github: GithubDiffThreads | null;
-  localCount: number | undefined;
   onExpand: (path: string) => void;
   onFold: (path: string) => void;
-  onViewedChange?: (path: string, viewed: boolean) => void;
-  onClearInteraction: (path: string) => void;
-  renderExternalEditor?: (path: string) => ReactNode;
-  onOpen?: (path: string) => void;
 }
 
 function DiffHeaderBadges({
-  item, path, collapsed, semantic, dots, github, localCount, onExpand,
-}: Pick<DiffHeaderProps, "item" | "path" | "collapsed" | "semantic" | "dots" | "github" | "localCount" | "onExpand">) {
+  item, path, collapsed, semantic, github, onExpand,
+}: Pick<DiffHeaderProps, "item" | "path" | "collapsed" | "semantic" | "github" | "onExpand">) {
   const semanticView = semantic.viewFor(path);
   return (
     <>
-      {dots.fileDot(path)}
       <FormattingBadge file={semantic.fileFor(path)} />
       {github && path === item.id && (
         <GithubOutdatedPill github={github} path={path} onExpand={() => { if (collapsed) onExpand(path); }} />
       )}
-      {localCount !== undefined && <LocalLinesBadge count={localCount} />}
       {semanticView && <DeclarationCounts summary={semanticView.summary} />}
     </>
   );
 }
 
 function DiffHeader(props: DiffHeaderProps) {
-  const { item, path, collapsed, viewed, jumpTarget, jumpHeader, semantic, dots, onExpand, onFold, onViewedChange, onClearInteraction, renderExternalEditor, onOpen } = props;
+  const { item, path, collapsed, jumpTarget, jumpHeader, semantic, onExpand, onFold } = props;
   const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
   const toggleFold = () => { if (collapsed) onExpand(path); else onFold(path); };
   const isJumpFocus = jumpTarget?.path === path && jumpTarget.focusHeader;
@@ -317,25 +265,6 @@ function DiffHeader(props: DiffHeaderProps) {
         </span>
       </span>
       <DiffHeaderBadges {...props} />
-      {onViewedChange && (
-        <button
-          type="button"
-          className="changes-viewed-button"
-          aria-pressed={viewed}
-          aria-keyshortcuts="V"
-          title={`${viewed ? "Unmark" : "Mark"} viewed (v)`}
-          onClick={() => { if (!viewed) onClearInteraction(path); onViewedChange(path, !viewed); }}
-        >
-          {viewed ? "✓ Viewed" : "Viewed"}
-        </button>
-      )}
-      {renderExternalEditor?.(path)}
-      {onOpen && (
-        <button type="button" className="changes-open-button" aria-label={`Open ${path}`} title={CHANGES_COMMANDS.diff} onClick={() => { onOpen(path); }}>
-          Open
-        </button>
-      )}
-      {dots.headerRow(path)}
     </div>
   );
 }
@@ -344,23 +273,15 @@ export default function AllChangesView({
   files,
   parsedPatches: sourcePatches,
   jumpTarget,
-  onOpen,
-  renderExternalEditor,
-  diffStyle,
-  onCursorFile,
   onExit,
-  viewedPaths = NO_PATHS,
-  onViewedChange,
   loadSides,
   lineFocus = null,
   chatChanges,
   github = null,
-  localLines = null,
   onLinesShown,
   notes = null,
   viewportRef,
 }: AllChangesViewProps): ReactNode {
-  const onToggleViewed = onViewedChange ? (path: string) => { onViewedChange(path, !viewedPaths.has(path)); } : undefined;
   const options = usePierreDiffOptions();
   const [handFolds, setHandFolds] = useState<ReadonlyMap<string, "folded" | "open">>(new Map());
   const changes = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
@@ -378,19 +299,17 @@ export default function AllChangesView({
 
   const patchesByPath = useMemo(() => patchesByPathOf(parsedPatches), [parsedPatches]);
   const semantic = useSemanticMode(changeFiles, semanticOn);
-  const { viewFor: semanticViewFor } = semantic;
 
   const collapsedPaths = useMemo<ReadonlySet<string>>(
-    () => new Set(files.map((f) => f.path).filter((p) => viewedPaths.has(p) || handFolds.get(p) === "folded")),
-    [files, viewedPaths, handFolds]
+    () => new Set(files.map((f) => f.path).filter((p) => handFolds.get(p) === "folded")),
+    [files, handFolds]
   );
 
   const expandPath = useCallback(
     (path: string) => {
-      if (viewedPaths.has(path)) onViewedChange?.(path, false);
       setHandFolds((cur) => (cur.get(path) === "open" ? cur : new Map(cur).set(path, "open")));
     },
-    [viewedPaths, onViewedChange]
+    []
   );
 
   const viewRef = useRef<CodeViewHandle<ReviewAnnotation, undefined>>(null);
@@ -427,9 +346,8 @@ export default function AllChangesView({
   const lastCursorMove = useRef(-Infinity);
   const heldCursor = useChangesCursor(chatChanges ?? NO_CHANGES);
   const review = useDiffComments({ kind: "worktree" }, patchFiles, undefined, {
-    layout: diffStyle ?? options.diffStyle,
+    layout: options.diffStyle,
     ...(onExit ? { onExit } : {}),
-    ...(onToggleViewed ? { onToggleViewed } : {}),
     page: (direction, extend) => {
       pageChanges(viewRef.current, containerRef.current, direction, (line) => { placeCursor(line, extend); });
     },
@@ -441,7 +359,6 @@ export default function AllChangesView({
       const now = performance.now();
       const behavior = changesCursorScrollBehavior(now - lastCursorMove.current);
       lastCursorMove.current = now;
-      onCursorFile?.(path);
       changeFiles.request(path);
       viewRef.current?.scrollTo({ type: "line", id: path, lineNumber, side, align: "nearest", offset: CURSOR_SCROLL_MARGIN, behavior });
     },
@@ -450,23 +367,19 @@ export default function AllChangesView({
   const scrollerFocus = useScrollerFocusHandoff(containerRef, review.enabled);
   const { annotationsFor, openComposer, gapCursor, commentedRangesFor } = review;
 
-  const scoreSources = useMemo(() => sourcePatches.map((p) => p.reviewFiles[0]), [sourcePatches]);
-  const dots = useScoreDots({ files, sources: scoreSources, shown: patchesByPath, context: gapContext, viewFor: semanticViewFor });
-
-  const gutterState = useRef({ pathOf, github, dots });
-  gutterState.current = { pathOf, github, dots };
+  const gutterState = useRef({ pathOf, github });
+  gutterState.current = { pathOf, github };
   const paintGutter = useCallback((item: CodeViewRenderedItem<ReviewAnnotation, undefined>, rendered = false) => {
     const root = item.element.shadowRoot;
     if (item.type !== "diff" || !root) return;
     const state = gutterState.current;
     const path = state.pathOf(item.id);
     paintGithubMarkers(root, item.element, item.instance, state.github, path, path === item.id, rendered);
-    if (path === item.id) state.dots.paint(root, item.instance, path, rendered);
   }, []);
 
   useEffect(() => {
     for (const item of viewRef.current?.getInstance()?.getRenderedItems() ?? []) paintGutter(item);
-  }, [itemPaths, paintGutter, github, dots]);
+  }, [itemPaths, paintGutter, github]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -481,8 +394,8 @@ export default function AllChangesView({
     [notesByPath, annotationsFor]
   );
   const reviewItems = useMemo(
-    () => items.map((patchItem) => buildReviewItem(patchItem, pathOf, fileDiffFor, notedAnnotationsFor, dots, semantic, github, collapsedPaths, itemVersions.current)),
-    [items, pathOf, notedAnnotationsFor, dots, collapsedPaths, fileDiffFor, semantic, github]
+    () => items.map((patchItem) => buildReviewItem(patchItem, pathOf, fileDiffFor, notedAnnotationsFor, semantic, github, collapsedPaths, itemVersions.current)),
+    [items, pathOf, notedAnnotationsFor, collapsedPaths, fileDiffFor, semantic, github]
   );
 
   useEffect(() => { markCursor(gapCursor); }, [markCursor, gapCursor]);
@@ -497,7 +410,6 @@ export default function AllChangesView({
       : { start: to.line, end: to.line, side: to.side };
     setDismissedEvidence(jumpTarget?.nonce ?? null);
     review.onSelectionChange(path, range);
-    onCursorFile?.(path);
     requestFile(path);
   };
 
@@ -507,19 +419,16 @@ export default function AllChangesView({
       : null;
 
   const scheduleCommentPaint = useCommentedLines(viewRef, useCallback((id: string) => commentedRangesFor(pathOf(id)), [commentedRangesFor, pathOf]));
-  const localCounts = useMemo(() => new Map((localLines ?? []).map((f) => [f.path, localLineCount(f)])), [localLines]);
-  const scheduleLocalPaint = useLocalLines(viewRef, localLines, pathOf);
   const scheduleFocusPaint = useLineFocus(viewRef, lineFocus, pathOf);
   const { overlayRef, schedule: scheduleCursorPaint } = useChangesCursorOverlay(viewRef, containerRef, selectedLines, gapCursor, semanticOn);
 
   const codeViewOptions = useMemo(
     () => ({
       ...options,
-      ...(diffStyle ? { diffStyle } : {}),
       stickyHeaders: true,
       layout: CODE_VIEW_LAYOUT,
       expansionLineCount: GAP_BATCH,
-      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${LOCAL_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${LINE_FOCUS_CSS}\n${SCORE_DOTS_CSS}\n${semanticOn || dots.any ? GUTTER_SLOT_CSS : ""}`,
+      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${LINE_FOCUS_CSS}\n${semanticOn ? GUTTER_SLOT_CSS : ""}`,
       onPostRender: (...args: Parameters<typeof onGapsPostRender>) => {
         onGapsPostRender(...args);
         const instance = args[1];
@@ -529,7 +438,6 @@ export default function AllChangesView({
         });
         scheduleCursorPaint();
         scheduleCommentPaint();
-        scheduleLocalPaint();
         scheduleFocusPaint();
       },
       ...(review.enabled
@@ -542,10 +450,9 @@ export default function AllChangesView({
           }
         : {}),
     }),
-    [options, diffStyle, review.enabled, openComposer, pathOf, onGapsPostRender, scheduleCursorPaint, scheduleCommentPaint, scheduleLocalPaint, scheduleFocusPaint, requestFile, semanticOn, dots.any, paintGutter]
+    [options, review.enabled, openComposer, pathOf, onGapsPostRender, scheduleCursorPaint, scheduleCommentPaint, scheduleFocusPaint, requestFile, semanticOn, paintGutter]
   );
 
-  useCommentFocusEffect(viewRef, itemPaths, collapsedPaths, expandPath);
   useChangesJumpEffect(jumpTarget, itemPaths, collapsedPaths, expandPath, viewRef, containerRef, jumpHeader);
 
   const foldPath = (path: string) => {
@@ -553,13 +460,12 @@ export default function AllChangesView({
     setHandFolds((cur) => new Map(cur).set(path, "folded"));
   };
 
-  const renderAnnotation = review.enabled || semanticOn || github || notes || dots.any
+  const renderAnnotation = review.enabled || semanticOn || github || notes
     ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
         const [annotation, , item] = args;
         const path = pathOf(item.id);
         return (
           <>
-            {"side" in annotation && path === item.id && dots.readsAt(path, annotation)}
             {notes && annotation.metadata.noteIds?.map((id) => <Fragment key={id}>{notes.render(id)}</Fragment>)}
             {review.enabled && hasReviewContent(annotation.metadata) ? review.renderAnnotation(annotation) : null}
             {github && "side" in annotation && (
@@ -613,19 +519,12 @@ export default function AllChangesView({
                   item={item}
                   path={path}
                   collapsed={collapsedPaths.has(path)}
-                  viewed={viewedPaths.has(path)}
                   jumpTarget={jumpTarget}
                   jumpHeader={jumpHeader}
                   semantic={semantic}
-                  dots={dots}
                   github={github}
-                  localCount={localCounts.get(path)}
                   onExpand={expandPath}
                   onFold={foldPath}
-                  {...(onViewedChange ? { onViewedChange } : {})}
-                  onClearInteraction={(p) => { review.clearInteraction(p); }}
-                  {...(renderExternalEditor ? { renderExternalEditor } : {})}
-                  {...(onOpen ? { onOpen } : {})}
                 />
               );
             }}

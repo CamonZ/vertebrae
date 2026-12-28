@@ -109,21 +109,38 @@ describe("ChatHeader", () => {
     expect(screen.getByRole("button", { name: "More pane actions" })).toHaveFocus();
   });
 
+  it("opens the branch's review, and says when it is opening; a chat without a branch has no such control", () => {
+    const review = { branch: "vertebrae-e6ecb293", open: vi.fn(), opening: false, error: null };
+    const { rerender, props } = renderHeader({ review, filesAvailable: true });
+    const button = screen.getByRole("button", { name: "Open review" });
+    expect(button).toHaveAttribute("title", "Open the review of vertebrae-e6ecb293");
+    fireEvent.click(button);
+    expect(review.open).toHaveBeenCalledOnce();
+    openPaneMenu();
+    expect(screen.queryByRole("menuitem", { name: /changes/i })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    rerender(<ChatHeader {...props} review={{ ...review, opening: true }} />);
+    expect(screen.getByRole("button", { name: "Opening the review" })).toBeInTheDocument();
+    rerender(<ChatHeader {...props} review={null} />);
+    expect(screen.queryByTestId("local-chat-open-review")).toBeNull();
+  });
+
   it("manages side section toggles and compact workspace chrome menu items", () => {
     const onToggleSection = vi.fn();
-    const { rerender, props } = renderHeader({ onToggleSection, changesAvailable: true, backgroundAvailable: true });
-    expect(screen.queryByTestId("local-chat-view-changes")).toBeNull();
-    openPaneMenu(); fireEvent.click(menuItem("Changes")); expect(onToggleSection).toHaveBeenLastCalledWith("changes");
+    const { rerender, props } = renderHeader({ onToggleSection, filesAvailable: true, backgroundAvailable: true });
+    expect(screen.queryByTestId("local-chat-view-files")).toBeNull();
+    openPaneMenu(); fireEvent.click(menuItem("Files")); expect(onToggleSection).toHaveBeenLastCalledWith("files");
     openPaneMenu(); fireEvent.click(menuItem("Discussions")); expect(onToggleSection).toHaveBeenLastCalledWith("discussions");
 
     rerender(<ChatHeader {...props} backgroundRunning={2} />);
     expect(screen.getByRole("button", { name: "Background tasks, 2 running" })).toHaveAttribute("aria-expanded", "false");
 
-    rerender(<ChatHeader {...props} sideSection="changes" backgroundRunning={2} />);
-    expect(screen.getByTestId("local-chat-view-changes")).toHaveAttribute("aria-pressed", "true");
+    rerender(<ChatHeader {...props} sideSection="files" backgroundRunning={2} />);
+    expect(screen.getByTestId("local-chat-view-files")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: "Background tasks, 2 running" })).toBeNull();
 
-    rerender(<ChatHeader {...props} changesAvailable={false} />);
+    rerender(<ChatHeader {...props} filesAvailable={false} />);
     openPaneMenu(); expect(screen.queryByRole("menuitem", { name: "Discussions" })).toBeNull();
 
     const chrome = { expanded: false, historyVisible: true, onToggleExpanded: vi.fn(), onToggleHistory: vi.fn() };

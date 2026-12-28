@@ -31,11 +31,7 @@ export interface RowLocation {
   row: HunkRow;
 }
 
-export type Shift = { kind: "same"; line: number } | { kind: "changed" };
 export interface ToolPatch { id: string; files: readonly FilePatch[]; }
-export type Unmapped = "removed" | "added";
-export type Shifted = { ok: true; path: string; line: number } | { ok: false; reason: Unmapped };
-export interface RowTarget { file: FilePatch; patchIndex: number; location: RowLocation; }
 export interface LineSpan { side: DiffSide; startLine: number; endLine: number; }
 export interface SelectionPoint { side: "additions" | "deletions"; line: number; }
 export interface SpanChunk { rows: HunkRow[]; first: number; last: number; oldStart: number; newStart: number; }
@@ -199,134 +195,6 @@ export function findRow(file: FilePatch, side: DiffSide, line: number): RowLocat
 }
 
 const spanStart = (start: number, count: number): number => (count === 0 ? start + 1 : start);
-
-function hunkBounds(hunk: Hunk, side: DiffSide): { first: number; end: number } {
-  const start = side === "old" ? hunk.oldStart : hunk.newStart;
-  const count = side === "old" ? hunk.oldCount : hunk.newCount;
-  const first = spanStart(start, count);
-  return { first, end: first + count };
-}
-
-function shiftSide(file: FilePatch | undefined, line: number, from: DiffSide): Shift {
-  if (!file) return { kind: "same", line };
-  const to: DiffSide = from === "old" ? "new" : "old";
-  if ((to === "new" ? file.newPath : file.oldPath) === null) return { kind: "changed" };
-  let delta = 0;
-  for (const hunk of file.hunks) {
-    const src = hunkBounds(hunk, from);
-    if (line < src.first) return { kind: "same", line: line + delta };
-    if (line < src.end) {
-      const row = hunk.rows.find((c) => rowLine(c, from) === line);
-      const mapped = row ? rowLine(row, to) : null;
-      return mapped !== null ? { kind: "same", line: mapped } : { kind: "changed" };
-    }
-    delta = hunkBounds(hunk, to).end - src.end;
-  }
-  return { kind: "same", line: line + delta };
-}
-
-export const shiftOldToNew = (file: FilePatch | undefined, line: number): Shift => shiftSide(file, line, "old");
-export const shiftNewToOld = (file: FilePatch | undefined, line: number): Shift => shiftSide(file, line, "new");
-
-const fileByPath = (files: readonly FilePatch[], path: string, side: DiffSide): FilePatch | undefined =>
-  files.find((f) => (side === "old" ? f.oldPath : f.newPath) === path);
-
-export function shiftForward(chain: readonly ToolPatch[], from: number, path: string, line: number): Shifted {
-  let curPath = path;
-  let curLine = line;
-  for (const patch of chain.slice(from)) {
-    const file = fileByPath(patch.files, curPath, "old");
-    const shifted = shiftOldToNew(file, curLine);
-    if (shifted.kind === "changed") return { ok: false, reason: "removed" };
-    curLine = shifted.line;
-    if (file?.newPath) curPath = file.newPath;
-  }
-  return { ok: true, path: curPath, line: curLine };
-}
-
-export function shiftBackward(chain: readonly ToolPatch[], before: number, path: string, line: number): Shifted {
-  let curPath = path;
-  let curLine = line;
-  for (const patch of chain.slice(0, before).reverse()) {
-    const file = fileByPath(patch.files, curPath, "new");
-    const shifted = shiftNewToOld(file, curLine);
-    if (shifted.kind === "changed") return { ok: false, reason: "added" };
-    curLine = shifted.line;
-    if (file?.oldPath) curPath = file.oldPath;
-  }
-  return { ok: true, path: curPath, line: curLine };
-}
-
-function findProducer(
-  chain: readonly ToolPatch[],
-  path: string,
-  line: number,
-  side: DiffSide
-): { index: number; path: string; line: number } | null {
-  let curPath = path;
-  let curLine = line;
-  const indices = chain.map((_, i) => i);
-  if (side === "new") indices.reverse();
-  for (const i of indices) {
-    const patch = chain.at(i);
-    if (!patch) continue;
-    const file = fileByPath(patch.files, curPath, side);
-    const shifted = shiftSide(file, curLine, side);
-    if (shifted.kind === "changed") return { index: i, path: curPath, line: curLine };
-    curLine = shifted.line;
-    const nextPath = side === "new" ? file?.oldPath : file?.newPath;
-    if (nextPath) curPath = nextPath;
-  }
-  return null;
-}
-
-function matchTarget(
-  files: readonly FilePatch[],
-  path: string,
-  side: DiffSide,
-  line: number,
-  expectedText: string,
-  patchIndex: number,
-  requiredKind?: HunkRowKind
-): RowTarget | null {
-  const target = fileByPath(files, path, side);
-  const location = target && findRow(target, side, line);
-  if (!target || !location || location.row.text !== expectedText) return null;
-  if (requiredKind && location.row.kind !== requiredKind) return null;
-  return { file: target, patchIndex, location };
-}
-
-export function projectToolRowToWorktree(
-  chain: readonly ToolPatch[],
-  index: number,
-  file: FilePatch,
-  row: HunkRow,
-  worktree: readonly FilePatch[]
-): RowTarget | null {
-  if (row.kind === "del") {
-    if (file.oldPath === null || row.oldLine === null) return null;
-    const base = shiftBackward(chain, index, file.oldPath, row.oldLine);
-    return base.ok ? matchTarget(worktree, base.path, "old", base.line, row.text, -1, "del") : null;
-  }
-  if (file.newPath === null || row.newLine === null) return null;
-  const final = shiftForward(chain, index + 1, file.newPath, row.newLine);
-  return final.ok ? matchTarget(worktree, final.path, "new", final.line, row.text, -1) : null;
-}
-
-export function projectWorktreeRowToToolCall(
-  chain: readonly ToolPatch[],
-  file: FilePatch,
-  row: HunkRow
-): RowTarget | null {
-  if (row.kind === "context") return null;
-  const side: DiffSide = row.kind === "add" ? "new" : "old";
-  const path = side === "new" ? file.newPath : file.oldPath;
-  const line = rowLine(row, side);
-  if (path === null || line === null) return null;
-  const prod = findProducer(chain, path, line, side);
-  const patch = prod ? chain.at(prod.index) : undefined;
-  return prod && patch ? matchTarget(patch.files, prod.path, side, prod.line, row.text, prod.index, row.kind) : null;
-}
 
 export function resolveSelection(file: FilePatch, start: SelectionPoint, end: SelectionPoint): LineSpan | null {
   const locate = (p: SelectionPoint) => findRow(file, p.side === "deletions" ? "old" : "new", p.line);

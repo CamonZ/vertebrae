@@ -144,7 +144,7 @@ pub struct BranchReviewDetail {
     pub told: Option<ReviewStory>,
 }
 
-/// What a revision changes, as the Changes view reads it. A revision's
+/// What a revision changes, as its page reads it. A revision's
 /// never change.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ReviewChanges {

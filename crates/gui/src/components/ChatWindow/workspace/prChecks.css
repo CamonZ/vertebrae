@@ -240,17 +240,3 @@
 .pr-check-rerun-error {
   margin: 0 0 6px 30px;
 }
-
-/* Narrow Changes panes: drop the PR title, the routine "Updated …" time and
-   the count words; every state and action stays reachable. */
-@container pr-review-bar (max-width: 520px) {
-  .pr-assoc-title,
-  .pr-checks-refresh.is-routine,
-  .pr-check-count-word {
-    display: none;
-  }
-
-  .pr-check-counts {
-    gap: 4px 8px;
-  }
-}

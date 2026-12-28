@@ -1,6 +1,6 @@
 /**
  * The selection box's "Include thread by @x" chips: the GitHub threads
- * Changes draws on lines a new discussion is about. Context is offered,
+ * the diff draws on lines a new discussion is about. Context is offered,
  * not forced: a chip starts on when the thread is on exactly the selected
  * lines, and off when it only shares some of them.
  */
@@ -8,7 +8,7 @@ import { createContext } from "react";
 import type { CodeSelection } from "../../selectionDiscussions";
 import type { GithubReviewModel, PlacedThread } from "./model";
 
-/** The PR's threads as Changes places them; null with no linked PR. */
+/** The PR's threads as the diff places them; null with no linked PR. */
 export const GithubReviewModelContext = createContext<GithubReviewModel | null>(
   null
 );

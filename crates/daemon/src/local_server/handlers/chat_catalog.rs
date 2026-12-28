@@ -8,8 +8,7 @@ use vertebrae_chat_runtime::account_catalog::{
     ReviewThreadUpdate,
 };
 use vertebrae_review_engine::review_threads::{
-    DiscussionEditRequest, ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest,
-    ReviewMappingRequest,
+    DiscussionEditRequest, ReviewAnchorError, ReviewAnchorRequest, ReviewMappingRequest,
 };
 use vertebrae_sacrum_client::load_config_file;
 use vertebrae_syntax::ActivityInput;
@@ -307,18 +306,6 @@ pub(super) async fn map_review_threads(
         .await
         .map_err(map_review_anchor_error)?;
     Ok(LocalServerResult::MappedReviewThreads(mapped))
-}
-
-pub(super) async fn map_review_selection(
-    worktree: String,
-    from: ReviewAnchorLocation,
-    range: ReviewLineRange,
-    onto: ReviewAnchorLocation,
-) -> Result<LocalServerResult, ApiError> {
-    let mapped = ac::map_review_selection(worktree, from, range, onto)
-        .await
-        .map_err(map_review_anchor_error)?;
-    Ok(LocalServerResult::MappedReviewRange(mapped))
 }
 
 pub(super) async fn follow_discussion_edit(

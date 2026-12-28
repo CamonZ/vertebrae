@@ -23,8 +23,6 @@ import {
   buildToolChain,
   computePlacements,
   createDiffComment,
-  reconcileWorktreeComments,
-  type WorktreeSnapshot,
 } from "../thread/toolChange/diffComments";
 
 let nextPendingCommentId = 0;
@@ -47,11 +45,6 @@ function lookupSessionAnnotations(
 
 export function useComposerComments(scopeId: string) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  // Kept after Changes closes so its comments can still be placed on tool calls.
-  const [worktreeState, setWorktreeState] = useState<{
-    sessionId: string;
-    snapshot: WorktreeSnapshot;
-  } | null>(null);
   // Staged comments outlive this window, so closing the panel keeps them.
   const pendingComments = usePendingComments(scopeId);
   const updateScopedComments = useUIStore((state) => state.update);
@@ -97,16 +90,6 @@ export function useComposerComments(scopeId: string) {
     [updatePendingComments, focusComposer]
   );
 
-  const handleWorktreeLoaded = useCallback(
-    (snapshot: WorktreeSnapshot) => {
-      setWorktreeState({ sessionId: scopeId, snapshot });
-      updatePendingComments(
-        (comments) => reconcileWorktreeComments(comments, snapshot) as PendingComment[]
-      );
-    },
-    [scopeId, updatePendingComments]
-  );
-
   const handleUpdateComment = useCallback(
     (id: string, body: string) => {
       updatePendingComments((comments) =>
@@ -130,27 +113,19 @@ export function useComposerComments(scopeId: string) {
 
   return {
     inputRef,
-    worktreeState,
     pendingComments,
     updatePendingComments,
     handleAddComment,
     handleAddDiffComment,
-    handleWorktreeLoaded,
     handleUpdateComment,
     handleRemoveComment,
   };
-}
-
-function countChangedFiles(snapshot: WorktreeSnapshot | null): number | null {
-  if (!snapshot) return null;
-  return new Set(snapshot.files.map((file) => file.newPath ?? file.oldPath)).size;
 }
 
 export function useChatWindowComments(sessionId: string, scopeId: string) {
   const composer = useComposerComments(scopeId);
   const {
     inputRef,
-    worktreeState,
     pendingComments,
     updatePendingComments,
     handleAddDiffComment,
@@ -193,11 +168,9 @@ export function useChatWindowComments(sessionId: string, scopeId: string) {
 
   const preparedChain = useBackgroundTask(toolChainTask, prepareToolChain);
   const toolChain = preparedChain.value ?? NO_CHAIN;
-  const worktreeSnapshot =
-    worktreeState?.sessionId === scopeId ? worktreeState.snapshot : null;
   const placements = useMemo(
-    () => computePlacements(diffComments, toolChain, worktreeSnapshot),
-    [diffComments, toolChain, worktreeSnapshot]
+    () => computePlacements(diffComments, toolChain),
+    [diffComments, toolChain]
   );
   const focus = focusState?.sessionId === sessionId ? focusState.focus : null;
   const activeCommentId =
@@ -247,8 +220,7 @@ export function useChatWindowComments(sessionId: string, scopeId: string) {
     () => ({
       comments: diffComments,
       placements,
-      chain: toolChain,
-      worktree: worktreeSnapshot,
+      worktree: null,
       focus,
       activeCommentId,
       addComment: handleAddDiffComment,
@@ -256,7 +228,7 @@ export function useChatWindowComments(sessionId: string, scopeId: string) {
       removeComment: handleRemoveComment,
     }),
     [
-      diffComments, placements, toolChain, worktreeSnapshot, focus,
+      diffComments, placements, focus,
       activeCommentId, handleAddDiffComment, handleUpdateComment, handleRemoveComment,
     ]
   );
@@ -296,14 +268,10 @@ export function useChatWindowComments(sessionId: string, scopeId: string) {
     inputRef.current?.focus();
   };
 
-  const changedFiles = countChangedFiles(worktreeSnapshot);
-
   return {
     ...composer,
     submit,
     preparedChain,
-    worktreeSnapshot,
-    changedFiles,
     activeCommentId,
     handleActiveCommentChange,
     focusComment,

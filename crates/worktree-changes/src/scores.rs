@@ -24,60 +24,6 @@ const VERSION: u8 = 5;
 const DEFAULT_BATCH_MAX_UNITS: usize = 16;
 const DEFAULT_BATCH_MAX_INTERVAL: Duration = Duration::from_secs(2);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct PullRequest {
-    pub owner: String,
-    pub repo: String,
-    pub number: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "target", rename_all = "snake_case")]
-pub enum ScoredTarget {
-    WorkingTree { head: String },
-    Commit { head: String },
-    PullRequest { pr: PullRequest, head: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Scored {
-    #[serde(flatten)]
-    pub target: ScoredTarget,
-    pub base: String,
-    pub worktree: String,
-}
-
-impl Scored {
-    pub fn new(comparison: &ComparisonSnapshot, pr: Option<PullRequest>, worktree: String) -> Self {
-        let head = comparison.target_commit.clone();
-        let target = match pr {
-            _ if comparison.working_tree => ScoredTarget::WorkingTree { head },
-            Some(pr) => ScoredTarget::PullRequest { pr, head },
-            None => ScoredTarget::Commit { head },
-        };
-        Self {
-            target,
-            base: comparison.selected_base_commit.clone(),
-            worktree,
-        }
-    }
-
-    pub fn is_pull_request(&self, pr: &PullRequest, base: &str, head: &str) -> bool {
-        matches!(&self.target, ScoredTarget::PullRequest { pr: scored, head: at }
-            if scored == pr && at == head)
-            && self.base == base
-    }
-
-    fn pull_request_context(&self) -> Option<(PullRequest, String, String)> {
-        match &self.target {
-            ScoredTarget::PullRequest { pr, head } => {
-                Some((pr.clone(), self.base.clone(), head.clone()))
-            }
-            ScoredTarget::WorkingTree { .. } | ScoredTarget::Commit { .. } => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnitScore {
     pub path: String,
@@ -90,17 +36,6 @@ pub struct UnitScore {
     pub scores: Scores,
 }
 
-impl UnitScore {
-    fn to_ref(&self) -> UnitRef {
-        UnitRef {
-            path: self.path.clone(),
-            scope: self.scope.clone(),
-            lines: self.lines,
-            key: self.key.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitRef {
     pub path: String,
@@ -110,43 +45,11 @@ pub struct UnitRef {
     pub key: String,
 }
 
-impl UnitRef {
-    fn same_location(&self, other: &Self) -> bool {
-        self.path == other.path && self.scope == other.scope && self.lines == other.lines
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestScores {
-    pub pr: PullRequest,
-    pub base: String,
-    pub head: String,
-    pub units: Vec<UnitRef>,
-}
-
-impl PullRequestScores {
-    fn matches(&self, pr: &PullRequest, base: &str, head: &str) -> bool {
-        self.pr == *pr && self.base == base && self.head == head
-    }
-
-    fn merge_units(&mut self, incoming: &[UnitRef]) {
-        for unit in incoming {
-            if let Some(existing) = self.units.iter_mut().find(|u| u.same_location(unit)) {
-                existing.key.clone_from(&unit.key);
-            } else {
-                self.units.push(unit.clone());
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub version: u8,
     pub model: String,
     pub units: BTreeMap<String, Scores>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pull_request: Option<PullRequestScores>,
 }
 
 impl Document {
@@ -155,7 +58,6 @@ impl Document {
             version: VERSION,
             model: pinned::version().to_owned(),
             units: BTreeMap::new(),
-            pull_request: None,
         }
     }
 
@@ -163,35 +65,8 @@ impl Document {
         self.version == VERSION && self.model == pinned::version()
     }
 
-    pub fn is_pull_request(&self, pr: &PullRequest, base: &str, head: &str) -> bool {
-        self.pull_request
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.matches(pr, base, head))
-    }
-
-    pub fn merge(
-        &mut self,
-        units: impl IntoIterator<Item = (String, Scores)>,
-        pull_request: Option<&PullRequestScores>,
-    ) {
+    pub fn merge(&mut self, units: impl IntoIterator<Item = (String, Scores)>) {
         self.units.extend(units);
-
-        if let Some(incoming) = pull_request {
-            match &mut self.pull_request {
-                Some(existing)
-                    if existing.matches(&incoming.pr, &incoming.base, &incoming.head) =>
-                {
-                    existing.merge_units(&incoming.units);
-                }
-                slot => {
-                    *slot = Some(incoming.clone());
-                }
-            }
-        }
-    }
-
-    pub fn hints(&self, path: &str, id: &str) -> Option<String> {
-        self.hints_among(&self.pull_request.as_ref()?.units, path, id)
     }
 
     pub fn hints_among(&self, units: &[UnitRef], path: &str, id: &str) -> Option<String> {
@@ -286,10 +161,9 @@ impl Store<'_> {
         &self,
         artifact: &vertebrae_core::Artifact,
         units: &[(String, Scores)],
-        pull_request: Option<&PullRequestScores>,
     ) -> ServiceResult<Document> {
         let mut document = self.parse(&artifact.body).unwrap_or_else(Document::empty);
-        document.merge(units.iter().cloned(), pull_request);
+        document.merge(units.iter().cloned());
         let (body, metadata) = serialize_document(&document)?;
 
         let mut input = UpdateArtifactInput::new()
@@ -305,11 +179,7 @@ impl Store<'_> {
         Ok(document)
     }
 
-    pub async fn merge(
-        &self,
-        units: &[(String, Scores)],
-        pull_request: Option<&PullRequestScores>,
-    ) -> ServiceResult<Document> {
+    pub async fn merge(&self, units: &[(String, Scores)]) -> ServiceResult<Document> {
         let lock = task_lock(self.task);
         let _guard = lock.lock().await;
 
@@ -318,11 +188,11 @@ impl Store<'_> {
             .find_artifact_by_logical_name(self.address())
             .await?
         {
-            return self.update_existing(&artifact, units, pull_request).await;
+            return self.update_existing(&artifact, units).await;
         }
 
         let mut document = Document::empty();
-        document.merge(units.iter().cloned(), pull_request);
+        document.merge(units.iter().cloned());
         let (body, metadata) = serialize_document(&document)?;
         let address = self.address();
 
@@ -347,7 +217,7 @@ impl Store<'_> {
                     return Err(error);
                 };
 
-                self.update_existing(&artifact, units, pull_request).await
+                self.update_existing(&artifact, units).await
             }
         }
     }
@@ -367,7 +237,6 @@ pub struct Run {
     pub comparison: ComparisonSnapshot,
     pub files: Vec<WorktreeChange>,
     pub title: String,
-    pub scored: Scored,
 }
 
 #[derive(Debug)]
@@ -422,20 +291,12 @@ where
         comparison,
         files,
         title,
-        scored,
     } = run;
 
     let previous = match store {
         Some(store) => store.load().await.map_err(RunError::Store)?,
         None => None,
     };
-
-    let pr_context = scored.pull_request_context();
-    let pr_already_recorded = pr_context.as_ref().is_some_and(|(pr, base, head)| {
-        previous
-            .as_ref()
-            .is_some_and(|doc| doc.is_pull_request(pr, base, head))
-    });
 
     let known: HashMap<String, Scores> = previous
         .into_iter()
@@ -444,12 +305,7 @@ where
 
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     let cut = cut_files(root, comparison, files, title, sender);
-    let batch = ScoreBatch::new(
-        store,
-        pr_context.as_ref(),
-        pr_already_recorded,
-        BatchPolicy::default(),
-    );
+    let batch = ScoreBatch::new(store, BatchPolicy::default());
     let read = read_units(receiver, known, batch, score, emit);
 
     let (cut_all, (units, read_all)) = tokio::try_join!(cut, read)?;
@@ -462,30 +318,17 @@ where
 
 struct ScoreBatch<'a> {
     store: Option<&'a Store<'a>>,
-    pull_request: Option<&'a (PullRequest, String, String)>,
-    pr_already_recorded: bool,
     policy: BatchPolicy,
     units: Vec<(String, Scores)>,
-    pr_refs: Vec<UnitRef>,
-    cached_pr_refs: Vec<UnitRef>,
     opened_at: Option<Instant>,
 }
 
 impl<'a> ScoreBatch<'a> {
-    fn new(
-        store: Option<&'a Store<'a>>,
-        pull_request: Option<&'a (PullRequest, String, String)>,
-        pr_already_recorded: bool,
-        policy: BatchPolicy,
-    ) -> Self {
+    fn new(store: Option<&'a Store<'a>>, policy: BatchPolicy) -> Self {
         Self {
             store,
-            pull_request,
-            pr_already_recorded,
             policy,
             units: Vec::new(),
-            pr_refs: Vec::new(),
-            cached_pr_refs: Vec::new(),
             opened_at: None,
         }
     }
@@ -496,18 +339,7 @@ impl<'a> ScoreBatch<'a> {
         }
 
         self.units.push((unit.key.clone(), unit.scores.clone()));
-        if self.pull_request.is_some() {
-            self.pr_refs.push(unit.to_ref());
-        }
         self.opened_at.get_or_insert(now);
-    }
-
-    fn record_cached(&mut self, unit: &UnitScore) {
-        if self.store.is_none() || self.pull_request.is_none() || self.pr_already_recorded {
-            return;
-        }
-
-        self.cached_pr_refs.push(unit.to_ref());
     }
 
     fn should_flush(&self, now: Instant) -> bool {
@@ -529,32 +361,16 @@ impl<'a> ScoreBatch<'a> {
             return Ok(());
         };
 
-        if self.units.is_empty() && self.pr_refs.is_empty() {
+        if self.units.is_empty() {
             return Ok(());
         }
 
-        let pr_update = (!self.pr_refs.is_empty())
-            .then_some(self.pull_request)
-            .flatten()
-            .map(|(pr, base, head)| PullRequestScores {
-                pr: pr.clone(),
-                base: base.clone(),
-                head: head.clone(),
-                units: self.pr_refs.clone(),
-            });
-
-        store.merge(&self.units, pr_update.as_ref()).await?;
+        store.merge(&self.units).await?;
 
         self.units.clear();
-        self.pr_refs.clear();
         self.opened_at = None;
 
         Ok(())
-    }
-
-    async fn finish(&mut self) -> ServiceResult<()> {
-        self.pr_refs.append(&mut self.cached_pr_refs);
-        self.flush().await
     }
 
     async fn flush_on_stop(&mut self) {
@@ -627,15 +443,13 @@ where
                 if batch.should_flush(tick) {
                     batch.flush().await.map_err(RunError::Store)?;
                 }
-            } else {
-                batch.record_cached(&unit);
             }
 
             units.push(unit);
         }
     }
 
-    batch.finish().await.map_err(RunError::Store)?;
+    batch.flush().await.map_err(RunError::Store)?;
 
     Ok((units, complete))
 }

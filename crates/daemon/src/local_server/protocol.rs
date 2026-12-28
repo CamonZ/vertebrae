@@ -44,7 +44,7 @@ use vertebrae_chat_runtime::turn_delivery::{QueueAction, QueueView};
 use vertebrae_chat_runtime::{
     ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent, ChatRuntimeSnapshot,
     ChatRuntimeSnapshotQuery, CreateLocalChatSessionInput, LocalChatHarnessCatalog,
-    LocalChatTurnSettings, RunProgress,
+    LocalChatTurnSettings,
 };
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
@@ -53,20 +53,14 @@ use vertebrae_core::{
     TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
     service::TaskLevel,
 };
-use vertebrae_review_engine::comparison_scoring::ScoreTarget;
 use vertebrae_review_engine::github::{
-    GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads, GithubPullRequest,
-    GithubThreadMappingRequest, GithubThreadPosition, GithubThreadWrite, GithubThreadWritten,
-    PrBranch, PrChanges, PublishedPr, WorktreeGithub,
+    GithubPrPollBatch, GithubPrPollRequest, GithubPrReviewThreads, GithubThreadMappingRequest,
+    GithubThreadPosition, GithubThreadWrite, GithubThreadWritten, PrBranch, WorktreeGithub,
 };
 use vertebrae_review_engine::review_findings::ReportedFindings;
-use vertebrae_review_engine::review_story::{
-    ReviewStoryAmendment, ReviewStoryDraft, ReviewStoryMeta, ReviewStoryPhase, ReviewStoryPr,
-    StoryHunk, StoryOutline,
-};
 use vertebrae_review_engine::review_threads::{
-    CapturedReviewAnchor, DiscussionEditRequest, MappedReviewRange, MappedReviewThread,
-    ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
+    CapturedReviewAnchor, DiscussionEditRequest, MappedReviewThread, ReviewAnchorError,
+    ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
 };
 use vertebrae_sacrum_realtime::RealtimeUpdate;
 use vertebrae_sacrum_realtime::client::ConnectionState;
@@ -75,15 +69,13 @@ use vertebrae_sacrum_realtime::types::{CatalogChange, CatalogEvent, Daemon, Revi
 use vertebrae_syntax::{ActivityAnalysis, ActivityInput};
 use vertebrae_worktree_changes::{
     branches::BranchSize,
-    comparison::{
-        ComparisonChoice, ComparisonRequest, ComparisonSnapshot, WorktreeChange, WorktreeChanges,
-    },
+    comparison::{ComparisonRequest, ComparisonSnapshot, WorktreeChanges},
     files::{DirectoryListing, FileBody, SaveOutcome},
     intelligence::{
         CodeIntelligenceError, IntelligenceAnswer, IntelligenceRequest, IntelligenceSnapshot,
     },
     service::NewFilePatch,
-    sides::{ChangeSides, ChangedPath},
+    sides::ChangeSides,
 };
 
 use crate::host::WorkflowHostState;
@@ -1263,12 +1255,6 @@ pub enum LocalServerRequest {
         worktree: String,
         threads: Vec<ReviewMappingRequest>,
     },
-    MapReviewSelection {
-        worktree: String,
-        from: ReviewAnchorLocation,
-        range: ReviewLineRange,
-        onto: ReviewAnchorLocation,
-    },
     FollowDiscussionEdit {
         request: DiscussionEditRequest,
     },
@@ -1278,24 +1264,13 @@ pub enum LocalServerRequest {
         range: ReviewLineRange,
     },
 
-    // --- GitHub & Review Stories ---
+    // --- GitHub ---
     ResolveWorktreeGithub {
         worktree_path: String,
         branch: String,
     },
     PollGithubPrs {
         requests: Vec<GithubPrPollRequest>,
-    },
-    ListGithubOpenPrs {
-        worktree_path: String,
-        branch: String,
-        repo: Option<String>,
-    },
-    GetGithubPr {
-        worktree_path: String,
-        branch: String,
-        repo: Option<String>,
-        pr_number: u32,
     },
     RerunGithubPrCheck {
         worktree_path: String,
@@ -1315,11 +1290,6 @@ pub enum LocalServerRequest {
         worktree_path: String,
         branch: String,
     },
-    LoadPrChanges {
-        worktree_path: String,
-        branch: String,
-        pr: PublishedPr,
-    },
     GetGithubPrReviewThreads {
         worktree_path: String,
         branch: String,
@@ -1337,38 +1307,6 @@ pub enum LocalServerRequest {
     MapWorktreePrReviewThreads {
         worktree_path: String,
         request: GithubThreadMappingRequest,
-    },
-    GenerateReviewStory {
-        request: ReviewStoryRequestDto,
-    },
-    AmendReviewStory {
-        request: ReviewStoryRequestDto,
-        story: StoryOutline,
-    },
-    StopReviewStory {
-        request_id: String,
-    },
-    LoadReviewStory {
-        ticket_id: String,
-        pr: ReviewStoryPr,
-    },
-    SaveReviewStory {
-        ticket_id: String,
-        pr: ReviewStoryPr,
-        meta: ReviewStoryMeta,
-        body: String,
-    },
-    LoadLocalReviewStory {
-        pr: ReviewStoryPr,
-        head: String,
-    },
-    SaveLocalReviewStory {
-        pr: ReviewStoryPr,
-        head: String,
-        body: String,
-    },
-    ForgetLocalReviewStories {
-        pr: ReviewStoryPr,
     },
 
     // --- Catalog ---
@@ -1402,18 +1340,10 @@ pub enum LocalServerRequest {
     WalkPieces {
         files: Vec<NewFilePatch>,
     },
-    CompareChangedSymbols {
-        worktree_path: String,
-        comparison: ComparisonSnapshot,
-        paths: Vec<ChangedPath>,
-    },
     CodeIntelligence {
         worktree_path: String,
         snapshot: IntelligenceSnapshot,
         request: IntelligenceRequest,
-    },
-    ListComparisonChoices {
-        worktree_path: String,
     },
     ListWorktreeDirectory {
         worktree_path: String,
@@ -1433,18 +1363,6 @@ pub enum LocalServerRequest {
         path: String,
         contents: String,
         expected_revision: String,
-    },
-
-    // --- Comparison Scoring ---
-    StartComparisonScoring {
-        worktree_path: String,
-        comparison: ComparisonSnapshot,
-        files: Vec<WorktreeChange>,
-        target: Option<ScoreTarget>,
-        job_id: Option<String>,
-    },
-    StopComparisonScoring {
-        id: String,
     },
 
     // --- Chat Association ---
@@ -1701,27 +1619,19 @@ pub enum LocalServerResult {
     ReviewThreads(Vec<ReviewThread>),
     CapturedReviewAnchor(CapturedReviewAnchor),
     MappedReviewThreads(Vec<MappedReviewThread>),
-    MappedReviewRange(MappedReviewRange),
     CatalogStatus(CatalogStatusPayload),
     WorkspaceEntries(Vec<WorkspaceEntry>),
     WorkspaceFile(WorkspaceFileContent),
     RealtimeStatus(RealtimeStatusPayload),
     WorktreeGithub(WorktreeGithub),
     GithubPrPollBatch(GithubPrPollBatch),
-    GithubPullRequests(Vec<GithubPullRequest>),
-    GithubPullRequest(GithubPullRequest),
-    PrChanges(PrChanges),
     GithubPrReviewThreads(GithubPrReviewThreads),
     GithubThreadWritten(GithubThreadWritten),
     GithubThreadPositions(Vec<GithubThreadPosition>),
-    ReviewStoryDraft(ReviewStoryDraft),
-    ReviewStoryAmendment(ReviewStoryAmendment),
     WorktreeChanges(WorktreeChanges),
     ChangeSides(ChangeSides),
     WalkPieces(Vec<Option<Vec<vertebrae_syntax::semantic::LineSpan>>>),
-    ChangedSymbols(vertebrae_syntax::changed_symbols::ChangedSymbols),
     IntelligenceAnswer(IntelligenceAnswer),
-    ComparisonChoices(Vec<ComparisonChoice>),
     DirectoryListing(DirectoryListing),
     FileBody(FileBody),
     SaveOutcome(SaveOutcome),
@@ -1729,85 +1639,6 @@ pub enum LocalServerResult {
     MainChatWorktree(Option<AssociationWorktree>),
     AssociationResult(AssociationResult),
     AssociationEntity(AssociationEntity),
-}
-
-/// Owned wire representation of a fired heuristic review signal.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct SignalDto {
-    pub head: String,
-    pub probe: String,
-    pub confidence: f32,
-    pub band: vertebrae_code_scoring::catalog::ConfidenceBand,
-}
-
-/// Owned wire representation of a streamed comparison score.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-pub struct ComparisonScoreDto {
-    pub path: String,
-    #[serde(flatten)]
-    pub scope: vertebrae_worktree_changes::units::UnitScope,
-    pub line: u32,
-    pub end_line: u32,
-    pub signals: Vec<SignalDto>,
-    pub scores: vertebrae_code_scoring::Scores,
-}
-
-impl From<vertebrae_review_engine::comparison_scoring::ComparisonScore> for ComparisonScoreDto {
-    fn from(score: vertebrae_review_engine::comparison_scoring::ComparisonScore) -> Self {
-        Self {
-            path: score.path,
-            scope: score.scope,
-            line: score.line,
-            end_line: score.end_line,
-            signals: score
-                .signals
-                .into_iter()
-                .map(|signal| SignalDto {
-                    head: signal.head.to_owned(),
-                    probe: signal.probe.to_owned(),
-                    confidence: signal.confidence,
-                    band: signal.band,
-                })
-                .collect(),
-            scores: score.scores,
-        }
-    }
-}
-
-/// Comparison score event streamed over WebSocket for an active scoring job.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ComparisonScoreEventDto {
-    pub job_id: String,
-    pub score: ComparisonScoreDto,
-}
-
-/// Input payload for `generate_review_story` and `amend_review_story`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewStoryRequestDto {
-    #[specta(optional)]
-    pub base: Option<String>,
-    #[specta(optional)]
-    pub head: Option<String>,
-    pub worktree_path: String,
-    pub model: DiscussionModelDto,
-    pub pr: ReviewStoryPr,
-    #[specta(optional)]
-    pub pr_title: Option<String>,
-    #[specta(optional)]
-    pub ticket_id: Option<String>,
-    pub hunks: Vec<StoryHunk>,
-    pub request_id: String,
-}
-
-/// Progress update emitted for an active review-story request.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewStoryProgressDto {
-    pub request_id: String,
-    pub phase: ReviewStoryPhase,
-    pub progress: RunProgress,
 }
 
 /// Unified HTTP/WS response envelope.
@@ -1870,8 +1701,6 @@ pub enum WsEventPayload {
     ReviewThreadChanged(ReviewThreadChangedDto),
     ReviewThreadCatalogRecovered(ReviewThreadCatalogRecoveredDto),
     ReviewThreadCatalogRecoveryNeeded(ReviewThreadCatalogRecoveryNeededDto),
-    ReviewStoryProgress(ReviewStoryProgressDto),
-    ComparisonScore(ComparisonScoreEventDto),
     BranchReviewChanged(BranchReviewChanged),
     WorkflowHost {
         phase: String,
@@ -1994,12 +1823,6 @@ fn register_chat_event_types(types: &mut specta::TypeCollection) {
     types.register::<ReviewThreadCatalogRecoveredDto>();
     types.register::<ReviewThreadCatalogRecoveryNeededDto>();
     types.register::<DiscussionModelDto>();
-    types.register::<ReviewStoryRequestDto>();
-    types.register::<ReviewStoryProgressDto>();
-    types.register::<ComparisonScoreEventDto>();
-    types.register::<ComparisonScoreDto>();
-    types.register::<SignalDto>();
-    types.register::<ScoreTarget>();
     types.register::<CodeIntelligenceError>();
 }
 
@@ -2049,7 +1872,6 @@ fn register_chat_rpc_types(types: &mut specta::TypeCollection) {
     types.register::<MappedReviewThread>();
     types.register::<ReviewAnchorLocation>();
     types.register::<ReviewLineRange>();
-    types.register::<MappedReviewRange>();
     types.register::<DiscussionEditRequest>();
 }
 

@@ -1,7 +1,6 @@
-import { Fragment, useContext, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { MarkdownContent } from "../../../shared/MarkdownContent";
 import { Badge } from "../../../atoms/Badge";
-import { Chip } from "../../../atoms/Chip";
 import { formatRelative } from "../../../../utils/formatRelative";
 import { isAbsoluteHttpUrl, openExternalUrl } from "../../../../utils/openExternalUrl";
 import { ExternalLinkGlyph, GitHubGlyph } from "../../GithubPr";
@@ -9,18 +8,12 @@ import { authorOf, avatarHue, driftExplanation, firstLine, initialOf, lineLabel,
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import type { ReviewAnnotation } from "../../../thread/toolChange/DiffCommentThread";
 import { OUTDATED_TOGGLE_ATTRIBUTE, type GithubDiffThreads } from "./useReviewController";
-import { LockGlyph, MiniThread } from "../../SelectionDiscussionThread";
-import { selectionLabel, threadPlace, type SelectionThread } from "../../selectionDiscussions";
-import { SelectionDiscussionContext, type DiscussionValue } from "../../selectionDiscussionState";
-import { canDiscussGithub } from "./githubDiscussion";
-import { DIFF_COMPOSER_SEND_SHORTCUT, GITHUB_THREAD_DISCUSS_KEY, shortcutText } from "../../chatShortcuts";
+import { isPlainKey } from "../../../../panes/rows";
 import { isEditableShortcutTarget } from "../../../../utils/keyboard";
 import { replySlot, threadLane, threadOffers } from "./threadWrites";
 import { useGithubWrites, useWriteSlot } from "./threadWritesContext";
 import { GithubComposer, GithubPostButton, WriteFailureAlert } from "./GithubWriteControls";
 import "./githubReview.css";
-
-const sendKeys = shortcutText(DIFF_COMPOSER_SEND_SHORTCUT);
 
 function Snippet({ lines, label, edited = [] }: {
   lines: readonly { number: number; text: string; focus: boolean }[];
@@ -59,7 +52,7 @@ function AnchorNote({ placed }: { placed: PlacedThread }) {
         <p>
           {placed.reason === "invalid_anchor"
             ? "GitHub’s anchor for this thread does not fit the file here; open it on GitHub to read it in place."
-            : "Changes can’t read this file here (binary, too large, or outside the repository); open the thread on GitHub to read it in place."}
+            : "The review can’t read this file here (binary, too large, or outside the repository); open the thread on GitHub to read it in place."}
         </p>
       </div>
     );
@@ -71,44 +64,6 @@ function AnchorNote({ placed }: { placed: PlacedThread }) {
       {placed.drift.kind === "edited" && <Snippet lines={placed.published} label="Code as published" edited={placed.drift.lines} />}
     </div>
   );
-}
-
-function isPlainKey(event: KeyboardEvent<HTMLElement>): boolean {
-  return !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-}
-
-function isSendToChatKey(event: KeyboardEvent<HTMLElement>): boolean {
-  return event.key === "Enter" && event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey;
-}
-
-function resolveThreadKeyAction(
-  event: KeyboardEvent<HTMLElement>,
-  placed: PlacedThread,
-  discussion: DiscussionValue | null,
-  onClose: (() => void) | undefined,
-  onDiscuss: (ctx: DiscussionValue) => Promise<void>,
-): (() => void) | null {
-  if (isPlainKey(event)) {
-    if (event.key === "Escape") return onClose ?? null;
-    if (event.key === GITHUB_THREAD_DISCUSS_KEY && discussion) return () => void onDiscuss(discussion);
-    return null;
-  }
-  return isSendToChatKey(event) && discussion?.canAttachGithub ? () => { discussion.attachGithub(placed); } : null;
-}
-
-function handleThreadKeyDown(
-  event: KeyboardEvent<HTMLElement>,
-  placed: PlacedThread,
-  discussion: DiscussionValue | null,
-  onClose: (() => void) | undefined,
-  onDiscuss: (ctx: DiscussionValue) => Promise<void>,
-) {
-  if (event.defaultPrevented || isEditableShortcutTarget(event.target)) return;
-  const action = resolveThreadKeyAction(event, placed, discussion, onClose, onDiscuss);
-  if (!action) return;
-  event.preventDefault();
-  event.stopPropagation();
-  action();
 }
 
 function ThreadHeaderControls({ resolved, shown, bodyId, openUrl, onToggleFold, onClose }: {
@@ -224,13 +179,12 @@ export function GithubThreadCard({
     onFocused?.();
   }, [autoFocus, onFocused]);
 
-  const discussion = useContext(SelectionDiscussionContext);
-  const [startError, setStartError] = useState<string | null>(null);
-  const discuss = async (ctx: DiscussionValue) => {
-    setStartError(null);
-    if (!ctx.canAsk || !canDiscussGithub(placed)) return;
-    const result = await ctx.discussGithub(placed);
-    if (!result.opened) setStartError(result.error);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!onClose || event.key !== "Escape" || !isPlainKey(event)) return;
+    if (event.defaultPrevented || isEditableShortcutTarget(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
   };
 
   return (
@@ -242,7 +196,7 @@ export function GithubThreadCard({
       data-thread-id={thread.id}
       data-owns-escape={onClose ? "" : undefined}
       aria-label={`GitHub thread from ${author}, ${lineLabel(placed)}`}
-      onKeyDown={(e) => { handleThreadKeyDown(e, placed, discussion, onClose, discuss); }}
+      onKeyDown={onKeyDown}
     >
       <ThreadHeader
         placed={placed}
@@ -260,48 +214,9 @@ export function GithubThreadCard({
         </p>
       )}
       {shown && <ThreadComments placed={placed} bodyId={bodyId} />}
-      <LinkedDiscussions placed={placed} onClosed={() => ref.current?.focus({ preventScroll: true })} />
-      {startError && <p role="alert" className="gh-thread-error">Couldn’t start the private discussion: {startError}</p>}
       <ThreadReply placed={placed} {...(onClose ? { onEscape: onClose } : {})} />
-      <ThreadActions placed={placed} closable={!!onClose} onDiscuss={discuss} />
+      <ThreadActions placed={placed} closable={!!onClose} />
     </section>
-  );
-}
-
-function LinkedDiscussions({ placed, onClosed }: { placed: PlacedThread; onClosed: () => void }) {
-  const discussion = useContext(SelectionDiscussionContext);
-  if (!discussion) return null;
-  const linked = discussion.linkedTo(placed.thread.id);
-  if (linked.length === 0) return null;
-  const inline = linked.find((t) => t.id === discussion.activeId && threadPlace(t) !== "changes");
-  const chipLabel = (t: SelectionThread) => {
-    const label = selectionLabel(t.anchor);
-    return t.links.some(({ kind, threadId }) => kind === "posted" && threadId === placed.thread.id)
-      ? `Posted from discussion · ${label}`
-      : `Discussion · ${label}`;
-  };
-  return (
-    <>
-      <div className="gh-thread-links" role="group" aria-label={`Discussed privately, ${String(linked.length)}`}>
-        <span className="gh-thread-links-label">
-          <LockGlyph />Discussed privately{linked.length > 1 ? ` ×${String(linked.length)}` : ""}
-        </span>
-        {linked.map((t) => (
-          <Chip
-            key={t.id}
-            variant="filter"
-            active={t.id === discussion.activeId}
-            onClick={() => {
-              if (discussion.activeId === t.id) discussion.reopen(null);
-              else discussion.reopen(t.id, { focus: true, inPlace: threadPlace(t) !== "changes" });
-            }}
-          >
-            {chipLabel(t)}
-          </Chip>
-        ))}
-      </div>
-      {inline && <div className="gh-thread-discussion"><MiniThread thread={inline} discussion={discussion} onClosed={onClosed} /></div>}
-    </>
   );
 }
 
@@ -370,80 +285,18 @@ function GithubThreadButtons({ placed, offers }: { placed: PlacedThread; offers:
   );
 }
 
-function buildActionHints(canDiscuss: boolean, discussLabel: string, canSend: boolean, closable: boolean) {
-  const hints: (readonly [string, string])[] = [];
-  if (canDiscuss) hints.push([GITHUB_THREAD_DISCUSS_KEY, discussLabel]);
-  if (canSend) hints.push([sendKeys, "Send to main chat"]);
-  if (closable) hints.push(["esc", "Close"]);
-  return hints;
-}
-
-function DiscussionActionButtons({
-  placed, discussion, canSend, canDiscuss, discussLabel, onDiscuss,
-}: {
-  placed: PlacedThread;
-  discussion: DiscussionValue | null;
-  canSend: boolean;
-  canDiscuss: boolean;
-  discussLabel: string;
-  onDiscuss: (discussion: DiscussionValue) => Promise<void>;
-}) {
-  const [starting, setStarting] = useState(false);
-  if (!discussion) return null;
-  return (
-    <>
-      {canSend && (
-        <button type="button" title={`Send to main chat (${sendKeys})`} aria-keyshortcuts="Meta+Shift+Enter" onClick={() => { discussion.attachGithub(placed); }}>
-          Send to main chat
-        </button>
-      )}
-      {canDiscuss && (
-        <button
-          type="button"
-          data-primary
-          disabled={starting}
-          aria-busy={starting || undefined}
-          title={`${discussLabel} (${GITHUB_THREAD_DISCUSS_KEY})`}
-          aria-keyshortcuts={GITHUB_THREAD_DISCUSS_KEY}
-          onClick={() => { setStarting(true); void onDiscuss(discussion).finally(() => { setStarting(false); }); }}
-        >
-          {discussLabel}
-        </button>
-      )}
-    </>
-  );
-}
-
-function computeActionCapabilities(
-  placed: PlacedThread,
-  discussion: DiscussionValue | null,
-  writes: ReturnType<typeof useGithubWrites>,
-  offers: ReturnType<typeof threadOffers>,
-) {
-  const linked = discussion?.linkedTo(placed.thread.id).length ?? 0;
-  const canDiscuss = Boolean(discussion && discussion.canAsk && canDiscussGithub(placed));
-  const canSend = Boolean(discussion?.canAttachGithub);
-  const canWrite = Boolean(writes && (offers.reply || offers.toggle !== null));
-  const discussLabel = linked > 0 ? "New discussion" : "Discuss privately";
-  return { canDiscuss, canSend, canWrite, discussLabel };
-}
-
-function ThreadActions({ placed, closable, onDiscuss }: { placed: PlacedThread; closable: boolean; onDiscuss: (discussion: DiscussionValue) => Promise<void> }) {
-  const discussion = useContext(SelectionDiscussionContext);
+function ThreadActions({ placed, closable }: { placed: PlacedThread; closable: boolean }) {
   const writes = useGithubWrites();
   const slot = useWriteSlot(writes?.store, replySlot(placed.thread.id));
   const offers = threadOffers(placed.thread, slot);
-  const { canDiscuss, canSend, canWrite, discussLabel } = computeActionCapabilities(placed, discussion, writes, offers);
-  if (!canDiscuss && !canSend && !canWrite) return null;
-  const hints = buildActionHints(canDiscuss, discussLabel, canSend, closable);
+  if (!writes || (!offers.reply && offers.toggle === null)) return null;
   return (
     <footer className="gh-thread-foot diff-comment-editor-actions">
       <span className="diff-comment-editor-hint" aria-hidden="true">
-        {hints.map(([keys, label], i) => <Fragment key={label}>{i > 0 && " · "}<kbd>{keys}</kbd> {label.toLowerCase()}</Fragment>)}
+        {closable && <><kbd>esc</kbd> close</>}
       </span>
       <div className="diff-comment-editor-buttons">
-        {canWrite && <GithubThreadButtons placed={placed} offers={offers} />}
-        <DiscussionActionButtons placed={placed} discussion={discussion} canSend={canSend} canDiscuss={canDiscuss} discussLabel={discussLabel} onDiscuss={onDiscuss} />
+        <GithubThreadButtons placed={placed} offers={offers} />
       </div>
     </footer>
   );

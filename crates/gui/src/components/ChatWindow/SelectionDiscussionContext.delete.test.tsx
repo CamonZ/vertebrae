@@ -43,7 +43,7 @@ it("retires remotely deleted discussions and supports one-click delete from head
   expect(sessionsOf(removed)).toEqual([]);
   expect(backend.log).toEqual([`close ${sid}`, `annotations ${sid}`]);
 
-  act(() => { discussion().reopen(kept, { inPlace: true }); });
+  act(() => { discussion().reopen(kept); });
   await clickDelete(required(screen.getAllByTestId("selection-mini-thread")[0]));
   expect(threadIds()).toEqual([fromList]);
 

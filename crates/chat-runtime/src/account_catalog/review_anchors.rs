@@ -14,9 +14,9 @@ use crate::{
 
 pub use vertebrae_review_engine::review_anchors::ReviewLineRange;
 pub use vertebrae_review_engine::review_threads::{
-    catalog_home, subject_matches, CapturedReviewAnchor, DiscussionEditRequest, MappedReviewRange,
-    MappedReviewThread, ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest,
-    ReviewAnchorSource, ReviewAnchorSubject, ReviewMappingRequest, ReviewMappingStatus,
+    catalog_home, subject_matches, CapturedReviewAnchor, DiscussionEditRequest, MappedReviewThread,
+    ReviewAnchorError, ReviewAnchorLocation, ReviewAnchorRequest, ReviewAnchorSource,
+    ReviewAnchorSubject, ReviewMappingRequest, ReviewMappingStatus,
 };
 #[cfg(test)]
 use vertebrae_review_engine::{
@@ -356,37 +356,6 @@ fn map_thread(repo: &Repository, head: Oid, thread: ReviewMappingRequest) -> Map
     let (status, range) = mapping_status(mapped);
     MappedReviewThread {
         thread_id: thread.thread_id,
-        start_line: range.map(|range| range.start_line),
-        line: range.map(|range| range.line),
-        status,
-    }
-}
-
-pub async fn map_review_selection(
-    worktree: String,
-    from: ReviewAnchorLocation,
-    range: ReviewLineRange,
-    onto: ReviewAnchorLocation,
-) -> Result<MappedReviewRange, ReviewAnchorError> {
-    git_job(move || {
-        let (repo, head) = open(&worktree)?;
-        Ok(map_selection(&repo, head, &from, range, &onto))
-    })
-    .await
-}
-
-fn map_selection(
-    repo: &Repository,
-    head: Oid,
-    from: &ReviewAnchorLocation,
-    range: ReviewLineRange,
-    onto: &ReviewAnchorLocation,
-) -> MappedReviewRange {
-    let mapped = worktree_content(repo, head, from)
-        .and_then(|original| original.ok_or(ReviewAnchorError::ContentUnavailable))
-        .and_then(|original| map_onto(repo, head, &original, range, onto));
-    let (status, range) = mapping_status(mapped);
-    MappedReviewRange {
         start_line: range.map(|range| range.start_line),
         line: range.map(|range| range.line),
         status,

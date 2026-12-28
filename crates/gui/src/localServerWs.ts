@@ -151,8 +151,6 @@ const DIRECT_TOPIC_EVENTS: Record<string, string> = {
   review_thread_catalog_recovered: "review-thread-catalog-recovered",
   review_thread_catalog_recovery_needed:
     "review-thread-catalog-recovery-needed",
-  review_story_progress: "review-story-progress",
-  comparison_score: "comparison-score",
   branch_review_changed: "branch-review-changed",
   workflow_host: "workflow-host",
 };

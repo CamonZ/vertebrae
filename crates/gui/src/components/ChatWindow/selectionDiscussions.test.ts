@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { parsePatch } from "../thread/toolChange/diffLineMapper";
-import { captureCodeSelection, discussionTurn, isOutdated, SelectionDiscussions, languageOf } from "./selectionDiscussions";
+import { captureCodeSelection, discussionTurn, isOutdated, SelectionDiscussions, languageOf, type CodeSelection } from "./selectionDiscussions";
 import { createDiffComment } from "../thread/toolChange/diffComments";
 import { formatTextCommentsForReply } from "./assistantTextComments";
 
@@ -28,7 +28,9 @@ const capture = { originalBlobId: "blob", originalCommitId: "commit" };
 const home = { kind: "worktree" as const, wholeBranch: true };
 const anchor = (i = 0) => required(captureCodeSelection(required(parsePatch(required(fixtures[i]).patch)[0]), required(fixtures[i]).range, home));
 
-function threadOn(selected = anchor()) {
+const inFile = () => ({ ...anchor(), fullFile: { checkout: "/w", turn: null } });
+
+function threadOn(selected: CodeSelection = anchor()) {
   const controller = new SelectionDiscussions();
   controller.select(selected);
   const id = controller.ask(selected, "thread", capture);
@@ -65,13 +67,11 @@ it.each(fixtures.map((f, i) => [i, f] as const))("captures exact outbound contex
 });
 
 it("sends anchor once, notes outdated once, and carries outdated flag on new conversations", () => {
-  const edited = { wholeBranch: true, files: [required(parsePatch(required(fixtures[0]).patch.replace("+new", "+changed"))[0])] };
-  const { controller, id, thread } = threadOn();
+  const { controller, id, thread } = threadOn(inFile());
   const payloads: string[] = [];
   const turn = (q: string) => { const n = discussionTurn(thread(), payloads.length > 0, q); controller.sent(id, "s1", n.notesOutdated); payloads.push(n.payload); };
   turn("Explain"); turn("More?");
-  controller.reconcile(edited);
-  controller.applyMappings(edited, [{ threadId: id, status: "outdated", startLine: null, line: null }]);
+  controller.applyMappings([{ threadId: id, status: "outdated", startLine: null, line: null }]);
   turn("Still ok?"); turn("Thanks");
   expect(payloads).toEqual([
     'Context: {"path":"src/a.ts","side":"new","startLine":5,"endLine":6,"code":"new\\nlast","outdated":false}\nQuestion: Explain',
@@ -80,9 +80,8 @@ it("sends anchor once, notes outdated once, and carries outdated flag on new con
     "Thanks",
   ]);
 
-  const fresh = threadOn();
-  fresh.controller.reconcile(edited);
-  fresh.controller.applyMappings(edited, [{ threadId: fresh.id, status: "outdated", startLine: null, line: null }]);
+  const fresh = threadOn(inFile());
+  fresh.controller.applyMappings([{ threadId: fresh.id, status: "outdated", startLine: null, line: null }]);
   const next = discussionTurn(fresh.thread(), false, "Why?");
   fresh.controller.sent(fresh.id, "s2", next.notesOutdated);
   expect(next.payload).toContain('"outdated":true');
@@ -94,12 +93,11 @@ it("generated discussion state machine agrees with an independent observable mod
     const seq = tc.draw(gs.arrays(gs.integers({ minValue: 0, maxValue: 8 }), { minSize: 1, maxSize: 80 }));
     let controller = new SelectionDiscussions(), selected = false, active: number | null = null, ids: string[] = [];
     let facts: { outdated: boolean; start: number; unavailable: boolean; noted: boolean; session: string | null }[] = [];
-    const snap = { wholeBranch: true, files: [] };
 
     for (const op of seq) {
-      if (op === 0) { controller.select(anchor()); selected = true; }
+      if (op === 0) { controller.select(inFile()); selected = true; }
       if (op === 1 && selected) {
-        ids.push(controller.ask(anchor(), String(ids.length), capture));
+        ids.push(controller.ask(inFile(), String(ids.length), capture));
         facts.push({ outdated: false, start: 5, unavailable: false, noted: false, session: null });
         active = facts.length - 1;
       }
@@ -116,14 +114,14 @@ it("generated discussion state machine agrees with an independent observable mod
       if (op === 4 && facts.length) { active = 0; controller.reopen(required(ids[0])); }
       if (op === 5) { controller.reopen(null); active = null; }
       if (op === 6) {
-        controller.reconcile(snap);
-        controller.applyMappings(snap, ids.map((threadId) => ({ threadId, status: "outdated", startLine: null, line: null })));
+        controller.select(null);
+        controller.applyMappings(ids.map((threadId) => ({ threadId, status: "outdated", startLine: null, line: null })));
         selected = false; facts.forEach((f) => { f.outdated = true; f.unavailable = false; f.start = 5; });
       }
       if (op === 7) { controller = new SelectionDiscussions(); ids = []; facts = []; active = null; selected = false; }
       if (op === 8) {
-        selected = false; controller.reconcile(snap);
-        controller.applyMappings(snap, ids.map((threadId, i) => i % 2 === 0 ? { threadId, status: "unavailable", startLine: null, line: null } : { threadId, status: "open", startLine: 9, line: 10 }));
+        selected = false; controller.select(null);
+        controller.applyMappings(ids.map((threadId, i) => i % 2 === 0 ? { threadId, status: "unavailable", startLine: null, line: null } : { threadId, status: "open", startLine: 9, line: 10 }));
         facts.forEach((f, i) => { f.unavailable = i % 2 === 0; if (!f.unavailable) { f.outdated = false; f.start = 9; } });
       }
       const state = controller.getSnapshot();
@@ -133,4 +131,16 @@ it("generated discussion state machine agrees with an independent observable mod
         .toEqual(facts.map((f) => ({ code: "new\nlast", ...f })));
     }
   }, { seed: 0x8640ee9e });
+});
+
+it("drops a selection of the review's diff once its lines changed, and leaves its threads", () => {
+  const { controller, id, thread } = threadOn();
+  const files = (patch: string) => ({ wholeBranch: true, files: parsePatch(patch) });
+  const { patch } = required(fixtures[0]);
+  controller.reconcile(files(patch));
+  expect(controller.getSnapshot().selection).not.toBeNull();
+  controller.reconcile(files(patch.replace("+new", "+changed")));
+  expect(controller.getSnapshot().selection).toBeNull();
+  controller.applyMappings([{ threadId: id, status: "outdated", startLine: null, line: null }]);
+  expect(thread().status).toEqual({ kind: "inline" });
 });

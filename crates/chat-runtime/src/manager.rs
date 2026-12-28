@@ -63,7 +63,7 @@ type StructuredRuns = std::sync::Mutex<HashMap<String, (RunStop, usize)>>;
 /// A structured run known by its request id while it runs: it is forgotten
 /// when its last holder drops (the run ended or its caller went away),
 /// unless a newer run took the id.
-pub struct RegisteredRun<'a> {
+struct RegisteredRun<'a> {
     runs: &'a StructuredRuns,
     request_id: String,
     stop: RunStop,
@@ -1269,10 +1269,9 @@ impl LocalChatSessionManager {
 
     /// One read-only structured run with a chat's harness and provider,
     /// outside any session: the provider is resolved as a new chat's is.
-    /// The run is known by `request_id` while it runs, so it can be stopped
-    /// ([`Self::stop_structured_run`]); closing every session (a project
-    /// switch, shutdown) stops it too. Only its setup holds the lifecycle
-    /// gate, so a long run never holds up a switch or shutdown.
+    /// The run is known by `request_id` while it runs, so closing every
+    /// session (a project switch, shutdown) stops it. Only its setup holds
+    /// the lifecycle gate, so a long run never holds up a switch or shutdown.
     pub async fn run_structured(
         &self,
         request_id: &str,
@@ -1304,20 +1303,6 @@ impl LocalChatSessionManager {
             )
         };
         harness.run_structured(input).await
-    }
-
-    /// Stop the structured run asked as `request_id`; false when none runs.
-    pub fn stop_structured_run(&self, request_id: &str) -> bool {
-        let runs = self
-            .structured_runs
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        runs.get(request_id).map(|(stop, _)| stop.stop()).is_some()
-    }
-
-    /// Runs asked while the guard lives must be given the same `stop`.
-    pub fn hold_structured_request(&self, request_id: &str, stop: &RunStop) -> RegisteredRun<'_> {
-        RegisteredRun::new(&self.structured_runs, request_id, stop)
     }
 
     pub async fn has_session(&self, backend_session_id: &str) -> bool {

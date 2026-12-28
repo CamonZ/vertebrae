@@ -1,13 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands as commandBindings, type GithubPrCheck } from "../../../bindings";
-import { useWorktreePr } from "../../../hooks/useWorktreePr";
-import { linkedPullRequest } from "../../../query/githubPrView";
-import { REPO, addPr, chatSession, fakeGithub, installFakeGithub, linkedPr, prLink, pullRequest, resetFakeGithub, seedChats, type FakeGithub } from "../../../test/fakeGithub";
-import { Bar } from "../../../test/prBar";
+import { useChecksFreshness, useCheckWrites, useWorktreePr } from "../../../hooks/useWorktreePr";
+import { remoteFilter } from "../../../query/githubPrQueries";
+import { queryClient } from "../../../query/queryClient";
+import { REPO, addPr, chatSession, fakeGithub, installFakeGithub, linkedPr, pollWatchedPrsNow, prLink, pullRequest, resetFakeGithub, seedChats, type FakeGithub } from "../../../test/fakeGithub";
 import { required } from "../../../test/required";
 import { ChatHeaderPrChip } from "../GithubPr";
+import { ChecksRefreshLine, PrChecksDrawer } from "./PrChecks";
+import { viewChecks } from "./prChecksView";
 
 const commands = vi.mocked(commandBindings);
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn().mockResolvedValue(undefined) }));
@@ -28,28 +31,43 @@ const CHECKS: GithubPrCheck[] = [
   check("run:13", "build", "running"), check("run:14", "docs", "queued", { actionsRun: "4200" }), check("run:15", "fmt", "passed"),
 ];
 function HeaderChip() {
-  const { association, entry, counts } = useWorktreePr(WT, BR);
-  const pr = linkedPullRequest(association);
-  return pr ? <ChatHeaderPrChip pr={pr} checks={entry.snapshot ? counts : null} /> : null;
+  const { linked, entry, counts } = useWorktreePr(WT, BR);
+  return linked ? <ChatHeaderPrChip pr={linked} checks={entry.snapshot ? counts : null} /> : null;
+}
+function Checks() {
+  const [open, setOpen] = useState(false);
+  const { entry } = useWorktreePr(WT, BR);
+  const { rerun, cancel } = useCheckWrites(WT, BR, entry);
+  const { now, freshness } = useChecksFreshness(entry);
+  return (
+    <>
+      <button type="button" onClick={() => { setOpen(!open); }}>Checks</button>
+      <ChecksRefreshLine freshness={freshness} now={now} onRefresh={() => void queryClient.invalidateQueries(remoteFilter(entry))} />
+      {open && entry.snapshot && (
+        <PrChecksDrawer id="checks" prNumber={482} checks={viewChecks(entry)} truncated={false} now={now} onRerun={(id) => void rerun(id)} onCancel={(id) => void cancel(id)} />
+      )}
+    </>
+  );
 }
 
 let world: FakeGithub;
 function renderSurfaces(checks: GithubPrCheck[] = CHECKS) {
   addPr(world, PR, checks);
   seedChats(chatSession("chat", WT, BR, { link: prLink(WT, BR, linkedPr(PR)) }));
-  return render(<><HeaderChip /><Bar worktreePath={WT} branch={BR} /></>);
+  return render(<><HeaderChip /><Checks /></>);
 }
-const openDrawer = async () => { fireEvent.click(await screen.findByTestId("pr-checks-toggle")); return screen.getByTestId("pr-checks-drawer"); };
+const toggle = () => { fireEvent.click(screen.getByRole("button", { name: "Checks" })); };
+const openDrawer = async () => { await screen.findByTestId("chat-header-pr-checks"); toggle(); return screen.getByTestId("pr-checks-drawer"); };
 const rowNamed = (drawer: HTMLElement, name: string) => required(within(drawer).getAllByTestId("pr-check-row").find((el) => within(el).queryByText(name)));
 
-describe("PR checks in the review bar, drawer and chip", () => {
+describe("PR checks in the drawer and chip", () => {
   beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }); world = fakeGithub(); installFakeGithub(commands, world); });
   afterEach(() => { resetFakeGithub(); vi.useRealTimers(); });
 
   it("shows consistent counts, ordering, and re-run/provider affordances", async () => {
     renderSurfaces([...CHECKS, check("run:19", "hold", "failed", { rerun: "run_in_progress" })]);
-    expect(await screen.findByTestId("pr-checks-toggle")).toHaveAccessibleName("Checks: 4 failed, 1 running, 1 queued, 1 passed. Show details");
-    expect(screen.getByTestId("chat-header-pr-checks")).toHaveTextContent("4");
+    expect(await screen.findByTestId("chat-header-pr-checks")).toHaveTextContent("4");
+    expect(screen.getByTestId("chat-header-pr-chip").title).toContain("Checks: 4 failed, 1 running, 1 queued, 1 passed");
     expect(poll).toHaveBeenCalledTimes(1);
 
     const drawer = await openDrawer();
@@ -72,9 +90,7 @@ describe("PR checks in the review bar, drawer and chip", () => {
     let drawer = await openDrawer();
     fireEvent.click(within(rowNamed(drawer, "test (ubuntu)")).getByRole("button", { name: "Re-run test (ubuntu) on GitHub Actions" }));
     await waitFor(() => { expect(rerun).toHaveBeenCalledExactlyOnceWith(WT, BR, REPO, 482, "run:11"); });
-    fireEvent.keyDown(drawer, { key: "Escape" });
-    expect(screen.getByTestId("pr-checks-toggle")).toHaveFocus();
-
+    toggle();
     drawer = await openDrawer();
     const pending = within(rowNamed(drawer, "test (ubuntu)")).getByRole("button", { name: "Re-run test (ubuntu) on GitHub Actions" });
     expect(pending).toHaveAttribute("aria-busy", "true");
@@ -85,15 +101,13 @@ describe("PR checks in the review bar, drawer and chip", () => {
     expect(screen.getByTestId("chat-header-pr-checks")).toHaveTextContent("2");
   });
 
-  it("keeps last checks on failed refresh, marks non-routine, and recovers on Retry now", async () => {
+  it("keeps last checks on failed refresh and recovers on Retry now", async () => {
     renderSurfaces();
-    expect(await screen.findByText(/^Updated/)).toHaveClass("is-routine");
+    expect(await screen.findByText(/^Updated/)).toBeInTheDocument();
     poll.mockResolvedValueOnce({ status: "error", error: { kind: "rate_limited", message: "API rate limit exceeded", retryAfterSecs: 40 } });
-    fireEvent.click(screen.getByTestId("pr-actions-menu"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Refresh PR/ }));
+    await act(async () => { await pollWatchedPrsNow(); });
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/^Couldn’t refresh: GitHub rate limit reached · try again in 40s\.$/);
-    expect(alert.closest(".pr-checks-refresh")).not.toHaveClass("is-routine");
     fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
     expect(await screen.findByText(/^Updated/)).toBeInTheDocument();
   });

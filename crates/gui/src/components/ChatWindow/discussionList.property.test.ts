@@ -4,7 +4,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { MappedReviewThread, ReviewMappingStatus } from "../../bindings";
 import { discussionList, drawnOn, SelectionDiscussions, THREAD_PLACES, type DiscussionLink, type ThreadPlace } from "./selectionDiscussions";
-import { KINDS, PATHS, ROWS, TOOL_USE, snapshot, thread, type Kind, type Side } from "./discussionFixture";
+import { KINDS, PATHS, ROWS, TOOL_USE, thread, type Kind, type Side } from "./discussionFixture";
 
 const GITHUB_THREADS = ["PRRT_a", "PRRT_b"];
 const drawLink = (tc: hegel.TestCase): DiscussionLink => {
@@ -13,14 +13,12 @@ const drawLink = (tc: hegel.TestCase): DiscussionLink => {
   return { kind: "posted", threadId, commentId: tc.draw(gs.sampledFrom([null, "PRRC_1", "PRRC_2"])) };
 };
 const linkKey = ({ kind, threadId, commentId }: DiscussionLink) => JSON.stringify([kind, threadId, commentId ?? null]);
-const HOME_PLACE: Record<Kind, ThreadPlace> = { worktree: "changes", tool: "transcript", file: "document" };
-const mappedPlace = (kind: Kind, status: ReviewMappingStatus, line: number): ThreadPlace =>
-  kind === "tool" ? "transcript" : status !== "open" ? "detached" : kind === "file" ? "document" : line <= ROWS ? "changes" : "detached";
-const revealKey = (r: ReturnType<SelectionDiscussions["getSnapshot"]>["reveal"]) =>
-  r === null ? null : r.kind === "github" ? `github:${r.githubThreadId}` : `discussion:${r.id}`;
+const HOME_PLACE: Record<Kind, ThreadPlace> = { worktree: "detached", tool: "transcript", file: "document" };
+const mappedPlace = (kind: Kind, status: ReviewMappingStatus): ThreadPlace =>
+  kind === "file" && status !== "open" ? "detached" : HOME_PLACE[kind];
 
 interface Machine {
-  controller: SelectionDiscussions; next: number; activeId: string | null; reveal: string | null;
+  controller: SelectionDiscussions; next: number; activeId: string | null;
   live: { id: string; kind: Kind; place: ThreadPlace; path: string; side: Side; line: number; links: DiscussionLink[] }[];
   drafts: Map<string, string>;
 }
@@ -41,10 +39,10 @@ const machine: hegel.stateful.StateMachine<Machine> = {
         const status = tc.draw(gs.sampledFrom<ReviewMappingStatus>(["open", "outdated", "unavailable"]));
         const line = tc.draw(gs.integers({ minValue: 1, maxValue: ROWS + 2 }));
         mappings.push({ threadId: e.id, startLine: line, line, status });
-        e.place = mappedPlace(e.kind, status, line);
-        if (e.kind !== "tool" && status !== "unavailable") e.line = status === "open" ? line : 1;
+        e.place = mappedPlace(e.kind, status);
+        if (e.kind === "file" && status !== "unavailable") e.line = status === "open" ? line : 1;
       }
-      m.controller.reconcile(snapshot); m.controller.applyMappings(snapshot, mappings);
+      m.controller.applyMappings(mappings);
     },
     remove: (tc, m) => {
       tc.assume(m.live.length > 0);
@@ -61,9 +59,8 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     },
     open: (tc, m) => {
       tc.assume(m.live.length > 0);
-      const { id, kind } = tc.draw(gs.sampledFrom(m.live)), reveal = tc.draw(gs.booleans());
-      m.controller.reopen(id, reveal); m.activeId = id;
-      if (reveal && kind === "worktree") m.reveal = `discussion:${id}`;
+      const { id } = tc.draw(gs.sampledFrom(m.live));
+      m.controller.reopen(id); m.activeId = id;
     },
     close: (_tc, m) => { m.controller.reopen(null); m.activeId = null; },
     link: (tc, m) => {
@@ -77,12 +74,6 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       const e = tc.draw(gs.sampledFrom(m.live)), link = drawLink(tc);
       m.controller.unlink(e.id, link);
       e.links = e.links.filter((k) => linkKey(k) !== linkKey(link));
-    },
-    revealGithub: (tc, m) => { const id = tc.draw(gs.sampledFrom([...GITHUB_THREADS, "PRRT_sent"])); m.controller.revealGithub(id); m.reveal = `github:${id}`; },
-    revealed: (tc, m) => {
-      const pending = m.controller.getSnapshot().reveal; tc.assume(pending !== null);
-      m.controller.revealed(required(pending).nonce + 1); expect(m.controller.getSnapshot().reveal).toEqual(pending);
-      m.controller.revealed(required(pending).nonce); m.reveal = null;
     },
   },
   invariants: {
@@ -98,14 +89,12 @@ const machine: hegel.stateful.StateMachine<Machine> = {
           );
         }
         expect(state.activeId).toBe(m.activeId);
-        expect(revealKey(state.reveal)).toBe(m.reveal);
         for (const [i, e] of m.live.entries()) { expect(m.controller.draft(e.id).question).toBe(m.drafts.get(e.id) ?? ""); expect(required(state.threads[i]).links).toEqual(e.links); }
-        for (const gh of GITHUB_THREADS) expect(m.controller.linkedTo(gh).map(({ id }) => id)).toEqual(m.live.filter(({ links }) => links.some(({ threadId }) => threadId === gh)).map(({ id }) => id));
         const anchors = m.controller.getAnchors();
         expect(anchors.map((a) => a.id)).toEqual(m.live.map((e) => e.id));
         for (const [i, a] of anchors.entries()) {
-          const { place } = required(m.live[i]);
-          expect(drawnOn(a, { kind: "worktree" })).toBe(place === "changes");
+          const { place, kind } = required(m.live[i]);
+          expect(drawnOn(a, { kind: "worktree" })).toBe(kind === "worktree");
           expect(drawnOn(a, { kind: "tool_call", toolUseId: TOOL_USE })).toBe(place === "transcript");
           expect(drawnOn(a, { kind: "tool_call", toolUseId: "other" })).toBe(false);
         }
@@ -114,6 +103,6 @@ const machine: hegel.stateful.StateMachine<Machine> = {
   },
 };
 
-test("Discussions lists every thread once where it is drawn, and Changes draws only its own", () => {
-  hegel.test((tc) => { hegel.stateful.run(tc, machine, { controller: new SelectionDiscussions(), next: 0, live: [], drafts: new Map(), activeId: null, reveal: null }); }, { testCases: 100 });
+test("Discussions lists every thread once where it is drawn, and a branch-diff thread is listed as detached", () => {
+  hegel.test((tc) => { hegel.stateful.run(tc, machine, { controller: new SelectionDiscussions(), next: 0, live: [], drafts: new Map(), activeId: null }); }, { testCases: 100 });
 }, 30_000);

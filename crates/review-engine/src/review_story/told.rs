@@ -581,7 +581,6 @@ pub fn hunks(chunks: &[(ChangeChunk, String)], asked: &[usize]) -> Vec<StoryHunk
         .map(|(index, &position)| {
             let (chunk, text) = &chunks[position];
             StoryHunk {
-                walk_id: None,
                 id: hunk_id(index),
                 path: chunk.path.clone(),
                 scope: chunk.scope.clone(),

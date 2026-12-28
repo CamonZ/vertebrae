@@ -76,7 +76,7 @@ export interface ChangeGaps {
 }
 
 /**
- * Revealing collapsed unchanged lines in the Changes view. This hook owns
+ * Revealing collapsed unchanged lines on the review page. This hook owns
  * which lines are revealed (per path and gap); Pierre renders them. Each
  * diff becomes expandable once both sides of its file are loaded (see
  * `useChangeFiles`); every expansion, keyboard or mouse, goes through

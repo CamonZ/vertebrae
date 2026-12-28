@@ -36,7 +36,7 @@ export interface SentTextComment {
 export interface SentDiffComment {
   kind: "diff";
   number: number;
-  /** "All Changes" or "Tool call …", as written in the message. */
+  /** "File" or "Tool call …", as written in the message. */
   home: string;
   path: string;
   /** Null for a comment on a whole file (a file-level GitHub thread). */

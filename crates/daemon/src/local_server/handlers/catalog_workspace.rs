@@ -149,17 +149,6 @@ pub(super) async fn walk_pieces(
         .map_err(ApiError::internal)
 }
 
-pub(super) async fn compare_changed_symbols(
-    worktree_path: String,
-    comparison: vertebrae_worktree_changes::comparison::ComparisonSnapshot,
-    paths: Vec<vertebrae_worktree_changes::sides::ChangedPath>,
-) -> Result<LocalServerResult, ApiError> {
-    vertebrae_worktree_changes::service::compare_changed_symbols(worktree_path, comparison, paths)
-        .await
-        .map(LocalServerResult::ChangedSymbols)
-        .map_err(map_code_intelligence_error)
-}
-
 pub(super) async fn code_intelligence(
     worktree_path: String,
     snapshot: vertebrae_worktree_changes::intelligence::IntelligenceSnapshot,
@@ -169,15 +158,6 @@ pub(super) async fn code_intelligence(
         .await
         .map(LocalServerResult::IntelligenceAnswer)
         .map_err(map_code_intelligence_error)
-}
-
-pub(super) async fn list_comparison_choices(
-    worktree_path: String,
-) -> Result<LocalServerResult, ApiError> {
-    vertebrae_worktree_changes::service::list_comparison_choices(worktree_path)
-        .await
-        .map(LocalServerResult::ComparisonChoices)
-        .map_err(ApiError::internal)
 }
 
 pub(super) async fn list_worktree_directory(

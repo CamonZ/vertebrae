@@ -4,7 +4,6 @@ import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { findDiscussionSession } from "./restoreSelectionDiscussions";
 import {
   commands,
-  type ComparisonSnapshot,
   type GithubReviewThread,
 } from "../../bindings";
 import type { DiscussionModelChoice } from "../../utils/inlineDiscussionModel";
@@ -23,7 +22,6 @@ import {
   type SelectionDiscussions,
   type SelectionThread,
 } from "./selectionDiscussions";
-import type { CodeEntity } from "./codeEntity";
 
 const ANSWERING_LIFECYCLES: readonly LocalChatLifecycle[] = [
   "starting", "resuming", "sending", "streaming",
@@ -49,11 +47,9 @@ export interface CaptureDiscussionParams {
   controller: SelectionDiscussions;
   anchor: CodeSelection;
   links: readonly DiscussionLink[];
-  entity: CodeEntity | undefined;
   parentChatId: string;
   projectPath: string;
   worktreePath: string;
-  comparison: ComparisonSnapshot | undefined;
   isMounted: () => boolean;
   reportError: (error: unknown) => void;
 }
@@ -292,7 +288,7 @@ export async function sendDiscussionTurn(params: SendDiscussionTurnParams): Prom
 }
 
 export async function captureAndAskDiscussion(params: CaptureDiscussionParams): Promise<string | null> {
-  const { controller, anchor, links, entity, parentChatId, projectPath, worktreePath, comparison, isMounted, reportError } = params;
+  const { controller, anchor, links, parentChatId, projectPath, worktreePath, isMounted, reportError } = params;
   const id = crypto.randomUUID();
   const generation = getProjectScopeGeneration();
   const wired = links.map(wireLink);
@@ -301,17 +297,15 @@ export async function captureAndAskDiscussion(params: CaptureDiscussionParams): 
       commands.captureReviewAnchor({
         worktree: anchor.fullFile?.checkout ?? worktreePath,
         threadId: id,
-        location: reviewLocation(anchor, parentChatId, comparison),
+        location: reviewLocation(anchor, parentChatId),
         range: reviewRange(anchor),
-        subject: entity
-          ? { kind: "code_entity", selectedText: anchor.code, entity }
-          : { kind: "selection", selectedText: anchor.code },
+        subject: { kind: "selection", selectedText: anchor.code },
         parent: { chatId: parentChatId, projectPath },
         ...(links.length > 0 ? { links: wired } : {}),
       })
     );
     if (!isMounted() || generation !== getProjectScopeGeneration()) return null;
-    controller.ask(anchor, id, capture, wired, entity);
+    controller.ask(anchor, id, capture, wired);
     return id;
   } catch (error) {
     if (generation === getProjectScopeGeneration()) reportError(error);

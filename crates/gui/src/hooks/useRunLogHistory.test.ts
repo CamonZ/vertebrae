@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { deferred } from "../test/digDeeperFixture";
+import { deferred } from "../test/deferred";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {

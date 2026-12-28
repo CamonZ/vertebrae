@@ -9,7 +9,6 @@ import {
   DIFF_COPY_SHORTCUT,
   DISCUSSION_LIST_HINTS,
   DISCUSSION_LIST_KEYS,
-  DISCUSSION_OPEN_KEY,
   matchesExactChatShortcut,
 } from "./chatShortcuts";
 import { QuoteGlyph } from "./commentIcons";
@@ -38,12 +37,8 @@ const ROW_SELECTOR = `[${ROW_ATTRIBUTE}]`;
 const GROUP: Record<ThreadPlace, { title: string; description?: string }> = {
   detached: {
     title: "Detached",
-    description: "The code changed or moved; the original selection is kept.",
-  },
-  changes: {
-    title: "In Changes",
     description:
-      "By line; beside any GitHub threads on the same lines, never under them.",
+      "The code changed, moved or is not shown here; the original selection is kept.",
   },
   transcript: {
     title: "In the transcript",
@@ -51,13 +46,9 @@ const GROUP: Record<ThreadPlace, { title: string; description?: string }> = {
   },
   document: {
     title: "In open files",
-    description: "Anchored on a whole file opened from Changes.",
+    description: "Anchored on a file opened in Files.",
   },
 };
-
-function showsInChanges(place: ThreadPlace) {
-  return place === "changes";
-}
 
 function copy(text: string) {
   navigator.clipboard.writeText(text).catch((error: unknown) => {
@@ -68,11 +59,7 @@ function copy(text: string) {
 /** What a row's keys do; the palette offers the same for the focused row. */
 function threadActions(thread: SelectionThread, discussion: DiscussionValue) {
   return {
-    reply: () => { discussion.reopen(thread.id, { focus: true, inPlace: true }); },
-    // Not in place: the thread opens at its anchor in Changes.
-    showCode: showsInChanges(threadPlace(thread))
-      ? () => { discussion.reopen(thread.id, { focus: true }); }
-      : null,
+    reply: () => { discussion.reopen(thread.id, { focus: true }); },
     copy: () => { copy(thread.git.original.code); },
     /** Fold (true) or unfold (false); null when it already is. */
     fold: (folded: boolean) =>
@@ -121,9 +108,6 @@ function discussionItems(
   return [
     ...items,
     keyed("reply", DISCUSSION_LIST_KEYS.reply, actions.reply),
-    ...(actions.showCode
-      ? [keyed("code", DISCUSSION_LIST_KEYS.showCode, actions.showCode)]
-      : []),
     keyed("copy", DISCUSSION_LIST_KEYS.copy, actions.copy),
     ...(fold
       ? [keyed("fold", DISCUSSION_LIST_KEYS.fold, fold, "Fold earlier turns")]
@@ -198,8 +182,6 @@ export function SideDiscussions() {
     };
     if (move) run(() => { moveRow(list, ROW_SELECTOR, target, move); });
     else if (plain && event.key === "Enter") run(actions.reply);
-    else if (plain && event.key.toLowerCase() === DISCUSSION_OPEN_KEY)
-      run(actions.showCode);
     else if (matchesExactChatShortcut(event, DIFF_COPY_SHORTCUT))
       run(actions.copy);
     else if (plain && (event.key === "ArrowLeft" || event.key === "ArrowRight"))
@@ -229,7 +211,7 @@ export function SideDiscussions() {
           message="No discussions yet."
           hint={
             <>
-              Select code in Changes and press{" "}
+              Select code in a file or a tool call’s patch and press{" "}
               <kbd className="chat-comment-kbd">c</kbd> to ask about it.
             </>
           }
@@ -298,8 +280,7 @@ function DiscussionGroup({
 const DiscussedCodeView = lazy(() => import("./DiscussedCodeView"));
 
 /**
- * Away from the diff, an opened discussion shows the code it is about,
- * highlighted as in Changes; one whose code changed shows its original
+ * Away from the diff, an opened discussion shows the code it is about; one whose code changed shows its original
  * selection instead.
  */
 function CodeUnderDiscussion({
@@ -328,8 +309,7 @@ function DiscussionRow({
   onClosed(id: string): void;
 }) {
   const notice = anchorNotice(thread.status);
-  const place = threadPlace(thread);
-  const detached = place === "detached";
+  const detached = threadPlace(thread) === "detached";
   if (discussion.activeId === thread.id) {
     return (
       <li className="side-discussion" data-thread-id={thread.id}>
@@ -358,18 +338,10 @@ function DiscussionRow({
           data-private={github ? "" : undefined}
           {...{ [ROW_ATTRIBUTE]: thread.id }}
           aria-label={`Discussion on ${label}${github ? `, reads ${reads === 1 ? "a GitHub thread" : `${String(reads)} GitHub threads`}` : ""}${notice ? `, ${notice.label}` : ""}`}
-          aria-keyshortcuts={
-            showsInChanges(place)
-              ? `Enter ${DISCUSSION_OPEN_KEY} Meta+C`
-              : "Enter Meta+C"
-          }
-          title={
-            showsInChanges(place)
-              ? `Open discussion (↵) · show in Changes (o) · copy code (⌘C)`
-              : `Open discussion (↵) · copy ${detached ? "original " : ""}code (⌘C)`
-          }
+          aria-keyshortcuts="Enter Meta+C"
+          title={`Open discussion (↵) · copy ${detached ? "original " : ""}code (⌘C)`}
           onClick={() =>
-            { discussion.reopen(thread.id, { focus: true, inPlace: true }); }
+            { discussion.reopen(thread.id, { focus: true }); }
           }
         >
           {github && <LockGlyph />}

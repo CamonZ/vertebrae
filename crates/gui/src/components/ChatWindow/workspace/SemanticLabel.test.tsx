@@ -38,14 +38,11 @@ describe("SemanticLabelRow", () => {
     expect(within(panel).getByText("1 more not listed")).toBeInTheDocument();
   });
 
-  it("tags test scopes, wires single-line related jumps, and omits empty rows", () => {
+  it("tags test scopes, shows a single line's facts, and omits empty rows", () => {
     const { container, rerender } = render(<SemanticLabelRow label={label([], true)} onJump={vi.fn()} />);
     expect(screen.queryByRole("button")).toBeNull();
     expect(container.querySelector(".semantic-scope")?.textContent).toBe("fn difftest");
-    const jump = vi.fn(), location = { path: "other.rs", line: 2, side: "new" as const };
-    rerender(<SemanticLabelRow label={{ ...label([group([call("retry"), lock])]), singleLine: true }} onJump={vi.fn()} related={[{ text: "Calls retry (added)", location }]} onRelatedJump={jump} />);
-    fireEvent.click(screen.getByRole("button", { name: "Calls retry (added) ↗" }));
-    expect(jump).toHaveBeenCalledWith(location);
+    rerender(<SemanticLabelRow label={{ ...label([group([call("retry"), lock])]), singleLine: true }} onJump={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     expect(within(screen.getByRole("region", { name: "Facts" })).getByText("+ calls retry")).toBeVisible();
     rerender(<SemanticLabelRow label={{ ...label([]), singleLine: true, scope: [], chips: [{ kind: "added", declaration: { keyword: "const", name: "LIMIT" } }] }} onJump={vi.fn()} />);
