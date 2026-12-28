@@ -243,26 +243,6 @@ async fn resolve_waiting_gate(world: &mut GuiWorld, artifact: String, body: Stri
         .await;
 }
 
-#[given(expr = "the default local chat provider is {string} on the {string} harness")]
-async fn default_local_chat_provider(world: &mut GuiWorld, provider: String, harness: String) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    let stored = serde_json::json!({
-        "defaultProvider": { "id": provider, "harness": harness },
-        "providers": {},
-    });
-    client
-        .execute(
-            "window.localStorage.setItem(arguments[0], arguments[1]);",
-            vec![
-                LOCAL_CHAT_DEFAULTS_STORAGE_KEY.into(),
-                stored.to_string().into(),
-            ],
-        )
-        .await
-        .expect("store default local chat provider");
-}
-
 pub async fn reset_default_local_chat_provider(world: &GuiWorld) {
     let Some(wd) = world.webdriver.as_ref() else {
         return;
@@ -433,33 +413,17 @@ fn capture_lines(file: &str) -> Vec<Value> {
         .collect()
 }
 
-fn gate_session_instructions(harness: &str) -> Vec<String> {
-    let instructions: Vec<String> = match harness {
-        "claude" => capture_lines("invocations.jsonl")
-            .iter()
-            .filter_map(|argv| {
-                let argv = argv.as_array()?;
-                let flag = argv
-                    .iter()
-                    .position(|arg| arg == "--append-system-prompt")?;
-                argv.get(flag + 1)?.as_str().map(ToOwned::to_owned)
-            })
-            .collect(),
-        "codex" => capture_lines("codex_requests.jsonl")
-            .iter()
-            .filter(|request| request["method"] == "thread/start")
-            .filter_map(|request| {
-                request
-                    .pointer("/params/developerInstructions")?
-                    .as_str()
-                    .map(ToOwned::to_owned)
-            })
-            .collect(),
-        other => panic!("unknown harness {other:?}; use claude or codex"),
-    };
-    instructions
-        .into_iter()
-        .filter(|i| i.contains(GATE_PROTOCOL_HEADING))
+fn claude_gate_instructions() -> Vec<String> {
+    capture_lines("invocations.jsonl")
+        .iter()
+        .filter_map(|argv| {
+            let argv = argv.as_array()?;
+            let flag = argv
+                .iter()
+                .position(|arg| arg == "--append-system-prompt")?;
+            argv.get(flag + 1)?.as_str().map(ToOwned::to_owned)
+        })
+        .filter(|instructions| instructions.contains(GATE_PROTOCOL_HEADING))
         .collect()
 }
 
@@ -483,11 +447,10 @@ async fn wait_for_exact_count<F: Fn() -> Vec<String>>(
 }
 
 #[then(
-    expr = "the {string} harness should have started {int} gate chat(s) asking {string} with artifact {string}"
+    expr = r#"the "claude" harness should have started {int} gate chat(s) asking {string} with artifact {string}"#
 )]
 async fn harness_started_gate_chats(
     world: &mut GuiWorld,
-    harness: String,
     expected: usize,
     question: String,
     artifact: String,
@@ -497,10 +460,10 @@ async fn harness_started_gate_chats(
         .as_ref()
         .expect("the gate's Resolve action was checked before opening the chat");
     let sessions = wait_for_exact_count(
-        &format!("{harness} gate chat session(s)"),
+        "gate chat session(s)",
         Duration::from_secs(10),
         expected,
-        || gate_session_instructions(&harness),
+        claude_gate_instructions,
     )
     .await;
     let submit = format!(
@@ -516,7 +479,7 @@ async fn harness_started_gate_chats(
         ] {
             assert!(
                 instructions.contains(&needle),
-                "{harness} gate instructions lack {needle:?}:\n{instructions}"
+                "gate instructions lack {needle:?}:\n{instructions}"
             );
         }
         assert!(
@@ -524,29 +487,6 @@ async fn harness_started_gate_chats(
             "a whole-artifact gate offers draft commands:\n{instructions}"
         );
     }
-}
-
-#[then("the Codex gate chat should open with a hidden turn")]
-async fn codex_gate_chat_opens_with_hidden_turn(_world: &mut GuiWorld) {
-    let opened = gui_acceptance::wait_until(
-        "hidden Codex kickoff turn",
-        Duration::from_secs(10),
-        || async {
-            Ok::<_, String>(
-                capture_lines("codex_requests.jsonl")
-                    .iter()
-                    .filter(|r| r["method"] == "turn/start")
-                    .filter_map(|r| r.pointer("/params/input/0/text")?.as_str())
-                    .any(|text| text.starts_with("<vertebrae-hidden-turn>")),
-            )
-        },
-    )
-    .await;
-    assert!(
-        opened.is_ok(),
-        "no hidden kickoff turn reached Codex: {:#?}",
-        capture_lines("codex_requests.jsonl")
-    );
 }
 
 fn claude_hidden_turns(marker: &str) -> Vec<String> {
@@ -600,22 +540,19 @@ async fn recorded_evaluation_turns(_world: &mut GuiWorld, expected: usize) {
     assert_eq!(turns.len(), expected, "evaluation turns: {turns:#?}");
 }
 
-fn draft_gate_sessions(harness: &str, question: &str) -> Vec<String> {
-    gate_session_instructions(harness)
+fn draft_gate_sessions(question: &str) -> Vec<String> {
+    claude_gate_instructions()
         .into_iter()
         .filter(|i| i.contains(question) && i.contains("## Recording answers"))
         .collect()
 }
 
-#[then(expr = "the {string} harness should have started {int} draft gate chat(s) asking {string}")]
-async fn harness_started_draft_gate_chats(
-    world: &mut GuiWorld,
-    harness: String,
-    expected: usize,
-    question: String,
-) {
+#[then(
+    expr = r#"the "claude" harness should have started {int} draft gate chat(s) asking {string}"#
+)]
+async fn harness_started_draft_gate_chats(world: &mut GuiWorld, expected: usize, question: String) {
     if expected == 0 {
-        let sessions = draft_gate_sessions(&harness, &question);
+        let sessions = draft_gate_sessions(&question);
         assert!(
             sessions.is_empty(),
             "unexpected draft gate chats: {sessions:#?}"
@@ -627,10 +564,10 @@ async fn harness_started_draft_gate_chats(
         .as_ref()
         .expect("the gate's Resolve action was checked before opening the chat");
     let sessions = wait_for_exact_count(
-        &format!("{harness} draft gate chat(s)"),
+        "draft gate chat(s)",
         Duration::from_secs(10),
         expected,
-        || draft_gate_sessions(&harness, &question),
+        || draft_gate_sessions(&question),
     )
     .await;
     for instructions in &sessions {
@@ -643,38 +580,12 @@ async fn harness_started_draft_gate_chats(
         ] {
             assert!(
                 instructions.contains(&needle),
-                "{harness} draft gate instructions lack {needle:?}:\n{instructions}"
+                "draft gate instructions lack {needle:?}:\n{instructions}"
             );
         }
         assert!(
             !instructions.contains(&format!("--subject-id {execution_id}")),
             "a draftable gate offers the whole-artifact command:\n{instructions}"
-        );
-    }
-}
-
-#[then(
-    expr = "the latest {string} gate chat asking {string} should start from the answer {string} with {string} still needed"
-)]
-async fn latest_gate_chat_starts_from_draft(
-    _world: &mut GuiWorld,
-    harness: String,
-    question: String,
-    answer: String,
-    missing: String,
-) {
-    let sessions = draft_gate_sessions(&harness, &question);
-    let latest = sessions
-        .last()
-        .unwrap_or_else(|| panic!("no {harness} draft gate chat asking {question:?}"));
-    for needle in [
-        "## Answers so far".to_string(),
-        format!("- {answer}"),
-        format!("Still needed: {missing}"),
-    ] {
-        assert!(
-            latest.contains(&needle),
-            "the latest gate chat does not start from the draft ({needle:?}):\n{latest}"
         );
     }
 }
@@ -733,23 +644,6 @@ async fn gate_chat_opens_with_recovery_turn(_world: &mut GuiWorld) {
         "no recovery turn reached Claude: {:#?}",
         capture_lines("stdin_turns.jsonl")
     );
-}
-
-#[then(expr = "the evaluation turn should present {string} as a previous answer")]
-async fn evaluation_turn_presents_previous_answer(_world: &mut GuiWorld, answer: String) {
-    let turns = claude_evaluation_turns();
-    let latest = turns
-        .last()
-        .expect("no evaluation turn reached the gate chat");
-    for needle in [
-        "from the previous attempt".to_string(),
-        format!("- {answer}"),
-    ] {
-        assert!(
-            latest.contains(&needle),
-            "the evaluation turn lacks {needle:?}:\n{latest}"
-        );
-    }
 }
 
 #[when(expr = "I set the waiting gate's draft to {string} via the CLI")]
@@ -832,16 +726,6 @@ pub async fn reset_gate_steering_thresholds(world: &GuiWorld) {
             vec![UI_STORAGE_KEY.into()],
         )
         .await;
-}
-
-#[then(expr = "the vtb output should contain {string}")]
-async fn vtb_output_contains(world: &mut GuiWorld, expected: String) {
-    assert!(
-        world.last_stdout.contains(&expected),
-        "vtb output lacks {expected:?}:\n{}{}",
-        world.last_stdout,
-        world.last_stderr
-    );
 }
 
 #[then(expr = "the local chat should show {int} user messages, none of them from Vertebrae")]

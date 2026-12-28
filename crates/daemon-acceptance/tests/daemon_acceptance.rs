@@ -91,6 +91,9 @@ pub struct DaemonWorld {
     pub run_logs: steps::run_logs::RunLogState,
     /// Projects, daemons and discussions of the review sync scenarios.
     pub review_sync: Option<steps::review_sync::ReviewSync>,
+
+    /// The gate run and chat used by the human input scenarios.
+    pub human_gate: steps::human_input_gate::GateState,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -171,6 +174,8 @@ impl DaemonWorld {
 
             run_logs: Default::default(),
             review_sync: None,
+
+            human_gate: Default::default(),
         }
     }
 
