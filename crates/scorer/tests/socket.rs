@@ -340,3 +340,52 @@ async fn a_full_queue_refuses_and_a_disconnect_cancels() {
     drop(first);
     served.exits(temp.path()).await;
 }
+
+/// Two data directories too long for a socket each get a short one of their
+/// own, and a client reaches the scorer of its own data directory.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_data_directories_keep_separate_scorers() {
+    let temp = tempfile::tempdir().unwrap();
+    let [a, b] = ["a", "b"].map(|name| temp.path().join(name.repeat(120)));
+    let sockets = [&a, &b].map(|data_dir| scorer::socket_path(data_dir));
+    assert_ne!(sockets[0], sockets[1]);
+    assert!(sockets.iter().all(|socket| socket.as_os_str().len() < 104));
+
+    let served = serve(&a, 2).await;
+    assert!(scorer::socket_is_trusted(&a));
+    assert!(sockets[0].exists());
+    assert!(!sockets[1].exists());
+
+    std::fs::create_dir_all(&b).unwrap();
+    let job = routed_jobs()[0].clone();
+    served.release.send(()).unwrap();
+    assert_eq!(client(&a).score(job.clone()).await, fake(&job));
+    assert!(matches!(
+        client(&b).score(job).await,
+        Outcome::Unavailable(_)
+    ));
+
+    served.exits(&a).await;
+    let _ = std::fs::remove_dir(sockets[0].parent().unwrap());
+}
+
+/// A fallback directory others can open is refused, not used.
+#[tokio::test]
+async fn an_open_fallback_directory_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("c".repeat(120));
+    let socket = scorer::socket_path(&data_dir);
+    let parent = socket.parent().unwrap();
+    std::fs::create_dir_all(parent).unwrap();
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refused = run(Config::new(&data_dir), |_, _| {}).await;
+    let _ = std::fs::remove_dir(parent);
+
+    assert_eq!(
+        refused.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}

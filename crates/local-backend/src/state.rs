@@ -1013,7 +1013,7 @@ pub struct ManagedStackPaths {
 
 impl ManagedStackPaths {
     pub fn new() -> Result<Self, LocalBackendError> {
-        let data_dir = vertebrae_installer::data_dir()
+        let data_dir = vertebrae_installer::user_data_dir()
             .map_err(|error| LocalBackendError::DataDirectory(error.to_string()))?;
         Ok(Self::from_data_dir(&data_dir))
     }

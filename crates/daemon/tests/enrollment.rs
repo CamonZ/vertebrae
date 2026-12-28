@@ -21,8 +21,22 @@ fn config_dir(home: &Path) -> PathBuf {
     }
 }
 
+/// The daemon as an installed binary. On macOS one inside this checkout would
+/// use the checkout's own enrollment and data instead of `home`.
+fn installed_daemon(home: &Path) -> PathBuf {
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_vtb-daemon"));
+    if !cfg!(target_os = "macos") {
+        return built;
+    }
+    let installed = home.join("installed-vtb-daemon");
+    if !installed.exists() {
+        std::fs::copy(built, &installed).unwrap();
+    }
+    installed
+}
+
 async fn enroll(home: &Path, endpoint: &str, id: &str) -> Child {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let mut child = Command::new(installed_daemon(home))
         .args([
             "enroll",
             "--endpoint",
@@ -143,7 +157,7 @@ async fn retired_identity_blocks_account_token_fallback() {
 
     let log_path = home.path().join("daemon.log");
     let log = std::fs::File::create(&log_path).unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let mut daemon = Command::new(installed_daemon(home.path()))
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("VTB_WORKTREE_DAEMON_DIR", home.path().join("data"))
@@ -219,7 +233,7 @@ async fn expired_credential_waits_for_reenrollment_instead_of_exiting() {
     );
     let log_path = home.path().join("daemon.log");
     let log = std::fs::File::create(&log_path).unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let mut daemon = Command::new(installed_daemon(home.path()))
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("RUST_LOG", "info")
@@ -294,7 +308,7 @@ async fn enroll_replace_existing_succeeds_for_active_and_retired_different_daemo
         .mount(&server)
         .await;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let mut child = Command::new(installed_daemon(home.path()))
         .args([
             "enroll",
             "--endpoint",
@@ -353,7 +367,7 @@ async fn enroll_replace_existing_succeeds_for_active_and_retired_different_daemo
         .mount(&server)
         .await;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let mut child = Command::new(installed_daemon(home.path()))
         .args([
             "enroll",
             "--endpoint",
@@ -456,7 +470,7 @@ async fn json_cli_subcommands_emit_clean_stdout_with_info_logging() {
     .unwrap();
 
     // 1. register with RUST_LOG=info must emit pure JSON on stdout.
-    let reg_out = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let reg_out = Command::new(installed_daemon(home.path()))
         .args(["register", "--computer", "Test Box"])
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
@@ -482,7 +496,7 @@ async fn json_cli_subcommands_emit_clean_stdout_with_info_logging() {
     assert_eq!(registered.display_name, "Test Box");
 
     // 2. enrollment-status with RUST_LOG=info must emit pure JSON on stdout.
-    let status_out = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let status_out = Command::new(installed_daemon(home.path()))
         .arg("enrollment-status")
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
@@ -501,7 +515,7 @@ async fn json_cli_subcommands_emit_clean_stdout_with_info_logging() {
     ));
 
     // 3. registered-name with RUST_LOG=info must emit pure JSON on stdout.
-    let name_out = Command::new(env!("CARGO_BIN_EXE_vtb-daemon"))
+    let name_out = Command::new(installed_daemon(home.path()))
         .args(["registered-name", "--daemon-id", FIRST_ID])
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
