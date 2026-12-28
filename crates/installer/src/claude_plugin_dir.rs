@@ -300,6 +300,8 @@ fn sanitize_detail(detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use vertebrae_test_executables::fake_executable;
 
     fn paths() -> (PathBuf, PathBuf, PathBuf) {
         let data_root = PathBuf::from("/absolute/vertebrae-data");
@@ -466,20 +468,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn version_query_is_non_interactive_and_uses_the_resolved_binary() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tempdir = tempfile::tempdir().expect("create tempdir");
-        let binary = tempdir.path().join("resolved-claude");
-        std::fs::write(
-            &binary,
-            "#!/bin/sh\n[ \"$1\" = \"--version\" ] || exit 9\nprintf '2.0.25 (Claude Code)\\n'\n",
-        )
-        .expect("write fake Claude binary");
-        let mut permissions = std::fs::metadata(&binary)
-            .expect("read fake binary metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&binary, permissions).expect("make fake binary executable");
+        let script = "[ \"$1\" = \"--version\" ] || exit 9\nprintf '2.0.25 (Claude Code)\\n'\n";
+        let binary =
+            fake_executable(tempdir.path(), "resolved-claude", script).expect("fake Claude binary");
 
         assert_eq!(
             query_claude_version(&binary, "/usr/bin:/bin"),
@@ -490,16 +482,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn version_query_times_out_instead_of_blocking_session_startup() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tempdir = tempfile::tempdir().expect("create tempdir");
-        let binary = tempdir.path().join("hanging-claude");
-        std::fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").expect("write fake Claude binary");
-        let mut permissions = std::fs::metadata(&binary)
-            .expect("read fake binary metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&binary, permissions).expect("make fake binary executable");
+        let script = "exec sleep 30\n";
+        let binary =
+            fake_executable(tempdir.path(), "hanging-claude", script).expect("fake Claude binary");
 
         let started_at = Instant::now();
         let error =

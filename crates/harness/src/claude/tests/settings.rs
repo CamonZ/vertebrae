@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
 use crate::claude::{ClaudeProviderConfig, ClaudeRuntime};
 use tempfile::TempDir;
@@ -9,6 +9,7 @@ use vertebrae_core::session::{
     HarnessEventV1, HarnessRuntime, PermissionMode, RequestConfig, SendTurnRequest, SessionHandle,
     SessionId, SessionMode, SpeedTier, StartSessionRequest, StreamId, TurnId, TurnSettings,
 };
+use vertebrae_test_executables::fake_executable;
 
 struct Sink;
 #[async_trait::async_trait]
@@ -25,8 +26,7 @@ impl ControlSink for Sink {
 }
 
 async fn session(temp: &TempDir, mode: &str) -> Arc<dyn SessionHandle> {
-    let executable = temp.path().join("claude");
-    fs::write(&executable, r#"#!/bin/sh
+    let executable = fake_executable(temp.path(), "claude", r#"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$FIXTURE/capture"
   case "$line" in
@@ -59,7 +59,6 @@ while IFS= read -r line; do
   esac
 done
 "#).unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
     let mut config = ClaudeProviderConfig {
         executable: Some(executable),
         permission_mode: Some(vertebrae_core::PermissionMode::BypassPermissions),

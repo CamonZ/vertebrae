@@ -82,6 +82,7 @@ tempfile = "3"
 serial_test = "3"
 toml = "0.9"
 hegeltest = "0.50.3"
+vertebrae-test-executables = { path = "../../test-executables" }
 
 [lints]
 workspace = true

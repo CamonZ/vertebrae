@@ -526,22 +526,16 @@ async fn a_branch_is_measured_against_its_reviews_base() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_failed_checkout_leaves_nothing_behind() {
-    use std::os::unix::fs::PermissionsExt;
-
     let world = World::new();
     let before = world.traces();
-    let hook = world.app().join(".git/hooks/post-checkout");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\necho the hook says no >&2\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let hooks = world.app().join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let script = "echo the hook says no >&2\nexit 1\n";
+    vertebrae_test_executables::fake_executable(&hooks, "post-checkout", script).unwrap();
     // Whatever the user's own configuration says.
     git(
         &world.app(),
-        &[
-            "config",
-            "core.hooksPath",
-            hook.parent().unwrap().to_str().unwrap(),
-        ],
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
     );
 
     for branch in ["feature", "remote-only"] {

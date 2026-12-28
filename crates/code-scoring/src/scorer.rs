@@ -282,16 +282,15 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use vertebrae_test_executables::fake_executable;
 
     /// A started scorer that never listens is killed and reaped once the
     /// start timeout passes, not left running.
     #[tokio::test]
     async fn a_scorer_that_never_listens_is_stopped() {
         let temp = tempfile::tempdir().unwrap();
-        let program = temp.path().join("hangs");
-        std::fs::write(&program, "#!/bin/sh\necho $$ > \"$2/pid\"\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = "echo $$ > \"$2/pid\"\nexec sleep 30\n";
+        let program = fake_executable(temp.path(), "hangs", script).unwrap();
 
         let mut client = Client::new(temp.path(), &program, Priority::Interactive);
         client.start_timeout = Duration::from_millis(500);

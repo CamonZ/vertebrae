@@ -208,6 +208,23 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_or_non_executable_program_fails_without_a_retry() {
+        let temp = TempDir::new().unwrap();
+        let plain = temp.path().join("plain");
+        std::fs::write(&plain, "#!/bin/sh\nexit 0\n").unwrap();
+        for (program, kind) in [
+            (temp.path().join("missing"), std::io::ErrorKind::NotFound),
+            (plain, std::io::ErrorKind::PermissionDenied),
+        ] {
+            let started = tokio::time::Instant::now();
+            let result = spawn_in_process_group(&mut Command::new(&program)).await;
+            assert_eq!(result.err().map(|error| error.kind()), Some(kind));
+            // A retry would sleep, which moves the paused clock.
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        }
+    }
+
     #[tokio::test]
     async fn reap_terminates_descendants_after_leader_exits() {
         let temp = TempDir::new().expect("temporary directory should be available");

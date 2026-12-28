@@ -403,8 +403,6 @@ fn resolve_working_dir_requires_explicit_path() {
 
 #[test]
 fn claude_capabilities_resolve_output_styles_and_plugins_per_project_root() {
-    use std::os::unix::fs::PermissionsExt;
-
     let tmp = tempfile::tempdir().expect("tempdir");
     let project_a = tmp.path().join("project-a");
     let project_b = tmp.path().join("project-b");
@@ -425,13 +423,12 @@ fn claude_capabilities_resolve_output_styles_and_plugins_per_project_root() {
 
     // Provide a stub `claude` binary so `resolve_claude_plugin_dir` and
     // `plugin_cache` are actually exercised per canonical project root.
-    let fake_claude = tmp.path().join("fake-claude");
-    std::fs::write(&fake_claude, "#!/bin/sh\necho '--plugin-dir'\n").expect("write fake claude");
-    let mut perms = std::fs::metadata(&fake_claude)
-        .expect("fake claude metadata")
-        .permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&fake_claude, perms).expect("chmod fake claude");
+    let fake_claude = vertebrae_test_executables::fake_executable(
+        tmp.path(),
+        "fake-claude",
+        "echo '--plugin-dir'",
+    )
+    .expect("fake claude");
 
     let mut caps = ClaudeStartupCapabilities::without_compatibility_probe();
     caps.binary = Some(fake_claude);

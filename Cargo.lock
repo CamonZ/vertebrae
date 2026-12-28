@@ -2606,6 +2606,7 @@ dependencies = [
  "vertebrae-local-backend",
  "vertebrae-sacrum-realtime",
  "vertebrae-skills-assets",
+ "vertebrae-test-executables",
  "whoami",
 ]
 
@@ -8226,6 +8227,7 @@ dependencies = [
  "vertebrae-review-engine",
  "vertebrae-sacrum-client",
  "vertebrae-syntax",
+ "vertebrae-test-executables",
  "vertebrae-worktree-changes",
  "wiremock",
 ]
@@ -8276,6 +8278,7 @@ dependencies = [
  "tokio",
  "tracing",
  "vertebrae-syntax",
+ "vertebrae-test-executables",
 ]
 
 [[package]]
@@ -8367,6 +8370,7 @@ dependencies = [
  "vertebrae-sacrum-client",
  "vertebrae-sacrum-realtime",
  "vertebrae-syntax",
+ "vertebrae-test-executables",
  "vertebrae-worktree-changes",
  "wiremock",
 ]
@@ -8384,6 +8388,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "url",
+ "vertebrae-test-executables",
  "wiremock",
 ]
 
@@ -8415,6 +8420,7 @@ dependencies = [
  "uuid",
  "vertebrae-core",
  "vertebrae-credentials",
+ "vertebrae-test-executables",
  "wiremock",
 ]
 
@@ -8439,6 +8445,7 @@ dependencies = [
  "thiserror 2.0.18",
  "url",
  "uuid",
+ "vertebrae-test-executables",
 ]
 
 [[package]]
@@ -8577,6 +8584,13 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "vertebrae-test-executables"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

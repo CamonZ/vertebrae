@@ -8,13 +8,19 @@ everystate=$("$repo_root/scripts/install-everystate.sh")
 # 1. Existing Incident.tla trace conformance against macOS launchd parser/retry/lock paths.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cp -R ../../crates/installer/src "$tmp/"
-cp ../../Cargo.lock "$tmp/"
-sed '/^\[lints\]/,$d' ../../crates/installer/Cargo.toml > "$tmp/Cargo.toml"
-cp faults.rs "$tmp/src/faults.rs"
-printf '\n#[cfg(test)] mod faults;\n' >> "$tmp/src/lib.rs"
-(cd "$tmp" && "$rust_driver" test --lib faults::isolated_update_faults -- --exact)
-"$everystate" conform -config Trace.cfg -trace "$tmp/incident.jsonl" Incident.tla
+# Keep the relative path to the installer's dev-only path dependency. The copies
+# have no workspace, so neither can inherit its lints.
+mkdir "$tmp/installer"
+cp -R ../../crates/test-executables "$tmp/"
+cp -R ../../crates/installer/src "$tmp/installer/"
+cp ../../Cargo.lock "$tmp/installer/"
+for crate in installer test-executables; do
+  sed '/^\[lints\]/,$d' "../../crates/$crate/Cargo.toml" > "$tmp/$crate/Cargo.toml"
+done
+cp faults.rs "$tmp/installer/src/faults.rs"
+printf '\n#[cfg(test)] mod faults;\n' >> "$tmp/installer/src/lib.rs"
+(cd "$tmp/installer" && "$rust_driver" test --lib faults::isolated_update_faults -- --exact)
+"$everystate" conform -config Trace.cfg -trace "$tmp/installer/incident.jsonl" Incident.tla
 
 # 2. Production Recovery.tla trace conformance against crates/installer update state machine.
 traces_dir="$repo_root/target/verification/traces/updater"
