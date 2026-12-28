@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+everystate=$(scripts/install-everystate.sh)
 cd crates/gui/src/chat/model
 config=$(mktemp)
 trap 'rm -f "$config"' EXIT
 
 check_window() {
-  npx --yes everystate@0.4.13 -json -config "$1" HistoryWindow.tla
+  "$everystate" -json -config "$1" HistoryWindow.tla
 }
 
 check_window HistoryWindow.cfg

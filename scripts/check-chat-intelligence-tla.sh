@@ -5,9 +5,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
 mode=${1:-model}
+everystate=$(scripts/install-everystate.sh)
 
 check_model() {
-  npx --yes everystate@0.4.13 -json -config "$1" verification/chat-intelligence/ClassifierSubscriber.tla
+  "$everystate" -json -config "$1" verification/chat-intelligence/ClassifierSubscriber.tla
 }
 
 run_model_checks() {
@@ -38,7 +39,7 @@ run_conformance() {
   mkdir -p "$traces_dir"
   VTB_CHAT_INTELLIGENCE_TRACES="$traces_dir" "$rust_driver" test --locked -p vertebrae-chat-intelligence --test classifier_conformance
   for scenario in stale_turn_superseded_and_newer_commits manual_override_fences_in_flight_inference session_close_cancels_with_zero_writes_after_close; do
-    npx --yes everystate@0.4.13 conform \
+    "$everystate" conform \
       -config verification/chat-intelligence/ClassifierSubscriber.cfg \
       -trace "$traces_dir/$scenario.jsonl" \
       verification/chat-intelligence/ClassifierSubscriber.tla

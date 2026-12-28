@@ -5,11 +5,12 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
 mode=${1:-model}
+everystate=$(scripts/install-everystate.sh)
 
 check_model() {
   local cfg=$1
   local tla=$2
-  npx --yes everystate@0.4.13 -json -config "$cfg" "$tla"
+  "$everystate" -json -config "$cfg" "$tla"
 }
 
 check_broken() {
@@ -59,13 +60,13 @@ run_conformance() {
   mkdir -p "$traces_dir"
   VTB_REVIEW_ENGINE_TRACES="$traces_dir" "$rust_driver" test --locked -p vertebrae-review-engine --test lifecycle_conformance
   for scenario in anchor_capture_follow_edit_tombstone_release anchor_capture_rollback anchor_tombstone_racing_follow_edit; do
-    npx --yes everystate@0.4.13 conform \
+    "$everystate" conform \
       -config verification/review-engine/ReviewAnchorLifecycle.cfg \
       -trace "$traces_dir/$scenario.jsonl" \
       verification/review-engine/ReviewAnchorLifecycle.tla
   done
   for scenario in story_happy_path story_push_mid_generation_aborts_and_regenerates; do
-    npx --yes everystate@0.4.13 conform \
+    "$everystate" conform \
       -config verification/review-engine/ReviewStoryGeneration.cfg \
       -trace "$traces_dir/$scenario.jsonl" \
       verification/review-engine/ReviewStoryGeneration.tla

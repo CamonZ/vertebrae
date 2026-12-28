@@ -5,9 +5,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
 mode=${1:-model}
+everystate=$(scripts/install-everystate.sh)
 
 check_model() {
-  npx --yes everystate@0.4.13 -json -config "$1" verification/local-backend/LocalBackendLifecycle.tla
+  "$everystate" -json -config "$1" verification/local-backend/LocalBackendLifecycle.tla
 }
 
 run_model_checks() {
@@ -38,7 +39,7 @@ run_conformance() {
   mkdir -p "$traces_dir"
   VTB_LOCAL_BACKEND_TRACES="$traces_dir" "$rust_driver" test --locked -p vertebrae-local-backend --test lifecycle_conformance
   for scenario in fresh_boot_and_idempotent_stop legacy_migration_and_reset crash_recovery_and_concurrent_rejection; do
-    npx --yes everystate@0.4.13 conform \
+    "$everystate" conform \
       -config verification/local-backend/LocalBackendLifecycle.cfg \
       -trace "$traces_dir/$scenario.jsonl" \
       verification/local-backend/LocalBackendLifecycle.tla

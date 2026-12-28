@@ -5,9 +5,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
 mode=${1:-model}
+everystate=$(scripts/install-everystate.sh)
 
 check_model() {
-  npx --yes everystate@0.4.13 -json -config "$1" verification/stream-cursor/StreamCursor.tla
+  "$everystate" -json -config "$1" verification/stream-cursor/StreamCursor.tla
 }
 
 run_model_checks() {
@@ -35,7 +36,7 @@ run_conformance() {
   local trace_file="$repo_root/target/verification/traces/stream-cursor-trace.jsonl"
   mkdir -p "$(dirname "$trace_file")"
   VTB_STREAM_CURSOR_TRACE="$trace_file" "$rust_driver" test --locked -p vertebrae-chat-runtime --test stream_and_catalog_conformance stream_cursor_overflow_and_epoch_change_trace
-  npx --yes everystate@0.4.13 conform -config verification/stream-cursor/StreamCursor.cfg -trace "$trace_file" verification/stream-cursor/StreamCursor.tla
+  "$everystate" conform -config verification/stream-cursor/StreamCursor.cfg -trace "$trace_file" verification/stream-cursor/StreamCursor.tla
 }
 
 case "$mode" in

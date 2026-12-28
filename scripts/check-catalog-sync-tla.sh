@@ -5,9 +5,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
 mode=${1:-model}
+everystate=$(scripts/install-everystate.sh)
 
 check_model() {
-  npx --yes everystate@0.4.13 -json -config "$1" verification/catalog-sync/CatalogSync.tla
+  "$everystate" -json -config "$1" verification/catalog-sync/CatalogSync.tla
 }
 
 run_model_checks() {
@@ -35,7 +36,7 @@ run_conformance() {
   local trace_file="$repo_root/target/verification/traces/catalog-sync-trace.jsonl"
   mkdir -p "$(dirname "$trace_file")"
   VTB_CATALOG_SYNC_TRACE="$trace_file" "$rust_driver" test --locked -p vertebrae-chat-runtime --test stream_and_catalog_conformance catalog_sync_relocation_and_cascading_tombstone_trace
-  npx --yes everystate@0.4.13 conform -config verification/catalog-sync/CatalogSync.cfg -trace "$trace_file" verification/catalog-sync/CatalogSync.tla
+  "$everystate" conform -config verification/catalog-sync/CatalogSync.cfg -trace "$trace_file" verification/catalog-sync/CatalogSync.tla
 }
 
 case "$mode" in

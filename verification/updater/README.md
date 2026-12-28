@@ -1,7 +1,7 @@
 # One approved update
 
 Run from the repository root with the repository Rust toolchain, Forge,
-Python 3 and npx. The CI entry points are `scripts/validate.sh tla` and
+Python 3 and npm. The CI entry points are `scripts/validate.sh tla` and
 `scripts/validate.sh tla-conform`. For just this suite run
 
 ```sh

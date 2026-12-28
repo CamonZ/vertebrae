@@ -158,6 +158,13 @@ jobs:
             coverage-forge-v2-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
             coverage-forge-v2-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ runner.arch }}-
 
+      # The trace conformance tests run everystate in parallel from PATH.
+      - name: Install everystate
+        run: |
+          everystate=$(scripts/install-everystate.sh)
+          "$everystate" --version
+          echo "${everystate%/*}" >> "$GITHUB_PATH"
+
       - name: Run instrumented tests and require 75% line coverage
         run: |
           ccache --zero-stats

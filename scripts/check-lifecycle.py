@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / "verification/turn-delivery"
 OUT = ROOT / "target/verification/lifecycle"
 OUT.mkdir(parents=True, exist_ok=True)
-TOOL = ["npx", "--yes", "everystate@0.4.13"]
+TOOL = subprocess.check_output([ROOT / "scripts/install-everystate.sh"], text=True).strip()
 
 
 def check(fault, expected):
@@ -16,7 +16,7 @@ def check(fault, expected):
     path = OUT / f"{fault}.cfg"
     path.write_text(config)
     result = subprocess.run(
-        [*TOOL, "-json", "-config", str(path), "Lifecycle.tla"],
+        [TOOL, "-json", "-config", str(path), "Lifecycle.tla"],
         cwd=MODEL, stdout=subprocess.PIPE, text=True, timeout=90,
     )
     (OUT / f"{expected}.json").write_text(result.stdout)
