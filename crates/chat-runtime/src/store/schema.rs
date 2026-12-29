@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 10;
+pub const CURRENT_SCHEMA_VERSION: u32 = 11;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -371,6 +371,64 @@ CREATE TABLE IF NOT EXISTS review_merges (
 ) WITHOUT ROWID;
 "#;
 
+// The chats of each account document (see `chat_visibility`). The triggers cover
+// every writer, including one that does not know the view.
+const SCHEMA_V11: &str = r#"
+CREATE TABLE IF NOT EXISTS catalog_chat_views (
+    scope TEXT PRIMARY KEY,
+    view_version INTEGER NOT NULL,
+    stale INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS catalog_chats (
+    scope TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    state INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    discussion_parent TEXT,
+    exclusion INTEGER,
+    record_json TEXT NOT NULL,
+    sidecar_json TEXT,
+    UNIQUE (scope, project_id, chat_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_chats_visibility
+    ON catalog_chats (scope, project_id, chat_id, state, revision, discussion_parent);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_chats_id
+    ON catalog_chats (scope, chat_id);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_chats_exclusion
+    ON catalog_chats (scope, project_id, exclusion, chat_id) WHERE exclusion IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS catalog_deliverable_projects (
+    scope TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    PRIMARY KEY (scope, project_id)
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS catalog_document_insert_stales_chat_view
+    AFTER INSERT ON catalog_sidecars WHEN NEW.kind = 'catalog_document'
+BEGIN
+    UPDATE catalog_chat_views SET stale = 1 WHERE scope = NEW.sidecar_key;
+END;
+
+CREATE TRIGGER IF NOT EXISTS catalog_document_update_stales_chat_view
+    AFTER UPDATE ON catalog_sidecars WHEN NEW.kind = 'catalog_document'
+BEGIN
+    UPDATE catalog_chat_views SET stale = 1 WHERE scope = NEW.sidecar_key;
+END;
+
+CREATE TRIGGER IF NOT EXISTS catalog_document_delete_drops_chat_view
+    AFTER DELETE ON catalog_sidecars WHEN OLD.kind = 'catalog_document'
+BEGIN
+    DELETE FROM catalog_chats WHERE scope = OLD.sidecar_key;
+    DELETE FROM catalog_deliverable_projects WHERE scope = OLD.sidecar_key;
+    DELETE FROM catalog_chat_views WHERE scope = OLD.sidecar_key;
+END;
+"#;
+
 /// What takes a database to each version from the one before, from 1 on.
 const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V1,
@@ -383,6 +441,7 @@ const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V8,
     SCHEMA_V9,
     SCHEMA_V10,
+    SCHEMA_V11,
 ];
 
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run

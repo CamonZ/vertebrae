@@ -3,8 +3,8 @@
 
 use super::{
     apply_entry, apply_local_projection, deliver, enqueue, expected_diagnostic, key, load,
-    project_session, tests::payload, write_expected_diagnostic, DurableCatalog, EntityKey, Entry,
-    HistoryQuery, Mutation, SaveTrigger, SyncRequest,
+    project_session, tests::payload, write_expected_diagnostic, ChatView, DurableCatalog,
+    EntityKey, Entry, HistoryQuery, Mutation, SaveTrigger, SyncRequest,
 };
 use super::{CatalogMetadata, LocalChatActivityStatus, LocalChatSessionIndexEntry};
 use hegel::{generators as gs, TestCase};
@@ -17,6 +17,18 @@ use std::{
 };
 use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
+
+/// When the account document was last written.
+fn saved_at(path: &Path) -> String {
+    rusqlite::Connection::open(path.with_file_name(crate::store::LOCAL_CHAT_DB_FILENAME))
+        .unwrap()
+        .query_row(
+            "SELECT updated_at FROM catalog_sidecars WHERE kind='catalog_document'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
 
 fn make_session(project_path: &str, id: &str, label: &str) -> LocalChatSessionIndexEntry {
     LocalChatSessionIndexEntry {
@@ -231,17 +243,16 @@ fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
                     }
                 }
                 for pass in 0..2 {
-                    let query = HistoryQuery::begin(
-                        store.catalog(),
-                        project,
-                        &project_path,
-                        include_completed,
-                    );
-                    query.merge(&mut store, snapshot.clone()).unwrap();
-                    let saves = store.take_saves();
+                    let view = ChatView::open(&path).unwrap();
+                    let query =
+                        HistoryQuery::begin(&view, project, &project_path, include_completed)
+                            .unwrap();
+                    let before = saved_at(&path);
+                    query.merge(&view, snapshot.clone()).unwrap();
                     if pass == 1 {
-                        assert!(saves.is_empty());
+                        assert_eq!(saved_at(&path), before);
                     }
+                    store.reload().unwrap();
                 }
             }
             // 2: Newer remote CDC event + duplicate/stale replay.
@@ -653,11 +664,15 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
             .len();
 
     // 1. 5x unchanged history merges for project-0.
+    let before_reads = saved_at(&path);
     for _ in 0..5 {
-        HistoryQuery::begin(store.catalog(), "project-0", "/work/project-0", false)
-            .merge(&mut store, initial_snapshot.clone())
+        let view = ChatView::open(&path).unwrap();
+        HistoryQuery::begin(&view, "project-0", "/work/project-0", false)
+            .unwrap()
+            .merge(&view, initial_snapshot.clone())
             .unwrap();
     }
+    assert_eq!(saved_at(&path), before_reads);
 
     // 2. 5x repeated unchanged local projections across all 5 projects.
     let no_filter = SyncRequest::Edit {

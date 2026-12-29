@@ -7,6 +7,7 @@
 //! read-only and Git refs (`refs/vertebrae/*`) remain in each project's `.git`.
 
 mod catalog;
+pub(crate) mod chat_visibility;
 pub mod importer;
 mod ops;
 pub mod review_discussions;

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize)]
 struct CatalogPayload {
@@ -191,22 +192,82 @@ pub(crate) fn hydrate_snapshot(
     project_path: &str,
     sessions: &mut Vec<LocalChatSessionIndexEntry>,
 ) {
+    let mut positions: HashMap<String, Vec<usize>> = HashMap::new();
+    for (position, session) in sessions.iter().enumerate() {
+        positions
+            .entry(session.id.clone())
+            .or_default()
+            .push(position);
+    }
+
+    let mut replaced: BTreeSet<usize> = BTreeSet::new();
+    let mut hydrated_sessions = Vec::new();
     for (id, record) in catalog.records(project_id) {
         let EntityKey::Chat(chat) = id else {
             continue;
         };
-        let previous = sessions.iter().find(|s| s.id == chat.0);
+        let current = positions.get(&chat.0).map_or(&[][..], Vec::as_slice);
+        let previous = current.first().map(|position| &sessions[*position]);
         let sidecar = catalog.sidecars.get(&key(project_id, &chat.0));
-        let hydrated = hydrate_record(&chat.0, record, project_path, previous, sidecar);
-        if matches!(hydrated, Hydrated::Invalid) {
-            continue;
+        match hydrate_record(&chat.0, record, project_path, previous, sidecar) {
+            Hydrated::Invalid => continue,
+            Hydrated::Deleted => {}
+            Hydrated::Session(session) => hydrated_sessions.push(*session),
         }
-
-        sessions.retain(|s| s.id != chat.0);
-        if let Hydrated::Session(session) = hydrated {
-            sessions.push(*session);
-        }
+        replaced.extend(current);
     }
+
+    let mut position = 0..;
+    sessions.retain(|_| position.next().is_none_or(|at| !replaced.contains(&at)));
+    sessions.append(&mut hydrated_sessions);
+}
+
+/// How a saved record appears in history, before Sacrum's answer hides any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChatState {
+    Listed = 0,
+    Deleted = 1,
+    /// Neither listed nor reported as excluded.
+    Unreadable = 2,
+}
+
+pub(crate) struct ChatClass {
+    pub state: ChatState,
+    pub revision: u64,
+    /// A discussion is only shown together with this chat.
+    pub discussion_parent: Option<String>,
+}
+
+/// `None` when the catalog could not load this record or sidecar.
+pub(crate) fn classify(
+    chat_id: &str,
+    record: &Value,
+    sidecar: Option<&Value>,
+) -> Option<ChatClass> {
+    let record = Record::deserialize(record).ok()?;
+    if let Some(sidecar) = sidecar {
+        Sidecar::deserialize(sidecar).ok()?;
+    }
+
+    let (state, discussion_parent) = if record.tombstoned() {
+        (ChatState::Deleted, None)
+    } else {
+        match hydrate_record(chat_id, &record, "", None, None) {
+            Hydrated::Session(session) => (
+                ChatState::Listed,
+                session
+                    .discussion_binding
+                    .map(|binding| binding.parent_chat_id),
+            ),
+            Hydrated::Deleted => (ChatState::Deleted, None),
+            Hydrated::Invalid => (ChatState::Unreadable, None),
+        }
+    };
+    Some(ChatClass {
+        state,
+        revision: record.remote.revision,
+        discussion_parent,
+    })
 }
 
 pub(crate) enum Hydrated {
@@ -224,11 +285,12 @@ pub(crate) fn hydrate_record(
     previous: Option<&LocalChatSessionIndexEntry>,
     sidecar: Option<&migration::Sidecar>,
 ) -> Hydrated {
-    let raw = record.visible();
-    if raw["deleted"] == true {
+    #[cfg(test)]
+    crate::store::chat_visibility::read_stats::hydrated();
+    if record.visible()["deleted"] == true {
         return Hydrated::Deleted;
     }
-    let Ok(payload) = CatalogPayload::deserialize(raw) else {
+    let Ok(payload) = CatalogPayload::deserialize(record.visible()) else {
         return Hydrated::Invalid;
     };
     let discussion = payload.metadata.kind.as_deref() == Some("discussion");
