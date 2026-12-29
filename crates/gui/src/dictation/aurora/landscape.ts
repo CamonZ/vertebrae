@@ -20,20 +20,29 @@ const bandAt = (across: number) => clamp((across - 0.12) / 0.76) * (BANDS - 1);
 /** Weights of the neighbors of a band, so that one pitch makes a hill. */
 const HILL = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((offset) => ({ offset, weight: Math.exp(-(offset * offset) / 7) }));
 
+/** How much of the light of a band its neighbors get, so that one pitch lights a whole hill. */
+const SPILL = [1, 0.85, 0.5];
+/** Without a pitch at least this strong the hills shrink. */
+const FAINT = 0.1;
+
 /**
- * The shape that a voice gives the dots: loudness lifts the whole mound and
- * each pitch its own place in it. Starts and ends flat.
+ * The shape that a voice gives the dots: loudness decides how high the hills
+ * are and the strength of each pitch, compared with the strongest, where they
+ * are. Equally loud pitches are equally high. Starts and ends flat.
  */
 export class VoiceLandscape {
   /** Height and trail of each column, from 0 to 255. */
   readonly columns = new Uint8Array(COLUMNS * 2);
-  /** Level and flux of each band, in rows that are written in turn. */
+  /** Light and highlight of each band, from its level and the flux, in rows that are written in turn. */
   readonly history = new Uint8Array(BANDS * HISTORY * 2);
   /** The row written last. */
   row = 0;
   private readonly crest = new Float32Array(COLUMNS);
   private readonly trail = new Float32Array(COLUMNS);
   private readonly bands = new Float32Array(BANDS);
+  /** The bands as hills. */
+  private readonly hills = new Float32Array(BANDS);
+  private strongest = 0;
   private readonly heard = new Float32Array(BANDS);
   private level = 0;
   private heardLevel = 0;
@@ -82,6 +91,7 @@ export class VoiceLandscape {
     this.level = toward(this.level, this.heardLevel);
     this.bands.forEach((now, band) => { this.bands[band] = toward(now, this.heard[band] ?? 0); });
 
+    this.raiseHills();
     for (let column = 0; column < COLUMNS; column++) {
       const height = this.heightAt((column + 0.5) / COLUMNS);
       const trail = Math.max(height, (this.trail[column] ?? 0) - TRAIL_FALL * seconds);
@@ -104,29 +114,35 @@ export class VoiceLandscape {
     return this.crest[Math.min(COLUMNS - 1, Math.floor(clamp(across) * COLUMNS))] ?? 0;
   }
 
+  private raiseHills() {
+    for (let band = 0; band < BANDS; band++) {
+      // The strongest and not the sum, or a pitch in one band would be lower than one across several.
+      this.hills[band] = HILL.reduce((most, { offset, weight }) => Math.max(most, (this.bands[band + offset] ?? 0) * weight), 0);
+    }
+    this.strongest = Math.max(...this.hills);
+  }
+
   private heightAt(across: number) {
     const side = across * 2 - 1;
     const mound = Math.exp(-3.4 * side * side);
-    const center = bandAt(across);
-    let pitch = 0;
-    let weights = 0;
-    for (const { offset, weight } of HILL) {
-      const band = Math.floor(center) + offset;
-      const between = (this.bands[band] ?? 0) * (1 - (center % 1)) + (this.bands[band + 1] ?? 0) * (center % 1);
-      pitch += between * weight;
-      weights += weight;
-    }
-    pitch /= weights;
-    const edge = clamp((1 - Math.abs(side)) / 0.12);
-    return clamp(edge * this.level * (0.45 * mound + 1.05 * pitch * mound ** 0.4));
+    const place = bandAt(across);
+    const below = Math.floor(place);
+    const hill = (this.hills[below] ?? 0) * (1 - (place % 1)) + (this.hills[below + 1] ?? 0) * (place % 1);
+    // To a power, so that valleys stay open between the pitches of speech.
+    const pitch = (hill / Math.max(this.strongest, FAINT)) ** 2.5;
+    const edge = clamp((1 - Math.abs(side) - 0.08) / 0.16);
+    return clamp(edge * this.level * (0.16 * mound + pitch));
   }
 
   private remember(frame: VoiceFrame | null) {
     this.row = (this.row + 1) % HISTORY;
     const start = this.row * BANDS * 2;
+    const level = (band: number) => frame?.bands[band] ?? 0;
     for (let band = 0; band < BANDS; band++) {
-      this.history[start + band * 2] = frame?.bands[band] ?? 0;
-      this.history[start + band * 2 + 1] = frame?.flux ?? 0;
+      const light = SPILL.reduce((most, share, away) => Math.max(most, share * level(band - away), share * level(band + away)), 0);
+      this.history[start + band * 2] = Math.round(light);
+      // Only the pitches that are there flash.
+      this.history[start + band * 2 + 1] = Math.round(((frame?.flux ?? 0) * light) / 255);
     }
   }
 }

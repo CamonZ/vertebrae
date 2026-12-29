@@ -547,7 +547,13 @@ the next only after the answer, so a slow page misses frames and nothing queues.
 one frame loop for all chats:
 
 - `landscape.ts` turns frames into the height of each column and two seconds of
-  history. Silence settles, and then nothing is drawn after the recording ends.
+  history. Loudness decides how high the hills are, and the bands, compared with
+  the strongest, decide where. So equally loud pitches are equally high, and two
+  at once make two hills. Silence settles, and then nothing is drawn after the
+  recording ends.
+- `shaders.ts` draws the dots. The energy of a band decides how bright and large
+  they are, flux flashes along the crest and throws dots off it where the voice
+  has energy, and the history dims the trail that a falling hill leaves.
 - `words.ts` compares each preview with the last. Only words that are new get
   grains (`flights.ts`), and capitals or punctuation do not make a word new.
 - `AuroraWords.tsx` sets the words as ordinary text and fades each in as its
@@ -571,8 +577,8 @@ after changing it run
 `forge test -p vertebrae-dictation --test voice -- --ignored write_the_preview`.
 
 From `crates/gui`, `bun perf/dictation-pictures.mjs` compares pictures of listening,
-speech, forming words, wrapping and the end with those in
-`perf/dictation-pictures`. It needs Chrome on macOS and does not run in CI. After an
+speech, single and simultaneous tones, their trails, forming words, wrapping and
+the end with those in `perf/dictation-pictures`. It needs Chrome on macOS and does not run in CI. After an
 intended change run it with `--update` and look at the pictures.
 
 ### Workflow step harness selection

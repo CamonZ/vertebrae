@@ -9,6 +9,8 @@ export const VOICES = {
   speech: voices.speech.map(frameOf),
   /** One tone from 110 Hz to 6 kHz. */
   sweep: voices.sweep.map(frameOf),
+  /** 180 Hz, 800 Hz, 3.6 kHz, and 300 Hz with 2.4 kHz, equally loud, every 1.5 seconds. */
+  tones: voices.tones.map(frameOf),
 };
 
 function frameOf(text: string, index: number): VoiceFrame {
@@ -56,6 +58,7 @@ export const SCRIPTS = {
     final: [6.4, `Traduce: ${SPANISH}`],
   },
   sweep: { voice: "sweep", draft: "", partials: [], stop: 4.2, final: [4.8, ""] },
+  tones: { voice: "tones", draft: "", partials: [], stop: 6, final: [6.6, ""] },
   long: {
     voice: "speech",
     draft: "",
@@ -73,7 +76,14 @@ export const lengthOf = ({ final }: Script) => final[0] + 1;
 export const MOMENTS = {
   listening: { script: "english", at: 0.9 },
   speech: { script: "english", at: 1.95 },
+  "sweep-early": { script: "sweep", at: 1 },
   tone: { script: "sweep", at: 2.2 },
+  "sweep-late": { script: "sweep", at: 3.4 },
+  low: { script: "tones", at: 0.7 },
+  middle: { script: "tones", at: 2.2 },
+  high: { script: "tones", at: 3.7 },
+  pair: { script: "tones", at: 5.2 },
+  fading: { script: "tones", at: 5.6 },
   words: { script: "english", at: 2.52 },
   wrap: { script: "english", at: 5.2 },
   accents: { script: "spanish", at: 3.3 },

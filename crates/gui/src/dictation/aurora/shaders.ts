@@ -12,9 +12,10 @@ uniform float u_light;
 `;
 
 /**
- * The dots. \`u_columns\` has the height and trail of each column, and
- * \`u_history\` the level and flux of each band over the last two seconds. Older
- * sound lies deeper in the mound, so what was just said sinks from the crest.
+ * The dots. `u_columns` has the height and trail of each column, and
+ * `u_history` the light and highlight of each band over the last two seconds.
+ * A strong band has large, bright dots. Older sound lies deeper in its hill, and
+ * dims in the trail that a falling hill leaves.
  */
 const LANDSCAPE = `#version 300 es
 precision highp float;
@@ -37,7 +38,7 @@ float hash(vec2 p) {
   return fract((q.x + q.y) * q.z);
 }
 
-/** Level and flux of the band at a place, some seconds ago. */
+/** Light and highlight of the band at a place, some seconds ago. */
 vec2 past(float across, float age) {
   float band = clamp((across - 0.12) / 0.76, 0.0, 1.0) * ${float(BANDS - 1)} + 0.5;
   float row = u_row + 0.5 - min(age * 30.0, ${float(HISTORY - 2)});
@@ -68,22 +69,33 @@ void main() {
   float radius = 0.16;
 
   if (below > 0.0) {
-    float loud = past(across, below / u_ground * 2.0).r;
-    float lit = step(beat, 0.16 + 0.6 * loud);
-    strength = mix(0.34, 1.0, lit);
-    radius = mix(0.15, 0.34, lit);
+    vec2 then = past(across, below / u_ground * 2.0);
+    float energy = smoothstep(0.2, 0.9, then.r);
+    float lit = step(beat, 0.08 + 0.8 * energy);
+    strength = mix(0.18 + 0.27 * energy, 0.5 + 0.5 * energy, lit);
+    radius = mix(0.14, 0.22 + 0.14 * energy, lit);
+    // A sudden sound flashes along the crest.
+    float flash = smoothstep(0.08, 0.4, then.g) * (1.0 - smoothstep(8.0, 20.0, below));
+    strength = max(strength, flash);
+    radius = max(radius, 0.32 * flash);
+    tint = mix(tint, u_colors[3], 0.7 * flash);
   } else if (center.y < heights.y) {
-    // What the crest leaves behind when it falls.
-    float faded = (center.y - heights.x) / max(heights.y - heights.x, 1.0);
-    strength = step(chance, 0.6) * 0.5 * (1.0 - 0.6 * faded);
-    radius = 0.2;
+    // What the crest leaves behind when it falls, as bright as the band was and the longer ago the dimmer.
+    float memory = 0.0;
+    for (int back = 0; back < 8; back++) {
+      float age = float(back) * 0.25;
+      memory = max(memory, past(across, age).r * exp(-1.2 * age));
+    }
+    strength = step(chance, 0.75) * 0.8 * memory;
+    radius = 0.15 + 0.1 * memory;
+    tint = mix(tint, u_colors[0], 0.6 * (1.0 - memory));
   }
   // A sudden sound throws dots off the crest, which rise and fade.
   float above = center.y - heights.x;
   if (above > 0.0 && above < 26.0 && heights.x > 4.0) {
     float age = above / 70.0;
     float flux = past(across, age).g;
-    float thrown = step(hash(cell + u_seed + 31.0), flux * 0.75) * step(0.12, flux) * (1.0 - above / 26.0);
+    float thrown = step(hash(cell + u_seed + 31.0), flux * 1.1) * step(0.08, flux) * (1.0 - above / 26.0);
     if (thrown > strength) {
       strength = thrown;
       radius = 0.27;

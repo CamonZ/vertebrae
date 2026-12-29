@@ -70,8 +70,9 @@ export class AuroraScene implements RendererScene {
   /** Forms a new word at a place on a stage of the given size. */
   form(word: number, text: string, font: string, place: Place, stage: { width: number; height: number }) {
     const from = (): Point => {
-      // Most come from around the summit.
-      const across = 0.5 + (this.random() + this.random() - 1) * 0.3;
+      // Most come from the hills, wherever the pitch put them.
+      const across = Array.from({ length: 4 }, () => 0.5 + (this.random() + this.random() - 1) * 0.42)
+        .reduce((best, place) => (this.landscape.crestAt(place) > this.landscape.crestAt(best) ? place : best));
       const height = this.landscape.crestAt(across) * GROUND * (0.75 + 0.25 * this.random());
       return { x: INSET + across * (stage.width - 2 * INSET), y: stage.height - Math.max(height, 3) };
     };
