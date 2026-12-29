@@ -16,10 +16,12 @@ import {
   ReviewsPage,
   ThinkingLinesGalleryPage,
   ReviewPage,
+  ParakeetPage,
 } from "./pages";
 import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { GuardedRoute, MachineGuard } from "./machineSetup/FirstRun";
 import { DEV_FLOWS_PATH, THINKING_LINES_GALLERY_PATH } from "./devRoutes";
+import { PARAKEET_PATH } from "./parakeetRoute";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "./reviewRoutes";
 import { useRunChatDeepLink } from "./hooks/useRunChatDeepLink";
 
@@ -88,6 +90,14 @@ export const appRoutes: RouteObject[] = [
         element: (
           <MachineGuard>
             <SettingsPage />
+          </MachineGuard>
+        ),
+      },
+      {
+        path: PARAKEET_PATH.slice(1),
+        element: (
+          <MachineGuard>
+            <ParakeetPage />
           </MachineGuard>
         ),
       },

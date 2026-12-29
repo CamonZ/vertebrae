@@ -1368,6 +1368,30 @@ default and independent of chat defaults. Stale enabled selections are reported
 without preventing settings from loading; disabling retains the selection. See
 `SACRUM_CONFIG.md` for resolution semantics and follow-up integration boundaries.
 
+### Dictation model download
+
+`/settings/parakeet` shows the Parakeet speech model, its license and its
+installation. Settings → Chat → Dictation and the command palette's **Set up
+dictation** open it. Code that needs the model on first use calls
+`openParakeetPage` in `src/parakeetRoute.ts`. An open chat stays beside the
+page with its draft.
+
+`crates/sacrum-realtime/src/parakeet_model/` owns the rules:
+
+- `release.rs` pins the model revision, its files and the exact license text.
+  Changing the revision or the license digest asks every user again.
+- `consent.rs` keeps the decision in
+  `<data dir>/models/parakeet/license-acceptance.json`. A missing, corrupt or
+  outdated record is no acceptance. Only its check makes a `DownloadGrant`.
+- `ParakeetInstaller` is the installer's interface. `install` takes a
+  `DownloadGrant`, so nothing is fetched before the decision is read again.
+  It reports progress, stops on cancel and leaves nothing partial active.
+
+The page saves an acceptance only when the user ticks the agreement and
+presses **Download model**. `ParakeetModel::for_app` in
+`src-tauri/src/parakeet_model.rs` connects the installer. Without one the page
+says that downloads are not available yet.
+
 ## Local chat associations
 
 See [Local chat associations](chat-associations.md) for the inference flow,
