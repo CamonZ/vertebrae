@@ -1101,7 +1101,8 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
     assert_eq!(observed, expected_writes);
 
     for include_completed in [false, true] {
-        let query = HistoryQuery::begin(store.catalog(), "project", "/work", include_completed);
+        let view = crate::account_catalog::ChatView::open(store.path()).unwrap();
+        let query = HistoryQuery::begin(&view, "project", "/work", include_completed).unwrap();
         let snapshot = fetch_pages(
             &client,
             "project",
@@ -1111,7 +1112,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         )
         .await
         .unwrap();
-        let history = query.merge(&mut store, snapshot).unwrap();
+        let history = query.merge(&view, snapshot).unwrap();
         assert_eq!(
             history.excluded_ids.iter().any(|id| id == "retry-update"),
             !include_completed

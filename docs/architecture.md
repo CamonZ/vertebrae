@@ -458,6 +458,18 @@ SQLite WAL database (`local-chat.db`, migrated via `PRAGMA user_version`) under
 `vertebrae_installer::data_dir()`. Provider-owned transcripts (`~/.claude`,
 `~/.codex`) remain read-only and Git refs (`refs/vertebrae/*`) remain in `.git`.
 
+Each account's chat catalog is one JSON document in `catalog_sidecars`, which stays
+authoritative for chats and pending edits. `catalog_chats` indexes its chats by
+account and project, so that `load_local_chat_project_history` and
+`load_cached_local_chat_project_exclusions` do not decode the document. The
+transaction that saves a document also updates its changed rows. Triggers mark the
+rows stale after any other write, and the next read rebuilds them. The `exclusion`
+column holds what the last active-only read hid. It is not in the document, so
+completing or reopening a ticket rewrites only the affected rows. After a change to
+what `account_catalog::projection::classify` returns, raise `VIEW_VERSION` in
+`store/chat_visibility.rs`. Measure these reads with
+`forge test --release -p vertebrae-chat-runtime --lib history::bench -- --ignored --nocapture`.
+
 - **Backup:** Stop `vtb-daemon` (or run `sqlite3 local-chat.db ".backup local-chat.backup.db"`)
   so WAL frames are flushed into a consistent snapshot.
 - **Rollback:** Legacy v3/v1 `deny_unknown_fields` JSON/JSONL files are left

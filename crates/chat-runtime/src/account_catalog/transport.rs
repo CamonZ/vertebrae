@@ -34,7 +34,7 @@ pub async fn with_catalog_store<F: std::future::Future>(
     }
 }
 
-fn store(path: &Path) -> Result<LocalChatStore, CommandError> {
+pub(super) fn store(path: &Path) -> Result<LocalChatStore, CommandError> {
     let root = path.parent().ok_or_else(error)?;
     let db = root.join(LOCAL_CHAT_DB_FILENAME);
     if let Ok(store) = CATALOG_STORE.try_with(Clone::clone) {

@@ -501,19 +501,23 @@ async fn pages_and_live_changes_reconcile_without_losing_hidden_rows() {
         let mut catalog = Catalog::default();
         merge(&mut catalog, "project", entry("completed", 1, payload(4)));
         enqueue(&mut catalog, "project", "pending", payload(5));
-        let query = HistoryQuery::begin(&catalog, "project", "/work", complete);
+        let mut store = store(dir.path(), &catalog);
+        let view = ChatView::open(store.path()).unwrap();
+        let query = HistoryQuery::begin(&view, "project", "/work", complete).unwrap();
         let rows = entity::fetch_pages(&client, "project", "machine", EntityKind::Chat, complete)
             .await
             .unwrap();
         assert_eq!(*requests.lock().unwrap(), ["scan"; 3]);
-        merge(&mut catalog, "project", entry("incremental", 2, payload(6)));
-        let mut store = store(dir.path(), &catalog);
-        let history = query.merge(&mut store, rows).unwrap();
+        store.observe("project", [entry("incremental", 2, payload(6))]);
+        store.commit(SaveTrigger::RealtimeCdc).unwrap();
+        let view = ChatView::open(store.path()).unwrap();
+        let history = query.merge(&view, rows).unwrap();
         let ids: Vec<_> = history.sessions.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["general", "incremental", "other", "pending"]);
         assert_eq!(history.excluded_ids, ["completed", "discussion"]);
         let saved = load(store.path()).unwrap();
-        assert_eq!(saved.history_exclusions.contains_key("project"), !complete);
+        let exclusions = view.exclusions("project").unwrap();
+        assert_eq!(exclusions.is_empty(), complete);
         assert!(saved.chat("project", "pending").unwrap().is_pending());
         assert_eq!(saved.records("project").count(), 6);
     }

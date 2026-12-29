@@ -13,6 +13,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 use vertebrae_sacrum_client::GraphqlClient;
 
+mod chat_view;
 pub mod classifications;
 pub mod delivery;
 pub mod entity;
@@ -135,6 +136,7 @@ impl<'a> CatalogContext<'a> {
     }
 }
 
+use chat_view::ChatView;
 #[cfg(test)]
 use history::HistoryQuery;
 use projection::{hydrate_record, hydrate_snapshot, project_session, Hydrated};
@@ -233,6 +235,7 @@ pub struct Catalog {
     pub anchor_repositories: BTreeMap<String, BTreeMap<Uuid, PathBuf>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub anchor_checkouts: BTreeMap<String, BTreeMap<Uuid, String>>,
+    /// Written by older versions; the chat view adopts them once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub history_exclusions: BTreeMap<String, Vec<String>>,
 }
@@ -271,21 +274,6 @@ impl Catalog {
         }
         self.unmapped = unmapped;
         Mutation::Changed
-    }
-
-    pub fn set_history_exclusions(&mut self, project: &str, excluded_ids: Vec<String>) -> Mutation {
-        if excluded_ids.is_empty() {
-            return if self.history_exclusions.remove(project).is_some() {
-                Mutation::Changed
-            } else {
-                Mutation::Unchanged
-            };
-        }
-        update(
-            &mut self.history_exclusions,
-            project.to_owned(),
-            excluded_ids,
-        )
     }
 
     pub fn offline(&self, project: &str) {
@@ -740,8 +728,9 @@ pub async fn hydrate_cached(
             .get(&session.id)
             .is_none_or(|owner| owner == &scope)
     });
-    let catalog = load(&state_path(&access.root, &scope))?;
+    let view = ChatView::open(&state_path(&access.root, &scope))?;
     for project in &ctx.projects {
+        let catalog = view.project_chats(&project.project_id)?;
         hydrate_snapshot(&catalog, &project.project_id, &project.path, sessions);
     }
     Ok(())

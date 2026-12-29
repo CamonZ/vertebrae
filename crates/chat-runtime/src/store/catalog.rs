@@ -14,6 +14,10 @@ impl LocalChatStore {
                     |row| row.get(0),
                 )
                 .optional()?;
+            #[cfg(test)]
+            if key.len() == 64 {
+                super::chat_visibility::read_stats::document(raw.as_ref());
+            }
             Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
         })
     }
@@ -52,6 +56,7 @@ impl LocalChatStore {
                 params![key,serde_json::to_string(value)?,now])?;
             if key.len() == 64 {
                 index_metadata(&tx, value, &now)?;
+                super::chat_visibility::update_view(&tx, key, value)?;
             }
             tx.commit()?;
             Ok(true)
