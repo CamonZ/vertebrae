@@ -21,7 +21,7 @@ import {
 } from "./pages";
 import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { GuardedRoute, MachineGuard } from "./machineSetup/FirstRun";
-import { DEV_DICTATION_PATH, DEV_FLOWS_PATH, THINKING_LINES_GALLERY_PATH } from "./devRoutes";
+import { DEV_FLOWS_PATH, DICTATION_PREVIEW_PATH, THINKING_LINES_GALLERY_PATH } from "./devRoutes";
 import { PARAKEET_PATH } from "./parakeetRoute";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "./reviewRoutes";
 import { useRunChatDeepLink } from "./hooks/useRunChatDeepLink";
@@ -110,17 +110,19 @@ export const appRoutes: RouteObject[] = [
           </MachineGuard>
         ),
       },
-      // Review gallery, in every build (sidebar icon behind ⌃⌥⌘⇧G).
+      // Review gallery and its dictation preview, in every build (sidebar icon
+      // behind ⌃⌥⌘⇧G).
       {
         path: THINKING_LINES_GALLERY_PATH.slice(1),
         element: <ThinkingLinesGalleryPage />,
       },
-      // Dev-only review pages: the flow player and the dictation preview.
+      {
+        path: DICTATION_PREVIEW_PATH.slice(1),
+        element: <DictationPreviewPage />,
+      },
+      // Dev-only review page: the flow player.
       ...(import.meta.env.DEV
-        ? [
-            { path: DEV_FLOWS_PATH.slice(1), element: <FlowPlayerDevPage /> },
-            { path: DEV_DICTATION_PATH.slice(1), element: <DictationPreviewPage /> },
-          ]
+        ? [{ path: DEV_FLOWS_PATH.slice(1), element: <FlowPlayerDevPage /> }]
         : []),
     ],
   },

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { DEV_DICTATION_PATH } from "../devRoutes";
+import { DICTATION_PREVIEW_PATH } from "../devRoutes";
 import { usePreferencesStore, ACCENTS } from "../stores/preferencesStore";
 import { Chip } from "../components/atoms/Chip";
 import {
@@ -79,7 +79,7 @@ export function ThinkingLinesGalleryPage() {
         <Chip variant="filter" active={paused} onClick={() => { setPaused((p) => !p); }}>
           {paused ? "paused" : "pause"}
         </Chip>
-        {import.meta.env.DEV && <Link className="ctl ctl-quiet" to={DEV_DICTATION_PATH}>Dictation preview</Link>}
+        <Link className="ctl ctl-quiet" to={DICTATION_PREVIEW_PATH}>Dictation preview</Link>
         <span className="ml-auto font-mono text-secondary tabular-nums text-[var(--color-fg-mute)]" data-testid="thinking-lines-stats">
           {stats.fps.toFixed(0)} fps · {stats.frameMs.toFixed(2)} ms/frame CPU · {stats.drawn}/{stats.instances} drawn
         </span>

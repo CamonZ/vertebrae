@@ -132,6 +132,15 @@ export interface SceneHandle extends SurfaceHandle {
   invalidate(): void;
 }
 
+export type Rgb = readonly [red: number, green: number, blue: number];
+
+/** What drawings need of the app's appearance. */
+export interface AppTheme {
+  /** sRGB, each channel from 0 to 1. */
+  accent: Rgb;
+  light: boolean;
+}
+
 /** Shader sources, compiled once per context under a unique name. */
 export interface SceneProgram {
   name: string;
@@ -147,7 +156,8 @@ export interface SceneFrame {
   width: number;
   height: number;
   dpr: number;
-  light: boolean;
+  /** The same object until the theme or accent changes. */
+  theme: AppTheme;
 }
 
 /** An effect that shares the context and the frame loop of the thinking lines. */
@@ -187,7 +197,7 @@ class ThinkingLineRenderer {
   /** Interface font and text scale the atlas follows (see syncTheme). */
   private typeKey = "";
   private lost = false;
-  private light = false;
+  private appTheme: AppTheme = { accent: [1, 1, 1], light: false };
   private themeKey = "";
   /** Three RGB gradient stops around the accent hue (u_accent). */
   private accentStops = new Float32Array(9);
@@ -200,7 +210,7 @@ class ThinkingLineRenderer {
   private instances = new Set<Instance>();
   private scenes = new Set<SceneSurface>();
   private scenePrograms = new Map<string, WebGLProgram | null>();
-  /** Notified when availability changes (context lost / restored). */
+  /** Notified when availability (context lost / restored) or the theme changes. */
   private listeners = new Set<() => void>();
   private canvas2d: boolean | null = null;
   private raf = 0;
@@ -357,9 +367,14 @@ class ThinkingLineRenderer {
     return this.canvas2d && this.ensureGl();
   }
 
-  /** Subscribe to availability changes; returns the unsubscribe function. */
+  /** The theme and accent on the page, current while subscribed. */
+  getTheme = (): AppTheme => this.appTheme;
+
+  /** Subscribe to availability and theme changes; returns the unsubscribe function. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    this.observeTheme();
+    this.syncTheme();
     return () => {
       this.listeners.delete(listener);
     };
@@ -380,7 +395,7 @@ class ThinkingLineRenderer {
    * re-resolved from the CSS tokens only when either changes, and still
    * frames are redrawn.
    */
-  private syncTheme(): boolean {
+  private syncTheme(): AppTheme {
     const root = document.documentElement;
     // Typeface pairing (data-type), custom faces and text size (inline
     // custom properties) decide the atlas; a change rebuilds it.
@@ -396,16 +411,18 @@ class ThinkingLineRenderer {
     const key = `${root.className}|${root.dataset.accent ?? ""}`;
     if (key !== this.themeKey) {
       this.themeKey = key;
-      this.light = root.classList.contains("light");
+      const light = root.classList.contains("light");
       const style = getComputedStyle(root);
       const accent = resolveCssColor(style.getPropertyValue("--color-accent"));
       const fg = resolveCssColor(style.getPropertyValue("--color-fg"));
       if (accent) writeAccentStops(accent, this.accentStops);
       if (fg) this.ink.set(fg);
+      this.appTheme = { accent: accent ?? this.appTheme.accent, light };
       for (const inst of this.instances) inst.dirty = true;
       for (const surface of this.scenes) surface.dirty = true;
+      this.notify();
     }
-    return this.light;
+    return this.appTheme;
   }
 
   private observeTheme() {
@@ -447,7 +464,7 @@ class ThinkingLineRenderer {
     for (const inst of live) if (inst.animate) advance(inst, dt);
     const scenes = [...this.scenes].filter(isLive);
     for (const { scene } of scenes) if (scene.animate) scene.advance(dt);
-    const light = this.syncTheme();
+    const theme = this.syncTheme();
 
     if (live.length + scenes.length > 0 && this.ensureGl()) {
       const gl = this.gl!;
@@ -474,7 +491,7 @@ class ThinkingLineRenderer {
         gl.uniform1f(entry.cycle, inst.cycle);
         gl.uniform1f(entry.flow, inst.flow);
         gl.uniform1f(entry.dpr, inst.dpr);
-        gl.uniform1f(entry.light, light ? 1 : 0);
+        gl.uniform1f(entry.light, theme.light ? 1 : 0);
         gl.uniform3fv(entry.accent, this.accentStops);
         gl.uniform3fv(entry.ink, this.ink);
         if (entry.glyphs) {
@@ -504,7 +521,7 @@ class ThinkingLineRenderer {
         gl.viewport(0, 0, width, height);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.bindVertexArray(this.vao);
-        scene.draw({ gl, program: this.sceneProgram, width, height, dpr, light });
+        scene.draw({ gl, program: this.sceneProgram, width, height, dpr, theme });
         blit(canvas, surface);
         drawn += 1;
       }

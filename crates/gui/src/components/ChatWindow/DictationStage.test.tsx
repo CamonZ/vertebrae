@@ -1,47 +1,21 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VoiceFrame } from "../../bindings";
+import { fakeCanvas, type Drawn } from "../../test/fakeCanvas";
 import { required } from "../../test/required";
 import type { AuroraClock } from "../../dictation/aurora/AuroraWords";
 
 vi.mock("../../bindings", async () => (await import("../../test/dictationBindings")).dictationBindings());
 
 const FRAME: VoiceFrame = { sequence: 1, level: 200, flux: 90, bands: Array<number>(64).fill(120) };
-/** The canvases that asked for WebGL2. */
-let shared: HTMLCanvasElement[] = [];
-let points: number[] = [];
+let drawn: Drawn;
 let queued: FrameRequestCallback[] = [];
-
-/** Accepts every call, counts contexts and notes how many grains are drawn. */
-function fakeCanvas(supported: boolean) {
-  const gl = new Proxy({}, {
-    get(_, name: string) {
-      if (name === "POINTS") return -1;
-      if (/^[A-Z_0-9]+$/.test(name)) return 0;
-      if (name === "drawArrays") return (mode: number, _first: number, count: number) => { if (mode === -1) points.push(count); };
-      return () => ({});
-    },
-  });
-  const flat = new Proxy({}, {
-    get: (_, name) => {
-      if (name === "getImageData") return () => ({ data: [255, 255, 255, 255] });
-      if (name === "measureText") return () => ({ width: 7, actualBoundingBoxAscent: 9 });
-      return () => undefined;
-    },
-    set: () => true,
-  });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((function (this: HTMLCanvasElement, kind: string) {
-    if (kind !== "webgl2") return flat;
-    shared.push(this);
-    return supported ? gl : null;
-  }) as unknown as HTMLCanvasElement["getContext"]);
-}
 
 const box = (left: number, top: number, width: number, height: number) => new DOMRect(left, top, width, height);
 
 beforeEach(() => {
   vi.resetModules();
-  [shared, points, queued] = [[], [], []];
+  queued = [];
   vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => queued.push(frame));
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(140);
@@ -59,7 +33,7 @@ function draw() {
 }
 
 async function open({ supported = true, manual = true } = {}) {
-  fakeCanvas(supported);
+  drawn = fakeCanvas({ webgl: supported });
   const { DictationStage } = await import("./DictationStage");
   const { ThinkingLine } = await import("../ThinkingLine");
   const clock: { current: AuroraClock | null } = { current: null };
@@ -97,23 +71,23 @@ it("forms new words from grains once, as readable text, in one context with the 
   stage.show("hola");
   expect(word("hola").style.opacity).toBe("0");
   stage.pass(0.4);
-  expect(points.at(-1)).toBeGreaterThan(20);
+  expect(drawn.points.at(-1)).toBeGreaterThan(20);
   stage.pass(1.5);
   expect(word("hola").style.opacity).toBe("");
-  points = [];
+  drawn.points.length = 0;
   stage.show("Hola, mañana");
   expect(word("Hola,").style.opacity).toBe("");
   expect(word("mañana").style.opacity).toBe("0");
   // Revised away while its grains are on their way.
   stage.show("Hola,");
   stage.pass(0.1);
-  expect(points).toEqual([]);
-  expect(shared).toHaveLength(1);
+  expect(drawn.points).toEqual([]);
+  expect(drawn.shared).toHaveLength(1);
   expect(screen.getByTestId("thinking-line")).toBeInTheDocument();
 });
 
 it("does not form words again that were there when it opened", async () => {
-  fakeCanvas(true);
+  drawn = fakeCanvas();
   const { DictationStage } = await import("./DictationStage");
   render(
     <DictationStage phase="transcribing" preview="already said" elapsed={1} draftEmpty={false} voice={null} onStop={vi.fn()} onCancel={vi.fn()} />,
@@ -151,7 +125,7 @@ it.each(["no WebGL2", "reduced motion"])("shows the words at once and a simple l
 
 it("shows words that were forming when the context is lost, and goes on when it returns", async () => {
   const stage = await open();
-  const canvas = required(shared[0]);
+  const canvas = required(drawn.shared[0]);
   stage.show("hola");
   act(() => { canvas.dispatchEvent(new Event("webglcontextlost")); });
   expect(word("hola").style.opacity).toBe("");

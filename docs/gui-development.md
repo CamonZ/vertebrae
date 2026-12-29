@@ -312,9 +312,10 @@ stays hidden until you press ⌃⌥⌘⇧G, which toggles it for the session:
 - **Thinking lines gallery**: `/galleries/thinking-lines`
   (`src/pages/ThinkingLinesGalleryPage.tsx`) shows the chat thinking-line
   shaders (Shimmer, Uplink, Assembler) with the renderer's frame rate.
+- **Dictation preview**: `/dev/dictation`, linked from the gallery, replays
+  [dictation visuals](#dictation-visuals).
 
-The flow player (`/dev/flows`) and the [dictation preview](#dictation-visuals)
-(`/dev/dictation`, linked from the gallery) stay dev-build only.
+The flow player (`/dev/flows`) stays dev-build only.
 
 #### Adding a machine part
 
@@ -552,14 +553,21 @@ one frame loop for all chats:
 - `AuroraWords.tsx` sets the words as ordinary text and fades each in as its
   grains arrive. With reduced motion or without WebGL2 they appear at once, with a
   level of five steps.
-- `tuning.ts` has the colors, density, glow and smoothing. Loose grains are violet
-  instead of white on the light theme, where white would not show.
+- `palette.ts` derives the colors from the accent the renderer reads off the page.
+  The accent decides hue and chroma and the theme decides lightness, so every
+  accent has at least 3:1 contrast with the composer. A new accent or theme shows
+  at once, also in a still picture.
+- `tuning.ts` has the density, glow and smoothing.
 
 `/dev/dictation` plays recorded voices and scripted previews through the same
-components, without a microphone. Its time advances in fixed steps with a fixed
-seed, so a moment always looks the same. The controls change the look, and
-`tuning.ts` is where to keep one. `crates/dictation/tests/voice.rs` makes the voices
-with the production analysis; after changing it run
+components, without a microphone, model, provider or network. Its time advances in
+fixed steps with a fixed seed, so a moment always looks the same. The controls
+change the look, and `tuning.ts` is where to keep one. **Original Aurora** has the
+colors from before they followed the accent. The theme and accent there live in
+`stores/appearancePreview.ts` and never change the settings.
+
+`crates/dictation/tests/voice.rs` makes the voices with the production analysis;
+after changing it run
 `forge test -p vertebrae-dictation --test voice -- --ignored write_the_preview`.
 
 From `crates/gui`, `bun perf/dictation-pictures.mjs` compares pictures of listening,

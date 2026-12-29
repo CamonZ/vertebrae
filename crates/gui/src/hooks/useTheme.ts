@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import { textSizePercent, TYPEFACE_ROLES } from "../utils/readingAppearance";
+import { useAppearancePreview } from "../stores/appearancePreview";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useMediaQuery } from "./useMediaQuery";
 
@@ -8,6 +9,8 @@ import { useMediaQuery } from "./useMediaQuery";
  * (System follows prefers-color-scheme), typeface, text size and accent.
  * The Standard or HDR surface ramp needs no hook: CSS picks it with
  * (dynamic-range: high).
+ *
+ * A preview page can show another theme and accent (stores/appearancePreview.ts).
  *
  * This hook should be called once at the app root level.
  */
@@ -18,7 +21,8 @@ export function useTheme() {
   const useCustomTypeface = usePreferencesStore((state) => state.useCustomTypeface);
   const textSize = usePreferencesStore((state) => state.textSize);
   const customTypefaces = usePreferencesStore((state) => state.customTypefaces);
-  const accent = usePreferencesStore((state) => state.accent);
+  const chosenAccent = usePreferencesStore((state) => state.accent);
+  const accent = useAppearancePreview((state) => state.accent) ?? chosenAccent;
   const isLight = useIsLightTheme();
 
   useLayoutEffect(() => {
@@ -64,7 +68,8 @@ export function useTheme() {
  * system preference so inline renderer styles update without DOM observers.
  */
 export function useIsLightTheme() {
-  const theme = usePreferencesStore((state) => state.theme);
+  const chosenTheme = usePreferencesStore((state) => state.theme);
+  const theme = useAppearancePreview((state) => state.theme) ?? chosenTheme;
   const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
 
   return theme === "light" || (theme === "system" && !prefersDark);
