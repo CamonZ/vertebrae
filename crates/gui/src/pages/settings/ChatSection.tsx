@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import type { LocalChatHarnessCatalog } from "../../bindings";
+import { Button } from "../../components/atoms/Button";
 import { NumberInput } from "../../components/atoms/NumberInput";
 import { Select } from "../../components/atoms/Select";
 import { THINKING_LINE_VARIANTS } from "../../components/ThinkingLine/shaders";
 import { usePreferencesStore, type ThinkingIndicatorStyle } from "../../stores/preferencesStore";
 import type { GateSteeringThresholds } from "../../utils/gateDraft";
 import { providerHarnessInfo, resolveDefaultProvider, useLocalChatDefaultsStore } from "../../utils/localChatDefaults";
+import { openParakeetPage } from "../../parakeetRoute";
 import { HarnessDefaultsSection } from "./HarnessDefaultsSection";
 import { SettingRow } from "./SettingsPrimitives";
 
@@ -42,6 +45,18 @@ function GateSteeringSettings({ onSaved }: { onSaved: () => void }) {
           />
         </SettingRow>
       ))}
+    </div>
+  );
+}
+
+function DictationSettings() {
+  const navigate = useNavigate();
+  return (
+    <div className="mt-8 border-t border-[var(--color-line)]">
+      <p className="pt-5 t-label text-[var(--color-fg-mute)]" data-settings-anchor>Dictation</p>
+      <SettingRow label="Speech model" description="Parakeet turns speech into text on this computer. Review it and its license before you download it.">
+        <Button onClick={() => { openParakeetPage(navigate); }}>Set up dictation</Button>
+      </SettingRow>
     </div>
   );
 }
@@ -116,6 +131,7 @@ export function ChatSection({ catalog, isLoading, error, onSaved }: {
           />
         </SettingRow>
       </div>
+      <DictationSettings />
       <GateSteeringSettings onSaved={onSaved} />
       <HarnessCatalogContent catalog={catalog} isLoading={isLoading} error={error} onSaved={onSaved} />
     </>

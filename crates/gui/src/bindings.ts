@@ -1718,11 +1718,42 @@ async startDictation(sessionId: string) : Promise<Result<null, DictationStartErr
 }
 },
 /**
+ * What is offered for download, with the full license text.
+ */
+async getParakeetDetails() : Promise<Result<ParakeetDetails, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_parakeet_details") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getParakeetModel() : Promise<Result<ParakeetModelSnapshot, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_parakeet_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Stops recording and transcribes what was said. Repeating it does nothing.
  */
 async stopDictation(sessionId: string) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_dictation", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Save the user's acceptance of the terms they were shown. Only called from
+ * an explicit agreement on the download page.
+ */
+async acceptParakeetLicense(terms: ParakeetTerms) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("accept_parakeet_license", { terms }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1738,6 +1769,26 @@ async cancelDictation(sessionId: string) : Promise<Result<null, CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Start or retry the download. Refused unless the saved decision covers
+ * `terms` and they are still current.
+ */
+async downloadParakeetModel(terms: ParakeetTerms) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_parakeet_model", { terms }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelParakeetModelDownload() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_parakeet_model_download") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1746,11 +1797,13 @@ async cancelDictation(sessionId: string) : Promise<Result<null, CommandError>> {
 const tauriEvents = __makeEvents__<{
 dictationEvent: DictationEvent,
 localBackendProgressEvent: LocalBackendProgressEvent,
+parakeetModelSnapshot: ParakeetModelSnapshot,
 vertebraeModelSnapshot: VertebraeModelSnapshot,
 worktreeChangedEvent: WorktreeChangedEvent
 }>({
 dictationEvent: "dictation-event",
 localBackendProgressEvent: "local-backend-progress-event",
+parakeetModelSnapshot: "parakeet-model-snapshot",
 vertebraeModelSnapshot: "vertebrae-model-snapshot",
 worktreeChangedEvent: "worktree-changed-event"
 });
@@ -1758,6 +1811,7 @@ worktreeChangedEvent: "worktree-changed-event"
 export const events = {
   dictationEvent: tauriEvents.dictationEvent,
   localBackendProgressEvent: tauriEvents.localBackendProgressEvent,
+  parakeetModelSnapshot: tauriEvents.parakeetModelSnapshot,
   vertebraeModelSnapshot: tauriEvents.vertebraeModelSnapshot,
   worktreeChangedEvent: tauriEvents.worktreeChangedEvent,
   artifactChangedEvent: makeLocalServerEvent<ArtifactChangedEvent>("realtime:artifact_changed"),
@@ -3990,6 +4044,39 @@ route_config?: JsonValue | null }
 export type RunHistoryLog = { id: string; step_execution_id: string; content: string | null; content_bytes: number; oversized: boolean; format: string; logical_key: string | null; item_started_at: string | null; inserted_at: string; updated_at: string }
 export type RunLogEntry = { step_execution: StepExecution; session_log: RunHistoryLog }
 export type RunLogPage = { task_run: TaskRun; entries: RunLogEntry[]; has_more: boolean; next_cursor: string | null }
+/**
+ * What the user can do now. The license is a separate condition.
+ */
+export type ParakeetAction = "download" | "cancel"
+/**
+ * Everything the download page shows before asking for a decision.
+ */
+export type ParakeetDetails = { name: string; version: string; source: string; source_url: string; attribution: string; download_bytes: number; disk_bytes: number; license_name: string; license_url: string; license_text: string;
+/**
+ * Sent back with a decision, so it covers what was on screen.
+ */
+terms: ParakeetTerms }
+/**
+ * The download page's state, emitted whenever it changes.
+ */
+export type ParakeetModelSnapshot = { status: ParakeetStatus;
+/**
+ * Whether the saved decision covers the current revision and license.
+ */
+license_accepted: boolean; actions: ParakeetAction[] }
+export type ParakeetStatus =
+/**
+ * This build has no installer.
+ */
+{ state: "unavailable" } |
+/**
+ * Looking for an installed model.
+ */
+{ state: "checking" } | { state: "not_installed" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } | { state: "verifying" } | { state: "installed" } | { state: "failed"; reason: string }
+/**
+ * What a license decision covers: this revision under this license text.
+ */
+export type ParakeetTerms = { revision: string; license_digest: string }
 export type RuntimeKind = "docker" | "podman"
 /**
  * Current Sacrum settings state for GUI onboarding.

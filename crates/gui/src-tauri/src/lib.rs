@@ -8,6 +8,7 @@ mod disk;
 pub mod install;
 pub mod local_daemon;
 pub mod machine_assets;
+pub mod parakeet_model;
 pub mod update;
 pub mod vertebrae_model;
 
@@ -185,6 +186,11 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         dictation::start_dictation,
         dictation::stop_dictation,
         dictation::cancel_dictation,
+        parakeet_model::get_parakeet_details,
+        parakeet_model::get_parakeet_model,
+        parakeet_model::accept_parakeet_license,
+        parakeet_model::download_parakeet_model,
+        parakeet_model::cancel_parakeet_model_download,
     ]
 }
 
@@ -195,6 +201,7 @@ macro_rules! registered_events {
             worktree_watch::WorktreeChangedEvent,
             vertebrae_model::VertebraeModelSnapshot,
             dictation::DictationEvent,
+            parakeet_model::ParakeetModelSnapshot,
         ]
     };
 }
@@ -293,6 +300,13 @@ fn setup_application(
             app.manage(model);
         }
         Err(error) => log::warn!("[STARTUP] Vertebrae model unavailable: {error}"),
+    }
+
+    match parakeet_model::ParakeetModel::for_app(app.handle().clone()) {
+        Ok(model) => {
+            app.manage(model);
+        }
+        Err(error) => log::warn!("[STARTUP] Speech model unavailable: {error}"),
     }
 
     std::thread::spawn(|| {

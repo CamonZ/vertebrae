@@ -31,6 +31,7 @@ import {
   shortcutLabel,
   type AppDestinationId,
 } from "../../utils/appDestinations";
+import { openParakeetPage } from "../../parakeetRoute";
 import { applyChatIntent, openFreshChat } from "../../utils/chatVisibility";
 import { closeActiveChatPane } from "../../hooks/useChatPaneManagement";
 import { CONVERSATION_TAB_ACTIONS, TOGGLE_CHAT_SHORTCUT, shortcutText } from "../ChatWindow/chatShortcuts";
@@ -313,6 +314,14 @@ function PaletteDialog({
         everywhere: true,
         run: refreshReviews,
       }] : []),
+      {
+        id: "action-set-up-dictation",
+        scope: "actions",
+        label: "Set up dictation",
+        keywords: "speech voice microphone parakeet model download",
+        everywhere: true,
+        run: () => { openParakeetPage(navigate); },
+      },
       {
         id: "action-new-review",
         scope: "actions",

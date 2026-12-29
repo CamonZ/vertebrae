@@ -1,7 +1,8 @@
 //! Tauri-free Phoenix WebSocket realtime transport, generation-guarded
-//! reconnect state machine, typed domain projections, and local model manager.
+//! reconnect state machine, typed domain projections, and local model managers.
 
 pub mod client;
+pub mod parakeet_model;
 pub mod phoenix;
 pub mod projections;
 pub mod state_machine;

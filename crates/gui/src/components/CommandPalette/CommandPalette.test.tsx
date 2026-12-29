@@ -391,6 +391,14 @@ describe("CommandPalette", () => {
     expect(screen.getByRole("option", { name: "New review" })).toBeVisible();
   });
 
+  it("opens the speech model page from Set up dictation", () => {
+    renderPalette();
+    openPalette();
+    type("dictation");
+    fireEvent.click(screen.getByRole("option", { name: "Set up dictation" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings/parakeet");
+  });
+
   it("narrows results with scope tabs and Tab cycles scopes", () => {
     renderPalette();
     const dialog = openPalette();
@@ -491,6 +499,19 @@ describe("contextual scopes", () => {
       expect(screen.getByTestId("location")).toHaveTextContent("/reviews/new");
     }
   );
+
+  it("offers Set up dictation beside a focused area's own commands", () => {
+    render(
+      <MemoryRouter>
+        <CommandPalette />
+        <Pane />
+      </MemoryRouter>
+    );
+    act(() => { screen.getByRole("button", { name: "Thread row" }).focus(); });
+    openPalette();
+    type("dictation");
+    expect(screen.getByRole("option", { name: "Set up dictation" })).toBeVisible();
+  });
 
   it.each([
     ["/reviews", 1], ["/reviews/r1", 1], ["/reviews/new", 0], ["/tasks", 0],

@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { VertebraeModelAction } from "../../../bindings";
 import { Button } from "../../atoms/Button";
 import { Input } from "../../atoms/Input";
+import { ModelProgress } from "../ModelProgress";
 import { Field } from "../SettingsFields";
 import { card } from "../settingsStyles";
 import { describeModelStatus } from "./vertebraeModel";
@@ -102,19 +103,7 @@ export function VertebraeModelSettings() {
           </div>
         </div>
         {view.percent !== null && (
-          <div
-            role="progressbar"
-            aria-label="Model download"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={view.percent}
-            className="h-1 w-full overflow-hidden rounded-full bg-[var(--color-bg-2)]"
-          >
-            <div
-              className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-[var(--t-base)] ease-[var(--ease-default)]"
-              style={{ width: `${view.percent}%` }}
-            />
-          </div>
+          <ModelProgress percent={view.percent} label="Model download" />
         )}
         {model.error && (
           <p role="alert" className="text-secondary text-[var(--color-err)]">
