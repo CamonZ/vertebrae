@@ -121,7 +121,7 @@ PYTHON
         export SIDECAR_PROFILE="${SIDECAR_PROFILE:-debug}"
         export GUI_DEV_PORT="$port"
         export PATH="$root/target/debug:$HOME/.local/bin:$PATH"
-        exec bun run tauri:dev
+        exec bun run tauri:dev ${VTB_GUI_FEATURES:+--features "$VTB_GUI_FEATURES"}
         ;;
     status)
         pid=$(worktree_daemon status)

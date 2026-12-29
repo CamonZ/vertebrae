@@ -8638,6 +8638,7 @@ dependencies = [
  "specta",
  "thiserror 2.0.18",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "vertebrae-dictation",
 ]

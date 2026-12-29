@@ -122,6 +122,15 @@ impl Machine {
     }
 
     fn open_with(&self, release: usize, origin: Url, before: BeforeStep) -> App {
+        self.open_release(RELEASES[release], origin, before)
+    }
+
+    fn open_release(
+        &self,
+        release: &'static ParakeetRelease,
+        origin: Url,
+        before: BeforeStep,
+    ) -> App {
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -139,7 +148,7 @@ impl Machine {
         };
         let model = ParakeetModel::new(Config {
             root: self.root.path().to_owned(),
-            release: RELEASES[release],
+            release,
             installer: Arc::new(installer),
             publish: Box::new(|_| {}),
             runtime: runtime.handle().clone(),
@@ -656,6 +665,56 @@ fn an_installed_model_is_reused_without_a_network() {
     assert_eq!(machine.installed(1), Installed::No);
 }
 
+/// The server's own record decides what was requested, not the page's state.
+#[test]
+fn a_changed_license_stops_an_interrupted_download_until_it_is_accepted() {
+    let machine = Machine::new();
+    let app = machine.open(0);
+    assert!(app.download(0).is_err());
+    assert!(machine.requests().is_empty(), "a fresh setup");
+
+    app.accept(0).unwrap();
+    machine.server.script(&[Answer::Resume, Answer::Drop(500)]);
+    app.download(0).unwrap();
+    assert!(matches!(app.settled(), ParakeetStatus::Failed { .. }));
+    let interrupted = machine.requests();
+    assert_eq!(interrupted.len(), 2);
+    drop(app);
+
+    // The same files, offered by the next version under other terms.
+    let changed: &'static ParakeetRelease = Box::leak(Box::new(ParakeetRelease {
+        name: RELEASES[0].name,
+        version: RELEASES[0].version,
+        repository: RELEASES[0].repository,
+        revision: RELEASES[0].revision,
+        files: RELEASES[0].files,
+        attribution: RELEASES[0].attribution,
+        license: License {
+            name: "Test license",
+            url: "https://example.com/license",
+            text: "other terms",
+            digest: "license-2",
+        },
+    }));
+    let origin = machine.server.origin.clone();
+    let app = machine.open_release(changed, origin, Box::new(|_| Ok(())));
+    let run = |terms: ParakeetTerms| app.runtime.block_on(app.model.download(&terms));
+    let old = run(RELEASES[0].terms());
+    assert!(matches!(old, Err(ParakeetError::TermsChanged)));
+    let new = run(changed.terms());
+    assert!(matches!(new, Err(ParakeetError::LicenseNotAccepted)));
+    assert_eq!(machine.requests(), interrupted);
+
+    let terms = changed.terms();
+    app.runtime
+        .block_on(app.model.accept_license(&terms))
+        .unwrap();
+    run(changed.terms()).unwrap();
+    assert_eq!(app.settled(), ParakeetStatus::Installed);
+    let resumed = machine.requests()[interrupted.len()..].to_vec();
+    assert_eq!(resumed, [(0, 1, 500)], "only the missing bytes");
+}
+
 #[test]
 fn a_full_disk_is_explained_before_any_request() {
     let machine = Machine::new();
@@ -927,6 +986,20 @@ impl Recorder {
     fn installed(&self, release: usize) -> Installed {
         self.seen.machine.installed(release)
     }
+}
+
+#[test]
+fn records_a_declined_license() {
+    let mut run = Recorder::new();
+    run.download(&[]);
+    run.restart(0);
+    run.download(&[]);
+    let requests = run.seen.machine.requests();
+    let installed = run.installed(0);
+    // Saved first, so that a run without the check can be compared too.
+    run.save("declined");
+    assert!(requests.is_empty());
+    assert_eq!(installed, Installed::No);
 }
 
 #[test]

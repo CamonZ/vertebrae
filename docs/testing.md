@@ -271,6 +271,47 @@ Each one is replayed whole, in 10 ms chunks and in uneven chunks, and the three
 transcripts must be identical. Voices differ between macOS versions, so a missing
 word can be the voice's fault: listen to the file first.
 
+#### Dictation into each kind of chat
+
+The checks are separate, so that none passes for another. The
+[last results](../verification/dictation/RESULTS.md) list them the same way:
+
+| Check | Command | Runs in CI |
+|---|---|---|
+| Deterministic: the complete chat window for Claude, Codex and ACP with a simulated service | `cd crates/gui && bun run --bun test src/dictation` | Yes |
+| Deterministic: nothing private in the log | `forge test -p vertebrae-dictation --test privacy` | Yes |
+| Models and recorded runs | the `check.py` in [dictation](../verification/dictation/README.md) and [parakeet-install](../verification/parakeet-install/README.md) | Yes |
+| Real model: recordings through production audio processing, Parakeet, the service and the same chat window | `scripts/verify-dictation.py` | No |
+| Native app with a recording for a microphone | below | No |
+| Physical microphone | below | No |
+
+`src/dictation/providers.test.tsx` and `replay.test.tsx` log every desktop command.
+Dictation may use only its own, and Enter must send exactly one message.
+Providers are not contacted in either.
+
+`scripts/verify-dictation.py` needs `PARAKEET_MODEL_DIR` as above and compares the
+files with the pinned checksums. It runs `crates/dictation/examples/replay.rs` in a
+sandbox without a network and an empty home. A missing file, a different
+checksum or a skipped check is an error. Without the script `replay.test.tsx` is
+reported as skipped, which is not a pass.
+
+To drive the native app without a microphone, start it with the
+`dictation-replay` feature. Each session hears the WAV file at its real speed:
+
+```bash
+VTB_GUI_FEATURES=dictation-replay \
+VTB_DICTATION_WAV="$PWD/crates/dictation/tests/speech/english.wav" \
+scripts/gui-macos.sh start
+```
+
+A person has to check these with a real microphone, in a signed build. None of
+the automated checks covers them:
+
+- macOS asks for access at the first use, and denying and later allowing it works.
+- The input device selected in System Settings is the one that is heard.
+- Natural speech that mixes English and Spanish is transcribed usefully.
+- Typing and scrolling stay smooth while recording and transcribing.
+
 ### Speech model installer
 
 `forge test -p vertebrae-sacrum-realtime --lib parakeet_model` installs small
@@ -1310,7 +1351,8 @@ production runs instead.
 The [dictation model](../verification/dictation/README.md) checks two sessions
 and two drafts with late, repeated and reordered results. Run
 `python3 verification/dictation/check.py` for the model, its negative controls
-and the rejected traces, and add `--conform` to record and check production runs.
+and the rejected traces. Add `--conform` to record and check production runs of
+the service, or `--composer` for those of the chat composer.
 
 The [speech model installer](../verification/parakeet-install/README.md) checks
 two pinned revisions with overlapping retries, cancels and restarts. Run

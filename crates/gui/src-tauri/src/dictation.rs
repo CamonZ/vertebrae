@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_specta::Event;
 use uuid::Uuid;
 use vertebrae_dictation::{
-    system_microphone, Dictation, DictationStartError, DictationUpdate, Recognizer,
+    CaptureDevice, Dictation, DictationStartError, DictationUpdate, Recognizer,
 };
 
 use crate::commands::CommandError;
@@ -36,12 +36,29 @@ impl DesktopDictation {
                 tracing::warn!(%error, "a dictation event was not delivered");
             }
         };
-        Self(Arc::new(Dictation::new(
-            system_microphone(),
-            recognizer,
-            publish,
-        )))
+        Self(Arc::new(Dictation::new(microphone(), recognizer, publish)))
     }
+}
+
+#[cfg(not(feature = "dictation-replay"))]
+fn microphone() -> Arc<dyn CaptureDevice> {
+    vertebrae_dictation::system_microphone()
+}
+
+/// For checks without a microphone: every session hears the WAV file named by
+/// `VTB_DICTATION_WAV`, at the speed it was spoken. Never in a release.
+#[cfg(feature = "dictation-replay")]
+#[expect(
+    clippy::expect_used,
+    reason = "a check without its recording must not start"
+)]
+fn microphone() -> Arc<dyn CaptureDevice> {
+    use vertebrae_dictation::replay::{Pace, Recording, ReplayMicrophone};
+
+    let path = std::env::var_os("VTB_DICTATION_WAV").expect("VTB_DICTATION_WAV names a recording");
+    let file = std::fs::File::open(path).expect("the recording opens");
+    let recording = Recording::from_wav(file).expect("the recording is a WAV file");
+    Arc::new(ReplayMicrophone::new(recording, vec![160], Pace::RealTime))
 }
 
 /// Releases the microphone when the page or window that started dictating goes

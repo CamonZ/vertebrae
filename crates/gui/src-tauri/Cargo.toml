@@ -20,6 +20,10 @@ path = "src/main.rs"
 name = "generate-types"
 path = "src/bin/generate-types.rs"
 
+[features]
+# Dictation hears a recording instead of the microphone, see docs/testing.md.
+dictation-replay = ["vertebrae-dictation/test-support"]
+
 [build-dependencies]
 tauri-build = { version = "2.5.3", features = [] }
 
