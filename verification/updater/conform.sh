@@ -13,6 +13,9 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/installer"
 cp -R ../../crates/test-executables "$tmp/"
 cp -R ../../crates/installer/src "$tmp/installer/"
+# Unit tests embed these files.
+mkdir "$tmp/installer/tests"
+cp -R ../../crates/installer/tests/fixtures "$tmp/installer/tests/"
 cp ../../Cargo.lock "$tmp/installer/"
 for crate in installer test-executables; do
   sed '/^\[lints\]/,$d' "../../crates/$crate/Cargo.toml" > "$tmp/$crate/Cargo.toml"

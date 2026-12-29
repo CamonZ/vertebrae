@@ -1,0 +1,69 @@
+{
+  "schema": 2,
+  "channel": "master",
+  "generated_at": "2026-12-29T13:59:01.597Z",
+  "components": {
+    "gui": {
+      "version": "0.1.0-build.577",
+      "build": "ab12f042",
+      "target": "aarch64-apple-darwin",
+      "url": "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vertebrae-gui-darwin-aarch64-0.1.0-build.577-ab12f042.app.tar.gz",
+      "sha256": "d0a9684b9d0485bfd02951b05aab33b65eee0ba38527056e73e97c034ea2786f",
+      "size": 55611354,
+      "signature": "t6k4JorbP3WGPKtFHstGI8vtF1qmPsy8fEQCw3VR4KxWqGcLznDGRF2tHcknJ1MhlWREDWCD12GfXAGJ1qyTDw==",
+      "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+    },
+    "cli": {
+      "version": "0.1.0-build.577",
+      "build": "ab12f042",
+      "target": "aarch64-apple-darwin",
+      "url": "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-0.1.0-build.577-ab12f042-aarch64-apple-darwin",
+      "sha256": "1e8f23fccc5b4eb0ac6e7895f21bffb2683c5127f7656bc4baddcde39a29ed0b",
+      "size": 12553984,
+      "signature": "z3mD0HAFwlDw3on8rGdcf+CCbtrhIZizbnBV1qLahzNNRunHulRDEKS2LYrythjVL2goY9ZpWfvEFBkkhNZ5Cw==",
+      "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+    },
+    "daemon": {
+      "version": "0.1.0-build.577",
+      "build": "ab12f042",
+      "target": "aarch64-apple-darwin",
+      "url": "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-daemon-0.1.0-build.577-ab12f042-aarch64-apple-darwin",
+      "sha256": "a696830d953fe673a38e10d0e406170ec524942474aca82613160fb080bc155e",
+      "size": 43172880,
+      "signature": "WXBjhiybo+QtGXz5AkidkJd8qb9v6K9/sXlkLHmR4tzAheQjxHu6B9Cx2IMHpkrAp8DB03wRiTIdARf9R0OsDw==",
+      "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+    },
+    "gate": {
+      "version": "0.1.0-build.577",
+      "build": "ab12f042",
+      "target": "aarch64-apple-darwin",
+      "url": "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-gate-0.1.0-build.577-ab12f042-aarch64-apple-darwin",
+      "sha256": "6c7506617540cf92315bdca67cb1f21c71d1e5f0f19d04349fa141fb286d0d2b",
+      "size": 635952,
+      "signature": "qz/nRop6Cwni8PetuVcGXbV3yAXfixF21y46pyv2Tlw5nCs64NfvH1smBYET46ZWrom8HIq2RM3eHFUjyTv0Ag==",
+      "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+    },
+    "scorer": {
+      "version": "0.1.0-build.577",
+      "build": "ab12f042",
+      "target": "aarch64-apple-darwin",
+      "url": "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-scorer-0.1.0-build.577-ab12f042-aarch64-apple-darwin",
+      "sha256": "29b868ed82df5aee3cb1158be78843a432242bfbd095cf099930abe58688a9b3",
+      "size": 11025680,
+      "signature": "WtdvkigEs1Prd2rO0hA8NYKKHNPKm+bflunf3wfkRexRiC3x7VP38iY8rm+8l0DV+CgM79pb4GsqUC8I3+BnDw==",
+      "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+    },
+    "daemon-release": {
+      "version": "0.1.0-build.577",
+      "build": "ab12f042",
+      "target": "aarch64-apple-darwin",
+      "url": "https://github.com/CamonZ/vertebrae/releases/download/channel-master/daemon-release-0.1.0-build.577-ab12f042-aarch64-apple-darwin.json",
+      "sha256": "66cf900a5535c14dafabf660d475a22fe9c32b2b85eecf623890a4d589c900e5",
+      "size": 120,
+      "signature": "4VvtB2YktOELndWHxNv9+OrInlJ4cnMAAODwMWaEGIY6eD9V3KRGVLTw3UEx2xHmephq30d92dv3SOTM09y8AQ==",
+      "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+    }
+  },
+  "signature": "9oo7pqfzxzQ17dC1IDja1rmVSsI4cp4AN1yAJA/qLB4PGDK6ynhZwmTlSqcM3gcVQ0qsWySBFoMJLSlUJdSHAQ==",
+  "public_key": "KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="
+}

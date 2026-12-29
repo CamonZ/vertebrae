@@ -22,9 +22,9 @@ use vertebrae_installer::{
     managed_daemon_artifact_changed, reconcile_post_restart_journal, remove_staging_dir,
     require_explicit_approval, service_status, validate_preflight, verify_artifact,
     verify_managed_component_links, ApprovedUpdateCallbacks, ApprovedUpdateContext,
-    BinaryTransaction, DaemonRelease, InstallerError, ReleaseManifest, ReleasePlan, RestartedApp,
-    StartupDaemonRegistration, UpdateRecoveryNotice, COMPONENT_ORDER, DAEMON_BIN,
-    GUI_COMPONENT_KEY, GUI_PROGRESS,
+    BinaryTransaction, DaemonRelease, ExpectedRelease, InstallerError, ReleaseManifest,
+    ReleasePlan, RestartedApp, StartupDaemonRegistration, UpdateRecoveryNotice, COMPONENT_ORDER,
+    DAEMON_BIN, GUI_COMPONENT_KEY, GUI_PROGRESS,
 };
 
 pub use vertebrae_installer::update_channels::{GuiUpdateChannelRelease, GuiUpdateChannelStatus};
@@ -190,8 +190,8 @@ async fn prepare_and_stage_update(
     let manifest = update_http::load_component_manifest(channel, TARGET_TRIPLE)
         .await
         .map_err(update_error)?;
-    validate_preflight(channel, version, expected_build, TARGET_TRIPLE, &manifest)
-        .map_err(installer_error)?;
+    let expected = ExpectedRelease::new(channel, version, expected_build, TARGET_TRIPLE);
+    validate_preflight(&expected, &manifest).map_err(installer_error)?;
 
     let target = update_http::load_daemon_release(&manifest)
         .await
@@ -533,7 +533,7 @@ mod tests {
             ))
             .current_dir(directory.path())
             .env("VTB_UPDATE_PRIVATE_KEY", private_key)
-            .env("VTB_UPDATE_PUBLIC_KEY", public_key)
+            .env("VTB_UPDATE_PUBLIC_KEY", &public_key)
             .args([
                 "--channel",
                 "master",
@@ -575,8 +575,12 @@ mod tests {
         json["notes"] = serde_json::Value::Null;
         json["components"]["cli"]["description"] = serde_json::json!("Optional metadata");
         let manifest: ReleaseManifest = serde_json::from_value(json.clone()).unwrap();
-        let space = validate_manifest("master", "1.2.3", Some("build-7"), TARGET_TRIPLE, &manifest)
-            .unwrap();
+        let trusted_keys = [public_key.as_str()];
+        let expected = ExpectedRelease {
+            trusted_keys: &trusted_keys,
+            ..ExpectedRelease::new("master", "1.2.3", Some("build-7"), TARGET_TRIPLE)
+        };
+        let space = validate_manifest(&expected, &manifest).unwrap();
         assert_eq!(
             space,
             MIN_FREE_SPACE + 22 + daemon_release_bytes.len() as u64
@@ -591,9 +595,6 @@ mod tests {
         json["components"]["an-extra-component"]["url"] =
             serde_json::json!("https://example.test/tampered");
         let tampered: ReleaseManifest = serde_json::from_value(json).unwrap();
-        assert!(
-            validate_manifest("master", "1.2.3", Some("build-7"), TARGET_TRIPLE, &tampered)
-                .is_err()
-        );
+        assert!(validate_manifest(&expected, &tampered).is_err());
     }
 }
