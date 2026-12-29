@@ -489,8 +489,9 @@ models this contract.
 - Leaving a chat or hiding the panel stops the recording, so the microphone is
   never open out of sight, and the transcript still reaches the original draft.
   Closing the tab, deleting the chat and Escape cancel instead.
-- `ChatWindow/DictationStage.tsx` shows the time, the words so far and the stop
-  control inside the composer.
+- `ChatWindow/DictationStage.tsx` shows the time, the words so far, Cancel and Stop
+  inside the composer. `dictation.css` keeps their places in every phase, so the
+  clock and "Transcribing…" never wrap the words again or move the draft.
 - `useComposerDictation.ts` connects the message box and its keys.
   `DICTATE_SHORTCUT` (⌃⇧D) records while held. It has no ⌘ because macOS does not
   report the release of other keys while ⌘ is down.

@@ -284,7 +284,7 @@ describe("requests to the service", () => {
     vi.spyOn(commands, "startDictation").mockReturnValueOnce(started.promise);
     vi.spyOn(commands, "cancelDictation").mockReturnValueOnce(cancelled.promise);
     await pressMicrophone();
-    fireEvent.click(button("Cancel"));
+    fireEvent.click(button("Cancel dictation"));
     await pressMicrophone();
     expect(cancelledIds()).toEqual([]);
     started.resolve({ status: "ok", data: null });
@@ -301,7 +301,7 @@ describe("requests to the service", () => {
     openDesk({ a: "" });
     listen().mockReturnValueOnce(subscribed.promise);
     await pressMicrophone();
-    fireEvent.click(button("Cancel"));
+    fireEvent.click(button("Cancel dictation"));
     subscribed.resolve(unlisten);
     await settle();
     expect(startedIds()).toEqual([]);

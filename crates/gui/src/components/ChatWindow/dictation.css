@@ -22,7 +22,9 @@
 }
 
 /* The stage: the words so far at the top, the landscape of the voice (72px,
-   GROUND in aurora/scene.ts) at the bottom and the controls beside it. */
+   GROUND in aurora/scene.ts) at the bottom, and on the right the time and the
+   controls. Their places are kept in every phase, so neither the clock nor a
+   change of phase moves or wraps anything. perf/dictation-layout.mjs checks it. */
 .hc-dictation-stage {
   position: relative;
   display: flex;
@@ -54,13 +56,11 @@
   min-height: var(--spacing-6);
   max-height: calc(5 * var(--spacing-6));
   align-items: flex-end;
+  /* Room for the time. */
   margin-right: 72px;
   overflow: hidden;
   color: var(--color-fg);
   overflow-wrap: anywhere;
-}
-.hc-dictation-stage[data-phase="transcribing"] .hc-dictation-words {
-  margin-right: 160px;
 }
 .hc-dictation-words > span {
   min-width: 0;
@@ -80,6 +80,11 @@
   font-size: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
+/* As wide as 10:00, so the dot stays where it is. */
+.hc-dictation-time > [role="timer"] {
+  min-width: 4ch;
+  text-align: right;
+}
 .hc-dictation-dot {
   width: 6px;
   height: 6px;
@@ -92,10 +97,37 @@
 .hc-dictation-stage > button {
   pointer-events: auto;
 }
-.hc-dictation-stage > .hc-dictation-cancel {
+.hc-dictation-state {
   position: absolute;
   bottom: var(--s-3);
-  left: var(--s-2);
+  left: var(--s-3);
+  display: flex;
+  height: 36px;
+  align-items: center;
+  color: var(--color-fg-mute);
+  font-size: var(--text-secondary);
+}
+/* Quieter than Stop beside it. */
+.hc-dictation-cancel {
+  position: absolute;
+  right: calc(var(--s-3) + 36px + var(--s-2));
+  bottom: var(--s-4);
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklch, var(--color-fg) 6%, transparent);
+  color: var(--color-fg-mute);
+  cursor: pointer;
+}
+.hc-dictation-cancel:hover {
+  background: color-mix(in oklch, var(--color-fg) 14%, transparent);
+  color: var(--color-fg);
+}
+.hc-dictation-cancel > svg {
+  width: 14px;
+  height: 14px;
 }
 .hc-dictation-stop {
   position: absolute;
