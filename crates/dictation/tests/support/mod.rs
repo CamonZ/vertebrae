@@ -251,3 +251,16 @@ pub fn eventually(what: &str, ready: impl Fn() -> bool) {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// The same white noise every time.
+pub fn noise(samples: usize, amplitude: f32) -> Vec<f32> {
+    let mut state = 0x2545_F491_u32;
+    std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state as f32 / u32::MAX as f32 * 2.0 - 1.0) * amplitude
+    })
+    .take(samples)
+    .collect()
+}

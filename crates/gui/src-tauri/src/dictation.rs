@@ -10,8 +10,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_specta::Event;
 use uuid::Uuid;
 use vertebrae_dictation::{
-    system_microphone, Dictation, DictationFailure, DictationStartError, DictationUpdate,
-    Recognizer, ResultSink, Utterance,
+    system_microphone, Dictation, DictationStartError, DictationUpdate, Recognizer,
 };
 
 use crate::commands::CommandError;
@@ -24,20 +23,10 @@ pub struct DictationEvent {
     pub update: DictationUpdate,
 }
 
-/// Stands in until a speech model can be installed. Sessions fail before the
-/// microphone is requested.
-struct NoRecognizer;
-
-impl Recognizer for NoRecognizer {
-    fn begin(&self, _results: ResultSink) -> Result<Box<dyn Utterance>, DictationFailure> {
-        Err(DictationFailure::RecognizerUnavailable)
-    }
-}
-
 pub struct DesktopDictation(Arc<Dictation>);
 
 impl DesktopDictation {
-    pub fn for_app<R: Runtime>(app: AppHandle<R>) -> Self {
+    pub fn for_app<R: Runtime>(app: AppHandle<R>, recognizer: Arc<dyn Recognizer>) -> Self {
         let publish = move |event: vertebrae_dictation::DictationEvent| {
             let event = DictationEvent {
                 session_id: event.session_id,
@@ -49,7 +38,7 @@ impl DesktopDictation {
         };
         Self(Arc::new(Dictation::new(
             system_microphone(),
-            Arc::new(NoRecognizer),
+            recognizer,
             publish,
         )))
     }
@@ -117,6 +106,7 @@ mod tests {
     use serde_json::json;
     use tauri::{Listener, Manager};
     use uuid::Uuid;
+    use vertebrae_dictation::parakeet;
 
     use super::{start_dictation, stop_dictation, DesktopDictation, DictationEvent};
 
@@ -130,7 +120,10 @@ mod tests {
         tauri_specta::Builder::<tauri::test::MockRuntime>::new()
             .events(tauri_specta::collect_events![DictationEvent])
             .mount_events(&app);
-        app.manage(DesktopDictation::for_app(app.handle().clone()));
+        app.manage(DesktopDictation::for_app(
+            app.handle().clone(),
+            parakeet(|| None),
+        ));
         let (sender, events) = mpsc::channel();
         app.listen_any("dictation-event", move |event| {
             let _ = sender.send(event.payload().to_owned());

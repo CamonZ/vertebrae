@@ -237,6 +237,40 @@ no audio and may ask for access:
 forge test -p vertebrae-dictation --lib -- --ignored default_microphone
 ```
 
+`tests/transcription.rs` runs the production transcriber with scripted models:
+previews, pauses, silence, cancellation during a decode, long utterances and
+failures. CI runs these.
+
+`tests/parakeet.rs` runs the real model on macOS and is ignored by default. It
+fails, and does not skip, if the model or the generated speech is missing. The
+recordings in `tests/speech` are redistributable, see its README. The others are
+made on your Mac with `say`:
+
+```bash
+scripts/generate-dictation-fixtures.py test-output/dictation-fixtures
+export DICTATION_FIXTURES_DIR="$PWD/test-output/dictation-fixtures"
+export PARAKEET_MODEL_DIR="$HOME/Library/Application Support/Vertebrae/models/parakeet/revisions/1b9656b62082e659d631466eedad15e7fa75b2e0"
+forge test -p vertebrae-dictation --test parakeet -- --ignored --nocapture
+```
+
+`PARAKEET_MODEL_DIR` is a folder with the files pinned in
+`parakeet_model/release.rs`; the path above is where the app installs them. The
+test does not check their checksums. The script lists each fixture's voices, rate, text
+and expected words:
+
+| Fixtures | Expected |
+|---|---|
+| `english-slow`, `english-fast`, `spanish-slow`, `spanish-fast` | Key words, at 140 to 240 words per minute |
+| `mixed-commit`, `mixed-docker` | Key words of Spanish prompts with English terms |
+| `technical-terms` | "refactor", "typescript", "component", "database", "migration" |
+| `padded-silence` | Key words between three seconds of silence on each side |
+| `long` | The key words of all the above in one utterance |
+| `silence`, `noise-hiss`, `noise-rumble`, `noise-typing` | Nothing |
+
+Each one is replayed whole, in 10 ms chunks and in uneven chunks, and the three
+transcripts must be identical. Voices differ between macOS versions, so a missing
+word can be the voice's fault: listen to the file first.
+
 ### Speech model installer
 
 `forge test -p vertebrae-sacrum-realtime --lib parakeet_model` installs small

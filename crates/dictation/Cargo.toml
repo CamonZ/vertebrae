@@ -3,7 +3,7 @@ name = "vertebrae-dictation"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Tauri-free dictation sessions: microphone capture, 16 kHz mono conversion and the recognizer contract"
+description = "Tauri-free dictation sessions: microphone capture, 16 kHz mono conversion and offline transcription"
 
 [features]
 specta = ["dep:specta"]
@@ -19,6 +19,8 @@ tracing = "0.1"
 uuid = { version = "1", features = ["serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Links prebuilt static libraries. Update scripts/fetch-sherpa-onnx.sh with it.
+sherpa-onnx = "=2.0.4"
 block2 = "0.6"
 coreaudio-rs = "0.14.2"
 objc2 = "0.6.4"

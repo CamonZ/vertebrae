@@ -273,7 +273,10 @@ fn setup_application(
     builder: Builder,
 ) -> Result<(), Box<dyn std::error::Error>> {
     builder.mount_events(app);
-    app.manage(dictation::DesktopDictation::for_app(app.handle().clone()));
+    app.manage(dictation::DesktopDictation::for_app(
+        app.handle().clone(),
+        vertebrae_dictation::parakeet(vertebrae_sacrum_realtime::parakeet_model::installed_model),
+    ));
     if let Err(error) = install::install_added_upgrade_components() {
         log::warn!(
             "[STARTUP] Could not install a bundled upgrade component: {}",

@@ -86,6 +86,19 @@ test("the release target launches Tauri through the checked-out Bun package scri
   }
 });
 
+test("the release links the checked speech runtime of the locked version", async () => {
+  const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  const fetched = workflow.indexOf('scripts/fetch-sherpa-onnx.sh "$TARGET"');
+  assert.notEqual(fetched, -1);
+  assert.ok(fetched < workflow.indexOf("tauri:build"));
+  assert.match(workflow, /SHERPA_ONNX_ARCHIVE_DIR=\$folder" >> "\$GITHUB_ENV"/);
+
+  const script = await readFile(new URL("fetch-sherpa-onnx.sh", import.meta.url), "utf8");
+  const lock = await readFile(new URL("../Cargo.lock", import.meta.url), "utf8");
+  const locked = lock.match(/name = "sherpa-onnx-sys"\nversion = "([^"]+)"/)?.[1];
+  assert.equal(script.match(/^version=(.+)$/m)?.[1], locked);
+});
+
 function extractMasterManifestFetch(workflow) {
   const step = workflow.match(
     /      - name: Read current master channel version\n[\s\S]*?(?=\n      - name:)/,
