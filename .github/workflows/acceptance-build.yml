@@ -12,6 +12,10 @@ on:
     secrets:
       GHCR_TOKEN:
         required: false
+      CI_S3_ACCESS_KEY_ID:
+        required: false
+      CI_S3_SECRET_ACCESS_KEY:
+        required: false
 
 jobs:
   build:
@@ -55,8 +59,41 @@ jobs:
         run: |
           python3 -c 'import os, acceptance; print("dockerfile=docker/" + acceptance.DOCKERFILES[os.environ["SUITE"]])' >> "$GITHUB_OUTPUT"
 
+      - name: Resolve acceptance build cache key
+        id: cache-key
+        env:
+          # Forge validates compilation inputs on each hit and recompiles workspace crates.
+          # Key on what selects dependency units, so source-only commits reuse one entry.
+          PREFIX: acceptance-build-forge-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-
+          DEPENDENCIES: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'crates/gui/bun.lock', 'docker/acceptance-build.sh') }}
+        run: |
+          {
+            echo "prefix=$PREFIX"
+            echo "key=$PREFIX$DEPENDENCIES"
+            echo "started=$(date +%s)"
+          } >> "$GITHUB_OUTPUT"
+
+      # CI_S3_ENDPOINT comes from homelab runner pods. Do not map it below: the env
+      # context omits pod variables and would blank it. Without it the script skips Garage.
+      - name: Restore acceptance build cache from Garage
+        id: garage-cache
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          CI_S3_ACCESS_KEY_ID: ${{ secrets.CI_S3_ACCESS_KEY_ID }}
+          CI_S3_SECRET_ACCESS_KEY: ${{ secrets.CI_S3_SECRET_ACCESS_KEY }}
+          SUITE: ${{ inputs.suite }}
+          KEY: ${{ steps.cache-key.outputs.key }}
+          PREFIX: ${{ steps.cache-key.outputs.prefix }}
+          CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
+        run: python3 scripts/acceptance_cache.py restore "$SUITE" --key "$KEY" --restore-prefix "$PREFIX" --cache-dir "$CACHE_DIR"
+
       - name: Restore acceptance build cache
         id: build-cache
+        if: steps.garage-cache.outputs.hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 6
         uses: actions/cache/restore@v5
         with:
           path: |
@@ -65,34 +102,59 @@ jobs:
             ${{ runner.temp }}/acceptance-build-cache/npm
             ${{ runner.temp }}/acceptance-build-cache/forge/store
             ${{ runner.temp }}/acceptance-build-cache/forge/native-cache
-          # Forge validates compilation inputs on each hit and recompiles workspace crates.
-          # Key on what selects dependency units, so source-only commits reuse one entry.
-          key: acceptance-build-forge-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'crates/gui/bun.lock', 'docker/acceptance-build.sh') }}
+          key: ${{ steps.cache-key.outputs.key }}
           restore-keys: |
-            acceptance-build-forge-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-
+            ${{ steps.cache-key.outputs.prefix }}
+
+      - name: Discard an incomplete GitHub cache restore
+        if: steps.build-cache.outcome == 'failure'
+        env:
+          CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
+        run: rm -rf "$CACHE_DIR"
 
       - name: Record acceptance build cache use
+        id: cache-plan
         env:
-          EXACT_HIT: ${{ steps.build-cache.outputs.cache-hit }}
-          PRIMARY_KEY: ${{ steps.build-cache.outputs.cache-primary-key }}
-          RESTORED_KEY: ${{ steps.build-cache.outputs.cache-matched-key }}
+          TRUSTED_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+          GARAGE_AVAILABLE: ${{ steps.garage-cache.outputs.available }}
+          GARAGE_EXACT: ${{ steps.garage-cache.outputs.exact }}
+          GARAGE_KEY: ${{ steps.garage-cache.outputs.matched-key }}
+          GITHUB_EXACT: ${{ steps.build-cache.outcome == 'success' && steps.build-cache.outputs.cache-hit || '' }}
+          GITHUB_KEY: ${{ steps.build-cache.outcome == 'success' && steps.build-cache.outputs.cache-matched-key || '' }}
+          PRIMARY_KEY: ${{ steps.cache-key.outputs.key }}
+          STARTED: ${{ steps.cache-key.outputs.started }}
           SUITE: ${{ inputs.suite }}
         run: |
+          source=none
+          if [[ -n "$GITHUB_KEY" ]]; then source=GitHub; fi
+          if [[ -n "$GARAGE_KEY" ]]; then source=Garage; fi
+          # Save what an exact hit did not provide. A GitHub hit still seeds a reachable Garage.
+          save=false
+          if [[ "$TRUSTED_PUSH" == true && "$GARAGE_EXACT" != true ]]; then
+            if [[ "$GITHUB_EXACT" != true || "$GARAGE_AVAILABLE" == true ]]; then save=true; fi
+          fi
+          echo "save=$save" >> "$GITHUB_OUTPUT"
           {
             echo "### Acceptance $SUITE build cache"
+            echo "- Source: $source, restored in $(($(date +%s) - STARTED))s"
             echo "- Primary key: $PRIMARY_KEY"
-            echo "- Restored key: ${RESTORED_KEY:-none} (exact: ${EXACT_HIT:-false})"
+            echo "- Restored key: ${GARAGE_KEY:-${GITHUB_KEY:-none}}"
+            echo "- Save after build: $save"
             # actions/cache compresses with zstd when it is installed and gzip otherwise.
             echo "- zstd: $(zstd --version 2>/dev/null || echo 'not installed, gzip in use')"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build suite runtime once
         env:
-          VTB_FORGE_GC_MAX_AGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true' && '7d' || '' }}
+          VTB_FORGE_GC_MAX_AGE: ${{ steps.cache-plan.outputs.save == 'true' && '7d' || '' }}
           VTB_ACCEPTANCE_BUILD_CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
           VTB_ACCEPTANCE_CACHE_KEY: build-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.suite }}
           VTB_ACCEPTANCE_OUTPUT: ${{ github.workspace }}/test-output/acceptance-build
         run: python3 scripts/acceptance.py ${{ inputs.suite }} --build-only
+
+      - name: Record acceptance build timings
+        if: always()
+        run: python3 scripts/acceptance_cache.py timings test-output/acceptance-build/runner-timings.jsonl
 
       - name: Upload immutable suite runtime
         uses: actions/upload-artifact@v6
@@ -114,7 +176,7 @@ jobs:
             !test-output/acceptance-build/runtime.tar.gz
 
       - name: Make acceptance build cache readable
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true'
+        if: steps.cache-plan.outputs.save == 'true'
         env:
           SUITE: ${{ inputs.suite }}
           CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
@@ -141,8 +203,22 @@ jobs:
           namei -l "$CACHE_DIR/forge/store"
           test -r "$CACHE_DIR/forge/store" && test -x "$CACHE_DIR/forge/store"
 
+      - name: Save acceptance build cache to Garage
+        id: garage-save
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache-plan.outputs.save == 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          CI_S3_ACCESS_KEY_ID: ${{ secrets.CI_S3_ACCESS_KEY_ID }}
+          CI_S3_SECRET_ACCESS_KEY: ${{ secrets.CI_S3_SECRET_ACCESS_KEY }}
+          SUITE: ${{ inputs.suite }}
+          KEY: ${{ steps.cache-key.outputs.key }}
+          CORRUPT_ENTRY: ${{ steps.garage-cache.outputs.corrupt-entry }}
+          CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
+        run: python3 scripts/acceptance_cache.py save "$SUITE" --key "$KEY" --cache-dir "$CACHE_DIR" --corrupt-entry "$CORRUPT_ENTRY"
+
       - name: Save acceptance build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache-plan.outputs.save == 'true' && steps.garage-save.outputs.stored != 'true' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: |
@@ -151,4 +227,4 @@ jobs:
             ${{ runner.temp }}/acceptance-build-cache/npm
             ${{ runner.temp }}/acceptance-build-cache/forge/store
             ${{ runner.temp }}/acceptance-build-cache/forge/native-cache
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+          key: ${{ steps.cache-key.outputs.key }}

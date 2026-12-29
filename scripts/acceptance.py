@@ -30,6 +30,8 @@ GUI_ESTIMATE_UNIT_MS = 450
 # A cold proxy fetches from GHCR at the same speed as a direct pull, which has
 # taken up to 332s on the homelab. Allow that, then stop waiting for a hung proxy.
 CACHE_PULL_TIMEOUT_SECONDS = 360
+# Resolving a tag reads a few kilobytes of manifest metadata.
+RESOLVE_TIMEOUT_SECONDS = 60
 
 
 def cache_key(value):
@@ -161,19 +163,53 @@ def archive_checksum(path):
     return digest.hexdigest()
 
 
+def published_digest(suite, ref, platform, env, output):
+    """Resolve a registry tag to its digest from manifest metadata, without pulling layers.
+
+    Return None when the tag is missing, unreachable or lacks this platform, so the caller builds instead.
+    """
+    phase = f"image-{suite}-resolve"
+    started = time.monotonic()
+    status = 1
+    print(f"==> {phase}", flush=True)
+    try:
+        # Unlike `docker manifest inspect`, this reports the digest of a multi-platform tag itself.
+        result = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--format", "{{json .}}", ref],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=RESOLVE_TIMEOUT_SECONDS)
+        status = result.returncode
+        problem = result.stderr
+    except subprocess.TimeoutExpired:
+        problem = f"timed out after {RESOLVE_TIMEOUT_SECONDS}s"
+    finally:
+        record_phase(output, phase, started, status)
+    if status:
+        print(f"{ref} is not available: {problem.strip()}", flush=True)
+        return None
+
+    try:
+        metadata = json.loads(result.stdout)
+        manifest = metadata["manifest"]
+        digest = manifest["digest"]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError(f"unexpected digest {digest!r}")
+        images = [entry["platform"] for entry in manifest["manifests"]] if "manifests" in manifest else [metadata["image"]]
+        platforms = [f"{image['os']}/{image['architecture']}" for image in images]
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"invalid registry metadata for {ref}: {error}") from error
+    if platform not in platforms:
+        print(f"{ref} has no {platform} image", flush=True)
+        return None
+    return f"{ref.rsplit(':', 1)[0]}@{digest}"
+
+
 def prepare_ci_image(suite, env, output, handoff):
     """Resolve a published digest or build one archive for the run."""
     ref = env[image_env(suite)]
     platform = docker_platform(env)
-    published = run(["docker", "pull", "--platform", platform, ref], env, output, f"image-{suite}") == 0
-    digest_ref = archive_sha256 = None
-    if published:
-        repository = ref.rsplit(":", 1)[0]
-        digests = json.loads(subprocess.check_output(
-            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref],
-            cwd=ROOT, env=env, text=True))
-        digest_ref = next(digest for digest in digests if digest.startswith(f"{repository}@"))
-    elif status := build_image(suite, ref, env, output):
+    digest_ref = published_digest(suite, ref, platform, env, output)
+    published = digest_ref is not None
+    archive_sha256 = None
+    if not published and (status := build_image(suite, ref, env, output)):
         return status
 
     handoff.mkdir(parents=True, exist_ok=True)
@@ -313,6 +349,13 @@ def terminate(process):
         process.wait()
 
 
+def record_phase(output, phase, started, status):
+    record = {"phase": phase, "duration_seconds": round(time.monotonic() - started, 3), "exit_code": status}
+    with (output / "runner-timings.jsonl").open("a") as timings:
+        timings.write(json.dumps(record) + "\n")
+    print(json.dumps(record), flush=True)
+
+
 def run(args, env, output, phase, timeout=None):
     """Stream a command to the console and its phase log. A timeout stops it and returns its failure status."""
     started = time.monotonic()
@@ -352,10 +395,7 @@ def run(args, env, output, phase, timeout=None):
                 if deadline:
                     deadline.cancel()
     finally:
-        record = {"phase": phase, "duration_seconds": round(time.monotonic() - started, 3), "exit_code": status}
-        with (output / "runner-timings.jsonl").open("a") as timings:
-            timings.write(json.dumps(record) + "\n")
-        print(json.dumps(record), flush=True)
+        record_phase(output, phase, started, status)
     return status
 
 

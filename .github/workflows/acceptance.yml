@@ -31,6 +31,8 @@ jobs:
       runner: homelab
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+      CI_S3_ACCESS_KEY_ID: ${{ secrets.CI_S3_ACCESS_KEY_ID }}
+      CI_S3_SECRET_ACCESS_KEY: ${{ secrets.CI_S3_SECRET_ACCESS_KEY }}
 
   cli-runtime:
     needs: [cli-image]
@@ -73,6 +75,8 @@ jobs:
       runner: homelab
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+      CI_S3_ACCESS_KEY_ID: ${{ secrets.CI_S3_ACCESS_KEY_ID }}
+      CI_S3_SECRET_ACCESS_KEY: ${{ secrets.CI_S3_SECRET_ACCESS_KEY }}
 
   daemon-runtime:
     needs: [daemon-image]
@@ -115,6 +119,8 @@ jobs:
       runner: homelab
     secrets:
       GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+      CI_S3_ACCESS_KEY_ID: ${{ secrets.CI_S3_ACCESS_KEY_ID }}
+      CI_S3_SECRET_ACCESS_KEY: ${{ secrets.CI_S3_SECRET_ACCESS_KEY }}
 
   gui-runtime:
     needs: [gui-image]

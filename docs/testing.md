@@ -997,8 +997,10 @@ the CI runners, so other hosts build natively.
 In CI, the reusable `.github/workflows/acceptance-images.yml` workflow resolves
 one image per invocation. Each suite calls it independently before building its
 runtime. The shards use that image and runtime, as does Colima for GUI. A
-registry hit hands off a pinned digest. A miss builds once and uploads a
-Docker archive for that run. Consumers pull by digest or verify the archive
+registry hit hands off the tag's current digest and the Docker platform, read from
+manifest metadata in the `image-<suite>-resolve` phase without downloading layers.
+A tag that is missing, unreachable or has no image for the platform builds once and
+uploads a Docker archive for that run. Malformed metadata fails the job. Consumers pull by digest or verify the archive
 checksum. The suite runtime manifest binds the build to that portable identity. On pushes to
 `master`, a separate job publishes the already-built image to GHCR. Pull
 requests use read-only registry access for preparation and can load the
@@ -1010,8 +1012,9 @@ pinned digest of a public runner image through that proxy, in the
 `image-<suite>-cache` phase. If that fails or exceeds six minutes, it pulls the
 same digest from GHCR in the `image-<suite>` phase. The runtime identity is the
 digest in both cases, and the `Prepared runner` log line names the source.
-Preparation resolves mutable tags and publishing needs credentials, so neither
-uses the proxy. GitHub-hosted runners, Colima and archive handoffs are
+Preparation resolves mutable tags against GHCR and publishing needs credentials, so
+neither uses the proxy. On a cold cache or after a tag update, the first consumer's
+pull makes the proxy fetch the missing layers. GitHub-hosted runners, Colima and archive handoffs are
 unaffected.
 
 For timing comparisons, sum `build_count` in each suite's handoff
@@ -1203,6 +1206,48 @@ is not part of the key: Forge recompiles changed workspace crates on every hit, 
 per-commit entries added almost no units while evicting each other from GitHub's 10 GB
 repository limit. A changed dependency input restores the latest entry for the same
 toolchain and saves one new entry from `master`.
+
+#### Garage build cache
+
+Homelab producers restore from Garage, the S3 store on omarchy, before GitHub's cache.
+`scripts/acceptance_cache.py` uses the runner's `CI_S3_ENDPOINT` with path-style
+requests to the `ci-vertebrae` bucket. The infrastructure contract is
+`docs/homelab-runner-cache.md` in `CamonZ/tradebananas_infra`.
+
+- **Entries** are named `build/<suite>/<cache key>/<SHA-256>.tar.zst`, with the same key
+  as the GitHub entry. A restore takes the exact key, or else the newest entry for the
+  same suite and toolchain. It verifies the checksum before extracting, and extracts
+  beside the cache directory so a failure leaves nothing behind.
+- **Fallback:** any Garage hit skips the GitHub download. Missing credentials, a miss, an
+  outage, a timeout or a corrupt entry continue to `actions/cache`, then to a clean
+  build. Runners without `CI_S3_ENDPOINT` go straight to `actions/cache`.
+- **Saves** run only on pushes to `master` without an exact hit in Garage. A successful
+  Garage save skips the GitHub one. An exact GitHub hit still seeds Garage. A corrupt
+  entry is deleted and replaced by the next save.
+- **Retention:** each suite keeps its two newest entries within its own budget: 2 GiB for
+  CLI, 2 GiB for daemon and 4 GiB for GUI. Separate budgets keep concurrent saves
+  inside the 9 GiB bucket quota.
+- **Credentials:** `CI_S3_ACCESS_KEY_ID` and `CI_S3_SECRET_ACCESS_KEY` are repository
+  Actions secrets, set by an operator as the infrastructure document describes. Only the
+  restore and save steps receive them, and fork pull requests never do. The key can
+  write, so the `master` restriction is enforced by the workflow and script, not by
+  Garage. Anyone who can push a branch to this repository is trusted with it.
+
+The job summary records the source, restored key, archive size, download, extraction,
+build, packaging and save durations. Take end-to-end times from the jobs API. For
+comparison, GitHub cache restores in run 52413036263 took 90s for CLI (689 MB), 79s for
+daemon (700 MB) and 170s for GUI (1.56 GB).
+
+#### Runtime artifact delivery
+
+Suite runtimes stay on GitHub Artifacts. In ten successful runs from 2026-12-28 and
+2026-12-29, `Download suite runtime` had a median of 37s on homelab and 7s on
+GitHub-hosted runners. Reducing every homelab download to 5s would have finished the
+last shard a median of 18.5s earlier, and at most 85s, in runs of about 16 minutes.
+Hosted shards often finish last, and they need the GitHub upload regardless. A Garage
+copy would also add an upload before the shards start. One run's three bundles total
+590 MB, so even two days of them would not fit beside the build caches in the bucket.
+Revisit this if homelab downloads become a larger share of the critical path.
 
 `actions/cache` also separates entries by its literal paths and compression. Entries
 written with gzip are not restored on a runner with zstd, and homelab and
