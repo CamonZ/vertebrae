@@ -472,6 +472,25 @@ Remember the draft in which a session was started and insert its `final` text
 there, whichever chat is on screen. Never send it. `verification/dictation`
 models this contract.
 
+`src/dictation/` does this for the chat composer:
+
+- `dictation.ts` runs the one session, keeps the place of its transcript while
+  the draft is edited, and writes the transcript to the draft in `uiStore`. It has
+  no access to sending or steering. `draftEdit.ts` holds the text arithmetic.
+- Text typed at the captured caret stays before the transcript. A captured
+  selection is replaced unless the user edited inside it, in which case the
+  transcript follows their text. Nothing is inserted while an input method is composing.
+- Leaving a chat or hiding the panel stops the recording, so the microphone is
+  never open out of sight, and the transcript still reaches the original draft.
+  Closing the tab, deleting the chat and Escape cancel instead.
+- `useComposerDictation.ts` connects the message box and its keys.
+  `DICTATE_SHORTCUT` (⌃⇧D) records while held. It has no ⌘ because macOS does not
+  report the release of other keys while ⌘ is down.
+
+`src/test/dictationDesk.tsx` drives the real composer with simulated session events.
+`dictation.property.test.tsx` compares random sequences of edits, tab changes,
+cancellations and late results with drafts spliced by the test.
+
 The microphone is requested only after a start and is released before
 `stopDictation` or `cancelDictation` returns. A page reload and closing the
 window cancel the session. Audio and transcripts stay in memory; do not log them.

@@ -92,7 +92,7 @@
     },
     "src/components/ChatInput/ChatInput.tsx": {
       "complexity": 2,
-      "@typescript-eslint/no-confusing-void-expression": 6,
+      "@typescript-eslint/no-confusing-void-expression": 5,
       "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },

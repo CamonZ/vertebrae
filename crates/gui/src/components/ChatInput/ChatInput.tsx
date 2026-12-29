@@ -16,7 +16,8 @@ const CHAT_INPUT_MAX_HEIGHT = 160;
 
 export interface ChatInputProps {
   value: string;
-  onChange: (value: string) => void;
+  /** `caret` is the end of the selection after the edit. */
+  onChange: (value: string, caret: number) => void;
   onSubmit: () => void;
   onSteer?: () => void;
   /**
@@ -195,7 +196,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
         <textarea
           ref={setRefs}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => { onChange(e.target.value, e.target.selectionEnd); }}
           onKeyDown={handleKeyDown}
           onKeyUp={(event) => setControlHeld(event.ctrlKey)}
           onBlur={() => setControlHeld(false)}
@@ -234,7 +235,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 
         {hasFooter ? (
           <div className="flex min-h-9 items-center gap-2 border-t border-[var(--color-line)] px-2 py-1.5">
-            <div className="min-w-0 flex-1">{footerLeft}</div>
+            <div className="shrink-0 grow">{footerLeft}</div>
             <div className="flex min-w-0 items-center justify-end gap-1.5">
               {footerRight}
               {sendButton}
