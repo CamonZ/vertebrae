@@ -12,6 +12,7 @@ import {
   restoreChatWorkspaceLayout,
   workspaceScopeFromProjectScope,
 } from "../chat/chatWorkspacePersistence";
+import { visibleChatAwaitingTranscript } from "../chat/chatLayout";
 import { EMPTY_WORKSPACE, isRunPane, type ChatWorkspaceLayout } from "../chat/chatWorkspace";
 import type { PersistedChatWorkspaceSnapshot } from "../bindings";
 
@@ -150,6 +151,9 @@ function resolveWorkspaceState(
  * workspace (open tabs, streaming gate chats, and `panelOpen`) while seeding
  * the new scope's revision baseline so the previous project's layout is not
  * written into the new project's SQLite row.
+ *
+ * Restored tabs start without messages. Each loads its transcript the first
+ * time it is visible, however it was activated, so hidden tabs cost nothing.
  */
 export function useChatWorkspacePersistence(): void {
   const projectScope = useSelectedProjectScope();
@@ -157,6 +161,12 @@ export function useChatWorkspacePersistence(): void {
   const workspaceId = projectScope?.project_id ?? null;
   const previousAccountIdRef = useRef<string | null>(null);
   const hasHydratedOnceRef = useRef(false);
+  const awaitingTranscriptId = useChatStore(visibleChatAwaitingTranscript);
+  const loadVisibleTranscript = useChatStore((s) => s.loadVisibleTranscript);
+
+  useEffect(() => {
+    if (awaitingTranscriptId) loadVisibleTranscript();
+  }, [awaitingTranscriptId, loadVisibleTranscript]);
 
   useEffect(() => {
     const scope = workspaceScopeFromProjectScope(

@@ -3,7 +3,7 @@ import { optionalPhase } from "../chat/chatSession";
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import { doCloseSession } from "./useLocalChat";
 import { applyChatIntent } from "../utils/chatVisibility";
-import { activeEntry, type ChatPane, type ChatWorkspaceLayout } from "../chat/chatWorkspace";
+import { shownEntry, type ChatPane, type ChatWorkspaceLayout } from "../chat/chatWorkspace";
 
 export interface UseChatPaneManagementResult {
   layout: ChatWorkspaceLayout;
@@ -56,7 +56,7 @@ export function useChatPaneManagement({ needingYou }: { needingYou: readonly str
   const focusStoreByOffset = useChatStore((s) => s.focusPaneByOffset);
   const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
   const moveChat = useChatStore((s) => s.moveChat);
-  const shownPane = activeEntry(layout) ?? layout.order.at(0) ?? null;
+  const shownPane = shownEntry(layout);
 
   const activatePane = useCallback((paneId: string) => {
     focusPane(paneId);

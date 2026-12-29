@@ -56,6 +56,7 @@ function reset(session: ChatSession, updatedAt: string): ChatSession {
   delete next.model;
   delete next.tokenUsage;
   delete next.providerReplay;
+  delete next.awaitingTranscript;
   delete next.backgroundWork;
 
   return {

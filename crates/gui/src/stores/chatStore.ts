@@ -18,7 +18,7 @@ import { forgetChatView } from "./uiSelectors";
 import { createSessionHistory } from "../query/sessionHistory";
 import { type LocalChatLifecycle, type ChatSession } from "../chat/chatSession";
 import { type ChatStoreState, type ChatStore } from "../chat/chatStoreTypes";
-import { chatNavigation, showSessionInTab, removeSessionsFromRuntime } from "../chat/chatLayout";
+import { chatNavigation, showSessionInTab, removeSessionsFromRuntime, visibleChatAwaitingTranscript } from "../chat/chatLayout";
 import { createProviderThreadSession, hydrateLocalSession, threadEvent, openChat } from "../chat/openChat";
 import { sessionCommands, shouldPersist } from "../chat/sessionCommands";
 
@@ -253,6 +253,12 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
       } else if (session) {
         hydrateProviderMessagesInPlace(sessionId, session, true);
       }
+    },
+
+    loadVisibleTranscript: () => {
+      const id = visibleChatAwaitingTranscript(get());
+      const session = id ? lookup(id) : undefined;
+      if (session) hydrateProviderMessagesInPlace(session.id, session);
     },
 
     selectProviderThreadSession: (input) => {
