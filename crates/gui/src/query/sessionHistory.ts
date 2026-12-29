@@ -5,7 +5,7 @@ import { projectLargeReplay } from "../background/largeReplay";
 import { MAX_JOB_BYTES, taskWeight } from "../background/budget";
 import { replayClient } from "../background/client";
 import { recoverAcpHistory } from "../utils/acpTranscriptPersistence";
-import type { ChatSession } from "../chat/chatSession";
+import { phaseOf, type ChatSession } from "../chat/chatSession";
 import { materializeLiveAssistantMessages } from "../chat/liveAssistantMessages";
 import { toolAnnotationLoadToken } from "../chat/toolAnnotations";
 import type { SessionEvent } from "../chat/sessionReducer";
@@ -322,6 +322,7 @@ export function createSessionHistory(
     }
     const previous = lookup(id)?.providerReplay;
     if (!session.providerResumeId || !shouldLoad(previous, refresh)) return;
+    if (!refresh && !previous && builtFromLiveEvents(session)) return;
     void load(session, refresh, previous);
   }
 
@@ -330,6 +331,10 @@ export function createSessionHistory(
 
 function shouldLoad(previous: ProviderReplayState | undefined, refresh: boolean) {
   return !replayBusy(previous) && (previous?.kind !== "loaded" || refresh);
+}
+/** A chat started here whose agent is still attached has received every row it recorded. */
+function builtFromLiveEvents(session: ChatSession) {
+  return !session.awaitingTranscript && session.messages.length > 0 && phaseOf(session).backend !== null;
 }
 function cachedRevision(previous: ProviderReplayState | undefined) {
   return previous?.kind === "loaded" && !previous.error ? previous.cacheKey : undefined;

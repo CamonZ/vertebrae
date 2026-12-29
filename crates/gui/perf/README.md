@@ -168,6 +168,37 @@ restore of theme/diff defaults, so its attribution totals are not identical to
 the result's timed interval. Scrolling covers the first 9,600 px in each
 direction and the first 36,000 px for the fling, not the entire transcript.
 
+## Switching between loaded chats
+
+`chat-switch.html` mounts the production tab strip and chat panel with seven
+loaded chats, alternating 150 and 8 turns. Every chat has a draft, and one long
+chat is left scrolled to the middle of its history. After visiting each tab
+once, the fixture switches with ⌃Tab and then with tab clicks, `rounds` times
+over all seven tabs each. Query parameters: `rounds` (default 6), `pause`
+(milliseconds between switches, default 350), `label`, `samples=1` to include
+every switch, and `auto=1`.
+
+Set `PERF_PROFILE=1` when building, otherwise React commit time reads zero:
+
+```sh
+PERF_PROFILE=1 PERF_OUT=/tmp/chat-switch-build node perf/build.mjs
+python3 perf/serve.py /tmp/chat-switch-build /tmp/chat-switch.json &
+/tmp/VtbPerf.app/Contents/MacOS/VtbPerf "http://127.0.0.1:18420/perf/chat-switch.html?auto=1&rounds=2&label=current"
+```
+
+- `firstCorrectPaintMs`: input event to the first painted frame that shows the
+  newest answer at the bottom edge, or the row being read where it was left.
+- `blockedMs`: time the input handler and React hold the main thread.
+- `reactMs`: React render time up to that paint.
+- `settling`: longest frame gap and largest movement of the visible rows while
+  the rest of a long chat mounts, with the row count reached.
+- `memory`: footprint of the web process before and after the switches. Only
+  the native host reports it.
+- `replayRequests`, `lostFocus`, `lostDrafts` and `moved` should all be zero.
+
+For a before/after, copy this `perf` directory into the older checkout, build
+both with the same options, and alternate their runs on an idle machine.
+
 ## Execution replay and scroll position
 
 From the GUI crate, run `bunx vite --host 127.0.0.1 --port 18429` and open

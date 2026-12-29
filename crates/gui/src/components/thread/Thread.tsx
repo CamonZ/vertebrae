@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, memo, useState, type ReactNode } from "react";
 import { IdChip } from "../shared/HearthPrimitives";
 import { KIND_LABELS } from "../WorkflowAtlas/stepKinds";
 import { ToolActivityGroup } from "./toolActivity/ToolActivityGroup";
@@ -79,7 +79,8 @@ function renderMessageRow(
     : row;
 }
 
-function Turn(props: TurnProps): ReactNode {
+/** Memoized: mounting more of a long transcript leaves its other turns alone. */
+const Turn = memo(function Turn(props: TurnProps): ReactNode {
   const { turn, tindex, showSep, depth, ...shared } = props;
   const groups = groupToolMessages(turn.messages);
   const groupKeys = useToolGroupKeys(groups);
@@ -107,7 +108,7 @@ function Turn(props: TurnProps): ReactNode {
       )}
     </Fragment>
   );
-}
+});
 
 export interface ThreadProps extends Partial<SharedProps> {
   thread: ThreadModel;
@@ -244,7 +245,7 @@ export function Thread({
   const bodyTurns = (
     <div className="thread-body">
       {thread.turns.map((t, i) => (
-        <Turn key={t.id || i} turn={t} tindex={i} showSep={showTurns} depth={depth} {...shared} />
+        <Turn key={t.id || i} turn={t} tindex={showTurns ? i : 0} showSep={showTurns} depth={depth} {...shared} />
       ))}
     </div>
   );

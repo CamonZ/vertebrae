@@ -6,6 +6,11 @@ const root = process.cwd();
 await build({
   configFile: false,
   root,
+  // PERF_PROFILE=1 keeps React's Profiler timings in the production build.
+  resolve:
+    process.env.PERF_PROFILE === "1"
+      ? { alias: { "react-dom/client": "react-dom/profiling" } }
+      : {},
   plugins: [
     react(),
     tailwindcss(),
@@ -26,18 +31,14 @@ await build({
           );
         }
         if (!id.endsWith("/shared/MarkdownContent.tsx")) return;
-        if (
-          !source.includes(
-            "function RenderedMarkdownContent({ text, projectPath }: MarkdownContentProps) {"
-          )
-        ) {
+        const boundary = "const prepared = useMemo(() => formatInlineJsonBlocks(text), [text]);";
+        if (!source.includes(boundary))
           throw new Error(
             "Rich-render instrumentation boundary changed; update this fixture."
           );
-        }
         return source.replace(
-          "function RenderedMarkdownContent({ text, projectPath }: MarkdownContentProps) {",
-          "function RenderedMarkdownContent({ text, projectPath }: MarkdownContentProps) { globalThis.__richWork?.push(text);"
+          boundary,
+          `${boundary} globalThis.__richWork?.push(text);`
         );
       },
     },
@@ -52,6 +53,7 @@ await build({
     rollupOptions: {
       input: {
         fixture: path.join(root, "perf/markdown-streaming.html"),
+        chatSwitch: path.join(root, "perf/chat-switch.html"),
         longChat: path.join(root, "perf/long-chat.html"),
         mermaidRenderer: path.join(root, "mermaid-renderer.html"),
       },
