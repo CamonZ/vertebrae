@@ -16,6 +16,7 @@ vertebrae/
 ├── crates/harness/src/codex/  # Codex App Server streaming adapter
 ├── crates/harness/src/acp/   # Shared ACP chat and workflow adapter
 ├── crates/sacrum-client/  # Typed GraphQL operations and transport
+├── crates/dictation/      # Microphone capture and dictation sessions
 ├── crates/cli/            # CLI binary (vtb)
 ├── crates/daemon/         # Background step executor (vtb-daemon)
 └── crates/gui/            # Tauri + React desktop app
@@ -424,6 +425,8 @@ server-derived and unavailable values are not inferred locally.
   hosted in `crates/chat-runtime` inside `vtb-daemon` and accessed from the GUI
   over the local Unix domain socket (UDS) client
 - Workflow execution commands delegate to Sacrum; daemon clients pick up execution events
+- **Dictation sessions** in `crates/dictation`, exposed by `src-tauri/src/dictation.rs`.
+  See [Dictation sessions](gui-development.md#dictation-sessions)
 
 ## Headless Runtime & Dual-Peer Daemon (`crates/chat-runtime`, `crates/daemon`)
 

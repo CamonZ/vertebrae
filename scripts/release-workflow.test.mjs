@@ -174,6 +174,14 @@ test("release routing uses local runners only for protected pushes", async () =>
   await assert.rejects(route({ GITHUB_EVENT_NAME: "pull_request" }));
 });
 
+test("macOS release checks the microphone declarations before upload", async () => {
+  const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  const build = workflow.indexOf("bun run --bun tauri:build");
+  const check = workflow.indexOf("bash ../../scripts/check-macos-microphone.sh", build);
+  assert.ok(build >= 0 && check > build);
+  assert.ok(check < workflow.indexOf("actions/upload-artifact", build));
+});
+
 test("macOS release rejects external GUI libraries before upload", async () => {
   const workflow = await readFile(new URL("../.github/workflows/release-build.yml", import.meta.url), "utf8");
   const check = "bash ../../scripts/check-macos-gui-links.sh";

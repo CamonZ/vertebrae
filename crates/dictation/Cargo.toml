@@ -1,0 +1,36 @@
+[package]
+name = "vertebrae-dictation"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Tauri-free dictation sessions: microphone capture, 16 kHz mono conversion and the recognizer contract"
+
+[features]
+specta = ["dep:specta"]
+# Replays recorded or synthetic audio at the capture boundary, without a microphone.
+test-support = ["dep:hound"]
+
+[dependencies]
+hound = { version = "3.5.1", optional = true }
+serde = { version = "1", features = ["derive"] }
+specta = { version = "=2.0.0-rc.22", features = ["derive", "uuid"], optional = true }
+thiserror = "2"
+tracing = "0.1"
+uuid = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+coreaudio-rs = "0.14.2"
+objc2 = "0.6.4"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioUnitProperties"] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+
+[dev-dependencies]
+hegeltest = "0.50.3"
+hound = "3.5.1"
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+vertebrae-dictation = { path = ".", features = ["test-support"] }
+
+[lints]
+workspace = true

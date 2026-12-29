@@ -15,6 +15,7 @@ describe("bindings desktop-shell and local-server adapters", () => {
   });
 
   it("exposes the Proxy-backed Tauri events on the merged events object", () => {
+    expect(typeof events.dictationEvent.listen).toBe("function");
     expect(typeof events.localBackendProgressEvent.listen).toBe("function");
     expect(typeof events.vertebraeModelSnapshot.listen).toBe("function");
     expect(typeof events.worktreeChangedEvent.listen).toBe("function");

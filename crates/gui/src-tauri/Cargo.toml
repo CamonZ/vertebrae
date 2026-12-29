@@ -53,6 +53,7 @@ futures = "0.3"
 # Workspace dependencies
 vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] }
 vertebrae-core = { path = "../../core", features = ["specta"] }
+vertebrae-dictation = { path = "../../dictation", features = ["specta"] }
 vertebrae-sacrum-realtime = { path = "../../sacrum-realtime", features = ["specta"] }
 vertebrae-installer = { path = "../../installer", features = ["specta", "http"] }
 vertebrae-skills-assets = { path = "../../skills-assets" }

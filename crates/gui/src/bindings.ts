@@ -1704,22 +1704,59 @@ async setVertebraeModelPath(path: string | null) : Promise<Result<null, CommandE
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Starts recording, which may ask for microphone access. Call it only when the
+ * user asked to dictate, with a new ID and after subscribing to the events.
+ */
+async startDictation(sessionId: string) : Promise<Result<null, DictationStartError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_dictation", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops recording and transcribes what was said. Repeating it does nothing.
+ */
+async stopDictation(sessionId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_dictation", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Discards the session. No transcript follows.
+ */
+async cancelDictation(sessionId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_dictation", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
 /** user-defined events **/
 
 const tauriEvents = __makeEvents__<{
+dictationEvent: DictationEvent,
 localBackendProgressEvent: LocalBackendProgressEvent,
 vertebraeModelSnapshot: VertebraeModelSnapshot,
 worktreeChangedEvent: WorktreeChangedEvent
 }>({
+dictationEvent: "dictation-event",
 localBackendProgressEvent: "local-backend-progress-event",
 vertebraeModelSnapshot: "vertebrae-model-snapshot",
 worktreeChangedEvent: "worktree-changed-event"
 });
 
 export const events = {
+  dictationEvent: tauriEvents.dictationEvent,
   localBackendProgressEvent: tauriEvents.localBackendProgressEvent,
   vertebraeModelSnapshot: tauriEvents.vertebraeModelSnapshot,
   worktreeChangedEvent: tauriEvents.worktreeChangedEvent,
@@ -2288,6 +2325,19 @@ export type DeclarationKind = "function" | "method" |
  * Classes, structs, enums and unions.
  */
 "class" | "interface" | "module" | "macro" | "constant" | "impl" | "type" | "field" | "variant" | "import"
+/**
+ * Something that happened to a dictation session. A session's last event is
+ * its only final transcript, error or cancellation.
+ */
+export type DictationEvent = { session_id: string; update: DictationUpdate }
+/**
+ * Why a session ended without a transcript. A new session may be started after
+ * any of them.
+ */
+export type DictationFailure = "microphone_denied" | "microphone_unavailable" | "microphone_lost" | "recognizer_unavailable" | "recognizer_failed" | "audio_overrun"
+export type DictationStartError = "busy" | "session_reused"
+export type DictationStatus = "starting" | "recording" | "transcribing" | "cancelled"
+export type DictationUpdate = { type: "status"; status: DictationStatus } | { type: "partial"; text: string } | { type: "final"; text: string } | { type: "error"; error: DictationFailure }
 export type DiffTotals = { additions: number; deletions: number; binary_files: number }
 export type DirectoryEntry = { name: string;
 /**

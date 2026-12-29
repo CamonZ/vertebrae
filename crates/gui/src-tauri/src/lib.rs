@@ -3,6 +3,7 @@
 #[cfg(target_os = "macos")]
 mod app_menu;
 pub mod commands;
+pub mod dictation;
 mod disk;
 pub mod install;
 pub mod local_daemon;
@@ -181,6 +182,9 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         vertebrae_model::cancel_vertebrae_model_download,
         vertebrae_model::delete_vertebrae_model,
         vertebrae_model::set_vertebrae_model_path,
+        dictation::start_dictation,
+        dictation::stop_dictation,
+        dictation::cancel_dictation,
     ]
 }
 
@@ -190,6 +194,7 @@ macro_rules! registered_events {
             commands::LocalBackendProgressEvent,
             worktree_watch::WorktreeChangedEvent,
             vertebrae_model::VertebraeModelSnapshot,
+            dictation::DictationEvent,
         ]
     };
 }
@@ -217,6 +222,7 @@ pub fn run() {
                 if window.label() == "main" {
                     api.prevent_close();
                     app_menu::hide_window(window);
+                    dictation::cancel_abandoned(window.app_handle());
                 }
             }
 
@@ -224,6 +230,12 @@ pub fn run() {
                 window
                     .state::<worktree_watch::WorktreeWatches>()
                     .close_window(window.label());
+                dictation::cancel_abandoned(window.app_handle());
+            }
+        })
+        .on_page_load(|webview, page| {
+            if page.event() == tauri::webview::PageLoadEvent::Started {
+                dictation::cancel_abandoned(webview.app_handle());
             }
         })
         .plugin(tauri_plugin_dialog::init())
@@ -254,6 +266,7 @@ fn setup_application(
     builder: Builder,
 ) -> Result<(), Box<dyn std::error::Error>> {
     builder.mount_events(app);
+    app.manage(dictation::DesktopDictation::for_app(app.handle().clone()));
     if let Err(error) = install::install_added_upgrade_components() {
         log::warn!(
             "[STARTUP] Could not install a bundled upgrade component: {}",

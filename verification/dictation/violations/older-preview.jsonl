@@ -1,0 +1,5 @@
+{"state":{"capturing":[],"commits":{"s1":{"d1":0,"d2":0},"s2":{"d1":0,"d2":0}},"origin":{"s1":"none","s2":"none"},"phase":{"s1":"new","s2":"new"},"selected":"d1","shown":{"s1":0,"s2":0}}}
+{"state":{"capturing":[],"commits":{"s1":{"d1":0,"d2":0},"s2":{"d1":0,"d2":0}},"origin":{"s1":"d1","s2":"none"},"phase":{"s1":"starting","s2":"new"},"selected":"d1","shown":{"s1":0,"s2":0}}}
+{"state":{"capturing":["s1"],"commits":{"s1":{"d1":0,"d2":0},"s2":{"d1":0,"d2":0}},"origin":{"s1":"d1","s2":"none"},"phase":{"s1":"recording","s2":"new"},"selected":"d1","shown":{"s1":0,"s2":0}}}
+{"state":{"capturing":["s1"],"commits":{"s1":{"d1":0,"d2":0},"s2":{"d1":0,"d2":0}},"origin":{"s1":"d1","s2":"none"},"phase":{"s1":"recording","s2":"new"},"selected":"d1","shown":{"s1":2,"s2":0}}}
+{"state":{"capturing":["s1"],"commits":{"s1":{"d1":0,"d2":0},"s2":{"d1":0,"d2":0}},"origin":{"s1":"d1","s2":"none"},"phase":{"s1":"recording","s2":"new"},"selected":"d1","shown":{"s1":1,"s2":0}}}

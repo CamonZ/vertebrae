@@ -141,6 +141,7 @@ jobs:
 
           bun run --bun tauri:build --target "$TARGET"
           bash ../../scripts/check-macos-gui-links.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app/Contents/MacOS/gui"
+          bash ../../scripts/check-macos-microphone.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app"
         working-directory: crates/gui
       - uses: actions/upload-artifact@v4
         with:

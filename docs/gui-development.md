@@ -451,6 +451,40 @@ question, including a follow-up in the same thread, uses the new setting with
 the original code snapshot and conversation history. Inline requests retain the
 native read-only policy and the mounted session/worktree's lifetime.
 
+### Dictation sessions
+
+`crates/dictation` owns the microphone and one dictation session at a time.
+`src-tauri/src/dictation.rs` exposes it:
+
+- `startDictation(sessionId)`, `stopDictation(sessionId)` and
+  `cancelDictation(sessionId)`. Create the ID with `crypto.randomUUID()`. Starting
+  while a session is active returns `busy`. Stopping or cancelling an ended
+  session does nothing.
+- `events.dictationEvent`, with the `session_id` and a `status`, `partial`,
+  `final` or `error` update. Subscribe before starting. The last event of a session is its
+  only `final`, `error` or `cancelled` status, and nothing follows it.
+
+A denied or missing microphone and a failed engine arrive as `error` events, not
+as a failed start. A `partial` replaces the previous one. A `final` with empty
+text means that nothing was said.
+
+Remember the draft in which a session was started and insert its `final` text
+there, whichever chat is on screen. Never send it. `verification/dictation`
+models this contract.
+
+The microphone is requested only after a start and is released before
+`stopDictation` or `cancelDictation` returns. A page reload and closing the
+window cancel the session. Audio and transcripts stay in memory; do not log them.
+
+Until a speech model is connected, every session ends with `recognizer_unavailable`
+before macOS asks for access. A recognizer implements `Recognizer` and replaces
+`NoRecognizer` in `src-tauri/src/dictation.rs`.
+
+macOS needs `NSMicrophoneUsageDescription` (`src-tauri/Info.plist`) and, in signed
+releases, the audio input entitlement (`src-tauri/Entitlements.plist`).
+`scripts/check-macos-microphone.sh` checks both in a packaged app. An app started
+from a terminal uses the terminal's microphone permission.
+
 ### Workflow step harness selection
 
 The step editor (`components/StepPanel/StepForm.tsx`) sets a step's optional
