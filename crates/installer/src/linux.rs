@@ -153,6 +153,11 @@ pub(crate) fn relaunch_service_if_registered() -> Result<ServiceRelaunch, Instal
     )
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_service() -> Result<(), InstallerError> {
+    run_systemctl(["stop", SYSTEMD_UNIT_NAME])
+}
+
 /// Arguments used to relaunch an already-registered systemd user service.
 pub fn restart_arguments() -> [&'static str; 2] {
     ["restart", SYSTEMD_UNIT_NAME]

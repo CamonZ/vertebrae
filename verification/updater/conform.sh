@@ -32,3 +32,14 @@ for scenario in ok lwcr daemon_crash rollback failed_rollback reboot_reserved st
     -trace "$traces_dir/$scenario.jsonl" \
     Recovery.tla
 done
+
+# 3. Upgrade.tla trace conformance of updates across protocols and schemas,
+# with a crash at every instrumented point.
+VTB_UPDATER_TRACES="$tmp" "$rust_driver" test --locked -p vertebrae-daemon --test updater_upgrade_conformance
+export everystate tmp
+count=$(find "$tmp/upgrade" -name '*.jsonl' | wc -l | tr -d ' ')
+[[ "$count" -gt 200 ]] || { echo "Only $count upgrade traces" >&2; exit 1; }
+find "$tmp/upgrade" -name '*.jsonl' -print0 | xargs -0 -P 8 -n 1 bash -c '
+  "$everystate" conform -config Upgrade.cfg -trace "$0" Upgrade.tla > "$0.out" 2>&1 ||
+    { echo "$0"; cat "$0.out"; exit 1; }'
+echo "$count upgrade traces conform"

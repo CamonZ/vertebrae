@@ -17,3 +17,7 @@ for component in "vtb:vtb" "vtb-daemon:vtb-daemon" "vtb-gate:vtb-gate" "vtb-scor
   cp "target/$TARGET/release/$source" \
     "$release_assets_dir/$name-$UPDATE_VERSION-$UPDATE_BUILD-$TARGET"
 done
+
+# What the daemon is and can read, to be signed with the release.
+"target/$TARGET/release/vtb-daemon" release-info \
+  > "$release_assets_dir/daemon-release-$UPDATE_VERSION-$UPDATE_BUILD-$TARGET.json"

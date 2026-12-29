@@ -74,13 +74,18 @@ jobs:
       - name: Read current master channel version
         id: current_master
         run: |
-          if current_version="$(curl --fail --location --silent --show-error \
-            "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-aarch64-apple-darwin.json" \
-            | jq -r '.components.gui.version // empty')"; then
-            printf 'version=%s\n' "$current_version" >> "$GITHUB_OUTPUT"
-          else
-            printf 'version=\n' >> "$GITHUB_OUTPUT"
-          fi
+          # Without a shell key GitHub runs bash without pipefail.
+          set -o pipefail
+          # The older pointer is the only one before the first v3 release.
+          current_version=""
+          for pointer in latest-v3 latest; do
+            if current_version="$(curl --fail --location --silent --show-error \
+              "https://github.com/${{ github.repository }}/releases/download/channel-master/$pointer-aarch64-apple-darwin.json" \
+              | jq -r '.components.gui.version // empty')"; then
+              break
+            fi
+          done
+          printf 'version=%s\n' "$current_version" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2

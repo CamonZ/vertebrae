@@ -10,9 +10,11 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::daemon_probe::READINESS_PROBE_VERSION;
 use crate::disk::{available_space, sha256_hex};
 use crate::error::InstallerError;
 use crate::paths::{data_bin_dir, data_dir, symlink_path};
+use crate::release::{DaemonRelease, MAX_RELEASE_DOCUMENT_BYTES};
 
 pub const UPDATE_CHANNEL_BASE: &str =
     "https://github.com/CamonZ/vertebrae/releases/download/channel-";
@@ -39,6 +41,9 @@ pub const COMPONENT_ORDER: [ComponentSpec; 4] = [
 pub const MANIFEST_SCHEMA: u32 = 2;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const GUI_COMPONENT_KEY: &str = "gui";
+/// Signed component holding the target daemon's [`DaemonRelease`] document.
+/// Additive in schema 2: older updaters verify its entry and do not install it.
+pub const DAEMON_RELEASE_KEY: &str = "daemon-release";
 /// The GUI's progress entry follows every managed component's.
 pub const GUI_PROGRESS: usize = COMPONENT_ORDER.len();
 pub const DAEMON_PROGRESS: usize = 1;
@@ -136,7 +141,7 @@ pub fn manifest_url(channel: &str, target_triple: &str) -> Result<String, Instal
         });
     }
     Ok(format!(
-        "{UPDATE_CHANNEL_BASE}{channel}/latest-v2-{target_triple}.json"
+        "{UPDATE_CHANNEL_BASE}{channel}/latest-v3-{target_triple}.json"
     ))
 }
 
@@ -146,7 +151,7 @@ pub fn gui_manifest_url(channel: &str) -> Result<String, InstallerError> {
             reason: "Unsupported update channel".to_string(),
         });
     }
-    Ok(format!("{UPDATE_CHANNEL_BASE}{channel}/gui-latest-v2.json"))
+    Ok(format!("{UPDATE_CHANNEL_BASE}{channel}/gui-latest-v3.json"))
 }
 
 pub fn require_explicit_approval(approved: bool) -> Result<(), InstallerError> {
@@ -223,6 +228,22 @@ pub fn failed_result(
     result
 }
 
+/// Result of an update that stopped with its new components still installed.
+pub fn held_result(
+    mut result: UpdateTransactionResult,
+    error_message: &str,
+) -> UpdateTransactionResult {
+    result.state = UpdateTransactionState::PartialFailure;
+    result.recovery_action = Some(format!(
+        "The new daemon and tools stay installed. Update to {} again to finish. If it keeps failing, install the current Vertebrae app by hand; your chats are kept. {error_message}",
+        result.version
+    ));
+    let gui = &mut result.progress[GUI_PROGRESS];
+    gui.state = UpdateComponentState::Failed;
+    gui.message = error_message.to_string();
+    result
+}
+
 pub fn mark_components(
     result: &mut UpdateTransactionResult,
     state: UpdateComponentState,
@@ -287,7 +308,7 @@ pub fn validate_manifest(
     let names = COMPONENT_ORDER
         .iter()
         .map(|spec| spec.manifest_key)
-        .chain(std::iter::once(GUI_COMPONENT_KEY));
+        .chain([GUI_COMPONENT_KEY, DAEMON_RELEASE_KEY]);
     let mut required_space = MIN_FREE_SPACE;
     for name in names {
         let artifact = manifest
@@ -313,8 +334,41 @@ pub fn validate_manifest(
                 .ok_or_else(|| InstallerError::Update {
                     reason: "Signed release size exceeds supported limits".to_string(),
                 })?;
+        if name == DAEMON_RELEASE_KEY && artifact.size > MAX_RELEASE_DOCUMENT_BYTES as u64 {
+            return Err(InstallerError::Update {
+                reason: "Signed daemon release metadata exceeds the size limit".to_string(),
+            });
+        }
     }
     Ok(required_space)
+}
+
+/// Authenticate the target daemon's release document against its entry in a
+/// manifest that already passed [`validate_manifest`].
+pub fn verify_daemon_release(
+    manifest: &ReleaseManifest,
+    bytes: &[u8],
+) -> Result<DaemonRelease, InstallerError> {
+    let artifact =
+        manifest
+            .components
+            .get(DAEMON_RELEASE_KEY)
+            .ok_or_else(|| InstallerError::Update {
+                reason: "Signed manifest has no daemon release metadata".to_string(),
+            })?;
+    verify_artifact(DAEMON_RELEASE_KEY, artifact, bytes)?;
+    let release = DaemonRelease::parse(bytes)?;
+    if release.version != artifact.version || release.build != artifact.build {
+        return Err(InstallerError::Update {
+            reason: "Daemon release metadata describes a different release".to_string(),
+        });
+    }
+    if release.readiness_probe < READINESS_PROBE_VERSION {
+        return Err(InstallerError::Update {
+            reason: "The target daemon does not answer this updater's readiness probe".to_string(),
+        });
+    }
+    Ok(release)
 }
 
 pub fn validate_artifact_metadata(
@@ -582,19 +636,114 @@ mod tests {
 
     const TEST_TARGET: &str = "aarch64-apple-darwin";
 
+    fn daemon_release_bytes(version: &str, build: &str) -> Vec<u8> {
+        serde_json::to_vec(&DaemonRelease::current(crate::ReleaseIdentity {
+            version: version.to_string(),
+            build: build.to_string(),
+        }))
+        .unwrap()
+    }
+
+    fn sign_component(
+        manifest: &mut ReleaseManifest,
+        signing_key: &SigningKey,
+        name: &str,
+        bytes: &[u8],
+    ) {
+        let artifact = manifest.components.get_mut(name).unwrap();
+        artifact.sha256 = sha256_hex(bytes);
+        artifact.size = bytes.len() as u64;
+        artifact.signature = base64::engine::general_purpose::STANDARD.encode(
+            signing_key
+                .sign(signature_payload(name, artifact).as_bytes())
+                .to_bytes(),
+        );
+        sign_manifest(manifest, signing_key);
+    }
+
+    fn sign_manifest(manifest: &mut ReleaseManifest, signing_key: &SigningKey) {
+        manifest.signature = base64::engine::general_purpose::STANDARD.encode(
+            signing_key
+                .sign(manifest_signature_payload(manifest).as_bytes())
+                .to_bytes(),
+        );
+    }
+
+    #[test]
+    fn daemon_release_metadata_must_be_present_signed_and_for_this_release() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let manifest = fixture_manifest(&key);
+        let validate = |manifest: &ReleaseManifest| {
+            validate_manifest("release", "1.2.3", Some("build-7"), TEST_TARGET, manifest)
+        };
+        let bytes = daemon_release_bytes("1.2.3", "build-7");
+        validate(&manifest).unwrap();
+        let release = verify_daemon_release(&manifest, &bytes).unwrap();
+        assert_eq!(release.version, "1.2.3");
+
+        let mut missing = manifest.clone();
+        missing.components.remove(DAEMON_RELEASE_KEY);
+        assert!(validate(&missing).is_err(), "removal breaks the signature");
+        sign_manifest(&mut missing, &key);
+        let error = validate(&missing).unwrap_err().to_string();
+        assert!(error.contains(DAEMON_RELEASE_KEY), "{error}");
+        assert!(verify_daemon_release(&missing, &bytes).is_err());
+
+        let mut tampered = bytes.clone();
+        *tampered.last_mut().unwrap() = b' ';
+        assert!(verify_daemon_release(&manifest, &tampered).is_err());
+
+        let mut foreign = manifest.clone();
+        sign_component(
+            &mut foreign,
+            &SigningKey::from_bytes(&[8; 32]),
+            DAEMON_RELEASE_KEY,
+            &bytes,
+        );
+        assert!(validate(&foreign).is_err());
+        assert!(verify_daemon_release(&foreign, &bytes).is_err());
+
+        let mut old_probe: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        old_probe["readiness_probe"] = serde_json::json!(0);
+        for bad in [
+            daemon_release_bytes("1.2.2", "build-7"),
+            daemon_release_bytes("1.2.3", "build-6"),
+            old_probe.to_string().into_bytes(),
+            b"{}".to_vec(),
+        ] {
+            let mut signed = manifest.clone();
+            sign_component(&mut signed, &key, DAEMON_RELEASE_KEY, &bad);
+            validate(&signed).unwrap();
+            assert!(verify_daemon_release(&signed, &bad).is_err());
+        }
+
+        let mut oversized = manifest.clone();
+        let padded = vec![b' '; MAX_RELEASE_DOCUMENT_BYTES + 1];
+        sign_component(&mut oversized, &key, DAEMON_RELEASE_KEY, &padded);
+        assert!(validate(&oversized).is_err());
+    }
+
     fn fixture_manifest(signing_key: &SigningKey) -> ReleaseManifest {
         let public_key = base64::engine::general_purpose::STANDARD
             .encode(signing_key.verifying_key().as_bytes());
         let mut components = BTreeMap::new();
-        for spec in COMPONENT_ORDER
-            .iter()
-            .copied()
-            .chain(std::iter::once(ComponentSpec {
-                manifest_key: GUI_COMPONENT_KEY,
-                binary_name: "gui",
-            }))
+        let daemon_release = daemon_release_bytes("1.2.3", "build-7");
+        for spec in
+            COMPONENT_ORDER
+                .iter()
+                .copied()
+                .chain(
+                    [GUI_COMPONENT_KEY, DAEMON_RELEASE_KEY].map(|key| ComponentSpec {
+                        manifest_key: key,
+                        binary_name: key,
+                    }),
+                )
         {
-            let bytes = spec.manifest_key.as_bytes();
+            let bytes = if spec.manifest_key == DAEMON_RELEASE_KEY {
+                daemon_release.as_slice()
+            } else {
+                spec.manifest_key.as_bytes()
+            };
             let mut artifact = ArtifactManifest {
                 version: "1.2.3".to_string(),
                 build: "build-7".to_string(),
@@ -646,6 +795,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn signed_fixture_validates_without_release_notes() {
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let manifest = fixture_manifest(&signing_key);
@@ -664,6 +814,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn wrong_target_and_hash_stop_before_activation() {
         let signing_key = SigningKey::from_bytes(&[8; 32]);
         let mut manifest = fixture_manifest(&signing_key);
@@ -691,6 +842,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn invalid_manifest_signature_stops_preflight() {
         let signing_key = SigningKey::from_bytes(&[9; 32]);
         let mut manifest = fixture_manifest(&signing_key);

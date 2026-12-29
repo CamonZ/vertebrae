@@ -57,9 +57,12 @@ vertebrae-syntax = { path = "../syntax", features = ["specta"] }
 vertebrae-worktree-changes = { path = "../worktree-changes" }
 
 [dev-dependencies]
+vertebrae-installer = { path = "../installer", features = ["chat-store", "fault-injection"] }
 vertebrae-core = { path = "../core", features = ["specta", "test-support"] }
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support"] }
 hegeltest = "0.50.3"
+fs2 = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
 vertebrae-test-executables = { path = "../test-executables" }

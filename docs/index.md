@@ -12,6 +12,7 @@ This index is the source of truth for project documentation entrypoints.
 | [vtb Guide](vtb-guide.md) | CLI guide entrypoint with maintained pages for tasks, dependencies, sections, workflows, steps, and runs |
 | [Sacrum Config](SACRUM_CONFIG.md) | Global config file, project matching, and environment overrides |
 | [GUI Development](gui-development.md) | Tauri + React development, scripts, frontend state, real-time sync |
+| [Update recovery](update-recovery.md) | Readiness probe, signed daemon metadata, when an update may go back, older clients |
 | [Testing](testing.md) | Local test commands, coverage, linting, and acceptance-test constraints |
 | [Forge Build Benchmarks](forge-build-benchmarks.md) | Reproducible macOS Forge edit-to-run benchmarks and Ubuntu 24.04 CI critical-path timings |
 | [Git Hooks](git-hooks.md) | Pre-commit hook setup and checks |
@@ -34,5 +35,6 @@ This index is the source of truth for project documentation entrypoints.
 - Need to change what local chat agents know about Vertebrae: edit `docs/agent-context/`
   (keep docs short, add sub-indexes instead of growing a doc); `crates/agent-context`
   embeds it and its tests enforce links, reachability, size, and index hints.
-- Need packaging/update behavior: read [Project Overview](project-overview.md) and
+- Need packaging/update behavior: read [Project Overview](project-overview.md),
+  [Update recovery](update-recovery.md) and
   [Signed updates and release runners](vtb://artifact/70fb1fe1-a189-4ba3-b8d5-41bbe0686282).

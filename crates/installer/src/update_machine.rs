@@ -15,9 +15,13 @@
 //! Every durable transition atomically persists `transaction.json` via
 //! write-to-temp + `sync_all` + rename under an exclusive `fs2` lock so
 //! concurrent approvals are serialized, at most one automatic GUI restart is
-//! issued per approved update, the daemon is verified healthy before restart,
-//! and interrupted updates either roll back cleanly or surface explicit manual
-//! recovery.
+//! issued per approved update, and the daemon is verified healthy before
+//! restart.
+//!
+//! Which daemon may run, and whether a failed update may go back, is decided
+//! in [`crate::rollback`] and verified in `verification/updater/Upgrade.tla`.
+//! An update that cannot go back stays `Installed` with its target recorded,
+//! so approving the same release again finishes it.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
@@ -27,13 +31,16 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::binary::BinaryTransaction;
+use crate::disk::FileLock;
 use crate::error::InstallerError;
 use crate::manifest::{
     DAEMON_PROGRESS, GUI_PROGRESS, UpdateComponentState, UpdateTransactionResult,
     UpdateTransactionState, mark_components,
 };
 use crate::paths::data_dir;
-use crate::service::{ServiceRelaunch, ServiceStatus, service_status};
+use crate::release::DaemonRelease;
+use crate::rollback::{DaemonCallbacks, ReleasePlan, RollbackProof, TargetExposure, held_reason};
+use crate::service::{ServiceStatus, service_status};
 
 /// Maximum number of durable daemon repair authorizations before rolling back.
 pub const MAX_REPAIR_TRIES: u8 = 2;
@@ -160,6 +167,12 @@ pub struct DurableJournalRecord {
     pub verified: bool,
     #[serde(default)]
     pub expected_version: Option<String>,
+    /// Signed release being installed. Absent in journals of older updaters.
+    #[serde(default)]
+    pub target: Option<DaemonRelease>,
+    /// Why the update stopped with the target still installed.
+    #[serde(default)]
+    pub held: Option<String>,
 }
 
 impl DurableJournalRecord {
@@ -177,6 +190,8 @@ impl DurableJournalRecord {
             ambiguous: false,
             verified: false,
             expected_version: None,
+            target: None,
+            held: None,
         }
     }
 }
@@ -186,7 +201,25 @@ impl DurableJournalRecord {
 #[derive(Debug)]
 pub struct UpdateJournalStore {
     root: PathBuf,
-    _lock: Option<File>,
+    _lock: Option<FileLock>,
+    #[cfg(feature = "fault-injection")]
+    observer: Option<JournalObserver>,
+}
+
+#[cfg(feature = "fault-injection")]
+type ObserveJournal = dyn Fn(bool, &DurableJournalRecord) -> Result<(), InstallerError>;
+
+/// Called before (`false`) and after (`true`) each durable journal write. An
+/// error stops the update there, as a crash at that point would.
+#[cfg(feature = "fault-injection")]
+#[derive(Clone)]
+pub struct JournalObserver(pub std::sync::Arc<ObserveJournal>);
+
+#[cfg(feature = "fault-injection")]
+impl std::fmt::Debug for JournalObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JournalObserver")
+    }
 }
 
 impl UpdateJournalStore {
@@ -196,7 +229,12 @@ impl UpdateJournalStore {
             path: root.clone(),
             reason: error.to_string(),
         })?;
-        Ok(Self { root, _lock: None })
+        Ok(Self {
+            root,
+            _lock: None,
+            #[cfg(feature = "fault-injection")]
+            observer: None,
+        })
     }
 
     pub fn journal_path(&self) -> PathBuf {
@@ -223,14 +261,24 @@ impl UpdateJournalStore {
             .map_err(|error| InstallerError::Update {
                 reason: format!("Could not open update lock {}: {error}", path.display()),
             })?;
-        fs2::FileExt::try_lock_exclusive(&file).map_err(|error| InstallerError::Update {
+        let lock = FileLock::try_exclusive(file).map_err(|(_, error)| InstallerError::Update {
             reason: format!("Another update transaction is already active: {error}"),
         })?;
-        self._lock = Some(file);
+        self._lock = Some(lock);
         Ok(())
     }
 
     pub fn persist(&self, record: &DurableJournalRecord) -> Result<(), InstallerError> {
+        #[cfg(feature = "fault-injection")]
+        if let Some(JournalObserver(observe)) = &self.observer {
+            observe(false, record)?;
+            self.write(record)?;
+            return observe(true, record);
+        }
+        self.write(record)
+    }
+
+    fn write(&self, record: &DurableJournalRecord) -> Result<(), InstallerError> {
         let target = self.journal_path();
         let tmp = self
             .root
@@ -643,6 +691,14 @@ impl UpdateTransactionMachine {
         self.record_step("Drain")
     }
 
+    /// Durably record that the update stopped and its components stay
+    /// installed, keeping the target for a later attempt.
+    pub fn hold(&mut self, reason: &str) -> Result<(), InstallerError> {
+        self.ensure_running("Hold")?;
+        self.state.durable.held = Some(reason.to_string());
+        self.store.persist(&self.state.durable)
+    }
+
     /// Roll back activated binaries and durably leave [`UpdatePhase::Installed`]
     /// for a terminal phase when draining a detached daemon fails.
     pub fn abort_after_drain_failure<Restore>(
@@ -727,18 +783,20 @@ impl UpdateTransactionMachine {
         self.record_step("Probe")
     }
 
-    /// Enter [`UpdatePhase::Undo`] (RollingBack) after the repair budget is
-    /// exhausted without acquiring managed ownership.
-    pub fn begin_rollback(&mut self) -> Result<UpdatePhase, InstallerError> {
+    /// Enter [`UpdatePhase::Undo`] (RollingBack) once the previous daemon is
+    /// proven able to run again. The proof keeps every daemon stopped.
+    pub fn begin_rollback(
+        &mut self,
+        _proof: &RollbackProof,
+    ) -> Result<UpdatePhase, InstallerError> {
         self.ensure_running("Journal(undo)")?;
-        if self.state.durable.journal != UpdatePhase::Installed
-            || self.state.durable.calls < MAX_REPAIR_TRIES
-            || self.state.owner != DaemonOwner::Free
-        {
+        if self.state.durable.journal != UpdatePhase::Installed {
             return Err(InstallerError::Update {
-                reason: "Rollback requires exhausted repair budget with free owner".to_string(),
+                reason: format!("Rollback requires Installed, got {:?}", self.phase()),
             });
         }
+        self.state.owner = DaemonOwner::Free;
+        self.state.healthy = false;
         self.state.durable.journal = UpdatePhase::Undo;
         self.persist_and_record("Journal")?;
         Ok(self.phase())
@@ -1013,14 +1071,20 @@ pub struct ApprovedUpdateContext {
     pub journal_root: PathBuf,
     pub trace_path: Option<PathBuf>,
     pub trace_scenario: String,
+    /// Whether the daemon has to be replaced. `false` only when the installed
+    /// binary is the target's and the running daemon proved to be the target.
     pub daemon_changed: bool,
     pub daemon_was_registered: bool,
+    pub releases: ReleasePlan,
+    #[cfg(feature = "fault-injection")]
+    pub journal_observer: Option<JournalObserver>,
 }
 
 impl ApprovedUpdateContext {
     pub fn for_production(
         daemon_changed: bool,
         daemon_was_registered: bool,
+        releases: ReleasePlan,
     ) -> Result<Self, InstallerError> {
         Ok(Self {
             journal_root: default_update_journal_dir()?,
@@ -1028,16 +1092,32 @@ impl ApprovedUpdateContext {
             trace_scenario: "ok".to_string(),
             daemon_changed,
             daemon_was_registered,
+            releases,
+            #[cfg(feature = "fault-injection")]
+            journal_observer: None,
         })
+    }
+
+    fn replaces_running_daemon(&self) -> bool {
+        self.daemon_changed && self.daemon_was_registered
+    }
+
+    fn exposure(&self) -> TargetExposure {
+        if self.replaces_running_daemon() {
+            TargetExposure::MayHaveRun
+        } else {
+            TargetExposure::NeverStarted
+        }
     }
 }
 
 /// Platform/caller hooks supplied to [`execute_approved_update_transaction`].
 pub struct ApprovedUpdateCallbacks<'a> {
-    pub activate_binaries: Box<dyn FnMut() -> Result<BinaryTransaction, InstallerError> + 'a>,
+    /// Back up the active binaries. The transaction itself installs the new
+    /// ones.
+    pub prepare_binaries: Box<dyn FnMut() -> Result<BinaryTransaction, InstallerError> + 'a>,
     pub verify_links: Box<dyn FnMut() -> Result<(), InstallerError> + 'a>,
-    pub drain_detached_daemon: Box<dyn FnMut() -> Result<(), InstallerError> + 'a>,
-    pub reload_daemon: Box<dyn FnMut() -> Result<ServiceRelaunch, InstallerError> + 'a>,
+    pub daemon: DaemonCallbacks<'a>,
     pub query_service_status: Box<dyn FnMut() -> Result<ServiceStatus, InstallerError> + 'a>,
     pub install_gui: Box<dyn FnMut() -> Result<(), InstallerError> + 'a>,
     pub on_progress: Box<dyn FnMut(&UpdateTransactionResult) + 'a>,
@@ -1049,23 +1129,39 @@ pub struct ApprovedUpdateCallbacks<'a> {
 /// Populates `result.transaction_id`, acquires the exclusive `fs2` claim lock,
 /// persists durable journal phases (`Claimed -> Prepared -> Installed -> Reserved`
 /// or `Undo -> Rolled | Manual`), drains any detached daemon before bounded
-/// 2-try service repair, verifies daemon health before reserving the single GUI
-/// restart token, and rolls back binaries + daemon cleanly on failure.
+/// 2-try service repair, and verifies the running daemon against the signed
+/// target before installing the GUI.
+///
+/// A failure after activation restores the previous components only with a
+/// [`RollbackProof`]. Otherwise it returns [`InstallerError::UpdateHeld`] and
+/// leaves the target installed.
 pub fn execute_approved_update_transaction(
     ctx: &ApprovedUpdateContext,
     result: &mut UpdateTransactionResult,
     callbacks: &mut ApprovedUpdateCallbacks<'_>,
 ) -> Result<UpdateTransactionMachine, InstallerError> {
+    let target = &ctx.releases.target;
+    let stored = (callbacks.daemon.stored_schema)()?;
+    if !target.opens_store(stored) {
+        return Err(InstallerError::Update {
+            reason: format!(
+                "Your chats are at storage schema {}, and release {} supports up to {}. Nothing was changed.",
+                stored.unwrap_or_default(),
+                target.version,
+                target.storage_schema
+            ),
+        });
+    }
     let mut machine = begin_approved_machine(ctx, result)?;
-    let transaction = activate_and_verify_components(&mut machine, result, callbacks)?;
-    let daemon_lifecycle = handover_or_rollback_daemon(ctx, &mut machine, &transaction, callbacks)?;
-    finalize_gui_and_reserve_restart(
-        &mut machine,
-        transaction,
-        (ctx.daemon_changed, daemon_lifecycle),
-        result,
+    let transaction = (callbacks.prepare_binaries)()?;
+    let mut update = ActiveUpdate {
+        ctx,
+        machine: &mut machine,
+        transaction: &transaction,
         callbacks,
-    )?;
+    };
+    update.run(result)?;
+    transaction.commit();
     Ok(machine)
 }
 
@@ -1091,7 +1187,12 @@ fn begin_approved_machine(
     let transaction_id = uuid::Uuid::new_v4().to_string();
     result.transaction_id = Some(transaction_id.clone());
 
-    let store = UpdateJournalStore::open(&ctx.journal_root)?;
+    #[cfg_attr(not(feature = "fault-injection"), allow(unused_mut))]
+    let mut store = UpdateJournalStore::open(&ctx.journal_root)?;
+    #[cfg(feature = "fault-injection")]
+    {
+        store.observer.clone_from(&ctx.journal_observer);
+    }
     let trace = match &ctx.trace_path {
         Some(path) => Some(RecoveryTraceWriter::create(path, &ctx.trace_scenario)?),
         None => None,
@@ -1100,201 +1201,244 @@ fn begin_approved_machine(
     if !result.version.is_empty() {
         machine.state.durable.expected_version = Some(result.version.clone());
     }
+    machine.state.durable.target = Some(ctx.releases.target.clone());
     machine.claim(1)?;
     machine.snapshot_workspace()?;
     machine.commit_prepared(false)?;
     Ok(machine)
 }
 
-fn activate_and_verify_components(
-    machine: &mut UpdateTransactionMachine,
-    result: &mut UpdateTransactionResult,
-    callbacks: &mut ApprovedUpdateCallbacks<'_>,
-) -> Result<BinaryTransaction, InstallerError> {
-    let mut active_tx: Option<BinaryTransaction> = None;
-    machine.activate_bundle(|| {
-        let tx = (callbacks.activate_binaries)()?;
-        if let Err(error) = (callbacks.verify_links)() {
-            let _ = tx.rollback();
-            return Err(error);
+/// An update whose new components may already be active.
+struct ActiveUpdate<'a, 'b> {
+    ctx: &'a ApprovedUpdateContext,
+    machine: &'a mut UpdateTransactionMachine,
+    transaction: &'a BinaryTransaction,
+    callbacks: &'a mut ApprovedUpdateCallbacks<'b>,
+}
+
+impl ActiveUpdate<'_, '_> {
+    fn run(&mut self, result: &mut UpdateTransactionResult) -> Result<(), InstallerError> {
+        self.activate(result)?;
+        let daemon = self.replace_daemon()?;
+        self.finish(daemon, result)
+    }
+
+    /// Journal failures leave the disk unable to record a rollback, so the
+    /// installed target stays.
+    fn unrecorded(error: InstallerError) -> InstallerError {
+        InstallerError::UpdateHeld {
+            reason: error.to_string(),
         }
-        active_tx = Some(tx);
+    }
+
+    fn activate(&mut self, result: &mut UpdateTransactionResult) -> Result<(), InstallerError> {
+        let mut activation = Ok(());
+        let transaction = self.transaction;
+        let verify_links = &mut self.callbacks.verify_links;
+        // A failed activation may have replaced some binaries already, so it
+        // is journaled as installed and undone like any later failure.
+        self.machine
+            .activate_bundle(|| {
+                activation = transaction.apply().and_then(|()| verify_links());
+                Ok(())
+            })
+            .map_err(Self::unrecorded)?;
+        if let Err(error) = activation {
+            return Err(self.recover(error, self.ctx.exposure()));
+        }
+        mark_components(
+            result,
+            UpdateComponentState::Activated,
+            "Atomically activated",
+        );
+        (self.callbacks.on_progress)(result);
         Ok(())
-    })?;
-    let transaction = active_tx.ok_or_else(|| InstallerError::Update {
-        reason: "Binary activation did not produce a transaction handle".to_string(),
-    })?;
-    mark_components(
-        result,
-        UpdateComponentState::Activated,
-        "Atomically activated",
-    );
-    (callbacks.on_progress)(result);
-    Ok(transaction)
-}
-
-fn drain_or_rollback_daemon(
-    ctx: &ApprovedUpdateContext,
-    machine: &mut UpdateTransactionMachine,
-    transaction: &BinaryTransaction,
-    callbacks: &mut ApprovedUpdateCallbacks<'_>,
-) -> Result<(), InstallerError> {
-    let drain_result = if ctx.daemon_changed && ctx.daemon_was_registered {
-        machine.drain_detached_daemon(|| (callbacks.drain_detached_daemon)())
-    } else {
-        machine.drain_detached_daemon(|| Ok(()))
-    };
-    let Err(error) = drain_result else {
-        return Ok(());
-    };
-    let terminal = machine.abort_after_drain_failure(|| transaction.rollback())?;
-    Err(if terminal == UpdatePhase::Rolled {
-        InstallerError::Update {
-            reason: format!("{error}; previous binaries were restored"),
-        }
-    } else {
-        InstallerError::Update {
-            reason: format!(
-                "{error}; managed component rollback also failed and requires manual recovery"
-            ),
-        }
-    })
-}
-
-fn handover_or_rollback_daemon(
-    ctx: &ApprovedUpdateContext,
-    machine: &mut UpdateTransactionMachine,
-    transaction: &BinaryTransaction,
-    callbacks: &mut ApprovedUpdateCallbacks<'_>,
-) -> Result<DaemonLifecycleOutcome, InstallerError> {
-    drain_or_rollback_daemon(ctx, machine, transaction, callbacks)?;
-
-    if !(ctx.daemon_changed && ctx.daemon_was_registered) {
-        let outcome = reconcile_daemon_service(
-            ctx.daemon_changed,
-            ctx.daemon_was_registered,
-            &mut callbacks.reload_daemon,
-            &mut callbacks.query_service_status,
-        )?;
-        machine.attempt_managed_repair(|_| Ok(true))?;
-        machine.probe_managed_daemon(|_| Ok(()))?;
-        return Ok(outcome);
     }
 
-    let mut healthy_pid: Option<u32> = None;
-    let mut last_error: Option<InstallerError> = None;
-    for _ in 0..MAX_REPAIR_TRIES {
-        let acquired = machine.attempt_managed_repair(|_| match (callbacks.reload_daemon)() {
-            Ok(ServiceRelaunch::Restarted { pid }) => {
-                healthy_pid = Some(pid);
-                Ok(true)
-            }
-            Ok(ServiceRelaunch::NotRegistered) => {
-                last_error = Some(InstallerError::Update {
-                    reason: "Daemon service registration disappeared before relaunch; no unregistered service was started".to_string(),
-                });
-                Ok(false)
-            }
-            Err(error) => {
-                last_error = Some(InstallerError::Update {
-                    reason: format!("Updated daemon service could not be relaunched: {error}"),
-                });
-                Ok(false)
-            }
-        })?;
-        if acquired {
-            break;
-        }
-    }
-
-    if let Some(pid) = healthy_pid {
-        machine.probe_managed_daemon(|_| Ok(()))?;
-        return Ok(DaemonLifecycleOutcome {
-            message: format!(
-                "Managed daemon changed; registered service relaunched and healthy (PID {pid})"
-            ),
-            restarted: true,
-        });
-    }
-
-    rollback_after_exhausted_repair(machine, transaction, last_error, callbacks)
-}
-
-fn rollback_after_exhausted_repair(
-    machine: &mut UpdateTransactionMachine,
-    transaction: &BinaryTransaction,
-    last_error: Option<InstallerError>,
-    callbacks: &mut ApprovedUpdateCallbacks<'_>,
-) -> Result<DaemonLifecycleOutcome, InstallerError> {
-    let failure = last_error.unwrap_or_else(|| InstallerError::Update {
-        reason: "Updated daemon service did not become healthy within repair budget".to_string(),
-    });
-    machine.begin_rollback()?;
-    let rollback_phase = machine.execute_rollback(
-        || transaction.rollback(),
-        || match (callbacks.reload_daemon)() {
-            Ok(ServiceRelaunch::Restarted { .. }) => Ok(()),
-            Ok(ServiceRelaunch::NotRegistered) => Err(InstallerError::Update {
-                reason: "the previously registered daemon service is no longer registered"
-                    .to_string(),
-            }),
-            Err(error) => Err(error),
-        },
-        |_| Ok(()),
-    )?;
-    if rollback_phase == UpdatePhase::Rolled {
-        Err(failure)
-    } else {
+    fn drain(&mut self) -> Result<(), InstallerError> {
+        let drain_detached = &mut self.callbacks.daemon.drain_detached;
+        let replaces = self.ctx.replaces_running_daemon();
+        let Err(error) = self
+            .machine
+            .drain_detached_daemon(|| if replaces { drain_detached() } else { Ok(()) })
+        else {
+            return Ok(());
+        };
+        let proof = match RollbackProof::establish(
+            &self.ctx.releases,
+            TargetExposure::NeverStarted,
+            &mut self.callbacks.daemon,
+        ) {
+            Ok(proof) => proof,
+            Err(blocked) => return Err(self.hold(&error, &blocked)),
+        };
+        let transaction = self.transaction;
+        let terminal = self
+            .machine
+            .abort_after_drain_failure(|| proof.restore(transaction).map(drop))?;
         Err(InstallerError::Update {
-            reason: format!(
-                "{failure}; rollback did not reach a verified healthy daemon and requires manual recovery"
-            ),
+            reason: if terminal == UpdatePhase::Rolled {
+                format!("{error}; previous binaries were restored")
+            } else {
+                format!(
+                    "{error}; managed component rollback also failed and requires manual recovery"
+                )
+            },
         })
     }
-}
 
-fn finalize_gui_and_reserve_restart(
-    machine: &mut UpdateTransactionMachine,
-    transaction: BinaryTransaction,
-    (daemon_changed, daemon_lifecycle): (bool, DaemonLifecycleOutcome),
-    result: &mut UpdateTransactionResult,
-    callbacks: &mut ApprovedUpdateCallbacks<'_>,
-) -> Result<(), InstallerError> {
-    result.daemon_service = daemon_lifecycle.message.clone();
-    result.state = UpdateTransactionState::HealthChecked;
-    mark_components(
-        result,
-        UpdateComponentState::HealthChecked,
-        "Managed symlink verified",
-    );
-    result.progress[DAEMON_PROGRESS].message = daemon_lifecycle.message;
-    (callbacks.on_progress)(result);
+    fn replace_daemon(&mut self) -> Result<DaemonLifecycleOutcome, InstallerError> {
+        self.drain()?;
+        if !self.ctx.replaces_running_daemon() {
+            let outcome = match describe_untouched_daemon(
+                self.ctx.daemon_changed,
+                &mut self.callbacks.query_service_status,
+            ) {
+                Ok(outcome) => outcome,
+                Err(error) => return Err(self.recover(error, self.ctx.exposure())),
+            };
+            self.machine
+                .attempt_managed_repair(|_| Ok(true))
+                .and_then(|_| self.machine.probe_managed_daemon(|_| Ok(())))
+                .map_err(Self::unrecorded)?;
+            return Ok(outcome);
+        }
 
-    if let Err(error) = (callbacks.install_gui)() {
-        return Err(rollback_failure(
-            &transaction,
-            error,
-            daemon_lifecycle.restarted,
-            &mut callbacks.reload_daemon,
-        ));
+        let mut started: Result<u32, InstallerError> = Err(InstallerError::Update {
+            reason: "Updated daemon service did not become healthy within repair budget"
+                .to_string(),
+        });
+        for _ in 0..MAX_REPAIR_TRIES {
+            let daemon = &mut self.callbacks.daemon;
+            let target = &self.ctx.releases.target;
+            self.machine
+                .attempt_managed_repair(|_| {
+                    started = daemon.start_registered(target);
+                    Ok(started.is_ok())
+                })
+                .map_err(Self::unrecorded)?;
+            if started.is_ok() {
+                break;
+            }
+        }
+        match started {
+            Ok(pid) => {
+                // `start` returns only after the readiness probe passed.
+                self.machine
+                    .probe_managed_daemon(|_| Ok(()))
+                    .map_err(Self::unrecorded)?;
+                Ok(DaemonLifecycleOutcome {
+                    message: format!(
+                        "Managed daemon changed; registered service relaunched and healthy (PID {pid})"
+                    ),
+                })
+            }
+            Err(error) => {
+                let failure = InstallerError::Update {
+                    reason: format!("Updated daemon service could not be relaunched: {error}"),
+                };
+                Err(self.recover(failure, TargetExposure::MayHaveRun))
+            }
+        }
     }
 
-    machine.reserve_gui_restart()?;
-    transaction.commit();
+    fn finish(
+        &mut self,
+        daemon: DaemonLifecycleOutcome,
+        result: &mut UpdateTransactionResult,
+    ) -> Result<(), InstallerError> {
+        result.daemon_service = daemon.message.clone();
+        result.state = UpdateTransactionState::HealthChecked;
+        mark_components(
+            result,
+            UpdateComponentState::HealthChecked,
+            "Managed symlink verified",
+        );
+        result.progress[DAEMON_PROGRESS].message = daemon.message;
+        (self.callbacks.on_progress)(result);
 
-    result.progress[GUI_PROGRESS].state = UpdateComponentState::PendingRelaunch;
-    result.progress[GUI_PROGRESS].message = "Installed; GUI relaunch remains deferred".to_string();
-    result.state = UpdateTransactionState::DeferredRelaunch;
-    result.recovery_action = Some(if daemon_changed {
-        "Update completed without a forced restart. vtb-daemon was updated; relaunch the GUI to reconnect on the matching version (the GUI will not fall back to an embedded writer)."
-            .to_string()
-    } else {
-        "Update completed without a forced restart. Relaunch the GUI later to use the new GUI build."
-            .to_string()
-    });
-    result.restart_forced = false;
-    (callbacks.on_progress)(result);
-    Ok(())
+        if let Err(error) = (self.callbacks.install_gui)() {
+            return Err(self.recover(error, self.ctx.exposure()));
+        }
+        self.machine
+            .reserve_gui_restart()
+            .map_err(Self::unrecorded)?;
+
+        result.progress[GUI_PROGRESS].state = UpdateComponentState::PendingRelaunch;
+        result.progress[GUI_PROGRESS].message =
+            "Installed; GUI relaunch remains deferred".to_string();
+        result.state = UpdateTransactionState::DeferredRelaunch;
+        result.recovery_action = Some(if self.ctx.daemon_changed {
+            "Update completed without a forced restart. vtb-daemon was updated; relaunch the GUI to reconnect on the matching version (the GUI will not fall back to an embedded writer)."
+                .to_string()
+        } else {
+            "Update completed without a forced restart. Relaunch the GUI later to use the new GUI build."
+                .to_string()
+        });
+        result.restart_forced = false;
+        (self.callbacks.on_progress)(result);
+        Ok(())
+    }
+
+    /// Go back to the previous components if that is proven safe, or keep the
+    /// target installed.
+    fn recover(&mut self, failure: InstallerError, exposure: TargetExposure) -> InstallerError {
+        let proof = match RollbackProof::establish(
+            &self.ctx.releases,
+            exposure,
+            &mut self.callbacks.daemon,
+        ) {
+            Ok(proof) => proof,
+            Err(blocked) => return self.hold(&failure, &blocked),
+        };
+        match self.roll_back(proof) {
+            Ok(UpdatePhase::Rolled) => failure,
+            Ok(_) => InstallerError::Update {
+                reason: format!(
+                    "{failure}; rollback did not reach a verified healthy daemon and requires manual recovery"
+                ),
+            },
+            Err(error) => InstallerError::Update {
+                reason: format!("{failure}; rollback stopped: {error}"),
+            },
+        }
+    }
+
+    fn roll_back(&mut self, proof: RollbackProof) -> Result<UpdatePhase, InstallerError> {
+        self.machine.begin_rollback(&proof)?;
+        let transaction = self.transaction;
+        let daemon = &mut self.callbacks.daemon;
+        let restart = std::cell::RefCell::new(None);
+        self.machine.execute_rollback(
+            || {
+                *restart.borrow_mut() = proof.restore(transaction)?;
+                Ok(())
+            },
+            || match restart.borrow().as_ref() {
+                Some(previous) => daemon.start_registered(previous).map(drop),
+                None => Ok(()),
+            },
+            |_| Ok(()),
+        )
+    }
+
+    fn hold(
+        &mut self,
+        failure: &InstallerError,
+        blocked: &crate::rollback::RollbackBlocked,
+    ) -> InstallerError {
+        let recorded = self.machine.hold(&blocked.reason);
+        let mut reason = held_reason(
+            failure,
+            blocked,
+            &self.ctx.releases,
+            &mut self.callbacks.daemon,
+        );
+        if let Err(error) = recorded {
+            reason.push_str(&format!(" The update journal was not saved: {error}"));
+        }
+        InstallerError::UpdateHeld { reason }
+    }
 }
 
 /// Actionable recovery notice surfaced when an update transaction was
@@ -1337,92 +1481,63 @@ pub fn consume_restart_reservation(
     Ok(true)
 }
 
+/// What the restarted GUI observed about itself.
+#[derive(Debug, Clone)]
+pub struct RestartedApp {
+    /// Version in the installed app bundle.
+    pub version: String,
+    /// Release the running app was built as.
+    pub release: DaemonRelease,
+    pub workspace_restored: bool,
+    pub ipc_connected: bool,
+}
+
 /// Reconcile the durable update journal after the GUI restarts.
 ///
 /// Never triggers an automatic relaunch.
-/// - `Launched` with matching version (when known), restored workspace, and
-///   connected IPC transitions durably to `Done` and returns `Ok(None)`.
+/// - `Launched`, or `Installed` when the target GUI is what started, becomes
+///   `Done` once the GUI version, workspace, and IPC are confirmed and
+///   `verify_daemon` proves the running daemon is the target. A daemon that is
+///   not ready leaves the journal as it is, so the next start checks again.
 /// - `Launched` with a version mismatch, failed workspace restore, or failed
 ///   IPC transitions durably to `Manual` with actionable recovery steps.
 /// - `Reserved` indicates an interrupted restart; marks `ambiguous = true` and
 ///   transitions durably to `Manual` to prevent restart loops.
-fn reconcile_launched_journal(
-    store: &UpdateJournalStore,
-    record: &mut DurableJournalRecord,
-    versions: (&str, Option<&str>),
-    workspace_restored: bool,
-    ipc_connected: bool,
-) -> Result<Option<UpdateRecoveryNotice>, InstallerError> {
-    let (actual_gui_version, expected_version) = versions;
-    let version_ok = expected_version.is_none_or(|exp| exp == actual_gui_version);
-    if version_ok && workspace_restored && ipc_connected {
-        record.journal = UpdatePhase::Done;
-        store.persist(record)?;
-        return Ok(None);
-    }
-    let mut reasons = Vec::new();
-    if let Some(expected) = expected_version
-        && expected != actual_gui_version
-    {
-        reasons.push(format!(
-            "expected GUI version {expected} but started on {actual_gui_version}"
-        ));
-    }
-    if !workspace_restored {
-        reasons.push("saved chat workspace could not be restored".to_string());
-    }
-    if !ipc_connected {
-        reasons.push("could not reconnect to vtb-daemon".to_string());
-    }
-    record.journal = UpdatePhase::Manual;
-    store.persist(record)?;
-    Ok(Some(UpdateRecoveryNotice {
-        transaction_id: record.transaction_id.clone(),
-        phase: UpdatePhase::Manual.as_tla_str().to_string(),
-        message: format!(
-            "Update post-restart verification did not complete: {}.",
-            reasons.join("; ")
-        ),
-        recovery_steps: vec![
-            "Do not rely on automatic retries; restart Vertebrae manually if an older window is open."
-                .to_string(),
-            "Check Settings > Updates and verify vtb-daemon status with `launchctl list com.vertebrae.daemon`."
-                .to_string(),
-            "Inspect ~/Library/Logs/vertebrae/daemon.error.log if chat reconnection failed."
-                .to_string(),
-        ],
-    }))
-}
-
+/// - An unfinished update that still runs the old GUI keeps its journal and
+///   asks for the same release to be installed again.
 pub fn reconcile_post_restart_journal(
     journal_root: &Path,
-    actual_gui_version: &str,
+    app: &RestartedApp,
     expected_version: Option<&str>,
-    workspace_restored: bool,
-    ipc_connected: bool,
+    verify_daemon: impl FnOnce(&DaemonRelease) -> Result<(), String>,
 ) -> Result<Option<UpdateRecoveryNotice>, InstallerError> {
     let mut store = UpdateJournalStore::open(journal_root)?;
     if store.try_acquire_claim_lock().is_err() {
         return Ok(None);
     }
-    let Some(mut record) = store.load()? else {
+    let Some(record) = store.load()? else {
         return Ok(None);
     };
+    let target_app_started = record
+        .target
+        .as_ref()
+        .is_some_and(|target| target.is_same_build(&app.release));
 
     match record.journal {
         UpdatePhase::Launched => {
-            let resolved_expected = expected_version
-                .map(str::to_owned)
-                .or_else(|| record.expected_version.clone());
-            reconcile_launched_journal(
-                &store,
-                &mut record,
-                (actual_gui_version, resolved_expected.as_deref()),
-                workspace_restored,
-                ipc_connected,
-            )
+            finish_restarted_update(&store, record, app, expected_version, verify_daemon)
+        }
+        // The new GUI was installed, but the update stopped before it could
+        // reserve the restart. Opening it by hand is that restart.
+        UpdatePhase::Installed if target_app_started => {
+            finish_restarted_update(&store, record, app, expected_version, verify_daemon)
+        }
+        // A retry claims the journal again while its target is still installed.
+        UpdatePhase::Claimed | UpdatePhase::Prepared | UpdatePhase::Installed => {
+            Ok(unfinished_update_notice(&record))
         }
         UpdatePhase::Reserved => {
+            let mut record = record;
             record.ambiguous = true;
             record.journal = UpdatePhase::Manual;
             store.persist(&record)?;
@@ -1448,15 +1563,101 @@ pub fn reconcile_post_restart_journal(
             ],
         })),
         UpdatePhase::Idle
-        | UpdatePhase::Claimed
-        | UpdatePhase::Prepared
-        | UpdatePhase::Installed
         | UpdatePhase::Undo
         | UpdatePhase::Done
         | UpdatePhase::Manual
         | UpdatePhase::Deferred
         | UpdatePhase::Rolled => Ok(None),
     }
+}
+
+fn finish_restarted_update(
+    store: &UpdateJournalStore,
+    mut record: DurableJournalRecord,
+    app: &RestartedApp,
+    expected_version: Option<&str>,
+    verify_daemon: impl FnOnce(&DaemonRelease) -> Result<(), String>,
+) -> Result<Option<UpdateRecoveryNotice>, InstallerError> {
+    let expected_version = expected_version.or(record.expected_version.as_deref());
+    // An updater that recorded no target installed the daemon this GUI was
+    // released with.
+    let target = record.target.clone().unwrap_or_else(|| app.release.clone());
+    let mut reasons = Vec::new();
+    if let Some(expected) = expected_version
+        && expected != app.version
+    {
+        reasons.push(format!(
+            "expected GUI version {expected} but started on {}",
+            app.version
+        ));
+    } else if !target.is_same_build(&app.release) {
+        reasons.push(format!(
+            "expected GUI release {} ({}) but started {} ({})",
+            target.version, target.build, app.release.version, app.release.build
+        ));
+    }
+    if !app.workspace_restored {
+        reasons.push("saved chat workspace could not be restored".to_string());
+    }
+    if !app.ipc_connected {
+        reasons.push("could not reconnect to vtb-daemon".to_string());
+    }
+    let notice = |record: &DurableJournalRecord, reasons: &str, first_step: &str| {
+        UpdateRecoveryNotice {
+            transaction_id: record.transaction_id.clone(),
+            phase: record.journal.as_tla_str().to_string(),
+            message: format!("Update post-restart verification did not complete: {reasons}."),
+            recovery_steps: vec![
+                first_step.to_string(),
+                "Check Settings > Updates and verify vtb-daemon status with `launchctl list com.vertebrae.daemon`."
+                    .to_string(),
+                "Inspect ~/Library/Logs/vertebrae/daemon.error.log if chat reconnection failed."
+                    .to_string(),
+            ],
+        }
+    };
+    if !reasons.is_empty() {
+        record.journal = UpdatePhase::Manual;
+        store.persist(&record)?;
+        return Ok(Some(notice(
+            &record,
+            &reasons.join("; "),
+            "Do not rely on automatic retries; restart Vertebrae manually if an older window is open.",
+        )));
+    }
+    if let Err(error) = verify_daemon(&target) {
+        return Ok(Some(notice(
+            &record,
+            &format!("the updated vtb-daemon is not ready ({error})"),
+            "Quit and reopen Vertebrae to check again. Your chats are kept.",
+        )));
+    }
+    record.journal = UpdatePhase::Done;
+    record.held = None;
+    store.persist(&record)?;
+    Ok(None)
+}
+
+fn unfinished_update_notice(record: &DurableJournalRecord) -> Option<UpdateRecoveryNotice> {
+    let target = record.target.as_ref()?;
+    let held = record
+        .held
+        .as_ref()
+        .map(|reason| format!(" The previous version was not restored: {reason}."))
+        .unwrap_or_default();
+    Some(UpdateRecoveryNotice {
+        transaction_id: record.transaction_id.clone(),
+        phase: record.journal.as_tla_str().to_string(),
+        message: format!(
+            "The update to {} stopped before the app was replaced.{held}",
+            target.version
+        ),
+        recovery_steps: vec![
+            "Install the update again from Settings > Updates to finish it.".to_string(),
+            "If it keeps failing, install the current Vertebrae app by hand. Your chats are kept."
+                .to_string(),
+        ],
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1466,7 +1667,6 @@ pub fn reconcile_post_restart_journal(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonLifecycleOutcome {
     pub message: String,
-    pub restarted: bool,
 }
 
 /// Daemon registration state inspected before a startup component refresh.
@@ -1604,688 +1804,305 @@ where
     })
 }
 
-pub fn finish_startup_refresh(
-    transaction: BinaryTransaction,
-    registered: bool,
-    reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
-) -> Result<(), InstallerError> {
-    let registration = if registered {
-        StartupDaemonRegistration::Loaded
-    } else {
-        StartupDaemonRegistration::NotRegistered
-    };
-    finish_startup_refresh_with_drain(transaction, registration, || Ok(()), reload)
-}
-
-pub fn finish_startup_refresh_with_drain(
-    transaction: BinaryTransaction,
-    registration: StartupDaemonRegistration,
-    mut drain_detached: impl FnMut() -> Result<(), InstallerError>,
-    reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
-) -> Result<(), InstallerError> {
-    match registration {
-        StartupDaemonRegistration::NotRegistered => {
-            transaction.commit();
-            Ok(())
-        }
-        StartupDaemonRegistration::Loaded => {
-            finish_activation(transaction, true, true, reload, |_| Ok(()))
-        }
-        StartupDaemonRegistration::InstalledUnloaded => {
-            if let Err(error) = drain_detached() {
-                return Err(rollback_failure(&transaction, error, false, reload));
-            }
-            finish_activation(transaction, true, true, reload, |_| Ok(()))
-        }
-    }
-}
-
-pub fn finish_activation(
-    transaction: BinaryTransaction,
-    changed: bool,
-    registered: bool,
-    mut reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
-    finish: impl FnOnce(DaemonLifecycleOutcome) -> Result<(), InstallerError>,
-) -> Result<(), InstallerError> {
-    let lifecycle = reconcile_daemon_service(changed, registered, &mut reload, service_status)
-        .map_err(|error| {
-            rollback_failure(&transaction, error, changed && registered, &mut reload)
-        })?;
-    let restarted = lifecycle.restarted;
-    if let Err(error) = finish(lifecycle) {
-        return Err(rollback_failure(&transaction, error, restarted, reload));
-    }
-
-    transaction.commit();
-    Ok(())
-}
-
-pub fn reconcile_daemon_service<Relaunch, Status>(
+fn describe_untouched_daemon(
     daemon_changed: bool,
-    daemon_was_registered: bool,
-    mut relaunch: Relaunch,
-    mut status: Status,
-) -> Result<DaemonLifecycleOutcome, InstallerError>
-where
-    Relaunch: FnMut() -> Result<ServiceRelaunch, InstallerError>,
-    Status: FnMut() -> Result<ServiceStatus, InstallerError>,
-{
-    if daemon_changed && daemon_was_registered {
-        return match relaunch().map_err(|error| InstallerError::Update {
-            reason: format!("Updated daemon service could not be relaunched: {error}"),
-        })? {
-            ServiceRelaunch::Restarted { pid } => Ok(DaemonLifecycleOutcome {
-                message: format!(
-                    "Managed daemon changed; registered service relaunched and healthy (PID {pid})"
-                ),
-                restarted: true,
-            }),
-            ServiceRelaunch::NotRegistered => Err(InstallerError::Update {
-                reason: "Daemon service registration disappeared before relaunch; no unregistered service was started".to_string(),
-            }),
-        };
-    }
-
+    mut status: impl FnMut() -> Result<ServiceStatus, InstallerError>,
+) -> Result<DaemonLifecycleOutcome, InstallerError> {
     if daemon_changed {
         return Ok(DaemonLifecycleOutcome {
             message: "Managed daemon changed; service is unregistered or disabled, so no service was started"
                 .to_string(),
-            restarted: false,
         });
     }
-
-    let status = status()?;
-    Ok(DaemonLifecycleOutcome {
-        message: match status {
-            ServiceStatus::Running { pid } => {
-                format!("Running (PID {pid}); daemon artifact unchanged, so no restart was needed")
-            }
-            ServiceStatus::Loaded { last_exit_status } => format!(
-                "Loaded but not running (last exit status: {last_exit_status}); daemon artifact unchanged, so no restart was needed"
-            ),
-            ServiceStatus::NotLoaded => {
-                "Not loaded; daemon artifact unchanged and no service lifecycle change requested"
-                    .to_string()
-            }
-        },
-        restarted: false,
-    })
-}
-
-pub fn rollback_failure(
-    transaction: &BinaryTransaction,
-    original: InstallerError,
-    restore_registered_daemon: bool,
-    reload: impl FnMut() -> Result<ServiceRelaunch, InstallerError>,
-) -> InstallerError {
-    if let Err(error) = transaction.rollback() {
-        return InstallerError::Update {
-            reason: format!("{original}; managed component rollback also failed: {error}"),
-        };
-    }
-
-    if restore_registered_daemon && let Err(error) = restore_daemon_after_rollback(reload) {
-        return InstallerError::Update {
-            reason: format!(
-                "{original}; previous binaries were restored, but the daemon service could not be restored: {error}"
-            ),
-        };
-    }
-    original
-}
-
-pub fn restore_daemon_after_rollback<Relaunch>(mut relaunch: Relaunch) -> Result<(), InstallerError>
-where
-    Relaunch: FnMut() -> Result<ServiceRelaunch, InstallerError>,
-{
-    match relaunch()? {
-        ServiceRelaunch::Restarted { .. } => Ok(()),
-        ServiceRelaunch::NotRegistered => Err(InstallerError::Update {
-            reason: "the previously registered daemon service is no longer registered".to_string(),
-        }),
-    }
+    let message = match status()? {
+        ServiceStatus::Running { pid } => {
+            format!("Running (PID {pid}); daemon artifact unchanged, so no restart was needed")
+        }
+        ServiceStatus::Loaded { last_exit_status } => format!(
+            "Loaded but not running (last exit status: {last_exit_status}); daemon artifact unchanged, so no restart was needed"
+        ),
+        ServiceStatus::NotLoaded => {
+            "Not loaded; daemon artifact unchanged and no service lifecycle change requested"
+                .to_string()
+        }
+    };
+    Ok(DaemonLifecycleOutcome { message })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use crate::rollback::fake::{Fake, Installation, Service, plan, release};
 
-    #[test]
-    fn unchanged_daemon_reports_status_without_relaunching_service() {
-        let relaunch_calls = Cell::new(0);
-        let status_calls = Cell::new(0);
-
-        let outcome = reconcile_daemon_service(
-            false,
-            true,
-            || {
-                relaunch_calls.set(relaunch_calls.get() + 1);
-                Ok(ServiceRelaunch::Restarted { pid: 99 })
-            },
-            || {
-                status_calls.set(status_calls.get() + 1);
-                Ok(ServiceStatus::Running { pid: 42 })
-            },
-        )
-        .unwrap();
-
-        assert_eq!(relaunch_calls.get(), 0);
-        assert_eq!(status_calls.get(), 1);
-        assert_eq!(
-            outcome,
-            DaemonLifecycleOutcome {
-                message: "Running (PID 42); daemon artifact unchanged, so no restart was needed"
-                    .to_string(),
-                restarted: false,
-            }
-        );
+    fn context(dir: &Path, releases: ReleasePlan) -> ApprovedUpdateContext {
+        ApprovedUpdateContext {
+            journal_root: dir.join("journal"),
+            trace_path: None,
+            trace_scenario: "ok".to_string(),
+            daemon_changed: true,
+            daemon_was_registered: true,
+            releases,
+            #[cfg(feature = "fault-injection")]
+            journal_observer: None,
+        }
     }
 
-    #[test]
-    fn changed_daemon_does_not_start_unregistered_service() {
-        let outcome = reconcile_daemon_service(
-            true,
-            false,
-            || panic!("unexpected relaunch"),
-            || panic!("unexpected status"),
-        )
-        .unwrap();
-        assert!(!outcome.restarted);
-        assert!(outcome.message.contains("unregistered or disabled"));
+    /// Run one update, returning its error text and the journal it left.
+    fn update(
+        ctx: &ApprovedUpdateContext,
+        installation: &Installation,
+        fake: &Fake,
+        install_gui: impl FnMut() -> Result<(), InstallerError>,
+    ) -> (Result<(), InstallerError>, Option<DurableJournalRecord>) {
+        let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build"));
+        let mut callbacks = ApprovedUpdateCallbacks {
+            prepare_binaries: Box::new(|| installation.prepare()),
+            verify_links: Box::new(|| Ok(())),
+            daemon: fake.callbacks(),
+            query_service_status: Box::new(|| Ok(ServiceStatus::Running { pid: 42 })),
+            install_gui: Box::new(install_gui),
+            on_progress: Box::new(|_| {}),
+        };
+        let outcome = execute_approved_update_transaction(ctx, &mut result, &mut callbacks);
+        let journal = UpdateJournalStore::open(&ctx.journal_root)
+            .unwrap()
+            .load()
+            .unwrap();
+        (outcome.map(drop), journal)
     }
 
-    #[test]
-    fn changed_daemon_relaunches_registered_service_and_reports_healthy_pid() {
-        let relaunch_calls = Cell::new(0);
-
-        let outcome = reconcile_daemon_service(
-            true,
-            true,
-            || {
-                relaunch_calls.set(relaunch_calls.get() + 1);
-                Ok(ServiceRelaunch::Restarted { pid: 73 })
-            },
-            || Ok(ServiceStatus::NotLoaded),
-        )
-        .unwrap();
-
-        assert_eq!(relaunch_calls.get(), 1);
-        assert_eq!(
-            outcome,
-            DaemonLifecycleOutcome {
-                message:
-                    "Managed daemon changed; registered service relaunched and healthy (PID 73)"
-                        .to_string(),
-                restarted: true,
-            }
-        );
+    fn gui_failure() -> Result<(), InstallerError> {
+        Err(InstallerError::Update {
+            reason: "GUI install failed".to_string(),
+        })
     }
 
-    #[test]
-    fn registered_service_disappearing_during_update_is_a_transaction_failure() {
-        let error = reconcile_daemon_service(
-            true,
-            true,
-            || Ok(ServiceRelaunch::NotRegistered),
-            || Ok(ServiceStatus::NotLoaded),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error.to_string(),
-            "Daemon service registration disappeared before relaunch; no unregistered service was started"
-        );
-    }
-
-    #[test]
-    fn daemon_relaunch_failure_is_exposed_to_update_transaction() {
-        let error = reconcile_daemon_service(
-            true,
-            true,
-            || {
-                Err(InstallerError::ServiceHealth {
-                    reason: "still inactive".to_string(),
-                })
-            },
-            || Ok(ServiceStatus::NotLoaded),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error.to_string(),
-            "Updated daemon service could not be relaunched: Daemon service did not become healthy after relaunch: still inactive"
-        );
-    }
-
-    #[test]
-    fn rollback_relaunch_requires_previously_registered_service_to_return() {
-        assert!(
-            restore_daemon_after_rollback(|| Ok(ServiceRelaunch::Restarted { pid: 7 })).is_ok()
-        );
-        let error =
-            restore_daemon_after_rollback(|| Ok(ServiceRelaunch::NotRegistered)).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "the previously registered daemon service is no longer registered"
-        );
-    }
-
-    #[test]
-    fn startup_without_registered_replacement_leaves_the_service_alone() {
-        let transaction = BinaryTransaction::activate(&[]).unwrap();
-        finish_startup_refresh(transaction, false, || panic!("unexpected reload")).unwrap();
-    }
-
-    #[test]
-    fn gui_install_failure_reloads_the_restored_daemon_after_successful_activation() {
-        let transaction = BinaryTransaction::activate(&[]).unwrap();
-        let mut pids = [73, 91].into_iter();
-        let result = finish_activation(
-            transaction,
-            true,
-            true,
-            || {
-                Ok(ServiceRelaunch::Restarted {
-                    pid: pids.next().unwrap(),
-                })
-            },
-            |lifecycle| {
-                assert!(lifecycle.restarted);
-                Err(InstallerError::Update {
-                    reason: "GUI install failed".to_string(),
-                })
-            },
-        );
-
-        assert_eq!(result.unwrap_err().to_string(), "GUI install failed");
-        assert_eq!(pids.len(), 0);
-    }
-
-    #[test]
-    fn startup_and_updater_restore_service_after_replacement_rejection() {
-        for startup in [true, false] {
-            for rollback_healthy in [true, false] {
-                let transaction = BinaryTransaction::activate(&[]).unwrap();
-                let mut attempts = 0;
-                let reload = || {
-                    attempts += 1;
-                    match attempts {
-                        1 => Err(InstallerError::ServiceHealth {
-                            reason: "launch constraint violation".into(),
-                        }),
-                        2 if rollback_healthy => Ok(ServiceRelaunch::Restarted { pid: 73 }),
-                        2 => Err(InstallerError::ServiceHealth {
-                            reason: "rollback handshake failed".into(),
-                        }),
-                        _ => panic!("unexpected retry"),
-                    }
-                };
-
-                let result = if startup {
-                    finish_startup_refresh(transaction, true, reload)
-                } else {
-                    finish_activation(transaction, true, true, reload, |_| {
-                        panic!("GUI install before readiness")
-                    })
-                };
-
-                let error = result.unwrap_err().to_string();
-                assert_eq!(attempts, 2);
-                assert!(error.contains("launch constraint violation"));
-                assert_eq!(
-                    error.contains("rollback handshake failed"),
-                    !rollback_healthy
-                );
-            }
+    fn at_schema(schema: u32) -> Service {
+        Service {
+            stored: Some(schema),
+            ..Service::default()
         }
     }
 
     #[test]
-    fn startup_refresh_with_unloaded_plist_drains_detached_daemon_and_bootstraps_launchd() {
-        use std::cell::RefCell;
-
-        let dir = tempfile::tempdir().unwrap();
-        let lock_path = dir.path().join(DAEMON_HOST_LOCK_FILENAME);
-        let detached_lock = File::create(&lock_path).unwrap();
-        fs2::FileExt::try_lock_exclusive(&detached_lock).unwrap();
-        assert!(!host_lock_is_free(&lock_path).unwrap());
-
-        let transaction = BinaryTransaction::activate(&[]).unwrap();
-        let mut detached_lock = Some(detached_lock);
-        let mut detached_alive = true;
-        let mut polls_after_sigterm = 0usize;
-        let events: RefCell<Vec<&str>> = RefCell::new(Vec::new());
-
-        finish_startup_refresh_with_drain(
-            transaction,
-            StartupDaemonRegistration::InstalledUnloaded,
-            || {
-                drain_detached_daemon_with(
-                    || host_lock_is_free(&lock_path),
-                    || {
-                        events.borrow_mut().push("identify");
-                        Ok(4242)
-                    },
-                    |pid| {
-                        assert_eq!(pid, 4242);
-                        events.borrow_mut().push("sigterm");
-                        Ok(())
-                    },
-                    |pid| {
-                        assert_eq!(pid, 4242);
-                        polls_after_sigterm += 1;
-                        if polls_after_sigterm >= 3 {
-                            detached_alive = false;
-                            if let Some(lock) = detached_lock.take() {
-                                let _ = fs2::FileExt::unlock(&lock);
-                                drop(lock);
-                            }
-                        }
-                        detached_alive
-                    },
-                    || {},
-                )
-            },
-            || {
-                assert!(
-                    host_lock_is_free(&lock_path).unwrap(),
-                    "host lock must be free before launchd bootstraps the new daemon"
-                );
-                events.borrow_mut().push("bootstrap_and_handshake");
-                Ok(ServiceRelaunch::Restarted { pid: 9001 })
-            },
-        )
-        .expect("startup refresh should drain detached daemon and bootstrap launchd");
-
+    fn an_untouched_daemon_is_described_without_a_restart() {
+        let unchanged =
+            describe_untouched_daemon(false, || Ok(ServiceStatus::Running { pid: 42 })).unwrap();
         assert_eq!(
-            *events.borrow(),
-            vec!["identify", "sigterm", "bootstrap_and_handshake"]
+            unchanged.message,
+            "Running (PID 42); daemon artifact unchanged, so no restart was needed"
         );
-        assert!(host_lock_is_free(&lock_path).unwrap());
-    }
-
-    #[test]
-    fn startup_refresh_refuses_to_stop_unidentified_lock_holder_and_never_bootstraps() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock_path = dir.path().join(DAEMON_HOST_LOCK_FILENAME);
-        let unknown_lock = File::create(&lock_path).unwrap();
-        fs2::FileExt::try_lock_exclusive(&unknown_lock).unwrap();
-
-        let transaction = BinaryTransaction::activate(&[]).unwrap();
-        let error = finish_startup_refresh_with_drain(
-            transaction,
-            StartupDaemonRegistration::InstalledUnloaded,
-            || {
-                drain_detached_daemon_with(
-                    || host_lock_is_free(&lock_path),
-                    || {
-                        Err(InstallerError::ServiceHealth {
-                            reason: "Refusing to stop unidentified process".into(),
-                        })
-                    },
-                    |_| panic!("must never signal an unidentified process"),
-                    |_| true,
-                    || {},
-                )
-            },
-            || panic!("must not bootstrap when detached drain failed"),
-        )
-        .expect_err("unidentified lock holder must abort startup refresh");
-
-        assert!(error.to_string().contains("unidentified process"));
-    }
-
-    #[test]
-    fn update_fails_and_restores_previous_binaries_when_old_daemon_never_exits() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = ApprovedUpdateContext {
-            journal_root: dir.path().join("journal"),
-            trace_path: None,
-            trace_scenario: "rollback".to_string(),
-            daemon_changed: true,
-            daemon_was_registered: true,
-        };
-        let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build-99"));
-        let mut bootstrap_calls = 0usize;
-        let mut callbacks = ApprovedUpdateCallbacks {
-            activate_binaries: Box::new(|| BinaryTransaction::activate(&[])),
-            verify_links: Box::new(|| Ok(())),
-            drain_detached_daemon: Box::new(|| Ok(())),
-            reload_daemon: Box::new(|| {
-                // Simulate Registration::reload timing out while waiting for launchd to unload:
-                // bootstrap is never invoked, so no second daemon is started.
-                Err(InstallerError::ServiceHealth {
-                    reason: "Timed out waiting for launchd to unload com.vertebrae.daemon after bootout; the old daemon did not exit in time".into(),
-                })
-            }),
-            query_service_status: Box::new(|| Ok(ServiceStatus::Running { pid: 100 })),
-            install_gui: Box::new(|| {
-                bootstrap_calls += 1;
-                panic!("GUI must not install when old daemon never exited")
-            }),
-            on_progress: Box::new(|_| {}),
-        };
-
-        let error = execute_approved_update_transaction(&ctx, &mut result, &mut callbacks)
-            .expect_err("update must fail when old daemon never exits");
-        drop(callbacks);
-
-        assert_eq!(bootstrap_calls, 0);
-        assert!(
-            error
-                .to_string()
-                .contains("Timed out waiting for launchd to unload"),
-            "unexpected error: {error}"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("rollback did not reach a verified healthy daemon"),
-            "expected actionable rollback note: {error}"
-        );
+        let unregistered = describe_untouched_daemon(true, || panic!("unexpected status")).unwrap();
+        assert!(unregistered.message.contains("unregistered or disabled"));
     }
 
     #[test]
     #[serial_test::serial]
-    fn startup_refresh_and_timeout_rollback_preserve_exact_binary_on_disk() {
-        struct HomeGuard {
-            _dir: tempfile::TempDir,
-            prev: Option<std::ffi::OsString>,
+    fn an_old_app_finishes_with_a_daemon_of_a_newer_protocol_and_schema() {
+        for new in [(4, 9), (3, 11), (4, 11)] {
+            let installation = Installation::new();
+            let ctx = context(installation.path(), plan((3, 9), new));
+            let fake = Fake::new(at_schema(9));
+            let (outcome, journal) = update(&ctx, &installation, &fake, || Ok(()));
+            outcome.unwrap();
+            assert_eq!(installation.installed(), "new");
+            assert_eq!(fake.service.borrow().events, ["drain", "start 2.0.0"]);
+            let journal = journal.unwrap();
+            assert_eq!(journal.journal, UpdatePhase::Reserved);
+            assert_eq!(journal.target, Some(ctx.releases.target));
         }
-        impl HomeGuard {
-            fn new() -> Self {
-                let dir = tempfile::tempdir().unwrap();
-                let prev = std::env::var_os("HOME");
-                // SAFETY: serialized via serial_test::serial.
-                unsafe { std::env::set_var("HOME", dir.path()) };
-                Self { _dir: dir, prev }
-            }
-        }
-        impl Drop for HomeGuard {
-            fn drop(&mut self) {
-                match &self.prev {
-                    Some(v) => unsafe { std::env::set_var("HOME", v) },
-                    None => unsafe { std::env::remove_var("HOME") },
-                }
-            }
-        }
+    }
 
-        let _home = HomeGuard::new();
-        let src_dir = tempfile::tempdir().unwrap();
-        let old_src = src_dir.path().join("vtb-daemon-old");
-        let new_src = src_dir.path().join("vtb-daemon-new");
-        fs::write(&old_src, b"old-daemon-v1").unwrap();
-        fs::write(&new_src, b"new-daemon-v2").unwrap();
+    #[test]
+    #[serial_test::serial]
+    fn a_release_that_cannot_open_the_store_changes_nothing() {
+        let installation = Installation::new();
+        let ctx = context(installation.path(), plan((3, 9), (3, 11)));
+        let fake = Fake::new(at_schema(12));
+        let (outcome, journal) = update(&ctx, &installation, &fake, || panic!("GUI installed"));
+        let error = outcome.unwrap_err().to_string();
+        assert!(error.contains("Nothing was changed"), "{error}");
+        assert_eq!(installation.installed(), "old");
+        assert!(journal.is_none());
+        assert!(fake.service.borrow().events.is_empty());
+    }
 
-        let staged = crate::install_binary(crate::DAEMON_BIN, &old_src).unwrap();
-        assert_eq!(fs::read(&staged).unwrap(), b"old-daemon-v1");
+    #[test]
+    #[serial_test::serial]
+    fn a_failed_app_install_goes_back_only_while_the_old_daemon_still_fits() {
+        // Protocol-only: the store did not change.
+        let installation = Installation::new();
+        let ctx = context(installation.path(), plan((3, 11), (4, 11)));
+        let fake = Fake::new(at_schema(11));
+        let (outcome, journal) = update(&ctx, &installation, &fake, gui_failure);
+        assert_eq!(outcome.unwrap_err().to_string(), "GUI install failed");
+        assert_eq!(installation.installed(), "old");
+        assert_eq!(journal.unwrap().journal, UpdatePhase::Rolled);
+        assert_eq!(fake.service.borrow().running.as_deref(), Some("1.0.0"));
+        drop(installation);
 
-        // Failure case: detached daemon never exits -> previous binary is restored and no bootstrap runs.
-        let lock_path = crate::data_dir().unwrap().join(DAEMON_HOST_LOCK_FILENAME);
-        let held_lock = File::create(&lock_path).unwrap();
-        fs2::FileExt::try_lock_exclusive(&held_lock).unwrap();
+        // The new daemon migrated: it stays, and the same release resumes.
+        let installation = Installation::new();
+        let mut ctx = context(installation.path(), plan((3, 9), (3, 11)));
+        let fake = Fake::new(at_schema(9));
+        let (outcome, journal) = update(&ctx, &installation, &fake, gui_failure);
+        assert!(matches!(outcome, Err(InstallerError::UpdateHeld { .. })));
+        assert_eq!(installation.installed(), "new");
+        assert_eq!(fake.service.borrow().running.as_deref(), Some("2.0.0"));
+        assert_eq!(fake.service.borrow().events, ["drain", "start 2.0.0"]);
+        let journal = journal.unwrap();
+        assert_eq!(journal.journal, UpdatePhase::Installed);
+        assert_eq!(journal.target, Some(ctx.releases.target.clone()));
+        assert!(journal.held.unwrap().contains("schema 11"));
 
-        let tx_fail = BinaryTransaction::activate(&[(crate::DAEMON_BIN, &new_src)]).unwrap();
-        assert_eq!(fs::read(&staged).unwrap(), b"new-daemon-v2");
-        let err = finish_startup_refresh_with_drain(
-            tx_fail,
-            StartupDaemonRegistration::InstalledUnloaded,
-            || {
-                drain_detached_daemon_with(
-                    || host_lock_is_free(&lock_path),
-                    || Ok(7777),
-                    |_| Ok(()),
-                    |_| true,
-                    || {},
-                )
-            },
-            || panic!("must not bootstrap when detached daemon never exited"),
-        )
-        .expect_err("drain timeout must fail and roll back");
-        assert!(err.to_string().contains("Timed out waiting for detached"));
-        assert_eq!(
-            fs::read(&staged).unwrap(),
-            b"old-daemon-v1",
-            "previous binary must be restored after drain timeout"
-        );
+        ctx.releases.previous = Some(ctx.releases.target.clone());
+        ctx.daemon_changed = false;
+        // Failing again keeps the update, although the daemon did not change.
+        let (outcome, journal) = update(&ctx, &installation, &fake, gui_failure);
+        assert!(matches!(outcome, Err(InstallerError::UpdateHeld { .. })));
+        assert_eq!(journal.unwrap().journal, UpdatePhase::Installed);
+        let (outcome, journal) = update(&ctx, &installation, &fake, || Ok(()));
+        outcome.unwrap();
+        assert_eq!(journal.unwrap().journal, UpdatePhase::Reserved);
+        assert_eq!(fake.service.borrow().events, ["drain", "start 2.0.0"]);
+    }
 
-        // Success case: detached daemon exits and releases lock -> new binary committed and launchd owns it.
-        let mut held_lock = Some(held_lock);
-        let alive = Cell::new(true);
-        let tx_ok = BinaryTransaction::activate(&[(crate::DAEMON_BIN, &new_src)]).unwrap();
-        let mut launchd_pid = None;
-        finish_startup_refresh_with_drain(
-            tx_ok,
-            StartupDaemonRegistration::InstalledUnloaded,
-            || {
-                drain_detached_daemon_with(
-                    || host_lock_is_free(&lock_path),
-                    || Ok(7777),
-                    |_| {
-                        alive.set(false);
-                        if let Some(lock) = held_lock.take() {
-                            let _ = fs2::FileExt::unlock(&lock);
-                        }
-                        Ok(())
-                    },
-                    |_| alive.get(),
-                    || {},
-                )
-            },
-            || {
-                assert!(host_lock_is_free(&lock_path).unwrap());
-                launchd_pid = Some(9090);
-                Ok(ServiceRelaunch::Restarted { pid: 9090 })
-            },
-        )
-        .expect("startup refresh should commit new binary and bootstrap launchd");
+    #[test]
+    #[serial_test::serial]
+    fn a_daemon_that_never_becomes_ready_is_held_after_two_tries() {
+        let installation = Installation::new();
+        let ctx = context(installation.path(), plan((3, 9), (3, 11)));
+        let fake = Fake::new(Service {
+            broken: vec!["2.0.0"],
+            ..at_schema(9)
+        });
+        let (outcome, journal) = update(&ctx, &installation, &fake, || {
+            panic!("GUI before readiness")
+        });
+        assert!(matches!(outcome, Err(InstallerError::UpdateHeld { .. })));
+        assert_eq!(installation.installed(), "new");
+        let journal = journal.unwrap();
+        assert_eq!(journal.journal, UpdatePhase::Installed);
+        assert_eq!(journal.tries, MAX_REPAIR_TRIES);
+    }
 
-        assert_eq!(launchd_pid, Some(9090));
-        assert_eq!(fs::read(&staged).unwrap(), b"new-daemon-v2");
+    #[test]
+    #[serial_test::serial]
+    fn a_previous_daemon_that_does_not_start_again_needs_manual_recovery() {
+        let installation = Installation::new();
+        let ctx = context(installation.path(), plan((3, 11), (3, 11)));
+        let fake = Fake::new(Service {
+            rejected: vec!["2.0.0", "1.0.0"],
+            ..at_schema(11)
+        });
+        let (outcome, journal) = update(&ctx, &installation, &fake, || {
+            panic!("GUI before readiness")
+        });
+        let error = outcome.unwrap_err().to_string();
+        assert!(error.contains("requires manual recovery"), "{error}");
+        assert_eq!(installation.installed(), "old");
+        assert_eq!(journal.unwrap().journal, UpdatePhase::Manual);
     }
 
     #[test]
     #[serial_test::serial]
     fn drain_failure_rolls_back_activated_binaries_and_leaves_terminal_journal() {
-        struct HomeGuard {
-            _dir: tempfile::TempDir,
-            prev: Option<std::ffi::OsString>,
-        }
-        impl HomeGuard {
-            fn new() -> Self {
-                let dir = tempfile::tempdir().unwrap();
-                let prev = std::env::var_os("HOME");
-                // SAFETY: serialized via serial_test::serial.
-                unsafe { std::env::set_var("HOME", dir.path()) };
-                Self { _dir: dir, prev }
-            }
-        }
-        impl Drop for HomeGuard {
-            fn drop(&mut self) {
-                match &self.prev {
-                    Some(v) => unsafe { std::env::set_var("HOME", v) },
-                    None => unsafe { std::env::remove_var("HOME") },
-                }
-            }
-        }
-
-        let _home = HomeGuard::new();
-        let src_dir = tempfile::tempdir().unwrap();
-        let old_src = src_dir.path().join("vtb-daemon-old");
-        let new_src = src_dir.path().join("vtb-daemon-new");
-        fs::write(&old_src, b"old-daemon-v1").unwrap();
-        fs::write(&new_src, b"new-daemon-v2").unwrap();
-        let staged = crate::install_binary(crate::DAEMON_BIN, &old_src).unwrap();
-
-        let journal_root = src_dir.path().join("journal");
-        let ctx = ApprovedUpdateContext {
-            journal_root: journal_root.clone(),
-            trace_path: None,
-            trace_scenario: "rollback".to_string(),
-            daemon_changed: true,
-            daemon_was_registered: true,
-        };
-        let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build-1"));
-        let mut callbacks = ApprovedUpdateCallbacks {
-            activate_binaries: Box::new(|| {
-                BinaryTransaction::activate(&[(crate::DAEMON_BIN, &new_src)])
-            }),
-            verify_links: Box::new(|| Ok(())),
-            drain_detached_daemon: Box::new(|| {
-                Err(InstallerError::ServiceHealth {
-                    reason: "unidentified lock holder".to_string(),
-                })
-            }),
-            reload_daemon: Box::new(|| panic!("must not reload after drain failure")),
-            query_service_status: Box::new(|| Ok(ServiceStatus::NotLoaded)),
-            install_gui: Box::new(|| panic!("must not install GUI after drain failure")),
-            on_progress: Box::new(|_| {}),
-        };
-
-        let error = execute_approved_update_transaction(&ctx, &mut result, &mut callbacks)
-            .expect_err("drain failure must fail the update");
-        drop(callbacks);
-
-        assert!(error.to_string().contains("unidentified lock holder"));
-        assert!(
-            error
-                .to_string()
-                .contains("previous binaries were restored")
-        );
-        assert_eq!(
-            fs::read(&staged).unwrap(),
-            b"old-daemon-v1",
-            "drain failure must restore previous binaries on disk"
-        );
-        let persisted = UpdateJournalStore::open(&journal_root)
-            .unwrap()
-            .load()
-            .unwrap()
-            .unwrap();
+        let installation = Installation::new();
+        let ctx = context(installation.path(), plan((3, 9), (3, 11)));
+        let fake = Fake::new(Service {
+            drain_error: Some("unidentified lock holder"),
+            ..at_schema(9)
+        });
+        let (outcome, journal) = update(&ctx, &installation, &fake, || {
+            panic!("GUI after drain failure")
+        });
+        let error = outcome.unwrap_err().to_string();
+        assert!(error.contains("unidentified lock holder"), "{error}");
+        assert!(error.contains("previous binaries were restored"), "{error}");
+        assert_eq!(installation.installed(), "old");
+        assert_eq!(fake.service.borrow().events, ["drain"]);
+        let persisted = journal.unwrap();
         assert_eq!(persisted.journal, UpdatePhase::Rolled);
         assert_eq!(persisted.installed, 0);
         assert_eq!(persisted.expected_version.as_deref(), Some("2.0.0"));
     }
 
     #[test]
-    fn post_restart_reconciliation_uses_persisted_expected_version_when_omitted() {
-        let dir = tempfile::tempdir().unwrap();
-        let journal_root = dir.path().join("journal");
-        let store = UpdateJournalStore::open(&journal_root).unwrap();
-        let mut record = DurableJournalRecord::new("tx-persisted-ver");
-        record.journal = UpdatePhase::Launched;
-        record.launches = 1;
-        record.expected_version = Some("0.2.0".to_string());
-        store.persist(&record).unwrap();
+    #[serial_test::serial]
+    fn unchanged_or_unregistered_daemon_is_neither_drained_nor_started() {
+        for (daemon_changed, daemon_was_registered) in
+            [(false, true), (true, false), (false, false)]
+        {
+            let installation = Installation::new();
+            let mut ctx = context(installation.path(), plan((3, 11), (3, 11)));
+            ctx.daemon_changed = daemon_changed;
+            ctx.daemon_was_registered = daemon_was_registered;
+            let fake = Fake::new(at_schema(11));
+            let (outcome, journal) = update(&ctx, &installation, &fake, || Ok(()));
+            outcome.unwrap();
+            assert!(fake.service.borrow().events.is_empty());
+            assert_eq!(journal.unwrap().journal, UpdatePhase::Reserved);
+        }
+    }
 
-        let notice = reconcile_post_restart_journal(&journal_root, "0.1.0", None, true, true)
-            .unwrap()
-            .expect("persisted expected_version must detect stale GUI");
-        assert_eq!(notice.phase, "manual");
-        assert!(notice.message.contains("expected GUI version 0.2.0"));
-        assert!(notice.message.contains("started on 0.1.0"));
-        assert_eq!(store.load().unwrap().unwrap().journal, UpdatePhase::Manual);
+    #[test]
+    fn a_detached_daemon_is_drained_only_once_identified_and_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join(DAEMON_HOST_LOCK_FILENAME);
+        let hold = || {
+            let lock = File::create(&lock_path).unwrap();
+            fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+            lock
+        };
+
+        let mut lock = Some(hold());
+        let mut polls = 0;
+        drain_detached_daemon_with(
+            || host_lock_is_free(&lock_path),
+            || Ok(4242),
+            |pid| {
+                assert_eq!(pid, 4242);
+                Ok(())
+            },
+            |_| {
+                polls += 1;
+                if polls >= 3 {
+                    lock = None;
+                }
+                polls < 3
+            },
+            || {},
+        )
+        .unwrap();
+        assert!(host_lock_is_free(&lock_path).unwrap());
+
+        let _lock = hold();
+        let unidentified = drain_detached_daemon_with(
+            || host_lock_is_free(&lock_path),
+            || {
+                Err(InstallerError::ServiceHealth {
+                    reason: "unidentified process".into(),
+                })
+            },
+            |_| panic!("must never signal an unidentified process"),
+            |_| true,
+            || {},
+        );
+        assert!(
+            unidentified
+                .unwrap_err()
+                .to_string()
+                .contains("unidentified")
+        );
+        let stuck = drain_detached_daemon_with(
+            || host_lock_is_free(&lock_path),
+            || Ok(7777),
+            |_| Ok(()),
+            |_| true,
+            || {},
+        );
+        let error = stuck.unwrap_err().to_string();
+        assert!(error.contains("Timed out waiting for detached"), "{error}");
     }
 
     #[test]
@@ -2316,100 +2133,110 @@ mod tests {
         assert_eq!(persisted.launches, 1);
     }
 
+    fn journal(phase: UpdatePhase, target: Option<DaemonRelease>) -> DurableJournalRecord {
+        let mut record = DurableJournalRecord::new("tx");
+        record.journal = phase;
+        record.target = target;
+        record.expected_version = Some("2.0.0".to_string());
+        record
+    }
+
+    /// Restart as `version` and return the notice with the journal left behind.
+    fn restart_app(
+        record: &DurableJournalRecord,
+        version: &str,
+        healthy: bool,
+        verify_daemon: impl FnOnce(&DaemonRelease) -> Result<(), String>,
+    ) -> (Option<UpdateRecoveryNotice>, DurableJournalRecord) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UpdateJournalStore::open(dir.path()).unwrap();
+        store.persist(record).unwrap();
+        let app = RestartedApp {
+            version: version.to_string(),
+            release: release(version, 3, 11),
+            workspace_restored: healthy,
+            ipc_connected: healthy,
+        };
+        let notice = reconcile_post_restart_journal(dir.path(), &app, None, verify_daemon).unwrap();
+        (notice, store.load().unwrap().unwrap())
+    }
+
     #[test]
-    fn post_restart_reconciliation_completes_on_verified_state_and_reports_recovery_on_faults() {
-        // Happy path: Launched + version match + workspace restored + IPC connected -> Done.
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let journal_root = dir.path().join("journal");
-            let store = UpdateJournalStore::open(&journal_root).unwrap();
-            let mut record = DurableJournalRecord::new("tx-ok");
-            record.journal = UpdatePhase::Launched;
-            record.launches = 1;
-            store.persist(&record).unwrap();
-
-            let notice =
-                reconcile_post_restart_journal(&journal_root, "0.2.0", Some("0.2.0"), true, true)
-                    .unwrap();
+    fn a_restarted_app_finishes_only_with_the_target_daemon() {
+        let target = release("2.0.0", 3, 11);
+        for phase in [UpdatePhase::Launched, UpdatePhase::Installed] {
+            let mut record = journal(phase, Some(target.clone()));
+            record.held = Some("the app was not replaced".to_string());
+            let (notice, left) = restart_app(&record, "2.0.0", true, |expected| {
+                assert_eq!(*expected, target);
+                Ok(())
+            });
             assert!(notice.is_none());
-            assert_eq!(store.load().unwrap().unwrap().journal, UpdatePhase::Done);
-        }
+            assert_eq!(left.journal, UpdatePhase::Done);
+            assert_eq!(left.held, None);
 
-        // Version mismatch -> Manual with actionable recovery steps.
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let journal_root = dir.path().join("journal");
-            let store = UpdateJournalStore::open(&journal_root).unwrap();
-            let mut record = DurableJournalRecord::new("tx-stale-gui");
-            record.journal = UpdatePhase::Launched;
-            record.launches = 1;
-            store.persist(&record).unwrap();
-
-            let notice =
-                reconcile_post_restart_journal(&journal_root, "0.1.0", Some("0.2.0"), true, true)
-                    .unwrap()
-                    .expect("version mismatch must return recovery notice");
-            assert_eq!(notice.phase, "manual");
-            assert!(notice.message.contains("expected GUI version 0.2.0"));
-            assert!(!notice.recovery_steps.is_empty());
-            assert_eq!(store.load().unwrap().unwrap().journal, UpdatePhase::Manual);
-        }
-
-        // Interrupted restart (stuck in Reserved) -> Manual + ambiguous without restart loop.
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let journal_root = dir.path().join("journal");
-            let store = UpdateJournalStore::open(&journal_root).unwrap();
-            let mut record = DurableJournalRecord::new("tx-interrupted");
-            record.journal = UpdatePhase::Reserved;
-            record.launches = 0;
-            store.persist(&record).unwrap();
-
-            let notice =
-                reconcile_post_restart_journal(&journal_root, "0.2.0", Some("0.2.0"), true, true)
-                    .unwrap()
-                    .expect("interrupted restart must return recovery notice");
-            assert_eq!(notice.phase, "manual");
-            assert!(notice.message.contains("interrupted"));
-            let persisted = store.load().unwrap().unwrap();
-            assert_eq!(persisted.journal, UpdatePhase::Manual);
-            assert!(persisted.ambiguous);
-            assert!(
-                !consume_restart_reservation(&journal_root, Some("tx-interrupted")).unwrap(),
-                "interrupted restart must never authorize a second automatic relaunch"
-            );
+            // Not ready yet: the next start checks again.
+            let (notice, left) = restart_app(&record, "2.0.0", true, |_| {
+                Err("still migrating".to_string())
+            });
+            let notice = notice.unwrap();
+            assert!(notice.message.contains("still migrating"));
+            assert_eq!(left, record);
         }
     }
 
     #[test]
-    fn unchanged_or_unregistered_daemon_does_not_drain_detached_process() {
-        for (daemon_changed, daemon_was_registered) in
-            [(false, true), (true, false), (false, false)]
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let ctx = ApprovedUpdateContext {
-                journal_root: dir.path().join("journal"),
-                trace_path: None,
-                trace_scenario: "ok".to_string(),
-                daemon_changed,
-                daemon_was_registered,
-            };
-            let mut result = crate::manifest::empty_result("release", "2.0.0", Some("build-1"));
-            let mut callbacks = ApprovedUpdateCallbacks {
-                activate_binaries: Box::new(|| BinaryTransaction::activate(&[])),
-                verify_links: Box::new(|| Ok(())),
-                drain_detached_daemon: Box::new(|| {
-                    panic!("must not drain detached daemon when not replacing a registered daemon")
-                }),
-                reload_daemon: Box::new(|| panic!("must not reload daemon")),
-                query_service_status: Box::new(|| Ok(ServiceStatus::NotLoaded)),
-                install_gui: Box::new(|| Ok(())),
-                on_progress: Box::new(|_| {}),
-            };
-            let machine =
-                execute_approved_update_transaction(&ctx, &mut result, &mut callbacks).unwrap();
-            drop(callbacks);
-            assert_eq!(machine.phase(), UpdatePhase::Reserved);
+    fn a_legacy_journal_expects_the_daemon_released_with_the_app() {
+        let record = journal(UpdatePhase::Launched, None);
+        let (notice, left) = restart_app(&record, "2.0.0", true, |expected| {
+            assert_eq!(*expected, release("2.0.0", 3, 11));
+            Ok(())
+        });
+        assert!(notice.is_none());
+        assert_eq!(left.journal, UpdatePhase::Done);
+    }
+
+    #[test]
+    fn a_stale_app_or_a_lost_workspace_needs_manual_recovery() {
+        let target = Some(release("2.0.0", 3, 11));
+        for (version, healthy, expected) in [
+            (
+                "1.0.0",
+                true,
+                "expected GUI version 2.0.0 but started on 1.0.0",
+            ),
+            ("2.0.0", false, "workspace could not be restored"),
+        ] {
+            let record = journal(UpdatePhase::Launched, target.clone());
+            let (notice, left) = restart_app(&record, version, healthy, |_| {
+                panic!("the daemon does not matter yet")
+            });
+            let notice = notice.unwrap();
+            assert_eq!(notice.phase, "manual");
+            assert!(notice.message.contains(expected), "{}", notice.message);
+            assert!(!notice.recovery_steps.is_empty());
+            assert_eq!(left.journal, UpdatePhase::Manual);
         }
+    }
+
+    #[test]
+    fn an_interrupted_restart_is_never_repeated() {
+        let record = journal(UpdatePhase::Reserved, None);
+        let (notice, left) = restart_app(&record, "2.0.0", true, |_| panic!("not checked"));
+        assert!(notice.unwrap().message.contains("interrupted"));
+        assert_eq!(left.journal, UpdatePhase::Manual);
+        assert!(left.ambiguous);
+    }
+
+    #[test]
+    fn an_unfinished_update_asks_the_old_app_to_install_it_again() {
+        let mut record = journal(UpdatePhase::Installed, Some(release("2.0.0", 3, 11)));
+        record.held = Some("the chat store is at schema 11".to_string());
+        let (notice, left) = restart_app(&record, "1.0.0", true, |_| panic!("not checked"));
+        let notice = notice.unwrap();
+        assert!(notice.message.contains("2.0.0"));
+        assert!(notice.message.contains("schema 11"));
+        assert!(notice.recovery_steps[0].contains("Install the update again"));
+        assert_eq!(left, record);
     }
 }

@@ -22,7 +22,11 @@ use vertebrae_chat_runtime::{
 #[cfg(unix)]
 use vertebrae_chat_runtime::{
     PathAuthorizer, ProcessAncestryGuard, UdsChatRuntimeServer, UdsServerConfig, uds as chat_uds,
+    uds::ReadinessSource,
 };
+#[cfg(unix)]
+use vertebrae_installer::DaemonRelease;
+use vertebrae_installer::ReleaseIdentity;
 use vertebrae_sacrum_client::{VertebraeConfigFile, load_config_file};
 
 use crate::config::ProjectEntry;
@@ -190,6 +194,9 @@ pub struct LocalHost {
     review_events: broadcast::Sender<BranchReviewChanged>,
     manager: Arc<LocalChatSessionManager>,
     client: InProcessChatRuntimeClient,
+    store: Option<LocalChatStore>,
+    /// Set once the whole daemon serves local clients.
+    ready: Arc<OnceLock<ReleaseIdentity>>,
     #[cfg(unix)]
     ancestry_guard: ProcessAncestryGuard,
 }
@@ -232,6 +239,7 @@ impl LocalHost {
             .with_annotation_store(annotation_store)
             .with_store(store.clone());
         let mut host = Self::with_manager(Arc::new(manager));
+        host.store = Some(store.clone());
         let _ = deferred_sink.set(host.client.event_sink());
         let manager = Arc::clone(&host.manager);
         let end_conversation: EndConversation = Arc::new(move |id| {
@@ -292,6 +300,8 @@ impl LocalHost {
             review_events: broadcast::channel(EVENT_CAPACITY).0,
             manager,
             client,
+            store: None,
+            ready: Arc::new(OnceLock::new()),
             #[cfg(unix)]
             ancestry_guard: ProcessAncestryGuard::new(),
         }
@@ -329,6 +339,29 @@ impl LocalHost {
         &self.ancestry_guard
     }
 
+    /// Report this daemon as ready under `identity` to the updater's readiness
+    /// probe. Call it once every local endpoint is up.
+    pub fn mark_ready(&self, identity: ReleaseIdentity) {
+        let _ = self.ready.set(identity);
+    }
+
+    /// The release answered to the readiness probe, with the schema the open
+    /// store is really at.
+    #[cfg(unix)]
+    fn readiness(&self) -> ReadinessSource {
+        let ready = Arc::clone(&self.ready);
+        let store = self.store.clone();
+        Arc::new(move || {
+            let identity = ready.get().ok_or("vtb-daemon is still starting")?;
+            let store = store.as_ref().ok_or("vtb-daemon has no chat store")?;
+            let storage_schema = store.schema_version().map_err(|error| error.to_string())?;
+            Ok(DaemonRelease {
+                storage_schema,
+                ..DaemonRelease::current(identity.clone())
+            })
+        })
+    }
+
     /// Bind the per-user Unix domain socket server for `LocalHost` inside
     /// `<data_dir>/ipc/chat-runtime.sock` (`0o700` symlink-checked dir, `0o600` socket).
     #[cfg(unix)]
@@ -340,7 +373,8 @@ impl LocalHost {
         let socket_path = chat_uds::resolve_socket_path(data_dir);
         let config = UdsServerConfig::new(socket_path)
             .with_ancestry_guard(self.ancestry_guard.clone())
-            .with_path_authorizer(path_authorizer);
+            .with_path_authorizer(path_authorizer)
+            .with_readiness(self.readiness());
         let server = UdsChatRuntimeServer::bind(self.client.clone(), config)?;
         self.catalog_worker
             .get_or_init(|| self.client.spawn_catalog_worker());

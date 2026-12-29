@@ -1,12 +1,16 @@
 //! Thin Tauri bootstrap and OS-service adapter over
 //! [`vertebrae_installer::daemon_control`].
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
 use vertebrae_installer::daemon_control;
-use vertebrae_installer::ServiceRelaunch;
+use vertebrae_installer::{
+    DaemonCallbacks, DaemonRelease, InstallerError, StartupDaemonRegistration,
+};
 
 use crate::commands::CommandError;
 
@@ -93,40 +97,49 @@ pub async fn register_local_daemon() -> Result<LocalDaemonStatus, CommandError> 
     .await
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn replacement_reloader_for(
-    _registration: vertebrae_installer::StartupDaemonRegistration,
-) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
-    vertebrae_installer::relaunch_service_if_registered
+/// The release this app was built as, together with its bundled daemon.
+pub(crate) fn app_release() -> DaemonRelease {
+    DaemonRelease::current(vertebrae_installer::release_identity!())
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn replacement_reloader_for(
-    registration: vertebrae_installer::StartupDaemonRegistration,
-) -> impl FnMut() -> Result<ServiceRelaunch, vertebrae_installer::InstallerError> {
-    daemon_control::macos_replacement_reloader(registration, |pid| {
-        let data_dir = vertebrae_installer::data_dir().map_err(|e| e.to_string())?;
-        let path = vertebrae_installer::daemon_probe::resolve_socket_path(&data_dir);
-        vertebrae_installer::daemon_probe::probe_daemon(&path, pid, Duration::from_millis(500))
-            .map_err(|e| format!("{}: {e}", path.display()))
+/// Service control for replacing the daemon that `registration` describes.
+pub(crate) fn replacement_callbacks(
+    registration: StartupDaemonRegistration,
+) -> Result<DaemonCallbacks<'static>, InstallerError> {
+    let start = Rc::new(RefCell::new(daemon_control::ServiceReplacer::new(
+        registration,
+    )?));
+    let stop = Rc::clone(&start);
+    Ok(DaemonCallbacks {
+        drain_detached: if should_drain_detached(registration) {
+            Box::new(drain_detached_daemon_for_recovery)
+        } else {
+            Box::new(|| Ok(()))
+        },
+        start: Box::new(move |release| start.borrow_mut().start(release)),
+        stop: Box::new(move || stop.borrow_mut().stop()),
+        stored_schema: Box::new(|| {
+            vertebrae_installer::chat_store::stored_schema(&vertebrae_installer::data_dir()?)
+        }),
     })
 }
 
+fn should_drain_detached(registration: StartupDaemonRegistration) -> bool {
+    matches!(registration, StartupDaemonRegistration::InstalledUnloaded)
+}
+
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_installer::InstallerError>
-{
+fn drain_detached_daemon_for_recovery() -> Result<(), InstallerError> {
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn drain_detached_daemon_for_recovery() -> Result<(), vertebrae_installer::InstallerError>
-{
+fn drain_detached_daemon_for_recovery() -> Result<(), InstallerError> {
     let lock_path =
         vertebrae_installer::data_dir()?.join(vertebrae_installer::DAEMON_HOST_LOCK_FILENAME);
     vertebrae_installer::drain_detached_daemon_with(
         || vertebrae_installer::host_lock_is_free(&lock_path),
         || {
-            use vertebrae_installer::InstallerError;
             let socket_path = vertebrae_installer::daemon_probe::resolve_socket_path(
                 &vertebrae_installer::data_dir()?,
             );
@@ -153,7 +166,7 @@ pub fn get_local_server_connection() -> Result<LocalServerConnection, CommandErr
     daemon_control::read_local_server_connection().map_err(failure)
 }
 
-async fn run_blocking<T, F>(work: F) -> Result<T, CommandError>
+pub(crate) async fn run_blocking<T, F>(work: F) -> Result<T, CommandError>
 where
     F: FnOnce() -> Result<T, CommandError> + Send + 'static,
     T: Send + 'static,
@@ -166,6 +179,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vertebrae_installer::ServiceRelaunch;
+
+    #[test]
+    fn detached_daemon_drain_runs_only_for_installed_unloaded_registration() {
+        assert!(!should_drain_detached(
+            StartupDaemonRegistration::NotRegistered
+        ));
+        assert!(!should_drain_detached(StartupDaemonRegistration::Loaded));
+        assert!(should_drain_detached(
+            StartupDaemonRegistration::InstalledUnloaded
+        ));
+    }
 
     fn fake_daemon(dir: &Path, script: &str) -> PathBuf {
         vertebrae_test_executables::fake_executable(dir, "vtb-daemon", script).unwrap()

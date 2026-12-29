@@ -18,12 +18,15 @@ def check(label, config, violation=None, module="Recovery"):
              module + ".tla"], cwd=ROOT, stdout=subprocess.PIPE, text=True)
     data = json.loads(run.stdout.splitlines()[-1])
     expected = (12, "invariant", violation) if violation else (0, "ok", None)
-    if violation == "Progress":
+    if violation in ("Progress", "Completes"):
         expected = (13, "liveness", violation)
     if (run.returncode, data["status"], data.get("name")) != expected:
         raise RuntimeError(f"{label}: {run.returncode} {run.stdout[:800]}")
     print(label, data["distinct"], data.get("name", "ok"))
     if label == "volatile":
+        for step in data["trace"]:
+            print(step["state"]["s"])
+    if label == "legacy rollback 9 to 11":
         for step in data["trace"]:
             print(step["state"]["s"])
     if label == "incident":
@@ -40,3 +43,31 @@ for bug, invariant in {
     "skip": "Success", "unfair": "Progress",
 }.items():
     check(bug, CONFIG.replace('Bug = "none"', f'Bug = "{bug}"'), invariant)
+
+UPGRADE = (ROOT / "Upgrade.cfg").read_text()
+
+
+def upgrade(bug, only=None):
+    config = UPGRADE.replace('Bug = "none"', f'Bug = "{bug}"')
+    if only:
+        line = next(line for line in config.splitlines() if "Cases =" in line)
+        config = config.replace(line, f' Cases = {{"{only}"}}')
+    return config
+
+
+check("upgrade", UPGRADE, module="Upgrade")
+for case in ("same", "protocol", "schema", "both", "unknown"):
+    check(f"upgrade {case}", upgrade("none", case), module="Upgrade")
+# The updater before this protocol, without interruptions: it rejects the healthy
+# new daemon for its versions and starts the old one on the migrated store.
+INCIDENT = "\n".join(
+    "INVARIANTS NoIncident" if line.startswith("INVARIANTS") else line
+    for line in upgrade("legacy", "both").replace("Crashes = 2", "Crashes = 0").splitlines())
+check("legacy rollback 9 to 11", INCIDENT, "NoIncident", "Upgrade")
+check("legacy restore", upgrade("legacy"), "NoIncompatibleRestore", "Upgrade")
+for bug, invariant in {
+    "race": "NoIncompatibleRestore", "noguard": "NoIncompatibleRestore",
+    "skip": "NoUnverifiedTarget", "unlocked": "OneOwner", "forget": "TargetKept",
+    "unfair": "Completes",
+}.items():
+    check(f"upgrade {bug}", upgrade(bug), invariant, "Upgrade")

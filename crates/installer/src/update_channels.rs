@@ -176,9 +176,11 @@ pub mod http {
     use std::time::Duration;
 
     use crate::manifest::{
-        COMPONENT_ORDER, MAX_MANIFEST_BYTES, ReleaseManifest, UpdateComponentState,
-        UpdateTransactionResult, manifest_url, verify_artifact,
+        COMPONENT_ORDER, DAEMON_RELEASE_KEY, MAX_MANIFEST_BYTES, ReleaseManifest,
+        UpdateComponentState, UpdateTransactionResult, manifest_url, verify_artifact,
+        verify_daemon_release,
     };
+    use crate::release::DaemonRelease;
 
     use super::compact_log_value;
 
@@ -236,6 +238,16 @@ pub mod http {
         }
         serde_json::from_slice(&bytes)
             .map_err(|error| format!("Signed component manifest is invalid JSON: {error}"))
+    }
+
+    /// Download and authenticate the target daemon's release document.
+    pub async fn load_daemon_release(manifest: &ReleaseManifest) -> Result<DaemonRelease, String> {
+        let artifact = manifest
+            .components
+            .get(DAEMON_RELEASE_KEY)
+            .ok_or("Signed manifest has no daemon release metadata")?;
+        let bytes = download_bytes(&artifact.url).await?;
+        verify_daemon_release(manifest, &bytes).map_err(|error| error.to_string())
     }
 
     pub async fn download_and_verify_components(

@@ -72,8 +72,7 @@ checkpoint. The GUI slice includes its prerequisites.
   manual recovery and never replays the token. Restore can observe the three
   saved items in any order. Connect requires fresh IPC. Only matching managed
   daemon, GUI and installed versions, the full snapshot and IPC allow done.
-  Stale GUI requires manual recovery. These checks extend the current
-  finish_activation and finish_startup_refresh boundaries.
+  Stale GUI requires manual recovery.
 
 The retained volatile control follows Claim → Snapshot → prepared → Activate
 → installed → Drain → Budget → Repair → Probe → reserved → Launch → Reboot
@@ -106,3 +105,106 @@ cases, cross-release retries, and crashes after terminal acknowledgement are
 outside the bound. The proposed journal, atomic bundle selector, owner proof,
 quiescence, version probe, automatic restart and exact workspace restoration
 need implementation traces before any implementation-level claim.
+
+# Updates across versions
+
+Upgrade.tla covers what one attempt's journal does not: the app and the daemon
+have separate chat protocols and storage schemas, every migration commits on its
+own, and updates are retried across app restarts. See
+[update recovery](../../docs/update-recovery.md) for the behavior in words.
+
+## Incident
+
+The updater before this protocol verified the new daemon with the old app's
+chat `Hello`. On an update from protocol 2, schema 9 to protocol 3, schema 11,
+the healthy new daemon failed that check after migrating to 11, and the updater
+restored and started the schema 9 daemon without looking at the store. The
+`legacy rollback 9 to 11` control reproduces this without any crash: Approve,
+Apply, JournalInstalled, Unload, Boot, Migrate (10), Migrate (11), rejected
+probes until the retry budget ends, Check, Stop, Recheck, Restore, StartOld.
+The runner prints every state.
+
+## Results
+
+Distinct states with everystate 0.4.13; `python3 verification/updater/check.py`
+takes a few seconds.
+
+| Check | States | Result |
+| --- | ---: | --- |
+| upgrade (all cases and faults) | 61860 | ok |
+| same / protocol / schema / both / unknown | 14793 / 12661 / 12614 / 12614 / 9178 | ok |
+| legacy rollback 9 to 11 (no crashes) | 363 | NoIncident violated |
+| legacy (no proof, no guard, chat probe) | 8294 | NoIncompatibleRestore violated |
+| race (no second check after stopping) | 20833 | NoIncompatibleRestore violated |
+| noguard (startup refresh unguarded) | 8274 | NoIncompatibleRestore violated |
+| skip (any answer passes the probe) | 1924 | NoUnverifiedTarget violated |
+| unlocked (previous daemon started without stopping) | 11237 | OneOwner violated |
+| forget (a held update ends its journal) | 10602 | TargetKept violated |
+| unfair (no fairness) | 61860 | Completes violated |
+
+Counts of violated checks are the states explored when the check stopped.
+
+Checking the model found one more fault, now fixed: a startup refresh
+interrupted between installing the daemon and restarting it left the old daemon
+running for good, because the next start compared only files. `Refresh` and
+`install.rs` now also look at the daemon that runs.
+
+## Bounds and assumptions
+
+* Releases: `old` and `new`, with the versions of five cases. `same`,
+  `protocol` only, `schema` only, `both`, and `unknown`, where the old daemon
+  predates `release-info`. The schema moves 9, 10, 11.
+* Faults: none, one failed app install, app installs that always fail, a new
+  daemon that migrates but never becomes ready, and another process that keeps
+  the daemon lock and answers the probe.
+* At most two crashes of the updater or daemon, at any step, and two probe
+  timeouts while the daemon is still starting. Two service starts per attempt.
+  Attempts are not bounded.
+* Each action is atomic. Journal and binary replacement are atomic renames, and
+  SQLite commits a migration together with its `user_version`. Torn writes, disk
+  corruption, and a daemon started by hand past the host lock are outside.
+* The signed metadata is taken as true. Its verification is tested in
+  `manifest.rs`, `update.rs` and `scripts/publish-release-assets.test.mjs`.
+
+Safety holds without fairness. `Completes` says that without a lasting fault
+the update ends with the new app and a proven new daemon. It assumes that the
+app is reopened, the daemon and service manager make progress, the user approves
+again (strong fairness), and transient failures are finite as above. For app
+installs that always fail it assumes that the user takes the manual step.
+`Rests` says that a lasting daemon fault always returns to an app that can act,
+within two starts.
+
+## Actions and code
+
+| Action | Code |
+| --- | --- |
+| Approve, Apply, JournalInstalled | `execute_approved_update_transaction`, `ActiveUpdate::activate`, `BinaryTransaction::apply` |
+| Unload, Boot | `ServiceReplacer::start`, `macos/replacement.rs`, `linux.rs` |
+| Probe, Timeout | `probe_readiness`, `wait_until_ready`; the daemon answers in `uds/server.rs` |
+| Migrate, Ready | `schema::migrate_to`; `LocalHost::mark_ready` in the daemon's `main.rs` |
+| InstallGui, GuiFails, JournalReserved | `ActiveUpdate::finish` |
+| JournalLaunched | `consume_restart_reservation` |
+| Check, Recheck | `RollbackProof::establish`, `ReleasePlan::check`, `chat_store::stored_schema` |
+| Stop | `ServiceReplacer::stop`, `StoppedDaemon::hold` |
+| Restore, StartOld, JournalRolled | `RollbackProof::restore`, `execute_rollback` |
+| held | `ActiveUpdate::hold`, `held_reason` |
+| Refresh, MayRefresh | `refresh_stale_managed_components`, `guard_bundled_components`, `finish_startup_refresh` |
+| Finish, Ambiguous | `reconcile_post_restart_journal` |
+| ManualInstall | the manual step in `docs/update-recovery.md` |
+
+## Implementation traces
+
+`crates/daemon/tests/updater_upgrade_conformance.rs` runs the real updater,
+journal, binary replacement, rollback proof, startup guard, socket probe, host
+lock and SQLite migrations in a temporary home directory. `conform.sh` checks
+all 326 recorded runs against Upgrade.cfg, naming every step. One run per
+instrumented point crashes there: before and after every journal write, after
+each migration commit, and around each service step, for every case with and
+without a failed app install. Others cover the migration that commits during the
+rollback check, a wrong process behind the socket, two timeouts with a safe
+rollback, and the manual step.
+
+The service manager and the app bundle are simulated, and both releases run in
+the test process with configured versions, so launchd, systemd, code signing and
+the Tauri installer are not covered. A crash is an unwind of the updater, not a
+killed process.

@@ -16,14 +16,15 @@ use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 use vertebrae_installer::update_channels::{self, http as update_http, GUI_UPDATE_CHANNELS};
 use vertebrae_installer::{
-    consume_restart_reservation, default_update_journal_dir, empty_result,
-    execute_approved_update_transaction, failed_result, inspect_startup_daemon_registration,
-    make_staging_dir, managed_daemon_artifact_changed, reconcile_post_restart_journal,
-    remove_staging_dir, require_explicit_approval, service_status, validate_preflight,
-    verify_artifact, verify_managed_component_links, ApprovedUpdateCallbacks,
-    ApprovedUpdateContext, BinaryTransaction, InstallerError, ReleaseManifest,
-    StartupDaemonRegistration, UpdateRecoveryNotice, COMPONENT_ORDER, GUI_COMPONENT_KEY,
-    GUI_PROGRESS,
+    consume_restart_reservation, daemon_control, data_bin_dir, default_update_journal_dir,
+    empty_result, execute_approved_update_transaction, failed_result, held_result,
+    inspect_daemon_binary, inspect_startup_daemon_registration, make_staging_dir,
+    managed_daemon_artifact_changed, reconcile_post_restart_journal, remove_staging_dir,
+    require_explicit_approval, service_status, validate_preflight, verify_artifact,
+    verify_managed_component_links, ApprovedUpdateCallbacks, ApprovedUpdateContext,
+    BinaryTransaction, DaemonRelease, InstallerError, ReleaseManifest, ReleasePlan, RestartedApp,
+    StartupDaemonRegistration, UpdateRecoveryNotice, COMPONENT_ORDER, DAEMON_BIN,
+    GUI_COMPONENT_KEY, GUI_PROGRESS,
 };
 
 pub use vertebrae_installer::update_channels::{GuiUpdateChannelRelease, GuiUpdateChannelStatus};
@@ -58,6 +59,17 @@ struct StagedUpdate {
     gui_bytes: Vec<u8>,
     staging_dir: PathBuf,
     sources: Vec<PathBuf>,
+    target: DaemonRelease,
+}
+
+/// Why activating a staged update failed, and what is installed now.
+enum ActivationFailure {
+    /// Nothing changed yet.
+    Untouched(CommandError),
+    /// The previous components are active, or recovery has to be manual.
+    Undone(CommandError),
+    /// The new daemon and tools stay installed.
+    Held(CommandError),
 }
 
 /// The approval gate runs before any network or filesystem work.
@@ -98,13 +110,15 @@ pub async fn apply_approved_component_update(
         Err(error) => return Ok(failed_result(result, &error.message, true)),
     };
 
-    if let Err((error, retryable)) =
-        activate_and_reconcile_update(&app_handle, staged, &mut result).await
-    {
-        return Ok(failed_result(result, &error.message, retryable));
-    }
-
-    Ok(result)
+    let staging_dir = staged.staging_dir.clone();
+    let outcome = activate_and_reconcile_update(&app_handle, staged, &mut result);
+    remove_staging_dir(&staging_dir);
+    Ok(match outcome {
+        Ok(()) => result,
+        Err(ActivationFailure::Untouched(error)) => failed_result(result, &error.message, true),
+        Err(ActivationFailure::Undone(error)) => failed_result(result, &error.message, false),
+        Err(ActivationFailure::Held(error)) => held_result(result, &error.message),
+    })
 }
 
 #[tauri::command]
@@ -143,15 +157,23 @@ pub async fn reconcile_update_after_restart(
     ipc_connected: bool,
 ) -> Result<Option<UpdateRecoveryNotice>, CommandError> {
     let journal_root = default_update_journal_dir().map_err(installer_error)?;
-    let actual_version = app_handle.package_info().version.to_string();
-    reconcile_post_restart_journal(
-        &journal_root,
-        &actual_version,
-        expected_version.as_deref(),
+    let app = RestartedApp {
+        version: app_handle.package_info().version.to_string(),
+        release: crate::local_daemon::app_release(),
         workspace_restored,
         ipc_connected,
-    )
-    .map_err(installer_error)
+    };
+    // Waits for a daemon that is still starting or migrating.
+    crate::local_daemon::run_blocking(move || {
+        reconcile_post_restart_journal(
+            &journal_root,
+            &app,
+            expected_version.as_deref(),
+            daemon_control::wait_for_running_daemon,
+        )
+        .map_err(installer_error)
+    })
+    .await
 }
 
 pub(crate) fn gui_manifest_url(channel: &str) -> Result<String, CommandError> {
@@ -170,6 +192,10 @@ async fn prepare_and_stage_update(
         .map_err(update_error)?;
     validate_preflight(channel, version, expected_build, TARGET_TRIPLE, &manifest)
         .map_err(installer_error)?;
+
+    let target = update_http::load_daemon_release(&manifest)
+        .await
+        .map_err(update_error)?;
 
     update_channels::populate_preflight_result(&manifest, TARGET_TRIPLE, version, result);
     emit_progress(app_handle, result);
@@ -208,60 +234,56 @@ async fn prepare_and_stage_update(
         gui_bytes,
         staging_dir,
         sources,
+        target,
     })
 }
 
-fn should_drain_detached(registration: StartupDaemonRegistration) -> bool {
-    matches!(registration, StartupDaemonRegistration::InstalledUnloaded)
-}
-
-async fn activate_and_reconcile_update(
+fn activate_and_reconcile_update(
     app_handle: &AppHandle,
     staged: StagedUpdate,
     result: &mut UpdateTransactionResult,
-) -> Result<(), (CommandError, bool)> {
+) -> Result<(), ActivationFailure> {
     let StagedUpdate {
         gui_update,
         gui_bytes,
-        staging_dir,
+        staging_dir: _,
         sources,
+        target,
     } = staged;
+    let untouched = |error| ActivationFailure::Untouched(installer_error(error));
 
     result.state = UpdateTransactionState::Activating;
-    let activation_sources: Vec<(&str, &std::path::Path)> = COMPONENT_ORDER
+    let mut activation_sources: Vec<(&str, &std::path::Path)> = COMPONENT_ORDER
         .iter()
         .zip(sources.iter())
         .map(|(spec, path)| (spec.binary_name, path.as_path()))
         .collect();
     let _guard = crate::local_daemon::lock_service_change();
-    let daemon_changed = managed_daemon_artifact_changed(&sources[1]).map_err(|error| {
-        remove_staging_dir(&staging_dir);
-        (installer_error(error), true)
-    })?;
-    let registration = inspect_startup_daemon_registration(daemon_changed).map_err(|error| {
-        remove_staging_dir(&staging_dir);
-        (installer_error(error), true)
-    })?;
+    // An update that stopped halfway may have installed the target daemon
+    // without restarting it.
+    let daemon_changed = managed_daemon_artifact_changed(&sources[1]).map_err(untouched)?
+        || daemon_control::verify_running_daemon(&target).is_err();
+    let registration = inspect_startup_daemon_registration(daemon_changed).map_err(untouched)?;
     let daemon_was_registered = !matches!(registration, StartupDaemonRegistration::NotRegistered);
+    let installed_daemon = data_bin_dir().map_err(untouched)?.join(DAEMON_BIN);
+    let releases = ReleasePlan {
+        target,
+        previous: inspect_daemon_binary(&installed_daemon)
+            .map_err(untouched)?
+            .known(),
+        app: crate::local_daemon::app_release(),
+    };
+    let ctx =
+        ApprovedUpdateContext::for_production(daemon_changed, daemon_was_registered, releases)
+            .map_err(untouched)?;
 
-    let ctx = ApprovedUpdateContext::for_production(daemon_changed, daemon_was_registered)
-        .map_err(|error| {
-            remove_staging_dir(&staging_dir);
-            (installer_error(error), true)
-        })?;
-
+    // The daemon goes last, so an earlier failure never exposes a new one.
+    activation_sources.sort_by_key(|(name, _)| *name == DAEMON_BIN);
     let mut gui_payload = Some((gui_update, gui_bytes));
-    let reload = crate::local_daemon::replacement_reloader_for(registration);
-    let drain_detached = should_drain_detached(registration);
     let mut callbacks = ApprovedUpdateCallbacks {
-        activate_binaries: Box::new(|| BinaryTransaction::activate(&activation_sources)),
+        prepare_binaries: Box::new(|| BinaryTransaction::prepare(&activation_sources)),
         verify_links: Box::new(verify_managed_component_links),
-        drain_detached_daemon: if drain_detached {
-            Box::new(crate::local_daemon::drain_detached_daemon_for_recovery)
-        } else {
-            Box::new(|| Ok(()))
-        },
-        reload_daemon: Box::new(reload),
+        daemon: crate::local_daemon::replacement_callbacks(registration).map_err(untouched)?,
         query_service_status: Box::new(service_status),
         install_gui: Box::new(move || {
             let (gui_update, gui_bytes) =
@@ -277,11 +299,15 @@ async fn activate_and_reconcile_update(
         on_progress: Box::new(|progress| emit_progress(app_handle, progress)),
     };
 
-    let outcome = execute_approved_update_transaction(&ctx, result, &mut callbacks)
+    execute_approved_update_transaction(&ctx, result, &mut callbacks)
         .map(|_| ())
-        .map_err(|error| (installer_error(error), false));
-    remove_staging_dir(&staging_dir);
-    outcome
+        .map_err(|error| {
+            if matches!(error, InstallerError::UpdateHeld { .. }) {
+                ActivationFailure::Held(installer_error(error))
+            } else {
+                ActivationFailure::Undone(installer_error(error))
+            }
+        })
 }
 
 async fn load_gui_update(
@@ -469,7 +495,7 @@ mod tests {
     use base64::Engine;
     use ed25519_dalek::SigningKey;
     use std::fs;
-    use vertebrae_installer::{validate_manifest, MIN_FREE_SPACE};
+    use vertebrae_installer::{validate_manifest, verify_daemon_release, MIN_FREE_SPACE};
 
     #[test]
     fn publisher_manifest_accepts_future_components_and_ignores_optional_metadata() {
@@ -490,6 +516,16 @@ mod tests {
         for name in ["gui", "cli", "daemon", "gate", "scorer", "extra"] {
             fs::write(directory.path().join(name), name).unwrap();
         }
+        let daemon_release = DaemonRelease::current(vertebrae_installer::ReleaseIdentity {
+            version: "1.2.3".to_string(),
+            build: "build-7".to_string(),
+        });
+        let daemon_release_bytes = serde_json::to_vec(&daemon_release).unwrap();
+        fs::write(
+            directory.path().join("daemon-release.json"),
+            &daemon_release_bytes,
+        )
+        .unwrap();
         let output = std::process::Command::new("bun")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -519,6 +555,8 @@ mod tests {
                 "gate",
                 "--scorer",
                 "scorer",
+                "--daemon-release",
+                "daemon-release.json",
                 "--component",
                 "an-extra-component=extra",
                 "--output",
@@ -539,7 +577,14 @@ mod tests {
         let manifest: ReleaseManifest = serde_json::from_value(json.clone()).unwrap();
         let space = validate_manifest("master", "1.2.3", Some("build-7"), TARGET_TRIPLE, &manifest)
             .unwrap();
-        assert_eq!(space, MIN_FREE_SPACE + 22);
+        assert_eq!(
+            space,
+            MIN_FREE_SPACE + 22 + daemon_release_bytes.len() as u64
+        );
+        assert_eq!(
+            verify_daemon_release(&manifest, &daemon_release_bytes).unwrap(),
+            daemon_release
+        );
         verify_artifact("cli", &manifest.components["cli"], b"cli").unwrap();
         assert!(verify_artifact("cli", &manifest.components["cli"], b"bad").is_err());
 
@@ -550,16 +595,5 @@ mod tests {
             validate_manifest("master", "1.2.3", Some("build-7"), TARGET_TRIPLE, &tampered)
                 .is_err()
         );
-    }
-
-    #[test]
-    fn detached_daemon_drain_runs_only_for_installed_unloaded_registration() {
-        assert!(!should_drain_detached(
-            StartupDaemonRegistration::NotRegistered
-        ));
-        assert!(!should_drain_detached(StartupDaemonRegistration::Loaded));
-        assert!(should_drain_detached(
-            StartupDaemonRegistration::InstalledUnloaded
-        ));
     }
 }

@@ -24,6 +24,7 @@ use vertebrae_daemon::{
     DaemonIdentity, LocalHost, ProjectEntry, WorkflowHostHooks, run_workflow_host,
 };
 use vertebrae_harness::HarnessFactoryConfig;
+use vertebrae_installer::{DaemonRelease, release_identity};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -46,6 +47,8 @@ enum DaemonCommand {
     EnrollmentStatus,
     /// Create a daemon record in Sacrum (retrying on name collisions) and enroll this machine.
     Register(RegisterArgs),
+    /// Print this build's release, chat protocol and storage schema as JSON.
+    ReleaseInfo,
     /// Print the backend-assigned display name for a daemon ID as JSON.
     RegisteredName(RegisteredNameArgs),
 }
@@ -170,6 +173,13 @@ fn build_startup_capabilities(
 async fn handle_cli_command(command: DaemonCommand) -> Result<(), Box<dyn std::error::Error>> {
     match command {
         DaemonCommand::Enroll(args) => enroll(args).await,
+        DaemonCommand::ReleaseInfo => {
+            println!(
+                "{}",
+                serde_json::to_string(&DaemonRelease::current(release_identity!()))?
+            );
+            Ok(())
+        }
         DaemonCommand::EnrollmentStatus => {
             println!(
                 "{}",
@@ -228,6 +238,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let uds_server = bind_local_uds(&data_dir, daemon_host.local_host())?;
 
     let (local_server, mut realtime_bridge) = bind_local_server(&data_dir, &daemon_host).await?;
+
+    daemon_host.local_host().mark_ready(release_identity!());
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {

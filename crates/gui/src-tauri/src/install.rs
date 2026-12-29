@@ -5,11 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use vertebrae_installer::{
-    component_status_from_paths, data_bin_dir, finish_startup_refresh_with_drain,
-    inspect_startup_daemon_registration, install_added_upgrade_components_with, install_binary,
-    install_service, is_on_path, record_upgrade_component_handled, resolve_sidecar_path_for,
-    stale_components_for_refresh, symlink_path, upgrade_component_marker, BinaryTransaction,
-    InstallerError, CLI_BIN, DAEMON_BIN, GATE_BIN,
+    component_status_from_paths, daemon_control, data_bin_dir, finish_startup_refresh,
+    guard_installed_components, inspect_startup_daemon_registration,
+    install_added_upgrade_components_with, install_binary, install_service, is_on_path,
+    record_upgrade_component_handled, resolve_sidecar_path_for, stale_components_for_refresh,
+    symlink_path, symlink_points_to_staged, upgrade_component_marker, BinaryTransaction,
+    InstallerError, RefreshScope, ReleasePlan, CLI_BIN, DAEMON_BIN, GATE_BIN,
 };
 
 pub(crate) use vertebrae_installer::SCORER_BIN;
@@ -49,6 +50,10 @@ pub async fn install_components(
         .map_err(installer_error)?;
     }
 
+    if crate::local_daemon::worktree_directory().is_none() && (cli || daemon || gate || scorer) {
+        guard_installed_components(&crate::local_daemon::app_release()).map_err(installer_error)?;
+    }
+
     let mut daemon_service = None;
     for (selected, name) in [
         (cli, CLI_BIN),
@@ -85,11 +90,33 @@ pub(crate) fn install_added_upgrade_components() -> Result<(), CommandError> {
 pub(crate) fn refresh_stale_managed_components() -> Result<bool, CommandError> {
     let status = compute_status()?;
     let worktree_mode = crate::local_daemon::worktree_directory().is_some();
-    let stale = stale_components_for_refresh(&status, worktree_mode);
+    let app = crate::local_daemon::app_release();
+    let mut stale = stale_components_for_refresh(&status, worktree_mode);
+    // An interrupted refresh can leave the old daemon running beside the
+    // binary that replaced it.
+    if !worktree_mode
+        && !stale.contains(&DAEMON_BIN)
+        && symlink_points_to_staged(
+            &symlink_path(DAEMON_BIN).map_err(installer_error)?,
+            &data_bin_dir().map_err(installer_error)?.join(DAEMON_BIN),
+        )
+        && daemon_control::runs_another_release(&app)
+    {
+        stale.push(DAEMON_BIN);
+    }
 
     if stale.is_empty() {
         return Ok(false);
     }
+
+    let _guard = crate::local_daemon::lock_service_change();
+    let previous = if worktree_mode {
+        None
+    } else {
+        guard_installed_components(&app)
+            .map_err(installer_error)?
+            .known()
+    };
 
     let mut daemon_refreshed = false;
     let mut sources: Vec<(&str, PathBuf)> = Vec::with_capacity(stale.len());
@@ -105,21 +132,27 @@ pub(crate) fn refresh_stale_managed_components() -> Result<bool, CommandError> {
         return Ok(false);
     }
 
+    // The daemon goes last, so an earlier failure never exposes a new one.
+    sources.sort_by_key(|(name, _)| *name == DAEMON_BIN);
     let pairs: Vec<(&str, &Path)> = sources
         .iter()
         .map(|(name, path)| (*name, path.as_path()))
         .collect();
-    let _guard = crate::local_daemon::lock_service_change();
     let registration =
         inspect_startup_daemon_registration(daemon_refreshed).map_err(installer_error)?;
-    let transaction = BinaryTransaction::activate(&pairs).map_err(installer_error)?;
-    finish_startup_refresh_with_drain(
-        transaction,
+    let mut daemon =
+        crate::local_daemon::replacement_callbacks(registration).map_err(installer_error)?;
+    let transaction = BinaryTransaction::prepare(&pairs).map_err(installer_error)?;
+    let plan = ReleasePlan {
+        target: app.clone(),
+        previous,
+        app,
+    };
+    let scope = RefreshScope {
+        replaces_daemon: daemon_refreshed,
         registration,
-        crate::local_daemon::drain_detached_daemon_for_recovery,
-        crate::local_daemon::replacement_reloader_for(registration),
-    )
-    .map_err(installer_error)?;
+    };
+    finish_startup_refresh(transaction, scope, &plan, &mut daemon).map_err(installer_error)?;
 
     Ok(true)
 }

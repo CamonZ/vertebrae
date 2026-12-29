@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,40 +9,30 @@ import test from "node:test";
 
 const execFileAsync = promisify(execFile);
 const workflowPath = new URL("../.github/workflows/release.yml", import.meta.url);
-const releaseAssetUrl =
-  "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-aarch64-apple-darwin.json";
 
-test("fetches the master manifest through a release-asset redirect", async () => {
-  const workflow = await readFile(workflowPath, "utf8");
-  const fetchCommand = extractMasterManifestFetch(workflow);
-  const { server, url } = await startRedirectServer();
+test("reads the master version from the newest pointer, following redirects", async () => {
+  const script = extractMasterVersionScript(await readFile(workflowPath, "utf8"));
+  const run = async (versions) => {
+    const directory = await mkdtemp(join(tmpdir(), "release-version-"));
+    const { server, url } = await startReleaseServer(versions);
+    try {
+      const output = join(directory, "output");
+      const local = script.replace("https://github.com/${{ github.repository }}/releases/download/channel-master", url);
+      assert.notEqual(local, script);
+      await execFileAsync("bash", ["-e", "-c", local], {
+        env: { ...process.env, GITHUB_OUTPUT: output },
+      });
+      return await readFile(output, "utf8");
+    } finally {
+      await closeServer(server);
+      await rm(directory, { recursive: true, force: true });
+    }
+  };
 
-  try {
-    assert.ok(
-      fetchCommand.split(/\s+/).includes("--location"),
-      "the fetch command must follow release-asset redirects",
-    );
-    assert.ok(
-      fetchCommand.includes(JSON.stringify(releaseAssetUrl)),
-      "the fetch command must use the master release asset URL",
-    );
-    const redirectedCommand = fetchCommand.replace(
-      JSON.stringify(releaseAssetUrl),
-      JSON.stringify(url),
-    );
-    const { stdout } = await execFileAsync(
-      "bash",
-      ["-c", `set -euo pipefail\n${redirectedCommand}`],
-      { encoding: "utf8" },
-    );
-
-    assert.equal(
-      stdout,
-      '{"components":{"gui":{"version":"0.1.0-build.18"}}}\n',
-    );
-  } finally {
-    await closeServer(server);
-  }
+  // The older pointer can stay behind on the last release old updaters verify.
+  assert.equal(await run({ "latest-v3": "0.3.0", latest: "0.2.0" }), "version=0.3.0\n");
+  assert.equal(await run({ latest: "0.2.0" }), "version=0.2.0\n");
+  assert.equal(await run({}), "version=\n");
 });
 
 test("release workflow builds and publishes only macOS from target-scoped artifacts", async () => {
@@ -86,6 +76,25 @@ test("the release target launches Tauri through the checked-out Bun package scri
   }
 });
 
+test("release binaries ship what the built daemon says about itself", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "release-binaries-"));
+  try {
+    const built = join(directory, "target/test-target/release");
+    await mkdir(built, { recursive: true });
+    for (const name of ["vtb", "vtb-gate", "vtb-scorer"]) await writeFile(join(built, name), name);
+    await writeFile(join(built, "vtb-daemon"), '#!/bin/sh\n[ "$*" = release-info ] && echo described\n', { mode: 0o755 });
+    await execFileAsync("bash", [new URL("./build-release-binaries.sh", import.meta.url).pathname], {
+      cwd: directory,
+      env: { ...process.env, VTB_RUST_DRIVER: "true", TARGET: "test-target", UPDATE_VERSION: "1.2.3", UPDATE_BUILD: "build" },
+    });
+    const assets = join(directory, "release-assets");
+    assert.equal(await readFile(join(assets, "daemon-release-1.2.3-build-test-target.json"), "utf8"), "described\n");
+    await access(join(assets, "vtb-daemon-1.2.3-build-test-target"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the release links the checked speech runtime of the locked version", async () => {
   const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
   const fetched = workflow.indexOf('scripts/fetch-sherpa-onnx.sh "$TARGET"');
@@ -99,35 +108,26 @@ test("the release links the checked speech runtime of the locked version", async
   assert.equal(script.match(/^version=(.+)$/m)?.[1], locked);
 });
 
-function extractMasterManifestFetch(workflow) {
-  const step = workflow.match(
-    /      - name: Read current master channel version\n[\s\S]*?(?=\n      - name:)/,
-  )?.[0];
-  assert.ok(step, "the release workflow must define the master manifest step");
-
-  const command = step.match(
-    /curl --fail[\s\S]*?latest-aarch64-apple-darwin\.json"/,
-  )?.[0];
-  assert.ok(command, "the master manifest step must fetch its release asset");
-
-  return command.replace(/\\\s*/g, " ").replace(/\s+/g, " ").trim();
+function extractMasterVersionScript(workflow) {
+  const script = workflow.match(
+    /      - name: Read current master channel version\n[\s\S]*?run: \|\n([\s\S]*?)\n      - uses:/,
+  )?.[1];
+  assert.ok(script, "the release workflow must read the master version");
+  return script;
 }
 
-function startRedirectServer() {
+function startReleaseServer(versions) {
   const server = createServer((request, response) => {
-    if (request.url === "/asset") {
-      response.writeHead(302, { Location: "/manifest" });
+    const pointer = request.url.match(/^\/(?:stored\/)?(.+)-aarch64-apple-darwin\.json$/)?.[1];
+    if (!Object.hasOwn(versions, pointer)) {
+      response.writeHead(404);
       response.end();
-      return;
+    } else if (!request.url.startsWith("/stored/")) {
+      response.writeHead(302, { Location: `/stored${request.url}` });
+      response.end();
+    } else {
+      response.end(JSON.stringify({ components: { gui: { version: versions[pointer] } } }));
     }
-
-    if (request.url === "/manifest") {
-      response.end('{"components":{"gui":{"version":"0.1.0-build.18"}}}\n');
-      return;
-    }
-
-    response.writeHead(404);
-    response.end();
   });
 
   return new Promise((resolve, reject) => {
@@ -135,10 +135,10 @@ function startRedirectServer() {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (!address || typeof address === "string") {
-        reject(new Error("redirect test server did not receive a TCP address"));
+        reject(new Error("release test server did not receive a TCP address"));
         return;
       }
-      resolve({ server, url: `http://127.0.0.1:${address.port}/asset` });
+      resolve({ server, url: `http://127.0.0.1:${address.port}` });
     });
   });
 }

@@ -234,9 +234,46 @@ impl Registration {
             || std::thread::sleep(crate::service::SERVICE_HEALTH_POLL_INTERVAL),
         )?;
 
-        wait_for_chat(service_status, probe, || {
+        crate::service::wait_until_ready(service_status, probe, || {
             std::thread::sleep(crate::service::SERVICE_HEALTH_POLL_INTERVAL)
         })
+        .map_err(|error| InstallerError::ServiceHealth {
+            reason: format!(
+                "{error}. Inspect launchctl list {LAUNCHD_LABEL} and ~/Library/Logs/vertebrae/daemon.error.log"
+            ),
+        })
+    }
+
+    /// Unload the service so launchd cannot restart it, and allow a later
+    /// [`Self::reload`] to bootstrap it again.
+    #[cfg(target_os = "macos")]
+    pub fn stop(&mut self) -> Result<(), InstallerError> {
+        if service_status()? == ServiceStatus::NotLoaded {
+            self.booted_out = true;
+            return Ok(());
+        }
+        let target = kickstart_target(&user_id()?);
+        self.unload(
+            &mut service_status,
+            &mut || launchctl(&["bootout", &target]).map(drop),
+            &mut || std::thread::sleep(crate::service::SERVICE_HEALTH_POLL_INTERVAL),
+        )
+    }
+
+    /// Boot out the loaded service and wait until launchd has removed it.
+    fn unload(
+        &mut self,
+        status: &mut impl FnMut() -> Result<ServiceStatus, InstallerError>,
+        bootout: &mut impl FnMut() -> Result<(), InstallerError>,
+        wait: &mut impl FnMut(),
+    ) -> Result<(), InstallerError> {
+        match bootout() {
+            Ok(()) => {}
+            Err(error) if is_operation_already_in_progress(&error) => {}
+            Err(error) => return Err(error),
+        }
+        self.booted_out = true;
+        wait_for_unloaded(status, wait)
     }
 
     fn replace(
@@ -253,16 +290,7 @@ impl Registration {
         }
 
         if status()? != ServiceStatus::NotLoaded {
-            match run(Operation::Bootout) {
-                Ok(()) => {
-                    self.booted_out = true;
-                }
-                Err(error) if is_operation_already_in_progress(&error) => {
-                    self.booted_out = true;
-                }
-                Err(error) => return Err(error),
-            }
-            wait_for_unloaded(&mut status, &mut wait)?;
+            self.unload(&mut status, &mut || run(Operation::Bootout), &mut wait)?;
         } else if !self.booted_out {
             return Err(InstallerError::ServiceHealth {
                 reason: "Daemon registration disappeared before replacement".into(),
@@ -279,36 +307,6 @@ impl Registration {
 enum Operation {
     Bootout,
     Bootstrap,
-}
-
-fn wait_for_chat(
-    mut status: impl FnMut() -> Result<ServiceStatus, InstallerError>,
-    mut probe: impl FnMut(u32) -> Result<(), String>,
-    mut wait: impl FnMut(),
-) -> Result<ServiceRelaunch, InstallerError> {
-    let mut reason = String::new();
-    for attempt in 0..SERVICE_HEALTH_ATTEMPTS {
-        if attempt > 0 {
-            wait();
-        }
-
-        reason = match status()? {
-            ServiceStatus::Running { pid } => match probe(pid) {
-                Ok(()) if status()? == (ServiceStatus::Running { pid }) => {
-                    return Ok(ServiceRelaunch::Restarted { pid });
-                }
-                Ok(()) => format!("launchd lost PID {pid} during chat handshake"),
-                Err(error) => error,
-            },
-            other @ (ServiceStatus::Loaded { .. } | ServiceStatus::NotLoaded) => other.to_string(),
-        };
-    }
-
-    Err(InstallerError::ServiceHealth {
-        reason: format!(
-            "{reason}. Inspect launchctl list {LAUNCHD_LABEL} and ~/Library/Logs/vertebrae/daemon.error.log"
-        ),
-    })
 }
 
 #[cfg(test)]
@@ -623,47 +621,42 @@ mod tests {
     }
 
     #[test]
-    fn health_requires_a_stable_launchd_owner_across_the_handshake() {
-        for running in [false, true] {
-            for compatible in [false, true] {
-                for stable in [false, true] {
-                    let mut pid = 7;
-                    let mut waits = 0;
-                    let result = wait_for_chat(
-                        || {
-                            if !stable {
-                                pid += 1;
-                            }
-                            Ok(if running {
-                                ServiceStatus::Running { pid }
-                            } else {
-                                ServiceStatus::Loaded {
-                                    last_exit_status: 78,
-                                }
-                            })
-                        },
-                        |_| {
-                            assert!(running);
-                            if compatible {
-                                Ok(())
-                            } else {
-                                Err("incompatible".into())
-                            }
-                        },
-                        || waits += 1,
-                    );
-                    let ready = running && compatible && stable;
-                    assert_eq!(result.is_ok(), ready);
-                    assert_eq!(
-                        waits,
-                        if ready {
-                            0
-                        } else {
-                            SERVICE_HEALTH_ATTEMPTS - 1
-                        }
-                    );
-                }
-            }
-        }
+    fn a_stopped_service_can_be_started_again_but_a_stuck_one_is_an_error() {
+        let mut registration = Registration::default();
+        let mut polls = 0;
+        registration
+            .unload(
+                &mut || {
+                    polls += 1;
+                    Ok(if polls < 3 {
+                        ServiceStatus::Running { pid: 7 }
+                    } else {
+                        ServiceStatus::NotLoaded
+                    })
+                },
+                &mut || Ok(()),
+                &mut || {},
+            )
+            .unwrap();
+        let mut trace = Vec::new();
+        registration
+            .replace(
+                || Ok(ServiceStatus::NotLoaded),
+                false,
+                |op| {
+                    trace.push(op);
+                    Ok(())
+                },
+                || {},
+            )
+            .unwrap();
+        assert_eq!(trace, vec![Bootstrap]);
+
+        let stuck = Registration::default().unload(
+            &mut || Ok(ServiceStatus::Running { pid: 7 }),
+            &mut || Ok(()),
+            &mut || {},
+        );
+        assert!(stuck.is_err());
     }
 }

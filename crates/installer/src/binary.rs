@@ -57,6 +57,7 @@ pub fn install_binary(name: &str, source_path: &Path) -> Result<PathBuf, Install
 /// any related work (for example, a GUI updater install) has completed.
 #[derive(Debug)]
 pub struct BinaryTransaction {
+    sources: Vec<(String, PathBuf)>,
     snapshots: Vec<BinarySnapshot>,
 }
 
@@ -74,7 +75,22 @@ impl BinaryTransaction {
     /// The caller owns the ordering contract. The function refuses to replace
     /// an unmanaged regular file or symlink, which prevents a PATH-only
     /// installation from being overwritten by the GUI updater.
+    ///
+    /// A failure restores every component without checking whether the previous
+    /// daemon may run again. When the daemon is among them, use
+    /// [`Self::prepare`] and [`Self::apply`] with a rollback proof instead.
     pub fn activate(components: &[(&str, &Path)]) -> Result<Self, InstallerError> {
+        let transaction = Self::prepare(components)?;
+        if let Err(error) = transaction.apply() {
+            let _ = transaction.rollback();
+            return Err(error);
+        }
+        Ok(transaction)
+    }
+
+    /// Check all `components` and remember what is active now, changing
+    /// nothing.
+    pub fn prepare(components: &[(&str, &Path)]) -> Result<Self, InstallerError> {
         let mut snapshots = Vec::with_capacity(components.len());
         for (name, source) in components {
             if !source.is_file() {
@@ -90,22 +106,29 @@ impl BinaryTransaction {
             }
 
             snapshots.push(BinarySnapshot {
-                staged_bytes: fs::read(&staged).ok(),
+                staged_bytes: read_if_present(&staged)?,
                 staged,
                 link_target: managed_link_target(&link),
                 link,
             });
         }
 
-        for (name, source) in components {
-            if let Err(error) = install_binary(name, source) {
-                let transaction = Self { snapshots };
-                let _ = transaction.rollback();
-                return Err(error);
-            }
-        }
+        Ok(Self {
+            sources: components
+                .iter()
+                .map(|(name, source)| ((*name).to_string(), source.to_path_buf()))
+                .collect(),
+            snapshots,
+        })
+    }
 
-        Ok(Self { snapshots })
+    /// Install the prepared components in order. A failure leaves the earlier
+    /// ones installed until [`Self::rollback`].
+    pub fn apply(&self) -> Result<(), InstallerError> {
+        for (name, source) in &self.sources {
+            install_binary(name, source)?;
+        }
+        Ok(())
     }
 
     pub fn rollback(&self) -> Result<(), InstallerError> {
@@ -122,6 +145,16 @@ impl BinaryTransaction {
     }
 
     pub fn commit(self) {}
+}
+
+fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, InstallerError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(InstallerError::Update {
+            reason: format!("Could not back up {}: {error}", path.display()),
+        }),
+    }
 }
 
 fn is_safe_managed_target(link: &Path, staged: &Path) -> bool {

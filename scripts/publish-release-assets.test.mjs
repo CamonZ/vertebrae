@@ -60,10 +60,11 @@ test("publishes only macOS assets and prunes Linux assets from the rolling maste
     assert.deepEqual((await readdir(join(directory, "manifests"))).sort(), [
       "latest-aarch64-apple-darwin.json",
       "latest-v2-aarch64-apple-darwin.json",
+      "latest-v3-aarch64-apple-darwin.json",
     ]);
     const componentManifest = JSON.parse(
       await readFile(
-        join(directory, "manifests/latest-v2-aarch64-apple-darwin.json"),
+        join(directory, "manifests/latest-v3-aarch64-apple-darwin.json"),
         "utf8",
       ),
     );
@@ -228,8 +229,9 @@ test("successive releases publish matching legacy and v2 update metadata", async
       });
 
       const gui = JSON.parse(await readFile(join(channel, "gui-latest.json"), "utf8"));
-      const currentGui = JSON.parse(await readFile(join(channel, "gui-latest-v2.json"), "utf8"));
-      assert.deepEqual(currentGui, gui);
+      for (const pointer of ["gui-latest-v2.json", "gui-latest-v3.json"]) {
+        assert.deepEqual(JSON.parse(await readFile(join(channel, pointer), "utf8")), gui);
+      }
       assert.equal(gui.version, version);
 
       const legacy = JSON.parse(await readFile(join(channel, "latest-aarch64-apple-darwin.json"), "utf8"));
@@ -249,6 +251,71 @@ test("successive releases publish matching legacy and v2 update metadata", async
       legacy.components.cli.url += "-tampered";
       assert.equal(acceptsLegacyManifest(legacy, reader), false);
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+test("older pointers stay on the last release their updaters can verify", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-bridge-"));
+  const binDirectory = join(directory, "bin");
+  const releaseInput = join(directory, "release-input");
+  const channel = join(directory, "store/channel-master");
+  const env = {
+    ...testSigningKeys(),
+    GH_LOG: join(directory, "gh.log"),
+    GH_STORE: join(directory, "store"),
+    GH_TOKEN: "test-token",
+    ARTIFACT_TAG: "channel-master",
+    UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
+    UPDATE_CHANNEL: "master",
+    CHANNEL_TAG: "channel-master",
+    UPDATE_BUILD: "build",
+    GITHUB_REPOSITORY: "CamonZ/vertebrae",
+    PATH: `${binDirectory}:${process.env.PATH}`,
+  };
+  const publish = async (version, compatibility, fails) => {
+    await rm(releaseInput, { recursive: true, force: true });
+    await writeReleaseInputs(releaseInput, version, compatibility);
+    await runPublisher({ cwd: directory, env: { ...env, UPDATE_VERSION: version }, fails });
+  };
+  const target = "aarch64-apple-darwin";
+  try {
+    await mkdir(binDirectory);
+    await mkdir(join(directory, "scripts"));
+    await writeFakeGh(binDirectory);
+
+    await publish("1.0.0");
+    await publish("1.1.0");
+    // A client that skips every release after the bridge still goes through it.
+    await publish("1.2.0", { storage_schema: 12 });
+    await publish("1.3.0", { chat_protocol: 4, storage_schema: 13 });
+
+    for (const [pointers, version] of [
+      [[`latest-v3-${target}.json`, "gui-latest-v3.json"], "1.3.0"],
+      [[`latest-v2-${target}.json`, "gui-latest-v2.json"], "1.1.0"],
+      [[`latest-${target}.json`, "gui-latest.json"], "1.1.0"],
+    ]) {
+      const [components, gui] = await Promise.all(pointers.map((name) => readJson(join(channel, name))));
+      assert.equal(components.components.daemon.version, version);
+      assert.equal(gui.version, version);
+      for (const { url } of [...Object.values(components.components), ...Object.values(gui.platforms)]) {
+        await readFile(join(channel, url.split("/").at(-1)));
+      }
+    }
+    const released = (await readJson(join(channel, `latest-v3-${target}.json`))).components["daemon-release"];
+    const document = await readJson(join(channel, released.url.split("/").at(-1)));
+    assert.deepEqual([document.chat_protocol, document.storage_schema], [4, 13]);
+    const assets = await readdir(channel);
+    assert.ok(!assets.some((name) => /1\.[02]\.0/.test(name)), assets.join());
+
+    // Metadata of another build never reaches the channel.
+    await publish("1.4.0", { version: "1.3.0" }, /daemon release is 1\.3\.0/);
+    await publish("1.4.0", { storage_schema: 0 }, /no valid storage_schema/);
+    await publish("1.4.0", { document: 2 }, /unsupported daemon release document/);
+    assert.equal((await readJson(join(channel, `latest-v3-${target}.json`))).components.daemon.version, "1.3.0");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -280,6 +347,7 @@ async function writeFakeGh(binDirectory) {
       '        cp "$file" "$release/$(basename "$name")"',
       '      done ;;',
       '    delete-asset) rm "$release/$4" ;;',
+      '    download) cp "$release/$5" "$7/$5" ;;',
       '    *) exit 1 ;;',
       '  esac',
       '  exit 0',
@@ -296,7 +364,7 @@ async function writeFakeGh(binDirectory) {
   await chmod(join(binDirectory, "gh"), 0o755);
 }
 
-async function writeReleaseInputs(releaseInput, version = "1.2.3") {
+async function writeReleaseInputs(releaseInput, version = "1.2.3", compatibility = {}) {
   await mkdir(join(releaseInput, "gui-aarch64-apple-darwin"), { recursive: true });
 
   await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz`), "mac app");
@@ -309,9 +377,19 @@ async function writeReleaseInputs(releaseInput, version = "1.2.3") {
   await writeFile(join(targetDirectory, `vtb-daemon-${version}-build-${target}`), "daemon");
   await writeFile(join(targetDirectory, `vtb-gate-${version}-build-${target}`), "gate");
   await writeFile(join(targetDirectory, `vtb-scorer-${version}-build-${target}`), "scorer");
+  const daemonRelease = {
+    document: 1,
+    version,
+    build: "build",
+    readiness_probe: 1,
+    chat_protocol: 3,
+    storage_schema: 11,
+    ...compatibility,
+  };
+  await writeFile(join(targetDirectory, `daemon-release-${version}-build-${target}.json`), JSON.stringify(daemonRelease));
 }
 
-async function runPublisher({ cwd, env }) {
+async function runPublisher({ cwd, env, fails }) {
   await Promise.all([
     cp(join(scriptsDirectory, "publish-release-assets.sh"), join(cwd, "scripts/publish-release-assets.sh"), { recursive: false }),
     cp(join(scriptsDirectory, "create-gui-update-manifest.mjs"), join(cwd, "scripts/create-gui-update-manifest.mjs"), { recursive: false }),
@@ -331,5 +409,10 @@ async function runPublisher({ cwd, env }) {
     child.once("error", reject);
     child.once("exit", resolve);
   });
-  assert.equal(exitCode, 0, stderr);
+  if (fails) {
+    assert.notEqual(exitCode, 0);
+    assert.match(stderr, fails);
+  } else {
+    assert.equal(exitCode, 0, stderr);
+  }
 }
