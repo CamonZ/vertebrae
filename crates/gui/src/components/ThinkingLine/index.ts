@@ -1,7 +1,9 @@
 export { ThinkingLine } from "./ThinkingLine";
 export {
   getThinkingLineRenderer,
+  type AppTheme,
   type RendererScene,
+  type Rgb,
   type SceneFrame,
   type SceneHandle,
   type SceneProgram,

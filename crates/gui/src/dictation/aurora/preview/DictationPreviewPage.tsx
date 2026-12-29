@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import { Chip } from "../../../components/atoms/Chip";
 import { ChatInput } from "../../../components/ChatInput";
 import { DictationStage } from "../../../components/ChatWindow/DictationStage";
 import { getThinkingLineRenderer, ThinkingLine } from "../../../components/ThinkingLine";
-import { usePreferencesStore } from "../../../stores/preferencesStore";
+import { useIsLightTheme } from "../../../hooks/useTheme";
+import { clearAppearancePreview, useAppearancePreview } from "../../../stores/appearancePreview";
+import { ACCENTS, usePreferencesStore } from "../../../stores/preferencesStore";
 import type { VoiceSource } from "../../voiceFeed";
 import type { AuroraClock } from "../AuroraWords";
+import { accentPalette, ORIGINAL_PALETTE, type Palette } from "../palette";
 import type { AuroraOptions } from "../scene";
 import { AURORA, type AuroraTuning } from "../tuning";
 import { lengthOf, MOMENTS, SCRIPTS, shownAt, VOICES, type ScriptName, type Shown } from "./script";
@@ -27,7 +30,8 @@ interface Look { script: ScriptName; width: number; seed: number; tuning: Aurora
  * The composer during a dictation, without a microphone: recorded voices and
  * scripted previews through the production stage and renderer. Time is counted
  * in steps, so a moment looks the same however it was reached. The address can
- * name a `moment`, or a `script` and `at`, and a `seed` and `width`.
+ * name a `moment`, or a `script` and `at`, a `seed`, a `width` and the
+ * `colors=original`. No control here changes a setting of the app.
  */
 export function DictationPreviewPage() {
   const [params] = useSearchParams();
@@ -37,20 +41,31 @@ export function DictationPreviewPage() {
     script: moment?.script ?? (asked in SCRIPTS ? (asked as ScriptName) : "english"),
     width: Number(params.get("width") ?? 460),
     seed: Number(params.get("seed") ?? 7),
-    tuning: AURORA,
+    tuning: { ...AURORA, colors: params.get("colors") === "original" ? ORIGINAL_PALETTE : AURORA.colors },
   }));
   const [at, setAt] = useState(moment?.at ?? Number(params.get("at") ?? 0));
   const [playing, setPlaying] = useState(false);
   const change = (next: Partial<Look>) => { setLook((now) => ({ ...now, ...next })); };
   const tune = (next: Partial<AuroraTuning>) => { change({ tuning: { ...look.tuning, ...next } }); };
-  const theme = usePreferencesStore((state) => state.theme);
-  const setTheme = usePreferencesStore((state) => state.setTheme);
   const length = lengthOf(SCRIPTS[look.script]);
+  /** Playing again after the end starts over. */
+  const [take, setTake] = useState(0);
+  const play = () => {
+    if (!playing && at >= length) {
+      setTake(take + 1);
+      setAt(0);
+    }
+    setPlaying(!playing);
+  };
+  const { colors } = look.tuning;
+  const renderer = getThinkingLineRenderer();
+  const followed = accentPalette(useSyncExternalStore(renderer.subscribe, renderer.getTheme));
+  const palette = colors === "accent" ? followed : colors;
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-auto p-4">
       <div className="flex flex-wrap items-center gap-2 text-secondary" role="toolbar" aria-label="Preview controls">
-        <Chip variant="filter" active={playing} onClick={() => { setPlaying(!playing); }}>{playing ? "Pause" : "Play"}</Chip>
+        <Chip variant="filter" active={playing} onClick={play}>{playing ? "Pause" : "Play"}</Chip>
         <label className="flex items-center gap-2">
           <input type="range" min={0} max={length} step={STEP} value={at} onChange={(event) => { setPlaying(false); setAt(Number(event.target.value)); }} />
           {at.toFixed(2)} s
@@ -65,20 +80,19 @@ export function DictationPreviewPage() {
             {name}
           </Chip>
         ))}
-        {(["dark", "light"] as const).map((name) => (
-          <Chip key={name} variant="filter" active={theme === name} onClick={() => { setTheme(name); }}>{name}</Chip>
-        ))}
       </div>
+      <AppearanceControls />
       <div className="flex flex-wrap items-center gap-4 text-secondary">
-        {look.tuning.colors.map((color, index) => (
+        <Chip variant="filter" active={colors === "accent"} onClick={() => { tune({ colors: "accent" }); }}>App accent</Chip>
+        <Chip variant="filter" active={colors === ORIGINAL_PALETTE} onClick={() => { tune({ colors: ORIGINAL_PALETTE }); }}>Original Aurora</Chip>
+        {palette.map((color, index) => (
           <label key={COLOR_NAMES[index]} className="flex items-center gap-1">
             {COLOR_NAMES[index]}
             <input
               type="color"
               value={color}
               onChange={(event) => {
-                const colors = look.tuning.colors.map((old, place) => (place === index ? event.target.value : old));
-                tune({ colors: colors as unknown as AuroraTuning["colors"] });
+                tune({ colors: palette.map((old, place) => (place === index ? event.target.value : old)) as unknown as Palette });
               }}
             />
           </label>
@@ -97,15 +111,35 @@ export function DictationPreviewPage() {
       </div>
       <Player
         // Another look starts over, and catches up with the time.
-        key={JSON.stringify([look.script, look.seed, look.tuning])}
+        key={JSON.stringify([take, look.script, look.seed, look.tuning])}
         look={look}
         at={at}
         playing={playing}
         onTime={(time) => {
-          if (time < length) setAt(time);
-          else setPlaying(false);
+          setAt(Math.min(time, length));
+          if (time >= length) setPlaying(false);
         }}
       />
+    </div>
+  );
+}
+
+/** Theme and accent for as long as the page is open, or until a setting changes. */
+function AppearanceControls() {
+  const theme = usePreferencesStore((state) => state.theme);
+  const chosen = usePreferencesStore((state) => state.accent);
+  const preview = useAppearancePreview();
+  const shown = useIsLightTheme() ? "light" : "dark";
+  useEffect(() => clearAppearancePreview, [theme, chosen]);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-secondary" role="toolbar" aria-label="Preview appearance">
+      <Chip variant="filter" active={!preview.theme && !preview.accent} onClick={clearAppearancePreview}>App settings</Chip>
+      {(["dark", "light"] as const).map((name) => (
+        <Chip key={name} variant="filter" active={shown === name} onClick={() => { useAppearancePreview.setState({ theme: name }); }}>{name}</Chip>
+      ))}
+      {ACCENTS.map(({ value, label }) => (
+        <Chip key={value} variant="filter" active={(preview.accent ?? chosen) === value} onClick={() => { useAppearancePreview.setState({ accent: value }); }}>{label}</Chip>
+      ))}
     </div>
   );
 }

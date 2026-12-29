@@ -1,9 +1,10 @@
 import type { VoiceFrame } from "../../bindings";
-import type { RendererScene, SceneFrame, SceneProgram } from "../../components/ThinkingLine";
+import type { AppTheme, RendererScene, SceneFrame, SceneProgram } from "../../components/ThinkingLine";
 import { GRAIN_FLOATS, MOST_GRAINS, strokePoints, WordFlights, type Place, type Point } from "./flights";
 import { BANDS, COLUMNS, HISTORY, VoiceLandscape } from "./landscape";
+import { accentPalette, colorStops } from "./palette";
 import { GRAIN_PROGRAM, LANDSCAPE_PROGRAM } from "./shaders";
-import { AURORA, colorStops, seededRandom, type AuroraTuning } from "./tuning";
+import { AURORA, seededRandom, type AuroraTuning } from "./tuning";
 
 /** The highest crest, in CSS pixels. It stays below the text. */
 export const GROUND = 72;
@@ -34,7 +35,9 @@ export class AuroraScene implements RendererScene {
   private readonly tuning: AuroraTuning;
   private readonly seed: number;
   private readonly manual: boolean;
-  private readonly colors: Float32Array;
+  private colors: Float32Array | null = null;
+  /** The theme that `colors` are for. */
+  private theme: AppTheme | null = null;
   private readonly data = new Float32Array(MOST_GRAINS * GRAIN_FLOATS);
   private grains = 0;
   private gpu: GpuObjects | null = null;
@@ -48,7 +51,6 @@ export class AuroraScene implements RendererScene {
     this.tuning = tuning;
     this.seed = seed;
     this.manual = manual;
-    this.colors = colorStops(tuning);
     this.random = seededRandom(seed);
     this.landscape = new VoiceLandscape(tuning.smoothing);
     this.flights = new WordFlights(this.random);
@@ -94,7 +96,16 @@ export class AuroraScene implements RendererScene {
     this.flights.land(this.time);
   }
 
-  draw({ gl, program, width, height, dpr, light }: SceneFrame) {
+  private colorsFor(theme: AppTheme): Float32Array {
+    if (this.colors && this.theme === theme) return this.colors;
+    const { colors } = this.tuning;
+    this.theme = theme;
+    this.colors = colorStops(colors === "accent" ? accentPalette(theme) : colors);
+    return this.colors;
+  }
+
+  draw({ gl, program, width, height, dpr, theme }: SceneFrame) {
+    const colors = this.colorsFor(theme);
     const gpu = (this.gpu ??= createObjects(gl));
     const start = (source: SceneProgram) => {
       const linked = program(source);
@@ -108,9 +119,9 @@ export class AuroraScene implements RendererScene {
       gl.uniform2f(uniform("u_size"), width / dpr, height / dpr);
       gl.uniform1f(uniform("u_dpr"), dpr);
       gl.uniform1f(uniform("u_time"), this.time);
-      gl.uniform1f(uniform("u_light"), light ? 1 : 0);
+      gl.uniform1f(uniform("u_light"), theme.light ? 1 : 0);
       gl.uniform1f(uniform("u_glow"), this.tuning.glow);
-      gl.uniform3fv(uniform("u_colors"), this.colors);
+      gl.uniform3fv(uniform("u_colors"), colors);
       return uniform;
     };
 

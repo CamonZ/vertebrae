@@ -1,7 +1,9 @@
-/** How the Aurora looks. The development preview changes it; the app does not. */
+import type { Palette } from "./palette";
+
+/** How the Aurora looks. The preview changes it; the app does not. */
 export interface AuroraTuning {
-  /** From the foot of the landscape to its crest, and where a grain comes loose. */
-  colors: readonly [string, string, string, string];
+  /** "accent" follows the accent and theme of the app. */
+  colors: Palette | "accent";
   /** Dots per length, relative to the default. */
   density: number;
   /** Strength of the light around dots, from 0. */
@@ -11,17 +13,11 @@ export interface AuroraTuning {
 }
 
 export const AURORA: AuroraTuning = {
-  colors: ["#5685FF", "#A78BFA", "#F0ABFC", "#F8FAFF"],
+  colors: "accent",
   density: 1,
   glow: 1,
   smoothing: 0.5,
 };
-
-/** Red, green and blue of each color, from 0 to 1. */
-export function colorStops({ colors }: AuroraTuning): Float32Array {
-  return Float32Array.from(colors.flatMap((color) =>
-    [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16) / 255)));
-}
 
 /** The same numbers from 0 to 1 for the same seed. */
 export function seededRandom(seed: number): () => number {

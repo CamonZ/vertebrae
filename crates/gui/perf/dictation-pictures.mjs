@@ -17,6 +17,9 @@ const PICTURES = [
   { moment: "long", width: 320 },
   { moment: "speech", theme: "light" },
   { moment: "words", theme: "light" },
+  // The palette follows the accent, except the original one.
+  ...["ember", "jade", "cobalt"].flatMap((accent) => ["dark", "light"].map((theme) => ({ moment: "words", theme, accent }))),
+  { moment: "speech", colors: "original" },
 ];
 /** Of 255, for one channel of one pixel, and the share of pixels that may differ more. */
 const TOLERANCE = 24;
@@ -28,9 +31,10 @@ const saved = path.join(root, "perf/dictation-pictures");
 const output = update ? saved : path.join(root, "../../test-output/dictation-pictures");
 mkdirSync(output, { recursive: true });
 
-const server = await createServer({ root, server: { port: 0, strictPort: false }, logLevel: "error" });
+// By address: `localhost` can reach the server of another checkout on the same port.
+const server = await createServer({ root, server: { host: "127.0.0.1", port: 0, strictPort: false }, logLevel: "error" });
 await server.listen();
-const base = `http://localhost:${server.httpServer.address().port}/perf/dictation.html`;
+const base = `http://127.0.0.1:${server.httpServer.address().port}/perf/dictation.html`;
 
 const profile = mkdtempSync(path.join(tmpdir(), "vtb-dictation-chrome-"));
 const chrome = spawn(process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
@@ -81,9 +85,9 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 800, deviceScaleFactor: 2, mobile: false });
-  for (const { moment, theme = "dark", width = 460 } of PICTURES) {
-    const name = `${moment}-${theme}.png`;
-    await send("Page.navigate", { url: `${base}?moment=${moment}&theme=${theme}&width=${width}` });
+  for (const { moment, theme = "dark", width = 460, accent, colors } of PICTURES) {
+    const name = `${[moment, theme, accent, colors].filter(Boolean).join("-")}.png`;
+    await send("Page.navigate", { url: `${base}?moment=${moment}&theme=${theme}&width=${width}&accent=${accent ?? ""}&colors=${colors ?? ""}` });
     const clip = await evaluate(`new Promise((resolve, reject) => {
       const started = Date.now();
       const look = () => {
