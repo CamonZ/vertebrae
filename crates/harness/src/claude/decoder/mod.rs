@@ -21,6 +21,8 @@ mod messages;
 mod outcomes;
 mod records;
 
+pub(super) use background::is_background_subtype;
+pub(super) use drafts::is_spawn_tool;
 pub(crate) use lineage::opaque_claude_root_locator;
 
 use drafts::{DraftTarget, provider_thread_ref, string};

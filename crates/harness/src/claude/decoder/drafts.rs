@@ -252,7 +252,7 @@ pub(super) fn agent_metadata(object: &Map<String, Value>) -> AgentMetadata {
     }
 }
 
-pub(super) fn is_spawn_tool(name: &str) -> bool {
+pub(in crate::claude) fn is_spawn_tool(name: &str) -> bool {
     matches!(name, "Task" | "Agent" | "TaskCreate")
 }
 

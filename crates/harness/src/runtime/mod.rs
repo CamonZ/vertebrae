@@ -19,10 +19,10 @@ mod trace;
 pub(crate) use outcome::{ChannelRunHandle, OutcomeState, RunCancel, await_state};
 pub use process::{ReapMode, reap_process_tree, signal_process_group};
 pub(crate) use replay::{
-    TranscriptDirectorySnapshot, TranscriptDiscoveryIndex, TranscriptDiscoveryPaths,
-    TranscriptReplay, TranscriptReplayCache, TranscriptReplayCacheKey, TranscriptRevision,
-    TranscriptTailLines, load_transcript_page, record_timestamp, safe_filename, tail_read_budget,
-    validated_file,
+    MAX_TAIL_READ_BYTES, TranscriptDirectorySnapshot, TranscriptDiscoveryIndex,
+    TranscriptDiscoveryPaths, TranscriptReplay, TranscriptReplayCache, TranscriptReplayCacheKey,
+    TranscriptRevision, TranscriptTailLines, load_transcript_page, record_timestamp, safe_filename,
+    tail_read_budget, validated_file,
 };
 pub(crate) use schema::SchemaValidator;
 pub use sequencing::{EventSequencer, SequencedEventSink};

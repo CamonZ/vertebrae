@@ -36,7 +36,7 @@ fn kind_for(task_type: Option<&str>, subagent_type: Option<&str>) -> Option<Back
     }
 }
 
-pub(super) fn is_background_subtype(subtype: &str) -> bool {
+pub(in crate::claude) fn is_background_subtype(subtype: &str) -> bool {
     matches!(
         subtype,
         "task_started"

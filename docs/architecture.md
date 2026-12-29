@@ -149,7 +149,11 @@ cursor instead of combining events from different revisions.
 Prepending pages reconstructs the same ordered normalized event stream as full
 replay. Cold newest-page requests read a bounded JSONL tail in the provider
 adapter; stable source-position sequences and deterministic replay event IDs
-make that page identical to a later full normalization. Older-page requests
+make that page identical to a later full normalization. Claude transcripts mix
+messages with attachment and bookkeeping records, so its adapter keeps the
+newest run of records that do not depend on anything before the window. It
+reads one larger window, up to 1 MiB, before deferring to full normalization
+when that run has no visible message and does not fill a page. Older-page requests
 may populate a revision-keyed normalized cache that is bounded by entries,
 events, and serialized bytes. Provider paths, JSONL formats, indexing, and
 decoding remain adapter-owned.

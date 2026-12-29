@@ -6,18 +6,22 @@ use std::{
 };
 
 use crate::runtime::{
-    TranscriptReplay, TranscriptReplayCache, TranscriptReplayCacheKey, TranscriptRevision,
-    TranscriptTailLines, load_transcript_page, record_timestamp, safe_filename, tail_read_budget,
-    validated_file,
+    MAX_TAIL_READ_BYTES, TranscriptReplay, TranscriptReplayCache, TranscriptReplayCacheKey,
+    TranscriptRevision, TranscriptTailLines, load_transcript_page, record_timestamp, safe_filename,
+    tail_read_budget, validated_file,
 };
 use serde_json::Value;
 use vertebrae_core::session::{
-    HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1, ProviderThreadRef, SessionId,
-    TailReadOutcome, TranscriptReplayPage, TranscriptReplayPageRequest, TranscriptReplayRequest,
-    TurnStarted, sequence_replay_drafts,
+    DEFAULT_TRANSCRIPT_REPLAY_PAGE_SIZE, HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1,
+    MAX_TRANSCRIPT_REPLAY_PAGE_SIZE, ProviderThreadRef, SessionId, TailReadOutcome,
+    TranscriptReplayPage, TranscriptReplayPageRequest, TranscriptReplayRequest, TurnStarted,
+    sequence_replay_drafts,
 };
 
 use crate::claude::{ClaudeDecodeContext, ClaudeStreamDecoder};
+
+mod tail_context;
+use tail_context::{TailContext, TailRecord};
 
 /// Reader for Claude Code's durable project JSONL transcripts.
 ///
@@ -77,7 +81,7 @@ impl ClaudeTranscriptReplay {
                 revision,
                 projection_key,
             },
-            || self.read_tail(request, tail_read_budget(page.limit.unwrap_or_default())),
+            || self.read_tail(request, page.limit),
             || self.normalize(normalized_path, normalized_revision, request),
         )
     }
@@ -177,6 +181,8 @@ impl ClaudeTranscriptReplay {
             if read == 0 {
                 break;
             }
+            #[cfg(test)]
+            mixed_tests::count_work(read, 1);
             let source = offset.saturating_add(1);
             offset = offset.saturating_add(read as u64);
             let line = String::from_utf8_lossy(&bytes);
@@ -195,59 +201,126 @@ impl ClaudeTranscriptReplay {
                 &mut drafts,
             );
         }
-        drafts.extend(decoder.unresolved_diagnostics());
+        push_unresolved_diagnostics(&mut decoder, &mut drafts);
         Ok(drafts)
     }
 
+    /// Read the newest records that decode as they would in a full replay.
+    ///
+    /// A tail without a visible message is read once more at the largest
+    /// budget. If that has none either, the empty outcome defers to full
+    /// normalization.
     fn read_tail(
         &self,
         request: &TranscriptReplayRequest,
-        budget: usize,
+        limit: Option<usize>,
     ) -> Result<TailReadOutcome, HarnessError> {
-        let Some(path) = self.discover(request)? else {
-            return Ok(TailReadOutcome {
-                drafts: Vec::new(),
-                older_records_exist: false,
-                bytes_read: 0,
-            });
-        };
-        let tail = TranscriptTailLines::read(&path, budget, "Claude")?;
-        let deferred = || TailReadOutcome {
+        let mut outcome = TailReadOutcome {
             drafts: Vec::new(),
-            older_records_exist: true,
-            bytes_read: tail.bytes_read,
+            older_records_exist: false,
+            bytes_read: 0,
         };
-        let mut decoder = new_replay_decoder(&path, request, tail.older_records_exist)?;
-        let mut drafts = Vec::new();
-        for (source, line) in &tail.lines {
-            if line.trim().is_empty() {
-                continue;
+        let Some(path) = self.discover(request)? else {
+            return Ok(outcome);
+        };
+        let page_size = limit
+            .unwrap_or(DEFAULT_TRANSCRIPT_REPLAY_PAGE_SIZE)
+            .clamp(1, MAX_TRANSCRIPT_REPLAY_PAGE_SIZE);
+        let mut budget = tail_read_budget(limit.unwrap_or_default());
+        loop {
+            let tail = TranscriptTailLines::read(&path, budget, "Claude")?;
+            #[cfg(test)]
+            mixed_tests::count_work(tail.bytes_read, 0);
+            outcome.bytes_read += tail.bytes_read;
+            outcome.older_records_exist = tail.older_records_exist;
+            let drafts = decode_tail(&path, request, &tail)?;
+            if !tail.older_records_exist || fills_first_page(&drafts, page_size) {
+                outcome.drafts = drafts;
+                return Ok(outcome);
             }
-            if request.provider_resume_id.as_str().starts_with("agent-")
-                && serde_json::from_str::<Value>(line).is_err()
-            {
-                return Ok(deferred());
+            if budget >= MAX_TAIL_READ_BYTES {
+                return Ok(outcome);
             }
-            let value: Value = serde_json::from_str(line).map_err(|error| {
-                HarnessError::Operation(format!(
-                    "malformed Claude transcript {} at byte {}: {error}",
-                    path.display(),
-                    source - 1
-                ))
-            })?;
-            let value = selected_session_record(value, request);
-            if tail.older_records_exist && !claude_tail_record_is_context_free(&value) {
-                return Ok(deferred());
-            }
-            decode_claude_line(&mut decoder, value, *source, &mut drafts);
+            budget = MAX_TAIL_READ_BYTES;
         }
-        drafts.extend(decoder.unresolved_diagnostics());
-        Ok(TailReadOutcome {
-            drafts,
-            older_records_exist: tail.older_records_exist,
-            bytes_read: tail.bytes_read,
-        })
     }
+}
+
+/// Whether a bounded tail is worth showing: its newest page has a message, or
+/// is full and so matches what a full replay would return.
+fn fills_first_page(drafts: &[HarnessEventDraftV1], page_size: usize) -> bool {
+    drafts.len() >= page_size
+        || drafts.iter().any(|draft| {
+            matches!(
+                draft.payload,
+                HarnessEventPayloadV1::Text(_) | HarnessEventPayloadV1::TurnInput(_)
+            )
+        })
+}
+
+/// Decode a bounded tail, keeping only the drafts after its last record that
+/// depends on something before the window.
+fn decode_tail(
+    path: &Path,
+    request: &TranscriptReplayRequest,
+    tail: &TranscriptTailLines,
+) -> Result<Vec<HarnessEventDraftV1>, HarnessError> {
+    let mut decoder = new_replay_decoder(path, request, tail.older_records_exist)?;
+    let mut context = tail.older_records_exist.then(TailContext::default);
+    let mut drafts = Vec::new();
+    let mut first_safe = 0;
+    for (source, line) in &tail.lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        #[cfg(test)]
+        mixed_tests::count_work(0, 1);
+        let Some(value) = parse_replay_line(path, request, line, *source, line.ends_with('\n'))?
+        else {
+            break;
+        };
+        let value = selected_session_record(value, request);
+        let record = context
+            .as_mut()
+            .map_or(TailRecord::SelfContained, |context| {
+                context.observe(&value, human_input_text(&value).is_some())
+            });
+        if record == TailRecord::NeedsWholeTranscript {
+            return Ok(Vec::new());
+        }
+        decode_claude_line(&mut decoder, value, *source, &mut drafts);
+        if record == TailRecord::NeedsEarlierRecords {
+            first_safe = drafts.len();
+        }
+    }
+    if context.is_none() {
+        push_unresolved_diagnostics(&mut decoder, &mut drafts);
+    }
+    Ok(drafts.split_off(first_safe))
+}
+
+/// Report unresolved records where the newest of them occurred. A bounded tail
+/// that starts later can then omit the report without losing an event.
+fn push_unresolved_diagnostics(
+    decoder: &mut ClaudeStreamDecoder,
+    drafts: &mut Vec<HarnessEventDraftV1>,
+) {
+    let Some((source, timestamp)) = decoder.last_unresolved_record() else {
+        return;
+    };
+    let index = drafts
+        .iter()
+        .rposition(|draft| draft.provider_sequence.is_some_and(|at| at <= source))
+        .map_or(0, |index| index + 1);
+    let diagnostics = decoder
+        .unresolved_diagnostics()
+        .into_iter()
+        .map(|mut draft| {
+            draft.provider_sequence = Some(source);
+            draft.timestamp = timestamp.unwrap_or(draft.timestamp);
+            draft
+        });
+    drafts.splice(index..index, diagnostics);
 }
 
 fn new_replay_decoder(
@@ -305,19 +378,14 @@ fn decode_claude_line(
     drafts: &mut Vec<HarnessEventDraftV1>,
 ) {
     let timestamp = record_timestamp(&value);
-    let replay_user_text = (value.get("type").and_then(Value::as_str) == Some("user")
-        && value.get("agentId").is_none()
-        && value.get("agent_id").is_none()
-        && value.get("parent_tool_use_id").is_none()
-        && value.get("isSidechain").and_then(Value::as_bool) != Some(true)
-        && value.get("isMeta").and_then(Value::as_bool) != Some(true)
-        && value.get("isCompactSummary").and_then(Value::as_bool) != Some(true))
-    .then(|| user_text(&value))
-    .flatten();
+    let replay_user_text = human_input_text(&value);
     let user_id = value.get("uuid").and_then(Value::as_str).map(str::to_owned);
     let mut line_drafts = decoder
         .decode_value_at_sequence(value, timestamp, source)
         .unwrap_or_default();
+    // Durable turns are delimited by their boundary events. An ID opened by a
+    // task notification would otherwise label every later turn as well.
+    decoder.context_mut().turn_id = None;
     if let Some(text) = replay_user_text {
         let mut input = decoder.replay_user_input_draft(text, timestamp);
         input.correlation.item_id =
@@ -346,12 +414,18 @@ fn decode_claude_line(
     drafts.extend(line_drafts.into_iter().map(|mut draft| {
         // Persisted project JSONL often omits the live system/init record.
         // The adapter has already selected the root thread by transcript ID.
-        if draft.stream_id == context.root_stream_id
-            && draft.correlation.parent_tool_call_id.is_none()
-            && matches!(draft.payload, HarnessEventPayloadV1::Text(_))
-        {
-            draft
-                .correlation
+        let correlation = &mut draft.correlation;
+        correlation.turn_id = None;
+        if draft.stream_id == context.root_stream_id && correlation.parent_tool_call_id.is_none() {
+            if correlation.session_id.is_none() {
+                correlation.session_id.clone_from(&context.session_id);
+            }
+            if correlation.provider_resume_id.is_none() {
+                correlation
+                    .provider_resume_id
+                    .clone_from(&context.provider_resume_id);
+            }
+            correlation
                 .thread_id
                 .get_or_insert_with(|| context.root_thread_id.clone());
         }
@@ -415,12 +489,25 @@ fn claude_replay_cache() -> &'static TranscriptReplayCache {
 
 fn claude_projection_key(request: &TranscriptReplayRequest) -> String {
     format!(
-        "claude-v5:resume={:?}:stream={:?}:project={:?}:created={:?}",
+        "claude-v6:resume={:?}:stream={:?}:project={:?}:created={:?}",
         request.provider_resume_id.as_str(),
         request.stream_id.as_str(),
         request.project_path,
         request.created_at
     )
+}
+
+/// Text of a record that replay presents as a human turn.
+fn human_input_text(value: &Value) -> Option<String> {
+    let flag = |key| value.get(key).and_then(Value::as_bool) == Some(true);
+    let human = value.get("type").and_then(Value::as_str) == Some("user")
+        && value.get("agentId").is_none()
+        && value.get("agent_id").is_none()
+        && value.get("parent_tool_use_id").is_none()
+        && !flag("isSidechain")
+        && !flag("isMeta")
+        && !flag("isCompactSummary");
+    human.then(|| user_text(value)).flatten()
 }
 
 fn user_text(value: &Value) -> Option<String> {
@@ -442,38 +529,6 @@ fn user_text(value: &Value) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-fn claude_tail_record_is_context_free(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    if object.contains_key("agent_id")
-        || object.contains_key("agentId")
-        || object.contains_key("parent_tool_use_id")
-    {
-        return false;
-    }
-    let Some(kind) = object.get("type").and_then(Value::as_str) else {
-        return false;
-    };
-    if !matches!(kind, "assistant" | "user") {
-        return false;
-    }
-    let Some(content) = value.pointer("/message/content") else {
-        return false;
-    };
-    if content.is_string() {
-        return kind == "user";
-    }
-    content.as_array().is_some_and(|blocks| {
-        blocks.iter().all(|block| {
-            block
-                .get("type")
-                .and_then(Value::as_str)
-                .is_some_and(|block_type| matches!(block_type, "text" | "thinking"))
-        })
-    })
-}
-
 fn claude_project_dir_name(project_path: &Path) -> String {
     project_path
         .to_string_lossy()
@@ -487,6 +542,9 @@ fn claude_project_dir_name(project_path: &Path) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod mixed_tests;
 
 #[cfg(test)]
 mod tests {
@@ -612,7 +670,7 @@ mod tests {
                     project_path: Some(PathBuf::from("/workspace/long-claude")),
                     created_at: None,
                 },
-                tail_read_budget(10),
+                Some(10),
             )
             .unwrap();
         assert!(tail.bytes_read <= tail_read_budget(10));
