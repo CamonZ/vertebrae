@@ -97,7 +97,7 @@ export const CHAT_HISTORY_SHORTCUT = def(["meta"], ["b", "B"], "B", "Show or hid
 export const CHAT_FIND_SHORTCUT = def(["meta"], ["f", "F"], "F", "Find in conversation", ["KeyF"]);
 export const CHAT_SEARCH_SHORTCUT = def(["meta", "shift"], ["f", "F"], "F", "Search chats", ["KeyF"]);
 /** Held down. Without ⌘, because macOS reports no key release while it is down. */
-export const DICTATE_SHORTCUT = def(["ctrl", "shift"], ["d", "D"], "D", "Dictate while held (in the message box)", ["KeyD"]);
+export const DICTATE_SHORTCUT = def(["ctrl", "shift"], ["d", "D"], "D", "Dictate while held (in a message or comment box)", ["KeyD"]);
 export const STOP_GENERATION_SHORTCUT = def(["meta"], ["."], ".", "Stop generation", ["Period"]);
 
 const BACKSLASH = { keys: ["\\", "|"], codes: ["Backslash"], displayKey: "\\" } as const;
@@ -228,6 +228,7 @@ export const REVIEW_HINT_GROUPS: readonly { title: string; hints: readonly KeyHi
       { keys: ["←", "→"], label: "Switch side", splitOnly: true },
       hintOf(DIFF_COPY_SHORTCUT),
       { keys: ["c / ↵"], label: "Discuss selection" },
+      hintOf(DICTATE_SHORTCUT, "Dictate a comment on the selection while held"),
       { keys: [DISCUSSION_OPEN_KEY], label: "Open discussion or GitHub thread at line" },
       hintOf(DISCUSSION_COLLAPSE_SHORTCUT, "Collapse or expand the discussion at line"),
       { keys: ["Esc"], label: "Single line / back to the walk" },
@@ -290,6 +291,7 @@ export const TRANSCRIPT_HINTS: readonly KeyHint[] = [
   { keys: ["⇧"], label: "With any move: select as the caret moves" },
   hintOf(DIFF_COPY_SHORTCUT, "Copy selection"),
   hintOf(TRANSCRIPT_COMMENT_SHORTCUT),
+  hintOf(DICTATE_SHORTCUT, "Dictate a comment on the selection while held"),
   { keys: ["Esc"], label: "Clear selection / back to input" },
 ];
 

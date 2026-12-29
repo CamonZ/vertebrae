@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type Ref } from "react";
 import { AuroraWords, type AuroraClock } from "../../dictation/aurora/AuroraWords";
 import type { AuroraOptions } from "../../dictation/aurora/scene";
 import type { DictationPhase } from "../../dictation/dictation";
-import type { ComposerDictation } from "../../dictation/useComposerDictation";
+import type { DraftDictation } from "../../dictation/useDraftDictation";
 import { voiceOf, type VoiceSource } from "../../dictation/voiceFeed";
 import { PHASE_LABEL } from "./dictationLabels";
 
@@ -14,6 +14,8 @@ interface DictationStageProps {
   elapsed: number;
   /** The draft has no text yet, so the words can take its place. */
   draftEmpty: boolean;
+  /** For an editor with little room. */
+  compact?: boolean;
   voice: VoiceSource | null;
   onStop: () => void;
   onCancel: () => void;
@@ -26,7 +28,7 @@ const clockText = (seconds: number) =>
 
 /** What is being dictated, inside the composer below the draft. */
 export function DictationStage(props: DictationStageProps) {
-  const { phase, preview, elapsed, draftEmpty, voice, onStop, onCancel, aurora, clock } = props;
+  const { phase, preview, elapsed, draftEmpty, compact, voice, onStop, onCancel, aurora, clock } = props;
   const transcribing = phase === "transcribing";
   return (
     // Escape cancels the dictation instead of closing the chat.
@@ -34,6 +36,7 @@ export function DictationStage(props: DictationStageProps) {
       className="hc-dictation-stage"
       data-phase={phase}
       data-over-draft={draftEmpty || undefined}
+      data-compact={compact || undefined}
       data-escape-claim=""
       data-testid="dictation-notice"
     >
@@ -75,7 +78,11 @@ export function DictationStage(props: DictationStageProps) {
 /** The caret marks where the text goes, so the message box keeps focus. */
 const keepFocus = (event: { preventDefault: () => void }) => { event.preventDefault(); };
 
-export function LiveDictationStage({ dictation, draftEmpty }: { dictation: ComposerDictation; draftEmpty: boolean }) {
+export function LiveDictationStage({ dictation, draftEmpty = false, compact = false }: {
+  dictation: DraftDictation;
+  draftEmpty?: boolean;
+  compact?: boolean;
+}) {
   const { sessionId, phase, preview, recorded, toggle, cancel, returnFocus } = dictation;
   const recording = phase === "recording";
   const voice = useMemo(() => (sessionId && recording ? voiceOf(sessionId) : null), [sessionId, recording]);
@@ -89,6 +96,7 @@ export function LiveDictationStage({ dictation, draftEmpty }: { dictation: Compo
       preview={preview}
       elapsed={elapsed}
       draftEmpty={draftEmpty}
+      compact={compact}
       voice={voice}
       onStop={() => { returnFocus(); toggle(); }}
       onCancel={() => { returnFocus(); cancel(); }}
@@ -97,7 +105,7 @@ export function LiveDictationStage({ dictation, draftEmpty }: { dictation: Compo
 }
 
 /** Whole seconds, counted until the recording ends. */
-function useElapsed({ from, until }: ComposerDictation["recorded"]) {
+function useElapsed({ from, until }: DraftDictation["recorded"]) {
   const [, tick] = useState(0);
   useEffect(() => {
     if (from === null || until !== null) return;

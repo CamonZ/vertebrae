@@ -1,17 +1,18 @@
 import {
   useCallback, useContext, useEffect, useMemo, useRef, useState,
-  type ComponentProps, type Dispatch, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction,
+  type Dispatch, type HTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction,
 } from "react";
 import type { SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import type { DiffCommentHome } from "../components/ChatWindow/assistantTextComments";
-import { supportsInlineDiscussion } from "../components/ChatWindow/reviewAnchors";
 import {
   SelectionDiscussionActionsContext,
   SelectionDiscussionAnchorsContext,
   SelectionDiscussionSelectionContext,
-  type DiscussionActions,
 } from "../components/ChatWindow/selectionDiscussionState";
 import { captureCodeSelection, type CodeSelection } from "../components/ChatWindow/selectionDiscussions";
+import { codeDraft, DraftOwnerContext, type CommentDraft } from "../dictation/drafts";
+import { dictateSelection } from "../dictation/useDraftDictation";
+import { draftDiscussion } from "./draftDiscussion";
 import { DiffCommentThread, type ReviewAnnotation } from "../components/thread/toolChange/DiffCommentThread";
 import { DiffReviewContext, type DiffReviewValue } from "../components/thread/toolChange/DiffReviewContext";
 import type { CommentedRange } from "../components/thread/toolChange/commentedLines";
@@ -44,7 +45,8 @@ export type { DiffSelection, ReviewDiffAnnotation };
 export interface DiffCommentsApi {
   enabled: boolean;
   annotationsFor: (path: string) => ReviewDiffAnnotation[];
-  openComposer: (path: string, range: SelectedLineRange) => void;
+  /** Opens a new comment on lines. Null where there can be none. */
+  openComposer: (path: string, range: SelectedLineRange) => CommentDraft | null;
   selectedLinesFor: (path: string) => SelectedLineRange | null;
   onSelectionChange: (path: string, range: SelectedLineRange | null) => void;
   /** A file is being folded: what was open on its lines closes, and the cursor goes on past it. */
@@ -143,21 +145,6 @@ function buildKeyboardProps(params: {
   };
 }
 
-/** How a draft on lines that can be discussed starts a discussion. */
-function draftDiscussion(
-  discussion: DiscussionActions | null,
-  anchor: CodeSelection | undefined,
-  onStarted: (started: boolean) => void,
-): Pick<ComponentProps<typeof DiffCommentThread>, "onDiscussDraft" | "onEditDraft"> {
-  if (!discussion?.canAsk || !anchor || !supportsInlineDiscussion(anchor)) return {};
-  const { editing } = discussion;
-
-  return {
-    onDiscussDraft: (body, links) => { void discussion.discuss(anchor, body, links).then(onStarted); },
-    ...(editing && { onEditDraft: (request: string) => { void editing.start(anchor, request).then(onStarted); } }),
-  };
-}
-
 export function useDiffComments(
   surface: ReviewSurface,
   files: readonly FilePatch[],
@@ -170,6 +157,8 @@ export function useDiffComments(
   const discussion = useContext(SelectionDiscussionActionsContext);
   const threadAnchors = useContext(SelectionDiscussionAnchorsContext);
   const sharedSelection = useContext(SelectionDiscussionSelectionContext);
+
+  const owner = useContext(DraftOwnerContext);
 
   const [draft, setDraft] = useState<DiffDraft | null>(null);
   const currentDraft = useRef(draft);
@@ -203,9 +192,9 @@ export function useDiffComments(
   );
 
   const openComposer = useCallback(
-    (path: string, range: SelectedLineRange) => {
+    (path: string, range: SelectedLineRange): CommentDraft | null => {
       const file = files.find((c) => canonicalPath(c) === path);
-      if (!file) return;
+      if (!file) return null;
       const span = resolveSelection(
         file,
         { side: range.side ?? "additions", line: range.start },
@@ -215,9 +204,12 @@ export function useDiffComments(
       setTimeout(() => { ignoreSelection.current = false; }, 0);
       setSelection({ path, range });
       const anchor = captureCodeSelection(file, range, home);
-      if (span && anchor) { setDraft({ path, span, anchor, range }); discussion?.select(anchor); }
+      if (!span || !anchor) return null;
+      setDraft({ path, span, anchor, range });
+      discussion?.select(anchor);
+      return codeDraft(owner, anchor);
     },
-    [files, home, discussion, setSelection],
+    [files, home, discussion, setSelection, owner],
   );
 
   const onSelectionChange = useCallback(
@@ -235,14 +227,18 @@ export function useDiffComments(
   const onExit = cursor.onExit;
   const renderAnnotation = useCallback(
     (annotation: { metadata: ReviewAnnotation }): ReactNode => {
-      const clearDraft = () => { if (!isHeld) setSelection(null); discussion?.select(null); setDraft(null); };
-      const clearStarted = (started: boolean) => { if (started && currentDraft.current === draft) clearDraft(); };
+      const commentDraft = draft && codeDraft(owner, draft.anchor);
+      const clearDraft = () => { commentDraft?.clear(); if (!isHeld) setSelection(null); discussion?.select(null); setDraft(null); };
+      const clearStarted = (started: boolean) => {
+        if (started) commentDraft?.clear();
+        if (started && currentDraft.current === draft) clearDraft();
+      };
       return (
         <DiffCommentThread
           annotation={annotation.metadata}
           onDiscussionClosed={(closedAnchor) => { returnToAnchor.current(closedAnchor); }}
           onCancelDraft={() => { setDraft(null); groupRef.current?.focus({ preventScroll: true }); }}
-          {...(draft ? { draftAnchor: draft.anchor } : {})}
+          {...(draft ? { draftAnchor: draft.anchor, commentDraft } : {})}
           {...draftDiscussion(discussion, draft?.anchor, clearStarted)}
           {...(discussion && draft
             ? { onAttachDraft: (body) => { discussion.attach?.(draft.anchor, false, body); clearDraft(); onExit?.(); } }
@@ -255,7 +251,7 @@ export function useDiffComments(
         />
       );
     },
-    [review, draft, discussion, onExit, isHeld, setSelection],
+    [review, draft, discussion, onExit, isHeld, setSelection, owner],
   );
 
   // A cursor placed from outside (`selectionState`) leaves the gap it was on.
@@ -315,9 +311,12 @@ export function useDiffComments(
     hasReview: review !== null, discussion, threadAnchors, landmarkMarks,
     moveTo, setGapCursor, setRevealing, openComposer, ...optionalHandlers,
   };
+  const dictateOnLines = (event: KeyboardEvent<HTMLDivElement>) =>
+    review !== null && currentCursor?.kind === "line" && event.target === event.currentTarget &&
+    dictateSelection(event.nativeEvent, () => openComposer(currentCursor.path, currentCursor.range));
   const keyboardProps = buildKeyboardProps({
     groupRef, hasReview: review !== null, gapCursor, revealing, selection,
-    hasOnExit: Boolean(onExit), onKeyDown: (event) => { handleDiffKeyDown(event, keyContext); },
+    hasOnExit: Boolean(onExit), onKeyDown: (event) => { if (!dictateOnLines(event)) handleDiffKeyDown(event, keyContext); },
   });
 
   return {

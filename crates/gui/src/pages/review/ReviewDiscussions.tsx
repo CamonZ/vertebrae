@@ -1,3 +1,4 @@
+import { DraftOwnerContext } from "../../dictation/drafts";
 import {
   createContext,
   useCallback,
@@ -87,6 +88,7 @@ export function ReviewDiscussions({
   children: ReactNode;
 }) {
   const reviewId = review.id;
+  const owner = useMemo(() => ({ id: reviewId, chatId: null }), [reviewId]);
   const controller = discussionsOf(reviewId);
   const state = useSyncExternalStore(
     controller.subscribe,
@@ -254,6 +256,7 @@ export function ReviewDiscussions({
       setDraft: (id, draft) => {
         controller.setDraft(id, draft);
       },
+      subscribeDrafts: controller.subscribeDrafts,
     }),
     [controller, deliver, start]
   );
@@ -283,24 +286,26 @@ export function ReviewDiscussions({
   );
 
   return (
-    <DiffReviewContext.Provider value={diff}>
-      <SelectionDiscussionModelContext.Provider value={model}>
-        <SelectionDiscussionActionsContext.Provider value={actions}>
-          <SelectionDiscussionAnchorsContext.Provider
-            value={controller.getAnchors()}
-          >
-            <SelectionDiscussionSelectionContext.Provider
-              value={state.selection}
+    <DraftOwnerContext.Provider value={owner}>
+      <DiffReviewContext.Provider value={diff}>
+        <SelectionDiscussionModelContext.Provider value={model}>
+          <SelectionDiscussionActionsContext.Provider value={actions}>
+            <SelectionDiscussionAnchorsContext.Provider
+              value={controller.getAnchors()}
             >
-              <SelectionDiscussionContext.Provider value={value}>
-                <FixFindingContext.Provider value={fix}>
-                  {children}
-                </FixFindingContext.Provider>
-              </SelectionDiscussionContext.Provider>
-            </SelectionDiscussionSelectionContext.Provider>
-          </SelectionDiscussionAnchorsContext.Provider>
-        </SelectionDiscussionActionsContext.Provider>
-      </SelectionDiscussionModelContext.Provider>
-    </DiffReviewContext.Provider>
+              <SelectionDiscussionSelectionContext.Provider
+                value={state.selection}
+              >
+                <SelectionDiscussionContext.Provider value={value}>
+                  <FixFindingContext.Provider value={fix}>
+                    {children}
+                  </FixFindingContext.Provider>
+                </SelectionDiscussionContext.Provider>
+              </SelectionDiscussionSelectionContext.Provider>
+            </SelectionDiscussionAnchorsContext.Provider>
+          </SelectionDiscussionActionsContext.Provider>
+        </SelectionDiscussionModelContext.Provider>
+      </DiffReviewContext.Provider>
+    </DraftOwnerContext.Provider>
   );
 }

@@ -3,7 +3,6 @@ import { create } from "zustand";
 import { commands, events, type DictationEvent, type DictationFailure } from "../bindings";
 import { findEntry } from "../chat/chatWorkspace";
 import { useChatStore } from "../stores/chatStore";
-import { useUIStore } from "../stores/uiStore";
 import {
   applyEdit,
   editBetween,
@@ -13,6 +12,7 @@ import {
   type EditHint,
   type TextRange,
 } from "./draftEdit";
+import type { Draft } from "./drafts";
 
 export type DictationPhase = "starting" | "recording" | "transcribing";
 
@@ -23,15 +23,17 @@ export interface Recorded { from: number | null; until: number | null }
 export type DictationProblem = DictationFailure | "busy" | "unavailable" | "no_speech";
 
 interface DictationState {
-  /** The one dictation in progress, and the chat whose draft it belongs to. */
-  session: { id: string; chatId: string; phase: DictationPhase; preview: string; recorded: Recorded } | null;
-  problem: { chatId: string; reason: DictationProblem } | null;
+  /** The one dictation in progress, and the draft it belongs to. */
+  session: { id: string; draftId: string; phase: DictationPhase; preview: string; recorded: Recorded } | null;
+  problem: { draftId: string; reason: DictationProblem } | null;
 }
 
-/** The message box on screen. */
+/** An editor on screen. */
 export interface DraftField {
-  chatId: string;
+  draftId: string;
   element: HTMLTextAreaElement;
+  /** Focus that would be lost, or is on a control in here, returns to the text with the transcript. */
+  region: Element | null;
   /** Where a transcript goes if dictation starts now. */
   selection: () => TextRange;
   /** Whether an input method is composing, which a new value would break. */
@@ -40,14 +42,15 @@ export interface DraftField {
 
 interface Session {
   id: string;
-  chatId: string;
+  draft: Draft;
   /** The draft as last seen, and where in it the transcript goes. */
-  draft: string;
+  text: string;
   range: TextRange;
   /** Held while an input method is composing. */
   transcript: string | null;
   /** Settles once the start request was answered or given up. */
   opened: Promise<void>;
+  stopping: boolean;
   cleanups: (() => void)[];
 }
 
@@ -57,42 +60,43 @@ const IDLE: DictationState = { session: null, problem: null };
 export const useDictationStore = create<DictationState>(() => IDLE);
 
 let active: Session | null = null;
-let field: DraftField | null = null;
+/** The editors on screen, the latest last. Two can show the same draft. */
+let fields: readonly DraftField[] = [];
 /** The last cancellation. The microphone is free once it settles. */
 let released: Promise<void> = Promise.resolve();
 
-const draftOf = (chatId: string) => useUIStore.getState().chatViews.drafts[chatId] ?? "";
-const fieldOf = (chatId: string) => (field?.chatId === chatId ? field : null);
+function fieldOf(draftId: string) {
+  const shown = fields.filter((field) => field.draftId === draftId);
+  return shown.find(({ element }) => element === document.activeElement) ?? shown.at(-1) ?? null;
+}
 
 function end(session: Session, reason?: DictationProblem) {
   if (active !== session) return;
   active = null;
   for (const cleanup of session.cleanups.splice(0)) cleanup();
-  useDictationStore.setState({ session: null, problem: reason ? { chatId: session.chatId, reason } : null });
+  useDictationStore.setState({ session: null, problem: reason ? { draftId: session.draft.id, reason } : null });
 }
 
 /**
- * Starts dictating into a chat's draft at its selection. Returns the session's
- * ID, or null if another one is in progress.
+ * Starts dictating into a draft at the selection of its editor. Returns the
+ * session's ID, or null if another one is in progress.
  */
-export function startDictation(chatId: string): string | null {
+export function startDictation(draft: Draft): string | null {
   if (active) {
-    if (active.chatId !== chatId) useDictationStore.setState({ problem: { chatId, reason: "busy" } });
+    if (active.draft.id !== draft.id) useDictationStore.setState({ problem: { draftId: draft.id, reason: "busy" } });
     return null;
   }
 
   const id = crypto.randomUUID();
-  const draft = draftOf(chatId);
-  const range = fieldOf(chatId)?.selection() ?? { start: draft.length, end: draft.length };
+  const text = draft.read() ?? "";
+  const range = fieldOf(draft.id)?.selection() ?? { start: text.length, end: text.length };
   const session: Session = {
-    id, chatId, draft, range, transcript: null, opened: Promise.resolve(),
-    cleanups: [
-      useUIStore.subscribe(() => { followDraft(chatId, draftOf(chatId)); }),
-      cancelWhenClosed(chatId),
-    ],
+    id, draft, text, range, transcript: null, opened: Promise.resolve(), stopping: false,
+    cleanups: [draft.subscribe(() => { followStored(session); })],
   };
+  if (draft.chatId !== null) session.cleanups.push(cancelWhenClosed(draft.chatId, draft.id));
   active = session;
-  useDictationStore.setState({ session: { id, chatId, phase: "starting", preview: "", recorded: { from: null, until: null } }, problem: null });
+  useDictationStore.setState({ session: { id, draftId: draft.id, phase: "starting", preview: "", recorded: { from: null, until: null } }, problem: null });
   session.opened = open(session);
   return id;
 }
@@ -115,11 +119,11 @@ async function open(session: Session) {
 }
 
 /** Closing a tab or deleting its chat discards the dictation; switching does not. */
-function cancelWhenClosed(chatId: string) {
+function cancelWhenClosed(chatId: string, draftId: string) {
   const tab = findEntry(useChatStore.getState().paneLayout, { sessionId: chatId })?.id;
   return useChatStore.subscribe(({ sessions, paneLayout }) => {
     const open = chatId in sessions && (!tab || paneLayout.order.some((pane) => pane.id === tab));
-    if (!open) cancelDictation(chatId);
+    if (!open) cancelDictation(draftId);
   });
 }
 
@@ -158,25 +162,31 @@ function timed({ from, until }: Recorded, phase: DictationPhase): Recorded {
 }
 
 /** Keeps the place of the transcript while its draft is edited. */
-export function followDraft(chatId: string, draft: string, hint?: EditHint) {
-  if (active?.chatId !== chatId || active.draft === draft) return;
-  active.range = followEdit(active.range, editBetween(active.draft, draft, hint));
-  active.draft = draft;
+export function followDraft(draftId: string, text: string, hint?: EditHint) {
+  if (active?.draft.id !== draftId || active.text === text) return;
+  active.range = followEdit(active.range, editBetween(active.text, text, hint));
+  active.text = text;
+}
+
+function followStored({ draft }: Session) {
+  const text = draft.read();
+  if (text === null) cancelDictation(draft.id);
+  else followDraft(draft.id, text);
 }
 
 /** Writes the finished transcript to its draft, once, unless an input method is composing. */
 export function insertTranscript() {
   const session = active;
   if (session?.transcript == null) return;
-  const { chatId, draft, range, transcript } = session;
-  const target = fieldOf(chatId);
+  const { draft, text, range, transcript } = session;
+  const target = fieldOf(draft.id);
   if (target?.composing()) return;
 
-  const edit = transcriptEdit(draft, range, transcript);
+  const edit = transcriptEdit(text, range, transcript);
   end(session, edit ? undefined : "no_speech");
   if (!edit) return;
 
-  const write = () => { useUIStore.getState().setDraft(chatId, applyEdit(draft, edit)); };
+  const write = () => { draft.write(applyEdit(text, edit)); };
   if (!target) {
     write();
     return;
@@ -185,14 +195,23 @@ export function insertTranscript() {
   const { element } = target;
   const { selectionStart: start, selectionEnd, selectionDirection } = element;
   const selection = selectionAfterInsert({ start, end: selectionEnd }, edit);
+  // The controls that may have focus go away with the write.
+  const returns = losesFocus(target);
   flushSync(write);
+  if (returns) element.focus({ preventScroll: true });
   element.setSelectionRange(selection.start, selection.end, selectionDirection);
+}
+
+function losesFocus({ region }: DraftField) {
+  const { activeElement } = document;
+  return region !== null && (!activeElement || activeElement === document.body || region.contains(activeElement));
 }
 
 /** Ends the recording. The transcript follows. */
 export async function stopDictation(id: string) {
   const session = active;
-  if (session?.id !== id) return;
+  if (session?.id !== id || session.stopping) return;
+  session.stopping = true;
   // The start must arrive first, or the stop would find nothing to stop.
   await session.opened;
   if (await reached("stop", () => commands.stopDictation(id))) return;
@@ -201,10 +220,10 @@ export async function stopDictation(id: string) {
   release(session);
 }
 
-/** Discards the dictation of a chat, if it has one. Its draft stays as it is. */
-export function cancelDictation(chatId: string) {
+/** Discards the dictation into a draft, if there is one. The draft stays as it is. */
+export function cancelDictation(draftId: string) {
   const session = active;
-  if (session?.chatId !== chatId) return;
+  if (session?.draft.id !== draftId) return;
   end(session);
   release(session);
 }
@@ -226,21 +245,45 @@ async function reached(name: string, request: () => ReturnType<typeof commands.s
   return false;
 }
 
-export function dismissDictationProblem(chatId: string) {
-  useDictationStore.setState(({ problem }) => ({ problem: problem?.chatId === chatId ? null : problem }));
+export function dismissDictationProblem(draftId: string) {
+  useDictationStore.setState(({ problem }) => ({ problem: problem?.draftId === draftId ? null : problem }));
 }
 
 /**
- * Connects the message box on screen. When it goes away, a recording stops, so
- * the microphone is never open out of sight; the transcript still reaches the
- * draft it was started from.
+ * Connects an editor on screen. When the last one of a draft goes away, a
+ * recording stops, so the microphone is never open out of sight; the transcript
+ * still reaches the draft it was started from.
  */
 export function attachDraftField(attached: DraftField): () => void {
-  field = attached;
+  fields = [...fields, attached];
   return () => {
-    if (field === attached) field = null;
-    if (active?.chatId !== attached.chatId) return;
-    if (active.transcript !== null) insertTranscript();
-    else if (useDictationStore.getState().session?.phase !== "transcribing") void stopDictation(active.id);
+    fields = fields.filter((field) => field !== attached);
+    // The editor may be on its way to another place on the page.
+    queueMicrotask(() => { leave(attached.draftId); });
   };
+}
+
+function leave(draftId: string) {
+  if (active?.draft.id !== draftId || fieldOf(draftId)) return;
+  if (active.transcript !== null) insertTranscript();
+  else if (useDictationStore.getState().session?.phase !== "transcribing") void stopDictation(active.id);
+}
+
+const endsHold = ({ key, code }: KeyboardEvent) =>
+  key === "Control" || key === "Shift" || code === "KeyD" || key.toLowerCase() === "d";
+
+/**
+ * Dictates into a draft until the shortcut is released. Its editor may still be
+ * opening, so the release is heard here.
+ */
+export function holdDictation(draft: Draft) {
+  const id = startDictation(draft);
+  if (!id) return;
+  const held = new AbortController();
+  const release = () => {
+    held.abort();
+    void stopDictation(id);
+  };
+  window.addEventListener("keyup", (up) => { if (endsHold(up)) release(); }, { capture: true, signal: held.signal });
+  window.addEventListener("blur", release, { signal: held.signal });
 }

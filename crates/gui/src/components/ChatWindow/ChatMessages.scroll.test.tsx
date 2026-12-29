@@ -6,7 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { ChatMessages } from "./ChatMessages";
 import type { ChatMessage } from "../../stores/chatStore";
 
-vi.mock("../ThinkingLine", () => ({ ThinkingLine: () => null }));
+vi.mock("../ThinkingLine", async (original) => ({ ...(await original<typeof import("../ThinkingLine")>()), ThinkingLine: () => null }));
 
 function browser(height = 1200, viewport = 100) {
   vi.useFakeTimers();

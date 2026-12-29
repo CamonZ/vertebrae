@@ -3,7 +3,7 @@
  * Vertebrae actions keep the accent). Every post names its target, PR and
  * lines, and its audience before it is sent, and only a click or ⌘↵ sends it.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ExternalLinkGlyph, GitHubGlyph } from "../../GithubPr";
 import { isAbsoluteHttpUrl, openExternalUrl } from "../../../../utils/openExternalUrl";
 import {
@@ -14,6 +14,9 @@ import {
   type WritePlan,
   type WritePort,
 } from "./threadWrites";
+import { DraftOwnerContext, githubDraft } from "../../../../dictation/drafts";
+import { commentEditorProps, useDraftDictation } from "../../../../dictation/useDraftDictation";
+import { CommentDictation, CommentDictationButton } from "../../CommentDictation";
 import { useWriteSlot } from "./threadWritesContext";
 import { DIFF_COMPOSER_SUBMIT_SHORTCUT, shortcutText } from "../../chatShortcuts";
 
@@ -168,9 +171,7 @@ function handleComposerKeyDown(
   }
 }
 
-export function GithubComposer({
-  store, slotKey, title, audience, textLabel, placeholder, posts, port, url, onEscape,
-}: {
+interface GithubComposerProps {
   store: ThreadWrites;
   slotKey: string;
   title: string;
@@ -181,41 +182,54 @@ export function GithubComposer({
   port: WritePort;
   url: string | null;
   onEscape?: () => void;
-}) {
+}
+
+export function GithubComposer(props: GithubComposerProps) {
+  const { store, slotKey, title, port } = props;
   const slot = useWriteSlot(store, slotKey);
-  const [posted, setPosted] = useState<string | null>(null);
-  const draft = slot.draft;
+  const { draft } = slot;
   const open = draft !== null;
-  const section = useRef<HTMLElement>(null);
-  const text = useRef<HTMLTextAreaElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   const discarding = useRef(false);
-  const wasOpen = useRef(open);
+  // Read by the editor when it mounts, before this changes.
+  const openedLater = useRef(!open);
   useEffect(() => {
-    if (open && !wasOpen.current) {
-      (section.current as Partial<HTMLElement> | null)?.scrollIntoView?.({ block: "nearest" });
-      text.current?.focus({ preventScroll: true });
-    }
     if (!open && discarding.current) undo.current?.focus({ preventScroll: true });
     discarding.current = false;
-    wasOpen.current = open;
+    openedLater.current = !open;
   }, [open]);
 
-  const unlinked = <UnlinkedSlotAlert store={store} slotKey={slotKey} port={port} />;
-  if (draft === null) {
-    if (slot.discarded === null && !slot.unlinked) return null;
-    return (
-      <>
-        {unlinked}
-        {slot.discarded !== null && (
-          <p className="gh-undo-row" role="status">
-            {title} draft discarded.
-            <button ref={undo} type="button" className="gh-text-button" onClick={() => { store.undo(slotKey); }}>Undo</button>
-          </p>
-        )}
-      </>
-    );
-  }
+  if (draft !== null) return (
+    <GithubEditor {...props} draft={draft} takesFocus={openedLater} onDiscard={() => { discarding.current = true; store.discard(slotKey); }} />
+  );
+  if (slot.discarded === null && !slot.unlinked) return null;
+  return (
+    <>
+      <UnlinkedSlotAlert store={store} slotKey={slotKey} port={port} />
+      {slot.discarded !== null && (
+        <p className="gh-undo-row" role="status">
+          {title} draft discarded.
+          <button ref={undo} type="button" className="gh-text-button" onClick={() => { store.undo(slotKey); }}>Undo</button>
+        </p>
+      )}
+    </>
+  );
+}
+
+function GithubEditor({
+  store, slotKey, title, audience, textLabel, placeholder, posts, port, url, onEscape, draft, takesFocus, onDiscard,
+}: GithubComposerProps & { draft: string; takesFocus: RefObject<boolean>; onDiscard: () => void }) {
+  const slot = useWriteSlot(store, slotKey);
+  const [posted, setPosted] = useState<string | null>(null);
+  const section = useRef<HTMLElement>(null);
+  const text = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDraftDictation(githubDraft(useContext(DraftOwnerContext), store, slotKey), text);
+  useEffect(() => {
+    if (!takesFocus.current) return;
+    (section.current as Partial<HTMLElement> | null)?.scrollIntoView?.({ block: "nearest" });
+    text.current?.focus({ preventScroll: true });
+  }, [takesFocus]);
+
   const busy = slot.pending !== null;
   const empty = !draft.trim();
   const primary = posts.find((p) => p.primary) ?? posts.at(0);
@@ -225,8 +239,8 @@ export function GithubComposer({
     : `${primary ? `${shortcutText(DIFF_COMPOSER_SUBMIT_SHORTCUT)} ${primary.label.toLowerCase()} · ` : ""}draft kept if you close`;
 
   return (
-    <section ref={section} className="gh-composer" aria-label={title}>
-      {unlinked}
+    <section ref={section} className="gh-composer" aria-label={title} {...commentEditorProps} onKeyDown={dictation.holdToDictate}>
+      <UnlinkedSlotAlert store={store} slotKey={slotKey} port={port} />
       <header className="gh-composer-head">
         <GitHubGlyph size="xs" />
         <span>{title}</span>
@@ -239,16 +253,21 @@ export function GithubComposer({
         rows={3}
         placeholder={placeholder}
         value={draft}
-        onChange={(event) => { store.edit(slotKey, event.target.value); }}
+        onChange={(event) => {
+          dictation.edited(event.target.value, event.target.selectionEnd);
+          store.edit(slotKey, event.target.value);
+        }}
         onKeyDown={(e) => { handleComposerKeyDown(e, !empty && !busy && primary !== undefined, () => { if (primary) post(primary); }, onEscape); }}
       />
+      <CommentDictation dictation={dictation} />
       {slot.failure && !threadLane(slot.failure) && (
         <WriteFailureAlert failure={slot.failure} draftKept url={url} pending={busy} onRetry={() => void store.retry(slotKey, port)} />
       )}
       <div className="diff-comment-editor-actions gh-composer-actions">
         <span className="diff-comment-editor-hint" role="status">{hint}</span>
         <div className="diff-comment-editor-buttons">
-          <button type="button" disabled={busy} onClick={() => { discarding.current = true; store.discard(slotKey); }}>
+          <CommentDictationButton dictation={dictation} />
+          <button type="button" disabled={busy} onClick={onDiscard}>
             Discard
           </button>
           {posts.map((item) => (

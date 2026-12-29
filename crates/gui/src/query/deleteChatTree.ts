@@ -1,4 +1,5 @@
 import { phaseOf } from "../chat/chatSession";
+import { forgetCommentDrafts } from "../dictation/drafts";
 import { useUIStore } from "../stores/uiStore";
 import { commands, type LocalChatHarnessKind } from "../bindings";
 import type { ChatSession } from "../stores/chatStore";
@@ -63,6 +64,7 @@ async function cleanup(id: string) {
   forgetChatView(id);
   useUIStore.getState().clearSession(id);
   useUIStore.getState().setDraft(id, "");
+  forgetCommentDrafts(id);
   if (typeof commands.deleteLocalChatAnnotations !== "function") return;
   const result = await commands.deleteLocalChatAnnotations(id);
   if (result.status === "error") throw new Error(result.error.message);

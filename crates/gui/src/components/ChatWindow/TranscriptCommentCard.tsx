@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCaretAtEnd, useDraftText, type Draft } from "../../dictation/drafts";
+import { commentEditorProps, useDraftDictation } from "../../dictation/useDraftDictation";
+import { CommentDictation, CommentDictationButton } from "./CommentDictation";
 import { CommentShortcutHint } from "./CommentShortcutHint";
 import { placeCommentCard, type Box } from "./commentCardPlacement";
 
@@ -29,8 +32,7 @@ interface TranscriptCommentCardProps {
   selection: Pick<Box, "top" | "bottom">;
   /** The line where the selection ended. */
   edge: Pick<Box, "left">;
-  draft: string;
-  onDraftChange: (draft: string) => void;
+  draft: Draft;
   onSubmit: () => void;
   onSendToMain?: (() => void) | undefined;
   onCancel: () => void;
@@ -46,18 +48,20 @@ export function TranscriptCommentCard({
   selection,
   edge,
   draft,
-  onDraftChange,
   onSubmit,
   onSendToMain,
   onCancel,
 }: TranscriptCommentCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const text = useDraftText(draft);
+  useCaretAtEnd(textareaRef);
+  const dictation = useDraftDictation(draft, textareaRef);
   const [size, setSize] = useState<CardSize | null>(null);
 
   useLayoutEffect(() => {
     if (textareaRef.current) fitTextarea(textareaRef.current);
-  }, [draft]);
+  }, [text]);
 
   // Esc always cancels, wherever focus is (the card is portaled to the body
   // and focus can sit on the page after a click), and never reaches the
@@ -118,6 +122,8 @@ export function TranscriptCommentCard({
       data-owns-escape=""
       data-escape-claim=""
       data-placement={placement?.side}
+      {...commentEditorProps}
+      onKeyDown={dictation.holdToDictate}
       role="group"
       aria-label="Add a comment to selected text"
       style={
@@ -146,8 +152,11 @@ export function TranscriptCommentCard({
         aria-label="Comment on selected text"
         className="chat-comment-textarea"
         placeholder="Add your comment…"
-        value={draft}
-        onChange={(event) => { onDraftChange(event.target.value); }}
+        value={text}
+        onChange={(event) => {
+          dictation.edited(event.target.value, event.target.selectionEnd);
+          draft.write(event.target.value);
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
             return;
@@ -159,8 +168,10 @@ export function TranscriptCommentCard({
         autoFocus
         rows={3}
       />
+      <CommentDictation dictation={dictation} />
       <div className="chat-comment-card-footer">
         {!onSendToMain && <CommentShortcutHint action="add" />}
+        <CommentDictationButton dictation={dictation} />
         <button
           type="button"
           className="chat-comment-button"
@@ -174,7 +185,7 @@ export function TranscriptCommentCard({
             type="button"
             data-testid="local-chat-send-comment-to-main"
             className="chat-comment-button"
-            disabled={!draft.trim()}
+            disabled={!text.trim()}
             aria-keyshortcuts="Meta+Shift+Enter"
             onClick={onSendToMain}
           >
@@ -189,7 +200,7 @@ export function TranscriptCommentCard({
           data-testid="local-chat-save-comment"
           className="chat-comment-button"
           data-primary=""
-          disabled={!draft.trim()}
+          disabled={!text.trim()}
           aria-keyshortcuts="Meta+Enter"
           onClick={onSubmit}
         >

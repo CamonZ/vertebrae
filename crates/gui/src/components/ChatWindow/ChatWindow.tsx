@@ -17,6 +17,7 @@ import {
   useSidebarResize,
 } from "./workspace/useSidebarResize";
 import "./workspaceTabs.css";
+import { DraftOwnerContext } from "../../dictation/drafts";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
 import { useChatDiscussions } from "./selectionDiscussionState";
 import {
@@ -125,6 +126,7 @@ export function ChatWindow({
     const phase = phaseOf(owner);
     return !!phase.backend && !["closing", "closed", "error"].includes(phase.kind);
   });
+  const draftOwner = useMemo(() => ({ id: sessionId, chatId: sessionId }), [sessionId]);
   const chat = useChatSession(sessionId);
   const checkoutError = useCheckoutRecovery(sessionId, chat.session, () => {
     void chat.closeLocalChatSession({ markClosed: false });
@@ -533,33 +535,35 @@ export function ChatWindow({
     <EvidenceNavigationContext.Provider
       value={evidenceCheckout ? nav.openSource : undefined}
     >
-      <DiffReviewContext.Provider value={comments.diffReview}>
-        <MainChatCommentsContext.Provider value={comments.mainChatComments}>
-          <GithubWritesContext.Provider value={githubWrites}>
-            <SelectionDiscussionProvider
-              key={discussionKey}
-              controller={discussions.controller}
-              worktreePath={ownWorktreePath ?? nav.worktreePath ?? ""}
-              parentChatId={sessionId}
-              projectPath={chat.session.projectPath}
-              harness={chat.session.harness}
-              providerId={chat.session.providerId ?? undefined}
-              modelId={chat.session.selectedModelId}
-              reasoningEffort={chat.session.selectedReasoningEffort}
-              speedTier={chat.session.selectedSpeedTier}
-              personality={chat.session.selectedPersonality}
-              onAttach={comments.attachSelection}
-              onAttachComment={comments.stageSelection}
-              onAttachGithub={comments.attachGithubThread}
-              githubThreads={worktreePr.reviewThreads.data?.threads}
-            >
-              <FileReferenceNavigationContext.Provider value={nav.openFileReference}>
-                {content}
-              </FileReferenceNavigationContext.Provider>
-            </SelectionDiscussionProvider>
-          </GithubWritesContext.Provider>
-        </MainChatCommentsContext.Provider>
-      </DiffReviewContext.Provider>
+      <DraftOwnerContext.Provider value={draftOwner}>
+        <DiffReviewContext.Provider value={comments.diffReview}>
+          <MainChatCommentsContext.Provider value={comments.mainChatComments}>
+            <GithubWritesContext.Provider value={githubWrites}>
+              <SelectionDiscussionProvider
+                key={discussionKey}
+                controller={discussions.controller}
+                worktreePath={ownWorktreePath ?? nav.worktreePath ?? ""}
+                parentChatId={sessionId}
+                projectPath={chat.session.projectPath}
+                harness={chat.session.harness}
+                providerId={chat.session.providerId ?? undefined}
+                modelId={chat.session.selectedModelId}
+                reasoningEffort={chat.session.selectedReasoningEffort}
+                speedTier={chat.session.selectedSpeedTier}
+                personality={chat.session.selectedPersonality}
+                onAttach={comments.attachSelection}
+                onAttachComment={comments.stageSelection}
+                onAttachGithub={comments.attachGithubThread}
+                githubThreads={worktreePr.reviewThreads.data?.threads}
+              >
+                <FileReferenceNavigationContext.Provider value={nav.openFileReference}>
+                  {content}
+                </FileReferenceNavigationContext.Provider>
+              </SelectionDiscussionProvider>
+            </GithubWritesContext.Provider>
+          </MainChatCommentsContext.Provider>
+        </DiffReviewContext.Provider>
+      </DraftOwnerContext.Provider>
     </EvidenceNavigationContext.Provider>
   );
 }

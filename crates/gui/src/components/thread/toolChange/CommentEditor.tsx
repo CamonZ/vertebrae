@@ -5,6 +5,9 @@ import {
   DISCUSSION_EDIT_SHORTCUT,
   shortcutText,
 } from "../../ChatWindow/chatShortcuts";
+import { useCaretAtEnd, useDraftText, type Draft } from "../../../dictation/drafts";
+import { commentEditorProps, useDraftDictation } from "../../../dictation/useDraftDictation";
+import { CommentDictation, CommentDictationButton } from "../../ChatWindow/CommentDictation";
 import { focusKeepProps } from "../../../utils/focusKeep";
 import { useKeepFocus } from "../../../hooks/useKeepFocus";
 
@@ -35,8 +38,7 @@ function useFocusOnMount(ref: RefObject<HTMLTextAreaElement | null>) {
 interface EditorProps {
   label: string;
   placeholder?: string;
-  value: string;
-  onChange: (value: string) => void;
+  draft: Draft;
   submitLabel: string;
   testIdPrefix: string;
   onSubmit: () => void;
@@ -93,17 +95,20 @@ function EditorHint({ submitLabel, onSendToMain, onEdit }: Pick<EditorProps, "su
 }
 
 export function CommentEditor({
-  label, placeholder, value, onChange, submitLabel, testIdPrefix, onSubmit, onCancel,
+  label, placeholder, draft, submitLabel, testIdPrefix, onSubmit, onCancel,
   onSendToMain, onEdit, disabled,
 }: EditorProps): ReactNode {
+  const value = useDraftText(draft);
   const canSubmit = Boolean(value.trim()) && !disabled;
   const edit = onEdit && (() => { onEdit(value.trim()); });
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useCaretAtEnd(inputRef);
+  const dictation = useDraftDictation(draft, inputRef);
   useKeepFocus(inputRef);
   useFocusOnMount(inputRef);
   useLayoutEffect(() => { if (inputRef.current) fitTextarea(inputRef.current); }, [value]);
   return (
-    <div className="diff-comment-editor">
+    <div className="diff-comment-editor" {...commentEditorProps} onKeyDown={dictation.holdToDictate}>
       <textarea
         ref={inputRef}
         autoFocus
@@ -113,12 +118,17 @@ export function CommentEditor({
         data-testid={`${testIdPrefix}-input`}
         value={value}
         rows={2}
-        onChange={(e) => { onChange(e.target.value); }}
+        onChange={(e) => {
+          dictation.edited(e.target.value, e.target.selectionEnd);
+          draft.write(e.target.value);
+        }}
         onKeyDown={(e) => { handleEditorKeyDown(e, { canSubmit, onCancel, onSubmit, onSendToMain, onEdit: edit }); }}
       />
+      <CommentDictation dictation={dictation} />
       <div className="diff-comment-editor-actions">
         <EditorHint {...{ submitLabel, onSendToMain, onEdit }} />
         <div className="diff-comment-editor-buttons">
+          <CommentDictationButton dictation={dictation} />
           <button type="button" title="Cancel (Esc)" onClick={onCancel}>Cancel</button>
           {onSendToMain && (
             <button type="button" title={`${DIFF_COMPOSER_SEND_SHORTCUT.label} (${sendKeys})`} aria-keyshortcuts="Meta+Shift+Enter" onClick={onSendToMain}>

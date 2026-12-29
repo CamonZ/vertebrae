@@ -1,6 +1,7 @@
 import {
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -21,6 +22,7 @@ import {
 import { authorOf } from "../../ChatWindow/workspace/githubReview/model";
 import { DiscussionModelNotice, InlineSelectionDiscussion } from "../../ChatWindow/SelectionDiscussionThread";
 import { EditGlyph, TrashGlyph } from "../../ChatWindow/commentIcons";
+import { DraftOwnerContext, editDraft, unplacedDraft, type CommentDraft } from "../../../dictation/drafts";
 import { DiffReviewContext, type DiffReviewFocus } from "./DiffReviewContext";
 import { CommentEditor } from "./CommentEditor";
 
@@ -45,7 +47,7 @@ function CommentCard({ comment, focus }: { comment: PendingDiffComment; focus: D
   const review = useContext(DiffReviewContext);
   const ref = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(comment.body);
+  const draft = editDraft(useContext(DraftOwnerContext), comment);
   useEffect(() => {
     const el: { scrollIntoView?: (o?: ScrollIntoViewOptions) => void } | null = focus ? ref.current : null; el?.scrollIntoView?.({ block: "center" });
   }, [focus]);
@@ -61,11 +63,10 @@ function CommentCard({ comment, focus }: { comment: PendingDiffComment; focus: D
       {editing ? (
         <CommentEditor
           label="Edit comment"
-          value={text}
-          onChange={setText}
+          draft={draft}
           submitLabel="Save"
           testIdPrefix="diff-comment-edit"
-          onSubmit={() => { review?.updateComment(comment.id, text.trim()); setEditing(false); }}
+          onSubmit={() => { review?.updateComment(comment.id, draft.read()?.trim() ?? ""); draft.clear(); setEditing(false); }}
           onCancel={() => { setEditing(false); }}
         />
       ) : (
@@ -79,7 +80,7 @@ function CommentCard({ comment, focus }: { comment: PendingDiffComment; focus: D
               className="chat-comment-icon-button"
               aria-label="Edit diff comment"
               title="Edit comment"
-              onClick={() => { setText(comment.body); setEditing(true); }}
+              onClick={() => { setEditing(true); }}
             >
               <EditGlyph />
             </button>
@@ -89,7 +90,7 @@ function CommentCard({ comment, focus }: { comment: PendingDiffComment; focus: D
               data-tone="danger"
               aria-label="Remove diff comment"
               title="Remove comment"
-              onClick={() => { review?.removeComment(comment.id); }}
+              onClick={() => { draft.clear(); review?.removeComment(comment.id); }}
             >
               <TrashGlyph />
             </button>
@@ -113,7 +114,7 @@ function draftPlaceholder(asks: boolean, edits: boolean) {
 
 export function DiffCommentThread({
   annotation, onSaveDraft, onCancelDraft, onDiscussDraft, onEditDraft, onAttachDraft,
-  draftAnchor, onDiscussionClosed,
+  draftAnchor, commentDraft, onDiscussionClosed,
 }: {
   annotation: ReviewAnnotation;
   onSaveDraft?: (body: string) => void;
@@ -122,12 +123,15 @@ export function DiffCommentThread({
   onEditDraft?: (request: string) => void;
   onAttachDraft?: (body: string) => void;
   draftAnchor?: CodeSelection | null;
+  /** Where the new comment is kept. Whoever submits it clears it. */
+  commentDraft?: CommentDraft | null;
   onDiscussionClosed?: (anchor: CodeSelection) => void;
 }): ReactNode {
   const review = useContext(DiffReviewContext);
   const [choice, asksOnly] = [useContext(SelectionDiscussionModelContext), useAsksOnly()];
   const model = useContext(GithubReviewModelContext);
-  const [draft, setDraft] = useState("");
+  const unplaced = unplacedDraft(useContext(DraftOwnerContext), useId());
+  const draft = commentDraft ?? unplaced;
   const [toggled, setToggled] = useState<{ anchor: CodeSelection | null; ids: ReadonlySet<string> }>({ anchor: null, ids: new Set() });
   const offered = annotation.draft && draftAnchor && onDiscussDraft ? includableThreads(model, draftAnchor) : [];
   const flipped = toggled.anchor === draftAnchor ? toggled.ids : new Set<string>();
@@ -141,7 +145,7 @@ export function DiffCommentThread({
     .map((id) => review?.comments.find((c) => c.id === id))
     .filter((c): c is PendingDiffComment => c !== undefined);
   const submitDraft = () => {
-    const body = draft.trim();
+    const body = draft.read()?.trim() ?? "";
     if (onDiscussDraft) onDiscussDraft(body, included.map((threadId) => ({ kind: "context", threadId, commentId: null })));
     else onSaveDraft?.(body);
   };
@@ -155,7 +159,7 @@ export function DiffCommentThread({
         <CommentCard key={comment.id} comment={comment} focus={review?.focus?.commentId === comment.id ? review.focus : null} />
       ))}
       {annotation.draft ? (
-        <div role="dialog" aria-label={onSaveDraft && !asksOnly ? "Comment on selected code" : "Discuss selected code"}>
+        <div role="dialog" data-inline-dialog="" aria-label={onSaveDraft && !asksOnly ? "Comment on selected code" : "Discuss selected code"}>
           {onDiscussDraft && <DiscussionModelNotice />}
           {offered.length > 0 && (
             <div className="selection-include-threads" role="group" aria-label="GitHub threads on these lines">
@@ -170,12 +174,12 @@ export function DiffCommentThread({
             disabled={Boolean(onDiscussDraft && choice?.error)}
             label={onSaveDraft && !asksOnly ? "New diff comment" : "New selection discussion"}
             placeholder={draftPlaceholder(Boolean(onDiscussDraft), Boolean(onEditDraft))}
-            value={draft}
-            onChange={setDraft}
+            key={draft.id}
+            draft={draft}
             submitLabel={onDiscussDraft ? (asksOnly ? "Ask" : "Discuss inline") : "Add comment"}
             testIdPrefix="diff-comment-draft"
             onSubmit={submitDraft}
-            onSendToMain={onAttachDraft && !asksOnly ? () => { onAttachDraft(draft.trim()); } : undefined}
+            onSendToMain={onAttachDraft && !asksOnly ? () => { onAttachDraft(draft.read()?.trim() ?? ""); } : undefined}
             onEdit={onEditDraft}
             onCancel={onCancelDraft}
           />

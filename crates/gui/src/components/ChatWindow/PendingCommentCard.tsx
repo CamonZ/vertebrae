@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, Ref } from "react";
+import { useRef, type ComponentPropsWithRef, type Ref } from "react";
 import { createPortal } from "react-dom";
 import {
   codeCommentHeading,
@@ -7,6 +7,9 @@ import {
   replyHunk,
   type PendingComment,
 } from "./assistantTextComments";
+import { useCaretAtEnd, useDraftText, type Draft } from "../../dictation/drafts";
+import { commentEditorProps, useDraftDictation } from "../../dictation/useDraftDictation";
+import { CommentDictation, CommentDictationButton } from "./CommentDictation";
 import { CommentShortcutHint } from "./CommentShortcutHint";
 import { EditGlyph, TrashGlyph } from "./commentIcons";
 import { isAttachment } from "./pendingComments";
@@ -69,8 +72,7 @@ function CardQuote({ comment }: { comment: PendingComment }) {
 }
 
 export interface CommentEdit {
-  body: string;
-  setBody: (body: string) => void;
+  draft: Draft;
   save: () => void;
   stop: () => void;
 }
@@ -181,21 +183,23 @@ function CommentEditor({
   number: string;
   edit: CommentEdit;
 }) {
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const body = useDraftText(edit.draft);
+  // Continue the existing text rather than prepend to it.
+  useCaretAtEnd(inputRef);
+  const dictation = useDraftDictation(edit.draft, inputRef);
   return (
-    <>
+    <div {...commentEditorProps} onKeyDown={dictation.holdToDictate}>
       <textarea
+        ref={inputRef}
         aria-label={`Edit comment ${number}`}
         data-testid="local-chat-comment-editor"
         className="chat-comment-textarea"
-        value={edit.body}
+        value={body}
         autoFocus
-        // Continue the existing text rather than prepend to it.
-        onFocus={(event) => {
-          const end = event.currentTarget.value.length;
-          event.currentTarget.setSelectionRange(end, end);
-        }}
         onChange={(event) => {
-          edit.setBody(event.target.value);
+          dictation.edited(event.target.value, event.target.selectionEnd);
+          edit.draft.write(event.target.value);
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
@@ -212,8 +216,10 @@ function CommentEditor({
         }}
         rows={3}
       />
+      <CommentDictation dictation={dictation} />
       <div className="chat-comment-card-footer">
         <CommentShortcutHint action="save" />
+        <CommentDictationButton dictation={dictation} />
         <button
           type="button"
           className="chat-comment-button"
@@ -230,12 +236,12 @@ function CommentEditor({
           aria-label={`Save comment ${number}`}
           title={`Save comment ${number}`}
           data-testid="local-chat-save-edited-comment"
-          disabled={!edit.body.trim() && !isAttachment(comment)}
+          disabled={!body.trim() && !isAttachment(comment)}
           onClick={edit.save}
         >
           Save
         </button>
       </div>
-    </>
+    </div>
   );
 }
