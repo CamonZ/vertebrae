@@ -186,6 +186,7 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         dictation::start_dictation,
         dictation::stop_dictation,
         dictation::cancel_dictation,
+        dictation::dictation_voice,
         parakeet_model::get_parakeet_details,
         parakeet_model::get_parakeet_model,
         parakeet_model::accept_parakeet_license,

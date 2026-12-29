@@ -10,7 +10,7 @@ export const listeners = new Set<Listener>();
 export function dictationBindings() {
   const ok = () => vi.fn(() => Promise.resolve({ status: "ok", data: null }));
   return {
-    commands: { startDictation: ok(), stopDictation: ok(), cancelDictation: ok() },
+    commands: { startDictation: ok(), stopDictation: ok(), cancelDictation: ok(), dictationVoice: ok() },
     events: {
       dictationEvent: {
         listen: vi.fn((listener: Listener) => {

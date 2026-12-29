@@ -23,6 +23,7 @@ import { Select } from "../atoms/Select";
 import { permissionModeOptions } from "./permissionModeOptions";
 import { useComposerDictation } from "../../dictation/useComposerDictation";
 import { DictationButton, DictationNotice } from "./DictationControls";
+import { LiveDictationStage } from "./DictationStage";
 
 const unsupportedOpt = (unsupported: boolean, value: string | null | undefined) =>
   unsupported ? [{ value: value ?? "", label: `Unsupported: ${String(value)}` }] : [];
@@ -310,6 +311,7 @@ export function ChatComposer(props: ChatComposerProps) {
               />
             ) : null
           }
+          stage={dictation.phase && <LiveDictationStage dictation={dictation} draftEmpty={inputValue === ""} />}
           footerLeft={
             availablePermissionModes.length > 0 && (
               <div className="hc-chat-controls">

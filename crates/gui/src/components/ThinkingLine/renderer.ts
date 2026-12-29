@@ -9,6 +9,9 @@
  * One requestAnimationFrame loop drives all instances. It only runs while an
  * animated instance is on screen (IntersectionObserver in ThinkingLine.tsx);
  * paused or reduced-motion instances get a single still frame.
+ *
+ * Other effects draw through the same context and loop as a `RendererScene`
+ * with programs and buffers of their own (dictation/aurora).
  */
 import {
   THINKING_LINE_VERTEX_SHADER,
@@ -67,18 +70,26 @@ interface ProgramEntry {
   digitAspect: WebGLUniformLocation | null;
 }
 
-interface Instance {
+/** A canvas on the page that receives a part of the shared GL canvas. */
+interface Surface {
   target: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D | null;
-  variant: ThinkingLineVariant;
-  mode: ThinkingLineMode;
-  speed: number;
-  animate: boolean;
   visible: boolean;
   dirty: boolean;
   width: number;
   height: number;
   dpr: number;
+}
+
+interface SceneSurface extends Surface {
+  scene: RendererScene;
+}
+
+interface Instance extends Surface {
+  variant: ThinkingLineVariant;
+  mode: ThinkingLineMode;
+  speed: number;
+  animate: boolean;
   time: number;
   k: number;
   cycle: number;
@@ -105,12 +116,49 @@ export interface ThinkingLineOptions {
   fontPx?: number;
 }
 
-export interface ThinkingLineHandle {
-  update(options: Partial<ThinkingLineOptions>): void;
+interface SurfaceHandle {
   /** CSS-pixel size of the target canvas. */
   resize(cssWidth: number, cssHeight: number): void;
   setVisible(visible: boolean): void;
   dispose(): void;
+}
+
+export interface ThinkingLineHandle extends SurfaceHandle {
+  update(options: Partial<ThinkingLineOptions>): void;
+}
+
+export interface SceneHandle extends SurfaceHandle {
+  /** Draws the scene again although it does not animate. */
+  invalidate(): void;
+}
+
+/** Shader sources, compiled once per context under a unique name. */
+export interface SceneProgram {
+  name: string;
+  vertex: string;
+  fragment: string;
+}
+
+export interface SceneFrame {
+  gl: WebGL2RenderingContext;
+  /** Null when it does not compile. */
+  program: (source: SceneProgram) => WebGLProgram | null;
+  /** Size in device pixels; the viewport is set and cleared. */
+  width: number;
+  height: number;
+  dpr: number;
+  light: boolean;
+}
+
+/** An effect that shares the context and the frame loop of the thinking lines. */
+export interface RendererScene {
+  /** Whether it changes by itself. */
+  readonly animate: boolean;
+  advance(seconds: number): void;
+  /** Starts with a vertex array without attributes. Must leave blending off. */
+  draw(frame: SceneFrame): void;
+  /** Frees its GPU objects. Without a context they are gone already. */
+  release(gl: WebGL2RenderingContext | null): void;
 }
 
 export interface ThinkingLineStats {
@@ -150,6 +198,8 @@ class ThinkingLineRenderer {
   private programs = new Map<ThinkingLineVariant, ProgramEntry | null>();
   private errors = new Map<ThinkingLineVariant, string>();
   private instances = new Set<Instance>();
+  private scenes = new Set<SceneSurface>();
+  private scenePrograms = new Map<string, WebGLProgram | null>();
   /** Notified when availability changes (context lost / restored). */
   private listeners = new Set<() => void>();
   private canvas2d: boolean | null = null;
@@ -218,32 +268,69 @@ class ThinkingLineRenderer {
         inst.dirty = true;
         this.schedule();
       },
-      resize: (cssWidth, cssHeight) => {
-        const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
-        const w = Math.max(0, Math.round(cssWidth * dpr));
-        const h = Math.max(0, Math.round(cssHeight * dpr));
-        if (w === inst.width && h === inst.height && dpr === inst.dpr) return;
-        inst.width = w;
-        inst.height = h;
-        inst.dpr = dpr;
-        target.width = w;
-        target.height = h;
-        inst.dirty = true;
-        this.schedule();
-      },
-      setVisible: (visible) => {
-        inst.visible = visible;
-        if (visible) inst.dirty = true;
-        this.schedule();
-      },
+      ...this.placing(inst),
       dispose: () => {
         this.instances.delete(inst);
       },
     };
   }
 
+  attachScene(target: HTMLCanvasElement, scene: RendererScene): SceneHandle {
+    const surface: SceneSurface = {
+      target,
+      ctx: target.getContext("2d"),
+      scene,
+      visible: true,
+      dirty: true,
+      width: 0,
+      height: 0,
+      dpr: 1,
+    };
+    this.scenes.add(surface);
+    this.observeTheme();
+    return {
+      ...this.placing(surface),
+      invalidate: () => {
+        surface.dirty = true;
+        this.schedule();
+      },
+      dispose: () => {
+        if (this.scenes.delete(surface)) scene.release(this.lost ? null : this.gl);
+      },
+    };
+  }
+
+  private placing(
+    surface: Surface
+  ): Pick<SurfaceHandle, "resize" | "setVisible"> {
+    return {
+      resize: (cssWidth, cssHeight) => {
+        const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+        const w = Math.max(0, Math.round(cssWidth * dpr));
+        const h = Math.max(0, Math.round(cssHeight * dpr));
+        if (w === surface.width && h === surface.height && dpr === surface.dpr)
+          return;
+        surface.width = w;
+        surface.height = h;
+        surface.dpr = dpr;
+        surface.target.width = w;
+        surface.target.height = h;
+        surface.dirty = true;
+        this.schedule();
+      },
+      setVisible: (visible) => {
+        surface.visible = visible;
+        if (visible) surface.dirty = true;
+        this.schedule();
+      },
+    };
+  }
+
   getStats(): ThinkingLineStats {
-    return { ...this.stats, instances: this.instances.size };
+    return {
+      ...this.stats,
+      instances: this.instances.size + this.scenes.size,
+    };
   }
 
   /**
@@ -253,10 +340,21 @@ class ThinkingLineRenderer {
    * so callers can show their fallback before the first frame.
    */
   isAvailable(variant: ThinkingLineVariant): boolean {
+    return this.canDraw() && this.program(variant) !== null;
+  }
+
+  /** The same for a scene that needs these programs. */
+  isSceneAvailable(sources: readonly SceneProgram[]): boolean {
+    return (
+      this.canDraw() &&
+      sources.every((source) => this.sceneProgram(source) !== null)
+    );
+  }
+
+  private canDraw(): boolean {
     this.canvas2d ??=
       document.createElement("canvas").getContext("2d") !== null;
-    if (!this.canvas2d || !this.ensureGl()) return false;
-    return this.program(variant) !== null;
+    return this.canvas2d && this.ensureGl();
   }
 
   /** Subscribe to availability changes; returns the unsubscribe function. */
@@ -305,6 +403,7 @@ class ThinkingLineRenderer {
       if (accent) writeAccentStops(accent, this.accentStops);
       if (fg) this.ink.set(fg);
       for (const inst of this.instances) inst.dirty = true;
+      for (const surface of this.scenes) surface.dirty = true;
     }
     return this.light;
   }
@@ -326,6 +425,7 @@ class ThinkingLineRenderer {
       if (!inst.visible || inst.width === 0 || inst.height === 0) continue;
       if (inst.animate || inst.dirty) return true;
     }
+    for (const surface of this.scenes) if (isLive(surface)) return true;
     return false;
   }
 
@@ -345,13 +445,16 @@ class ThinkingLineRenderer {
       (i) => i.visible && i.width > 0 && i.height > 0 && (i.animate || i.dirty)
     );
     for (const inst of live) if (inst.animate) advance(inst, dt);
+    const scenes = [...this.scenes].filter(isLive);
+    for (const { scene } of scenes) if (scene.animate) scene.advance(dt);
     const light = this.syncTheme();
 
-    if (live.length > 0 && this.ensureGl()) {
+    if (live.length + scenes.length > 0 && this.ensureGl()) {
       const gl = this.gl!;
       const canvas = this.canvas!;
-      const maxW = Math.max(...live.map((i) => i.width));
-      const maxH = Math.max(...live.map((i) => i.height));
+      const surfaces: Surface[] = [...live, ...scenes];
+      const maxW = Math.max(...surfaces.map((i) => i.width));
+      const maxH = Math.max(...surfaces.map((i) => i.height));
       // Grow-only: resizing the drawing buffer reallocates it.
       if (canvas.width < maxW || canvas.height < maxH) {
         canvas.width = Math.max(canvas.width, maxW);
@@ -393,21 +496,16 @@ class ThinkingLineRenderer {
           gl.uniform1f(entry.digitAspect, this.digitAspect);
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        inst.ctx.clearRect(0, 0, inst.width, inst.height);
-        // GL's origin is bottom-left: the viewport sits at the bottom of the
-        // shared canvas.
-        inst.ctx.drawImage(
-          canvas,
-          0,
-          canvas.height - inst.height,
-          inst.width,
-          inst.height,
-          0,
-          0,
-          inst.width,
-          inst.height
-        );
-        inst.dirty = false;
+        blit(canvas, inst);
+        drawn += 1;
+      }
+      for (const surface of scenes) {
+        const { width, height, dpr, scene } = surface;
+        gl.viewport(0, 0, width, height);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindVertexArray(this.vao);
+        scene.draw({ gl, program: this.sceneProgram, width, height, dpr, light });
+        blit(canvas, surface);
         drawn += 1;
       }
     }
@@ -430,6 +528,7 @@ class ThinkingLineRenderer {
       this.canvas.addEventListener("webglcontextlost", (e) => {
         e.preventDefault();
         this.lost = true;
+        for (const { scene } of this.scenes) scene.release(null);
         this.notify();
       });
       this.canvas.addEventListener("webglcontextrestored", () => {
@@ -438,7 +537,9 @@ class ThinkingLineRenderer {
         this.atlas = null;
         this.atlasGen += 1;
         this.programs.clear();
+        this.scenePrograms.clear();
         for (const inst of this.instances) inst.dirty = true;
+        for (const surface of this.scenes) surface.dirty = true;
         this.notify();
         this.schedule();
       });
@@ -579,6 +680,18 @@ class ThinkingLineRenderer {
     inst.textX[chars.length] = ctx.measureText(prefix).width / ATLAS_CELL_H;
   }
 
+  private sceneProgram = (source: SceneProgram): WebGLProgram | null => {
+    const { name, vertex, fragment } = source;
+    const cached = this.scenePrograms.get(name);
+    if (cached !== undefined) return cached;
+    if (!this.gl) return null;
+    const program = linkProgram(this.gl, vertex, fragment, (message) => {
+      console.error(`[${name}] ${message}`);
+    });
+    this.scenePrograms.set(name, program);
+    return program;
+  };
+
   private program(variant: ThinkingLineVariant): ProgramEntry | null {
     const cached = this.programs.get(variant);
     if (cached !== undefined) return cached;
@@ -592,6 +705,21 @@ class ThinkingLineRenderer {
   }
 }
 
+function isLive({ visible, width, height, dirty, scene }: SceneSurface) {
+  return visible && width > 0 && height > 0 && (dirty || scene.animate);
+}
+
+/** Copies what was just drawn for the surface onto its own canvas. */
+function blit(canvas: HTMLCanvasElement, surface: Surface) {
+  const { ctx, width, height } = surface;
+  // GL's origin is bottom-left: the viewport sits at the bottom of the
+  // shared canvas.
+  const top = canvas.height - height;
+  ctx?.clearRect(0, 0, width, height);
+  ctx?.drawImage(canvas, 0, top, width, height, 0, 0, width, height);
+  surface.dirty = false;
+}
+
 function advance(inst: Instance, dt: number) {
   const step = dt * inst.speed;
   const target = inst.mode === "compacting" ? 1 : 0;
@@ -602,11 +730,12 @@ function advance(inst: Instance, dt: number) {
   if (inst.mode === "compacting") inst.cycle += step;
 }
 
-function compileProgram(
+function linkProgram(
   gl: WebGL2RenderingContext,
-  variant: ThinkingLineVariant,
+  vertex: string,
+  fragment: string,
   onError: (message: string) => void
-): ProgramEntry | null {
+): WebGLProgram | null {
   const shader = (type: number, source: string) => {
     const s = gl.createShader(type)!;
     gl.shaderSource(s, source);
@@ -618,8 +747,8 @@ function compileProgram(
     }
     return s;
   };
-  const vs = shader(gl.VERTEX_SHADER, THINKING_LINE_VERTEX_SHADER);
-  const fs = shader(gl.FRAGMENT_SHADER, thinkingLineFragmentSource(variant));
+  const vs = shader(gl.VERTEX_SHADER, vertex);
+  const fs = shader(gl.FRAGMENT_SHADER, fragment);
   if (!vs || !fs) return null;
   const program = gl.createProgram()!;
   gl.attachShader(program, vs);
@@ -632,6 +761,17 @@ function compileProgram(
     gl.deleteProgram(program);
     return null;
   }
+  return program;
+}
+
+function compileProgram(
+  gl: WebGL2RenderingContext,
+  variant: ThinkingLineVariant,
+  onError: (message: string) => void
+): ProgramEntry | null {
+  const fragment = thinkingLineFragmentSource(variant);
+  const program = linkProgram(gl, THINKING_LINE_VERTEX_SHADER, fragment, onError);
+  if (!program) return null;
   const u = (name: string) => gl.getUniformLocation(program, name);
   return {
     program,

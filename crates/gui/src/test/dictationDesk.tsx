@@ -15,11 +15,13 @@ import { required } from "./required";
 export const sent = { onSend: vi.fn(), onStartSession: vi.fn(), onSteer: vi.fn() };
 
 export const listening = () => listeners.size;
-const ids = (command: "startDictation" | "stopDictation" | "cancelDictation") =>
+const ids = (command: "startDictation" | "stopDictation" | "cancelDictation" | "dictationVoice") =>
   vi.mocked(commands[command]).mock.calls.map(([id]) => id);
 export const startedIds = () => ids("startDictation");
 export const stoppedIds = () => ids("stopDictation");
 export const cancelledIds = () => ids("cancelDictation");
+/** The session of each request for a picture of the voice. */
+export const voiceIds = () => ids("dictationVoice");
 export const lastStarted = () => required(startedIds().at(-1));
 
 export async function settle() {

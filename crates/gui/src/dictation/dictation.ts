@@ -16,12 +16,15 @@ import {
 
 export type DictationPhase = "starting" | "recording" | "transcribing";
 
+/** When the microphone opened and closed, in milliseconds since 1970. */
+export interface Recorded { from: number | null; until: number | null }
+
 /** Why a dictation added nothing. The user can try again after any of them. */
 export type DictationProblem = DictationFailure | "busy" | "unavailable" | "no_speech";
 
 interface DictationState {
   /** The one dictation in progress, and the chat whose draft it belongs to. */
-  session: { id: string; chatId: string; phase: DictationPhase; preview: string } | null;
+  session: { id: string; chatId: string; phase: DictationPhase; preview: string; recorded: Recorded } | null;
   problem: { chatId: string; reason: DictationProblem } | null;
 }
 
@@ -89,7 +92,7 @@ export function startDictation(chatId: string): string | null {
     ],
   };
   active = session;
-  useDictationStore.setState({ session: { id, chatId, phase: "starting", preview: "" }, problem: null });
+  useDictationStore.setState({ session: { id, chatId, phase: "starting", preview: "", recorded: { from: null, until: null } }, problem: null });
   session.opened = open(session);
   return id;
 }
@@ -124,11 +127,15 @@ function receive(session: Session, { session_id, update }: DictationEvent) {
   if (active !== session || session_id !== session.id) return;
   switch (update.type) {
     case "status":
-      if (update.status === "cancelled") end(session);
-      else show({ phase: update.status });
+      if (update.status === "cancelled") {
+        end(session);
+      } else {
+        const phase = update.status;
+        show(({ recorded }) => ({ phase, recorded: timed(recorded, phase) }));
+      }
       return;
     case "partial":
-      show({ preview: update.text });
+      show(() => ({ preview: update.text }));
       return;
     case "final":
       session.transcript = update.text;
@@ -139,8 +146,15 @@ function receive(session: Session, { session_id, update }: DictationEvent) {
   }
 }
 
-function show(change: { phase: DictationPhase } | { preview: string }) {
-  useDictationStore.setState(({ session }) => ({ session: session && { ...session, ...change } }));
+type Shown = NonNullable<DictationState["session"]>;
+
+function show(change: (session: Shown) => Partial<Shown>) {
+  useDictationStore.setState(({ session }) => ({ session: session && { ...session, ...change(session) } }));
+}
+
+function timed({ from, until }: Recorded, phase: DictationPhase): Recorded {
+  if (phase === "recording") return { from: from ?? Date.now(), until };
+  return { from, until: from === null ? null : until ?? Date.now() };
 }
 
 /** Keeps the place of the transcript while its draft is edited. */

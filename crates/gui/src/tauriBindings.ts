@@ -329,6 +329,18 @@ async cancelDictation(sessionId: string) : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * What the voice sounds like now, or nothing unless the session records. Ask
+ * again only after the answer, so that a slow page skips frames.
+ */
+async dictationVoice(sessionId: string) : Promise<Result<VoiceFrame | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dictation_voice", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * What is offered for download, with the full license text.
  */
 async getParakeetDetails() : Promise<Result<ParakeetDetails, CommandError>> {
@@ -567,6 +579,10 @@ export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downl
  * Checking the files on disk against their checksums.
  */
 { state: "checking" } | { state: "ready"; directory: string; source: VertebraeModelSource } | { state: "failed"; reason: string }
+/**
+ * One thirtieth of a second of a voice. Values go from 0, for silence, to 255.
+ */
+export type VoiceFrame = { sequence: number; level: number; flux: number; bands: number[] }
 export type WorktreeChangedEvent = { watch_id: string }
 
 /** tauri-specta globals **/
