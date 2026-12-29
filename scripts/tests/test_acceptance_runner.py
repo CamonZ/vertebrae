@@ -19,6 +19,9 @@ from unittest.mock import Mock, patch
 SPEC = importlib.util.spec_from_file_location("acceptance", Path(__file__).parents[1] / "acceptance.py")
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
+CACHE_SPEC = importlib.util.spec_from_file_location("acceptance_cache", Path(__file__).parents[1] / "acceptance_cache.py")
+cache = importlib.util.module_from_spec(CACHE_SPEC)
+CACHE_SPEC.loader.exec_module(cache)
 
 
 class RunnerTests(unittest.TestCase):
@@ -311,35 +314,88 @@ class RunnerTests(unittest.TestCase):
 
                 self.assertEqual(output.read_text(), f"satisfied={satisfied}\n")
 
-    def test_build_cache_is_saved_once_per_dependency_input_set(self):
+    def build_step(self, name):
         build = (runner.ROOT / ".github/workflows/acceptance-build.yml").read_text()
-        restore = build.split("- name: Restore acceptance build cache\n", 1)[1].split("\n\n", 1)[0]
-        key = re.search(r"^ +key: (.+)$", restore, re.M).group(1)
+        return build.split(f"- name: {name}\n", 1)[1].split("\n      - name: ", 1)[0]
 
-        self.assertNotIn("github.sha", restore)
-        self.assertNotIn("github.run_id", restore)
-        for source in ("rust-toolchain.toml", "scripts/install-forge.sh", "Cargo.lock", "Cargo.toml",
-                       "crates/**/Cargo.toml", "crates/gui/bun.lock", "docker/acceptance-build.sh"):
-            self.assertIn(f"'{source}'", key)
+    def test_build_cache_key_covers_the_dependency_inputs(self):
+        step = self.build_step("Resolve acceptance build cache key")
+        prefix = re.search(r"^ +PREFIX: (.+)$", step, re.M).group(1)
+        dependencies = re.search(r"^ +DEPENDENCIES: (.+)$", step, re.M).group(1)
+
+        self.assertNotIn("github.sha", step)
+        self.assertNotIn("github.run_id", step)
+        for source in ("rust-toolchain.toml", "scripts/install-forge.sh"):
+            self.assertIn(f"'{source}'", prefix)
         for identity in ("runner.os", "runner.arch", "inputs.suite", "steps.runner-input.outputs.dockerfile"):
-            self.assertIn(identity, key)
-        prefix = restore.split("restore-keys: |\n", 1)[1].strip()
-        self.assertEqual(len(prefix.splitlines()), 1)
-        self.assertTrue(key.startswith(prefix) and key != prefix)
+            self.assertIn(identity, prefix)
+        for source in ("Cargo.lock", "Cargo.toml", "crates/**/Cargo.toml", "crates/gui/bun.lock",
+                       "docker/acceptance-build.sh"):
+            self.assertIn(f"'{source}'", dependencies)
+        self.assertIn('echo "key=$PREFIX$DEPENDENCIES"', step)
 
-        save_only_new_master_entries = (
-            "if: github.event_name == 'push' && github.ref == 'refs/heads/master' && "
-            "steps.build-cache.outputs.cache-hit != 'true'\n"
-        )
-        for step in ("Make acceptance build cache readable", "Save acceptance build cache"):
-            self.assertIn(f"- name: {step}\n        {save_only_new_master_entries}", build)
+    def test_github_cache_is_a_bounded_fallback_for_garage(self):
+        restore = self.build_step("Restore acceptance build cache")
+        save = self.build_step("Save acceptance build cache")
+
+        self.assertIn("if: steps.garage-cache.outputs.hit != 'true'\n", restore)
+        self.assertIn("steps.garage-save.outputs.stored != 'true' && steps.build-cache.outputs.cache-hit != 'true'\n", save)
+        for step in ("Restore acceptance build cache", "Restore acceptance build cache from Garage",
+                     "Save acceptance build cache to Garage"):
+            self.assertIn("continue-on-error: true\n", self.build_step(step))
+            self.assertIn("timeout-minutes: ", self.build_step(step))
+        for step in (restore, save):
+            self.assertIn("key: ${{ steps.cache-key.outputs.key }}", step)
 
         def paths(step):
-            return re.findall(r"^ +(\$\{\{ runner\.temp \}\}/acceptance-build-cache/\S+)$", step, re.M)
+            return re.findall(r"^ +\$\{\{ runner\.temp \}\}/acceptance-build-cache/(\S+)$", step, re.M)
 
-        save = build.split("- name: Save acceptance build cache\n", 1)[1]
-        self.assertEqual(len(paths(restore)), 5)
+        self.assertEqual(paths(restore), list(cache.CACHE_PATHS))
         self.assertEqual(paths(save), paths(restore))
+
+    def test_garage_credentials_reach_only_trusted_cache_steps(self):
+        workflows = runner.ROOT / ".github/workflows"
+        trusted = {
+            "Restore acceptance build cache from Garage":
+                "if: github.event_name != 'pull_request' || "
+                "github.event.pull_request.head.repo.full_name == github.repository\n",
+            "Save acceptance build cache to Garage":
+                "if: github.event_name == 'push' && github.ref == 'refs/heads/master' && ",
+        }
+        for name, guard in trusted.items():
+            step = self.build_step(name)
+            self.assertIn(guard, step)
+            self.assertEqual(step.count("${{ secrets.CI_S3_"), 2)
+            self.assertNotIn("CI_S3_ENDPOINT:", step)
+        self.assertEqual((workflows / "acceptance-build.yml").read_text().count("secrets.CI_S3_"), 4)
+        # Only the three trusted producers receive the pair; no other workflow names it.
+        self.assertEqual((workflows / "acceptance.yml").read_text().count("${{ secrets.CI_S3_"), 6)
+        for workflow in workflows.glob("*.yml"):
+            if workflow.name not in ("acceptance.yml", "acceptance-build.yml"):
+                self.assertNotIn("CI_S3_", workflow.read_text())
+
+    def test_only_trusted_pushes_save_what_an_exact_hit_did_not_provide(self):
+        script = textwrap.dedent(self.build_step("Record acceptance build cache use").split("        run: |\n", 1)[1])
+        cases = [
+            # trusted, Garage available, Garage exact, Garage key, GitHub exact, GitHub key, save, source
+            ("true", "true", "true", "key", "", "", "false", "Garage"),
+            ("true", "true", "false", "older", "", "", "true", "Garage"),
+            ("true", "true", "", "", "true", "key", "true", "GitHub"),
+            ("true", "", "", "", "true", "key", "false", "GitHub"),
+            ("true", "", "", "", "false", "older", "true", "GitHub"),
+            ("true", "", "", "", "", "", "true", "none"),
+            ("false", "true", "false", "older", "", "", "false", "Garage"),
+            ("false", "", "", "", "", "", "false", "none"),
+        ]
+        names = ("TRUSTED_PUSH", "GARAGE_AVAILABLE", "GARAGE_EXACT", "GARAGE_KEY", "GITHUB_EXACT", "GITHUB_KEY")
+        for *inputs, save, source in cases:
+            with self.subTest(inputs=inputs), tempfile.TemporaryDirectory() as tmp:
+                output, summary = Path(tmp) / "output", Path(tmp) / "summary"
+                env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                       "PRIMARY_KEY": "key", "STARTED": "0", "SUITE": "gui", **dict(zip(names, inputs))}
+                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, stdout=subprocess.DEVNULL)
+                self.assertEqual(output.read_text(), f"save={save}\n")
+                self.assertIn(f"- Source: {source}, ", summary.read_text())
 
     def test_nested_features_are_not_silently_omitted(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -527,10 +583,10 @@ class RunnerTests(unittest.TestCase):
                     self.calls.append((phase, args))
                     if phase == "image-gui-save":
                         (handoff / "runner.tar").write_bytes(archive_body)
-                    return int(args[-1] == "registry/gui:tag" and phase == "image-gui" and not warm)
+                    return 0
 
                 with patch.object(runner, "run", side_effect=docker), \
-                        patch.object(runner.subprocess, "check_output", return_value=json.dumps([digest])) as inspect, \
+                        patch.object(runner, "published_digest", return_value=digest if warm else None), \
                         patch.object(runner.subprocess, "run") as tag:
                     self.assertEqual(runner.prepare_ci_image("gui", self.env, handoff, handoff), 0)
                     metadata = json.loads((handoff / "runner.json").read_text())
@@ -547,17 +603,85 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual((handoff / "github-env").read_text(),
                                      f"VTB_ACCEPTANCE_PREPARED_IMAGE={ref}\n" * 2)
                     if warm:
-                        # Docker IDs can differ by image store. Only preparation inspects the registry digest.
-                        self.assertEqual([args[-1] for _, args in self.calls], ["registry/gui:tag", digest, digest])
-                        inspect.assert_called_once()
+                        # Preparation downloads nothing; only the consumers pull.
+                        self.assertEqual([args[-1] for _, args in self.calls], [digest, digest])
                     else:
                         self.assertEqual([phase for phase, _ in self.calls],
-                                         ["image-gui", "image-gui-build", "image-gui-save",
+                                         ["image-gui-build", "image-gui-save",
                                           "image-gui-load", "image-gui-load"])
 
                         (handoff / "runner.tar").write_bytes(b"corrupt")
                         with self.assertRaisesRegex(ValueError, "archive checksum does not match"):
                             runner.load_ci_image("gui", self.env, handoff, handoff)
+
+    def resolve(self, stdout="", returncode=0, stderr="", suite="gui", timeout=False):
+        """Prepare a published image from scripted registry output. Return the status, handoff and Docker phases."""
+        self.env[runner.image_env(suite)] = f"ghcr.io/camonz/vtb-acceptance-{suite}:tag"
+        self.env["VTB_GHCR_CACHE"] = "cache.local:5000"
+        self.calls.clear()
+        result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+        def docker(args, env, output, phase):
+            self.calls.append((phase, args))
+            if phase.endswith("-save"):
+                (output / "runner.tar").write_bytes(b"archive")
+            return 0
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runner, "run", side_effect=docker), \
+                patch.object(runner.subprocess, "run", return_value=result,
+                             side_effect=subprocess.TimeoutExpired("docker", 60) if timeout else None) as inspect:
+            handoff = Path(directory)
+            status = runner.prepare_ci_image(suite, self.env, handoff, handoff)
+            self.inspected = inspect.call_args
+            self.timing = json.loads((handoff / "runner-timings.jsonl").read_text())
+            return status, json.loads((handoff / "runner.json").read_text()), [phase for phase, _ in self.calls]
+
+    @staticmethod
+    def index(digest, *platforms):
+        entries = [{"digest": f"sha256:{'c' * 64}", "platform": dict(zip(("os", "architecture"), platform.split("/")))}
+                   for platform in platforms]
+        return json.dumps({"manifest": {"digest": digest, "manifests": entries}, "image": {}})
+
+    def test_preparation_resolves_the_current_tag_digest_without_pulling(self):
+        for suite in runner.SUITES:
+            # The second lookup repeats the digest and the third sees an updated tag.
+            for character in "aab":
+                with self.subTest(suite=suite, digest=character):
+                    digest = f"sha256:{character * 64}"
+                    status, handoff, phases = self.resolve(self.index(digest, "linux/amd64", "unknown/unknown"), suite=suite)
+                    self.assertEqual((status, phases), (0, []))
+                    self.assertEqual(handoff["digest"], f"ghcr.io/camonz/vtb-acceptance-{suite}@{digest}")
+                    self.assertEqual((handoff["platform"], handoff["build_count"]), ("linux/amd64", 0))
+                    self.assertEqual(self.inspected.args[0][:4], ["docker", "buildx", "imagetools", "inspect"])
+                    # The trusted registry resolves the tag, never the proxy.
+                    self.assertEqual(self.inspected.args[0][-1], f"ghcr.io/camonz/vtb-acceptance-{suite}:tag")
+                    self.assertEqual(self.timing["phase"], f"image-{suite}-resolve")
+
+    def test_single_platform_manifest_is_resolved(self):
+        digest = f"sha256:{'a' * 64}"
+        body = {"manifest": {"digest": digest}, "image": {"os": "linux", "architecture": "amd64"}}
+        self.assertEqual(self.resolve(json.dumps(body))[1]["digest"], f"ghcr.io/camonz/vtb-acceptance-gui@{digest}")
+
+    def test_unpublished_image_is_built_and_archived(self):
+        digest = f"sha256:{'a' * 64}"
+        for case, answer in {"missing tag": {"returncode": 1, "stderr": "not found"}, "timeout": {"timeout": True},
+                             "other platform": {"stdout": self.index(digest, "linux/arm64")}}.items():
+            with self.subTest(case=case):
+                status, handoff, phases = self.resolve(**answer)
+                self.assertEqual((status, phases), (0, ["image-gui-build", "image-gui-save"]))
+                self.assertEqual((handoff["digest"], handoff["build_count"]), (None, 1))
+                self.assertEqual(handoff["archive_sha256"], hashlib.sha256(b"archive").hexdigest())
+
+    def test_invalid_registry_metadata_is_rejected(self):
+        for body in ("", "null", "{}", '{"manifest": {}}', self.index("latest", "linux/amd64"),
+                     self.index(f"sha256:{'A' * 64}", "linux/amd64"),
+                     json.dumps({"manifest": {"digest": f"sha256:{'a' * 64}", "manifests": [{}]}}),
+                     json.dumps({"manifest": {"digest": f"sha256:{'a' * 64}"}})):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(ValueError, "invalid registry metadata"):
+                    self.resolve(body)
+                self.assertEqual(self.calls, [])
 
     def load_digest_handoff(self, statuses, *, cache="cache.local:5000", registry="ghcr.io/camonz",
                             suite="gui", publish=False, changes=None):
