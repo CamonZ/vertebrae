@@ -14,6 +14,11 @@ import { createServer } from "vite";
 
 const PICTURES = [
   ...["listening", "speech", "tone", "words", "wrap", "accents", "transcribing", "final"].map((moment) => ({ moment })),
+  // Equally loud pitches, one and two at a time, and what they leave behind.
+  ...["low", "middle", "high", "pair", "fading", "sweep-early", "sweep-late"].map((moment) => ({ moment })),
+  { moment: "pair", theme: "light" },
+  { moment: "fading", theme: "light" },
+  ...[320, 820].flatMap((width) => ["pair", "speech"].map((moment) => ({ moment, width }))),
   { moment: "long", width: 320 },
   { moment: "speech", theme: "light" },
   { moment: "words", theme: "light" },
@@ -86,7 +91,7 @@ try {
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 800, deviceScaleFactor: 2, mobile: false });
   for (const { moment, theme = "dark", width = 460, accent, colors } of PICTURES) {
-    const name = `${[moment, theme, accent, colors].filter(Boolean).join("-")}.png`;
+    const name = `${[moment, theme, width === 460 || moment === "long" ? "" : width, accent, colors].filter(Boolean).join("-")}.png`;
     await send("Page.navigate", { url: `${base}?moment=${moment}&theme=${theme}&width=${width}&accent=${accent ?? ""}&colors=${colors ?? ""}` });
     const clip = await evaluate(`new Promise((resolve, reject) => {
       const started = Date.now();

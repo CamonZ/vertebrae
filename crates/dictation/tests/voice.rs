@@ -155,6 +155,22 @@ fn preview() -> Value {
         })
         .collect();
 
+    // A low, a middle and a high tone and then two at once, all with the same
+    // energy. Each lasts 0.8 seconds with a pause of 0.7 after it.
+    let tones: Vec<f32> = [&[180.0][..], &[800.0], &[3_600.0], &[300.0, 2_400.0]]
+        .iter()
+        .flat_map(|together| {
+            let mut samples = vec![0.0; RATE * 3 / 2];
+            for hz in *together {
+                let amplitude = 0.2 / (together.len() as f32).sqrt();
+                for (sum, sample) in samples.iter_mut().zip(tone(*hz, amplitude, RATE * 4 / 5)) {
+                    *sum += sample;
+                }
+            }
+            samples
+        })
+        .collect();
+
     // Two hexadecimal digits a value: the level, the flux and the bands.
     let text = |samples: &[f32]| -> Vec<String> {
         frames(samples)
@@ -168,7 +184,7 @@ fn preview() -> Value {
             })
             .collect()
     };
-    json!({ "speech": text(&speech.samples), "sweep": text(&sweep) })
+    json!({ "speech": text(&speech.samples), "sweep": text(&sweep), "tones": text(&tones) })
 }
 
 fn preview_file() -> PathBuf {
@@ -196,7 +212,7 @@ fn the_preview_plays_what_production_would_show() {
         serde_json::from_reader(File::open(preview_file()).expect("run write_the_preview"))
             .unwrap();
     let expected = preview();
-    for name in ["speech", "sweep"] {
+    for name in ["speech", "sweep", "tones"] {
         let (saved, expected) = (values(&saved[name]), values(&expected[name]));
         assert_eq!(saved.len(), expected.len());
         for (saved, expected) in saved.iter().flatten().zip(expected.iter().flatten()) {
