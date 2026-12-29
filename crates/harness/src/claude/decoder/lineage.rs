@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use vertebrae_core::session::{
     AgentMetadata, DiagnosticEvent, HarnessEventDraftV1, HarnessEventPayloadV1, ProviderThreadRef,
@@ -187,6 +188,17 @@ impl ClaudeStreamDecoder {
             });
         self.event_timestamp = timestamp;
         result
+    }
+
+    /// Source position and timestamp of the newest record still waiting for its
+    /// thread, so replay can report it where it occurred.
+    pub fn last_unresolved_record(&self) -> Option<(u64, Option<DateTime<Utc>>)> {
+        self.pending_agents
+            .values()
+            .flat_map(|agent| &agent.records)
+            .chain(&self.pending_root_records)
+            .map(|record| (record.provider_sequence, record.timestamp))
+            .max_by_key(|(sequence, _)| *sequence)
     }
 
     pub fn unresolved_agent_diagnostics(&mut self) -> Vec<HarnessEventDraftV1> {

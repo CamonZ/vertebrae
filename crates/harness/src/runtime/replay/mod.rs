@@ -18,7 +18,7 @@ pub use cache::{TranscriptReplayCache, TranscriptReplayCacheKey};
 pub use directory::TranscriptDirectorySnapshot;
 pub use index::{TranscriptDiscoveryIndex, TranscriptDiscoveryPaths};
 pub use revision::TranscriptRevision;
-pub use tail::{TranscriptTailLines, tail_read_budget};
+pub use tail::{MAX_TAIL_READ_BYTES, TranscriptTailLines, tail_read_budget};
 
 use std::{
     collections::{VecDeque, hash_map::DefaultHasher},

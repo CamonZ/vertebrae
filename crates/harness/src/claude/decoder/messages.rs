@@ -198,6 +198,9 @@ impl ClaudeStreamDecoder {
                     status: ToolStatus::Started,
                 }),
             ));
+        } else {
+            // The latest call owns its ID, so an earlier change is not its result.
+            self.pending_file_changes.remove(&ToolCallId::new(id));
         }
         self.decode_tool_use((id, name, input), target, drafts)
     }

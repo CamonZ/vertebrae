@@ -14,7 +14,8 @@ use std::{
 use vertebrae_core::session::HarnessError;
 
 const MIN_TAIL_READ_BYTES: usize = 64 * 1024;
-const MAX_TAIL_READ_BYTES: usize = 1024 * 1024;
+/// Largest bounded read before a cold page falls back to the whole transcript.
+pub const MAX_TAIL_READ_BYTES: usize = 1024 * 1024;
 
 /// Byte budget for a cold newest-page read, scaled by the requested limit.
 pub fn tail_read_budget(limit: usize) -> usize {
