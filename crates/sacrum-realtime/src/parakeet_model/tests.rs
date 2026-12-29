@@ -224,6 +224,14 @@ async fn a_retry_needs_the_license_decision_again() {
     assert_eq!(installer.requests().len(), 1);
 }
 
+/// Cuts the record to the length `keep` picks, given the longest damaged one.
+/// A record that is already empty stays empty.
+fn truncate_record(record: &Path, keep: impl FnOnce(usize) -> usize) {
+    let mut bytes = std::fs::read(record).unwrap();
+    bytes.truncate(keep(bytes.len().saturating_sub(1)));
+    std::fs::write(record, bytes).unwrap();
+}
+
 /// Any mix of decisions, damaged records, restarts into other releases and
 /// direct download calls: the installer hears about a release only when the
 /// last intact decision covers it and the caller names it.
@@ -267,10 +275,9 @@ fn only_accepted_terms_reach_the_installer(tc: TestCase) {
                     if tc.draw(gs::booleans()) {
                         std::fs::remove_file(&record).unwrap();
                     } else {
-                        let mut bytes = std::fs::read(&record).unwrap();
-                        let keep = tc.draw(gs::integers::<usize>().max_value(bytes.len() - 1));
-                        bytes.truncate(keep);
-                        std::fs::write(&record, bytes).unwrap();
+                        truncate_record(&record, |longest| {
+                            tc.draw(gs::integers::<usize>().max_value(longest))
+                        });
                     }
                 }
                 _ => {
@@ -283,4 +290,28 @@ fn only_accepted_terms_reach_the_installer(tc: TestCase) {
             assert_eq!(installer.requests(), expected);
         }
     });
+}
+
+/// Regression: the property above underflowed on a record it had already
+/// truncated to nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_accepted_terms_reach_the_installer_after_emptying_the_record_twice() {
+    let root = tempfile::tempdir().unwrap();
+    let record = root.path().join("parakeet/license-acceptance.json");
+    let installer = Arc::new(FakeInstaller::default());
+    let model = open(root.path(), &RELEASES[0], &installer, quiet());
+    let terms = RELEASES[0].terms();
+    settled(&model).await;
+    model.accept_license(&terms).await.unwrap();
+
+    for _ in 0..2 {
+        truncate_record(&record, |_| 0);
+        assert!(std::fs::read(&record).unwrap().is_empty());
+        assert!(!settled(&model).await.license_accepted);
+        assert!(matches!(
+            model.download(&terms).await,
+            Err(ParakeetError::LicenseNotAccepted)
+        ));
+    }
+    assert!(installer.requests().is_empty());
 }
