@@ -32,6 +32,8 @@ export interface ChatInputProps {
   buttonAriaLabel?: string;
   textareaTestId?: string;
   inputAccessory?: ReactNode;
+  /** Something in progress that will add to the text, between it and the footer. */
+  stage?: ReactNode;
   footerLeft?: ReactNode;
   footerRight?: ReactNode;
 }
@@ -55,6 +57,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
       buttonAriaLabel = "Send message",
       textareaTestId,
       inputAccessory,
+      stage,
       footerLeft,
       footerRight,
     },
@@ -186,6 +189,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
       <div
         className="chat-input-shell relative rounded-[var(--radius-lg)] border border-[var(--color-line)] bg-[var(--color-bg)]"
         data-testid="chat-input-shell"
+        data-staged={stage ? "" : undefined}
         data-focus-halo="within"
       >
         {inputAccessory != null ? (
@@ -232,6 +236,8 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
             pointerEvents: "none",
           }}
         />
+
+        {stage}
 
         {hasFooter ? (
           <div className="flex min-h-9 items-center gap-2 border-t border-[var(--color-line)] px-2 py-1.5">

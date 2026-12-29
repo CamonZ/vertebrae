@@ -135,6 +135,12 @@ impl Sessions {
         self.active() == Some(id)
     }
 
+    pub(crate) fn is_recording(&self, id: Uuid) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.id == id && active.stage == Stage::Recording)
+    }
+
     /// The microphone is open.
     pub(crate) fn recording(&mut self, id: Uuid) -> Option<DictationEvent> {
         let active = self.active.as_mut().filter(|active| active.id == id)?;

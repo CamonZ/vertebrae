@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_specta::Event;
 use uuid::Uuid;
 use vertebrae_dictation::{
-    CaptureDevice, Dictation, DictationStartError, DictationUpdate, Recognizer,
+    CaptureDevice, Dictation, DictationStartError, DictationUpdate, Recognizer, VoiceFrame,
 };
 
 use crate::commands::CommandError;
@@ -99,6 +99,17 @@ pub async fn cancel_dictation(
     session_id: Uuid,
 ) -> Result<(), CommandError> {
     release(&dictation, move |dictation| dictation.cancel(session_id)).await
+}
+
+/// What the voice sounds like now, or nothing unless the session records. Ask
+/// again only after the answer, so that a slow page skips frames.
+#[tauri::command]
+#[specta::specta]
+pub async fn dictation_voice(
+    dictation: State<'_, DesktopDictation>,
+    session_id: Uuid,
+) -> Result<Option<VoiceFrame>, CommandError> {
+    Ok(dictation.0.voice(session_id))
 }
 
 /// Runs a call that waits for the microphone to close.

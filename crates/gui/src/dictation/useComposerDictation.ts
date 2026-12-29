@@ -9,9 +9,12 @@ import {
   startDictation,
   stopDictation,
   useDictationStore,
+  type Recorded,
 } from "./dictation";
 
 const selectionOf = ({ selectionStart: start, selectionEnd: end }: HTMLTextAreaElement) => ({ start, end });
+
+const UNRECORDED: Recorded = { from: null, until: null };
 
 const endsHold = ({ key, code }: KeyboardEvent) =>
   key === "Control" || key === "Shift" || code === "KeyD" || key.toLowerCase() === "d";
@@ -98,14 +101,20 @@ export function useComposerDictation(chatId: string, inputRef: RefObject<HTMLTex
   };
 
   return {
+    sessionId: session?.id ?? null,
     phase: session?.phase ?? null,
     preview: session?.preview ?? "",
+    recorded: session?.recorded ?? UNRECORDED,
     problem,
     start,
     toggle,
     cancel,
     dismiss: () => { dismissDictationProblem(chatId); },
     holdToDictate,
+    /** Call from a control that is about to go away, so its focus is not lost. */
+    returnFocus: () => {
+      if (document.activeElement instanceof HTMLButtonElement) inputRef.current?.focus();
+    },
     /** Call before the draft changes, with the caret behind the edit. */
     edited: (draft: string, caret: number) => { followDraft(chatId, draft, { selection: beforeEdit.current, caret }); },
   };

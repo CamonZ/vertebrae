@@ -313,7 +313,8 @@ stays hidden until you press ⌃⌥⌘⇧G, which toggles it for the session:
   (`src/pages/ThinkingLinesGalleryPage.tsx`) shows the chat thinking-line
   shaders (Shimmer, Uplink, Assembler) with the renderer's frame rate.
 
-The flow player (`/dev/flows`) stays dev-build only.
+The flow player (`/dev/flows`) and the [dictation preview](#dictation-visuals)
+(`/dev/dictation`, linked from the gallery) stay dev-build only.
 
 #### Adding a machine part
 
@@ -465,6 +466,9 @@ native read-only policy and the mounted session/worktree's lifetime.
   `final` or `error` update. Subscribe before starting. The last event of a session is its
   only `final`, `error` or `cancelled` status, and nothing follows it.
 
+- `dictationVoice(sessionId)`, with the latest `VoiceFrame` while the session
+  records and nothing otherwise. See [dictation visuals](#dictation-visuals).
+
 A denied or missing microphone and a failed engine arrive as `error` events, not
 as a failed start. A `partial` replaces the previous one. A `final` with empty
 text means that nothing was said.
@@ -484,6 +488,8 @@ models this contract.
 - Leaving a chat or hiding the panel stops the recording, so the microphone is
   never open out of sight, and the transcript still reaches the original draft.
   Closing the tab, deleting the chat and Escape cancel instead.
+- `ChatWindow/DictationStage.tsx` shows the time, the words so far and the stop
+  control inside the composer.
 - `useComposerDictation.ts` connects the message box and its keys.
   `DICTATE_SHORTCUT` (⌃⇧D) records while held. It has no ⌘ because macOS does not
   report the release of other keys while ⌘ is down.
@@ -526,6 +532,40 @@ macOS needs `NSMicrophoneUsageDescription` (`src-tauri/Info.plist`) and, in sign
 releases, the audio input entitlement (`src-tauri/Entitlements.plist`).
 `scripts/check-macos-microphone.sh` checks both in a packaged app. An app started
 from a terminal uses the terminal's microphone permission.
+
+#### Dictation visuals
+
+Audio stays in Rust. `crates/dictation/src/spectrum.rs` sums up each thirtieth of
+a second of the 16 kHz audio, before recognition, as a `VoiceFrame`: the loudness,
+64 bands from a 512-sample FFT and the change since the last frame. The session
+keeps only the latest frame and skips one rather than wait. `voiceFeed.ts` asks for
+the next only after the answer, so a slow page misses frames and nothing queues.
+
+`src/dictation/aurora/` draws them with a scene in the thinking lines' renderer
+(`RendererScene` in `ThinkingLine/renderer.ts`), which has one WebGL2 context and
+one frame loop for all chats:
+
+- `landscape.ts` turns frames into the height of each column and two seconds of
+  history. Silence settles, and then nothing is drawn after the recording ends.
+- `words.ts` compares each preview with the last. Only words that are new get
+  grains (`flights.ts`), and capitals or punctuation do not make a word new.
+- `AuroraWords.tsx` sets the words as ordinary text and fades each in as its
+  grains arrive. With reduced motion or without WebGL2 they appear at once, with a
+  level of five steps.
+- `tuning.ts` has the colors, density, glow and smoothing. Loose grains are violet
+  instead of white on the light theme, where white would not show.
+
+`/dev/dictation` plays recorded voices and scripted previews through the same
+components, without a microphone. Its time advances in fixed steps with a fixed
+seed, so a moment always looks the same. The controls change the look, and
+`tuning.ts` is where to keep one. `crates/dictation/tests/voice.rs` makes the voices
+with the production analysis; after changing it run
+`forge test -p vertebrae-dictation --test voice -- --ignored write_the_preview`.
+
+From `crates/gui`, `bun perf/dictation-pictures.mjs` compares pictures of listening,
+speech, forming words, wrapping and the end with those in
+`perf/dictation-pictures`. It needs Chrome on macOS and does not run in CI. After an
+intended change run it with `--update` and look at the pictures.
 
 ### Workflow step harness selection
 

@@ -3,13 +3,14 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 
 use uuid::Uuid;
 
 use crate::capture::{Access, AudioFormat, AudioSink, CaptureDevice, CaptureStream, Input};
 use crate::convert::SpeechConverter;
 use crate::session::{DictationEvent, DictationFailure, DictationStartError, Sessions, Stop};
+use crate::spectrum::{VoiceAnalyzer, VoiceFrame};
 
 /// A speech engine.
 pub trait Recognizer: Send + Sync {
@@ -81,6 +82,9 @@ struct Shared {
     /// The open microphone. A session's worker holds the lock while it opens the
     /// device, so whoever ends the session waits for that and then releases it.
     microphone: Mutex<Option<OpenMicrophone>>,
+    /// The latest look at the voice. A worker skips a frame rather than wait for
+    /// this lock, and acquires no other while holding it.
+    voice: Mutex<Option<(Uuid, VoiceFrame)>>,
     device: Arc<dyn CaptureDevice>,
     recognizer: Arc<dyn Recognizer>,
     publish: Box<dyn Fn(DictationEvent) + Send + Sync>,
@@ -106,6 +110,7 @@ impl Dictation {
                 sessions: Mutex::default(),
                 ended: Condvar::new(),
                 microphone: Mutex::default(),
+                voice: Mutex::default(),
                 device,
                 recognizer,
                 publish: Box::new(publish),
@@ -165,6 +170,22 @@ impl Dictation {
     pub fn cancel(&self, session: Uuid) {
         self.shared
             .end(session, |sessions| sessions.cancel(session));
+    }
+
+    /// What the voice sounds like now, while the session records. There is only
+    /// ever the latest frame, so a caller that asks late or not at all costs
+    /// the session nothing. Ask about 30 times a second.
+    pub fn voice(&self, session: Uuid) -> Option<VoiceFrame> {
+        if !self.shared.sessions().is_recording(session) {
+            return None;
+        }
+        self.shared
+            .voice
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(owner, _)| *owner == session)
+            .map(|(_, frame)| frame.clone())
     }
 
     /// Cancels whichever session is active, for when its owner goes away.
@@ -234,6 +255,16 @@ impl Shared {
         Some(open.inputs)
     }
 
+    /// Leaves a frame for whoever asks next.
+    fn show(&self, session: Uuid, frame: VoiceFrame) {
+        let mut voice = match self.voice.try_lock() {
+            Ok(voice) => voice,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        *voice = Some((session, frame));
+    }
+
     /// Opens the microphone unless the session ended meanwhile.
     fn open_microphone(&self, session: Uuid) -> Result<Option<Inputs>, DictationFailure> {
         let mut microphone = self.microphone();
@@ -300,6 +331,7 @@ impl Worker {
             return Ok(());
         };
         let mut speech = Speech::default();
+        let mut analyzer = VoiceAnalyzer::default();
         for input in inputs.receiver {
             if !self.is_active() {
                 return Ok(());
@@ -308,6 +340,9 @@ impl Worker {
                 Input::Audio { format, samples } => {
                     inputs.queued.fetch_sub(samples.len(), Ordering::Relaxed);
                     let samples = speech.convert(format, &samples)?;
+                    if let Some(frame) = analyzer.push(&samples) {
+                        self.shared.show(self.session, frame);
+                    }
                     if !samples.is_empty() {
                         utterance.accept(&samples)?;
                     }

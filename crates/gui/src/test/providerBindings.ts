@@ -67,9 +67,11 @@ const MESSAGES = ["createLocalChatSession", "sendLocalChatMessage", "steerLocalC
 export const dictationCommands = () => calls.map(({ command }) => command).filter((command) => DICTATION.includes(command));
 /** The regular look at the daemon's queue for this chat. */
 const looksAtQueue = ({ command, args }: Call) => command === "localChatDeliveryQueue" && args[1] === "Inspect";
+/** The picture of the voice, which changes nothing. */
+const looksAtVoice = ({ command }: Call) => command === "dictationVoice";
 /** Whatever is neither dictation nor kept on this computer, so anything a provider could notice. */
 export const otherCommands = () => calls
-  .filter((call) => !DICTATION.includes(call.command) && !SAVES.includes(call.command) && !looksAtQueue(call))
+  .filter((call) => !DICTATION.includes(call.command) && !SAVES.includes(call.command) && !looksAtQueue(call) && !looksAtVoice(call))
   .map(({ command }) => command);
 /** What providers were asked, with the text. */
 export const messages = () => calls.filter(({ command }) => MESSAGES.includes(command)).map(({ command, args }) => ({

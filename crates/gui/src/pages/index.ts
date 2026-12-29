@@ -6,6 +6,7 @@ export { ReviewsPage } from "./reviews/ReviewsPage";
 export { ReviewStandIn } from "./reviews/ReviewStandIn";
 export { SettingsPage } from "./SettingsPage";
 export { DaemonsPage } from "./DaemonsPage";
+export { DictationPreviewPage } from "../dictation/aurora/preview/DictationPreviewPage";
 export { FlowPlayerDevPage } from "./FlowPlayerDevPage";
 export { ThinkingLinesGalleryPage } from "./ThinkingLinesGalleryPage";
 export { ReviewPage } from "./review/ReviewPage";
