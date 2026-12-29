@@ -78,7 +78,8 @@ fixed remotely, so they must never be offered such a release:
   schema 11. After that they stay on the last such release, the *bridge*. An
   older client installs the bridge first and continues from there.
   `scripts/publish-release-assets.sh` enforces this and keeps the bridge's
-  files on the rolling channel.
+  files on the rolling channel. The operator's rules are in
+  [Signed updates and release runners](vtb://artifact/70fb1fe1-a189-4ba3-b8d5-41bbe0686282).
 - Until a channel publishes its first release with `v3` pointers, an app that
   knows the probe shows that channel as unavailable.
 - A client whose own protocol or schema is older than 3 and 11 cannot verify the
