@@ -568,14 +568,6 @@ speech, forming words, wrapping and the end with those in
 `perf/dictation-pictures`. It needs Chrome on macOS and does not run in CI. After an
 intended change run it with `--update` and look at the pictures.
 
-`bun perf/dictation-layout.mjs` opens the real chat panel at its smallest and largest
-compact widths with an empty, a short and a multiline draft, with and without
-motion. It sends scripted service events, moves the clock itself, and checks that
-the controls stay inside the composer, clear of the draft, words and footer, and
-that nothing moves at 10:00 or when transcribing starts. It also stops, cancels and
-tabs through the controls. `--pictures <dir>` saves every state in both themes
-instead. It has the same requirements and does not run in CI.
-
 ### Workflow step harness selection
 
 The step editor (`components/StepPanel/StepForm.tsx`) sets a step's optional

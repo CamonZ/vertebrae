@@ -6,9 +6,11 @@
 //
 // A comparison leaves what it saw in test-output/dictation-pictures. The saved
 // pictures come from Chrome on macOS; text looks different elsewhere.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { withPages } from "./chrome-page.mjs";
+import { createServer } from "vite";
 
 const PICTURES = [
   ...["listening", "speech", "tone", "words", "wrap", "accents", "transcribing", "final"].map((moment) => ({ moment })),
@@ -26,12 +28,62 @@ const saved = path.join(root, "perf/dictation-pictures");
 const output = update ? saved : path.join(root, "../../test-output/dictation-pictures");
 mkdirSync(output, { recursive: true });
 
+const server = await createServer({ root, server: { port: 0, strictPort: false }, logLevel: "error" });
+await server.listen();
+const base = `http://localhost:${server.httpServer.address().port}/perf/dictation.html`;
+
+const profile = mkdtempSync(path.join(tmpdir(), "vtb-dictation-chrome-"));
+const chrome = spawn(process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
+  "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
+  "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--force-color-profile=srgb", "--window-size=1000,800",
+  "about:blank",
+]);
 let failed = false;
 
-const broken = await withPages([async ({ base, send, evaluate }) => {
+try {
+  const port = await new Promise((resolve, reject) => {
+    chrome.stderr.on("data", (text) => {
+      const found = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(String(text));
+      if (found) resolve(found[1]);
+    });
+    chrome.on("error", reject);
+    setTimeout(() => { reject(new Error("Chrome did not start")); }, 20_000).unref();
+  });
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const socket = new WebSocket(pages.find(({ type }) => type === "page").webSocketDebuggerUrl);
+  await new Promise((resolve) => { socket.addEventListener("open", resolve, { once: true }); });
+  const answers = new Map();
+  let requests = 0;
+  socket.addEventListener("message", ({ data }) => {
+    const { id, method, params, result, error } = JSON.parse(data);
+    // Such as a shader that does not compile.
+    if (method === "Runtime.consoleAPICalled" && params.type === "error") {
+      console.error("page:", ...params.args.map(({ value, description }) => value ?? description));
+      failed = true;
+    }
+    if (method === "Runtime.exceptionThrown") {
+      console.error("page:", params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+      failed = true;
+    }
+    answers.get(id)?.(error ? Promise.reject(new Error(error.message)) : result);
+    answers.delete(id);
+  });
+  const send = (method, params = {}) => new Promise((resolve) => {
+    answers.set(++requests, resolve);
+    socket.send(JSON.stringify({ id: requests, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 800, deviceScaleFactor: 2, mobile: false });
   for (const { moment, theme = "dark", width = 460 } of PICTURES) {
     const name = `${moment}-${theme}.png`;
-    await send("Page.navigate", { url: `${base}/dictation.html?moment=${moment}&theme=${theme}&width=${width}` });
+    await send("Page.navigate", { url: `${base}?moment=${moment}&theme=${theme}&width=${width}` });
     const clip = await evaluate(`new Promise((resolve, reject) => {
       const started = Date.now();
       const look = () => {
@@ -75,5 +127,11 @@ const broken = await withPages([async ({ base, send, evaluate }) => {
     failed ||= !same;
     console.log(`${same ? "ok     " : "CHANGED"} ${name} (${(share * 100).toFixed(3)}% differs)`);
   }
-}]);
-process.exit(failed || broken ? 1 : 0);
+} finally {
+  const exited = new Promise((resolve) => { chrome.once("exit", resolve); });
+  chrome.kill();
+  await exited;
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  await server.close();
+}
+process.exit(failed ? 1 : 0);

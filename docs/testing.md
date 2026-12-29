@@ -281,7 +281,6 @@ The checks are separate, so that none passes for another. The
 | Deterministic: the complete chat window for Claude, Codex and ACP with a simulated service | `cd crates/gui && bun run --bun test src/dictation` | Yes |
 | Deterministic: nothing private in the log | `forge test -p vertebrae-dictation --test privacy` | Yes |
 | Pictures of the composer while dictating | `cd crates/gui && bun perf/dictation-pictures.mjs`, see [dictation visuals](gui-development.md#dictation-visuals) | No |
-| Places of the dictation controls in the chat panel | `cd crates/gui && bun perf/dictation-layout.mjs`, see [dictation visuals](gui-development.md#dictation-visuals) | No |
 | Models and recorded runs | the `check.py` in [dictation](../verification/dictation/README.md) and [parakeet-install](../verification/parakeet-install/README.md) | Yes |
 | Real model: recordings through production audio processing, Parakeet, the service and the same chat window | `scripts/verify-dictation.py` | No |
 | Native app with a recording for a microphone | below | No |
