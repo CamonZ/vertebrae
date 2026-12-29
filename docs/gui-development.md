@@ -1405,11 +1405,15 @@ page with its draft.
 - `ParakeetInstaller` is the installer's interface. `install` takes a
   `DownloadGrant`, so nothing is fetched before the decision is read again.
   It reports progress, stops on cancel and leaves nothing partial active.
+- `installer.rs` is the installer the app uses. It downloads into
+  `staging/<revision>` beside the decision, checks every file there and renames
+  the folder to `revisions/<revision>`. Nothing else activates a model. An older
+  revision is removed only after that. A failed download keeps its bytes for the
+  next try, a cancelled one does not. `installed_directory` gives the verified
+  files to code that runs the model, without a network.
 
 The page saves an acceptance only when the user ticks the agreement and
-presses **Download model**. `ParakeetModel::for_app` in
-`src-tauri/src/parakeet_model.rs` connects the installer. Without one the page
-says that downloads are not available yet.
+presses **Download model**.
 
 ## Local chat associations
 

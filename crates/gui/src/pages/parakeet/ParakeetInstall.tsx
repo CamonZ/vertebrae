@@ -6,10 +6,6 @@ import { card } from "../../components/settings/settingsStyles";
 import { downloadedPercent, formatSize } from "../../components/settings/vertebraeModel/vertebraeModel";
 
 const STATUS_COPY: Record<ParakeetStatus["state"], { label: string; detail: string }> = {
-  unavailable: {
-    label: "Not available yet",
-    detail: "This version of Vertebrae cannot download the speech model yet. Typing works as usual.",
-  },
   checking: { label: "Checking this computer", detail: "Looking for an installed model" },
   not_installed: { label: "Not installed", detail: "Nothing is downloaded until you choose to" },
   downloading: { label: "Downloading", detail: "" },

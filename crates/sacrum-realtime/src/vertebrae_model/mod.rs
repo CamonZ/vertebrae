@@ -3,8 +3,8 @@
 //! reactive snapshot publishing.
 
 pub(crate) mod disk;
-mod fetch;
-mod files;
+pub(crate) mod fetch;
+pub(crate) mod files;
 pub(crate) mod private_file;
 
 use std::future::Future;
@@ -373,6 +373,8 @@ impl Inner {
                     let ctx = fetch::FetchContext {
                         client: &self.client,
                         origin: &self.config.origin,
+                        repository: pinned::REPOSITORY,
+                        revision: pinned::COMMIT,
                         cache: &self.cache,
                         cancel: &cancel,
                     };

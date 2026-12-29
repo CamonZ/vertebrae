@@ -307,6 +307,28 @@ async startDictation(sessionId: string) : Promise<Result<null, DictationStartErr
 }
 },
 /**
+ * Stops recording and transcribes what was said. Repeating it does nothing.
+ */
+async stopDictation(sessionId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_dictation", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Discards the session. No transcript follows.
+ */
+async cancelDictation(sessionId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_dictation", { sessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * What is offered for download, with the full license text.
  */
 async getParakeetDetails() : Promise<Result<ParakeetDetails, CommandError>> {
@@ -326,34 +348,12 @@ async getParakeetModel() : Promise<Result<ParakeetModelSnapshot, CommandError>> 
 }
 },
 /**
- * Stops recording and transcribes what was said. Repeating it does nothing.
- */
-async stopDictation(sessionId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("stop_dictation", { sessionId }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * Save the user's acceptance of the terms they were shown. Only called from
  * an explicit agreement on the download page.
  */
 async acceptParakeetLicense(terms: ParakeetTerms) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("accept_parakeet_license", { terms }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Discards the session. No transcript follows.
- */
-async cancelDictation(sessionId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("cancel_dictation", { sessionId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -515,10 +515,6 @@ export type ParakeetModelSnapshot = { status: ParakeetStatus;
  */
 license_accepted: boolean; actions: ParakeetAction[] }
 export type ParakeetStatus = 
-/**
- * This build has no installer.
- */
-{ state: "unavailable" } | 
 /**
  * Looking for an installed model.
  */

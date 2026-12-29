@@ -38,12 +38,8 @@ pub struct ParakeetModel {
 impl ParakeetModel {
     pub fn for_app(app: AppHandle) -> Result<Self, String> {
         let runtime = tauri::async_runtime::handle().inner().clone();
-        // No installer is connected yet, so the page says downloads are
-        // unavailable. VTB-2607 passes the native one here.
-        let installer = None;
         let inner = native::ParakeetModel::with_publisher(
             runtime,
-            installer,
             Box::new(move |snapshot| {
                 if let Err(error) = ParakeetModelSnapshot::from(snapshot).emit(&app) {
                     tracing::warn!(%error, "speech model state was not delivered");
@@ -155,7 +151,7 @@ mod tests {
         let inner = native::ParakeetModel::new(native::Config {
             root: root.path().to_path_buf(),
             release: &native::CURRENT,
-            installer: Some(Arc::clone(&installer) as Arc<dyn native::ParakeetInstaller>),
+            installer: Arc::clone(&installer) as Arc<dyn native::ParakeetInstaller>,
             publish: Box::new(|_| {}),
             runtime: tauri::async_runtime::handle().inner().clone(),
         });
