@@ -4,11 +4,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_os = "macos")]
+use crate::disk::FileLock;
 use crate::error::InstallerError;
+use crate::release::{BinaryRelease, DaemonRelease};
 use crate::service::ServiceRelaunch;
 
 pub const DAEMON_BINARY: &str = "vtb-daemon";
@@ -498,6 +500,7 @@ pub fn start_daemon_service(
     let _guard = service_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    require_compatible_daemon(binary)?;
     let relaunch = crate::service::relaunch_service_if_registered()
         .map_err(|e| format!("Could not restart the daemon service: {e}"))?;
     if relaunch != ServiceRelaunch::NotRegistered {
@@ -520,6 +523,7 @@ pub fn ensure_daemon_running(
     let _guard = service_lock
         .try_lock()
         .map_err(|_| "Daemon replacement in progress")?;
+    require_compatible_daemon(&binary)?;
     #[cfg(target_os = "macos")]
     let plist_installed = {
         if crate::macos::service_disabled().map_err(|e| e.to_string())? {
@@ -552,29 +556,239 @@ pub fn ensure_daemon_running(
     )
 }
 
-#[cfg(target_os = "macos")]
-pub fn macos_replacement_reloader(
-    registration: crate::update_machine::StartupDaemonRegistration,
-    probe: impl Fn(u32) -> Result<(), String> + Send + Sync + 'static,
-) -> impl FnMut() -> Result<ServiceRelaunch, InstallerError> {
-    let mut handle = match registration {
-        crate::update_machine::StartupDaemonRegistration::InstalledUnloaded => {
-            crate::macos::Registration::for_unloaded_plist()
+const READINESS_TIMEOUT: Duration = Duration::from_millis(500);
+const STOPPED_LOCK_ATTEMPTS: usize = 20;
+const STOPPED_LOCK_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Proof that no daemon runs for a data directory, and that none can open its
+/// store: holds the daemon host lock until dropped.
+#[derive(Debug)]
+pub struct StoppedDaemon {
+    _lock: FileLock,
+}
+
+impl StoppedDaemon {
+    /// Take the daemon host lock at `lock_path`, waiting for a daemon that is
+    /// still exiting.
+    pub fn hold(lock_path: &Path) -> Result<Self, InstallerError> {
+        let failure = |reason: String| InstallerError::ServiceHealth {
+            reason: format!(
+                "Could not hold the daemon lock {}: {reason}",
+                lock_path.display()
+            ),
+        };
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        crate::update_machine::StartupDaemonRegistration::Loaded
-        | crate::update_machine::StartupDaemonRegistration::NotRegistered => {
-            crate::macos::Registration::default()
-        }
-    };
-    move || {
-        std::thread::scope(|scope| {
-            scope.spawn(|| handle.reload(&probe)).join().map_err(|_| {
-                InstallerError::ServiceHealth {
-                    reason: "Daemon health check interrupted".into(),
+        let mut lock = options
+            .open(lock_path)
+            .map_err(|error| failure(error.to_string()))?;
+        let mut last = String::new();
+        for attempt in 0..STOPPED_LOCK_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(STOPPED_LOCK_INTERVAL);
+            }
+            match FileLock::try_exclusive(lock) {
+                Ok(lock) => return Ok(Self { _lock: lock }),
+                Err((file, error)) => {
+                    lock = file;
+                    last = error.to_string();
                 }
-            })?
+            }
+        }
+        Err(failure(format!("a daemon still runs ({last})")))
+    }
+}
+
+/// Starts and stops the registered daemon while an update replaces it.
+pub struct ServiceReplacer {
+    data_dir: PathBuf,
+    #[cfg(target_os = "macos")]
+    registration: crate::macos::Registration,
+}
+
+impl ServiceReplacer {
+    pub fn new(
+        registration: crate::update_machine::StartupDaemonRegistration,
+    ) -> Result<Self, InstallerError> {
+        #[cfg(not(target_os = "macos"))]
+        let _ = registration;
+        Ok(Self {
+            data_dir: crate::paths::data_dir()?,
+            #[cfg(target_os = "macos")]
+            registration: match registration {
+                crate::update_machine::StartupDaemonRegistration::InstalledUnloaded => {
+                    crate::macos::Registration::for_unloaded_plist()
+                }
+                crate::update_machine::StartupDaemonRegistration::Loaded
+                | crate::update_machine::StartupDaemonRegistration::NotRegistered => {
+                    crate::macos::Registration::default()
+                }
+            },
         })
     }
+
+    /// Restart the service and wait until its process proves to be `expected`.
+    pub fn start(&mut self, expected: &DaemonRelease) -> Result<ServiceRelaunch, InstallerError> {
+        let data_dir = self.data_dir.clone();
+        let probe = move |pid| probe_release(&data_dir, pid, expected);
+        #[cfg(target_os = "macos")]
+        {
+            self.registration.reload(probe)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match crate::service::relaunch_service_if_registered()? {
+                ServiceRelaunch::NotRegistered => Ok(ServiceRelaunch::NotRegistered),
+                ServiceRelaunch::Restarted { .. } => {
+                    crate::service::wait_until_ready(crate::service::service_status, probe, || {
+                        std::thread::sleep(crate::service::SERVICE_HEALTH_POLL_INTERVAL);
+                    })
+                }
+            }
+        }
+    }
+
+    /// Stop the service and keep every daemon out of the data directory until
+    /// the result is dropped.
+    pub fn stop(&mut self) -> Result<StoppedDaemon, InstallerError> {
+        #[cfg(target_os = "macos")]
+        self.registration.stop()?;
+        #[cfg(target_os = "linux")]
+        crate::service::stop_service()?;
+        StoppedDaemon::hold(
+            &self
+                .data_dir
+                .join(crate::update_machine::DAEMON_HOST_LOCK_FILENAME),
+        )
+    }
+}
+
+#[cfg(unix)]
+fn probe_release(data_dir: &Path, pid: u32, expected: &DaemonRelease) -> Result<(), String> {
+    let socket = crate::daemon_probe::resolve_socket_path(data_dir);
+    crate::daemon_probe::probe_readiness(&socket, pid, expected, READINESS_TIMEOUT)
+        .map_err(|error| format!("{}: {error}", socket.display()))
+}
+
+/// Whether the installed daemon that runs now is positively another release
+/// than `expected`, including one from before the readiness probe. A daemon
+/// that is absent, starting, or unreachable is not.
+#[cfg(unix)]
+pub fn runs_another_release(expected: &DaemonRelease) -> bool {
+    let (Ok(data_dir), Ok(pid)) = (crate::paths::data_dir(), running_daemon_pid()) else {
+        return false;
+    };
+    let socket = crate::daemon_probe::resolve_socket_path(&data_dir);
+    matches!(
+        crate::daemon_probe::probe_readiness(&socket, pid, expected, READINESS_TIMEOUT),
+        Err(crate::daemon_probe::ProbeError::WrongRelease { .. }
+            | crate::daemon_probe::ProbeError::NoReadiness)
+    )
+}
+
+#[cfg(not(unix))]
+pub fn runs_another_release(_: &DaemonRelease) -> bool {
+    false
+}
+
+#[cfg(not(unix))]
+fn probe_release(_: &Path, _: u32, _: &DaemonRelease) -> Result<(), String> {
+    Err("Daemon readiness cannot be verified on this platform".to_string())
+}
+
+/// Check once that the installed daemon runs and is the `expected` release.
+///
+/// A registered service must own the process. Without one, the socket's owner
+/// must be this user's `vtb-daemon`.
+pub fn verify_running_daemon(expected: &DaemonRelease) -> Result<(), String> {
+    let data_dir = crate::paths::data_dir().map_err(|error| error.to_string())?;
+    probe_release(&data_dir, running_daemon_pid()?, expected)
+}
+
+fn running_daemon_pid() -> Result<u32, String> {
+    let status = crate::service::service_status_for_installation().map_err(|e| e.to_string())?;
+    match status {
+        crate::service::ServiceStatus::Running { pid } => Ok(pid),
+        crate::service::ServiceStatus::Loaded { .. } => Err(format!("vtb-daemon is {status}")),
+        crate::service::ServiceStatus::NotLoaded => {
+            let data_dir = crate::paths::data_dir().map_err(|error| error.to_string())?;
+            detached_daemon_pid(&data_dir)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn detached_daemon_pid(data_dir: &Path) -> Result<u32, String> {
+    let socket = crate::daemon_probe::resolve_socket_path(data_dir);
+    let peer = crate::daemon_probe::identify_daemon_peer(&socket, READINESS_TIMEOUT)
+        .map_err(|error| format!("{}: {error}", socket.display()))?;
+    validate_detached_daemon_peer(peer.pid, peer.uid).map_err(|error| error.to_string())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn detached_daemon_pid(data_dir: &Path) -> Result<u32, String> {
+    let socket = crate::daemon_probe::resolve_socket_path(data_dir);
+    crate::daemon_probe::identify_daemon_peer(&socket, READINESS_TIMEOUT)
+        .map(|peer| peer.pid)
+        .map_err(|error| format!("{}: {error}", socket.display()))
+}
+
+#[cfg(not(unix))]
+fn detached_daemon_pid(_: &Path) -> Result<u32, String> {
+    Err("Daemon readiness cannot be verified on this platform".to_string())
+}
+
+/// [`verify_running_daemon`], waiting for a daemon that is still starting.
+pub fn wait_for_running_daemon(expected: &DaemonRelease) -> Result<(), String> {
+    let mut last = String::new();
+    for attempt in 0..crate::service::SERVICE_READY_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(crate::service::SERVICE_HEALTH_POLL_INTERVAL);
+        }
+        match verify_running_daemon(expected) {
+            Ok(()) => return Ok(()),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// Refuse to start a daemon binary that is not proven to open the chat store.
+fn require_compatible_daemon(binary: &Path) -> Result<(), String> {
+    let data_dir = crate::paths::data_dir().map_err(|error| error.to_string())?;
+    let stored = crate::chat_store::stored_schema(&data_dir).map_err(|error| error.to_string())?;
+    if stored.is_none() {
+        return Ok(());
+    }
+    let release = crate::release::inspect_daemon_binary(binary).map_err(|e| e.to_string())?;
+    check_daemon_opens_store(binary, &release, stored)
+}
+
+fn check_daemon_opens_store(
+    binary: &Path,
+    release: &BinaryRelease,
+    stored: Option<u32>,
+) -> Result<(), String> {
+    let Some(schema) = stored else {
+        return Ok(());
+    };
+    let reason = match release {
+        BinaryRelease::Known(release) if release.opens_store(stored) => return Ok(()),
+        BinaryRelease::Known(release) => {
+            format!("it supports up to schema {}", release.storage_schema)
+        }
+        BinaryRelease::Legacy => "it is too old to say which schemas it supports".to_string(),
+        BinaryRelease::Unrunnable(reason) => format!("it does not run: {reason}"),
+    };
+    Err(format!(
+        "Not starting {}: the chat store is at schema {schema}, and {reason}. Install the current Vertebrae release.",
+        binary.display()
+    ))
 }
 
 pub fn read_daemon_status(
@@ -668,6 +882,40 @@ mod tests {
 
     const APP_PID: u32 = 11;
     const WORKTREE_PID: u32 = 22;
+
+    #[test]
+    fn only_a_daemon_proven_to_open_the_store_may_start() {
+        let release = |storage_schema| {
+            BinaryRelease::Known(DaemonRelease {
+                storage_schema,
+                ..DaemonRelease::current(crate::release_identity!())
+            })
+        };
+        let check = |release: &BinaryRelease, stored| {
+            check_daemon_opens_store(Path::new("vtb-daemon"), release, stored)
+        };
+        assert!(check(&release(11), Some(11)).is_ok());
+        assert!(check(&release(11), Some(9)).is_ok());
+        assert!(check(&BinaryRelease::Legacy, None).is_ok());
+        for refused in [
+            release(9),
+            BinaryRelease::Legacy,
+            BinaryRelease::Unrunnable("killed".to_string()),
+        ] {
+            let error = check(&refused, Some(11)).unwrap_err();
+            assert!(error.contains("schema 11"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_daemon_keeps_the_host_lock_until_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vtb-daemon.lock");
+        let stopped = StoppedDaemon::hold(&path).unwrap();
+        assert!(!crate::update_machine::host_lock_is_free(&path).unwrap());
+        drop(stopped);
+        assert!(crate::update_machine::host_lock_is_free(&path).unwrap());
+    }
 
     #[test]
     #[serial_test::serial]

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
@@ -19,7 +20,24 @@ use crate::uds::wire::{
     read_frame, write_frame, ClientMessage, HandshakeResult, Hello, ResponsePayload, ServerMessage,
     PROTOCOL_VERSION,
 };
+use vertebrae_installer::daemon_probe::{
+    ReadinessReply, ReadinessRequest, READINESS_PROBE_VERSION,
+};
+use vertebrae_installer::DaemonRelease;
+
 use crate::uds::{prepare_socket_dir, validate_socket_path, DEFAULT_WRITE_TIMEOUT};
+
+/// Answers what the daemon is once it is ready, or why it is not.
+pub type ReadinessSource = Arc<dyn Fn() -> Result<DaemonRelease, String> + Send + Sync>;
+
+/// First frame of a connection. The readiness probe comes first because it must
+/// stay answerable whatever happens to the chat `Hello`.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum FirstFrame {
+    Readiness(ReadinessRequest),
+    Hello(Hello),
+}
 
 /// Configuration for [`UdsChatRuntimeServer`].
 #[derive(Clone)]
@@ -31,6 +49,8 @@ pub struct UdsServerConfig {
     pub write_timeout: Duration,
     pub ancestry_guard: ProcessAncestryGuard,
     pub path_authorizer: PathAuthorizer,
+    /// Source for the updater's readiness probe. Never ready without one.
+    pub readiness: Option<ReadinessSource>,
 }
 
 impl UdsServerConfig {
@@ -44,7 +64,13 @@ impl UdsServerConfig {
             write_timeout: DEFAULT_WRITE_TIMEOUT,
             ancestry_guard: ProcessAncestryGuard::new(),
             path_authorizer: PathAuthorizer::allow_all(),
+            readiness: None,
         }
+    }
+
+    pub fn with_readiness(mut self, readiness: ReadinessSource) -> Self {
+        self.readiness = Some(readiness);
+        self
     }
 
     pub fn with_ancestry_guard(mut self, guard: ProcessAncestryGuard) -> Self {
@@ -218,13 +244,9 @@ async fn handle_connection(
 
     let (mut reader, mut writer) = stream.into_split();
 
-    // Read client's Hello frame (bounded by write_timeout).
-    let hello =
-        match tokio::time::timeout(config.write_timeout, read_frame::<_, Hello>(&mut reader)).await
-        {
-            Ok(Ok(Some(hello))) => hello,
-            _ => return,
-        };
+    let Some(hello) = read_hello(&mut reader, &mut writer, &config, &peer_check).await else {
+        return;
+    };
 
     if let Err(reason) = peer_check {
         tracing::warn!(%reason, "rejected UDS connection by peer-PID ancestry guard");
@@ -311,6 +333,55 @@ async fn handle_connection(
     sub_tasks.abort_all();
     drop(outbound_tx);
     let _ = writer_task.await;
+}
+
+/// Read the client's first frame, bounded by the write timeout. A readiness
+/// probe is answered here and ends the connection.
+async fn read_hello<T>(
+    reader: &mut OwnedReadHalf,
+    writer: &mut OwnedWriteHalf,
+    config: &UdsServerConfig,
+    peer_check: &Result<T, String>,
+) -> Option<Hello> {
+    let first_frame =
+        tokio::time::timeout(config.write_timeout, read_frame::<_, FirstFrame>(reader)).await;
+    let request = match first_frame {
+        Ok(Ok(Some(FirstFrame::Hello(hello)))) => return Some(hello),
+        Ok(Ok(Some(FirstFrame::Readiness(request)))) => request,
+        _ => return None,
+    };
+    let reply = match peer_check {
+        Ok(_) => readiness_reply(&request, config.readiness.clone()).await,
+        Err(reason) => ReadinessReply::NotReady {
+            reason: reason.clone(),
+        },
+    };
+    let _ = write_frame(writer, &reply, config.write_timeout).await;
+    None
+}
+
+async fn readiness_reply(
+    request: &ReadinessRequest,
+    source: Option<ReadinessSource>,
+) -> ReadinessReply {
+    if request.readiness_probe != READINESS_PROBE_VERSION {
+        return ReadinessReply::Unsupported {
+            newest: READINESS_PROBE_VERSION,
+        };
+    }
+    let Some(source) = source else {
+        return ReadinessReply::NotReady {
+            reason: "this server reports no readiness".to_owned(),
+        };
+    };
+    // The source reads the store, which other threads may hold.
+    match tokio::task::spawn_blocking(move || source()).await {
+        Ok(Ok(release)) => ReadinessReply::Ready { release },
+        Ok(Err(reason)) => ReadinessReply::NotReady { reason },
+        Err(error) => ReadinessReply::NotReady {
+            reason: error.to_string(),
+        },
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]

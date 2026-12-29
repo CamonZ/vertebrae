@@ -7,11 +7,20 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::release::DaemonRelease;
+
 /// Current UDS wire protocol version (must match `vertebrae_chat_runtime::uds::PROTOCOL_VERSION`).
 pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Current storage schema version (must match `vertebrae_chat_runtime::store::CURRENT_SCHEMA_VERSION`).
 pub const STORAGE_SCHEMA_VERSION: u32 = 11;
+
+/// Version of the readiness probe this build sends.
+///
+/// The probe is versioned apart from the chat protocol so an updater can
+/// verify a daemon it cannot chat with. A daemon keeps answering every version
+/// it ever published; never change the meaning of an existing one.
+pub const READINESS_PROBE_VERSION: u32 = 1;
 
 /// Maximum allowed frame payload size (32 MiB).
 const MAX_FRAME_BYTES: u32 = 32 * 1024 * 1024;
@@ -58,6 +67,25 @@ enum HandshakeResult {
     },
 }
 
+/// First frame of a readiness probe, sent instead of a chat `Hello`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadinessRequest {
+    pub readiness_probe: u32,
+}
+
+/// A daemon's answer to a [`ReadinessRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "readiness", rename_all = "snake_case")]
+pub enum ReadinessReply {
+    /// The daemon finished its migrations and serves local clients.
+    /// `release.storage_schema` is the schema its open store is at.
+    Ready { release: DaemonRelease },
+    /// The daemon is still starting, or refuses this peer.
+    NotReady { reason: String },
+    /// The daemon does not know the requested probe version.
+    Unsupported { newest: u32 },
+}
+
 /// Errors returned when probing a daemon UDS socket.
 #[derive(Debug, thiserror::Error)]
 pub enum ProbeError {
@@ -71,6 +99,15 @@ pub enum ProbeError {
     },
     #[error("daemon rejected UDS connection: {reason}")]
     Rejected { reason: String },
+    #[error("daemon is not ready: {reason}")]
+    NotReady { reason: String },
+    #[error("expected daemon {expected}, but {actual} answered")]
+    WrongRelease {
+        expected: Box<DaemonRelease>,
+        actual: Box<DaemonRelease>,
+    },
+    #[error("daemon closed the connection without a readiness answer")]
+    NoReadiness,
     #[error("UDS I/O error: {0}")]
     Io(#[from] io::Error),
     #[error("UDS protocol error: {0}")]
@@ -254,6 +291,35 @@ fn peer_credentials(stream: &std::os::unix::net::UnixStream) -> io::Result<PeerC
     })
 }
 
+#[cfg(unix)]
+fn connect(
+    socket_path: &Path,
+    timeout: Duration,
+) -> Result<(std::os::unix::net::UnixStream, PeerCredentials), ProbeError> {
+    validate_socket_path(socket_path)?;
+    let stream = std::os::unix::net::UnixStream::connect(socket_path)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    let peer = peer_credentials(&stream)?;
+    Ok((stream, peer))
+}
+
+#[cfg(unix)]
+fn connect_to_pid(
+    socket_path: &Path,
+    expected_pid: u32,
+    timeout: Duration,
+) -> Result<std::os::unix::net::UnixStream, ProbeError> {
+    let (stream, peer) = connect(socket_path, timeout)?;
+    if peer.pid != expected_pid {
+        return Err(ProbeError::Protocol(format!(
+            "chat socket belongs to PID {}, expected PID {expected_pid}",
+            peer.pid
+        )));
+    }
+    Ok(stream)
+}
+
 /// Connect to `socket_path`, verify peer PID matches `expected_pid`, and
 /// complete the UDS `Hello` handshake within `timeout`.
 #[cfg(unix)]
@@ -262,19 +328,42 @@ pub fn probe_daemon(
     expected_pid: u32,
     timeout: Duration,
 ) -> Result<(), ProbeError> {
-    validate_socket_path(socket_path)?;
-    let mut stream = std::os::unix::net::UnixStream::connect(socket_path)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    let peer = peer_credentials(&stream)?;
-    if peer.pid != expected_pid {
-        return Err(ProbeError::Protocol(format!(
-            "chat socket belongs to PID {}, expected PID {expected_pid}",
-            peer.pid
-        )));
-    }
+    let mut stream = connect_to_pid(socket_path, expected_pid, timeout)?;
     exchange_hello(&mut stream)?;
     Ok(())
+}
+
+/// Verify that process `expected_pid` serves `socket_path`, has finished
+/// starting, and is exactly the `expected` release with its store migrated.
+///
+/// Independent of chat negotiation, so it works across chat protocol and
+/// storage schema changes. It never makes such a daemon usable for chat.
+#[cfg(unix)]
+pub fn probe_readiness(
+    socket_path: &Path,
+    expected_pid: u32,
+    expected: &DaemonRelease,
+    timeout: Duration,
+) -> Result<(), ProbeError> {
+    let mut stream = connect_to_pid(socket_path, expected_pid, timeout)?;
+    write_frame(
+        &mut stream,
+        &ReadinessRequest {
+            readiness_probe: READINESS_PROBE_VERSION,
+        },
+    )?;
+    let reply = read_frame::<ReadinessReply>(&mut stream)?.ok_or(ProbeError::NoReadiness)?;
+    match reply {
+        ReadinessReply::Ready { release } if release == *expected => Ok(()),
+        ReadinessReply::Ready { release } => Err(ProbeError::WrongRelease {
+            expected: Box::new(expected.clone()),
+            actual: Box::new(release),
+        }),
+        ReadinessReply::NotReady { reason } => Err(ProbeError::NotReady { reason }),
+        ReadinessReply::Unsupported { newest } => Err(ProbeError::Protocol(format!(
+            "daemon answers readiness probes up to version {newest}, not {READINESS_PROBE_VERSION}"
+        ))),
+    }
 }
 
 /// Connect to `socket_path`, extract kernel-verified peer credentials, and
@@ -286,11 +375,7 @@ pub fn identify_daemon_peer(
     socket_path: &Path,
     timeout: Duration,
 ) -> Result<PeerCredentials, ProbeError> {
-    validate_socket_path(socket_path)?;
-    let mut stream = std::os::unix::net::UnixStream::connect(socket_path)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    let peer = peer_credentials(&stream)?;
+    let (mut stream, peer) = connect(socket_path, timeout)?;
     match exchange_hello(&mut stream) {
         Ok(_) | Err(ProbeError::IncompatibleVersion { .. }) => Ok(peer),
         Err(error) => Err(error),

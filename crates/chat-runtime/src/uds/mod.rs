@@ -6,6 +6,7 @@
 //! - Socket path is guarded against the macOS 104-byte `sun_path` limit.
 //! - Framed big-endian `u32` length-prefixed JSON with bounded frame size and write timeouts.
 //! - Explicit `Hello` version handshake (`protocol_version`, `storage_schema_version`, `daemon_version`).
+//! - Separately versioned readiness probe for the updater, answered instead of `Hello`.
 //! - Peer-PID ancestry guard (`LOCAL_PEERPID` on macOS / `SO_PEERCRED` on Linux) blocking
 //!   daemon-spawned agent/harness/script child process groups from self-approving permissions.
 //! - Canonicalized project-root allowlisting for `working_dir` and `worktree_path`.
@@ -27,7 +28,7 @@ pub use client::{UdsChatRuntimeClient, UdsClientError};
 #[cfg(unix)]
 pub use security::{PathAuthorizer, PeerCredentials, ProcessAncestryGuard};
 #[cfg(unix)]
-pub use server::{UdsChatRuntimeServer, UdsServerConfig};
+pub use server::{ReadinessSource, UdsChatRuntimeServer, UdsServerConfig};
 pub use wire::{
     ClientMessage, HandshakeResult, Hello, ServerMessage, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };

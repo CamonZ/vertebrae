@@ -10,11 +10,60 @@ use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
 
 use vertebrae_installer::{
-    ApprovedUpdateCallbacks, ApprovedUpdateContext, BinaryTransaction, DaemonOwner, InstallerError,
-    RecoveryTraceWriter, ServiceRelaunch, ServiceStatus, UpdateJournalStore, UpdatePhase,
-    UpdatePreconditions, UpdateTransactionMachine, WorkspaceItem, empty_result,
-    execute_approved_update_transaction,
+    ApprovedUpdateCallbacks, ApprovedUpdateContext, BinaryTransaction, DaemonCallbacks,
+    DaemonOwner, DaemonRelease, InstallerError, RecoveryTraceWriter, ReleaseIdentity, ReleasePlan,
+    RollbackProof, ServiceRelaunch, ServiceStatus, TargetExposure, UpdateJournalStore, UpdatePhase,
+    UpdatePreconditions, UpdateTransactionMachine, WorkspaceItem, daemon_control::StoppedDaemon,
+    empty_result, execute_approved_update_transaction,
 };
+
+/// Two releases that share a protocol and schema, so going back is safe.
+fn releases() -> ReleasePlan {
+    let release = |version: &str| {
+        DaemonRelease::current(ReleaseIdentity {
+            version: version.to_string(),
+            build: "build-42".to_string(),
+        })
+    };
+    ReleasePlan {
+        target: release("2.0.0"),
+        previous: Some(release("1.0.0")),
+        app: release("1.0.0"),
+    }
+}
+
+fn context(dir: &std::path::Path, trace: &str, scenario: &str) -> ApprovedUpdateContext {
+    ApprovedUpdateContext {
+        journal_root: dir.join("journal"),
+        trace_path: Some(trace_path(trace)),
+        trace_scenario: scenario.to_string(),
+        daemon_changed: true,
+        daemon_was_registered: true,
+        releases: releases(),
+        #[cfg(feature = "fault-injection")]
+        journal_observer: None,
+    }
+}
+
+fn daemon_callbacks<'a>(
+    dir: &std::path::Path,
+    drain_detached: impl FnMut() -> Result<(), InstallerError> + 'a,
+    start: impl FnMut(&DaemonRelease) -> Result<ServiceRelaunch, InstallerError> + 'a,
+) -> DaemonCallbacks<'a> {
+    let lock = dir.join("vtb-daemon.lock");
+    DaemonCallbacks {
+        drain_detached: Box::new(drain_detached),
+        start: Box::new(start),
+        stop: Box::new(move || StoppedDaemon::hold(&lock)),
+        stored_schema: Box::new(|| Ok(None)),
+    }
+}
+
+fn rollback_proof() -> RollbackProof {
+    let dir = tempfile::tempdir().unwrap();
+    let mut daemon = daemon_callbacks(dir.path(), || Ok(()), |_| panic!("a proof starts nothing"));
+    RollbackProof::establish(&releases(), TargetExposure::NeverStarted, &mut daemon).unwrap()
+}
 
 fn trace_path(name: &str) -> PathBuf {
     let dir = std::env::var_os("VTB_UPDATER_TRACES")
@@ -219,7 +268,10 @@ fn trace_rollback_restores_previous_version_and_verifies_daemon() {
     assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
     assert!(machine.attempt_managed_repair(|_| Ok(true)).is_err());
 
-    assert_eq!(machine.begin_rollback().unwrap(), UpdatePhase::Undo);
+    assert_eq!(
+        machine.begin_rollback(&rollback_proof()).unwrap(),
+        UpdatePhase::Undo
+    );
     let outcome = machine
         .execute_rollback(
             || {
@@ -251,7 +303,7 @@ fn trace_failed_rollback_surfaces_manual_recovery() {
     machine.drain_detached_daemon(|| Ok(())).unwrap();
     assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
     assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
-    machine.begin_rollback().unwrap();
+    machine.begin_rollback(&rollback_proof()).unwrap();
 
     let outcome = machine
         .execute_rollback(
@@ -509,7 +561,7 @@ fn fault_injection_rollback_service_and_probe_failures_transition_to_manual_with
         machine.drain_detached_daemon(|| Ok(())).unwrap();
         assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
         assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
-        machine.begin_rollback().unwrap();
+        machine.begin_rollback(&rollback_proof()).unwrap();
 
         let phase = machine
             .execute_rollback(
@@ -549,7 +601,7 @@ fn fault_injection_rollback_service_and_probe_failures_transition_to_manual_with
         machine.drain_detached_daemon(|| Ok(())).unwrap();
         assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
         assert!(!machine.attempt_managed_repair(|_| Ok(false)).unwrap());
-        machine.begin_rollback().unwrap();
+        machine.begin_rollback(&rollback_proof()).unwrap();
 
         let phase = machine
             .execute_rollback(
@@ -570,26 +622,23 @@ fn fault_injection_rollback_service_and_probe_failures_transition_to_manual_with
 #[test]
 fn trace_production_orchestrator_end_to_end_conforms_to_recovery() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = ApprovedUpdateContext {
-        journal_root: dir.path().join("journal"),
-        trace_path: Some(trace_path("production_orchestrator")),
-        trace_scenario: "ok".to_string(),
-        daemon_changed: true,
-        daemon_was_registered: true,
-    };
+    let ctx = context(dir.path(), "production_orchestrator", "ok");
     let mut result = empty_result("release", "2.0.0", Some("build-42"));
     let mut progress_events = 0usize;
     let mut drained = false;
     let mut gui_installed = false;
 
     let mut callbacks = ApprovedUpdateCallbacks {
-        activate_binaries: Box::new(|| BinaryTransaction::activate(&[])),
+        prepare_binaries: Box::new(|| BinaryTransaction::prepare(&[])),
         verify_links: Box::new(|| Ok(())),
-        drain_detached_daemon: Box::new(|| {
-            drained = true;
-            Ok(())
-        }),
-        reload_daemon: Box::new(|| Ok(ServiceRelaunch::Restarted { pid: 505 })),
+        daemon: daemon_callbacks(
+            dir.path(),
+            || {
+                drained = true;
+                Ok(())
+            },
+            |_| Ok(ServiceRelaunch::Restarted { pid: 505 }),
+        ),
         query_service_status: Box::new(|| Ok(ServiceStatus::Running { pid: 505 })),
         install_gui: Box::new(|| {
             gui_installed = true;
@@ -622,31 +671,27 @@ fn trace_production_orchestrator_end_to_end_conforms_to_recovery() {
 #[test]
 fn trace_production_orchestrator_rollback_conforms_to_recovery() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = ApprovedUpdateContext {
-        journal_root: dir.path().join("journal"),
-        trace_path: Some(trace_path("production_orchestrator_rollback")),
-        trace_scenario: "rollback".to_string(),
-        daemon_changed: true,
-        daemon_was_registered: true,
-    };
+    let ctx = context(dir.path(), "production_orchestrator_rollback", "rollback");
     let mut result = empty_result("release", "2.0.0", Some("build-42"));
-    let mut reload_calls = 0u8;
+    let mut started = Vec::new();
 
     let mut callbacks = ApprovedUpdateCallbacks {
-        activate_binaries: Box::new(|| BinaryTransaction::activate(&[])),
+        prepare_binaries: Box::new(|| BinaryTransaction::prepare(&[])),
         verify_links: Box::new(|| Ok(())),
-        drain_detached_daemon: Box::new(|| Ok(())),
-        reload_daemon: Box::new(|| {
-            reload_calls += 1;
-            if reload_calls <= 2 {
-                Err(InstallerError::ServiceHealth {
-                    reason: "LWCR exit 78".to_string(),
-                })
-            } else {
-                // Rollback restart of previous daemon succeeds.
-                Ok(ServiceRelaunch::Restarted { pid: 404 })
-            }
-        }),
+        daemon: daemon_callbacks(
+            dir.path(),
+            || Ok(()),
+            |release| {
+                started.push(release.version.clone());
+                if release.version == "2.0.0" {
+                    Err(InstallerError::ServiceHealth {
+                        reason: "LWCR exit 78".to_string(),
+                    })
+                } else {
+                    Ok(ServiceRelaunch::Restarted { pid: 404 })
+                }
+            },
+        ),
         query_service_status: Box::new(|| Ok(ServiceStatus::Running { pid: 404 })),
         install_gui: Box::new(|| panic!("GUI must not install when daemon handover failed")),
         on_progress: Box::new(|_| {}),
@@ -656,7 +701,7 @@ fn trace_production_orchestrator_rollback_conforms_to_recovery() {
         .expect_err("exhausted daemon repair budget must fail and roll back");
     drop(callbacks);
     assert!(err.to_string().contains("LWCR exit 78"));
-    assert_eq!(reload_calls, 3);
+    assert_eq!(started, ["2.0.0", "2.0.0", "1.0.0"]);
 
     let persisted = UpdateJournalStore::open(&ctx.journal_root)
         .unwrap()

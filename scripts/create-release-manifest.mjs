@@ -58,7 +58,12 @@ if (signingKey.asymmetricKeyType !== "ed25519" ||
 
 const names = format === "legacy-four" ? legacyComponents.slice(0, 4) : legacyComponents;
 const inputs = names.map((name) => [name, args.get(name)]);
-if (format === "v2") inputs.push(...extraComponents);
+if (format === "v2") {
+  const daemonRelease = args.get("daemon-release");
+  if (!daemonRelease) throw new Error("--daemon-release is required");
+  checkDaemonRelease(JSON.parse(readFileSync(daemonRelease, "utf8")));
+  inputs.push(["daemon-release", daemonRelease], ...extraComponents);
+}
 const components = Object.create(null);
 for (const [name, path] of inputs) {
   if (!path) throw new Error(`missing artifact for ${name}`);
@@ -92,6 +97,20 @@ if (Buffer.byteLength(manifestJson) > 1024 * 1024) {
   throw new Error("Component manifest exceeds the updater's 1 MiB size limit");
 }
 await writeFile(output, manifestJson);
+
+// What `vtb-daemon release-info` printed must describe this release: updaters
+// decide from it whether they may start the daemon.
+function checkDaemonRelease(release) {
+  if (release?.document !== 1) throw new Error("unsupported daemon release document");
+  if (release.version !== version || release.build !== build) {
+    throw new Error(`daemon release is ${release.version} (${release.build}), expected ${version} (${build})`);
+  }
+  for (const field of ["readiness_probe", "chat_protocol", "storage_schema"]) {
+    if (!Number.isInteger(release[field]) || release[field] < 1) {
+      throw new Error(`daemon release has no valid ${field}`);
+    }
+  }
+}
 
 function signaturePayload(component, artifact) {
   return `vertebrae-artifact-v1\ncomponent=${component}\nversion=${artifact.version}\nbuild=${artifact.build}\ntarget=${artifact.target}\nurl=${artifact.url}\nsha256=${artifact.sha256}\nsize=${artifact.size}\n`;

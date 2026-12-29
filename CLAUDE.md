@@ -46,6 +46,7 @@ policy.
 | Provider/live-replay/harness | `docs/architecture.md` |
 | Core/Sacrum contracts | `docs/system-overview.md` |
 | Packaging and signed updates | [Signed updates and release runners](vtb://artifact/70fb1fe1-a189-4ba3-b8d5-41bbe0686282) |
+| Update verification, rollback, legacy clients | `docs/update-recovery.md` |
 | Validation and hooks | `docs/testing.md`, `docs/git-hooks.md` |
 | Agent assignment and guidance | `docs/agent-session-contract.md`, `docs/agent-guidelines.md` |
 

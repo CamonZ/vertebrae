@@ -75,6 +75,11 @@ pub enum InstallerError {
     #[error("{reason}")]
     Update { reason: String },
 
+    /// An update stopped before it finished, and its new components stay
+    /// installed because going back was not proven safe.
+    #[error("{reason}")]
+    UpdateHeld { reason: String },
+
     /// The operation is not supported on this OS (e.g. Windows).
     #[error("Installer is not supported on this platform")]
     UnsupportedPlatform,

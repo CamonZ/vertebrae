@@ -447,6 +447,19 @@ const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
 /// `PRAGMA user_version` migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
+    migrate_to(conn, CURRENT_SCHEMA_VERSION, |_| Ok(()))
+}
+
+/// [`configure_and_migrate`] as a release whose newest schema is `newest` would
+/// do it, calling `committed` after each migration commits.
+///
+/// Update tests use it to run older releases and to stop between migrations.
+#[doc(hidden)]
+pub fn migrate_to(
+    conn: &mut Connection,
+    newest: u32,
+    mut committed: impl FnMut(u32) -> Result<(), StoreError>,
+) -> Result<u32, StoreError> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
@@ -455,19 +468,20 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<u32, StoreError> {
     )?;
 
     let current: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-    if current > CURRENT_SCHEMA_VERSION {
+    if current > newest {
         return Err(StoreError::UnsupportedSchemaVersion {
             found: current,
-            max_supported: CURRENT_SCHEMA_VERSION,
+            max_supported: newest,
         });
     }
 
     for (version, migration) in (1_u32..).zip(MIGRATIONS) {
-        if current < version {
+        if current < version && version <= newest {
             let tx = conn.transaction()?;
             tx.execute_batch(migration)?;
             tx.pragma_update(None, "user_version", version)?;
             tx.commit()?;
+            committed(version)?;
         }
     }
 

@@ -5,6 +5,7 @@
 //! signed update transaction and daemon handover state machine.
 
 mod binary;
+pub mod chat_store;
 mod checkout;
 mod claude_plugin_dir;
 pub mod components;
@@ -16,6 +17,8 @@ pub mod external_editor;
 mod installation;
 pub mod manifest;
 mod paths;
+pub mod release;
+pub mod rollback;
 mod service;
 pub mod update_channels;
 pub mod update_machine;
@@ -41,20 +44,26 @@ pub use disk::{available_space, sha256_file, sha256_hex};
 pub use error::InstallerError;
 pub use installation::{installation_id, installation_id_in};
 pub use manifest::{
-    ArtifactManifest, COMPONENT_ORDER, ComponentSpec, DAEMON_PROGRESS, GUI_COMPONENT_KEY,
-    GUI_PROGRESS, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES, MIN_FREE_SPACE, ReleaseManifest,
-    UPDATE_CHANNEL_BASE, UpdateComponentResult, UpdateComponentState, UpdateTransactionResult,
-    UpdateTransactionState, artifact_bytes_changed, decode_public_key, empty_result, failed_result,
-    gui_manifest_url, is_managed_component_active, is_managed_or_absent, make_staging_dir,
-    managed_daemon_artifact_changed, manifest_signature_payload, manifest_url, mark_components,
-    remove_staging_dir, require_explicit_approval, signature_payload, validate_artifact_metadata,
-    validate_manifest, validate_preflight, verify_artifact, verify_managed_component_links,
+    ArtifactManifest, COMPONENT_ORDER, ComponentSpec, DAEMON_PROGRESS, DAEMON_RELEASE_KEY,
+    GUI_COMPONENT_KEY, GUI_PROGRESS, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES, MIN_FREE_SPACE,
+    ReleaseManifest, UPDATE_CHANNEL_BASE, UpdateComponentResult, UpdateComponentState,
+    UpdateTransactionResult, UpdateTransactionState, artifact_bytes_changed, decode_public_key,
+    empty_result, failed_result, gui_manifest_url, held_result, is_managed_component_active,
+    is_managed_or_absent, make_staging_dir, managed_daemon_artifact_changed,
+    manifest_signature_payload, manifest_url, mark_components, remove_staging_dir,
+    require_explicit_approval, signature_payload, validate_artifact_metadata, validate_manifest,
+    validate_preflight, verify_artifact, verify_daemon_release, verify_managed_component_links,
     verify_manifest_signature, verify_signature,
 };
 pub use paths::{
     bin_dir, bin_dir_in, checkout_enrollment_dir, data_bin_dir, data_dir,
     installed_agent_context_dir, installed_skills_dir, log_dir, provision_installed_skills_dir,
     symlink_path, user_data_dir,
+};
+pub use release::{BinaryRelease, DaemonRelease, ReleaseIdentity, inspect_daemon_binary};
+pub use rollback::{
+    DaemonCallbacks, RefreshScope, ReleasePlan, RollbackProof, TargetExposure,
+    finish_startup_refresh, guard_bundled_components, guard_installed_components,
 };
 pub use service::{
     LAUNCHD_LABEL, SYSTEMD_UNIT_NAME, ServiceInstallReport, ServiceRelaunch, ServiceStatus,
@@ -64,11 +73,10 @@ pub use service::{
 pub use update_machine::{
     ApprovedUpdateCallbacks, ApprovedUpdateContext, DAEMON_HOST_LOCK_FILENAME,
     DaemonLifecycleOutcome, DaemonOwner, DurableJournalRecord, MAX_REPAIR_TRIES,
-    RecoveryTraceWriter, StartupDaemonRegistration, UpdateJournalStore, UpdateMachineState,
-    UpdatePhase, UpdatePreconditions, UpdateRecoveryNotice, UpdateTransactionMachine,
-    WorkspaceItem, consume_restart_reservation, default_update_journal_dir,
-    drain_detached_daemon_with, execute_approved_update_transaction, finish_activation,
-    finish_startup_refresh, finish_startup_refresh_with_drain, host_lock_is_free,
-    inspect_daemon_registration, inspect_startup_daemon_registration, reconcile_daemon_service,
-    reconcile_post_restart_journal, restore_daemon_after_rollback, rollback_failure,
+    RecoveryTraceWriter, RestartedApp, StartupDaemonRegistration, UpdateJournalStore,
+    UpdateMachineState, UpdatePhase, UpdatePreconditions, UpdateRecoveryNotice,
+    UpdateTransactionMachine, WorkspaceItem, consume_restart_reservation,
+    default_update_journal_dir, drain_detached_daemon_with, execute_approved_update_transaction,
+    host_lock_is_free, inspect_daemon_registration, inspect_startup_daemon_registration,
+    reconcile_post_restart_journal,
 };

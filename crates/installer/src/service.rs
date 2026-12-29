@@ -61,6 +61,10 @@ pub enum ServiceRelaunch {
 pub(crate) const SERVICE_HEALTH_ATTEMPTS: usize = 20;
 pub(crate) const SERVICE_HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Polls allowed to a daemon that runs but is not ready, such as one that is
+/// still migrating its store.
+pub(crate) const SERVICE_READY_ATTEMPTS: usize = 120;
+
 impl std::fmt::Display for ServiceStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -213,10 +217,116 @@ where
     })
 }
 
+/// Stop the registered daemon and keep the service manager from restarting it
+/// until it is relaunched.
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_service() -> Result<(), InstallerError> {
+    crate::linux::stop_service()
+}
+
+/// Wait until the service's own process passes `probe`.
+///
+/// `probe` receives the PID the service manager reports, and the same process
+/// must still be running after it succeeds.
+pub(crate) fn wait_until_ready(
+    mut status: impl FnMut() -> Result<ServiceStatus, InstallerError>,
+    mut probe: impl FnMut(u32) -> Result<(), String>,
+    mut wait: impl FnMut(),
+) -> Result<ServiceRelaunch, InstallerError> {
+    let mut reason = String::new();
+    let mut stopped = 0;
+    for attempt in 0..SERVICE_READY_ATTEMPTS {
+        if attempt > 0 {
+            wait();
+        }
+        reason = match status()? {
+            ServiceStatus::Running { pid } => match probe(pid) {
+                Ok(()) if status()? == (ServiceStatus::Running { pid }) => {
+                    return Ok(ServiceRelaunch::Restarted { pid });
+                }
+                Ok(()) => format!("the service lost PID {pid} during the readiness probe"),
+                Err(error) => error,
+            },
+            other @ (ServiceStatus::Loaded { .. } | ServiceStatus::NotLoaded) => {
+                stopped += 1;
+                if stopped == SERVICE_HEALTH_ATTEMPTS {
+                    reason = other.to_string();
+                    break;
+                }
+                other.to_string()
+            }
+        };
+    }
+    Err(InstallerError::ServiceHealth { reason })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn readiness_requires_a_stable_service_process_across_the_probe() {
+        for running in [false, true] {
+            for ready in [false, true] {
+                for stable in [false, true] {
+                    let mut pid = 7;
+                    let mut waits = 0;
+                    let result = wait_until_ready(
+                        || {
+                            if !stable {
+                                pid += 1;
+                            }
+                            Ok(if running {
+                                ServiceStatus::Running { pid }
+                            } else {
+                                ServiceStatus::Loaded {
+                                    last_exit_status: 78,
+                                }
+                            })
+                        },
+                        |_| {
+                            assert!(running);
+                            if ready {
+                                Ok(())
+                            } else {
+                                Err("still migrating".into())
+                            }
+                        },
+                        || waits += 1,
+                    );
+                    let accepted = running && ready && stable;
+                    assert_eq!(result.is_ok(), accepted);
+                    assert_eq!(
+                        waits,
+                        match (accepted, running) {
+                            (true, _) => 0,
+                            (false, true) => SERVICE_READY_ATTEMPTS - 1,
+                            (false, false) => SERVICE_HEALTH_ATTEMPTS - 1,
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_migration_outlasts_the_start_limit() {
+        let mut probes = 0;
+        let result = wait_until_ready(
+            || Ok(ServiceStatus::Running { pid: 7 }),
+            |_| {
+                probes += 1;
+                if probes > SERVICE_HEALTH_ATTEMPTS * 2 {
+                    Ok(())
+                } else {
+                    Err("still migrating".into())
+                }
+            },
+            || {},
+        );
+        assert_eq!(result.unwrap(), ServiceRelaunch::Restarted { pid: 7 });
+    }
 
     #[test]
     fn service_status_display_running() {
