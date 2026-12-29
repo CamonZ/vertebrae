@@ -113,6 +113,10 @@ jobs:
         run: |
           bun ../../scripts/configure-gui-release.mjs src-tauri/tauri.conf.json
         working-directory: crates/gui
+      - name: Fetch the pinned speech runtime
+        run: |
+          folder=$(scripts/fetch-sherpa-onnx.sh "$TARGET" "$RUNNER_TEMP/sherpa-onnx")
+          echo "SHERPA_ONNX_ARCHIVE_DIR=$folder" >> "$GITHUB_ENV"
       - name: Build GUI bundle (macOS)
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

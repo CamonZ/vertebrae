@@ -104,6 +104,18 @@ pub struct ParakeetSnapshot {
     pub actions: Vec<ParakeetAction>,
 }
 
+fn default_root() -> Result<PathBuf, vertebrae_installer::InstallerError> {
+    Ok(vertebrae_installer::data_dir()?
+        .join("models")
+        .join("parakeet"))
+}
+
+/// The folder with the verified files of the current release, if this app
+/// installed it. Makes no network request.
+pub fn installed_model() -> Option<PathBuf> {
+    installed_directory(&default_root().ok()?, &CURRENT)
+}
+
 pub type Publish = Box<dyn Fn(ParakeetSnapshot) + Send + Sync>;
 
 pub struct Config {
@@ -145,8 +157,7 @@ impl ParakeetModel {
         runtime: tokio::runtime::Handle,
         publish: Publish,
     ) -> Result<Self, String> {
-        let data = vertebrae_installer::data_dir().map_err(|error| error.to_string())?;
-        let root = data.join("models").join("parakeet");
+        let root = default_root().map_err(|error| error.to_string())?;
         let installer = NativeInstaller::new(root.clone()).map_err(|error| error.to_string())?;
         Ok(Self::new(Config {
             root,

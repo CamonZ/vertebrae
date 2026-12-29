@@ -496,9 +496,31 @@ The microphone is requested only after a start and is released before
 `stopDictation` or `cancelDictation` returns. A page reload and closing the
 window cancel the session. Audio and transcripts stay in memory; do not log them.
 
-Until a speech model is connected, every session ends with `recognizer_unavailable`
-before macOS asks for access. A recognizer implements `Recognizer` and replaces
-`NoRecognizer` in `src-tauri/src/dictation.rs`.
+The recognizer is the [installed](#dictation-model-download) Parakeet model, run by
+sherpa-onnx inside the app and without a network:
+
+- Without an installed model a session ends with `recognizer_unavailable` before
+  macOS asks for access. The model is looked up at every start, so a finished
+  download needs no restart.
+- `transcriber.rs` has one engine thread that owns the model. It loads the model
+  while the first session already records, and unloads it after five minutes
+  without a session. A failed or panicking model ends the session with
+  `recognizer_failed` and is loaded again for the next one.
+- Parakeet takes a whole utterance at once. Previews transcribe the audio so far
+  again, at most half of the time. Audio is divided at its quietest moment
+  after 8 to 20 seconds, so a preview or the last words take about a second. The
+  division depends on the audio alone, which keeps the transcript the same
+  however the audio arrives.
+- A decode cannot be interrupted. Cancelling ends the session at once and discards
+  its result, and the next session waits for it to return.
+- `voice.rs` raises quiet audio to the level the model expects, and discards up to
+  three words heard where nobody used their voice, since the model hears
+  "Thank you." in noise. A whispered command that short is lost too.
+
+`sherpa-onnx` is linked on macOS only, as prebuilt static libraries that its build
+script downloads. Releases fetch and check them with `scripts/fetch-sherpa-onnx.sh`.
+Change the version there, the two checksums and the files in `src-tauri/licenses`
+when updating the crate.
 
 macOS needs `NSMicrophoneUsageDescription` (`src-tauri/Info.plist`) and, in signed
 releases, the audio input entitlement (`src-tauri/Entitlements.plist`).
