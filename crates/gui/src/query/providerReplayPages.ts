@@ -13,6 +13,7 @@ type Result =
   | { status: "ok"; page: Page; rebased?: boolean }
   | { status: "error"; error: string };
 const changed = "Provider transcript changed while refreshing; retry the replay.";
+const notFound = "Provider transcript was not found.";
 const repeated = "Provider transcript returned a repeated page cursor.";
 
 export async function read(session: ChatSession, cursor: string | null): Promise<Result> {
@@ -111,6 +112,11 @@ function revisionChanged(key: string | null | undefined, page: Page) {
   return key !== undefined && key !== page.cache_key;
 }
 
+/** An empty chat whose catalog entry records messages must not look new. */
+function lostHistory(session: ChatSession, page: Page) {
+  return !page.cache_key && !!session.messageCount && !session.messages.length;
+}
+
 export async function initialPage(
   session: ChatSession,
   boundary?: string,
@@ -124,6 +130,7 @@ export async function initialPage(
     const result = await read(session, cursor);
     if (result.status === "error") return result;
     if (existing && result.page.cache_key === existing) return result;
+    if (lostHistory(session, result.page)) return { status: "error", error: notFound };
     if (revisionChanged(key, result.page)) return { status: "error", error: changed };
     key = result.page.cache_key;
     chunks.push(result.page.events);

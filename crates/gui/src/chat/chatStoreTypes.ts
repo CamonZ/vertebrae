@@ -117,6 +117,8 @@ interface ChatStoreActions {
   loadNewerReplayMessages: (sessionId: string) => Promise<boolean>;
   loadOlderReplayMessages: (sessionId: string) => Promise<boolean>;
   refreshProviderThreadSession: (sessionId: string) => void;
+  /** Start the first replay of the visible chat if it was restored without its transcript. */
+  loadVisibleTranscript: () => void;
   ensureProviderThreadSession: (input: ProviderThread) => string;
   setProviderChildActivity: (sessionId: string, active: boolean, turnId?: string | null) => void;
   settleProviderChildren: (ownerSessionId: string) => void;

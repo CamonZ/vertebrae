@@ -304,6 +304,11 @@ export interface ChatSession {
   streamingAssistant?: StreamingAssistantMessage | null;
   /** Keyed live text; messages retains stable ordered slots until a semantic boundary. */
   liveAssistantMessages?: LiveAssistantMessages | undefined;
+  /**
+   * Runtime-only: this session came from the catalog, so its provider
+   * transcript may hold messages it lacks. Cleared once a replay installs.
+   */
+  awaitingTranscript?: true;
   /** Runtime-only progressive provider transcript replay state. */
   providerReplay?: ProviderReplayState;
   /**

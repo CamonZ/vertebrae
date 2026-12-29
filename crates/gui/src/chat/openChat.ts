@@ -96,6 +96,7 @@ export function hydrateLocalSession(session: ChatSession): ChatSession {
   return {
     ...session,
     messages,
+    ...(session.providerResumeId && { awaitingTranscript: true as const }),
     ...titleMetadata(session),
     hasUserMessage: session.hasUserMessage ?? messages.some((message) => message.kind === "user"),
     harness,

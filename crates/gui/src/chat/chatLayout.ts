@@ -13,6 +13,7 @@ import {
   isRunPane,
   normalizeWorkspace,
   retargetEntry,
+  shownEntry,
   type ChatPane,
   type ChatWorkspaceLayout,
   type RunPaneTarget,
@@ -90,6 +91,20 @@ export function withActiveSessionTab(
     return paneLayout;
   }
   return insertEntryAfterActive(paneLayout, { id: generatePaneId(), sessionId: activeSessionId });
+}
+
+/**
+ * The visible chat when it was restored without its transcript and no replay
+ * has started. A failed replay does not count: the user retries it.
+ */
+export function visibleChatAwaitingTranscript(
+  state: Pick<ChatStoreState, "sessions" | "paneLayout" | "panelOpen">
+): string | null {
+  const pane = state.panelOpen ? shownEntry(state.paneLayout) : null;
+  if (!pane || isRunPane(pane)) return null;
+  const sessions: Partial<Record<string, ChatSession>> = state.sessions;
+  const session = sessions[pane.sessionId];
+  return session?.awaitingTranscript && !session.providerReplay ? session.id : null;
 }
 
 export function removeSessionsFromRuntime(state: ChatStoreState, ids: ReadonlySet<string>) {

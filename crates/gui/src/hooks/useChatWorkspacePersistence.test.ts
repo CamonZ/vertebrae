@@ -1,49 +1,40 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { commands, type LocalChatSessionIndexEntry, type PersistedChatWorkspaceSnapshot } from "../bindings";
+import { commands, type PersistedChatWorkspaceSnapshot } from "../bindings";
+import { load } from "../chat/chatFixture";
+import { ChatWindowManager } from "../components/ChatWindow/ChatWindowManager";
+import { TitleBarChatTabs } from "../components/ChatWindow/TitleBarChatTabs";
 import { chatWorkspacePersistence } from "../chat/chatWorkspacePersistence";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
-import { createLocalSession } from "../chat/openChat";
 import { replaceSessions } from "../query/localChatCatalog";
 import { queryClient } from "../query/queryClient";
 import { useChatStore } from "../stores/chatStore";
 import { initializeProjectScope } from "../stores/projectSelection";
 import { useUIStore } from "../stores/uiStore";
-import { toIndexEntry } from "../utils/localChatIndex";
+import {
+  history,
+  indexEntry,
+  mockChatStorage,
+  requestedChats,
+  resetWorkspace,
+  saveTranscriptTabs,
+  scope,
+} from "./restoredChatFixture";
 import { useChatWorkspacePersistence } from "./useChatWorkspacePersistence";
 
-const scope1 = { connection_id: "acct-1", project_id: "ws-1" };
 const scope2 = { connection_id: "acct-1", project_id: "ws-2" };
-
-function makeIndexEntry(id: string, label: string): LocalChatSessionIndexEntry {
-  return toIndexEntry({
-    ...createLocalSession(label, "/repo"),
-    id,
-    harness: "claude",
-    status: "open",
-    createdAt: "2026-12-27T05:00:00Z",
-    updatedAt: "2026-12-27T05:30:00Z",
-  });
-}
 
 describe("useChatWorkspacePersistence integration", () => {
   beforeEach(() => {
-    queryClient.clear();
-    chatWorkspacePersistence.resetForTests();
-    useChatStore.setState(useChatStore.getInitialState());
-    useUIStore.setState(useUIStore.getInitialState());
-    initializeProjectScope(null);
-    vi.spyOn(commands, "loadLocalChatQueues").mockResolvedValue({ status: "ok", data: [] });
-    vi.spyOn(commands, "loadChatDrafts").mockResolvedValue({ status: "ok", data: [] });
-    vi.spyOn(commands, "loadChatDraftRevisions").mockResolvedValue({ status: "ok", data: {} });
-    vi.spyOn(commands, "saveChatWorkspace").mockResolvedValue({
-      status: "ok",
-      data: { applied: true, revision: 1 },
-    });
-    vi.spyOn(commands, "flushChatPersistence").mockResolvedValue({ status: "ok", data: null });
+    resetWorkspace();
+    mockChatStorage();
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     queryClient.clear();
   });
@@ -62,11 +53,11 @@ describe("useChatWorkspacePersistence integration", () => {
 
     vi.spyOn(commands, "loadLocalChatSessionIndex").mockResolvedValue({
       status: "ok",
-      data: [makeIndexEntry("sess-1", "First chat"), makeIndexEntry("sess-2", "Second chat")],
+      data: [indexEntry("sess-1", "First chat"), indexEntry("sess-2", "Second chat")],
     });
     vi.spyOn(commands, "loadChatWorkspace").mockResolvedValue({ status: "ok", data: saved });
 
-    initializeProjectScope(scope1);
+    initializeProjectScope(scope);
     renderHook(() => {
       useChatWorkspacePersistence();
     });
@@ -114,7 +105,7 @@ describe("useChatWorkspacePersistence integration", () => {
     });
     vi.spyOn(commands, "loadChatWorkspace").mockResolvedValue({ status: "ok", data: saved });
 
-    initializeProjectScope(scope1);
+    initializeProjectScope(scope);
     renderHook(() => {
       useChatWorkspacePersistence();
     });
@@ -126,7 +117,7 @@ describe("useChatWorkspacePersistence integration", () => {
 
     // Simulate catalog arriving later.
     act(() => {
-      const hydrated = makeIndexEntry("sess-late", "Late chat");
+      const hydrated = indexEntry("sess-late", "Late chat");
       replaceSessions(
         {
           "sess-late": {
@@ -174,17 +165,17 @@ describe("useChatWorkspacePersistence integration", () => {
 
     vi.spyOn(commands, "loadLocalChatSessionIndex").mockResolvedValue({
       status: "ok",
-      data: [makeIndexEntry("sess-1", "Workspace 1 chat")],
+      data: [indexEntry("sess-1", "Workspace 1 chat")],
     });
-    vi.spyOn(commands, "loadChatWorkspace").mockImplementation((scope) => {
-      if (scope.workspace_id === "ws-1") {
+    vi.spyOn(commands, "loadChatWorkspace").mockImplementation((requested) => {
+      if (requested.workspace_id === "ws-1") {
         return Promise.resolve({ status: "ok", data: savedWs1 });
       }
       return Promise.resolve({ status: "ok", data: null });
     });
     const saveWorkspace = vi.spyOn(commands, "saveChatWorkspace");
 
-    initializeProjectScope(scope1);
+    initializeProjectScope(scope);
     renderHook(() => {
       useChatWorkspacePersistence();
     });
@@ -213,7 +204,7 @@ describe("useChatWorkspacePersistence integration", () => {
 
     // Returning to ws-1 (which had panel_open: false persisted) must NOT force the panel closed.
     act(() => {
-      initializeProjectScope(scope1);
+      initializeProjectScope(scope);
     });
     await waitFor(() => {
       expect(chatWorkspacePersistence.isHydratedFor({ account_id: "acct-1", workspace_id: "ws-1" })).toBe(true);
@@ -233,17 +224,17 @@ describe("useChatWorkspacePersistence integration", () => {
 
     vi.spyOn(commands, "loadLocalChatSessionIndex").mockResolvedValue({
       status: "ok",
-      data: [makeIndexEntry("sess-1", "Account 1 chat")],
+      data: [indexEntry("sess-1", "Account 1 chat")],
     });
-    vi.spyOn(commands, "loadChatWorkspace").mockImplementation((scope) => {
-      if (scope.account_id === "acct-1") {
+    vi.spyOn(commands, "loadChatWorkspace").mockImplementation((requested) => {
+      if (requested.account_id === "acct-1") {
         return Promise.resolve({ status: "ok", data: savedWs1 });
       }
       return Promise.resolve({ status: "ok", data: null });
     });
     const saveWorkspace = vi.spyOn(commands, "saveChatWorkspace");
 
-    initializeProjectScope(scope1);
+    initializeProjectScope(scope);
     renderHook(() => {
       useChatWorkspacePersistence();
     });
@@ -264,5 +255,42 @@ describe("useChatWorkspacePersistence integration", () => {
     expect(saveWorkspace).not.toHaveBeenCalledWith(
       expect.objectContaining({ account_id: "acct-2" }),
     );
+  });
+
+  it("shows each restored chat on first view and after mouse and keyboard selection", async () => {
+    vi.stubGlobal("innerWidth", 1800);
+    Element.prototype.scrollIntoView = vi.fn();
+    const request = load().mockImplementation(({ session_id }) => Promise.resolve(history(session_id)));
+    saveTranscriptTabs(["a", "b", "c"]);
+    useUIStore.getState().setChatPanelPresentation("expanded");
+    initializeProjectScope(scope);
+    const Workspace = () => {
+      useChatWorkspacePersistence();
+      return createElement(MemoryRouter, null, createElement(TitleBarChatTabs), createElement(ChatWindowManager));
+    };
+    render(createElement(Workspace));
+
+    const transcript = async (id: string) => {
+      const pane = await screen.findByRole("region", { name: `Chat ${id}` });
+      expect(await within(pane).findByText(`history of ${id}`)).toBeVisible();
+      for (const other of ["a", "b", "c"].filter((name) => name !== id))
+        expect(within(pane).queryByText(`history of ${other}`)).toBeNull();
+    };
+
+    await transcript("a");
+    expect(requestedChats(request)).toEqual(["a"]);
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ provider_resume_id: "provider-a", cursor: null }));
+
+    await userEvent.click(screen.getByRole("tab", { name: /Chat b/ }));
+    await transcript("b");
+    expect(requestedChats(request)).toEqual(["a", "b"]);
+
+    fireEvent.keyDown(window, { key: "3", code: "Digit3", metaKey: true, altKey: true });
+    await transcript("c");
+    expect(requestedChats(request)).toEqual(["a", "b", "c"]);
+
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: true, altKey: true });
+    await transcript("a");
+    expect(request).toHaveBeenCalledTimes(3);
   });
 });

@@ -99,6 +99,11 @@ export function activeEntry(layout: ChatWorkspaceLayout): ChatPane | undefined {
   return layout.order.find((pane) => pane.id === layout.activeId);
 }
 
+/** The chat on screen while the panel is open: the active tab, else the first. */
+export function shownEntry(layout: ChatWorkspaceLayout): ChatPane | null {
+  return activeEntry(layout) ?? layout.order.at(0) ?? null;
+}
+
 export function findEntry(layout: ChatWorkspaceLayout, target: ChatPaneTarget): ChatPane | undefined {
   return layout.order.find((pane) => sameTarget(pane, target));
 }

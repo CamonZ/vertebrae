@@ -83,8 +83,11 @@ export function installReplay(session: ChatSession, event: ReplayEvent): ChatSes
       ? { selectedSpeedTier: event.recoveredSpeedTier }
       : {};
 
+  const installed = { ...session };
+  delete installed.awaitingTranscript;
+
   return {
-    ...session,
+    ...installed,
     ...recovered,
     messages,
     messageCount: Math.max(messages.length, session.messageCount ?? 0),
