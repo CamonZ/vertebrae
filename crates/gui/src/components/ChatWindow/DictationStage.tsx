@@ -39,12 +39,23 @@ export function DictationStage(props: DictationStageProps) {
     >
       <AuroraWords text={preview} hint={PHASE_LABEL[phase]} voice={voice} options={aurora} clock={clock} />
       <div className="hc-dictation-time">
-        {transcribing && preview && <span aria-hidden="true">{PHASE_LABEL.transcribing}</span>}
         <span className="hc-dictation-dot" aria-hidden="true" />
         <span role="timer" aria-label="Recorded time" data-testid="dictation-time">{clockText(elapsed)}</span>
       </div>
-      <button type="button" className="ctl ctl-quiet hc-dictation-cancel" title="Cancel (Esc)" onMouseDown={keepFocus} onClick={onCancel}>
-        Cancel
+      {/* The hint says so while there are no words. */}
+      {transcribing && preview && <span className="hc-dictation-state" aria-hidden="true">{PHASE_LABEL.transcribing}</span>}
+      <button
+        type="button"
+        className="hc-dictation-cancel"
+        aria-label="Cancel dictation"
+        aria-keyshortcuts="Escape"
+        title="Cancel (Esc)"
+        onMouseDown={keepFocus}
+        onClick={onCancel}
+      >
+        <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+        </svg>
       </button>
       <button
         type="button"

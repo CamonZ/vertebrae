@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VoiceFrame } from "../../bindings";
 import { required } from "../../test/required";
+import styles from "./dictation.css?raw";
 import type { AuroraClock } from "../../dictation/aurora/AuroraWords";
 
 vi.mock("../../bindings", async () => (await import("../../test/dictationBindings")).dictationBindings());
@@ -110,6 +111,21 @@ it("forms new words from grains once, as readable text, in one context with the 
   expect(points).toEqual([]);
   expect(shared).toHaveLength(1);
   expect(screen.getByTestId("thinking-line")).toBeInTheDocument();
+});
+
+it("keeps the room for the words and names its controls in every phase", async () => {
+  const stage = await open();
+  stage.show("hola");
+  const time = screen.getByTestId("dictation-time").parentElement;
+  const before = time?.textContent;
+  const names = () => screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+  expect(names()).toEqual(["Cancel dictation", "Stop dictation"]);
+  stage.show("hola", "transcribing");
+  expect(names()).toEqual(["Cancel dictation", "Stop dictation"]);
+  expect(screen.getByText("Transcribing…")).toBeInTheDocument();
+  // The label is not beside the clock, and no phase has a narrower column of its own.
+  expect(time?.textContent).toBe(before);
+  expect(styles.match(/\.hc-dictation-words\s*\{/g)).toHaveLength(1);
 });
 
 it("does not form words again that were there when it opened", async () => {

@@ -488,8 +488,9 @@ models this contract.
 - Leaving a chat or hiding the panel stops the recording, so the microphone is
   never open out of sight, and the transcript still reaches the original draft.
   Closing the tab, deleting the chat and Escape cancel instead.
-- `ChatWindow/DictationStage.tsx` shows the time, the words so far and the stop
-  control inside the composer.
+- `ChatWindow/DictationStage.tsx` shows the time, the words so far, Cancel and Stop
+  inside the composer. `dictation.css` keeps their places in every phase, so the
+  clock and "Transcribing…" never wrap the words again or move the draft.
 - `useComposerDictation.ts` connects the message box and its keys.
   `DICTATE_SHORTCUT` (⌃⇧D) records while held. It has no ⌘ because macOS does not
   report the release of other keys while ⌘ is down.
@@ -566,6 +567,14 @@ From `crates/gui`, `bun perf/dictation-pictures.mjs` compares pictures of listen
 speech, forming words, wrapping and the end with those in
 `perf/dictation-pictures`. It needs Chrome on macOS and does not run in CI. After an
 intended change run it with `--update` and look at the pictures.
+
+`bun perf/dictation-layout.mjs` opens the real chat panel at its smallest and largest
+compact widths with an empty, a short and a multiline draft, with and without
+motion. It sends scripted service events, moves the clock itself, and checks that
+the controls stay inside the composer, clear of the draft, words and footer, and
+that nothing moves at 10:00 or when transcribing starts. It also stops, cancels and
+tabs through the controls. `--pictures <dir>` saves every state in both themes
+instead. It has the same requirements and does not run in CI.
 
 ### Workflow step harness selection
 
