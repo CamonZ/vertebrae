@@ -8,6 +8,7 @@ import {
   CHAT_HISTORY_SHORTCUT,
   BACKGROUND_LIST_HINTS,
   REVIEW_HINT_GROUPS,
+  DICTATE_SHORTCUT,
   DISCUSSION_LIST_HINTS,
   SIDE_COLUMN_SHORTCUTS,
   STOP_GENERATION_SHORTCUT,
@@ -125,6 +126,8 @@ export const CHAT_SHORTCUT_SECTIONS = [
         label: "Steer the active turn from the composer",
       },
       { keys: ["⇧", "Enter"], label: "New line" },
+      hint(DICTATE_SHORTCUT),
+      { keys: ["Esc"], label: "Cancel dictation" },
     ],
   },
 ];

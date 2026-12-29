@@ -21,6 +21,8 @@ import {
 import { Dropdown } from "../molecules/Dropdown";
 import { Select } from "../atoms/Select";
 import { permissionModeOptions } from "./permissionModeOptions";
+import { useComposerDictation } from "../../dictation/useComposerDictation";
+import { DictationButton, DictationNotice } from "./DictationControls";
 
 const unsupportedOpt = (unsupported: boolean, value: string | null | undefined) =>
   unsupported ? [{ value: value ?? "", label: `Unsupported: ${String(value)}` }] : [];
@@ -165,6 +167,7 @@ export function ChatComposer(props: ChatComposerProps) {
     modelSettingsHandle,
   } = props;
 
+  const dictation = useComposerDictation(session.id, inputRef);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const modelSettingsRef = useRef<HTMLDivElement | null>(null);
   const modelSettingsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -246,7 +249,11 @@ export function ChatComposer(props: ChatComposerProps) {
   };
 
   return (
-    <div className="hc-foot" {...paneAttributes("chat-composer", session.id)}>
+    <div
+      className="hc-foot"
+      {...paneAttributes("chat-composer", session.id)}
+      onKeyDown={dictation.holdToDictate}
+    >
       <div className="hc-foot-body">
         {steeringStatus && (
           <div
@@ -259,10 +266,14 @@ export function ChatComposer(props: ChatComposerProps) {
             <span className="hc-composer-notice-text">{steeringStatus}</span>
           </div>
         )}
+        <DictationNotice dictation={dictation} />
         <ChatInput
           ref={inputRef}
           value={inputValue}
-          onChange={setInputValue}
+          onChange={(value, caret) => {
+            dictation.edited(value, caret);
+            setInputValue(value);
+          }}
           onSubmit={submit}
           onSteer={
             onSteer && pendingComments.length === 0
@@ -317,134 +328,137 @@ export function ChatComposer(props: ChatComposerProps) {
             )
           }
           footerRight={
-            <div className="hc-chat-controls right">
-              <CatalogSaveWarning sessionId={session.id} announce />
-              {picker?.selectedModelUnsupported && !picker.hasConversation && (
-                <span role="alert" className="hc-composer-alert">
-                  Choose an available model or reset to Default model to start this chat.
-                </span>
-              )}
-              {picker?.unavailableMessage && (
-                <span className="hc-provider-unavailable" data-testid="local-chat-provider-unavailable">
-                  {picker.unavailableMessage}
-                </span>
-              )}
-              {hasModelSettings && (
-                <div className="hc-model-settings" ref={modelSettingsRef}>
-                  <button
-                    ref={modelSettingsTriggerRef}
-                    type="button"
-                    className={`ctl ctl-quiet hc-model-chip${modelSummary?.needsAttention ? " attention" : ""}`}
-                    aria-label={`Model settings: ${modelSummary ? `${modelSummary.providerLabel} · ${modelSummary.text}` : "provider"}`}
-                    aria-haspopup="dialog"
-                    aria-expanded={modelSettingsOpen}
-                    data-testid="local-chat-model-settings"
-                    title={modelSummary ? `${modelSummary.providerLabel} · ${modelSummary.text}` : "Choose a provider"}
-                    onClick={() => { setModelSettingsOpen((open) => !open); }}
-                  >
-                    <span className="hc-model-chip-provider">{modelSummary?.providerLabel ?? "Provider"}</span>
-                    {modelSummary && <span className="hc-model-chip-text">{modelSummary.text}</span>}
-                    <span aria-hidden="true" className="ctl-caret" />
-                  </button>
-                  {modelSettingsOpen && (
-                    <div className="hc-model-pop" role="dialog" aria-label="Model settings" data-testid="local-chat-model-settings-popover">
-                      {harnessCatalog && (
-                        <div className="hc-model-row hc-provider-picker">
-                          <span>Provider</span>
-                          <Select
-                            aria-label="Local chat provider"
-                            data-testid="local-chat-provider-picker"
-                            value={selectedProviderId}
-                            onChange={onHarnessChange}
-                            disabled={isBusy || isActive || lockedHarness}
-                            options={providerOptions.map(({ provider }) => ({ value: provider.id, label: provider.label }))}
-                          />
-                        </div>
-                      )}
-                      {visibleHarness && picker && canEditModel && (
-                        <>
-                          <div className="hc-model-row hc-model-picker">
-                            <span>Model</span>
+            <>
+              <div className="hc-chat-controls right">
+                <CatalogSaveWarning sessionId={session.id} announce />
+                {picker?.selectedModelUnsupported && !picker.hasConversation && (
+                  <span role="alert" className="hc-composer-alert">
+                    Choose an available model or reset to Default model to start this chat.
+                  </span>
+                )}
+                {picker?.unavailableMessage && (
+                  <span className="hc-provider-unavailable" data-testid="local-chat-provider-unavailable">
+                    {picker.unavailableMessage}
+                  </span>
+                )}
+                {hasModelSettings && (
+                  <div className="hc-model-settings" ref={modelSettingsRef}>
+                    <button
+                      ref={modelSettingsTriggerRef}
+                      type="button"
+                      className={`ctl ctl-quiet hc-model-chip${modelSummary?.needsAttention ? " attention" : ""}`}
+                      aria-label={`Model settings: ${modelSummary ? `${modelSummary.providerLabel} · ${modelSummary.text}` : "provider"}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={modelSettingsOpen}
+                      data-testid="local-chat-model-settings"
+                      title={modelSummary ? `${modelSummary.providerLabel} · ${modelSummary.text}` : "Choose a provider"}
+                      onClick={() => { setModelSettingsOpen((open) => !open); }}
+                    >
+                      <span className="hc-model-chip-provider">{modelSummary?.providerLabel ?? "Provider"}</span>
+                      {modelSummary && <span className="hc-model-chip-text">{modelSummary.text}</span>}
+                      <span aria-hidden="true" className="ctl-caret" />
+                    </button>
+                    {modelSettingsOpen && (
+                      <div className="hc-model-pop" role="dialog" aria-label="Model settings" data-testid="local-chat-model-settings-popover">
+                        {harnessCatalog && (
+                          <div className="hc-model-row hc-provider-picker">
+                            <span>Provider</span>
                             <Select
-                              aria-label={`${visibleHarness.label} model`}
-                              data-testid="local-chat-model-picker"
-                              value={
-                                selectedProviderId === "openai" && session.selectedModelId === "default"
-                                  ? ""
-                                  : (session.selectedModelId ?? "")
-                              }
-                              onChange={onModelChange}
-                              disabled={picker.modelPickerDisabled}
-                              options={[
-                                { value: "", label: picker.modelDefaultLabel },
-                                ...unsupportedOpt(picker.selectedModelUnsupported, session.selectedModelId),
-                                ...(visibleHarness.models ?? [])
-                                  .filter((m) => !(selectedProviderId === "openai" && m.id === "default"))
-                                  .map((m) => ({
-                                    value: m.id,
-                                    label: m.label + (m.id === visibleHarness.default_model_id ? " (default)" : ""),
-                                  })),
-                              ]}
+                              aria-label="Local chat provider"
+                              data-testid="local-chat-provider-picker"
+                              value={selectedProviderId}
+                              onChange={onHarnessChange}
+                              disabled={isBusy || isActive || lockedHarness}
+                              options={providerOptions.map(({ provider }) => ({ value: provider.id, label: provider.label }))}
                             />
                           </div>
-                          {availableReasoningEfforts.length > 0 && (
-                            <div className="hc-model-row hc-effort-picker">
-                              <span>Effort</span>
+                        )}
+                        {visibleHarness && picker && canEditModel && (
+                          <>
+                            <div className="hc-model-row hc-model-picker">
+                              <span>Model</span>
                               <Select
-                                aria-label={`${visibleHarness.label} reasoning effort`}
-                                data-testid="local-chat-effort-picker"
-                                value={session.selectedReasoningEffort ?? ""}
-                                onChange={onReasoningEffortChange}
-                                disabled={picker.effortPickerDisabled}
+                                aria-label={`${visibleHarness.label} model`}
+                                data-testid="local-chat-model-picker"
+                                value={
+                                  selectedProviderId === "openai" && session.selectedModelId === "default"
+                                    ? ""
+                                    : (session.selectedModelId ?? "")
+                                }
+                                onChange={onModelChange}
+                                disabled={picker.modelPickerDisabled}
                                 options={[
-                                  { value: "", label: picker.effortDefaultLabel },
-                                  ...unsupportedOpt(picker.selectedReasoningEffortUnsupported, session.selectedReasoningEffort),
-                                  ...availableReasoningEfforts.map((effort) => ({
-                                    value: effort.id,
-                                    label:
-                                      effort.label +
-                                      (effort.id === visibleHarness.default_reasoning_effort &&
-                                      (!nativeSettings || !session.selectedModelId || session.selectedModelId === visibleHarness.default_model_id)
-                                        ? " (default)"
-                                        : ""),
-                                  })),
+                                  { value: "", label: picker.modelDefaultLabel },
+                                  ...unsupportedOpt(picker.selectedModelUnsupported, session.selectedModelId),
+                                  ...(visibleHarness.models ?? [])
+                                    .filter((m) => !(selectedProviderId === "openai" && m.id === "default"))
+                                    .map((m) => ({
+                                      value: m.id,
+                                      label: m.label + (m.id === visibleHarness.default_model_id ? " (default)" : ""),
+                                    })),
                                 ]}
                               />
                             </div>
-                          )}
-                          {(speedTiers.length > 1 || picker.selectedSpeedTierUnsupported) && (
-                            <div className="hc-model-row hc-speed-picker" title={picker.speedPickerDisabledReason}>
-                              <span>Speed</span>
-                              <Select
-                                aria-label={`${visibleHarness.label} speed tier`}
-                                data-testid="local-chat-speed-tier-picker"
-                                value={session.selectedSpeedTier ?? (picker.hasConversation ? "" : defaultSpeedTierId)}
-                                onChange={onSpeedTierChange}
-                                disabled={picker.speedPickerDisabled}
-                                options={[
-                                  ...(picker.hasConversation ? [{ value: "", label: "Current tier" }] : []),
-                                  ...unsupportedOpt(picker.selectedSpeedTierUnsupported, session.selectedSpeedTier),
-                                  ...speedTiers.map((t) => ({ value: t.id, label: t.label })),
-                                ]}
-                              />
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-              {usage && usage.max > 0 && (
-                <ContextRing
-                  pct={ctxPct}
-                  color={ctxColor}
-                  usage={usage}
-                  model={session.model}
-                  threadTotalTokens={threadTotalTokens}
-                />
-              )}
-            </div>
+                            {availableReasoningEfforts.length > 0 && (
+                              <div className="hc-model-row hc-effort-picker">
+                                <span>Effort</span>
+                                <Select
+                                  aria-label={`${visibleHarness.label} reasoning effort`}
+                                  data-testid="local-chat-effort-picker"
+                                  value={session.selectedReasoningEffort ?? ""}
+                                  onChange={onReasoningEffortChange}
+                                  disabled={picker.effortPickerDisabled}
+                                  options={[
+                                    { value: "", label: picker.effortDefaultLabel },
+                                    ...unsupportedOpt(picker.selectedReasoningEffortUnsupported, session.selectedReasoningEffort),
+                                    ...availableReasoningEfforts.map((effort) => ({
+                                      value: effort.id,
+                                      label:
+                                        effort.label +
+                                        (effort.id === visibleHarness.default_reasoning_effort &&
+                                        (!nativeSettings || !session.selectedModelId || session.selectedModelId === visibleHarness.default_model_id)
+                                          ? " (default)"
+                                          : ""),
+                                    })),
+                                  ]}
+                                />
+                              </div>
+                            )}
+                            {(speedTiers.length > 1 || picker.selectedSpeedTierUnsupported) && (
+                              <div className="hc-model-row hc-speed-picker" title={picker.speedPickerDisabledReason}>
+                                <span>Speed</span>
+                                <Select
+                                  aria-label={`${visibleHarness.label} speed tier`}
+                                  data-testid="local-chat-speed-tier-picker"
+                                  value={session.selectedSpeedTier ?? (picker.hasConversation ? "" : defaultSpeedTierId)}
+                                  onChange={onSpeedTierChange}
+                                  disabled={picker.speedPickerDisabled}
+                                  options={[
+                                    ...(picker.hasConversation ? [{ value: "", label: "Current tier" }] : []),
+                                    ...unsupportedOpt(picker.selectedSpeedTierUnsupported, session.selectedSpeedTier),
+                                    ...speedTiers.map((t) => ({ value: t.id, label: t.label })),
+                                  ]}
+                                />
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {usage && usage.max > 0 && (
+                  <ContextRing
+                    pct={ctxPct}
+                    color={ctxColor}
+                    usage={usage}
+                    model={session.model}
+                    threadTotalTokens={threadTotalTokens}
+                  />
+                )}
+              </div>
+              <DictationButton dictation={dictation} />
+            </>
           }
         />
       </div>

@@ -1,0 +1,32 @@
+/* Dictation in the composer: the microphone button and the row above the
+   message box. The row extends `.hc-composer-notice` (chat-panel.css). */
+.hc-panel .hc-ctrl.hc-dictate {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.hc-panel .hc-ctrl.hc-dictate[aria-pressed="true"] {
+  color: var(--accent);
+}
+.hc-panel .hc-ctrl.hc-dictate[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.35;
+}
+.hc-panel .hc-dictation > * {
+  flex-shrink: 0;
+}
+/* Two lines at most. Aligned to the end, so the latest words stay visible. */
+.hc-panel .hc-dictation > .hc-dictation-preview {
+  display: flex;
+  min-width: 0;
+  max-height: calc(2em * var(--leading-tight));
+  flex: 1;
+  align-items: flex-end;
+  overflow: hidden;
+  color: var(--fg-soft);
+  overflow-wrap: anywhere;
+}
+.hc-panel .hc-dictation > .hc-dictation-problem {
+  min-width: 0;
+  flex: 1;
+}
