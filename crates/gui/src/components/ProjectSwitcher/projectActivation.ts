@@ -1,4 +1,4 @@
-import { commands } from "../../bindings";
+import { commands, type SavedProject } from "../../bindings";
 import { cacheCurrentProject } from "../../hooks/useCurrentProject";
 import { errorMessage } from "../../query/commandResult";
 import { queryClient } from "../../query/queryClient";
@@ -47,7 +47,7 @@ export function returnToProject(project: SwitcherProject) {
 }
 
 export async function activateProject(
-  project: SwitcherProject
+  project: SavedProject
 ): Promise<ActivationResult> {
   try {
     const result = await commands.setCurrentProject(project.slug);
@@ -56,7 +56,10 @@ export async function activateProject(
     }
 
     selectProjectScope(result.data);
-    if (result.data.scope) cacheCurrentProject(result.data.scope, project);
+    const { scope } = result.data;
+    // Overlapping switches can answer with the scope of a later selection.
+    if (scope && scope.project_id === project.project_id)
+      cacheCurrentProject(scope, project);
     recordProjectUse(project.slug);
     fillEmptyChatPanel();
 

@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
+    "bench:project-switch": "vitest run --config vitest.project-switch-bench.config.ts",
     "test:mutate": "stryker run",
     "generate:types": "node scripts/local-tools.mjs generate-types",
     "tauri": "tauri",

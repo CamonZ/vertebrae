@@ -15,6 +15,7 @@ import {
 import { useChatStore } from "../stores/chatStore";
 import { resetProjectScopedStores, selectProjectScope } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
+import { readSessions } from "../query/localChatSessionQueries";
 import { sessionLogs } from "../query/sessionLogs";
 
 const sessionLogFixture = (id: string, content: string): SessionLog => ({
@@ -146,6 +147,16 @@ describe("resetProjectScopedStores", () => {
     expect(useChatStore.getState().sessions[sessionId]).toBe(session);
     resetProjectScopedStores(false);
     expect(useChatStore.getState().sessions[sessionId]).toBeUndefined();
+  });
+
+  it("keeps the chat catalog on a same-account switch and retires it with the account", () => {
+    const sessionId = useChatStore.getState().openSession("A", "/projects/a");
+    useChatStore.getState().addMessage(sessionId, { kind: "user", text: "hello", timestamp: "2026-01-01T00:00:00Z" });
+    expect(readSessions()).toHaveProperty([sessionId]);
+    resetProjectScopedStores(true);
+    expect(readSessions()).toHaveProperty([sessionId]);
+    resetProjectScopedStores(false);
+    expect(readSessions()).not.toHaveProperty([sessionId]);
   });
 
   it("removes project-scoped queries while connection-scoped sacrum queries survive", () => {
