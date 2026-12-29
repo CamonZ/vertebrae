@@ -107,7 +107,7 @@ fn open(
     ParakeetModel::new(Config {
         root: root.join("parakeet"),
         release,
-        installer: Some(Arc::clone(installer) as Arc<dyn ParakeetInstaller>),
+        installer: Arc::clone(installer) as Arc<dyn ParakeetInstaller>,
         publish,
         runtime: tokio::runtime::Handle::current(),
     })
@@ -222,31 +222,6 @@ async fn a_retry_needs_the_license_decision_again() {
         Err(ParakeetError::LicenseNotAccepted)
     ));
     assert_eq!(installer.requests().len(), 1);
-}
-
-#[tokio::test]
-async fn without_an_installer_nothing_can_be_downloaded() {
-    let root = tempfile::tempdir().unwrap();
-    let model = ParakeetModel::new(Config {
-        root: root.path().join("parakeet"),
-        release: &RELEASES[0],
-        installer: None,
-        publish: quiet(),
-        runtime: tokio::runtime::Handle::current(),
-    });
-    let terms = RELEASES[0].terms();
-    let snapshot = model.snapshot().await;
-    assert_eq!(snapshot.status, ParakeetStatus::Unavailable);
-    assert!(snapshot.actions.is_empty());
-    assert!(matches!(
-        model.download(&terms).await,
-        Err(ParakeetError::LicenseNotAccepted)
-    ));
-    model.accept_license(&terms).await.unwrap();
-    assert!(matches!(
-        model.download(&terms).await,
-        Err(ParakeetError::Refused(_))
-    ));
 }
 
 /// Any mix of decisions, damaged records, restarts into other releases and

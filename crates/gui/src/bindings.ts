@@ -4066,10 +4066,6 @@ export type ParakeetModelSnapshot = { status: ParakeetStatus;
 license_accepted: boolean; actions: ParakeetAction[] }
 export type ParakeetStatus =
 /**
- * This build has no installer.
- */
-{ state: "unavailable" } |
-/**
  * Looking for an installed model.
  */
 { state: "checking" } | { state: "not_installed" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } | { state: "verifying" } | { state: "installed" } | { state: "failed"; reason: string }

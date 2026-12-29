@@ -1,8 +1,12 @@
 //! Tauri-free owner of the Parakeet speech model on this machine: the license
 //! decision, the check before every download, and the installation state.
-//! Fetching and verifying files belongs to a [`ParakeetInstaller`].
+//! Fetching and verifying files belongs to a [`ParakeetInstaller`], in the app
+//! the one in `installer`.
 
 mod consent;
+#[cfg(test)]
+mod install_tests;
+mod installer;
 mod release;
 #[cfg(test)]
 mod tests;
@@ -19,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 
 use consent::Consent;
 pub use consent::DownloadGrant;
+use installer::NativeInstaller;
+pub use installer::installed_directory;
 pub use release::{CURRENT, License, ParakeetDetails, ParakeetRelease, ParakeetTerms};
 
 /// Everything that can go wrong, worded for the download page.
@@ -74,8 +80,6 @@ pub enum ParakeetAction {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ParakeetStatus {
-    /// This build has no installer.
-    Unavailable,
     /// Looking for an installed model.
     Checking,
     NotInstalled,
@@ -106,7 +110,7 @@ pub struct Config {
     /// `<data dir>/models/parakeet`.
     pub root: PathBuf,
     pub release: &'static ParakeetRelease,
-    pub installer: Option<Arc<dyn ParakeetInstaller>>,
+    pub installer: Arc<dyn ParakeetInstaller>,
     pub publish: Publish,
     pub runtime: tokio::runtime::Handle,
 }
@@ -118,7 +122,7 @@ pub struct ParakeetModel {
 
 struct Inner {
     release: &'static ParakeetRelease,
-    installer: Option<Arc<dyn ParakeetInstaller>>,
+    installer: Arc<dyn ParakeetInstaller>,
     publish: Publish,
     runtime: tokio::runtime::Handle,
     consent: Consent,
@@ -136,17 +140,18 @@ struct Job {
 }
 
 impl ParakeetModel {
-    /// The current release in the default data directory.
+    /// The current release in the default data directory, from Hugging Face.
     pub fn with_publisher(
         runtime: tokio::runtime::Handle,
-        installer: Option<Arc<dyn ParakeetInstaller>>,
         publish: Publish,
     ) -> Result<Self, String> {
         let data = vertebrae_installer::data_dir().map_err(|error| error.to_string())?;
+        let root = data.join("models").join("parakeet");
+        let installer = NativeInstaller::new(root.clone()).map_err(|error| error.to_string())?;
         Ok(Self::new(Config {
-            root: data.join("models").join("parakeet"),
+            root,
             release: &CURRENT,
-            installer,
+            installer: Arc::new(installer),
             publish,
             runtime,
         }))
@@ -160,24 +165,19 @@ impl ParakeetModel {
             publish: config.publish,
             runtime: config.runtime,
             model: Mutex::new(Model {
-                status: match config.installer {
-                    Some(_) => ParakeetStatus::Checking,
-                    None => ParakeetStatus::Unavailable,
-                },
+                status: ParakeetStatus::Checking,
                 job: None,
             }),
             installer: config.installer,
         });
-        if let Some(installer) = inner.installer.clone() {
-            let checking = Arc::clone(&inner);
-            // Holds no job: downloads are refused until the check answers.
-            drop(inner.runtime.spawn(async move {
-                let status = installed_status(&*installer, checking.release).await;
-                let mut model = checking.model.lock().await;
-                model.status = status;
-                checking.publish(&model);
-            }));
-        }
+        let checking = Arc::clone(&inner);
+        // Holds no job: downloads are refused until the check answers.
+        drop(inner.runtime.spawn(async move {
+            let status = checking.installed_status().await;
+            let mut model = checking.model.lock().await;
+            model.status = status;
+            checking.publish(&model);
+        }));
         Self { inner }
     }
 
@@ -202,25 +202,19 @@ impl ParakeetModel {
     pub async fn download(&self, shown: &ParakeetTerms) -> Result<(), ParakeetError> {
         let mut model = self.inner.model.lock().await;
         let grant = self.inner.consent.authorize(self.inner.release, shown)?;
-        let Some(installer) = self.inner.installer.clone() else {
-            return Err(ParakeetError::Refused(
-                "This version of Vertebrae cannot download the speech model yet",
-            ));
-        };
         match model.status {
             ParakeetStatus::NotInstalled | ParakeetStatus::Failed { .. } => {}
             ParakeetStatus::Downloading { .. } | ParakeetStatus::Verifying => return Ok(()),
-            ParakeetStatus::Unavailable | ParakeetStatus::Checking | ParakeetStatus::Installed => {
+            ParakeetStatus::Checking | ParakeetStatus::Installed => {
                 return Err(ParakeetError::Refused("The model is not ready to download"));
             }
         }
         model.status = self.inner.downloading(0);
         let cancel = CancellationToken::new();
-        let handle = self.inner.runtime.spawn(Arc::clone(&self.inner).install(
-            installer,
-            grant,
-            cancel.clone(),
-        ));
+        let handle = self
+            .inner
+            .runtime
+            .spawn(Arc::clone(&self.inner).install(grant, cancel.clone()));
         model.job = Some(Job { cancel, handle });
         self.inner.publish(&model);
         Ok(())
@@ -229,39 +223,31 @@ impl ParakeetModel {
     /// Stop a running install and wait until it has.
     pub async fn cancel(&self) -> Result<(), ParakeetError> {
         let mut model = self.inner.model.lock().await;
-        let (Some(job), Some(installer)) = (model.job.take(), &self.inner.installer) else {
+        let Some(job) = model.job.take() else {
             return Ok(());
         };
         job.cancel.cancel();
         // A failed join means the install panicked: it has stopped either way.
         let _ = job.handle.await;
         // The install may have finished just before it was asked to stop.
-        model.status = installed_status(&**installer, self.inner.release).await;
+        model.status = self.inner.installed_status().await;
         self.inner.publish(&model);
         Ok(())
     }
 }
 
-async fn installed_status(
-    installer: &dyn ParakeetInstaller,
-    release: &'static ParakeetRelease,
-) -> ParakeetStatus {
-    match installer.is_installed(release).await {
-        Ok(true) => ParakeetStatus::Installed,
-        Ok(false) => ParakeetStatus::NotInstalled,
-        Err(reason) => ParakeetStatus::Failed { reason },
-    }
-}
-
 impl Inner {
-    async fn install(
-        self: Arc<Self>,
-        installer: Arc<dyn ParakeetInstaller>,
-        grant: DownloadGrant,
-        cancel: CancellationToken,
-    ) {
+    async fn installed_status(&self) -> ParakeetStatus {
+        match self.installer.is_installed(self.release).await {
+            Ok(true) => ParakeetStatus::Installed,
+            Ok(false) => ParakeetStatus::NotInstalled,
+            Err(reason) => ParakeetStatus::Failed { reason },
+        }
+    }
+
+    async fn install(self: Arc<Self>, grant: DownloadGrant, cancel: CancellationToken) {
         let (sender, mut progress) = watch::channel(InstallProgress::Downloading(0));
-        let install = installer.install(grant, sender, cancel.clone());
+        let install = self.installer.install(grant, sender, cancel.clone());
         let forward = async {
             let mut shown = None;
             while progress.changed().await.is_ok() {
@@ -321,9 +307,7 @@ impl Inner {
                 ParakeetStatus::Downloading { .. } | ParakeetStatus::Verifying => {
                     vec![ParakeetAction::Cancel]
                 }
-                ParakeetStatus::Unavailable
-                | ParakeetStatus::Checking
-                | ParakeetStatus::Installed => vec![],
+                ParakeetStatus::Checking | ParakeetStatus::Installed => vec![],
             },
         }
     }

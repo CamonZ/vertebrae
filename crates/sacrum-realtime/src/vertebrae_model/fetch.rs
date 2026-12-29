@@ -17,30 +17,34 @@ use url::Url;
 use super::ModelError;
 use super::disk::sha256_file;
 use super::files::{self, final_path, part_path};
-use vertebrae_code_scoring::pinned::{COMMIT, ModelFile, REPOSITORY, total_size};
+use vertebrae_code_scoring::pinned::{ModelFile, total_size};
 
-/// The download client. Hugging Face redirects file downloads to its CDN;
-/// a redirect that leaves https fails the attempt.
-/// Where `file` is fetched from under `origin`: the pinned repository at
-/// its pinned commit.
+/// One pinned commit of a repository under `origin`, and the cache its files
+/// are fetched into.
 pub(crate) struct FetchContext<'a> {
     pub(crate) client: &'a reqwest::Client,
     pub(crate) origin: &'a Url,
+    pub(crate) repository: &'a str,
+    pub(crate) revision: &'a str,
     pub(crate) cache: &'a Path,
     pub(crate) cancel: &'a CancellationToken,
 }
 
-pub(crate) fn download_url(origin: &Url, file: &ModelFile) -> Url {
-    let mut url = origin.clone();
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments
-            .pop_if_empty()
-            .extend(REPOSITORY.split('/'))
-            .extend(["resolve", COMMIT, file.name]);
+impl FetchContext<'_> {
+    fn url(&self, file: &ModelFile) -> Url {
+        let mut url = self.origin.clone();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments
+                .pop_if_empty()
+                .extend(self.repository.split('/'))
+                .extend(["resolve", self.revision, file.name]);
+        }
+        url
     }
-    url
 }
 
+/// The download client. Hugging Face redirects file downloads to its CDN;
+/// a redirect that leaves https fails the attempt.
 pub(crate) fn client() -> Result<reqwest::Client, ModelError> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
@@ -119,7 +123,7 @@ async fn receive(
     let (start, mut response) = tokio::select! {
         biased;
         () = ctx.cancel.cancelled() => return Err(ModelError::Cancelled),
-        opened = open(ctx.client, ctx.origin, file, have) => opened?,
+        opened = open(ctx, file, have) => opened?,
     };
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
@@ -161,12 +165,11 @@ async fn receive(
 /// Request `file` from `offset`. Returns the offset the body starts at:
 /// `offset` when the range was honoured, 0 when the whole file is sent.
 async fn open(
-    client: &reqwest::Client,
-    origin: &Url,
+    ctx: &FetchContext<'_>,
     file: &ModelFile,
     offset: u64,
 ) -> Result<(u64, reqwest::Response), ModelError> {
-    let mut request = client.get(download_url(origin, file));
+    let mut request = ctx.client.get(ctx.url(file));
     if offset > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
     }
@@ -221,12 +224,20 @@ pub(crate) mod tests {
 
     use super::super::files::tests::{fixture_bytes, fixture_files};
     use super::*;
-    use vertebrae_code_scoring::pinned::{FILES, HUGGING_FACE};
+    use vertebrae_code_scoring::pinned::{COMMIT, FILES, HUGGING_FACE, REPOSITORY};
 
     #[test]
     fn urls_resolve_each_file_at_the_pinned_commit() {
+        let ctx = FetchContext {
+            client: &client().unwrap(),
+            origin: &Url::parse(HUGGING_FACE).unwrap(),
+            repository: REPOSITORY,
+            revision: COMMIT,
+            cache: Path::new(""),
+            cancel: &CancellationToken::new(),
+        };
         assert_eq!(
-            download_url(&Url::parse(HUGGING_FACE).unwrap(), &FILES[2]).as_str(),
+            ctx.url(&FILES[2]).as_str(),
             "https://huggingface.co/CamonZ/vertebrae/resolve/\
              412288c1a642cc2367ff901210cb06f85c086679/vertebrae-q4_k_m.gguf"
         );
@@ -254,24 +265,37 @@ pub(crate) mod tests {
         Redirect,
     }
 
-    /// A real HTTP/1.1 server on a local port serving the fixture files at
-    /// their Hugging Face paths. Each request takes the next scripted answer;
+    /// A real HTTP/1.1 server on a local port serving files at their Hugging
+    /// Face paths, the fixture files unless told otherwise. Each request takes the next scripted answer;
     /// once the script runs out it answers `Resume`.
     #[derive(Clone)]
     pub(crate) struct Server {
         pub origin: Url,
         pub script: Arc<Mutex<VecDeque<Answer>>>,
+        /// The end of each served path, and its bytes.
+        files: Arc<Vec<(String, Vec<u8>)>>,
         /// Each request's path and the range offset it asked for.
         pub opened: Arc<Mutex<Vec<(String, u64)>>>,
     }
 
     impl Server {
         pub(crate) async fn start() -> Self {
+            let fixtures = fixture_files().iter().enumerate();
+            Self::serving(
+                fixtures
+                    .map(|(index, file)| (file.name.to_owned(), fixture_bytes(index)))
+                    .collect(),
+            )
+            .await
+        }
+
+        pub(crate) async fn serving(files: Vec<(String, Vec<u8>)>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
             let server = Server {
                 origin,
                 script: Arc::default(),
+                files: Arc::new(files),
                 opened: Arc::default(),
             };
             let serving = server.clone();
@@ -329,10 +353,9 @@ pub(crate) mod tests {
                 .unwrap()
                 .pop_front()
                 .unwrap_or(Answer::Resume);
-            let Some(index) = fixture_files().iter().position(|f| path.ends_with(f.name)) else {
+            let Some((_, bytes)) = self.files.iter().find(|(end, _)| path.ends_with(end)) else {
                 return write(&mut stream, "404 Not Found", &[], &[]).await;
             };
-            let bytes = fixture_bytes(index);
             let start = match (answer, offset) {
                 (Answer::Restart, _) | (_, None) => None,
                 (_, Some(offset)) => Some(offset),
@@ -450,6 +473,8 @@ pub(crate) mod tests {
             let ctx = FetchContext {
                 client: &client,
                 origin: &server.origin,
+                repository: REPOSITORY,
+                revision: COMMIT,
                 cache: cache.path(),
                 cancel: &cancel,
             };
@@ -508,6 +533,8 @@ pub(crate) mod tests {
         let ctx = FetchContext {
             client: &client,
             origin: &server.origin,
+            repository: REPOSITORY,
+            revision: COMMIT,
             cache: &cache,
             cancel: &cancel,
         };
@@ -547,6 +574,8 @@ pub(crate) mod tests {
         let ctx = FetchContext {
             client: &client,
             origin: &server.origin,
+            repository: REPOSITORY,
+            revision: COMMIT,
             cache: cache.path(),
             cancel: &cancel,
         };
@@ -568,6 +597,8 @@ pub(crate) mod tests {
         let redirect_ctx = FetchContext {
             client: &client,
             origin: &server.origin,
+            repository: REPOSITORY,
+            revision: COMMIT,
             cache: cache.path(),
             cancel: &fresh_cancel,
         };

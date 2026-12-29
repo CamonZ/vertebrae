@@ -1,0 +1,6 @@
+{"state":{"accepted":"none","current":"rev-1","downloads":0,"grant":{"a1":"none","a2":"none"},"installed":{"rev-1":"none","rev-2":"none"},"job":{"a1":"idle","a2":"idle"},"staged":{"rev-1":"none","rev-2":"none"}}}
+{"state":{"accepted":"none","current":"rev-1","downloads":0,"grant":{"a1":"none","a2":"none"},"installed":{"rev-1":"none","rev-2":"none"},"job":{"a1":"idle","a2":"idle"},"staged":{"rev-1":"none","rev-2":"none"}}}
+{"state":{"accepted":"rev-1","current":"rev-1","downloads":0,"grant":{"a1":"none","a2":"none"},"installed":{"rev-1":"none","rev-2":"none"},"job":{"a1":"idle","a2":"idle"},"staged":{"rev-1":"none","rev-2":"none"}}}
+{"state":{"accepted":"rev-1","current":"rev-1","downloads":1,"grant":{"a1":"rev-1","a2":"none"},"installed":{"rev-1":"none","rev-2":"none"},"job":{"a1":"idle","a2":"idle"},"staged":{"rev-1":"partial","rev-2":"none"}}}
+{"state":{"accepted":"none","current":"rev-1","downloads":1,"grant":{"a1":"rev-1","a2":"none"},"installed":{"rev-1":"none","rev-2":"none"},"job":{"a1":"idle","a2":"idle"},"staged":{"rev-1":"partial","rev-2":"none"}}}
+{"state":{"accepted":"none","current":"rev-1","downloads":2,"grant":{"a1":"none","a2":"none"},"installed":{"rev-1":"none","rev-2":"none"},"job":{"a1":"fetching","a2":"idle"},"staged":{"rev-1":"partial","rev-2":"none"}}}

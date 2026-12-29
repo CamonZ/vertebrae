@@ -165,6 +165,7 @@ run_tla_conform() {
   bash scripts/check-catalog-sync-tla.sh --conform
   python3 verification/catalog-outbox/check.py --conform
   python3 verification/dictation/check.py --conform
+  python3 verification/parakeet-install/check.py --conform
   bash scripts/check-local-backend-tla.sh --conform
   bash scripts/check-chat-intelligence-tla.sh --conform
   bash scripts/check-review-engine-tla.sh --conform
@@ -185,6 +186,7 @@ run_formal() {
   bash scripts/check-catalog-sync-tla.sh
   python3 verification/catalog-outbox/check.py
   python3 verification/dictation/check.py
+  python3 verification/parakeet-install/check.py
   bash scripts/check-local-backend-tla.sh
   bash scripts/check-chat-intelligence-tla.sh
   bash scripts/check-review-engine-tla.sh
@@ -212,6 +214,7 @@ case "$mode" in
     bash scripts/check-catalog-sync-tla.sh
     python3 verification/catalog-outbox/check.py
     python3 verification/dictation/check.py
+    python3 verification/parakeet-install/check.py
     bash scripts/check-local-backend-tla.sh
     bash scripts/check-chat-intelligence-tla.sh
     bash scripts/check-review-engine-tla.sh

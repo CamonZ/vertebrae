@@ -237,6 +237,14 @@ no audio and may ask for access:
 forge test -p vertebrae-dictation --lib -- --ignored default_microphone
 ```
 
+### Speech model installer
+
+`forge test -p vertebrae-sacrum-realtime --lib parakeet_model` installs small
+files from a local server into a temporary folder. `install_tests.rs` compares
+random sequences of downloads, faults, cancels and restarts with a reference
+after every step: the page's state, the bytes on disk and the requests. Add a
+shrunk failure to its `REGRESSIONS`.
+
 ### Code Coverage
 
 Requires Forge, cargo-llvm-cov, and the llvm-tools-preview Rust component.
@@ -1269,6 +1277,10 @@ The [dictation model](../verification/dictation/README.md) checks two sessions
 and two drafts with late, repeated and reordered results. Run
 `python3 verification/dictation/check.py` for the model, its negative controls
 and the rejected traces, and add `--conform` to record and check production runs.
+
+The [speech model installer](../verification/parakeet-install/README.md) checks
+two pinned revisions with overlapping retries, cancels and restarts. Run
+`python3 verification/parakeet-install/check.py` in the same two ways.
 
 The [project cache models](../crates/gui/src/query/model/README.md) check
 project switches, delayed replies, live events and reconnects against the

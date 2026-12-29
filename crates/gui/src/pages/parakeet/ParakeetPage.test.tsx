@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { commands } from "../../bindings";
+import { commands, type ParakeetStatus } from "../../bindings";
 import { PARAKEET_PATH } from "../../parakeetRoute";
 import { FakeParakeet, parakeetDetails } from "../../test/fakeParakeet";
 import { openExternalUrl } from "../../utils/openExternalUrl";
@@ -136,12 +136,32 @@ describe("ParakeetPage", () => {
     expect(button(/Download model/)).toBeEnabled();
   });
 
-  it("offers no agreement or download without an installer", async () => {
-    native.status = { state: "unavailable" };
-    await openPage();
-    expect(screen.getByRole("status")).toHaveTextContent("Not available yet");
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /download/i })).toBeNull();
+  it("leaves an open draft alone through every state of an install", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <textarea aria-label="Message" />
+        <RouterProvider router={createMemoryRouter([{ path: "/", element: <ParakeetPage /> }])} />
+      </>
+    );
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(button(/Download model/));
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    await user.click(draft);
+    const states: ParakeetStatus[] = [
+      { state: "downloading", downloaded_bytes: 1, total_bytes: 2 },
+      { state: "failed", reason: "Needs 0.7 GB of free disk space; 0.1 GB is available" },
+      { state: "downloading", downloaded_bytes: 1, total_bytes: 2 },
+      { state: "not_installed" },
+      { state: "verifying" },
+      { state: "installed" },
+    ];
+    for (const status of states) {
+      change(() => { native.become(status); });
+      await user.keyboard("a");
+      expect(draft).toHaveFocus();
+    }
+    expect(draft).toHaveValue("aaaaaa");
   });
 
   it("says why the page could not load", async () => {
