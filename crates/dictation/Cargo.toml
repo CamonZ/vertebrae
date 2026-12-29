@@ -31,8 +31,13 @@ objc2-av-foundation = { version = "0.3.2", default-features = false, features = 
 hegeltest = "0.50.3"
 hound = "3.5.1"
 serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
 uuid = { version = "1", features = ["v4"] }
 vertebrae-dictation = { path = ".", features = ["test-support"] }
+
+[[example]]
+name = "replay"
+required-features = ["test-support"]
 
 [lints]
 workspace = true

@@ -42,7 +42,9 @@ changes the folders. The license text is part of a revision here; the property
 test in `tests.rs` covers new terms for the same files.
 
 Each negative control turns off one guard through `Broken` and must violate a
-named property.
+named property. The steps to each violation are saved in
+`target/verification/counterexamples/parakeet-install/`. `consent.json`, without
+the consent guard, reaches the network before the license was accepted.
 
 ## Conformance
 
@@ -50,8 +52,8 @@ The `records_*` tests in `install_tests.rs` run the production model and
 installer against a local server and a temporary folder. They observe the files,
 the requests and the saved decision, also before each step of an activation.
 
-`violations/` holds traces that must be rejected. They are recordings whose last
-line was changed by hand:
+`violations/` holds traces that must be rejected. All but the last are recordings
+whose last line was changed by hand:
 
 | Trace | Fault |
 | --- | --- |
@@ -60,3 +62,8 @@ line was changed by hand:
 | old-files-as-new-revision | The old model's files are installed as the new revision |
 | failed-update-removes-old-model | A failed update removes the installed model |
 | installed-model-fetched-again | An installed model is downloaded again |
+| download-without-consent | A fresh setup downloads and installs without a decision |
+
+The last was recorded by `records_a_declined_license` from the production
+installer, with `self.covers(release)` in `Consent::authorize` replaced by
+`true`. To repeat it, make that change and run `check.py --conform`.

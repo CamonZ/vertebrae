@@ -2,7 +2,9 @@
 """Checks the dictation model, its negative controls and recorded runs.
 
     check.py            the model, the controls and the rejected traces
-    check.py --conform  record production runs and check them
+    check.py --conform  record production runs of the service and check them
+    check.py --composer record production runs of the chat composer and check them.
+                        Needs `bun install` in crates/gui
 """
 import json
 import os
@@ -15,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MODEL = HERE / "Dictation.tla"
 CONFIG = HERE / "Dictation.cfg"
+COUNTEREXAMPLES = ROOT / "target/verification/counterexamples/dictation"
 # Unlogged steps between two observations: closing the microphone and a callback
 # that changed nothing.
 HIDDEN = "2"
@@ -57,13 +60,16 @@ def check_model(tool):
                 for name, names in CONTROLS.items()]
     controls.append(("no fairness", config.replace("SPECIFICATION Spec", "SPECIFICATION Unfair"),
                      LIVENESS))
+    COUNTEREXAMPLES.mkdir(parents=True, exist_ok=True)
     for label, broken, expected in controls:
         if broken == config:
             sys.exit(f"{label}: the configuration did not change")
         verdict = check(tool, broken)
         if verdict.get("name") not in expected:
             sys.exit(f"{label}: expected {sorted(expected)} to fail, got {json.dumps(verdict)[:2000]}")
-        print(f"{label}: violates {verdict['name']} as expected")
+        steps = COUNTEREXAMPLES / f"{label.split()[-1]}.json"
+        steps.write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
+        print(f"{label}: violates {verdict['name']} as expected, see {steps.relative_to(ROOT)}")
 
 
 def conform(tool, trace):
@@ -83,16 +89,13 @@ def check_violations(tool):
         print(f"{trace.name}: rejected as expected")
 
 
-def check_conformance(tool):
-    traces = ROOT / "target/verification/traces/dictation"
+def check_recorded(tool, traces, command, cwd, variable):
+    """Runs the tests that record into a folder, then checks what they recorded."""
     traces.mkdir(parents=True, exist_ok=True)
-    for old in traces.glob("*.jsonl"):
+    for old in traces.rglob("*.jsonl"):
         old.unlink()
-    driver = os.environ.get("VTB_RUST_DRIVER", "forge")
-    subprocess.run([driver, "test", "--locked", "-p", "vertebrae-dictation", "--test",
-                    "conformance"], cwd=ROOT, check=True,
-                   env={**os.environ, "VTB_DICTATION_TRACES": str(traces)})
-    recorded = sorted(traces.glob("*.jsonl"))
+    subprocess.run(command, cwd=cwd, check=True, env={**os.environ, variable: str(traces)})
+    recorded = sorted(traces.rglob("*.jsonl"))
     if not recorded:
         sys.exit("the conformance tests recorded nothing")
     for trace in recorded:
@@ -102,12 +105,27 @@ def check_conformance(tool):
         print(f"{trace.name}: conforms")
 
 
+def check_conformance(tool):
+    driver = os.environ.get("VTB_RUST_DRIVER", "forge")
+    check_recorded(tool, ROOT / "target/verification/traces/dictation",
+                   [driver, "test", "--locked", "-p", "vertebrae-dictation", "--test",
+                    "conformance"], ROOT, "VTB_DICTATION_TRACES")
+
+
+def check_composer(tool):
+    check_recorded(tool, ROOT / "target/verification/traces/dictation-composer",
+                   ["bun", "run", "--bun", "test", "src/dictation/dictation.conformance.test.tsx"],
+                   ROOT / "crates/gui", "VTB_GUI_TRACES")
+
+
 def main(arguments):
-    if arguments not in ([], ["--conform"]):
+    if arguments not in ([], ["--conform"], ["--composer"]):
         sys.exit(__doc__)
     tool = everystate()
-    if arguments:
+    if arguments == ["--conform"]:
         check_conformance(tool)
+    elif arguments == ["--composer"]:
+        check_composer(tool)
     else:
         check_model(tool)
         check_violations(tool)

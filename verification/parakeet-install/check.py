@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MODEL = HERE / "ParakeetInstall.tla"
 CONFIG = HERE / "ParakeetInstall.cfg"
+COUNTEREXAMPLES = ROOT / "target/verification/counterexamples/parakeet-install"
 # Unlogged steps between two observations. A download with a corrupt file takes
 # the most: Start, Fetch, Receive twice and Discard.
 HIDDEN = "5"
@@ -57,13 +58,16 @@ def check_model(tool):
                 for name, names in CONTROLS.items()]
     controls.append(("no fairness", config.replace("SPECIFICATION Spec", "SPECIFICATION Unfair"),
                      LIVENESS))
+    COUNTEREXAMPLES.mkdir(parents=True, exist_ok=True)
     for label, broken, expected in controls:
         if broken == config:
             sys.exit(f"{label}: the configuration did not change")
         verdict = check(tool, broken)
         if verdict.get("name") not in expected:
             sys.exit(f"{label}: expected {sorted(expected)} to fail, got {json.dumps(verdict)[:2000]}")
-        print(f"{label}: violates {verdict['name']} as expected")
+        steps = COUNTEREXAMPLES / f"{label.split()[-1]}.json"
+        steps.write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
+        print(f"{label}: violates {verdict['name']} as expected, see {steps.relative_to(ROOT)}")
 
 
 def conform(tool, trace):
