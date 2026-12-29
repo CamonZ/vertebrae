@@ -1,4 +1,5 @@
 import { phaseOf } from "../chat/chatSession";
+import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
 import type { LocalChatSessionIndexEntry } from "../bindings";
@@ -35,6 +36,21 @@ export function useSessionHistory(path?: string | null, visible = true) {
     },
     queryClient
   ).data;
+}
+
+/** Whether the locally stored chat index could be read. */
+export function useSessionCatalogLoad(visible = true) {
+  const { data, isError, isFetching, refetch } = useQuery(
+    { ...catalogOptions, subscribed: visible, select: ({ hydrated }) => hydrated },
+    queryClient
+  );
+  const failed = isError || data === false;
+
+  return {
+    isLoading: isFetching && !data,
+    isError: failed && !isFetching,
+    retry: useCallback(() => { if (failed) void refetch(); }, [failed, refetch]),
+  };
 }
 
 function mergeRemoteSession(existing: ChatSession, remote: ChatSession): ChatSession {

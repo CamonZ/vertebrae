@@ -39,6 +39,20 @@ async function loadCurrentProject(): Promise<CurrentProject> {
   }
 }
 
+/** The selected project as last cached, without asking the backend for it. */
+export function useCachedCurrentProject(): CurrentProject {
+  const scope = useSelectedProjectScope();
+  const project = useQuery<CurrentProject>(
+    {
+      queryKey: queryKeys.currentProject(scope),
+      queryFn: loadCurrentProject,
+      enabled: false,
+    },
+    queryClient
+  );
+  return project.data ?? EMPTY;
+}
+
 /**
  * Subscribes to the currently-loaded project. Concurrent shell consumers share
  * one command request, while later remounts can observe project changes.

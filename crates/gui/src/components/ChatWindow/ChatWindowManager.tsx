@@ -172,6 +172,7 @@ export function ChatWindowManager({
   const sidebar = useHistorySidebarModel({
     visible: panelOpen && layout.isMaximized && historyVisible && workspaceShown,
     projects: history.shownProjects,
+    isResolvingProject: history.isResolvingProject,
     sessionList,
     spawnOutlineToken,
     discoveredChildOutlines,
@@ -439,6 +440,8 @@ export function ChatWindowManager({
               activityBySessionId={activityBySessionId}
               thinkingIndicatorStyle={thinkingIndicatorStyle}
               projectWarning={history.projectGroupingWarning}
+              isLoadingProjects={history.isLoadingProjects}
+              onRetryProjects={history.retryProjects}
               onSelect={(sessionId) => { void selectHistorySessionForActivePane(sessionId); }}
               onSelectAgent={(sessionId, agent) => { void selectAgentThreadForActivePane(sessionId, agent); }}
               onSelectRun={(row) => { chatActions.openRunPane({ taskId: row.taskId, runId: row.id, ...(row.scope !== undefined ? { scope: row.scope } : {}) }); }}

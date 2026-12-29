@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useChatStore } from "../../stores/chatStore";
+import { useSessionCatalogLoad } from "../../query/localChatSessionQueries";
 import { useLocalChatProjectHistory } from "../../hooks/useLocalChatProjectHistory";
 import {
   filterLocalChatSessionGroups,
@@ -14,6 +15,8 @@ import {
 
 /** Load state of the shown projects' history read, for the sidebar. */
 export interface HistoryLoadState {
+  /** No answer yet, so an empty list is not known to be empty. */
+  isLoading: boolean;
   isError: boolean;
   isFetching: boolean;
   retry: () => void;
@@ -26,6 +29,7 @@ export interface HistoryLoadState {
 export function useHistorySidebarModel({
   visible,
   projects,
+  isResolvingProject = false,
   sessionList,
   spawnOutlineToken,
   discoveredChildOutlines,
@@ -33,6 +37,7 @@ export function useHistorySidebarModel({
 }: {
   visible: boolean;
   projects: readonly LocalChatSessionGroup[];
+  isResolvingProject?: boolean;
   sessionList: string[];
   /** Changes when an open session's agent tool calls change. */
   spawnOutlineToken: string;
@@ -55,6 +60,7 @@ export function useHistorySidebarModel({
     includeCompleted: showCompletedHistory,
   });
   const { excludedIds } = history;
+  const catalog = useSessionCatalogLoad(visible);
 
   const visibleHistoryProjects = useMemo(() => {
     const shown = (session: { id: string }) => !excludedIds.has(session.id);
@@ -176,13 +182,21 @@ export function useHistorySidebarModel({
     ]
   );
 
+  const isLoading = isResolvingProject || catalog.isLoading || history.isLoading;
+  const isError = catalog.isError || history.isError;
+  const { isFetching, retry: retryHistory } = history;
+  const { retry: retryCatalog } = catalog;
   const historyLoad: HistoryLoadState = useMemo(
     () => ({
-      isError: history.isError,
-      isFetching: history.isFetching,
-      retry: history.retry,
+      isLoading,
+      isError,
+      isFetching,
+      retry: () => {
+        retryCatalog();
+        retryHistory();
+      },
     }),
-    [history.isError, history.isFetching, history.retry]
+    [isLoading, isError, isFetching, retryCatalog, retryHistory]
   );
 
   return {

@@ -13,6 +13,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MarkdownContent } from "./MarkdownContent";
+import { readSessions } from "../../query/localChatSessionQueries";
 import { queryClient } from "../../query/queryClient";
 import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import type { Artifact } from "../../bindings";
@@ -191,7 +192,7 @@ it.each(["command", "transport"])(
   }
 );
 
-it("retires a pending save when the project switches", async () => {
+it("retires a pending save when the account changes", async () => {
   let resolve!: (value: unknown) => void;
   save.mockReturnValue(
     new Promise((done) => {
@@ -206,10 +207,7 @@ it("retires a pending save when the project switches", async () => {
   expect(
     queryClient.getQueryCache().getAll().map((query) => query.queryKey)
   ).toEqual([queryKeys.localChatSessions]);
-  expect(queryClient.getQueryData(queryKeys.localChatSessions)).toHaveProperty([
-    "sessions",
-    sessionId,
-  ]);
+  expect(readSessions()).not.toHaveProperty([sessionId]);
 });
 
 it.each(["~~~", "````"])(

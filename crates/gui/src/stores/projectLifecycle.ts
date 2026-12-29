@@ -29,6 +29,8 @@ export function resetProjectScopedStores(sameConnection = false, scope?: Project
     useNotificationStore.getState().resetDurableNotifications();
 
     useChatStore.getState().reset();
+    // The catalog holds the previous account's chats. Read it again.
+    void queryClient.resetQueries({ queryKey: queryKeys.localChatSessions });
   }
   useUIStore.getState().resetProjectScope(sameConnection);
   queryClient.removeQueries({ queryKey: queryKeys.github.root });

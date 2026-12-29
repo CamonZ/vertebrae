@@ -7,10 +7,10 @@ import { queryKeys } from "../query/queryKeys";
 import { applyCatalogEntries, readSessions } from "../query/localChatSessionQueries";
 import { hydrateLocalChatSessionIndex, summarizeLocalChatSession } from "../query/localChatPersistence";
 import {
+  getConnectionGeneration,
   getSelectedProjectScope,
-  isCurrentProjectScopeGeneration,
   siblingProjectScope,
-  useProjectScopeGeneration,
+  useConnectionGeneration,
   useSelectedProjectScope,
 } from "../stores/projectSelection";
 import { localChatSessionTaskId } from "../utils/localChatSessionGroups";
@@ -21,6 +21,8 @@ const GC_TIME_MS = 5 * 60 * 1000;
 export interface LocalChatProjectHistoryView {
   excludedIds: ReadonlySet<string>;
   completedIds: ReadonlySet<string>;
+  /** A shown project's history has not been read yet. */
+  isLoading: boolean;
   isError: boolean;
   isFetching: boolean;
   retry: () => void;
@@ -78,6 +80,7 @@ function union(sets: readonly ReadonlySet<string>[]): ReadonlySet<string> {
 function readsOf(results: UseQueryResult<ReadonlySet<string>>[]) {
   return {
     data: results.map((result) => result.data),
+    isLoading: results.some((result) => result.isPending),
     isError: results.some((result) => result.isError),
     isFetching: results.some((result) => result.isFetching),
   };
@@ -103,13 +106,13 @@ export function useLocalChatProjectHistory({
   projects, visible, includeCompleted,
 }: { projects: readonly HistoryProject[]; visible: boolean; includeCompleted: boolean }): LocalChatProjectHistoryView {
   const scope = useSelectedProjectScope();
-  const viewGeneration = useProjectScopeGeneration();
+  const connection = useConnectionGeneration();
   const keys = queryKeys.localChatProjectHistory;
 
   const cached = useQueries({
     queries: projects.map(({ projectId }) => ({
       queryKey: keys.cachedExclusions(siblingProjectScope(scope, projectId), projectId),
-      enabled: visible, staleTime: Infinity, gcTime: GC_TIME_MS,
+      enabled: visible, staleTime: Infinity, gcTime: GC_TIME_MS, networkMode: "always" as const,
       queryFn: async (): Promise<ReadonlySet<string>> => {
         const result = await commands.loadCachedLocalChatProjectExclusions(projectId);
         return result.status === "ok" ? new Set(result.data) : EMPTY_IDS;
@@ -122,7 +125,9 @@ export function useLocalChatProjectHistory({
     projects.map(({ projectId }) => ({
       queryKey: keys.read(siblingProjectScope(scope, projectId), projectId, completed),
       enabled: visible && (!completed || includeCompleted), staleTime: 0, gcTime: GC_TIME_MS,
-      queryFn: () => readProjectHistory(viewGeneration, projectId, completed),
+      // An offline read fails and offers a retry instead of waiting unseen.
+      networkMode: "always" as const,
+      queryFn: () => readProjectHistory(connection, projectId, completed),
     }));
   const active = useQueries({ queries: historyQueries(false), combine: readsOf }, queryClient);
   const full = useQueries({ queries: historyQueries(true), combine: readsOf }, queryClient);
@@ -184,17 +189,21 @@ export function useLocalChatProjectHistory({
   }, [keys, projects, scope, visible]);
 
   const shown = includeCompleted ? full : active;
-  return { excludedIds, completedIds, isError: shown.isError, isFetching: shown.isFetching, retry };
+  return { excludedIds, completedIds, isLoading: visible && shown.isLoading, isError: shown.isError, isFetching: shown.isFetching, retry };
 }
 
-async function readProjectHistory(viewGeneration: number, projectId: string, includeCompleted: boolean): Promise<ReadonlySet<string>> {
+/**
+ * A read outlives a switch to another project of the same account: returning to
+ * the project joins it, and its rows name their own project.
+ */
+async function readProjectHistory(connection: number, projectId: string, includeCompleted: boolean): Promise<ReadonlySet<string>> {
   await hydrateLocalChatSessionIndex();
   const before = readSessions();
   const result = await commands.loadLocalChatProjectHistory(projectId, includeCompleted);
   if (result.status !== "ok") throw new Error("Could not load project chat history");
-  if (isCurrentProjectScopeGeneration(viewGeneration)) {
-    const current = readSessions();
-    applyCatalogEntries(result.data.sessions.filter((s) => current[s.id] === before[s.id]).map((session) => ({ id: session.id, session })));
-  }
+  if (connection !== getConnectionGeneration()) throw new Error("The account changed while loading project chat history");
+
+  const current = readSessions();
+  applyCatalogEntries(result.data.sessions.filter((s) => current[s.id] === before[s.id]).map((session) => ({ id: session.id, session })));
   return new Set(result.data.excludedIds);
 }

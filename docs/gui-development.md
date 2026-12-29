@@ -217,6 +217,7 @@ bun run package:debug    # Same flow with debug sidecars and a debug GUI bundle
 bun run test             # Run tests once
 bun run test:watch       # Run tests in watch mode
 bun run test:coverage    # Run tests with coverage report
+bun run bench:project-switch # Time project switches to their first chat row
 
 # Code Quality
 bun run lint             # Run ESLint with the strict lint ratchet

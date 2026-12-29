@@ -31,6 +31,8 @@ export interface LocalChatMiniPanelProps {
   revealSession?: RevealedSession | null;
   deleteError: string | null;
   projectWarning: string | null;
+  isLoadingProjects?: boolean;
+  onRetryProjects?: () => void;
   excludedProviderThreadIds?: ReadonlySet<string>;
   nestedSessionIds?: ReadonlySet<string>;
   completedSessionIds?: ReadonlySet<string>;
@@ -95,6 +97,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   revealSession,
   deleteError,
   projectWarning,
+  isLoadingProjects = false,
+  onRetryProjects,
   excludedProviderThreadIds,
   nestedSessionIds,
   completedSessionIds,
@@ -184,10 +188,14 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
 
   const isLoading = statuses.some((status) => status.isLoading);
   const showsRuns = statuses.some((status) => status.runCount > 0 || status.isError);
-  const isEmpty = sessionItems.length === 0 && !showsRuns && !isLoading;
-
+  const isLoadingChats = !!historyLoad?.isLoading && !sessionItems.length;
   const hasSessions = projects.some((project) => project.sessions.length > 0);
   const totalHiddenCompleted = statuses.reduce((total, status) => total + status.hiddenCompletedCount, hiddenCompletedCount);
+  // Only a finished, successful read can say that a project has no chats.
+  const lacksProjects = projectWarning !== null && (allProjects || !projects.some((project) => project.projectId));
+  const isUnconfirmed = isLoadingChats || !!historyLoad?.isError || lacksProjects;
+  const isFilteredOut = totalHiddenCompleted > 0 || (hasSearchQuery && hasSessions);
+  const isEmpty = sessionItems.length === 0 && !showsRuns && !isLoading && (isFilteredOut || !isUnconfirmed);
   const chatsLabel = allProjects ? "All projects chats" : projects.length ? `${projects[0].label} chats` : "Project chats";
 
   return (
@@ -227,9 +235,15 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
 
         <div data-testid="local-chat-history-drawer" className="hc-mini-history-body">
           {deleteError && <div role="alert" className="hc-mini-history-error">{deleteError}</div>}
-          {projectWarning && <div role="alert" className="hc-mini-history-error">{projectWarning}</div>}
+          {projectWarning &&
+            (onRetryProjects ? (
+              <RetryAlert message={projectWarning} buttonLabel="Retry saved projects" disabled={isLoadingProjects} onRetry={onRetryProjects} />
+            ) : (
+              <div role="alert" className="hc-mini-history-error">{projectWarning}</div>
+            ))}
           {historyLoad?.isError && <RetryAlert message="Could not refresh chat history." buttonLabel="Retry chat history" disabled={historyLoad.isFetching} onRetry={historyLoad.retry} />}
-          {isLoading && (!allProjects || !sessionItems.length) && <div role="status" className="hc-mini-history-empty">Loading run history…</div>}
+          {isLoadingChats && !isEmpty && <div role="status" className="hc-mini-history-empty">Loading chat history…</div>}
+          {isLoading && !isLoadingChats && (!allProjects || !sessionItems.length) && <div role="status" className="hc-mini-history-empty">Loading run history…</div>}
 
           {isEmpty && (
             <div className="hc-mini-history-empty" data-testid={hasSearchQuery && hasSessions ? "local-chat-history-no-results" : "local-chat-history-empty"} role="status" aria-live="polite">
