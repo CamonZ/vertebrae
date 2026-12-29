@@ -219,6 +219,24 @@ first build needs network access to crates.io. `scripts/validate.sh rust-coverag
 runs the property tests of every crate but the GUI's, which `rust-checks` runs with
 the rest of the GUI lib tests.
 
+### Dictation
+
+`forge test -p vertebrae-dictation` needs no microphone. `tests/sequences.rs`
+compares random command sequences with a reference machine; add a shrunk failure
+to its `REGRESSIONS`. `tests/conversion.rs` compares converted tones with their
+exact 16 kHz mono form, to within 0.001 of full scale below 6.5 kHz, and requires
+bit-identical output for every way of splitting the input into chunks. Its
+`ReplayMicrophone`, in the crate's `test-support` feature, plays a WAV file or
+synthetic samples at the capture boundary, in real time or as fast as possible.
+Use it to test a recognizer too.
+
+The macOS device itself needs a manual check, which records for two seconds, keeps
+no audio and may ask for access:
+
+```bash
+forge test -p vertebrae-dictation --lib -- --ignored default_microphone
+```
+
 ### Code Coverage
 
 Requires Forge, cargo-llvm-cov, and the llvm-tools-preview Rust component.
@@ -1246,6 +1264,11 @@ cache loss and a background pass that a newer edit overtakes. Run
 `python3 verification/catalog-outbox/check.py` for the model, its negative
 controls and the committed traces, and add `--conform` to record and check
 production runs instead.
+
+The [dictation model](../verification/dictation/README.md) checks two sessions
+and two drafts with late, repeated and reordered results. Run
+`python3 verification/dictation/check.py` for the model, its negative controls
+and the rejected traces, and add `--conform` to record and check production runs.
 
 The [project cache models](../crates/gui/src/query/model/README.md) check
 project switches, delayed replies, live events and reconnects against the
