@@ -39,6 +39,10 @@ pub const COMPONENT_ORDER: [ComponentSpec; 4] = [
 ];
 
 pub const MANIFEST_SCHEMA: u32 = 2;
+/// The Ed25519 keys that may sign a component manifest, in the encoding of the
+/// `VTB_UPDATE_PUBLIC_KEY` release variable. The key a manifest carries only
+/// selects one of these. `docs/update-recovery.md` says how to rotate them.
+pub const TRUSTED_MANIFEST_KEYS: &[&str] = &["KKqJ+1xOHdrBxKHDeJwGCsRKHTXYL94sniRAkKdSwxo="];
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const GUI_COMPONENT_KEY: &str = "gui";
 /// Signed component holding the target daemon's [`DaemonRelease`] document.
@@ -132,6 +136,34 @@ pub struct ArtifactManifest {
     pub size: u64,
     pub signature: String,
     pub public_key: String,
+}
+
+/// The release a manifest must describe and the keys that may have signed it.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpectedRelease<'a> {
+    pub channel: &'a str,
+    pub version: &'a str,
+    pub build: Option<&'a str>,
+    pub target_triple: &'a str,
+    pub trusted_keys: &'a [&'a str],
+}
+
+impl<'a> ExpectedRelease<'a> {
+    /// Expect a release signed by one of [`TRUSTED_MANIFEST_KEYS`].
+    pub fn new(
+        channel: &'a str,
+        version: &'a str,
+        build: Option<&'a str>,
+        target_triple: &'a str,
+    ) -> Self {
+        Self {
+            channel,
+            version,
+            build,
+            target_triple,
+            trusted_keys: TRUSTED_MANIFEST_KEYS,
+        }
+    }
 }
 
 pub fn manifest_url(channel: &str, target_triple: &str) -> Result<String, InstallerError> {
@@ -256,14 +288,10 @@ pub fn mark_components(
 }
 
 pub fn validate_preflight(
-    channel: &str,
-    version: &str,
-    expected_build: Option<&str>,
-    target_triple: &str,
+    expected: &ExpectedRelease<'_>,
     manifest: &ReleaseManifest,
 ) -> Result<(), InstallerError> {
-    let required_space =
-        validate_manifest(channel, version, expected_build, target_triple, manifest)?;
+    let required_space = validate_manifest(expected, manifest)?;
     for spec in COMPONENT_ORDER {
         if !is_managed_or_absent(spec.binary_name)? {
             return Err(InstallerError::Update {
@@ -287,13 +315,19 @@ pub fn validate_preflight(
     Ok(())
 }
 
+/// Authenticate a manifest against the trusted keys and check that it describes
+/// the expected release. Returns the disk space the release needs.
 pub fn validate_manifest(
-    channel: &str,
-    version: &str,
-    expected_build: Option<&str>,
-    target_triple: &str,
+    expected: &ExpectedRelease<'_>,
     manifest: &ReleaseManifest,
 ) -> Result<u64, InstallerError> {
+    let ExpectedRelease {
+        channel,
+        version,
+        build: expected_build,
+        target_triple,
+        trusted_keys,
+    } = *expected;
     if manifest.schema != MANIFEST_SCHEMA {
         return Err(InstallerError::Update {
             reason: format!("Unsupported component manifest schema {}", manifest.schema),
@@ -304,7 +338,7 @@ pub fn validate_manifest(
             reason: "Selected update channel does not match the signed manifest".to_string(),
         });
     }
-    verify_manifest_signature(manifest)?;
+    verify_manifest_signature(manifest, trusted_keys)?;
     let names = COMPONENT_ORDER
         .iter()
         .map(|spec| spec.manifest_key)
@@ -404,7 +438,21 @@ pub fn validate_artifact_metadata(
     Ok(())
 }
 
-pub fn verify_manifest_signature(manifest: &ReleaseManifest) -> Result<(), InstallerError> {
+/// Verify that one of `trusted_keys` signed the manifest. A valid signature by
+/// any other key, including the one the manifest carries, is rejected.
+pub fn verify_manifest_signature(
+    manifest: &ReleaseManifest,
+    trusted_keys: &[&str],
+) -> Result<(), InstallerError> {
+    let signer = decode_public_key(&manifest.public_key)?;
+    if !trusted_keys
+        .iter()
+        .any(|trusted| decode_public_key(trusted).is_ok_and(|trusted| trusted == signer))
+    {
+        return Err(InstallerError::Update {
+            reason: "The component manifest is not signed by a trusted key".to_string(),
+        });
+    }
     verify_signature(
         &manifest.public_key,
         &manifest_signature_payload(manifest),
@@ -441,6 +489,8 @@ pub fn manifest_signature_payload(manifest: &ReleaseManifest) -> String {
     .to_string()
 }
 
+/// Verify downloaded bytes against their entry in a manifest that already
+/// passed [`validate_manifest`], which is what makes the entry's key trusted.
 pub fn verify_artifact(
     component: &str,
     artifact: &ArtifactManifest,
@@ -636,6 +686,71 @@ mod tests {
 
     const TEST_TARGET: &str = "aarch64-apple-darwin";
 
+    fn encoded_key(signing_key: &SigningKey) -> String {
+        base64::engine::general_purpose::STANDARD.encode(signing_key.verifying_key().as_bytes())
+    }
+
+    fn fixture_release<'a>(trusted_keys: &'a [&'a str]) -> ExpectedRelease<'a> {
+        ExpectedRelease {
+            trusted_keys,
+            ..ExpectedRelease::new("release", "1.2.3", Some("build-7"), TEST_TARGET)
+        }
+    }
+
+    #[test]
+    fn a_validly_self_signed_manifest_from_an_untrusted_key_is_rejected() {
+        let attacker = SigningKey::from_bytes(&[7; 32]);
+        let manifest = fixture_manifest(&attacker);
+        let attacker_key = encoded_key(&attacker);
+        validate_manifest(&fixture_release(&[&attacker_key]), &manifest)
+            .expect("only the signer is wrong with this manifest");
+
+        let pinned = ExpectedRelease::new("release", "1.2.3", Some("build-7"), TEST_TARGET);
+        let error = validate_manifest(&pinned, &manifest)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not signed by a trusted key"), "{error}");
+        assert!(validate_preflight(&pinned, &manifest).is_err());
+
+        // Naming the trusted key does not help without its signature.
+        let mut impostor = manifest;
+        impostor.public_key = TRUSTED_MANIFEST_KEYS[0].to_string();
+        for artifact in impostor.components.values_mut() {
+            artifact.public_key = TRUSTED_MANIFEST_KEYS[0].to_string();
+        }
+        sign_manifest(&mut impostor, &attacker);
+        let error = validate_manifest(&pinned, &impostor)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("signature verification failed"), "{error}");
+    }
+
+    #[test]
+    fn a_published_manifest_passes_with_the_pinned_keys() {
+        let manifest: ReleaseManifest =
+            serde_json::from_str(include_str!("../tests/fixtures/published-manifest.json"))
+                .unwrap();
+        let expected =
+            ExpectedRelease::new("master", "0.1.0-build.577", Some("ab12f042"), TEST_TARGET);
+        validate_manifest(&expected, &manifest).unwrap();
+        for key in TRUSTED_MANIFEST_KEYS {
+            VerifyingKey::from_bytes(&decode_public_key(key).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn every_trusted_key_is_accepted_during_a_rotation() {
+        let [old, new] = [7, 8].map(|seed| SigningKey::from_bytes(&[seed; 32]));
+        let [old_key, new_key] = [&old, &new].map(encoded_key);
+        let both = [old_key.as_str(), new_key.as_str()];
+        for signer in [&old, &new] {
+            validate_manifest(&fixture_release(&both), &fixture_manifest(signer)).unwrap();
+        }
+        let retired = fixture_release(&both[1..]);
+        assert!(validate_manifest(&retired, &fixture_manifest(&old)).is_err());
+        assert!(validate_manifest(&fixture_release(&[]), &fixture_manifest(&new)).is_err());
+    }
+
     fn daemon_release_bytes(version: &str, build: &str) -> Vec<u8> {
         serde_json::to_vec(&DaemonRelease::current(crate::ReleaseIdentity {
             version: version.to_string(),
@@ -673,8 +788,9 @@ mod tests {
     fn daemon_release_metadata_must_be_present_signed_and_for_this_release() {
         let key = SigningKey::from_bytes(&[7; 32]);
         let manifest = fixture_manifest(&key);
+        let trusted_key = encoded_key(&key);
         let validate = |manifest: &ReleaseManifest| {
-            validate_manifest("release", "1.2.3", Some("build-7"), TEST_TARGET, manifest)
+            validate_manifest(&fixture_release(&[&trusted_key]), manifest)
         };
         let bytes = daemon_release_bytes("1.2.3", "build-7");
         validate(&manifest).unwrap();
@@ -724,8 +840,7 @@ mod tests {
     }
 
     fn fixture_manifest(signing_key: &SigningKey) -> ReleaseManifest {
-        let public_key = base64::engine::general_purpose::STANDARD
-            .encode(signing_key.verifying_key().as_bytes());
+        let public_key = encoded_key(signing_key);
         let mut components = BTreeMap::new();
         let daemon_release = daemon_release_bytes("1.2.3", "build-7");
         for spec in
@@ -781,7 +896,7 @@ mod tests {
     fn signed_manifest_and_artifacts_verify_and_reject_tampering() {
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let manifest = fixture_manifest(&signing_key);
-        let space = validate_manifest("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest)
+        let space = validate_manifest(&fixture_release(&[&encoded_key(&signing_key)]), &manifest)
             .expect("valid manifest");
         assert!(space > MIN_FREE_SPACE);
         verify_artifact("cli", &manifest.components["cli"], b"cli").expect("valid cli");
@@ -790,7 +905,7 @@ mod tests {
         let mut bad_sig = manifest.clone();
         bad_sig.signature = base64::engine::general_purpose::STANDARD.encode([0; 64]);
         assert!(
-            validate_manifest("release", "1.2.3", Some("build-7"), TEST_TARGET, &bad_sig).is_err()
+            validate_manifest(&fixture_release(&[&encoded_key(&signing_key)]), &bad_sig).is_err()
         );
     }
 
@@ -800,7 +915,7 @@ mod tests {
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let manifest = fixture_manifest(&signing_key);
         assert!(
-            validate_preflight("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest).is_ok()
+            validate_preflight(&fixture_release(&[&encoded_key(&signing_key)]), &manifest).is_ok()
         );
         for (component, bytes) in [
             ("cli", b"cli".as_slice()),
@@ -820,8 +935,7 @@ mod tests {
         let mut manifest = fixture_manifest(&signing_key);
         manifest.components.get_mut("daemon").unwrap().target = "wrong-target".to_string();
         assert!(
-            validate_preflight("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest)
-                .is_err()
+            validate_preflight(&fixture_release(&[&encoded_key(&signing_key)]), &manifest).is_err()
         );
 
         let mut manifest = fixture_manifest(&signing_key);
@@ -849,8 +963,7 @@ mod tests {
         manifest.signature = base64::engine::general_purpose::STANDARD.encode([0; 64]);
 
         assert!(
-            validate_preflight("release", "1.2.3", Some("build-7"), TEST_TARGET, &manifest)
-                .is_err()
+            validate_preflight(&fixture_release(&[&encoded_key(&signing_key)]), &manifest).is_err()
         );
     }
 

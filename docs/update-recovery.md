@@ -85,10 +85,41 @@ fixed remotely, so they must never be offered such a release:
   bridge either. Its user has to **install the current app by hand once**. On
   first start that app installs its own daemon, which migrates the store.
 
+## Trusted signing keys
+
+The updater accepts a component manifest only when one of the Ed25519 keys in
+`TRUSTED_MANIFEST_KEYS` (`crates/installer/src/manifest.rs`) signed it. The key
+inside the manifest only selects one of them. Both channels sign with the same
+key: the `VTB_UPDATE_PRIVATE_KEY` secret and `VTB_UPDATE_PUBLIC_KEY` variable of
+the `master` and `release` GitHub environments. The app bundle has a separate
+Tauri key, which this section does not cover.
+
+An installed app trusts only the keys it was built with. If the publisher signs
+with a key that app does not have, it refuses every update. To rotate:
+
+1. Generate the new key pair. Add its public key to `TRUSTED_MANIFEST_KEYS` and
+   keep the old one. Do not change the GitHub environments yet.
+2. Publish that release on both channels, signed with the old key. It is the
+   bridge: every app that installs it trusts both keys.
+3. Before the first release signed with the new key, move the updater and the
+   publisher to a new pointer version, as was done for `v3`. Leave the old
+   pointers on the bridge and keep its files. An app that skipped the bridge
+   then installs it first. Without this step such an app needs a manual install.
+4. Replace the secret and the variable in both environments together. The
+   publisher refuses a pair that does not match.
+5. Remove the old key from the list in a later release, and replace
+   `crates/installer/tests/fixtures/published-manifest.json` with a manifest
+   signed by the new key.
+
+If the old private key leaked, whoever has it can sign for every app that still
+trusts it, so skip the overlap: publish an app that trusts only the new key and
+have users **install it by hand**. Installed apps cannot be told to distrust a
+key.
+
 ## Limits
 
-- The manifest is verified with the public key it carries, as before.
-  Authenticity of the app itself comes from the key built into it.
+- Updaters from before the keys were pinned accept a manifest signed by any key
+  it carries. They cannot be fixed remotely.
 - A detached daemon that no service manager owns is not replaced by an update.
   The check after the restart reports it.
 - An update that failed, and whose previous daemon predates `release-info`, is

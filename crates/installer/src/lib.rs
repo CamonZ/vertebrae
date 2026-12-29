@@ -45,15 +45,15 @@ pub use error::InstallerError;
 pub use installation::{installation_id, installation_id_in};
 pub use manifest::{
     ArtifactManifest, COMPONENT_ORDER, ComponentSpec, DAEMON_PROGRESS, DAEMON_RELEASE_KEY,
-    GUI_COMPONENT_KEY, GUI_PROGRESS, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES, MIN_FREE_SPACE,
-    ReleaseManifest, UPDATE_CHANNEL_BASE, UpdateComponentResult, UpdateComponentState,
-    UpdateTransactionResult, UpdateTransactionState, artifact_bytes_changed, decode_public_key,
-    empty_result, failed_result, gui_manifest_url, held_result, is_managed_component_active,
-    is_managed_or_absent, make_staging_dir, managed_daemon_artifact_changed,
-    manifest_signature_payload, manifest_url, mark_components, remove_staging_dir,
-    require_explicit_approval, signature_payload, validate_artifact_metadata, validate_manifest,
-    validate_preflight, verify_artifact, verify_daemon_release, verify_managed_component_links,
-    verify_manifest_signature, verify_signature,
+    ExpectedRelease, GUI_COMPONENT_KEY, GUI_PROGRESS, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES,
+    MIN_FREE_SPACE, ReleaseManifest, TRUSTED_MANIFEST_KEYS, UPDATE_CHANNEL_BASE,
+    UpdateComponentResult, UpdateComponentState, UpdateTransactionResult, UpdateTransactionState,
+    artifact_bytes_changed, decode_public_key, empty_result, failed_result, gui_manifest_url,
+    held_result, is_managed_component_active, is_managed_or_absent, make_staging_dir,
+    managed_daemon_artifact_changed, manifest_signature_payload, manifest_url, mark_components,
+    remove_staging_dir, require_explicit_approval, signature_payload, validate_artifact_metadata,
+    validate_manifest, validate_preflight, verify_artifact, verify_daemon_release,
+    verify_managed_component_links, verify_manifest_signature, verify_signature,
 };
 pub use paths::{
     bin_dir, bin_dir_in, checkout_enrollment_dir, data_bin_dir, data_dir,
