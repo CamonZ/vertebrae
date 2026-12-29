@@ -42,7 +42,7 @@ function Discussions({ threads, anchorError = null, reopen: onReopen = () => {},
     select: vi.fn(), discuss: vi.fn(async () => true),
     attach: vi.fn(), reopen, send: vi.fn(), cancel: vi.fn(), deleteDiscussion: vi.fn(async () => {}),
     attachThread: vi.fn(),
-    draft: () => EMPTY_DISCUSSION_DRAFT, setDraft: vi.fn(),
+    draft: () => EMPTY_DISCUSSION_DRAFT, setDraft: vi.fn(), subscribeDrafts: () => () => {},
     link: vi.fn(async () => {}), unlink: vi.fn(), focusTaken: () => { setFocusRequest(null); },
     toggleCollapsed: (id) => { setCollapsed((c) => { const n = new Set(c); if (!n.delete(id)) n.add(id); return n; }); },
   }), [threads, activeId, collapsed, focusRequest, anchorError, reopen]);

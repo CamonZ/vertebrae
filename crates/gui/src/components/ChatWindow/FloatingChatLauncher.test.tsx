@@ -4,8 +4,8 @@ import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { CommentEditor } from "../thread/toolChange/CommentEditor";
+import { unplacedDraft } from "../../dictation/drafts";
 import { FloatingChatLauncher } from "./FloatingChatLauncher";
 import { TOGGLE_CHAT_SHORTCUT, presentChatShortcut, shortcutText } from "./chatShortcuts";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
@@ -22,11 +22,11 @@ vi.mock("../../bindings", () => ({
 const COMMAND_J = { key: "j", code: "KeyJ", metaKey: true };
 const OPTION = { key: "Alt", code: "AltLeft", altKey: true };
 
+const comment = unplacedDraft({ id: "chat", chatId: null }, "comment");
 function CommentHarness() {
-  const [draft, setDraft] = useState("");
   return (
     <CommentEditor
-      label="Comment" value={draft} onChange={setDraft} submitLabel="Comment" testIdPrefix="comment"
+      label="Comment" draft={comment} submitLabel="Comment" testIdPrefix="comment"
       onSubmit={() => {}} onCancel={() => {}}
     />
   );

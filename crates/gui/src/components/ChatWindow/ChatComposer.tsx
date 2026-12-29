@@ -21,7 +21,8 @@ import {
 import { Dropdown } from "../molecules/Dropdown";
 import { Select } from "../atoms/Select";
 import { permissionModeOptions } from "./permissionModeOptions";
-import { useComposerDictation } from "../../dictation/useComposerDictation";
+import { useDraftDictation } from "../../dictation/useDraftDictation";
+import { messageDraft } from "../../dictation/drafts";
 import { DictationButton, DictationNotice } from "./DictationControls";
 import { LiveDictationStage } from "./DictationStage";
 
@@ -168,7 +169,7 @@ export function ChatComposer(props: ChatComposerProps) {
     modelSettingsHandle,
   } = props;
 
-  const dictation = useComposerDictation(session.id, inputRef);
+  const dictation = useDraftDictation(messageDraft(session.id), inputRef);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const modelSettingsRef = useRef<HTMLDivElement | null>(null);
   const modelSettingsTriggerRef = useRef<HTMLButtonElement | null>(null);

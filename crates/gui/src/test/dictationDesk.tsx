@@ -101,7 +101,7 @@ export function openDesk(drafts: Record<string, string>) {
 export async function closeDesk() {
   cleanup();
   const { session } = useDictationStore.getState();
-  if (session) cancelDictation(session.chatId);
+  if (session) cancelDictation(session.draftId);
   await settle();
   useDictationStore.setState(useDictationStore.getInitialState(), true);
   useUIStore.setState(useUIStore.getInitialState(), true);

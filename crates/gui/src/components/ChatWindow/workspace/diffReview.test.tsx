@@ -133,7 +133,7 @@ describe("Diff keyboard cursor and gap expansion", () => {
     canAsk: true, select: vi.fn(), discuss: vi.fn(() => Promise.resolve(true)),
     attach: vi.fn(), reopen: vi.fn(), send: vi.fn(), cancel: vi.fn(), deleteDiscussion: vi.fn(async () => {}),
     toggleCollapsed: vi.fn(), focusTaken: vi.fn(), attachThread: vi.fn(), draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
-    setDraft: vi.fn(), link: vi.fn(async () => {}), unlink: vi.fn(async () => {}),
+    setDraft: vi.fn(), subscribeDrafts: vi.fn(() => () => {}), link: vi.fn(async () => {}), unlink: vi.fn(async () => {}),
   } satisfies DiscussionActions;
   const writeText = vi.fn(() => Promise.resolve());
   const onExit = vi.fn();

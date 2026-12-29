@@ -302,6 +302,7 @@ export function SelectionDiscussionProvider({
       focusTaken: (id) => { setFocusRequest((current) => (current === id ? null : current)); },
       draft: (id) => controller.draft(id),
       setDraft: (id, draft) => { controller.setDraft(id, draft); },
+      subscribeDrafts: controller.subscribeDrafts,
     }),
     [
       controller, send, cancel, deleteDiscussion, reportCatalogError, canAsk, canAskFullFile,

@@ -8,6 +8,8 @@ import {
 } from "react";
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { errorMessage } from "../../../query/commandResult";
+import { codeDraft, DraftOwnerContext } from "../../../dictation/drafts";
+import { dictateSelection } from "../../../dictation/useDraftDictation";
 import {
   DiffCommentThread,
   type ReviewAnnotation,
@@ -46,6 +48,7 @@ export function useFullFileDiscussion(
   onNavigate?: (line: number) => void
 ) {
   const discussion = useContext(SelectionDiscussionContext);
+  const owner = useContext(DraftOwnerContext);
   const focus = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<
     SelectedLineRange | null | undefined
@@ -132,6 +135,12 @@ export function useFullFileDiscussion(
     const anchor = anchorFor(next);
     if (anchor) discussion?.select(anchor);
   };
+  const dictateOn = (next: SelectedLineRange) => {
+    if (pending.current) return null;
+    openDraft(next);
+    const anchor = anchorFor(next);
+    return anchor && codeDraft(owner, anchor);
+  };
   const closeDraft = () => {
     setDraft(null);
     focus.current?.focus({ preventScroll: true });
@@ -145,8 +154,9 @@ export function useFullFileDiscussion(
     void discussion
       .discuss(anchor, question)
       .then((started) => {
-        if (started)
-          setDraft((current) => (current === draft ? null : current));
+        if (!started) return;
+        codeDraft(owner, anchor).clear();
+        setDraft((current) => (current === draft ? null : current));
       })
       .catch((error: unknown) => { setSubmitError(errorMessage(error)); })
       .finally(() => {
@@ -154,7 +164,17 @@ export function useFullFileDiscussion(
       });
   };
 
+  const draftAnchor = draft && anchorFor(draft);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      enabled &&
+      range &&
+      event.target === event.currentTarget &&
+      dictateSelection(event.nativeEvent, () => dictateOn(range))
+    ) {
+      event.stopPropagation();
+      return;
+    }
     if (
       !enabled ||
       event.nativeEvent.isComposing ||
@@ -233,6 +253,7 @@ export function useFullFileDiscussion(
       <div className="full-file-discussion">
         <DiffCommentThread
           annotation={metadata}
+          commentDraft={draftAnchor && codeDraft(owner, draftAnchor)}
           onDiscussDraft={submit}
           onCancelDraft={closeDraft}
           onDiscussionClosed={() =>

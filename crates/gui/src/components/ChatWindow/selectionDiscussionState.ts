@@ -72,6 +72,8 @@ export interface DiscussionActions {
   /** A thread's unsent question, kept while it is closed. */
   draft(id: string): DiscussionDraft;
   setDraft(id: string, draft: DiscussionDraft): void;
+  /** Hears every change of a draft, also from another place that shows it. */
+  subscribeDrafts: (listener: () => void) => () => void;
 }
 
 /** Presentation-only state, kept per thread while the pane is open. */

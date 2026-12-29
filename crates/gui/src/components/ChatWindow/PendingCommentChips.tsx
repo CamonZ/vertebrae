@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { PANE_ENTRY_SELECTOR, PANE_STOP_SELECTOR } from "../../panes/paneAttributes";
+import { DraftOwnerContext, editDraft } from "../../dictation/drafts";
 import type { PendingComment } from "./assistantTextComments";
 import { useCommentCardAnchor } from "./useCommentCardAnchor";
 import { useCommentPins, type OpenCommentRequest } from "./useCommentPins";
@@ -49,7 +50,7 @@ export function PendingCommentChips({
   transcriptOf,
   onEmptied,
 }: PendingCommentChipsProps) {
-  const [editingCommentBody, setEditingCommentBody] = useState("");
+  const owner = useContext(DraftOwnerContext);
   const [chipFocusIndex, setChipFocusIndex] = useState<number | null>(null);
   const [keyboardChipId, setKeyboardChipId] = useState<string | null>(null);
   const chipRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -121,7 +122,6 @@ export function PendingCommentChips({
     setPinnedCommentId(comment.id);
     setActiveCommentId(comment.id);
     setEditingCommentId(comment.id);
-    setEditingCommentBody(comment.body);
   };
   const stopEditing = (index: number) => {
     setEditingCommentId(null);
@@ -129,16 +129,23 @@ export function PendingCommentChips({
     focusChipNextFrame(index);
   };
   const saveEditedComment = (comment: PendingComment) => {
-    const body = editingCommentBody.trim();
+    const draft = editDraft(owner, comment);
+    const body = draft.read()?.trim() ?? "";
     if (!body && !isAttachment(comment)) return;
 
+    draft.clear();
     onUpdateComment?.(comment.id, body);
     setEditingCommentId(null);
   };
 
-  const removeFromKeyboard = (index: number) => {
+  const removeAt = (index: number) => {
     const comment = pendingComments.at(index);
-    if (comment) onRemoveComment?.(comment.id);
+    if (!comment) return;
+    editDraft(owner, comment).clear();
+    onRemoveComment?.(comment.id);
+  };
+  const removeFromKeyboard = (index: number) => {
+    removeAt(index);
     closeCommentPopover();
     if (pendingComments.length === 1) {
       onEmptied();
@@ -239,8 +246,7 @@ export function PendingCommentChips({
     },
     edit: startEditing,
     remove: (index) => {
-      const comment = pendingComments.at(index);
-      if (comment) onRemoveComment?.(comment.id);
+      removeAt(index);
       closeCommentPopover();
       setChipFocusIndex(
         Math.max(0, Math.min(index, pendingComments.length - 2))
@@ -282,8 +288,7 @@ export function PendingCommentChips({
             edit={
               editing
                 ? {
-                    body: editingCommentBody,
-                    setBody: setEditingCommentBody,
+                    draft: editDraft(owner, comment),
                     save: () => {
                       saveEditedComment(comment);
                     },

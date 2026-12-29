@@ -41,6 +41,12 @@
 [data-staged] textarea::placeholder {
   color: transparent;
 }
+/* For a comment: three lines at most over the same landscape. */
+.hc-dictation-stage[data-compact] {
+  --dictation-lines: 3;
+  min-height: 112px;
+  padding: var(--s-2) var(--s-3) 76px;
+}
 .hc-dictation-canvas {
   position: absolute;
   inset: 0;
@@ -49,12 +55,12 @@
   border-radius: var(--radius-lg);
   pointer-events: none;
 }
-/* Five lines at most. Aligned to the end, so the latest words stay visible. */
+/* Five lines at most, or fewer in a compact stage. Aligned to the end, so the latest words stay visible. */
 .hc-dictation-words {
   position: relative;
   display: flex;
   min-height: var(--spacing-6);
-  max-height: calc(5 * var(--spacing-6));
+  max-height: calc(var(--dictation-lines, 5) * var(--spacing-6));
   align-items: flex-end;
   /* Room for the time. */
   margin-right: 72px;
@@ -175,4 +181,49 @@
 .hc-dictation-meter:is([aria-valuenow="4"], [aria-valuenow="5"]) > span:nth-child(4),
 .hc-dictation-meter[aria-valuenow="5"] > span:nth-child(5) {
   background: var(--color-accent);
+}
+
+/* Dictation in a comment editor. These are also outside the chat panel. */
+.comment-dictation .hc-dictation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1h);
+  padding: var(--s-2);
+  color: var(--color-fg-mute);
+  font: 400 var(--text-secondary) / 1.45 var(--font-sans);
+}
+.comment-dictation .hc-dictation[data-tone="warn"] {
+  color: var(--color-warn);
+}
+.comment-dictation .hc-composer-notice-dot {
+  display: none;
+}
+.comment-dictation .hc-dictation-problem {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.comment-dictate[aria-pressed] {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-fg-mute);
+  cursor: pointer;
+}
+.comment-dictate[aria-pressed]:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-fg);
+}
+.comment-dictate[aria-pressed="true"] {
+  color: var(--color-accent);
+}
+.comment-dictate[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.35;
 }

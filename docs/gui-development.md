@@ -478,27 +478,40 @@ Remember the draft in which a session was started and insert its `final` text
 there, whichever chat is on screen. Never send it. `verification/dictation`
 models this contract.
 
-`src/dictation/` does this for the chat composer:
+`src/dictation/` does this for the chat composer and every comment editor:
 
 - `dictation.ts` runs the one session, keeps the place of its transcript while
-  the draft is edited, and writes the transcript to the draft in `uiStore`. It has
-  no access to sending or steering. `draftEdit.ts` holds the text arithmetic.
+  the draft is edited, and writes the transcript to its `Draft`. It has no access
+  to sending, steering or submitting. `draftEdit.ts` holds the text arithmetic.
+- `drafts.ts` names every text that can be dictated into: a chat's message, a
+  comment on a passage or on code lines, the edit of a pending comment, a question
+  in a discussion, and a GitHub comment or reply. A session belongs to one draft,
+  so two editors in the same chat never get each other's words. Comments and edits
+  stay in memory when their editor closes and return when the same passage, lines
+  or comment is opened again. Submitting clears them and cancels a dictation into them.
 - Text typed at the captured caret stays before the transcript. A captured
   selection is replaced unless the user edited inside it, in which case the
   transcript follows their text. Nothing is inserted while an input method is composing.
-- Leaving a chat or hiding the panel stops the recording, so the microphone is
+- Leaving a chat, closing a comment editor or hiding the panel stops the recording, so the microphone is
   never open out of sight, and the transcript still reaches the original draft.
   Closing the tab, deleting the chat and Escape cancel instead.
 - `ChatWindow/DictationStage.tsx` shows the time, the words so far, Cancel and Stop
-  inside the composer. `dictation.css` keeps their places in every phase, so the
+  inside the composer. `ChatWindow/CommentDictation.tsx` shows a lower one, and the
+  microphone button, in comment editors. `dictation.css` keeps their places in every phase, so the
   clock and "Transcribing…" never wrap the words again or move the draft.
-- `useComposerDictation.ts` connects the message box and its keys.
-  `DICTATE_SHORTCUT` (⌃⇧D) records while held. It has no ⌘ because macOS does not
-  report the release of other keys while ⌘ is down.
+- `useDraftDictation.ts` connects a text box and its keys. `DICTATE_SHORTCUT` (⌃⇧D)
+  records while held. On a selected passage or on diff lines, `dictateSelection`
+  opens their comment editor and records into it, unless an editable field has
+  focus. The release counts even before the editor is shown. Escape cancels the
+  recording first and closes the editor only when pressed again. The shortcut has
+  no ⌘ because macOS does not report the release of other keys while ⌘ is down.
 
 `src/test/dictationDesk.tsx` drives the real composer with simulated session events.
 `dictation.property.test.tsx` compares random sequences of edits, tab changes,
 cancellations and late results with drafts spliced by the test.
+`src/test/commentDesk.tsx` and `comments.property.test.tsx` do the same for several
+comment editors that open, close and submit. `comments.test.tsx` and
+`codeComments.test.tsx` select passages and lines in the real views.
 
 The microphone is requested only after a start and is released before
 `stopDictation` or `cancelDictation` returns. A page reload and closing the

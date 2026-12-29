@@ -346,6 +346,7 @@ export class SelectionDiscussions {
   private state: DiscussionState = { selection: null, threads: [], activeId: null };
   private anchors: readonly ThreadAnchor[] = [];
   private drafts = new Map<string, DiscussionDraft>();
+  private readonly draftListeners = new Set<() => void>();
   private listeners = new Set<() => void>();
 
   subscribe = (listener: () => void) => {
@@ -441,9 +442,17 @@ export class SelectionDiscussions {
     return this.drafts.get(id) ?? EMPTY_DISCUSSION_DRAFT;
   }
 
+  readonly subscribeDrafts = (listener: () => void) => {
+    this.draftListeners.add(listener);
+    return () => { this.draftListeners.delete(listener); };
+  };
+
   setDraft(id: string, draft: DiscussionDraft) {
+    // A transcript can arrive after its discussion was deleted.
+    if (!this.thread(id)) return;
     if (draft.question || draft.comments.length) this.drafts.set(id, draft);
     else this.drafts.delete(id);
+    for (const listener of this.draftListeners) listener();
   }
 
   thread(id: string): SelectionThread | undefined {

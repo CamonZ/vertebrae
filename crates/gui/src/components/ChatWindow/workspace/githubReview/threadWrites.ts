@@ -200,6 +200,8 @@ const isEmptySlot = (s: WriteSlot) =>
   s.failure === null && s.refused.length === 0 && s.unlinked === null;
 
 export class ThreadWrites {
+  /** Two chats can write to the same threads, each with its own drafts. */
+  readonly id = crypto.randomUUID();
   private slots = new Map<string, WriteSlot>();
   private listeners = new Set<() => void>();
 

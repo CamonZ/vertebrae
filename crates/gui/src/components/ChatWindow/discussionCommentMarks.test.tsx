@@ -54,7 +54,8 @@ it("marks the discussion's own queued comment and promotes on chip hover", async
   await finishedDiscussion(backend);
   fireEvent.keyDown(commentOnCarefully("Why here?"), { key: "Enter", metaKey: true });
   await settle();
-  expect(marked(PENDING_HIGHLIGHT)).toEqual(["carefully"]);
+  // Every place that shows the discussion shows its one draft.
+  expect(marked(PENDING_HIGHLIGHT)).toEqual(inEachTranscript());
   const chips = required(queued());
   fireEvent.mouseEnter(required(chips.querySelector<HTMLElement>(".chat-comment-chip-wrap")));
   await settle();

@@ -5,26 +5,56 @@ import {
   cancelDictation,
   dismissDictationProblem,
   followDraft,
+  holdDictation,
   insertTranscript,
   startDictation,
   stopDictation,
   useDictationStore,
   type Recorded,
 } from "./dictation";
+import type { Draft } from "./drafts";
 
 const selectionOf = ({ selectionStart: start, selectionEnd: end }: HTMLTextAreaElement) => ({ start, end });
 
 const UNRECORDED: Recorded = { from: null, until: null };
 
-const endsHold = ({ key, code }: KeyboardEvent) =>
-  key === "Control" || key === "Shift" || code === "KeyD" || key.toLowerCase() === "d";
+/** Marks a comment editor, controls included. */
+export const commentEditorProps = { "data-comment-editor": "" } as const;
 
-/** Lets the user dictate into the chat's message box. */
-export function useComposerDictation(chatId: string, inputRef: RefObject<HTMLTextAreaElement | null>) {
-  const session = useDictationStore((state) => (state.session?.chatId === chatId ? state.session : null));
-  const problem = useDictationStore((state) => (state.problem?.chatId === chatId ? state.problem.reason : null));
+const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+
+const pressesShortcut = (event: KeyboardEvent) =>
+  !event.defaultPrevented && !event.isComposing && matchesExactChatShortcut(event, DICTATE_SHORTCUT);
+
+/**
+ * If the shortcut was pressed for what is selected, opens its comment editor and
+ * dictates into it while the keys are held. An editable field that has focus comes
+ * first, also one inside a shadow root. `open` returns null if nothing opened.
+ */
+export function dictateSelection(event: KeyboardEvent, open: () => Draft | null): boolean {
+  const [origin] = event.composedPath();
+  if (!pressesShortcut(event) || (origin instanceof Element && origin.closest(EDITABLE))) return false;
+  event.preventDefault();
+  const draft = event.repeat ? null : open();
+  if (draft) holdDictation(draft);
+  return true;
+}
+
+/** Whether a dialog other than the editor's own should get Escape. */
+function dialogOwnsEscape(element: Element | null) {
+  return [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].some((dialog) => {
+    if (element && dialog.contains(element)) return false;
+    // A comment editor in the page only covers its own text.
+    return !dialog.hasAttribute("data-inline-dialog") || dialog.contains(document.activeElement);
+  });
+}
+
+/** Lets the user dictate into a draft with its editor. */
+export function useDraftDictation(draft: Draft, inputRef: RefObject<HTMLTextAreaElement | null>) {
+  const draftId = draft.id;
+  const session = useDictationStore((state) => (state.session?.draftId === draftId ? state.session : null));
+  const problem = useDictationStore((state) => (state.problem?.draftId === draftId ? state.problem.reason : null));
   const beforeEdit = useRef({ start: 0, end: 0 });
-  const endHold = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     const element = inputRef.current;
@@ -33,8 +63,9 @@ export function useComposerDictation(chatId: string, inputRef: RefObject<HTMLTex
     // A box that never had focus has no caret of the user's.
     let visited = document.activeElement === element;
     const detach = attachDraftField({
-      chatId,
+      draftId,
       element,
+      region: element.closest("[data-comment-editor]"),
       composing: () => composing,
       selection: () => (visited ? selectionOf(element) : { start: element.value.length, end: element.value.length }),
     });
@@ -53,29 +84,28 @@ export function useComposerDictation(chatId: string, inputRef: RefObject<HTMLTex
     });
     return () => {
       composing = false;
-      endHold.current?.();
       listeners.abort();
       detach();
     };
-  }, [chatId, inputRef]);
+  }, [draftId, inputRef]);
 
-  const cancel = useCallback(() => { cancelDictation(chatId); }, [chatId]);
+  const cancel = useCallback(() => { cancelDictation(draftId); }, [draftId]);
 
   const inProgress = session !== null;
   useEffect(() => {
     if (!inProgress) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (dialogOwnsEscape(inputRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       cancel();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => { window.removeEventListener("keydown", onKeyDown, true); };
-  }, [inProgress, cancel]);
+  }, [inProgress, cancel, inputRef]);
 
-  const start = () => { startDictation(chatId); };
+  const start = () => { startDictation(draft); };
 
   const toggle = () => {
     if (!session) start();
@@ -83,21 +113,9 @@ export function useComposerDictation(chatId: string, inputRef: RefObject<HTMLTex
   };
 
   const holdToDictate = (event: ReactKeyboardEvent) => {
-    if (event.nativeEvent.isComposing || !matchesExactChatShortcut(event.nativeEvent, DICTATE_SHORTCUT)) return;
+    if (!pressesShortcut(event.nativeEvent)) return;
     event.preventDefault();
-    if (event.repeat) return;
-    const id = startDictation(chatId);
-    if (!id) return;
-
-    const held = new AbortController();
-    const release = () => {
-      held.abort();
-      endHold.current = null;
-      void stopDictation(id);
-    };
-    endHold.current = release;
-    window.addEventListener("keyup", (up) => { if (endsHold(up)) release(); }, { capture: true, signal: held.signal });
-    window.addEventListener("blur", release, { signal: held.signal });
+    if (!event.repeat) holdDictation(draft);
   };
 
   return {
@@ -109,15 +127,15 @@ export function useComposerDictation(chatId: string, inputRef: RefObject<HTMLTex
     start,
     toggle,
     cancel,
-    dismiss: () => { dismissDictationProblem(chatId); },
+    dismiss: () => { dismissDictationProblem(draftId); },
     holdToDictate,
     /** Call from a control that is about to go away, so its focus is not lost. */
     returnFocus: () => {
       if (document.activeElement instanceof HTMLButtonElement) inputRef.current?.focus();
     },
     /** Call before the draft changes, with the caret behind the edit. */
-    edited: (draft: string, caret: number) => { followDraft(chatId, draft, { selection: beforeEdit.current, caret }); },
+    edited: (text: string, caret: number) => { followDraft(draftId, text, { selection: beforeEdit.current, caret }); },
   };
 }
 
-export type ComposerDictation = ReturnType<typeof useComposerDictation>;
+export type DraftDictation = ReturnType<typeof useDraftDictation>;

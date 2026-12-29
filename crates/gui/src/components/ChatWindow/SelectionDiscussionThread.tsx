@@ -1,5 +1,5 @@
 import { phaseOf } from "../../chat/sessionPhase";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useInlineScrollFollow } from "./useInlineScrollFollow";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
@@ -40,6 +40,9 @@ import { focusKeepProps } from "../../utils/focusKeep";
 import { useKeepFocus } from "../../hooks/useKeepFocus";
 import { OWNS_ESCAPE_ATTRIBUTE } from "../../hooks/useGlassPanel";
 import { useDiscussionGithub } from "./workspace/githubReview/DiscussionGithub";
+import { DraftOwnerContext, questionDraft } from "../../dictation/drafts";
+import { commentEditorProps, useDraftDictation } from "../../dictation/useDraftDictation";
+import { CommentDictation, CommentDictationButton } from "./CommentDictation";
 import { DeleteDiscussionButton } from "./DeleteDiscussionButton";
 
 const collapseKeys = shortcutText(DISCUSSION_COLLAPSE_SHORTCUT);
@@ -109,14 +112,12 @@ export function MiniThread({
   onClosed?(anchor: CodeSelection): void;
   code?: ReactNode;
 }) {
-  const [draft, setDraftState] = useState(() => discussion.draft(thread.id));
-  const setDraft = (next: DiscussionDraft) => {
-    setDraftState(next);
-    discussion.setDraft(thread.id, next);
-  };
+  const draft = useSyncExternalStore(discussion.subscribeDrafts, () => discussion.draft(thread.id));
+  const setDraft = (next: DiscussionDraft) => { discussion.setDraft(thread.id, next); };
   const { question, comments } = draft;
   const github = contextThreads(thread).length > 0;
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDraftDictation(questionDraft(useContext(DraftOwnerContext), discussion, thread.id), composerRef);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptOf = useCallback(() => transcriptRef.current, []);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
@@ -331,6 +332,8 @@ export function MiniThread({
       {failed && <p role="alert">Discussion failed.</p>}
       <form
         className="diff-comment-editor selection-mini-composer"
+        {...commentEditorProps}
+        onKeyDown={dictation.holdToDictate}
         onSubmit={(e) => {
           e.preventDefault();
           ask();
@@ -356,7 +359,10 @@ export function MiniThread({
             {...paneStop}
             aria-label="Ask about selected code"
             value={question}
-            onChange={(e) => { setDraft({ ...draft, question: e.target.value }); }}
+            onChange={(e) => {
+              dictation.edited(e.target.value, e.target.selectionEnd);
+              setDraft({ ...draft, question: e.target.value });
+            }}
             rows={3}
             placeholder={
               editing
@@ -374,8 +380,10 @@ export function MiniThread({
               else ask();
             }}
           />
+          <CommentDictation dictation={dictation} />
         </div>
         <div className="diff-comment-editor-actions selection-mini-actions">
+          <CommentDictationButton dictation={dictation} />
           {activeTurn && (
             <button
               type="button"

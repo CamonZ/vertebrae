@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,6 +10,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { TextSelectionAnchor } from "./assistantTextComments";
+import { DraftOwnerContext, passageDraft } from "../../dictation/drafts";
+import { dictateSelection } from "../../dictation/useDraftDictation";
 import { useDraftHighlight } from "./commentHighlight";
 import { TranscriptCommentCard } from "./TranscriptCommentCard";
 import { TranscriptCommentTrigger } from "./TranscriptCommentTrigger";
@@ -67,7 +70,7 @@ export function useTranscriptComments({
   const [selectionAction, setSelectionAction] =
     useState<SelectionAction | null>(null);
   const [commentEditorOpen, setCommentEditorOpen] = useState(false);
-  const [commentDraft, setCommentDraft] = useState("");
+  const owner = useContext(DraftOwnerContext);
 
   // Re-render on transcript scroll so the pill and editor follow the text.
   const [, setLayoutTick] = useState(0);
@@ -178,7 +181,6 @@ export function useTranscriptComments({
     setSeenResetKey(resetKey);
     setSelectionAction(null);
     setCommentEditorOpen(false);
-    setCommentDraft("");
   }
 
   // The document selection and the caret live outside React state.
@@ -189,7 +191,6 @@ export function useTranscriptComments({
 
   const openCommentEditor = useCallback(() => {
     commentFromCursorRef.current = cursorState !== "off";
-    setCommentDraft("");
     setCommentEditorOpen(true);
   }, [cursorState]);
 
@@ -210,6 +211,12 @@ export function useTranscriptComments({
     if (!selectionAction || commentEditorOpen) return;
 
     const handleSelectionKey = (event: KeyboardEvent) => {
+      const dictates = dictateSelection(event, () => {
+        openCommentEditor();
+        return passageDraft(owner, resetKey, selectionAction.anchor);
+      });
+      if (dictates) return;
+
       const action = selectionKeyAction(event, viewportRef.current);
       if (!action) return;
 
@@ -222,15 +229,17 @@ export function useTranscriptComments({
     return () => {
       document.removeEventListener("keydown", handleSelectionKey);
     };
-  }, [selectionAction, commentEditorOpen, openCommentEditor, viewportRef]);
+  }, [selectionAction, commentEditorOpen, openCommentEditor, viewportRef, owner, resetKey]);
 
   const submitCommentDraft = useCallback(
     (add: AddTranscriptComment) => {
-      const body = commentDraft.trim();
-      if (!selectionAction || !body) return;
+      if (!selectionAction) return;
+      const draft = passageDraft(owner, resetKey, selectionAction.anchor);
+      const body = draft.read()?.trim();
+      if (!body) return;
 
+      draft.clear();
       add(selectionAction.anchor, body);
-      setCommentDraft("");
       setCommentEditorOpen(false);
       setSelectionAction(null);
       window.getSelection()?.removeAllRanges();
@@ -240,7 +249,7 @@ export function useTranscriptComments({
         resumeCursor();
       }
     },
-    [commentDraft, resumeCursor, selectionAction]
+    [owner, resetKey, resumeCursor, selectionAction]
   );
 
   const overlays = !selectionAction ? null : commentEditorOpen ? (
@@ -248,8 +257,7 @@ export function useTranscriptComments({
       <TranscriptCommentCard
         {...editorAnchor(selectionAction)}
         quote={selectionAction.anchor.quote.trim()}
-        draft={commentDraft}
-        onDraftChange={setCommentDraft}
+        draft={passageDraft(owner, resetKey, selectionAction.anchor)}
         onSubmit={() => {
           submitCommentDraft(onAddComment);
         }}

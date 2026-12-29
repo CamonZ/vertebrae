@@ -34,7 +34,7 @@ function FileFixture({ turn, dirty = false, row, discuss = vi.fn() }: {
     reopen: vi.fn(), send: vi.fn(), attach: vi.fn(), cancel: vi.fn(), deleteDiscussion: vi.fn(() => Promise.resolve()),
     toggleCollapsed: vi.fn(), focusTaken: vi.fn(),
     attachThread: vi.fn(), draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
-    setDraft: vi.fn(), link: vi.fn(() => Promise.resolve()), unlink: vi.fn(() => Promise.resolve()),
+    setDraft: vi.fn(), subscribeDrafts: () => () => {}, link: vi.fn(() => Promise.resolve()), unlink: vi.fn(() => Promise.resolve()),
     focusRequest: null, collapsed: new Set(), anchorError: null,
   };
   return <SelectionDiscussionContext.Provider value={ctx}><DocumentEditor key={turn?.turnId ?? "latest"} path="a.txt" contents={"saved first\nsaved second\nthird"} onChange={() => {}} dirty={dirty} discussionSource={{ checkout, turn }} /></SelectionDiscussionContext.Provider>;

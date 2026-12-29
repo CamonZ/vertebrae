@@ -53,7 +53,7 @@ export async function openProviderChats(provider: Provider, drafts: { new: strin
 
 export async function closeProviderChats() {
   const { session } = useDictationStore.getState();
-  if (session) cancelDictation(session.chatId);
+  if (session) cancelDictation(session.draftId);
   cleanup();
   await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
   useDictationStore.setState(useDictationStore.getInitialState(), true);
