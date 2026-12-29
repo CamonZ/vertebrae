@@ -44,7 +44,7 @@
       "tsc": 2
     },
     "src/components/ChatWindow/ChatMessages.tsx": {
-      "tsc": 2
+      "tsc": 1
     },
     "src/components/ChatWindow/ChatPaneList.test.tsx": {
       "tsc": 5

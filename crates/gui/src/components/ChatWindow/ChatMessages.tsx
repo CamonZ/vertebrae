@@ -8,7 +8,7 @@ import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";
 import { TurnLiveContext } from "../thread/toolActivity/TurnLiveContext";
 import { preloadDiffRenderer } from "../thread/toolChange/useWorktreeDelta";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { commands, type LocalChatGateBinding } from "../../bindings";
+import type { LocalChatGateBinding } from "../../bindings";
 import {
   useChatStore,
   type ChatCompactionSummary,
@@ -30,8 +30,10 @@ import {
   type TextSelectionAnchor,
 } from "./assistantTextComments";
 import { TranscriptCommentMarks } from "./TranscriptCommentMarks";
+import { useProjectRoots } from "./useProjectRoots";
 import { useScrollFollow } from "./useScrollFollow";
-import { restoreChatScroll, saveChatScroll } from "../../stores/uiSelectors";
+import { useTranscriptWindow } from "./useTranscriptWindow";
+import { restoreChatScroll, saveChatScroll, savedChatRow } from "../../stores/uiSelectors";
 import { hasInlineScrollFollow } from "./useInlineScrollFollow";
 import { useTranscriptComments } from "./useTranscriptComments";
 import { focusPaneComposer } from "./chatAreas";
@@ -193,27 +195,13 @@ const HistoricalChatItems = memo(function HistoricalChatItems({
   );
 });
 
-export function ChatTranscript({
-  sessionId,
-  messages,
-  assistantLabel,
-  gate,
-  isActive,
-  turnLive = true,
-  streamingAssistant,
-  registerRef,
-}: {
-  sessionId: string;
-  messages: readonly ChatMessage[];
-  assistantLabel: string;
-  gate?: LocalChatGateBinding | null;
-  isActive: boolean;
-  turnLive?: boolean;
-  streamingAssistant: StreamingAssistantMessage | null;
-  registerRef?: (id: string, element: HTMLElement | null) => void;
-}) {
-  const resolveUserQuestion = useChatStore((s) => s.resolveUserQuestion);
-  const markUserQuestionUnavailable = useChatStore((s) => s.markUserQuestionUnavailable);
+/** The transcript's items, with the tool rows the user expanded. */
+function useChatRenderItems(
+  sessionId: string,
+  messages: readonly ChatMessage[],
+  assistantLabel: string,
+  gate?: LocalChatGateBinding | null
+) {
   const [expandedToolIds, setExpandedToolIds] = useState<ReadonlySet<string>>(() => new Set());
   const toggleTool = useCallback((toolId: string) => {
     setExpandedToolIds((current) => {
@@ -223,10 +211,39 @@ export function ChatTranscript({
       return next;
     });
   }, []);
-  const renderItems = useMemo(
+  return useMemo(
     () => buildChatRenderItems(sessionId, messages, assistantLabel, gate, expandedToolIds, toggleTool),
     [sessionId, assistantLabel, gate, expandedToolIds, messages, toggleTool]
   );
+}
+
+interface TranscriptProps {
+  sessionId: string;
+  messages: readonly ChatMessage[];
+  assistantLabel: string;
+  isActive: boolean;
+  turnLive?: boolean;
+  streamingAssistant: StreamingAssistantMessage | null;
+  registerRef?: (id: string, element: HTMLElement | null) => void;
+}
+
+export function ChatTranscript(props: TranscriptProps) {
+  const items = useChatRenderItems(props.sessionId, props.messages, props.assistantLabel);
+  return <TranscriptItems {...props} items={items} />;
+}
+
+function TranscriptItems({
+  items,
+  sessionId,
+  messages,
+  assistantLabel,
+  isActive,
+  turnLive = true,
+  streamingAssistant,
+  registerRef,
+}: TranscriptProps & { items: readonly ChatRenderItem[] }) {
+  const resolveUserQuestion = useChatStore((s) => s.resolveUserQuestion);
+  const markUserQuestionUnavailable = useChatStore((s) => s.markUserQuestionUnavailable);
   const streamingTail = useMemo(() => {
     if (!streamingAssistant) return null;
     const last = messages.at(-1);
@@ -248,7 +265,7 @@ export function ChatTranscript({
   return (
     <TurnLiveContext.Provider value={turnLive}>
       <HistoricalChatItems
-        items={renderItems}
+        items={items}
         sessionId={sessionId}
         isActive={isActive}
         {...(registerRef ? { registerRef } : {})}
@@ -359,12 +376,16 @@ export function ChatMessages({
   const restoring = useRef(false);
   const messageRefs = useRef(new Map<string, HTMLElement>());
 
+  const belowHiddenRef = useRef(false);
+
   const blockBottomFollow = useCallback(
-    (viewport: HTMLElement) => activeCommentId !== null || !!prependAnchorRef.current || hasInlineScrollFollow(viewport),
+    (viewport: HTMLElement) =>
+      activeCommentId !== null || belowHiddenRef.current || !!prependAnchorRef.current || hasInlineScrollFollow(viewport),
     [activeCommentId]
   );
   const {
     schedule: scheduleBottomFollow,
+    follow: followNow,
     reset: resetBottomFollow,
     following: keepAtBottomRef,
     lastTop: lastScrollTopRef,
@@ -374,8 +395,7 @@ export function ChatMessages({
     onScroll: trackScroll,
   } = useScrollFollow(messagesContainerRef, isVisible, { blocked: blockBottomFollow });
 
-  const [projectRoots, setProjectRoots] = useState<readonly string[]>(projectPath ? [projectPath] : []);
-  const highlightRevision = useMemo(() => [messages, streamingAssistant], [messages, streamingAssistant]);
+  const projectRoots = useProjectRoots(projectPath);
   useEffect(preloadDiffRenderer, []);
 
   const registerMessageRef = useCallback((id: string, element: HTMLElement | null) => {
@@ -383,9 +403,46 @@ export function ChatMessages({
     else messageRefs.current.delete(id);
   }, []);
 
+  const items = useChatRenderItems(sessionId, messages, assistantLabel, gate);
+  const place = useCallback(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return false;
+    if (!restoreChatScroll(sessionId, container, messageRefs.current)) {
+      followNow();
+      return false;
+    }
+    keepAtBottomRef.current = false;
+    lastScrollTopRef.current = container.scrollTop;
+    return true;
+  }, [sessionId, followNow, keepAtBottomRef, lastScrollTopRef]);
+  const { shown, partial, belowHidden, mountAll } = useTranscriptWindow({
+    items,
+    savedKey: () => savedChatRow(sessionId),
+    viewportRef: messagesContainerRef,
+    contentRef,
+    lastTop: lastScrollTopRef,
+    place,
+    showAll: activeCommentId !== null,
+    isVisible,
+  });
+  belowHiddenRef.current = belowHidden;
+  const trackMounted = useCallback(
+    (container: HTMLElement) => {
+      const moved = trackScroll(container);
+      // The end of the mounted rows is not the end of the chat.
+      if (belowHiddenRef.current) keepAtBottomRef.current = false;
+      return moved;
+    },
+    [trackScroll, keepAtBottomRef]
+  );
+  const partialRef = useRef(partial);
+  partialRef.current = partial;
+  const highlightRevision = useMemo(() => [shown, streamingAssistant], [shown, streamingAssistant]);
+
   const loading = isLoadingOlderMessages || isLoadingInitialHistory;
-  const olderRequest = hasOlderMessages ? onLoadOlderMessages : undefined;
-  const newerRequest = useMemo(() => newer ? () => loadNewer(sessionId) : undefined, [newer, loadNewer, sessionId]);
+  // Pages join the ends of the transcript, so both have to be mounted first.
+  const olderRequest = hasOlderMessages && !partial ? onLoadOlderMessages : undefined;
+  const newerRequest = useMemo(() => newer && !partial ? () => loadNewer(sessionId) : undefined, [newer, partial, loadNewer, sessionId]);
 
   const loadPage = useCallback(
     (move: Direction = "older", retry = false) => {
@@ -420,34 +477,21 @@ export function ChatMessages({
     [historyHeight, olderRequest, newerRequest, loading, replayError, isVisible, messages, keepAtBottomRef]
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    setProjectRoots(projectPath ? [projectPath] : []);
-    if (!projectPath) return () => undefined;
-    void commands.getLocalFileRoots(projectPath).then((result) => {
-      if (!cancelled && result.status === "ok") setProjectRoots(result.data);
-    }).catch((error) => {
-      if (!cancelled) console.warn("Could not resolve local chat worktree roots:", error);
-    });
-    return () => { cancelled = true; };
-  }, [projectPath]);
-
   useLayoutEffect(() => {
     resetBottomFollow();
     prependAnchorRef.current = null;
     const container = messagesContainerRef.current;
     const anchors = messageRefs.current;
-    restoring.current = true;
-    if (container && restoreChatScroll(sessionId, container, anchors)) {
-      restoring.current = false;
-      keepAtBottomRef.current = false;
-      lastScrollTopRef.current = container.scrollTop;
-    }
+    restoring.current = !place();
     return () => {
       prependAnchorRef.current = null;
-      if (container) saveChatScroll(sessionId, container, keepAtBottomRef.current, anchors);
+      if (!container) return;
+      const following = keepAtBottomRef.current;
+      // Without a keyed row the position is relative to rows not mounted yet.
+      if (partialRef.current && !following && !visibleRow(container)?.key) return;
+      saveChatScroll(sessionId, container, following, anchors);
     };
-  }, [sessionId, resetBottomFollow, keepAtBottomRef, lastScrollTopRef]);
+  }, [sessionId, resetBottomFollow, keepAtBottomRef, place]);
 
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
@@ -505,6 +549,7 @@ export function ChatMessages({
     const handleScrollToSpawn = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId?: string; spawnId?: string }>).detail;
       if (detail?.sessionId !== sessionId || !detail.spawnId) return;
+      if (partialRef.current) mountAll();
       const target = messageRefs.current.get(detail.spawnId);
       if (!target) return;
       beginUserScroll();
@@ -513,7 +558,7 @@ export function ChatMessages({
     };
     window.addEventListener(LOCAL_CHAT_SCROLL_TO_SPAWN_EVENT, handleScrollToSpawn);
     return () => { window.removeEventListener(LOCAL_CHAT_SCROLL_TO_SPAWN_EVENT, handleScrollToSpawn); };
-  }, [sessionId, beginUserScroll, keepAtBottomRef]);
+  }, [sessionId, beginUserScroll, keepAtBottomRef, mountAll]);
 
   const loadingStatus = isLoadingInitialHistory
     ? "Loading conversation history…"
@@ -552,6 +597,7 @@ export function ChatMessages({
               if (e.target === e.currentTarget) beginGesture();
             }}
             onKeyDown={(e) => {
+              if (partial && (e.key === "Home" || (e.key === "a" && (e.metaKey || e.ctrlKey)))) mountAll();
               onScrollKeyDown(e.nativeEvent);
               cursor.onKeyDown(e);
             }}
@@ -565,7 +611,7 @@ export function ChatMessages({
                 return;
               }
               const previous = lastScrollTopRef.current;
-              const { top, movedUp } = trackScroll(container);
+              const { top, movedUp } = trackMounted(container);
               if (newer && previous !== null && top > previous && nearBottom(container)) loadPage("newer");
               if (top <= HISTORY_LOAD_THRESHOLD_PX && movedUp) loadPage();
               const anchor = prependAnchorRef.current;
@@ -607,7 +653,7 @@ export function ChatMessages({
                   </button>
                 </div>
               )}
-              <ChatTranscript sessionId={sessionId} messages={messages} assistantLabel={assistantLabel} gate={gate} isActive={isActive} turnLive={isWaiting || streamingAssistant !== null} streamingAssistant={streamingAssistant} registerRef={registerMessageRef} />
+              <TranscriptItems items={shown} sessionId={sessionId} messages={messages} assistantLabel={assistantLabel} isActive={isActive} turnLive={isWaiting || streamingAssistant !== null} streamingAssistant={streamingAssistant} registerRef={registerMessageRef} />
               {isWaiting && <ThinkingIndicator label={activityLabel ?? undefined} style={thinkingIndicatorStyle} />}
               {!isWaiting && compactionSummary && (
                 <div className="flex justify-start" data-testid="chat-compaction-summary" role="status" aria-live="polite">
@@ -629,6 +675,7 @@ export function ChatMessages({
               <button type="button" className="min-h-6 underline" onClick={() => {
                 prependAnchorRef.current = null;
                 resetBottomFollow();
+                mountAll();
                 jumpToLatest(sessionId);
                 scheduleBottomFollow();
               }}>

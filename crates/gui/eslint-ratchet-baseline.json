@@ -131,8 +131,7 @@
     "src/components/ChatWindow/ChatMessages.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 3,
-      "max-lines": 1,
-      "@typescript-eslint/use-unknown-in-catch-callback-variable": 1
+      "max-lines": 1
     },
     "src/components/ChatWindow/ChatPaneList.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1

@@ -66,6 +66,9 @@ function PlainCodeSnippet({ source }: { source: string }) {
 function HighlightedCodeBlock({
   language, source, diagramError,
 }: { language: string; source: string; diagramError?: string }) {
+  // Reserve the text's height: highlighting replaces the block, and a chat
+  // following its end would lose its place while the block is empty.
+  const lines = source.split("\n").length;
   const hasLanguage = language !== "text";
   const bodyRef = useRef<HTMLDivElement>(null);
   const highlight = useNearViewport(bodyRef);
@@ -83,7 +86,11 @@ function HighlightedCodeBlock({
           {diagramError && <span className="font-mono text-meta text-err">{diagramError}</span>}
         </div>
       )}
-      <div ref={bodyRef} className="max-h-96 max-w-full overflow-auto">
+      <div
+        ref={bodyRef}
+        className="max-h-96 max-w-full overflow-auto"
+        style={{ minHeight: `min(24rem, calc(${String(lines)} * 1.6 * var(--text-code) + 1.5rem))` }}
+      >
         {highlight ? (
           <Suspense fallback={<PlainCodeSnippet source={source} />}>
             <CodeSnippet language={language} source={source} />

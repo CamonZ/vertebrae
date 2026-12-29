@@ -78,6 +78,16 @@ export function restoreChatScroll(
   return true;
 }
 
+/**
+ * The history key of the row a chat returns to: undefined at the live tail,
+ * null when its position is not tied to a keyed row.
+ */
+export function savedChatRow(sessionId: string): string | null | undefined {
+  const saved = positions.get(sessionId);
+  if (!saved || saved.kind === "tail") return undefined;
+  return saved.kind === "row" ? saved.key : null;
+}
+
 /** The chat areas focus can return to. */
 /** `side`: the chat's side column (its shown section). */
 export type ChatFocusArea = "composer" | "transcript" | "side";

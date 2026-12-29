@@ -28,6 +28,24 @@ export function useScrollFollow(
     timer.current = null;
   }, []);
 
+  /** Scroll to the target now, unless something else holds the position. */
+  const follow = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (
+      !viewport ||
+      !enabledRef.current ||
+      document.hidden ||
+      !following.current ||
+      gesture.current ||
+      blocked(viewport)
+    )
+      return;
+
+    viewport.scrollTop = targetTop(viewport);
+    lastTop.current = viewport.scrollTop;
+    userScroll.current = false;
+  }, [viewportRef, targetTop, blocked]);
+
   const schedule = useCallback(() => {
     if (
       !enabledRef.current ||
@@ -39,22 +57,9 @@ export function useScrollFollow(
 
     timer.current = setTimeout(() => {
       timer.current = null;
-      const viewport = viewportRef.current;
-      if (
-        !viewport ||
-        !enabledRef.current ||
-        document.hidden ||
-        !following.current ||
-        gesture.current ||
-        blocked(viewport)
-      )
-        return;
-
-      viewport.scrollTop = targetTop(viewport);
-      lastTop.current = viewport.scrollTop;
-      userScroll.current = false;
+      follow();
     }, 32);
-  }, [viewportRef, targetTop, blocked]);
+  }, [follow]);
 
   const nearTarget = useCallback(
     (viewport: HTMLElement, top: number, max: number) =>
@@ -167,6 +172,7 @@ export function useScrollFollow(
 
   return {
     schedule,
+    follow,
     reset,
     following,
     lastTop,

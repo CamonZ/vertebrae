@@ -3,14 +3,25 @@ import WebKit
 
 // Dedicated test host: the same native WKWebView engine used by macOS Tauri.
 // It loads only the local production-built fixture and never connects to Sacrum.
-class Host: NSObject, NSApplicationDelegate {
+class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply {
     var window: NSWindow!
     var webview: WKWebView!
+    // Replies with the physical footprint of the page's web process, in bytes.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let pid = webview.value(forKey: "_webProcessIdentifier") as? Int32 else { return replyHandler(nil, "no web process") }
+        var usage = rusage_info_v4()
+        let failed = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        replyHandler(failed == 0 ? NSNumber(value: usage.ri_phys_footprint) : nil, failed == 0 ? nil : "rusage failed")
+    }
     @objc func reload() { webview.reload() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 850), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Vertebrae WKWebView Verification"
-        webview = WKWebView(frame: window.contentView!.bounds)
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "memory")
+        webview = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
         webview.autoresizingMask = [.width, .height]
         window.contentView!.addSubview(webview)
         // An optional first argument selects another fixture URL.
