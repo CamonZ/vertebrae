@@ -22,7 +22,7 @@ case "$context" in
 esac
 key=$(printf '%s' "$root" | shasum -a 256 | cut -c1-16)
 app_home="$root/test-output/macos-gui-home"
-unset VTB_PROJECT_ID
+unset VTB_PROJECT_ID VTB_HOST_LOGINS_CHECKOUT
 export VTB_WORKTREE_DAEMON_DIR="$app_home/daemon"
 worktree_daemon() {
     python3 "$root/scripts/worktree-daemon.py" "$VTB_WORKTREE_DAEMON_DIR" "$@"
@@ -101,10 +101,11 @@ PYTHON
             fi
         done
         if [[ $host_logins == true ]]; then
+            export VTB_HOST_LOGINS_CHECKOUT="$root"
             export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
         else
             export CODEX_HOME="/tmp/vtb-codex-$key"
-            mkdir -p "$CODEX_HOME"
+            mkdir -p -m 700 "$CODEX_HOME"
         fi
         # The tool binaries hold no credentials; use the host installs.
         for tool in claude:CLAUDE_CODE_PATH codex:CODEX_PATH; do
@@ -137,7 +138,7 @@ PYTHON
         binding=$(compose port sacrum 4000)
         # Match the default app's Codex home, for provider sign-in.
         export CODEX_HOME="/tmp/vtb-codex-$key"
-        mkdir -p "$CODEX_HOME"
+        mkdir -p -m 700 "$CODEX_HOME"
         export HOME="$app_home" VTB_URL="http://localhost:${binding##*:}" VTB_TOKEN="$SEED_TOKEN"
         export PATH="$root/target/debug:$HOME/.local/bin:$PATH"
         cd "$root"
