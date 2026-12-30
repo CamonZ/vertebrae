@@ -23,7 +23,7 @@ import { type ChatSession } from "./chatSession";
 import { chatSettings } from "./chatSettings";
 import { type GateChatStart, type ProviderThread, type ChatStore, type ChatServices } from "./chatStoreTypes";
 import { showSessionInTab } from "./chatLayout";
-import { findEntry, isRunPane, shownEntry } from "./chatWorkspace";
+import { findEntry, isLocalPane, shownEntry } from "./chatWorkspace";
 import type { SessionEvent } from "./sessionReducer";
 import { providerThreadSessionId } from "../query/deleteChatTree";
 import { sanitizeSessionMessages } from "./chatMessagePolicy";
@@ -306,7 +306,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
       void persistLocalChatSession(fresh);
       set((state) => {
         const shown = shownEntry(state.paneLayout);
-        const inFront = shown !== null && !isRunPane(shown) && shown.sessionId === sessionId;
+        const inFront = isLocalPane(shown) && shown.sessionId === sessionId;
         return {
           sessions: { ...state.sessions, [left.id]: left, [fresh.id]: fresh },
           // The tab may have been left while the old session closed.

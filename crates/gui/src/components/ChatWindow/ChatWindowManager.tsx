@@ -4,7 +4,7 @@ import { useUIStore } from "../../stores/uiStore";
 import { useShallow } from "zustand/react/shallow";
 import { CHAT_SURFACE_ID } from "../../panes/paneAttributes";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { isRunPane, useChatStore, type ChatSession } from "../../stores/chatStore";
+import { isLocalPane, isRunPane, useChatStore, type ChatSession } from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { PANEL_SLIDE_MS, usePanelExitTransition } from "../../hooks/usePanelExitTransition";
 import { clearLocalChat, doCloseSession } from "../../hooks/useLocalChat";
@@ -178,6 +178,7 @@ export function ChatWindowManager({
   });
 
   const activeRunPane = isRunPane(shownPane) ? shownPane : null;
+  const showsNoSession = shownPane !== null && !isLocalPane(shownPane);
   const historyMaxWidth = maxHistoryWidthForLayout(layout.renderedPanelWidth);
   const effectiveHistoryWidth = clampHistoryWidthForLayout(historyWidth, layout.renderedPanelWidth);
 
@@ -341,7 +342,7 @@ export function ChatWindowManager({
     selectHistorySessionByOffset,
     startFreshActiveSession: startFreshShownPaneSession,
     clearShownChat: () => {
-      if (!shownPane || isRunPane(shownPane)) return false;
+      if (!isLocalPane(shownPane)) return false;
       void clearLocalChat(shownPane.sessionId);
       return true;
     },
@@ -425,7 +426,7 @@ export function ChatWindowManager({
             <LocalChatMiniPanel
               width={effectiveHistoryWidth}
               motion={historyTransition.motionProps}
-              activeSessionId={activeRunPane ? "" : (activeSessionId ?? shownPane?.sessionId ?? "")}
+              activeSessionId={showsNoSession ? "" : (activeSessionId ?? shownPane?.sessionId ?? "")}
               activeRunId={activeRunPane?.runId ?? null}
               activeProviderThreadId={activeProviderThreadId}
               searchQuery={history.sessionQuery}

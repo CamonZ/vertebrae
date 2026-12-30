@@ -2,10 +2,14 @@ import { useUIStore, type ChatPanelPresentation } from "../stores/uiStore";
 import { commands } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
 import { getProjectScopeGeneration, showsAllProjects } from "../stores/projectSelection";
+import type { SwitcherProject } from "../components/ProjectSwitcher/projectSwitcherModel";
 import { chooseChatProject } from "./chooseChatProject";
 import { loadMainChatWorktree } from "./chatAssociation/defaultWorktree";
 import { reviewPlaceOf, type ChatPlace } from "./chatAssociation/review";
 import { loadReviewPlace, openReviewId } from "./reviewChat";
+import { openChatInPendingTab, type FreshChatTarget, type OpeningStage } from "./openingChat";
+import { cachedCurrentProjectPath } from "../hooks/useCurrentProject";
+import { unwrapCommand } from "../query/commandResult";
 import { hasDurableLocalChatContent, projectPathMatches } from "./localChatPersistence";
 
 export interface ChatView {
@@ -78,45 +82,91 @@ export function fillEmptyChatPanel() {
 
 const isCurrentOpen = (request: number) => request === openRequest && useChatStore.getState().panelOpen;
 
-async function loadCurrentProjectPath(): Promise<string | null> {
-  try {
-    const result = await commands.getCurrentProjectPath();
-    return result.status === "ok" && result.data ? result.data : null;
-  } catch {
-    return null;
-  }
+/** Null when no project is selected; throws when that cannot be told. */
+async function readCurrentProjectPath(): Promise<string | null> {
+  return (await unwrapCommand(commands.getCurrentProjectPath())) || null;
 }
 
-export interface FreshChatTarget {
-  projectPath: string | null;
-  /** The main worktree, or the checkout of the review the chat is opened over. */
-  place: ChatPlace | null;
+const loadCurrentProjectPath = () => readCurrentProjectPath().catch(() => null);
+
+/**
+ * The selected project's path and main worktree. The path last seen starts
+ * the worktree lookup early; its answer is used only if that is still the path.
+ */
+async function lookUpSelectedProject(readPath: () => Promise<string | null>, report: (stage: OpeningStage) => void) {
+  report("project");
+  const seen = cachedCurrentProjectPath();
+  const early = seen ? loadMainChatWorktree(seen) : null;
+  const projectPath = await readPath();
+  report("checkout");
+  const place = await (early && seen === projectPath ? early : loadMainChatWorktree(projectPath));
+
+  return { projectPath, place };
 }
 
 export async function loadFreshChatTarget(): Promise<FreshChatTarget | null> {
   const generation = getProjectScopeGeneration();
-  const review = openReviewId() ? await loadReviewPlace() : null;
-  const chosen = showsAllProjects() && !review ? await chooseChatProject() : undefined;
-  if (chosen === null) return null;
+  const target = await lookUpFreshChatTarget(openReviewId(), loadCurrentProjectPath, () => undefined);
 
-  const projectPath = chosen?.path ?? (await loadCurrentProjectPath());
-  const place = review ?? (await loadMainChatWorktree(projectPath));
-
-  return generation === getProjectScopeGeneration() ? { projectPath, place } : null;
+  return generation === getProjectScopeGeneration() ? target : null;
 }
 
-export async function openFreshChat(): Promise<FreshChatTarget | null> {
-  const target = await loadFreshChatTarget();
-  if (!target) return null;
-
-  if (!target.projectPath) {
-    useUIStore.getState().openSwitcher();
-    return null;
+/** Null when the user dismissed the choice of a project. */
+async function lookUpFreshChatTarget(
+  reviewId: string | null,
+  readPath: () => Promise<string | null>,
+  report: (stage: OpeningStage) => void
+): Promise<FreshChatTarget | null> {
+  if (reviewId) {
+    report("review");
+    const path = readPath();
+    // Its failure is reported when the path is used.
+    path.catch(() => undefined);
+    const review = await loadReviewPlace(reviewId);
+    if (review) return { projectPath: await path, place: review };
   }
+  if (!showsAllProjects()) return lookUpSelectedProject(readPath, report);
 
+  const chosen = await chooseChatProject();
+  return chosen && lookUpChosenProject(chosen, report);
+}
+
+async function lookUpChosenProject({ path }: SwitcherProject, report: (stage: OpeningStage) => void) {
+  report("checkout");
+  return { projectPath: path, place: await loadMainChatWorktree(path) };
+}
+
+/**
+ * Opens a new chat in a tab of its own. The tab is there at once, except
+ * under All projects, where the user first says which project it is for.
+ */
+export async function openFreshChat(): Promise<FreshChatTarget | null> {
+  const generation = getProjectScopeGeneration();
+  const reviewId = openReviewId();
+  const chosen = showsAllProjects() && !reviewId ? await chooseChatProject() : undefined;
+  if (chosen === null || generation !== getProjectScopeGeneration()) return null;
+
+  const { panelOpen } = useChatStore.getState();
+  const presentation = useUIStore.getState().chrome.chatPanelPresentation;
   applyChatIntent("reveal-chat");
-  useChatStore.getState().startFreshSessionInNewTab("New Chat", target.projectPath, target.place);
-  return target;
+
+  let projectMissing = false;
+  return openChatInPendingTab(
+    async (report) => {
+      if (chosen) return lookUpChosenProject(chosen, report);
+      const target = await lookUpFreshChatTarget(reviewId, readCurrentProjectPath, report);
+      projectMissing = target !== null && !target.projectPath;
+      return target;
+    },
+    () => {
+      const chat = useChatStore.getState();
+      if (!panelOpen && chat.panelOpen && chat.paneLayout.order.length === 0) {
+        chat.setPanelOpen(false);
+        useUIStore.getState().setChatPanelPresentation(presentation);
+      }
+      if (projectMissing) useUIStore.getState().openSwitcher();
+    }
+  );
 }
 
 async function resumeOrStartProjectChat(request: number) {

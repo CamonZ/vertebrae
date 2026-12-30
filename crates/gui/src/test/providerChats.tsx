@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { ChatWindow } from "../components/ChatWindow/ChatWindow";
-import { shownEntry } from "../chat/chatWorkspace";
+import { shownEntry, isLocalPane } from "../chat/chatWorkspace";
 import { cancelDictation, useDictationStore } from "../dictation/dictation";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
 import { useUIStore } from "../stores/uiStore";
@@ -32,7 +32,7 @@ const liveChat = (provider: Provider): ChatSession => ({
 function Shown() {
   const shown = useChatStore((state) => shownEntry(state.paneLayout));
   const focus = useChatStore((state) => state.composerFocusRevision > state.composerFocusHandledRevision ? state.composerFocusRevision : null);
-  return shown && shown.kind !== "run" ? <ChatWindow key={shown.sessionId} sessionId={shown.sessionId} composerFocusRevision={focus} /> : null;
+  return isLocalPane(shown) ? <ChatWindow key={shown.sessionId} sessionId={shown.sessionId} composerFocusRevision={focus} /> : null;
 }
 
 export async function showProviderChat(id: "new" | "live") {

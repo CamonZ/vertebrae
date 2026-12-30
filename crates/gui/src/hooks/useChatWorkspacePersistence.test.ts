@@ -23,6 +23,7 @@ import {
   saveTranscriptTabs,
   scope,
 } from "./restoredChatFixture";
+import { openFreshChat } from "../utils/chatVisibility";
 import { useChatWorkspacePersistence } from "./useChatWorkspacePersistence";
 
 const scope2 = { connection_id: "acct-1", project_id: "ws-2" };
@@ -88,6 +89,36 @@ describe("useChatWorkspacePersistence integration", () => {
       useChatStore.getState().closePane("p2");
     });
     expect(useChatStore.getState().paneLayout.order.map((p) => p.id)).toEqual(["p1"]);
+  });
+
+  it("keeps a chat being opened when the saved tabs arrive, and opens it beside them", async () => {
+    const saved: PersistedChatWorkspaceSnapshot = {
+      order: [{ kind: "local", id: "p1", session_id: "sess-1" }],
+      active_id: "p1",
+      panel_open: false,
+      revision: 2,
+      updated_at: "2026-12-27T06:00:00Z",
+    };
+    vi.spyOn(commands, "loadLocalChatSessionIndex").mockResolvedValue({ status: "ok", data: [indexEntry("sess-1", "First chat")] });
+    vi.spyOn(commands, "loadChatWorkspace").mockResolvedValue({ status: "ok", data: saved });
+    vi.spyOn(commands, "getMainChatWorktree").mockResolvedValue(null);
+    let answer: (path: string) => void = () => undefined;
+    vi.spyOn(commands, "getCurrentProjectPath").mockImplementation(
+      () => new Promise((resolve) => { answer = (data) => { resolve({ status: "ok", data }); }; }),
+    );
+
+    initializeProjectScope(scope);
+    const opened = openFreshChat();
+    renderHook(() => { useChatWorkspacePersistence(); });
+    await waitFor(() => { expect(useChatStore.getState().paneLayout.order).toHaveLength(2); });
+    expect(useChatStore.getState().panelOpen).toBe(true);
+
+    answer("/repo");
+    await opened;
+    const { paneLayout, sessions, activeSessionId } = useChatStore.getState();
+    expect(paneLayout.order.map((pane) => sessions[pane.sessionId ?? ""])).toMatchObject([{ projectPath: "/repo" }, { projectPath: "/repo" }]);
+    expect(paneLayout.order[0]?.sessionId).toBe("sess-1");
+    expect(activeSessionId).toBe(paneLayout.order[1]?.sessionId);
   });
 
   it("reconciles missing local sessions once the catalog finishes loading", async () => {

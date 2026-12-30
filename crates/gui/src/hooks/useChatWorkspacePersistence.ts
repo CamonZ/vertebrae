@@ -13,7 +13,7 @@ import {
   workspaceScopeFromProjectScope,
 } from "../chat/chatWorkspacePersistence";
 import { visibleChatAwaitingTranscript } from "../chat/chatLayout";
-import { EMPTY_WORKSPACE, isRunPane, type ChatWorkspaceLayout } from "../chat/chatWorkspace";
+import { EMPTY_WORKSPACE, insertEntryAfterActive, isLocalPane, isOpeningPane, type ChatWorkspaceLayout } from "../chat/chatWorkspace";
 import type { PersistedChatWorkspaceSnapshot } from "../bindings";
 
 function hydrateMissingLocalSessions(
@@ -25,7 +25,7 @@ function hydrateMissingLocalSessions(
   let missingCount = 0;
 
   for (const pane of layout.order) {
-    if (isRunPane(pane)) continue;
+    if (!isLocalPane(pane)) continue;
     if (Object.prototype.hasOwnProperty.call(nextSessions, pane.sessionId)) continue;
     const cached = catalogSession(pane.sessionId);
     if (!cached) {
@@ -44,8 +44,8 @@ function hydrateMissingLocalSessions(
 
 function activeSessionForLayout(layout: ChatWorkspaceLayout): string | null {
   const activePane = layout.order.find((pane) => pane.id === layout.activeId);
-  if (activePane && !isRunPane(activePane)) return activePane.sessionId;
-  return layout.order.find((pane) => !isRunPane(pane))?.sessionId ?? null;
+  if (isLocalPane(activePane)) return activePane.sessionId;
+  return layout.order.find(isLocalPane)?.sessionId ?? null;
 }
 
 function applyRestoredWorkspace(snapshot: PersistedChatWorkspaceSnapshot): {
@@ -59,21 +59,25 @@ function applyRestoredWorkspace(snapshot: PersistedChatWorkspaceSnapshot): {
     Object.prototype.hasOwnProperty.call(chatState.sessions, sessionId) ||
     Boolean(catalogSession(sessionId));
   const restored = restoreChatWorkspaceLayout(snapshot, isSessionAvailable, catalogReady);
+  // A chat being opened when the saved tabs arrive joins them.
+  const opening = chatState.paneLayout.order.filter(isOpeningPane);
+  const layout = opening.reduce((tabs, pane) => insertEntryAfterActive(tabs, pane), restored.layout);
+  const panelOpen = restored.panelOpen || (opening.length > 0 && chatState.panelOpen);
   const { sessions, changed, missingCount } = hydrateMissingLocalSessions(
-    restored.layout,
+    layout,
     chatState.sessions,
   );
 
   useChatStore.setState({
     ...(changed ? { sessions } : {}),
-    paneLayout: restored.layout,
-    activeSessionId: activeSessionForLayout(restored.layout),
-    panelOpen: restored.panelOpen,
+    paneLayout: layout,
+    activeSessionId: activeSessionForLayout(layout),
+    panelOpen,
   });
 
   return {
-    layout: restored.layout,
-    panelOpen: restored.panelOpen,
+    layout,
+    panelOpen,
     needsCatalogReconcile: !catalogReady && missingCount > 0,
   };
 }

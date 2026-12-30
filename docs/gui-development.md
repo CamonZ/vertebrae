@@ -300,6 +300,17 @@ answer with a boolean. See
 [Chat message delivery](../crates/gui/perf/README.md#chat-message-delivery) to
 measure the waits.
 
+### Opening a new chat
+
+`openFreshChat` (`src/utils/chatVisibility.ts`) shows the tab before it knows
+the chat's project and checkout. The tab is an `"opening"` pane: it has a
+composer but no session, so nothing can be sent from it, and it is never saved.
+`src/utils/openingChat.ts` runs the lookup and then puts a real session in the
+same pane, with the draft. Closing the tab, switching project or retrying
+retires the lookup, and a late answer is dropped. `OpeningChatWindow` names the
+lookup stage after 500 ms and offers **Try again** and **Close tab** after 5 s
+or a failure. Under All projects the picker comes first, and the tab after it.
+
 ### Keyboard focus in composers
 
 Text inputs the user writes into (the chat composer, diff comment and inline
@@ -335,7 +346,8 @@ direction, or does nothing when there is none. `src/panes/` owns this:
   control a pane last had, and falls back to the same row, its nearest
   neighbour, `paneEntry`, the open row, the first row, then the first control.
   Memory is kept per `view`: a page path, chat or record. Closing a pane
-  returns to the pane it was opened from. An open dialog or menu keeps focus.
+  returns to the pane it was opened from. An open dialog or menu keeps focus,
+  and so does a pane whose panel is still sliding in.
 - `paneStop` elements inside one pane, such as queued comments and the input,
   are visited by ⌘⌥↑/↓ before leaving the pane.
 - The active pane has no ring or halo. `styles/focus-halo.css` lights its panel

@@ -10,7 +10,7 @@ import {
   activeEntry,
   findEntry,
   insertEntryAfterActive,
-  isRunPane,
+  isLocalPane,
   normalizeWorkspace,
   retargetEntry,
   shownEntry,
@@ -34,14 +34,14 @@ type LayoutPatch = Pick<ChatStoreState, "activeSessionId" | "paneLayout">;
 function activeSessionIdFromPaneLayout(paneLayout: ChatWorkspaceLayout, fallback: string | null = null): string | null {
   const active = activeEntry(paneLayout);
   if (!active) return null;
-  if (!isRunPane(active)) return active.sessionId;
-  // A focused run pane keeps the last local session as the active session.
-  return fallback ?? paneLayout.order.find((pane) => !isRunPane(pane))?.sessionId ?? null;
+  if (isLocalPane(active)) return active.sessionId;
+  // A focused run or opening pane keeps the last local session as the active session.
+  return fallback ?? paneLayout.order.find(isLocalPane)?.sessionId ?? null;
 }
 
 /** Entries stay open while their session is an open conversation. */
 function keepOpenEntries(sessions: Record<string, ChatSession>) {
-  return (pane: ChatPane) => isRunPane(pane) || isOpenLocalChatConversation(sessions[pane.sessionId]);
+  return (pane: ChatPane) => !isLocalPane(pane) || isOpenLocalChatConversation(sessions[pane.sessionId]);
 }
 
 export function normalizePaneLayout(
@@ -101,7 +101,7 @@ export function visibleChatAwaitingTranscript(
   state: Pick<ChatStoreState, "sessions" | "paneLayout" | "panelOpen">
 ): string | null {
   const pane = state.panelOpen ? shownEntry(state.paneLayout) : null;
-  if (!pane || isRunPane(pane)) return null;
+  if (!isLocalPane(pane)) return null;
   const sessions: Partial<Record<string, ChatSession>> = state.sessions;
   const session = sessions[pane.sessionId];
   return session?.awaitingTranscript && !session.providerReplay ? session.id : null;
@@ -114,7 +114,7 @@ export function removeSessionsFromRuntime(state: ChatStoreState, ids: ReadonlySe
   const normalizedPaneLayout = normalizePaneLayout(state.paneLayout, remaining);
   const activePaneSessionId = activeSessionIdFromPaneLayout(normalizedPaneLayout);
   const activeSessionStillOpen = state.activeSessionId !== null && !!remaining[state.activeSessionId];
-  const hasRunPanes = normalizedPaneLayout.order.some(isRunPane);
+  const hasOtherPanes = normalizedPaneLayout.order.some((pane) => !isLocalPane(pane));
   const activeSessionId = activeSessionStillOpen
     ? state.activeSessionId
     : (activePaneSessionId ?? newestSession(remaining)?.id ?? null);
@@ -132,7 +132,7 @@ export function removeSessionsFromRuntime(state: ChatStoreState, ids: ReadonlySe
     spawnOutlineSignatures: keep(state.spawnOutlineSignatures),
     activeSessionId,
     paneLayout,
-    panelOpen: state.panelOpen && (hasRunPanes || Object.keys(remaining).length > 0),
+    panelOpen: state.panelOpen && (hasOtherPanes || Object.keys(remaining).length > 0),
   };
 }
 
@@ -236,6 +236,18 @@ export function chatNavigation({ set, get, lookup }: ChatServices) {
       const { paneId, paneLayout } = openRunPaneInLayout(state, runTarget, generatePaneId(), options);
       set({ ...withLayout(state, paneLayout), panelOpen: true });
       return paneId;
+    },
+
+    openPendingPane: () => {
+      const id = generatePaneId();
+      set((state) => ({
+        ...withLayout(
+          state,
+          insertEntryAfterActive(normalizePaneLayout(state.paneLayout, state.sessions), { id, kind: "opening" })
+        ),
+        composerFocusRevision: state.composerFocusRevision + 1,
+      }));
+      return id;
     },
 
     showSessionBesideRunPane: (sessionId, anchor) => {

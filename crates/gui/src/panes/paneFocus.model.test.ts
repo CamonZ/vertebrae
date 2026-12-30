@@ -255,6 +255,31 @@ test("revealing covered notifications preserves the original page opener and con
   expect(document.activeElement).toBe(opener);
 });
 
+test("a control focused while its panel slides in keeps focus", async () => {
+  addPane("page", "/");
+  stopFocus = startPaneFocus();
+  await settled();
+
+  addPane("chat-composer", "");
+  const composer = paneElement("chat-composer") as HTMLElement;
+  const { left, right, ...sides } = BOXES["chat-composer"];
+  placeElement(composer, { ...sides, left: left + 420, right: right + 420 });
+  const control = controlsOf("chat-composer").at(1);
+  control?.focus();
+  await settled();
+  expect(document.activeElement).toBe(control);
+  expect(activeId()).toBe("chat-composer");
+
+  placeElement(composer, BOXES["chat-composer"]);
+  composer.dispatchEvent(new Event("animationend", { bubbles: true }));
+  await settled();
+  expect(document.activeElement).toBe(control);
+
+  composer.remove();
+  await settled();
+  expect(activeId()).toBe("page");
+});
+
 test("over opening, closing, moving, clicking and changing page, one visible pane is active and focus returns to its place", async () => {
   await hegel.testAsync(
     async (tc) => {

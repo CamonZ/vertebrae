@@ -69,7 +69,7 @@ function modelOpen(model: Model, key: string): Model {
 function observedTabs(): Model {
   const { paneLayout } = useChatStore.getState();
   const tabs = paneLayout.order.map((pane) =>
-    pane.kind === "run" ? pane.runId : pane.sessionId
+    pane.kind === "run" ? pane.runId : (pane.sessionId ?? pane.id)
   );
   const active = paneLayout.order.findIndex(
     (pane) => pane.id === paneLayout.activeId

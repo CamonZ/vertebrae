@@ -15,10 +15,13 @@ import type {
 import type { PendingComment } from "../components/ChatWindow/assistantTextComments";
 import {
   EMPTY_WORKSPACE,
+  isLocalPane,
+  isOpeningPane,
   isRunPane,
   normalizeWorkspace,
   type ChatPane,
   type ChatWorkspaceLayout,
+  type OpeningChatPane,
 } from "./chatWorkspace";
 
 export interface DurableAttachmentEnvelope {
@@ -60,7 +63,13 @@ export function workspaceScopeKey(scope: ChatWorkspaceScope | null): string | nu
   return `${scope.account_id}\0${scope.workspace_id}`;
 }
 
-export function toPersistedPane(pane: ChatPane): PersistedWorkspacePane {
+/** The layout without chats still being opened, which are never saved. */
+function savedLayout(layout: ChatWorkspaceLayout) {
+  const { order, activeId } = normalizeWorkspace(layout, (pane) => !isOpeningPane(pane));
+  return { order: order.filter((pane) => !isOpeningPane(pane)).map(toPersistedPane), activeId };
+}
+
+export function toPersistedPane(pane: Exclude<ChatPane, OpeningChatPane>): PersistedWorkspacePane {
   if (isRunPane(pane)) {
     return {
       kind: "run",
@@ -115,11 +124,12 @@ export function toPersistedWorkspaceInput(
   revision: number,
   updatedAt: string = new Date().toISOString(),
 ): SaveChatWorkspaceInput {
+  const { order, activeId } = savedLayout(layout);
   return {
     account_id: scope.account_id,
     workspace_id: scope.workspace_id,
-    order: layout.order.map(toPersistedPane),
-    active_id: layout.activeId,
+    order,
+    active_id: activeId,
     panel_open: panelOpen,
     revision,
     updated_at: updatedAt,
@@ -127,11 +137,7 @@ export function toPersistedWorkspaceInput(
 }
 
 export function layoutSignature(layout: ChatWorkspaceLayout, panelOpen: boolean): string {
-  return JSON.stringify({
-    panelOpen,
-    activeId: layout.activeId,
-    order: layout.order.map(toPersistedPane),
-  });
+  return JSON.stringify({ panelOpen, ...savedLayout(layout) });
 }
 
 /**
@@ -185,7 +191,7 @@ export function restoreChatWorkspaceLayout(
 
   const staleSessionIds: string[] = [];
   const normalized = normalizeWorkspace(rawLayout, (pane) => {
-    if (isRunPane(pane)) return true;
+    if (!isLocalPane(pane)) return true;
     const available = isSessionAvailable(pane.sessionId);
     if (!available) staleSessionIds.push(pane.sessionId);
     return available;

@@ -1,6 +1,6 @@
 import { ACTIVE_PANE_ATTRIBUTE, PAGE_PANE_ID, PANE_CHANGE_ATTRIBUTES, PANE_ENTRY_SELECTOR, PANE_SELECTOR, PANE_STOPS_SELECTOR, PANE_STOP_SELECTOR, PANE_SURFACE_SELECTOR } from "./paneAttributes";
 import { paneInDirection, type Direction } from "./paneGeometry";
-import { boxOf, openPaneElements, paneOf, visiblePanes, type VisiblePane } from "./paneLayout";
+import { boxOf, isOffScreen, openPaneElements, paneOf, visiblePanes, type VisiblePane } from "./paneLayout";
 import { PANE_SHORTCUT, matchesExactChatShortcut } from "../components/ChatWindow/chatShortcuts";
 import { openRow, rowOf, rowTarget, rowsOf } from "./rows";
 
@@ -197,6 +197,19 @@ function paneToReturnTo(panes: readonly VisiblePane[]): VisiblePane | undefined 
   return panes.find((pane) => pane.id === id) ?? panes.at(0);
 }
 
+/** Leaves focus in the pane that has it: a visible one, or one whose panel is still sliding in. */
+function settleInFocusedPane(open: readonly HTMLElement[], panes: readonly VisiblePane[]): boolean {
+  const focused = paneOf(document.activeElement);
+  if (!focused || !open.includes(focused)) return false;
+
+  const isVisible = panes.some(({ element }) => element === focused);
+  if (!isVisible && !isOffScreen(focused)) return false;
+
+  if (haveRowsArrived() && awaitingRows === focused) enterPane(focused);
+  else markActive(focused);
+  return true;
+}
+
 function settle() {
   isUnsettled = isLayerOpen();
   if (isUnsettled) return;
@@ -204,12 +217,7 @@ function settle() {
   const elements = openPaneElements();
   const panes = visiblePanes(elements);
   const hasNewPage = recordOpenings(elements, panes).includes(PAGE_PANE_ID);
-  const focusedPane = panes.find(({ element }) => element === paneOf(document.activeElement));
-  if (focusedPane) {
-    if (haveRowsArrived() && awaitingRows === focusedPane.element) enterPane(focusedPane.element);
-    else markActive(focusedPane.element);
-    return;
-  }
+  if (settleInFocusedPane(elements, panes)) return;
 
   const next = hasNewPage ? panes.find(({ id }) => id === PAGE_PANE_ID) : paneToReturnTo(panes);
   if (!next) return;
