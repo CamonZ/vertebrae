@@ -160,7 +160,7 @@ it("guards open, title inference/regeneration across project generations, and AC
   expect(current().phase?.delivery).toBeUndefined();
 });
 
-it("waits for launch and surfaces a rejected follow-up without replacing the active turn", async () => {
+it("waits for launch and keeps a rejected follow-up recoverable without replacing the active turn", async () => {
   setProvider("claude", null);
   let finishLaunch: () => void = () => { throw new Error("launch not started"); };
   const started = new Promise<typeof ok>((resolve) => { finishLaunch = () => { resolve(ok); }; });
@@ -177,7 +177,8 @@ it("waits for launch and surfaces a rejected follow-up without replacing the act
     await Promise.all([launch, followup]);
   });
   expect(send).toHaveBeenCalledTimes(1);
-  expect(current().messages.at(-1)).toMatchObject({ kind: "error", message: "offline" });
+  expect(current().submissions).toMatchObject([{ kind: "unsent", text: "next", reason: "offline", uncertain: false }]);
+  expect(current().messages.map((m) => m.kind)).toEqual(["user"]);
   expect(phaseOf(current()).kind).toBe("streaming");
   expect(current().queuedMessages ?? []).toEqual([]);
 });

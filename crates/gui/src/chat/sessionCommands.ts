@@ -245,10 +245,11 @@ export function shouldPersist(event: SessionEvent, session: ChatSession, next: C
     const message = event.message;
     return message.kind === "user" || (message.kind === "assistant" && assistantLifecycle(message) !== "streaming");
   }
+  if (event.domain === "submission") return session.messages !== next.messages;
   return persistTransition(event);
 }
 
-function persistTransition(event: Exclude<SessionEvent, { domain: "session" | "metadata" | "runtime" | "transcript" }>): boolean {
+function persistTransition(event: Exclude<SessionEvent, { domain: "session" | "metadata" | "runtime" | "transcript" | "submission" }>): boolean {
   switch (event.domain) {
     case "assistant":
       return event.kind === "clear" ? event.commit : true;

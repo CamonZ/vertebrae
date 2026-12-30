@@ -2,20 +2,24 @@ import { harnessDisplayName, lifecycleLabel, localChatCapabilities } from "../co
 import type { SessionPhase } from "../chat/chatSession";
 import { getLocalChatLifecycle, isLocalChatLifecycleBusy } from "../stores/chatStore";
 import { phaseOf } from "../chat/sessionPhase";
+import { submissionsOf } from "../chat/submissions";
 import { utilizationLevel } from "../utils/modelContextWindow";
 
 import type { useChatCatalog } from "../query/localChatHarnesses";
 import type { ChatSession } from "../stores/chatStore";
 type Catalog = ReturnType<typeof useChatCatalog>;
 type Lifecycle = ReturnType<typeof getLocalChatLifecycle>;
-function activity(phase: SessionPhase | null, lifecycle: Lifecycle, { capabilities }: Catalog) {
+function workLabel(session: ChatSession | null, phase: SessionPhase | null) {
+  if (phase?.compacting) return "Compacting conversation…";
+  if (phase?.turn?.phase === "stopping") return "Stopping…";
+  // The agent has nothing to think about until the daemon takes the message.
+  const undelivered = submissionsOf(session).some((s) => s.kind === "active" && s.inTranscript);
+  return undelivered && phase?.turn?.phase === "starting" ? "Sending…" : "Thinking…";
+}
+function activity(session: ChatSession | null, phase: SessionPhase | null, lifecycle: Lifecycle, { capabilities }: Catalog) {
   const activeTurn = phase?.turn ?? null;
   const isWaiting = activeTurn !== null || phase?.compacting === true;
-  const activityLabel = phase?.compacting
-    ? "Compacting conversation…"
-    : activeTurn?.phase === "stopping"
-      ? "Stopping…"
-      : "Thinking…";
+  const activityLabel = workLabel(session, phase);
 
   function canStop() {
     return (
@@ -135,7 +139,7 @@ export function chatView(session: ChatSession | null, isActive: boolean, options
     ...label,
     composerPlaceholder: blockingPrompt ?? label.composerPlaceholder,
     ...context(session),
-    ...activity(phase, lifecycle, options),
+    ...activity(session, phase, lifecycle, options),
     compactionSummary,
     ...transcript(session, options),
     lifecycle,

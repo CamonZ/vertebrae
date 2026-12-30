@@ -51,6 +51,7 @@ import { ChatMessages } from "./ChatMessages";
 import { ChatComposer } from "./ChatComposer";
 import { useChatWindowPalette } from "./chatPaletteCommands";
 import { ChatQueue } from "./ChatQueue";
+import { SubmissionStatus, useWithPendingMessages } from "./SubmissionStatus";
 import { BackgroundActivityPanel } from "./BackgroundActivityPanel";
 import {
   activeBackgroundWorkCount,
@@ -251,12 +252,14 @@ export function ChatWindow({
     return () => { registerFind(null); };
   }, [registerFind, find.openFind]);
 
+  const messagesWithPending = useWithPendingMessages(chat.messages, chat.session);
+
   if (!chat.session) return null;
 
   const replay = chat.session.providerReplay;
   const loaded = replay?.kind === "loaded" ? replay : undefined;
   const history = loaded?.history;
-  const messages = history?.messages ?? chat.messages;
+  const messages = history?.messages ?? messagesWithPending;
   const isEmpty = messages.length === 0;
   const worktreeSlug = localChatWorktreeSlug(ownWorktreePath, chat.session.projectPath);
   const hasBackgroundWork = backgroundWorkRows(backgroundWork).length > 0;
@@ -504,6 +507,7 @@ export function ChatWindow({
             id={`${sessionId}-composer`}
             onRender={() => renderObserver?.("composer")}
           >
+            <SubmissionStatus session={chat.session} agent={chat.assistantLabel} transcriptHidden={!!history} />
             <ChatQueue session={chat.session} busy={chat.isBusy} />
             <ChatComposer
               {...chat}

@@ -1548,3 +1548,24 @@
   font-size: var(--text-meta);
   line-height: 1.4;
 }
+
+/* A message that never reached the daemon, kept above the composer. */
+.hc-unsent {
+  margin: 0 var(--s-3) var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  font-size: var(--text-secondary);
+}
+.hc-unsent-reason {
+  margin-bottom: var(--s-2);
+  color: var(--warn);
+}
+.hc-unsent-text {
+  max-height: 8rem;
+  margin-bottom: var(--s-2);
+  overflow: auto;
+  color: var(--fg-soft);
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}

@@ -38,6 +38,7 @@ function releaseBackgroundSession(sessionId: string) {
   const session = lookupChat(sessionId);
   const phase = optionalPhase(session);
   if (session?.harness === "claude" && phase?.backend && phase.kind !== "closing") {
+    useChatStore.getState().dispatch(session.id, { domain: "submission", kind: "hold", reason: "The chat was closed before this message was sent." });
     void doCloseSession(phase.backend, session.id, {
       preserveInterrupted: !!phase.turn,
       interruptTurnId: phase.turn?.turnId,

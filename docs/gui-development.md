@@ -251,6 +251,55 @@ snapshots. Introducing a separate phase tag before migrating these writers
 would require synchronizing two representations on every write. Migrate the
 writers and readers together before changing the snapshot shape.
 
+### Sending a message
+
+The composer clears as soon as a message is submitted, so the chat has to hold
+the text from then on. `submitMessage` in `src/hooks/localChatOutbox.ts` records
+a *submission* in the chat before it returns, and one delivery per chat sends
+them in order. A submission is in one of three states:
+
+- `waiting`: behind an earlier message of the same chat.
+- `active`: being delivered. Its step says what it waits for.
+- `unsent`: refused, held or unanswered. Its text and reason stay above the
+  composer until the user sends it again, moves it to the composer or discards it.
+
+A submission leaves the list when the daemon accepts it. Messages the daemon has
+accepted but not started belong to the delivery queue (`ChatQueue`), not to this
+list. Each transcript shows a message once: a pending submission is drawn as a
+user row, and `inTranscript` marks the ones whose row the transcript owns. An
+unsent card leaves its text out while that row is the latest user message.
+
+| Step | What it waits for | Can be taken back |
+|---|---|---|
+| `connection` | The daemon, for up to 5 seconds | Yes |
+| `conversation` | A close or a compaction in progress | Yes |
+| `history` | An ACP transcript being saved | Yes |
+| `checkout` | The project folder check | Yes, unless a launch already shows its row |
+| `starting`, `resuming`, `sending`, `queueing` | The daemon's answer | No, it may already have the message |
+
+`SubmissionStatus` names the step after 500 ms and gives advice after 5 seconds.
+These rules keep a slow or failed delivery safe:
+
+- After every wait, delivery checks that the message is still its own to send. A
+  message that was taken back, or whose chat was closed or stopped, is not sent.
+- When a message fails, the ones waiting behind it become unsent too. Sending
+  them alone would change the order.
+- An error without a daemon error code means that nobody answered. The message
+  may have run, so the card says so and nothing retries on its own.
+- A retry gets a new id, so a late answer to the first attempt cannot settle it.
+
+`/clear` is refused while a message is on its way. Unsent messages stay with the
+old conversation, like staged comments.
+
+Submissions live in memory only. Quitting the app drops the ones the daemon
+never accepted.
+
+Code that sends without a composer message (gate chats, discussions and queue
+recovery) calls `doSendMessage`, `doStartSession` or `sendOrRecoverTurn`, which
+answer with a boolean. See
+[Chat message delivery](../crates/gui/perf/README.md#chat-message-delivery) to
+measure the waits.
+
 ### Keyboard focus in composers
 
 Text inputs the user writes into (the chat composer, diff comment and inline

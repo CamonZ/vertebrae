@@ -5,6 +5,7 @@ import { reduceRuntime } from "./sessionRuntime";
 import { reduceMetadata } from "./sessionMetadata";
 import { finishAssistant, stream } from "./liveAssistantMessages";
 import { appendMessage } from "./chatMessagePolicy";
+import { holdSubmissions, markInTranscript } from "./submissions";
 
 type Reply = { localId: string; backend: string };
 type Terminal = { turnId: string | null; itemId: string | null; timestamp: string };
@@ -24,7 +25,7 @@ export type PhaseEvent = { domain: "session"; childThread?: string } & (
   | { kind: "sessionClosed"; closed: boolean; interrupt: boolean; timestamp: string }
   | { kind: "closing" }
   | { kind: "compactionChanged"; manual?: boolean; active: boolean; summary: ChatCompactionSummary | null | undefined }
-  | (Reply & { kind: "sendStarted"; mode: "sending" | "starting" | "resuming"; text: string | null; timestamp: string; echo: boolean })
+  | (Reply & { kind: "sendStarted"; mode: "sending" | "starting" | "resuming"; text: string | null; timestamp: string; echo: boolean; submission?: string | undefined })
   | (Reply & { kind: "sendAccepted"; streaming: boolean })
   | (Reply & { kind: "sendFailed"; error: string; detach: boolean; launch: boolean; timestamp: string })
   | { kind: "steeringStarted"; request: object; turnId: string; backend: string }
@@ -57,7 +58,9 @@ function begin(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "
   }, e.mode);
   const started = { ...next, phase, providerChildrenStopped: false, streamingAssistant: null };
   delete started.restoredGateOwner;
-  return e.echo && e.text ? appendMessage(started, { kind: "user", text: e.text, timestamp: e.timestamp }) : started;
+  if (!e.echo || !e.text) return started;
+  const echoed = appendMessage(started, { kind: "user", text: e.text, timestamp: e.timestamp });
+  return e.submission ? markInTranscript(echoed, e.submission) : echoed;
 }
 
 function reply(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "sendAccepted" | "sendFailed" }>) {
@@ -171,7 +174,8 @@ function close(s: ChatSession, e: Extract<PhaseEvent, { kind: "sessionClosed" }>
       : { kind: "clear", commit: true, timestamp: e.timestamp }
   );
   const next = reduceRuntime(unavailable(finished, true), { domain: "runtime", kind: "close" });
-  return change(next, { kind: e.closed ? "closed" : "idle", turn: null, backend: null, compacting: false, summary: null });
+  const held = e.closed ? holdSubmissions(next, "The chat was closed before this message was sent.") : next;
+  return change(held, { kind: e.closed ? "closed" : "idle", turn: null, backend: null, compacting: false, summary: null });
 }
 function followUp(p: SessionPhase, id: string, original: string) {
   return p.kind === "idle" && p.routed?.id === original && id !== original;
