@@ -20,6 +20,7 @@ import {
 } from "./chatHelpers";
 import { Dropdown } from "../molecules/Dropdown";
 import { Select } from "../atoms/Select";
+import { isClearCommand } from "../../utils/chatCommands";
 import { permissionModeOptions } from "./permissionModeOptions";
 import { useDraftDictation } from "../../dictation/useDraftDictation";
 import { messageDraft } from "../../dictation/drafts";
@@ -238,8 +239,10 @@ export function ChatComposer(props: ChatComposerProps) {
     pendingComments.length > 0 &&
     pendingComments.every((c) => c.body.trim().length > 0 || isAttachment(c)) &&
     (inputValue.trim().length > 0 || pendingComments.some((c) => c.body.trim().length > 0));
+  // The command is never quoted into a message; the comments stay with this chat.
+  const clears = isClearCommand(inputValue);
   const submit = () => {
-    if (!pendingComments.length) {
+    if (!pendingComments.length || clears) {
       if (canSendMessage) onSend();
       else onStartSession();
       return;
@@ -290,7 +293,7 @@ export function ChatComposer(props: ChatComposerProps) {
             canUseComposer &&
             !isSteering &&
             (canSendMessage || shouldStartOrResume) &&
-            (pendingComments.length > 0 ? hasReadyComments : inputValue.trim().length > 0)
+            (pendingComments.length > 0 && !clears ? hasReadyComments : inputValue.trim().length > 0)
           }
           placeholder={composerPlaceholder}
           buttonTitle={submitLabel}

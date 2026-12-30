@@ -7,6 +7,7 @@ import type { PermissionMode } from "../bindings";
 import { lookupChat, useChatStore, type ChatSession } from "../stores/chatStore";
 import { reasoningEffortsForModel, speedTiersForModel } from "../utils/localChatDefaults";
 import { releaseStandby, sessionLaunchKey, standBy } from "./localChatLaunch";
+import { isClearCommand } from "../utils/chatCommands";
 import { useLocalChat } from "./useLocalChat";
 import { useChatCatalog, useChatPreferences } from "../query/localChatHarnesses";
 import { chatView } from "./localChatView";
@@ -26,7 +27,7 @@ export function useChatSession(sessionId: string) {
   useChatPreferences(session, catalog);
   const { capabilities, visibleHarness, selectedReasoningEffort, selectedSpeedTier, harnessCatalog } = catalog;
   const view = chatView(session, isActive, catalog);
-  const { setSteering, ...steering } = useChatSteering(sessionId, session, view.canSteer, inputValue, setInputValue);
+  const { setSteering, handleSteer, ...steering } = useChatSteering(sessionId, session, view.canSteer, inputValue, setInputValue);
 
   // Never prewarm an agent for a pre-existing/restored draft until the user edits it.
   const startsAhead = view.shouldStartOrResume && editedSessionId === sessionId && inputValue.trim() !== "";
@@ -58,6 +59,11 @@ export function useChatSession(sessionId: string) {
     setInputValue("");
     return true;
   }, [setSteering, view.canSendMessage, inputValue, steering.isSteering, sendMessage, setInputValue]);
+
+  const steerOrRunCommand = useCallback(async () => {
+    if (isClearCommand(inputValue)) handleSend();
+    else await handleSteer();
+  }, [handleSend, handleSteer, inputValue]);
 
   const handleStartSession = useCallback((message?: string): boolean => {
     if (!view.canUseComposer) return false;
@@ -108,7 +114,7 @@ export function useChatSession(sessionId: string) {
   }, [sessionId]);
 
   return {
-    session, isActive, ...catalog, ...view, ...steering,
+    session, isActive, ...catalog, ...view, ...steering, handleSteer: steerOrRunCommand,
     canRegenerateTitle: capabilities.inferTitle,
     inputValue, setInputValue, handleSend, handleStartSession, closeLocalChatSession,
     handleClearMessages, handleStopGeneration: stopActiveTurn, handleTitleSave,

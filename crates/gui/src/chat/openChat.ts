@@ -16,7 +16,8 @@ import { gateChatLabel, isSameGate } from "../utils/gateChat";
 import { type ChatSession } from "./chatSession";
 import { chatSettings } from "./chatSettings";
 import { type GateChatStart, type ProviderThread, type ChatStore, type ChatServices } from "./chatStoreTypes";
-import { showSessionInTab, withActiveSessionTab } from "./chatLayout";
+import { showSessionInTab } from "./chatLayout";
+import { findEntry, isRunPane, shownEntry } from "./chatWorkspace";
 import type { SessionEvent } from "./sessionReducer";
 import { providerThreadSessionId } from "../query/deleteChatTree";
 import { sanitizeSessionMessages } from "./chatMessagePolicy";
@@ -274,26 +275,26 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
 
     clearConversation: (sessionId, mainWorktree) => {
       const source = lookup(sessionId);
-      if (!source) return null;
+      // A chat whose tab was closed meanwhile has no place for a fresh one.
+      if (!source || !findEntry(get().paneLayout, { sessionId })) return null;
       const fresh: ChatSession = {
-        ...createLocalSession("New chat", source.projectPath, mainWorktree),
+        ...createLocalSession("New Chat", source.projectPath, mainWorktree),
         ...chatSettings(source),
         ...(source.gate && { permissionMode: "default" })
       };
       void persistLocalChatSession(fresh);
       set((state) => {
-        const sessions = { ...state.sessions, [fresh.id]: fresh };
+        const shown = shownEntry(state.paneLayout);
+        const inFront = shown !== null && !isRunPane(shown) && shown.sessionId === sessionId;
         return {
-          sessions,
-          activeSessionId: fresh.id,
-          paneLayout: withActiveSessionTab(
-            {
-              ...state.paneLayout,
-              order: state.paneLayout.order.map((pane) => (pane.sessionId === sessionId ? { ...pane, sessionId: fresh.id } : pane))
-            },
-            fresh.id,
-            sessions
-          )
+          sessions: { ...state.sessions, [fresh.id]: fresh },
+          // The tab may have been left while the old session closed.
+          activeSessionId: state.activeSessionId === sessionId ? fresh.id : state.activeSessionId,
+          paneLayout: {
+            ...state.paneLayout,
+            order: state.paneLayout.order.map((pane) => (pane.sessionId === sessionId ? { ...pane, sessionId: fresh.id } : pane))
+          },
+          composerFocusRevision: state.composerFocusRevision + (inFront ? 1 : 0)
         };
       });
       return fresh.id;

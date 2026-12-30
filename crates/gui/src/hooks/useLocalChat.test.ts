@@ -6,7 +6,7 @@ import { commands } from "../bindings";
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import * as selection from "../stores/projectSelection";
 import { doRegenerateSessionTitle, inferSessionTitleInBackground } from "./localChatTitles";
-import { useLocalChat, dispatchCodexChatCommand, useOpenChat } from "./useLocalChat";
+import { useLocalChat, dispatchChatCommand, useOpenChat } from "./useLocalChat";
 
 const store = useChatStore.getState;
 const ok = { status: "ok", data: null } as const;
@@ -72,20 +72,20 @@ it("handles start failure, send queueing, settled-before-reply, missing backend,
 });
 
 it("handles Codex slash commands, queueing/backend guards, atomic compaction, failed compaction, and delayed clear", async () => {
-  expect(await dispatchCodexChatCommand(id, "/clear")).toBe(false);
-  expect(await dispatchCodexChatCommand(id, "/compact")).toBe(false);
+  expect(await dispatchChatCommand(id, "/compact")).toBe(false);
 
   setProvider("codex", null);
   const compact = vi.spyOn(commands, "compactLocalChatSession");
   const close = vi.spyOn(commands, "closeLocalChatSession");
-  expect(await dispatchCodexChatCommand(id, "/compact")).toBe(true);
+  vi.spyOn(commands, "localChatDeliveryQueue").mockResolvedValue({ status: "ok", data: { waiting: [], uncertain: null, active: false, paused: false, reason: null } });
+  expect(await dispatchChatCommand(id, "/compact")).toBe(true);
   expect(compact).not.toHaveBeenCalled();
   expect(current().messages.at(-1)).toMatchObject({ kind: "error", message: "Start the Codex conversation before compacting it." });
 
   setProvider("codex", "backend");
   store().enqueueQueuedMessage(id, "wait");
   for (const cmd of ["/compact", "/clear"]) {
-    expect(await dispatchCodexChatCommand(id, cmd)).toBe(true);
+    expect(await dispatchChatCommand(id, cmd)).toBe(true);
     expect(current().messages.at(-1)).toMatchObject({ kind: "error", message: "Wait until the conversation is idle before using this command." });
   }
   expect(current().queuedMessages).toEqual(["wait"]);
@@ -96,12 +96,12 @@ it("handles Codex slash commands, queueing/backend guards, atomic compaction, fa
   compact.mockResolvedValueOnce(ok);
   const states: unknown[] = [];
   const unsub = useChatStore.subscribe(() => { states.push([phaseOf(current()).kind, phaseOf(current()).compacting]); });
-  try { await dispatchCodexChatCommand(id, "/compact"); } finally { unsub(); }
+  try { await dispatchChatCommand(id, "/compact"); } finally { unsub(); }
   expect(states).toEqual([["compacting", true], ["idle", false]]);
 
   store().addMessage(id, { kind: "user", text: "keep", timestamp: "now" });
   close.mockImplementationOnce(() => { store().setBackendSessionId(id, "replacement"); return Promise.resolve(ok); });
-  await dispatchCodexChatCommand(id, "/clear");
+  await dispatchChatCommand(id, "/clear");
   expect(phaseOf(current()).backend).toBe("replacement");
   expect(current().messages.some((m) => m.kind === "user" && m.text === "keep")).toBe(true);
 
