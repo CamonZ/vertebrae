@@ -483,11 +483,7 @@ impl LocalChatSessionManager {
         let wrapped_permission_emitter: crate::harness::PermissionEventEmitter =
             Arc::new(move |event| {
                 if let Some(session_id) = event.session_id.as_deref() {
-                    let handle = actors
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .get(session_id)
-                        .cloned();
+                    let handle = registered_actor(&actors, session_id);
                     if let Some(handle) = handle {
                         handle.notify_permission_requested(event.request_id.clone());
                     }
@@ -523,13 +519,12 @@ impl LocalChatSessionManager {
                 // Route turn lifecycle events into the owning ConversationActor so
                 // Rust drains the next queued turn automatically without React.
                 if let Some(owner) = binding.get() {
-                    let handle = actors_for_events
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .get(event.session_id())
-                        .cloned();
-                    if let Some(handle) = handle {
-                        route_delivery_event_to_actor(&handle, owner.epoch, &event);
+                    let delivered = registered_actor(&actors_for_events, event.session_id())
+                        .and_then(|handle| {
+                            route_delivery_event_to_actor(&handle, owner.epoch, &event)
+                        });
+                    if let Some(delivered) = delivered {
+                        downstream_sink.emit(delivered);
                     }
                 }
                 downstream_sink.emit(event);
@@ -1537,17 +1532,31 @@ impl Default for LocalChatSessionManager {
     }
 }
 
+fn registered_actor(
+    actors: &std::sync::RwLock<HashMap<String, crate::actor::ConversationHandle>>,
+    session_id: &str,
+) -> Option<crate::actor::ConversationHandle> {
+    actors
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session_id)
+        .cloned()
+}
+
+/// Returns the delivery of the message whose turn `event` starts, to be shown
+/// before anything that turn says.
 fn route_delivery_event_to_actor(
     handle: &crate::actor::ConversationHandle,
     epoch: u64,
     event: &crate::events::LocalChatEvent,
-) {
+) -> Option<crate::events::LocalChatEvent> {
     use crate::events::LocalChatEvent;
     use crate::turn_delivery::TurnCompletionOutcome;
 
     match event {
         LocalChatEvent::TurnStarted(e) if e.is_root => {
-            handle.route(epoch, Some(&e.turn_id), crate::actor::Lifecycle::Started);
+            let input = handle.route(epoch, Some(&e.turn_id), crate::actor::Lifecycle::Started)?;
+            return Some(delivered_input(&e.backend_session_id, &e.turn_id, input));
         }
         LocalChatEvent::End(e) if e.is_root => {
             let outcome = if e.is_error {
@@ -1560,11 +1569,13 @@ fn route_delivery_event_to_actor(
             } else {
                 TurnCompletionOutcome::Succeeded
             };
-            handle.route(
+            // An end can overtake the start of its own turn.
+            let input = handle.route(
                 epoch,
                 Some(&e.turn_id),
                 crate::actor::Lifecycle::Ended(outcome),
-            );
+            )?;
+            return Some(delivered_input(&e.backend_session_id, &e.turn_id, input));
         }
         LocalChatEvent::Error(e) if e.is_root => {
             handle.route(
@@ -1577,6 +1588,7 @@ fn route_delivery_event_to_actor(
         | LocalChatEvent::Title(_)
         | LocalChatEvent::Text(_)
         | LocalChatEvent::SteeringInput(_)
+        | LocalChatEvent::DeliveredInput(_)
         | LocalChatEvent::TurnStarted(_)
         | LocalChatEvent::ToolCall(_)
         | LocalChatEvent::ToolResult(_)
@@ -1590,6 +1602,22 @@ fn route_delivery_event_to_actor(
         | LocalChatEvent::Error(_)
         | LocalChatEvent::Annotation(_) => {}
     }
+    None
+}
+
+fn delivered_input(
+    backend_session_id: &str,
+    turn_id: &str,
+    input: crate::actor::DispatchedInput,
+) -> crate::events::LocalChatEvent {
+    crate::events::LocalChatEvent::DeliveredInput(crate::events::LocalChatDeliveredInputEvent {
+        backend_session_id: backend_session_id.to_owned(),
+        request_id: input.request_id,
+        turn_id: turn_id.to_owned(),
+        content: input.content,
+        queued: input.queued,
+        observed_at: chrono::Utc::now().to_rfc3339(),
+    })
 }
 
 fn insert_opt(map: &mut serde_json::Map<String, serde_json::Value>, key: &str, val: Option<&str>) {
@@ -1624,6 +1652,10 @@ fn acp_transcript_payload_for_event(
 ) -> Option<serde_json::Value> {
     use crate::events::LocalChatEvent;
     let (mut val, parent) = match event {
+        LocalChatEvent::SteeringInput(e) => (
+            serde_json::json!({ "kind": "user", "text": e.content, "timestamp": timestamp, "inputId": e.input_id, "turnId": e.turn_id }),
+            None,
+        ),
         LocalChatEvent::Text(e) if !e.is_partial => {
             let mut v =
                 serde_json::json!({ "kind": "assistant", "text": e.text, "timestamp": timestamp });
@@ -1651,7 +1683,7 @@ fn acp_transcript_payload_for_event(
         LocalChatEvent::Init(_)
         | LocalChatEvent::Title(_)
         | LocalChatEvent::TurnStarted(_)
-        | LocalChatEvent::SteeringInput(_)
+        | LocalChatEvent::DeliveredInput(_)
         | LocalChatEvent::Text(_)
         | LocalChatEvent::Usage(_)
         | LocalChatEvent::End(_)

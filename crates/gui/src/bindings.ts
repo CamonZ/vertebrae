@@ -941,6 +941,10 @@ async humanInputGateFields(outputSchema: JsonValue) : Promise<GateField[]> {
 async sendLocalChatMessage(backendSessionId: string, content: string, settings: LocalChatTurnSettings | null) : Promise<Result<boolean, LocalChatSessionError>> {
     return await localServerRpcResult("send_local_chat_message", { backend_session_id: backendSessionId, content: content, settings: settings }) as Promise<Result<boolean, LocalChatSessionError>>;
 },
+/** Repeating a request id returns its recorded outcome, never a second send. */
+async submitLocalChatMessage(backendSessionId: string, requestId: string, content: string, settings: LocalChatTurnSettings) : Promise<Result<Accepted, LocalChatSessionError>> {
+    return await localServerRpcResult("submit_local_chat_message", { backend_session_id: backendSessionId, request_id: requestId, content: content, settings: settings }) as Promise<Result<Accepted, LocalChatSessionError>>;
+},
 async localChatDeliveryQueue(backendSessionId: string, action: QueueAction) : Promise<Result<QueueView, LocalChatSessionError>> {
     return await localServerRpcResult("local_chat_delivery_queue", { backend_session_id: backendSessionId, action: action }) as Promise<Result<QueueView, LocalChatSessionError>>;
 },
@@ -1842,6 +1846,7 @@ export const events = {
   localChatSessionTitleEvent: makeLocalServerEvent<LocalChatSessionTitleEvent>("chat:session_title"),
   localChatSessionUsageEvent: makeLocalServerEvent<LocalChatSessionUsageEvent>("chat:session_usage"),
   localChatSessionWarningEvent: makeLocalServerEvent<LocalChatSessionWarningEvent>("chat:session_warning"),
+  localChatDeliveredInputEvent: makeLocalServerEvent<LocalChatDeliveredInputEvent>("chat:delivered_input"),
   localChatSteeringInputEvent: makeLocalServerEvent<LocalChatSteeringInputEvent>("chat:steering_input"),
   localChatTextEvent: makeLocalServerEvent<LocalChatTextEvent>("chat:text"),
   localChatToolCallEvent: makeLocalServerEvent<LocalChatToolCallEvent>("chat:tool_call"),
@@ -3347,6 +3352,11 @@ thread_total_tokens: number }
 export type LocalChatSessionWarningEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; warning: string }
 export type LocalChatSpeedTierOption = { id: string; label: string; is_default?: boolean }
 export type LocalChatSpeedTierStatus = { requested: string | null; active: string | null; eligible: boolean; available: boolean; diagnostic: string | null }
+/**
+ * The provider started the turn of a message the daemon handed it. This comes
+ * just before the turn's `TurnStarted`, where the message belongs in the chat.
+ */
+export type LocalChatDeliveredInputEvent = { backend_session_id: string; request_id: string; turn_id: string; content: string; queued: boolean; observed_at: string }
 export type LocalChatSteeringInputEvent = { backend_session_id: string; turn_id: string; input_id: string; content: string; observed_at: string }
 export type LocalChatTextEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; text: string; is_partial: boolean; completion_status?: string | null; parent_tool_use_id: string | null; item_id?: string | null }
 export type LocalChatToolCallEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; tool_id: string; tool_name: string; summary?: string | null; input: string; parent_tool_use_id: string | null }
@@ -3594,8 +3604,12 @@ export type ProjectSelection = { scope: ProjectScope | null; same_connection: bo
 export type ProviderId = string
 export type ProviderSettings = { id: string; harness: string; endpoint: string; endpoint_hidden: boolean; models: string[]; default_model: string; api_key_env: string; has_api_key: boolean; key_storage: string; credential_override: boolean; environment_names: string[]; wire_api: string }
 export type QuestionPresentation = "approval" | "fixed_choice"
-export type QueueAction = "Inspect" | "Resume" | { Discard: string[] } | { Handled: string } | { Retry: string }
-export type QueueView = { reason: string | null; waiting: QueuedPrompt[]; uncertain: QueuedPrompt | null; paused: boolean; active: boolean }
+export type QueueAction = "Inspect" | "Resume" | { Discard: string[] } | { Cancel: string } | { Handled: string } | { Retry: string }
+/** Typed acknowledgement returned after atomic SQLite WAL commit. */
+export type Accepted = { request_id: string; state: TurnAttemptState; deduplicated: boolean }
+export type TurnCompletionOutcome = "succeeded" | "failed" | "interrupted"
+export type TurnAttemptState = { kind: "queued"; request_id: string } | { kind: "dispatched"; request_id: string; generation: number } | { kind: "confirmed"; request_id: string; generation: number; provider_turn_id: string } | { kind: "completed"; request_id: string; outcome: TurnCompletionOutcome } | { kind: "uncertain"; request_id: string; generation: number; reason: string }
+export type QueueView = { reason: string | null; waiting: QueuedPrompt[]; uncertain: QueuedPrompt | null; dispatched: QueuedPrompt | null; cancelled: string[]; paused: boolean; active: boolean }
 /**
  * A queued prompt waiting for its turn in strict FIFO order.
  */

@@ -17,6 +17,7 @@ import { BUSY, CLOSED, isAccepted, OFFLINE, refusal, rejected, WITHDRAWN, type O
 import { needsCheckoutProbe, resolveSessionCheckout, type CheckoutResolution } from "./localChatCheckout";
 import { associationRecordingTarget, forgetRecordingTarget, noteRecordingTarget } from "./useChatAssociation";
 import { inferSessionTitleInBackground } from "./localChatTitles";
+import { updateQueue } from "./localChatQueue";
 
 const now = () => new Date().toISOString();
 const store = useChatStore.getState;
@@ -52,6 +53,15 @@ function failed(id: string, attempt: Attempt, error: unknown, launch: boolean, u
   if (changed && launch) forgetRecordingTarget(attempt.backend);
   const outcome = refusal(error);
   return outcome.kind === "rejected" && uncertain !== undefined ? { ...outcome, uncertain } : outcome;
+}
+
+/** The daemon queued a message that was to start a turn, so its row came too early. */
+function moveRowToQueue(id: string, backend: string, text: string | null) {
+  const row = lookupChat(id)?.messages.filter((m) => m.kind === "user" && m.text === text).at(-1);
+  if (!row || !text) return;
+  store().dispatch(id, { domain: "staging", kind: "echoed", text, timestamp: row.timestamp });
+  // The daemon names it when asked, and the open chat keeps asking.
+  void updateQueue(id, backend, "Inspect").catch(() => undefined);
 }
 
 const recoveringTurns = new Set<string>();
@@ -168,10 +178,12 @@ async function createLaunch({ session, dir }: LaunchTarget, id: string, text: st
   try {
     const result = await createBackendSession(session, attempt.backend, dir, text);
     if (result.status === "error") return failed(id, attempt, result.error, true);
-    if (send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming: !!text && !result.data?.paused }) && generation === getProjectScopeGeneration()) {
+    const streaming = !result.data?.paused;
+    if (send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming: !!text && streaming }) && generation === getProjectScopeGeneration()) {
       inferSessionTitleInBackground(session, options.addUserMessage !== false ? text : null, dir);
     }
-    return { kind: "accepted", streaming: !result.data?.paused };
+    if (!streaming) moveRowToQueue(id, attempt.backend, text);
+    return { kind: "accepted", streaming };
   } catch (error) {
     return failed(id, attempt, error, true, true);
   }
@@ -186,8 +198,8 @@ export function localChatTurnSettings(s: ChatSession) {
   };
 }
 
-// The daemon commits the follow-up before acknowledging it. Its row moves to
-// the transcript then, without a second, replayable desktop queue.
+// The daemon commits the follow-up before acknowledging it. It is staged until
+// the daemon reports that its turn started.
 export async function queueFollowup(session: ChatSession, backend: string, content: string, submission: string): Promise<Outcome> {
   const { id } = session;
   const pending = launches.get(backend);
@@ -200,10 +212,10 @@ export async function queueFollowup(session: ChatSession, backend: string, conte
   if (!canSendChatCommandsNow()) return rejected(OFFLINE);
   reach(id, submission, "queueing");
   try {
-    const result = await commands.sendLocalChatMessage(backend, content, localChatTurnSettings(session));
+    const result = await commands.submitLocalChatMessage(backend, submission, content, localChatTurnSettings(session));
     if (result.status === "error") return refusal(result.error);
     if (currentBackendSessionId(id) !== backend) return rejected("The conversation ended while this message was being queued.", true);
-    store().dispatch(id, { domain: "submission", kind: "queued", id: submission });
+    store().dispatch(id, { domain: "staging", kind: "accepted", id: submission, state: result.data.state.kind, timestamp: now() });
     return { kind: "accepted", streaming: true };
   } catch (error) {
     return refusal(error);
@@ -228,6 +240,7 @@ async function sendTurn(backend: string, id: string, content: string, options: O
     if (result.status === "error") return failed(id, attempt, result.error, false);
     const streaming = result.data !== false;
     send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming });
+    if (!streaming) moveRowToQueue(id, backend, content);
     return { kind: "accepted", streaming };
   } catch (error) {
     return failed(id, attempt, error, false, true);
@@ -314,25 +327,5 @@ export async function flushNextQueuedMessage(id: string, resume = false): Promis
     return delivered;
   } finally {
     send(id, { domain: "session", kind: "queueSettled", request, revision: s.queueRevision, content, delivered });
-  }
-}
-
-export async function steerLocalChatTurn(id: string, backend: string, turnId: string, content: string) {
-  const generation = getConnectionGeneration();
-  const request = {};
-  if (!send(id, { domain: "session", kind: "steeringStarted", backend, turnId, request })) {
-    throw new Error("The turn changed or another steering message is pending");
-  }
-  let delivered: string | null = null;
-  try {
-    const result = await commands.steerLocalChatTurn(backend, turnId, content);
-    if (result.status === "error") throw new Error("SendFailed" in result.error ? result.error.SendFailed : "The chat session has ended");
-    delivered = result.data;
-    return delivered;
-  } finally {
-    const current = generation === getConnectionGeneration();
-    const released = send(id, { domain: "session", kind: "steeringSettled", request, turnId: current ? delivered : null });
-    // Only legacy, unsent drafts can be waiting on this reservation.
-    if (current && released && lookupChat(id)?.queuedMessages?.length) void flushNextQueuedMessage(id);
   }
 }

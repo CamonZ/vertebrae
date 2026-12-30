@@ -1,5 +1,6 @@
 import { phaseOf } from "./chatSession";
 import { markBackgroundWorkStale } from "./backgroundWork";
+import { endSteering } from "./stagedSteering";
 import { harnessPermissionMode } from "../utils/permissionMode";
 import type { ChatSession, ChatTitleCandidate, TitleCandidateOptions } from "../stores/chatStore";
 
@@ -39,7 +40,7 @@ function withBackend(session: ChatSession, backendSessionId: string | null, rest
   else delete next.restoredGateOwner;
   if (next.backgroundWork) next.backgroundWork = markBackgroundWorkStale(next.backgroundWork);
   if (backendSessionId && next.harness === "acp") delete next.tokenUsage;
-  return next;
+  return endSteering(next, null);
 }
 
 function close(session: ChatSession): ChatSession {
@@ -59,6 +60,7 @@ function reset(session: ChatSession, updatedAt: string): ChatSession {
   delete next.awaitingTranscript;
   delete next.backgroundWork;
   delete next.submissions;
+  delete next.staging;
 
   return {
     ...next,

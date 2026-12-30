@@ -71,6 +71,20 @@ pub struct LocalChatSteeringInputEvent {
     pub observed_at: String,
 }
 
+/// The provider started the turn of a message the daemon handed it. This comes
+/// just before the turn's `TurnStarted`, where the message belongs in the chat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct LocalChatDeliveredInputEvent {
+    pub backend_session_id: String,
+    pub request_id: String,
+    pub turn_id: String,
+    pub content: String,
+    /// It waited in the daemon's queue, so whoever sent it may be gone.
+    pub queued: bool,
+    pub observed_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LocalChatTurnStartedEvent {
@@ -342,6 +356,7 @@ pub enum LocalChatEvent {
     Title(LocalChatSessionTitleEvent),
     TurnStarted(LocalChatTurnStartedEvent),
     SteeringInput(LocalChatSteeringInputEvent),
+    DeliveredInput(LocalChatDeliveredInputEvent),
     Text(LocalChatTextEvent),
     ToolCall(LocalChatToolCallEvent),
     ToolResult(LocalChatToolResultEvent),
@@ -363,6 +378,7 @@ impl LocalChatEvent {
             LocalChatEvent::Init(e) => &e.backend_session_id,
             LocalChatEvent::Title(e) => &e.backend_session_id,
             LocalChatEvent::SteeringInput(e) => &e.backend_session_id,
+            LocalChatEvent::DeliveredInput(e) => &e.backend_session_id,
             LocalChatEvent::TurnStarted(e) => &e.backend_session_id,
             LocalChatEvent::Text(e) => &e.backend_session_id,
             LocalChatEvent::ToolCall(e) => &e.backend_session_id,
@@ -385,6 +401,7 @@ impl LocalChatEvent {
             LocalChatEvent::Init(_) => "local-chat-session-init-event",
             LocalChatEvent::Title(_) => "local-chat-session-title-event",
             LocalChatEvent::SteeringInput(_) => "local-chat-steering-input-event",
+            LocalChatEvent::DeliveredInput(_) => "local-chat-delivered-input-event",
             LocalChatEvent::TurnStarted(_) => "local-chat-turn-started-event",
             LocalChatEvent::Text(_) => "local-chat-text-event",
             LocalChatEvent::ToolCall(_) => "local-chat-tool-call-event",

@@ -263,11 +263,11 @@ them in order. A submission is in one of three states:
 - `unsent`: refused, held or unanswered. Its text and reason stay above the
   composer until the user sends it again, moves it to the composer or discards it.
 
-A submission leaves the list when the daemon accepts it. Messages the daemon has
-accepted but not started belong to the delivery queue (`ChatQueue`), not to this
-list. Each transcript shows a message once: a pending submission is drawn as a
-user row, and `inTranscript` marks the ones whose row the transcript owns. An
-unsent card leaves its text out while that row is the latest user message.
+A submission leaves the list when the daemon accepts it. Each transcript shows a
+message once. Only the message that opens an idle chat's next turn is drawn as a
+user row while it is sent, and `inTranscript` marks the ones whose row the
+transcript owns. An unsent card leaves its text out while that row is the latest
+user message. Everything else waits in the [staging area](#staged-messages).
 
 | Step | What it waits for | Can be taken back |
 |---|---|---|
@@ -287,6 +287,8 @@ These rules keep a slow or failed delivery safe:
 - An error without a daemon error code means that nobody answered. The message
   may have run, so the card says so and nothing retries on its own.
 - A retry gets a new id, so a late answer to the first attempt cannot settle it.
+  The exception is a message sent with a request id (`submitLocalChatMessage`)
+  whose answer was lost: its retry keeps the id, and the daemon deduplicates it.
 
 `/clear` is refused while a message is on its way. Unsent messages stay with the
 old conversation, like staged comments.
@@ -310,6 +312,34 @@ same pane, with the draft. Closing the tab, switching project or retrying
 retires the lookup, and a late answer is dropped. `OpeningChatWindow` names the
 lookup stage after 500 ms and offers **Try again** and **Close tab** after 5 s
 or a failure. Under All projects the picker comes first, and the tab after it.
+
+### Staged messages
+
+`PendingMessages`, above the composer, lists what the agent has not taken up yet.
+`src/chat/staging.ts` owns the list. An acknowledgement never moves a message to
+the transcript; only evidence that the agent took it up does.
+
+| State | Meaning | Can be cancelled |
+|---|---|---|
+| `queued` | The daemon holds it for a later turn | Yes, with `QueueAction::Cancel` |
+| `dispatched` | Handed to the provider, turn not started | No |
+| `steering` | Handed to the running turn, not read yet | No |
+| `uncertain` | The daemon cannot tell whether it arrived | Mark handled or queue again |
+
+- `localChatDeliveredInputEvent` precedes the turn that takes up a queued message
+  and carries its request id. `localChatSteeringInputEvent` marks where steering
+  was read. Both add the user row at that position and remove the staged item.
+- Cancelling keeps the item in place until the daemon confirms it. If the message
+  has already been handed over, the row says so and stays until it is delivered.
+- Identical texts are told apart by request id, never by text.
+- If the event was missed during a reconnect, two looks at the queue that no
+  longer list the message add its row at the current end of the transcript.
+- ACP agents do not report when they read steering, so its row is placed when the
+  agent accepts the handoff.
+- When a turn ends without reading its steering, the text comes back as unsent.
+
+`useDeliveryMotion` moves a delivered message from the staging area to its row,
+and does nothing when the reader prefers reduced motion.
 
 ### Keyboard focus in composers
 

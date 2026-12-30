@@ -1094,6 +1094,9 @@ pub enum QueueAction {
     Inspect,
     Resume,
     Discard(Vec<String>),
+    /// Takes back one waiting prompt. The others keep their places, and it is
+    /// too late for one already handed over: the view then still names it.
+    Cancel(String),
     Handled(String),
     Retry(String),
 }
@@ -1104,6 +1107,12 @@ pub struct QueueView {
     pub reason: Option<String>,
     pub waiting: Vec<QueuedPrompt>,
     pub uncertain: Option<QueuedPrompt>,
+    /// Handed to the provider, which has not started its turn yet.
+    #[serde(default)]
+    pub dispatched: Option<QueuedPrompt>,
+    /// Taken back before they were handed over, so they are never sent.
+    #[serde(default)]
+    pub cancelled: Vec<String>,
     pub paused: bool,
     pub active: bool,
 }
@@ -1187,7 +1196,21 @@ impl TurnDeliveryCoordinator {
         Ok(uncertain)
     }
 
-    fn queue_view(&self, uncertain: Option<QueuedPrompt>) -> QueueView {
+    fn dispatched_prompt(&self) -> Result<Option<QueuedPrompt>, StoreError> {
+        let Some(TurnAttemptState::Dispatched { request_id, .. }) = &self.state.active else {
+            return Ok(None);
+        };
+        let attempts = self.store.list_turn_attempts(&self.conversation_id)?;
+        Ok(attempts
+            .into_iter()
+            .find(|attempt| attempt.request_id == *request_id)
+            .map(|attempt| QueuedPrompt {
+                request_id: attempt.request_id,
+                prompt: attempt.prompt_text,
+            }))
+    }
+
+    fn queue_view(&self, uncertain: Option<QueuedPrompt>) -> Result<QueueView, StoreError> {
         let state = &self.state;
         let reason = if !state.queue_paused {
             None
@@ -1212,13 +1235,22 @@ impl TurnDeliveryCoordinator {
                 },
             )
         };
-        QueueView {
+        Ok(QueueView {
             waiting: state.queue.iter().cloned().collect(),
             uncertain,
+            dispatched: self.dispatched_prompt()?,
+            cancelled: state
+                .ledger
+                .values()
+                .filter(|attempt| matches!(attempt, TurnAttemptState::Completed { .. }))
+                .map(TurnAttemptState::request_id)
+                .filter(|id| !state.dispatched_order.iter().any(|sent| sent == id))
+                .map(str::to_owned)
+                .collect(),
             paused: state.queue_paused,
             active: state.active.is_some(),
             reason: reason.map(str::to_owned),
-        }
+        })
     }
 
     pub(crate) async fn recover(
@@ -1227,11 +1259,20 @@ impl TurnDeliveryCoordinator {
         now: &str,
     ) -> Result<(QueueView, Vec<TurnDeliveryEffect>), StoreError> {
         if matches!(action, QueueAction::Inspect) && !self.state.has_uncertain_attempt() {
-            return Ok((self.queue_view(None), Vec::new()));
+            return Ok((self.queue_view(None)?, Vec::new()));
         }
         let mut next = self.state.clone();
         let mut effects = Vec::new();
         let uncertain = self.reconcile(&action, &mut next, &mut effects).await?;
+        // Nothing was handed over yet, so an unsettled turn does not matter.
+        if let QueueAction::Cancel(request_id) = &action {
+            effects.extend(turn_delivery_step(
+                &mut next,
+                TurnDeliveryEvent::DiscardQueued {
+                    request_id: request_id.clone(),
+                },
+            ));
+        }
         if !next.has_uncertain_attempt() {
             let resume = match action {
                 QueueAction::Resume => true,
@@ -1246,6 +1287,8 @@ impl TurnDeliveryCoordinator {
                     }
                     true
                 }
+                // With nothing left to review, the next message must not wait.
+                QueueAction::Cancel(_) => next.queue.is_empty(),
                 QueueAction::Handled(_)
                 | QueueAction::Retry(_)
                 | QueueAction::Inspect
@@ -1262,6 +1305,6 @@ impl TurnDeliveryCoordinator {
             self.apply_effects_atomically(&effects, now)?;
         }
         self.state = next;
-        Ok((self.queue_view(uncertain), effects))
+        Ok((self.queue_view(uncertain)?, effects))
     }
 }

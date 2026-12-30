@@ -114,9 +114,6 @@ interface ChatComposerProps {
   openCommentRequest?: { id: string; nonce: number } | null;
   onSend: (message?: string) => boolean | void;
   onSteer?: () => void;
-  isSteering?: boolean;
-  steeringStatus?: string;
-  steeringPhase?: "pending" | "confirmed" | "failed";
   onStartSession: (initialPrompt?: string) => boolean | void;
   onHarnessChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   onModelChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
@@ -158,9 +155,6 @@ export function ChatComposer(props: ChatComposerProps) {
     openCommentRequest = null,
     onSend,
     onSteer,
-    isSteering,
-    steeringStatus,
-    steeringPhase,
     onStartSession,
     onHarnessChange,
     onModelChange,
@@ -260,17 +254,6 @@ export function ChatComposer(props: ChatComposerProps) {
       onKeyDown={dictation.holdToDictate}
     >
       <div className="hc-foot-body">
-        {steeringStatus && (
-          <div
-            className="hc-composer-notice"
-            data-tone={steeringPhase === "failed" ? "warn" : undefined}
-            data-live={steeringPhase === "pending" ? "" : undefined}
-            role="status"
-          >
-            <span className="hc-composer-notice-dot" aria-hidden="true" />
-            <span className="hc-composer-notice-text">{steeringStatus}</span>
-          </div>
-        )}
         <DictationNotice dictation={dictation} />
         <ChatInput
           ref={inputRef}
@@ -291,7 +274,6 @@ export function ChatComposer(props: ChatComposerProps) {
           disabled={!canUseComposer}
           canSubmit={
             canUseComposer &&
-            !isSteering &&
             (canSendMessage || shouldStartOrResume) &&
             (pendingComments.length > 0 && !clears ? hasReadyComments : inputValue.trim().length > 0)
           }

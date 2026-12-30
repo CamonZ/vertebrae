@@ -1,4 +1,6 @@
-import { phaseActivity, phaseOf, type ChatSession } from "../chat/chatSession";
+import type { ChatSession } from "../chat/chatSession";
+import { isRunning, phaseOf } from "../chat/sessionPhase";
+import { stagedMessages } from "../chat/staging";
 import { submissionsOf, type Submission } from "../chat/submissions";
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import {
@@ -147,23 +149,12 @@ async function deliverOrWithdraw(
   }
 }
 
-const isBusy = (s: ChatSession) => {
-  const phase = phaseOf(s);
-  return (
-    ["starting", "resuming", "sending", "streaming"].includes(
-      phaseActivity(phase)
-    ) ||
-    !!phase.turn ||
-    !!phase.steering
-  );
-};
-
 /** Neither a new turn nor a follow-up can be sent until this passes. */
 function isSettling(s: ChatSession | undefined) {
   if (!s) return false;
   const phase = phaseOf(s);
   if (phase.kind === "closing" || phase.kind === "compacting") return true;
-  return isBusy(s) ? !phase.backend : !!phase.delivery;
+  return isRunning(s) ? !phase.backend : !!phase.delivery;
 }
 
 async function deliver(chatId: string, item: Submission): Promise<Outcome> {
@@ -194,7 +185,7 @@ async function deliver(chatId: string, item: Submission): Promise<Outcome> {
 
 async function route(
   live: ChatSession,
-  { id, text }: Submission
+  { id, text, requested }: Submission
 ): Promise<Outcome> {
   const { backend } = phaseOf(live);
   // An earlier attempt may have put its row in the transcript already.
@@ -202,7 +193,9 @@ async function route(
   const options = { submission: id, addUserMessage: echo };
   if (!backend) return startTurn(live, live.id, text, options);
 
-  const outcome = await (isBusy(live)
+  // Staged messages go first. One asked for before may be queued already.
+  const queues = isRunning(live) || !!stagedMessages(live).length || requested;
+  const outcome = await (queues
     ? queueFollowup(live, backend, text, id)
     : sendIdleTurn(backend, live.id, text, options));
   // Naming the chat waits, so it never competes with the message itself.

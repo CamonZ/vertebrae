@@ -88,6 +88,7 @@ function steeringAllowed(
     canSendMessage &&
     !hasPendingUserQuestion &&
     phase.turn.phase === "active" &&
+    !phase.steering &&
     !!phase.turn.turnId &&
     (supports() ?? !localChatCapabilities(session.harness).nativeSettings);
   return canSteer;

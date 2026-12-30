@@ -194,6 +194,7 @@ function unwrapRpcBody(
 const CHAT_STREAM_OPS = new Set([
   "create_local_chat_session",
   "send_local_chat_message",
+  "submit_local_chat_message",
 ]);
 
 /**

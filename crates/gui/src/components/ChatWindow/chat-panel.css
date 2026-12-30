@@ -1569,3 +1569,53 @@
   overflow-wrap: break-word;
   white-space: pre-wrap;
 }
+
+/* Messages the agent has not taken up yet, between the transcript and the composer. */
+.hc-staging {
+  margin: 0 var(--s-3) var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--fg-soft);
+  font-size: var(--text-secondary);
+}
+.hc-staging-title {
+  margin-bottom: var(--s-1);
+  color: var(--fg-mute);
+  font-size: inherit;
+  font-weight: 500;
+}
+.hc-staging-list {
+  max-height: 12rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.hc-staged {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-1) 0;
+}
+.hc-staged-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hc-staging-text {
+  max-height: 6rem;
+  overflow: auto;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.hc-staged-state {
+  color: var(--fg-mute);
+}
+.hc-staging-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}

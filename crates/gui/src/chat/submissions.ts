@@ -1,5 +1,4 @@
 import type { ChatSession } from "./chatSession";
-import { appendMessage } from "./chatMessagePolicy";
 
 /** What an accepted message is waiting for. The last four have reached for the daemon. */
 export type SubmissionStep =
@@ -19,6 +18,10 @@ export type Submission = {
   timestamp: string;
   /** Its row is already in the transcript, so sending it again adds none. */
   inTranscript: boolean;
+  /** The daemon was asked to queue it under this id, and answers for it once. */
+  requested?: true;
+  /** It was sent into a running turn. */
+  steered?: true;
 } & (
   | { kind: "waiting" }
   | { kind: "active"; step: SubmissionStep }
@@ -28,7 +31,6 @@ export type Submission = {
 export type SubmissionEvent = { domain: "submission" } & (
   | { kind: "submit"; id: string; text: string; timestamp: string }
   | { kind: "step"; id: string; step: SubmissionStep }
-  | { kind: "queued"; id: string }
   | { kind: "remove"; id: string }
   | { kind: "retry"; id: string; again: string; timestamp: string }
   | { kind: "reject"; id: string; reason: string; uncertain: boolean }
@@ -73,6 +75,7 @@ function unsent(s: Submission, reason: string, uncertain = false): Submission {
     text,
     timestamp,
     inTranscript,
+    ...(s.requested && { requested: true }),
     kind: "unsent",
     reason,
     uncertain,
@@ -106,7 +109,7 @@ export function holdSubmissions(
   );
 }
 
-function without(session: ChatSession, id: string) {
+export function withoutSubmission(session: ChatSession, id: string) {
   return withSubmissions(
     session,
     submissionsOf(session).filter((s) => s.id !== id)
@@ -141,6 +144,7 @@ function advance(
     text,
     timestamp,
     inTranscript,
+    ...((current.requested || step === "queueing") && { requested: true }),
     kind: "active",
     step,
   };
@@ -150,16 +154,6 @@ function advance(
   );
 }
 
-function queue(session: ChatSession, current: Submission) {
-  const next = without(session, current.id);
-  if (current.inTranscript) return next;
-  return appendMessage(next, {
-    kind: "user",
-    text: current.text,
-    timestamp: current.timestamp,
-  });
-}
-
 function retry(
   session: ChatSession,
   current: Submission,
@@ -167,9 +161,12 @@ function retry(
 ) {
   if (current.kind !== "unsent") return session;
   const { text, inTranscript } = current;
-  // A new id, so a late reply to the last attempt cannot settle this one.
+  // The daemon runs a message it was asked to queue once, however often it is
+  // asked. Otherwise a new id keeps a late reply from settling this attempt.
+  const asked = current.requested && current.uncertain;
   const again: Submission = {
-    id: event.again,
+    ...(asked && { requested: true }),
+    id: asked ? current.id : event.again,
     text,
     timestamp: event.timestamp,
     inTranscript,
@@ -199,10 +196,8 @@ export function reduceSubmission(
   switch (event.kind) {
     case "step":
       return advance(session, current, event.step);
-    case "queued":
-      return queue(session, current);
     case "remove":
-      return without(session, current.id);
+      return withoutSubmission(session, current.id);
     case "retry":
       return retry(session, current, event);
     case "reject":

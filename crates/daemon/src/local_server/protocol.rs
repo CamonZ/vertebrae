@@ -18,11 +18,12 @@ use vertebrae_chat_runtime::account_catalog::{
 use vertebrae_chat_runtime::annotations::{LocalChatAnnotation, LocalChatAnnotationEvent};
 use vertebrae_chat_runtime::events::{
     LocalChatBackgroundRosterEvent, LocalChatBackgroundWorkEvent, LocalChatCompactionEvent,
-    LocalChatEvent, LocalChatFileChangeEvent, LocalChatSessionEndEvent, LocalChatSessionErrorEvent,
-    LocalChatSessionInitEvent, LocalChatSessionTitleEvent, LocalChatSessionUsageEvent,
-    LocalChatSessionWarningEvent, LocalChatSteeringInputEvent, LocalChatTextEvent,
-    LocalChatToolCallEvent, LocalChatToolResultEvent, LocalChatTurnStartedEvent,
-    PermissionDismissedEvent, PermissionRequestEvent,
+    LocalChatDeliveredInputEvent, LocalChatEvent, LocalChatFileChangeEvent,
+    LocalChatSessionEndEvent, LocalChatSessionErrorEvent, LocalChatSessionInitEvent,
+    LocalChatSessionTitleEvent, LocalChatSessionUsageEvent, LocalChatSessionWarningEvent,
+    LocalChatSteeringInputEvent, LocalChatTextEvent, LocalChatToolCallEvent,
+    LocalChatToolResultEvent, LocalChatTurnStartedEvent, PermissionDismissedEvent,
+    PermissionRequestEvent,
 };
 use vertebrae_chat_runtime::file_history::HistoryRead;
 use vertebrae_chat_runtime::gate::{GateDraft, LocalChatGateBinding};
@@ -40,7 +41,7 @@ use vertebrae_chat_runtime::store::{
 use vertebrae_chat_runtime::title_inference::{
     InferLocalChatSessionTitleInput, InferLocalChatSessionTitleOutput,
 };
-use vertebrae_chat_runtime::turn_delivery::{QueueAction, QueueView};
+use vertebrae_chat_runtime::turn_delivery::{Accepted, QueueAction, QueueView};
 use vertebrae_chat_runtime::{
     ChatRuntimeCommand, ChatRuntimeCommandOutput, ChatRuntimeEvent, ChatRuntimeSnapshot,
     ChatRuntimeSnapshotQuery, CreateLocalChatSessionInput, LocalChatHarnessCatalog,
@@ -1115,6 +1116,13 @@ pub enum LocalServerRequest {
         #[serde(default)]
         settings: Option<LocalChatTurnSettings>,
     },
+    /// Repeating a `request_id` returns its recorded outcome, never a second send.
+    SubmitLocalChatMessage {
+        backend_session_id: String,
+        request_id: String,
+        content: String,
+        settings: LocalChatTurnSettings,
+    },
     LocalChatDeliveryQueue {
         backend_session_id: String,
         action: QueueAction,
@@ -1602,6 +1610,7 @@ pub enum LocalServerResult {
     LocalChatHarnessCatalog(LocalChatHarnessCatalog),
     OptionalQueueView(Option<QueueView>),
     QueueView(QueueView),
+    TurnAccepted(Accepted),
     InferredSessionTitle(InferLocalChatSessionTitleOutput),
     HistoryRead(HistoryRead),
     LocalChatSessionIndex(Vec<LocalChatSessionIndexEntry>),
@@ -1818,6 +1827,7 @@ fn register_chat_event_types(types: &mut specta::TypeCollection) {
     types.register::<LocalChatSessionInitEvent>();
     types.register::<LocalChatSessionTitleEvent>();
     types.register::<LocalChatSteeringInputEvent>();
+    types.register::<LocalChatDeliveredInputEvent>();
     types.register::<LocalChatTurnStartedEvent>();
     types.register::<LocalChatTextEvent>();
     types.register::<LocalChatToolCallEvent>();
@@ -1857,6 +1867,7 @@ fn register_chat_rpc_types(types: &mut specta::TypeCollection) {
     types.register::<LocalChatGateBinding>();
     types.register::<QueueAction>();
     types.register::<QueueView>();
+    types.register::<Accepted>();
     types.register::<InferLocalChatSessionTitleInput>();
     types.register::<InferLocalChatSessionTitleOutput>();
     types.register::<HistoryRead>();

@@ -56,6 +56,7 @@ vi.mock("../../bindings", async () => {
       inferLocalChatSessionTitle: ok({ title: "Inferred Title", confidence: 0.91, sufficient_signal: true }),
       steerLocalChatTurn: vi.fn(),
       sendLocalChatMessage: ok(null),
+      submitLocalChatMessage: ok({ request_id: "r", state: { kind: "queued", request_id: "r" }, deduplicated: false }),
       closeLocalChatSession: ok(null),
       interruptLocalChatTurn: ok(null),
       resolvePermissionRequest: ok(null),
@@ -144,9 +145,10 @@ describe("ChatWindow", () => {
     fireEvent.change(input, { target: { value: "next" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
-      expect(mockedCommands.sendLocalChatMessage.mock.calls.at(-1)).toEqual(["live", "next", expect.any(Object)]);
+      expect(mockedCommands.submitLocalChatMessage.mock.calls.at(-1)).toEqual(["live", expect.any(String), "next", expect.any(Object)]);
       const session = required(useChatStore.getState().sessions["test-session"]);
-      expect(session.messages.at(-1)).toMatchObject({ kind: "user", text: "next" });
+      expect(session.messages).toEqual([]);
+      expect(session.staging?.items).toMatchObject([{ kind: "queued", text: "next" }]);
       expect(session.queuedMessages ?? []).toEqual([]);
     });
   });

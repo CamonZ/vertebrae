@@ -323,6 +323,7 @@ impl ChatIntelligenceSubscriber {
             LocalChatEvent::Init(_)
             | LocalChatEvent::Title(_)
             | LocalChatEvent::SteeringInput(_)
+            | LocalChatEvent::DeliveredInput(_)
             | LocalChatEvent::ToolResult(_)
             | LocalChatEvent::FileChange(_)
             | LocalChatEvent::Usage(_)

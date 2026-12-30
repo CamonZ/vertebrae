@@ -32,6 +32,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
+const QUEUED = { status: "ok", data: { request_id: "r", state: { kind: "queued", request_id: "r" }, deduplicated: false } } as const;
+
 it("handles start failure, send queueing, settled-before-reply, missing backend, interrupt failure, and delayed close", async () => {
   store().setBackendSessionId(id, null);
   const { result } = renderHook(() => useLocalChat(id));
@@ -43,15 +45,16 @@ it("handles start failure, send queueing, settled-before-reply, missing backend,
 
   act(() => { store().setBackendSessionId(id, "backend"); store().setSessionLifecycle(id, "idle"); store().setSessionSelectedModel(id, "model"); });
   const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status:"ok", data:true } as const);
+  const queue = vi.spyOn(commands, "submitLocalChatMessage").mockResolvedValue(QUEUED);
   await act(async () => { await result.current.sendMessage("one"); await result.current.sendMessage("two"); });
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(send).toHaveBeenNthCalledWith(1, "backend", "one", expect.objectContaining({ model_id: "model" }));
-  expect(send).toHaveBeenNthCalledWith(2, "backend", "two", expect.objectContaining({ model_id: "model" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith("backend", "one", expect.objectContaining({ model_id: "model" }));
+  expect(queue).toHaveBeenCalledExactlyOnceWith("backend", expect.any(String), "two", expect.objectContaining({ model_id: "model" }));
   expect(current().queuedMessages ?? []).toEqual([]);
-  expect(current().messages.at(-1)).toMatchObject({ kind: "user", text: "two" });
+  expect(current().messages.at(-1)).toMatchObject({ kind: "user", text: "one" });
+  expect(current().staging?.items).toMatchObject([{ kind: "queued", text: "two", id: queue.mock.calls[0]?.[1] }]);
   expect(await flushNextQueuedMessage(id)).toBe(false);
 
-  act(() => { store().clearQueuedMessages(id); store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); });
+  act(() => { store().clearMessages(id); store().setBackendSessionId(id, "backend"); store().setSessionLifecycle(id, "idle"); });
   send.mockImplementationOnce(() => { store().settleActiveTurn(id); store().setSessionLifecycle(id, "idle"); return Promise.resolve({ status:"ok", data:true } as const); });
   await act(async () => { await result.current.sendMessage("hello"); });
   expect(result.current.session).toMatchObject({ phase: { kind: "idle", turn: null, backend: "backend" } });
@@ -77,7 +80,7 @@ it("handles Codex slash commands, queueing/backend guards, atomic compaction, fa
   setProvider("codex", null);
   const compact = vi.spyOn(commands, "compactLocalChatSession");
   const close = vi.spyOn(commands, "closeLocalChatSession");
-  vi.spyOn(commands, "localChatDeliveryQueue").mockResolvedValue({ status: "ok", data: { waiting: [], uncertain: null, active: false, paused: false, reason: null } });
+  vi.spyOn(commands, "localChatDeliveryQueue").mockResolvedValue({ status: "ok", data: { waiting: [], uncertain: null, active: false, paused: false, reason: null, dispatched: null, cancelled: [] } });
   expect(await dispatchChatCommand(id, "/compact")).toBe(true);
   expect(compact).not.toHaveBeenCalled();
   expect(current().messages.at(-1)).toMatchObject({ kind: "error", message: "Start the Codex conversation before compacting it." });
@@ -165,7 +168,7 @@ it("waits for launch and keeps a rejected follow-up recoverable without replacin
   let finishLaunch: () => void = () => { throw new Error("launch not started"); };
   const started = new Promise<typeof ok>((resolve) => { finishLaunch = () => { resolve(ok); }; });
   vi.spyOn(commands, "createLocalChatSession").mockReturnValue(started);
-  const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status: "error", error: { SendFailed: "offline" } });
+  const send = vi.spyOn(commands, "submitLocalChatMessage").mockResolvedValue({ status: "error", error: { SendFailed: "offline" } });
   const { result } = renderHook(() => useLocalChat(id));
   await act(async () => {
     const launch = result.current.startSession("first");

@@ -1,8 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { commands } from "../../bindings";
 import { lookupChat, useChatStore } from "../../stores/chatStore";
 import { ChatQueue } from "./ChatQueue";
+
+beforeEach(() => {
+  useChatStore.getState().reset();
+});
 
 it.each(["Resume", "Discard"])(
   "routes %s to the daemon for the displayed queue",
@@ -26,6 +30,8 @@ it.each(["Resume", "Discard"])(
             paused: waiting.length > 0,
             active: false,
             uncertain: null,
+            dispatched: null,
+            cancelled: [],
           },
         });
       });
@@ -64,6 +70,8 @@ it.each(["Handled", "Retry"] as const)(
           paused: true,
           active: false,
           uncertain: { request_id: "attempt", prompt: "repeat" },
+          dispatched: null,
+          cancelled: [],
         },
       });
     const ui = render(<ChatQueue session={session} busy={false} />);
