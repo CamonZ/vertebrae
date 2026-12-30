@@ -352,6 +352,43 @@ the transcript; only evidence that the agent took it up does.
 `useDeliveryMotion` moves a delivered message from the staging area to its row,
 and does nothing when the reader prefers reduced motion.
 
+### What a closed tab leaves running
+
+Closing a tab never deletes the chat. `src/hooks/localChatRelease.ts` ends its
+provider session, and sending to the reopened chat resumes it. Switching tabs
+and hiding the panel end nothing, and stopping a turn ends only that turn,
+except that Claude has to end its session to stop one. Deleting a chat ends its
+session at once.
+
+| When the tab closes | Claude | Codex and ACP |
+|---|---|---|
+| Unused chat | At most two standby processes stay, five minutes each | Nothing was started |
+| Launch in progress | The session ends as soon as it has started, and an unsent message is kept as unsent | The message is answered first |
+| Idle | The session ends | The session ends |
+| Answering, or messages queued | The turn is interrupted and the session ends; the daemon keeps its queue | Everything asked is answered first, then the session ends |
+
+A Codex or ACP session also stays while a question or permission waits for an
+answer, background work or an agent it started is running, or a message is
+held by a disconnected daemon. Showing the chat again in any of these cases
+keeps the session. An ACP agent that offers no resume keeps its session after
+its first answer, because ending it would lose the conversation. Quitting the
+app while a session still has work leaves it to the daemon, which replaces it
+when the chat is next used and ends it at shutdown.
+
+What each session costs differs. Claude and ACP have one process per session,
+which ends with it. Codex sessions are threads on one shared App Server: ending
+one unsubscribes the thread and closes its connection, and the server stays.
+
+An error makes the chat give up on its session, and the next message starts
+another. The daemon may still run the old one, so it ends with the tab too.
+
+A close that fails is tried three times, five seconds apart. A close can also
+reach the daemon while the session is still starting. The daemon then ends the
+session once it has started and fails the launch, and the app closes any session
+that starts after its chat was closed. `crates/daemon/tests/chat_lifetime.rs`
+counts real agent processes over repeated cycles. Run it with `--nocapture` to
+read their memory and the time to an answer.
+
 ### Keyboard focus in composers
 
 Text inputs the user writes into (the chat composer, diff comment and inline

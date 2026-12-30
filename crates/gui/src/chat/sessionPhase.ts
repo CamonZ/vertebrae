@@ -39,6 +39,12 @@ export type PhaseEvent = { domain: "session"; childThread?: string } & (
   | { kind: "text"; text: string; partial: boolean; turnId: string | null; timestamp: string }
 );
 
+/** The session that ends with the chat, even if the chat gave up on it after an error. */
+export function sessionToEnd(s: ChatSession) {
+  const phase = phaseOf(s);
+  return phase.backend ?? (phase.kind === "error" ? phase.left : null) ?? null;
+}
+
 function change(s: ChatSession, phase: SessionPhase): ChatSession {
   return { ...s, phase };
 }
@@ -167,6 +173,7 @@ function fail(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "s
     error: e.error,
     turn: null,
     backend: null,
+    left: sessionToEnd(s),
     compacting: false,
     summary: null,
     delivery: p.delivery

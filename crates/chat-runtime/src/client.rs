@@ -257,6 +257,13 @@ impl InProcessChatRuntimeClient {
         })
     }
 
+    fn forget_session(&self, backend_session_id: &str) {
+        if let Some(live) = &self.live {
+            live.close(backend_session_id);
+        }
+        self.stream_hub.forget(backend_session_id);
+    }
+
     pub(crate) fn weak_catalog(&self) -> std::sync::Weak<crate::subscribers::live::LiveCatalog> {
         self.live.as_ref().map(Arc::downgrade).unwrap_or_default()
     }
@@ -417,7 +424,8 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                     let view = self
                         .manager
                         .queue(&backend, crate::turn_delivery::QueueAction::Inspect)
-                        .await?;
+                        .await
+                        .inspect_err(|_| self.forget_session(&backend))?;
                     if view.paused {
                         return Ok(ChatRuntimeCommandOutput::Queue(view));
                     }
@@ -544,11 +552,10 @@ impl ChatRuntimeClient for InProcessChatRuntimeClient {
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
             ChatRuntimeCommand::CloseSession { backend_session_id } => {
-                self.manager.close_session(&backend_session_id).await?;
-                if let Some(live) = &self.live {
-                    live.close(&backend_session_id);
-                }
-                self.stream_hub.forget(&backend_session_id);
+                let closed = self.manager.close_session(&backend_session_id).await;
+                // The manager let go of the session even if it ended badly.
+                self.forget_session(&backend_session_id);
+                closed?;
                 Ok(ChatRuntimeCommandOutput::Unit)
             }
             ChatRuntimeCommand::ResolvePermission {

@@ -178,7 +178,8 @@ export type SessionPhase = PhaseMetadata & (
   | { kind: "unbound"; activity: "sending" | "streaming"; backend: string; turn: null }
   | ({ kind: "idle" | "closing" | "compacting" } & Ownership)
   | { kind: "closed"; backend: null; turn: null; compacting: false; summary: null }
-  | ({ kind: "error"; error: string } & Ownership)
+  /** `left` is the session the chat gave up on. The daemon may still run it. */
+  | ({ kind: "error"; error: string; left?: string | null } & Ownership)
   | ({ kind: "replaying"; generation: number } & Ownership)
 );
 

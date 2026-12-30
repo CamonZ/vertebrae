@@ -5,6 +5,8 @@ use async_trait::async_trait;
 use hegel::{generators as gs, TestCase};
 use tokio::sync::oneshot;
 
+mod closing;
+
 use super::*;
 use crate::{
     HarnessCreateSessionInput, LocalChatEvent, LocalChatHarnessInfo, LocalChatHarnessKind,
@@ -107,11 +109,11 @@ impl LocalChatHarness for Arc<Provider> {
         input: HarnessCreateSessionInput,
         runtime: LocalChatRuntime,
     ) -> Result<(), LocalChatSessionError> {
-        if !self
+        if self
             .running
             .lock()
             .unwrap()
-            .insert(input.backend_session_id.clone())
+            .contains(&input.backend_session_id)
         {
             return Err(LocalChatSessionError::SessionExists(
                 input.backend_session_id,
@@ -122,6 +124,11 @@ impl LocalChatHarness for Arc<Provider> {
             began.send(()).unwrap();
             let_on.await.unwrap();
         }
+        // Until here there is no session to close.
+        self.running
+            .lock()
+            .unwrap()
+            .insert(input.backend_session_id.clone());
         runtime
             .event_sink()
             .emit(warning(&input.backend_session_id));

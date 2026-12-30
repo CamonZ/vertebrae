@@ -12,7 +12,7 @@ import {
   currentProjectPath, knownWorkingDir, newBackendSessionId,
   sessionLaunchInput, sessionPermissionMode, takeStandbyId,
 } from "./localChatLaunch";
-import { currentBackendSessionId, doCloseSession } from "./localChatClose";
+import { closeBackendSession, currentBackendSessionId, doCloseSession } from "./localChatClose";
 import { BUSY, CLOSED, isAccepted, OFFLINE, refusal, rejected, WITHDRAWN, type Outcome } from "./localChatOutcome";
 import { needsCheckoutProbe, resolveSessionCheckout, type CheckoutResolution } from "./localChatCheckout";
 import { associationRecordingTarget, forgetRecordingTarget, noteRecordingTarget } from "./useChatAssociation";
@@ -68,7 +68,8 @@ const recoveringTurns = new Set<string>();
 /** Whether a submitted message waits for its checkout or history, before its turn starts. */
 export const isPreparingTurn = (id: string) => recoveringTurns.has(id);
 
-function missingHistory(s: ChatSession) {
+/** An ACP agent that cannot resume keeps the only copy of its context. */
+export function missingHistory(s: ChatSession) {
   return s.harness === "acp" && !readRecord(s.association).freshProvider && !s.providerResumeId && (s.messages.some((m) => m.kind === "assistant") || (s.messageCount ?? 0) > s.messages.length);
 }
 
@@ -171,6 +172,13 @@ async function finishLaunch(s: ChatSession, id: string, text: string | null, opt
   return createLaunch(target, id, text, options, attempt);
 }
 
+/** A close can reach the daemon before the session it is for, so one that started afterwards is closed here. */
+function endIfLeft(id: string, backend: string) {
+  const phase = lookupChat(id)?.phase;
+  if (phase?.backend === backend && phase.kind !== "closing") return;
+  void closeBackendSession(backend);
+}
+
 type LaunchTarget = Extract<ReturnType<typeof launchTargetFrom>, { kind: "ok" }>;
 
 async function createLaunch({ session, dir }: LaunchTarget, id: string, text: string | null, options: Options, attempt: Attempt): Promise<Outcome> {
@@ -178,6 +186,7 @@ async function createLaunch({ session, dir }: LaunchTarget, id: string, text: st
   try {
     const result = await createBackendSession(session, attempt.backend, dir, text);
     if (result.status === "error") return failed(id, attempt, result.error, true);
+    endIfLeft(id, attempt.backend);
     const streaming = !result.data?.paused;
     if (send(id, { domain: "session", kind: "sendAccepted", ...attempt, streaming: !!text && streaming }) && generation === getProjectScopeGeneration()) {
       inferSessionTitleInBackground(session, options.addUserMessage !== false ? text : null, dir);

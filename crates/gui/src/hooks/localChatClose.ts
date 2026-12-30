@@ -28,6 +28,17 @@ type CloseOptions = {
   markClosed?: boolean;
 };
 
+/** What went wrong ending a session, if anything did. One that is already gone ended well. */
+export async function closeBackendSession(backend: string): Promise<string | null> {
+  try {
+    const result = await commands.closeLocalChatSession(backend);
+    if (result.status === "ok" || isSessionNotFoundError(result.error)) return null;
+    return commandErrorMessage(result.error);
+  } catch (error) {
+    return commandErrorMessage(error);
+  }
+}
+
 export async function doCloseSession(
   backend: string,
   id: string | null,

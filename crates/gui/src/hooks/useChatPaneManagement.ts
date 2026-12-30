@@ -1,7 +1,6 @@
 import { useCallback } from "react";
-import { optionalPhase } from "../chat/chatSession";
-import { lookupChat, useChatStore } from "../stores/chatStore";
-import { doCloseSession } from "./useLocalChat";
+import { useChatStore } from "../stores/chatStore";
+import { releaseClosedChat } from "./localChatRelease";
 import { applyChatIntent } from "../utils/chatVisibility";
 import { shownEntry, type ChatPane, type ChatWorkspaceLayout } from "../chat/chatWorkspace";
 
@@ -29,21 +28,9 @@ export function closeChatPane(paneId: string): boolean {
     store.requestComposerFocus();
   }
 
-  if (pane.sessionId) releaseBackgroundSession(pane.sessionId);
+  if (pane.sessionId) releaseClosedChat(pane.sessionId);
 
   return true;
-}
-
-function releaseBackgroundSession(sessionId: string) {
-  const session = lookupChat(sessionId);
-  const phase = optionalPhase(session);
-  if (session?.harness === "claude" && phase?.backend && phase.kind !== "closing") {
-    useChatStore.getState().dispatch(session.id, { domain: "submission", kind: "hold", reason: "The chat was closed before this message was sent." });
-    void doCloseSession(phase.backend, session.id, {
-      preserveInterrupted: !!phase.turn,
-      interruptTurnId: phase.turn?.turnId,
-    });
-  }
 }
 
 export function closeActiveChatPane(): boolean {
