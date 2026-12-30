@@ -86,8 +86,19 @@ data, IPC, enrollment and staged tools under that checkout's
 `test-output/macos-gui-home`, even when started directly with
 `bun run tauri:dev`. It never falls back to the installed app's
 `~/Library/Application Support/Vertebrae`. A direct start still shares your
-`config.toml`, managed local backend and provider logins. Use the launcher for
+`config.toml`, managed local backend and Claude login. Use the launcher for
 a private backend.
+
+Both macOS development entry points run Tauri through a temporary per-launch
+launchd job. This separates the GUI and its children from the initiating
+agent's macOS privacy attribution. The helper forwards output and exit status
+and removes only its own job. No Full Disk Access grant is copied or changed.
+macOS may request separate access to the checkout volume for Python.
+Each checkout has its own Tauri identifier, staged `vtb-daemon-dev` and
+short Codex home. Only `--use-host-logins` opts into sharing the host Codex
+server. A running worktree daemon keeps its original environment. When changing
+login modes or upgrading an existing checkout, finish its runs and stop that
+checkout's daemon with the launcher before relaunching.
 
 The checkout is found from the executable's location. If you build into a
 `CARGO_TARGET_DIR` outside the checkout, set `VTB_WORKTREE_DAEMON_DIR` or use

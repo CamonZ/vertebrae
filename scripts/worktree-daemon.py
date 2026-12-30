@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -22,8 +23,16 @@ def supervise(directory, lease):
     # environment, and may launch another checkout.
     environment = {**os.environ, "VTB_WORKTREE_ROOT": str(CHECKOUT)}
     environment.pop("VTB_WORKTREE_DAEMON_DIR", None)
+    # A CLI can start this daemon before either GUI launcher runs. Never
+    # attach that first process to an inherited host or sibling Codex server.
+    host_checkout = environment.pop("VTB_HOST_LOGINS_CHECKOUT", None)
+    if sys.platform == "darwin" and (host_checkout != str(CHECKOUT) or not environment.get("CODEX_HOME")):
+        key = hashlib.sha256(os.fsencode(CHECKOUT)).hexdigest()[:16]
+        codex_home = Path(f"/tmp/vtb-codex-{key}")
+        codex_home.mkdir(mode=0o700, exist_ok=True)
+        environment["CODEX_HOME"] = str(codex_home)
     with subprocess.Popen(
-        [directory / "vtb-daemon", "--data-dir", directory],
+        [directory / "vtb-daemon-dev", "--data-dir", directory],
         pass_fds=(lease,),
         cwd=directory,
         env=environment,
@@ -44,7 +53,7 @@ def start(directory, binary, lease):
 
     staged = directory / "next"
     shutil.copy2(binary, staged)
-    staged.replace(directory / "vtb-daemon")
+    staged.replace(directory / "vtb-daemon-dev")
 
     with (directory / "daemon.log").open("ab") as log:
         supervisor = subprocess.Popen(

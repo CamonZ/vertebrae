@@ -325,8 +325,8 @@ async fn checkouts_and_the_installed_app_keep_separate_daemons() {
         executable_of(regular.pid),
         installed.data.join("bin/vtb-daemon")
     );
-    assert_eq!(executable_of(in_a.pid), a.data().join("vtb-daemon"));
-    assert_eq!(executable_of(in_b.pid), b.data().join("vtb-daemon"));
+    assert_eq!(executable_of(in_a.pid), a.data().join("vtb-daemon-dev"));
+    assert_eq!(executable_of(in_b.pid), b.data().join("vtb-daemon-dev"));
 
     for checkout in [&a, &b] {
         assert_eq!(
@@ -394,7 +394,7 @@ fn an_explicit_directory_replaces_the_checkout_default() {
     assert_rooted_in(&checkout.data(), &connection);
     assert_eq!(
         executable_of(connection.pid),
-        checkout.data().join("vtb-daemon")
+        checkout.data().join("vtb-daemon-dev")
     );
     assert!(
         !checkout

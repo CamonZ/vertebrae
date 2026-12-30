@@ -441,3 +441,21 @@ fi
   assert.match(calls[1], /^ARGV=build -p vertebrae-cli .* INCREMENTAL=0$/);
   assert.match(calls[2], /^ARGV=build -p vertebrae-cli .* INCREMENTAL=1$/);
 });
+
+
+test("native development separates checkout identities and Codex servers", async () => {
+  const { nativeDevConfig } = await import("./local-tools.mjs");
+  const a = { CODEX_HOME: "/host" };
+  const b = { CODEX_HOME: "/host", VTB_HOST_LOGINS_CHECKOUT: "/a" };
+  const first = nativeDevConfig("/a", a);
+  const second = nativeDevConfig("/b", b);
+  assert.notEqual(first.identifier, "com.vertebrae.app");
+  assert.notEqual(first.identifier, second.identifier);
+  assert.notEqual(a.CODEX_HOME, "/host");
+  assert.notEqual(b.CODEX_HOME, "/host");
+  assert.notEqual(a.CODEX_HOME, b.CODEX_HOME);
+  assert.notEqual(a.VTB_WORKTREE_DAEMON_DIR, b.VTB_WORKTREE_DAEMON_DIR);
+  const shared = { CODEX_HOME: "/host", VTB_HOST_LOGINS_CHECKOUT: "/a" };
+  assert.deepEqual(nativeDevConfig("/a", shared), first);
+  assert.equal(shared.CODEX_HOME, "/host");
+});
