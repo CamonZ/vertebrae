@@ -235,7 +235,8 @@ export function useChatWindowComments(sessionId: string, scopeId: string) {
 
   const submit = (action: (message?: string) => boolean, message?: string) => {
     const accepted = action(message);
-    if (accepted) updatePendingComments(() => []);
+    // Without a message of its own, the submission carried no comments.
+    if (accepted && message !== undefined) updatePendingComments(() => []);
     return accepted;
   };
 

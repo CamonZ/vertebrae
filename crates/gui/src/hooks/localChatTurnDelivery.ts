@@ -41,6 +41,10 @@ function failed(id: string, attempt: Attempt, error: unknown, launch: boolean) {
   return false;
 }
 
+const recoveringTurns = new Set<string>();
+/** Whether a submitted message waits for its checkout or history, before its turn starts. */
+export const isPreparingTurn = (id: string) => recoveringTurns.has(id);
+
 function missingHistory(s: ChatSession) {
   return s.harness === "acp" && !readRecord(s.association).freshProvider && !s.providerResumeId && (s.messages.some((m) => m.kind === "assistant") || (s.messageCount ?? 0) > s.messages.length);
 }
@@ -50,7 +54,12 @@ export async function doStartSession(session: ChatSession, id: string, prompt?: 
   const recovery = session.harness === "acp" && pendingAcpHistory(id);
   if (recovery) {
     const generation = getConnectionGeneration();
-    await recovery;
+    recoveringTurns.add(id);
+    try {
+      await recovery;
+    } finally {
+      recoveringTurns.delete(id);
+    }
     const latest = lookupChat(id);
     if (!latest || phaseOf(latest).backend || generation !== getConnectionGeneration()) return false;
     session = latest;
@@ -167,8 +176,6 @@ export async function doSendMessage(backend: string, id: string, content: string
     return failed(id, attempt, error, false);
   }
 }
-
-const recoveringTurns = new Set<string>();
 
 async function applyRecoveredTurn(
   backend: string,

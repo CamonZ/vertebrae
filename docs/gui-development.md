@@ -990,20 +990,36 @@ bounded and unrelated execution buckets keep their existing references. There
 is no production performance monitor or per-event correlation allocation in
 this path.
 
-### Codex local chat commands
+### Local chat commands
 
-In an idle Codex local chat, submit standalone `/compact` to compact the current
-thread without clearing its transcript, or `/clear` to open a fresh conversation
-in the same pane. The old conversation remains in history and can be resumed.
-The fresh conversation keeps the project and selected provider/model settings.
-Commands are unavailable while work or a question is pending; ordinary sends are
-blocked during manual compaction. Compaction completion follows the provider's
-compaction item and terminal turn, not just its RPC acknowledgement. A failed
-compaction releases the live session; the next prompt can resume its saved thread.
+Submit standalone `/clear` in any local chat (Claude, Codex or ACP) to start a
+fresh conversation in the same tab. It is handled in the app and never sent to
+the provider. The fresh chat has a new identity, no provider resume ID, the same
+project, provider, model and permission settings, and the focused composer. It
+works in the project's main checkout, or in the review's checkout when the chat
+belongs to a review. The old conversation remains in history and can be resumed.
+**Clear messages** in the chat menu is different: it erases the transcript of
+the chat it is used in.
 
-Only exact commands (with optional surrounding whitespace) are recognized in
-Codex chat. Arguments, autocomplete, custom prompts and commands in other
-harnesses are outside this implementation; other input retains normal chat behavior.
+`/clear` is refused with a message in the transcript while a turn runs, a
+question or permission request is open, or a message is queued, including in the
+daemon's delivery queue. If the old session cannot be closed, the chat stays in
+its tab with that session. If you switch tabs meanwhile, only the tab that was
+cleared changes. If you close that tab, no fresh chat opens. Staged comments and
+anything typed while the session closes stay with the old chat.
+`clearLocalChat` in `src/hooks/useLocalChat.ts` is the shared entry point.
+
+In an idle Codex chat, submit standalone `/compact` to compact the current
+thread without clearing its transcript. It is unavailable while work or a
+question is pending; ordinary sends are blocked during manual compaction.
+Compaction completion follows the provider's compaction item and terminal turn,
+not just its RPC acknowledgement. A failed compaction releases the live session;
+the next prompt can resume its saved thread.
+
+Only exact commands (with optional surrounding whitespace) are recognized.
+Arguments, autocomplete and custom prompts are outside this implementation, and
+`/compact` in other harnesses is ordinary text; other input retains normal chat
+behavior.
 
 ### Background activity in local chat
 

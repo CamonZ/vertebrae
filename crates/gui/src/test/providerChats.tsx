@@ -30,7 +30,8 @@ const liveChat = (provider: Provider): ChatSession => ({
 
 function Shown() {
   const shown = useChatStore((state) => shownEntry(state.paneLayout));
-  return shown && shown.kind !== "run" ? <ChatWindow key={shown.sessionId} sessionId={shown.sessionId} /> : null;
+  const focus = useChatStore((state) => state.composerFocusRevision > state.composerFocusHandledRevision ? state.composerFocusRevision : null);
+  return shown && shown.kind !== "run" ? <ChatWindow key={shown.sessionId} sessionId={shown.sessionId} composerFocusRevision={focus} /> : null;
 }
 
 export async function showProviderChat(id: "new" | "live") {
