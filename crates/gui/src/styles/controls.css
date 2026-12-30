@@ -710,9 +710,20 @@ select.ctl.ctl-field {
   border-radius: var(--radius-lg);
   background: var(--bg-2);
 }
-.ovf[data-align="start"] .ovf-menu {
+/* OverflowMenu sets these properties to keep the menu inside the visible area. */
+.ovf-menu[data-fitted] {
   right: auto;
-  left: 0;
+  left: var(--ovf-left, 0);
+  width: max-content;
+  min-width: min(13rem, var(--ovf-max-width, 100vw));
+  max-width: min(24rem, var(--ovf-max-width, 100vw));
+  max-height: var(--ovf-max-height, 100vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ovf-menu[data-fitted][data-up] {
+  top: auto;
+  bottom: calc(100% + var(--s-1));
 }
 .ovf-item {
   display: flex;

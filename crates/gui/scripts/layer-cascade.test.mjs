@@ -63,6 +63,27 @@ test("a plain overflow menu keeps the shared surface's right-aligned placement",
   });
 });
 
+test("a fitted overflow menu takes its bounds from OverflowMenu, on either side of its trigger", () => {
+  const fitted = (attrs = {}) =>
+    element({
+      classes: ["ovf-menu"],
+      attrs: { role: "menu", "data-fitted": "", ...attrs },
+      parent: element({ classes: ["ovf"], parent: element({ classes: ["hc-tabs"] }) }),
+    });
+  const below = valuesOf(fitted(), [...MENU_PROPS, "max-height", "overflow-y"]);
+  assert.equal(below.top, "calc(100% + var(--s-1))");
+  assert.equal(below.right, "auto");
+  assert.equal(below.left, "var(--ovf-left, 0)");
+  assert.equal(below["max-height"], "var(--ovf-max-height, 100vh)");
+  assert.equal(below["overflow-y"], "auto");
+  // Above the side chat (70) and detail panels (65).
+  assert.equal(below["z-index"], "80");
+
+  const above = valuesOf(fitted({ "data-up": "" }));
+  assert.equal(above.top, "auto");
+  assert.equal(above.bottom, "calc(100% + var(--s-1))");
+});
+
 test("surface refinements of the shared menu still win over the component layer", () => {
   const tasksScopeMenu = element({
     classes: ["ovf-menu"],

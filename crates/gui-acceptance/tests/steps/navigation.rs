@@ -1036,6 +1036,8 @@ async fn press_key(world: &mut GuiWorld, key_name: String) {
     let key = match key_name.as_str() {
         "Enter" => "\u{E007}",
         "Escape" => "\u{E00C}",
+        "ArrowUp" => "\u{E013}",
+        "ArrowDown" => "\u{E015}",
         "slash" => "/",
         "j" => "j",
         "k" => "k",
