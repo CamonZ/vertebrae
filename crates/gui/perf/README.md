@@ -222,3 +222,36 @@ offset during progress, completion, reconnect and replacement with persisted
 history. It also prepends an earlier text snapshot
 while the result is open. It measures a mounted pane across data
 refreshes. It does not test restoring a pane after application restart.
+
+## Chat message delivery
+
+`chat-delivery.ts` times real messages in the development app, from the Enter
+key to the reply. Every new chat gives one sample of each path: a cold `launch`,
+an `idle` turn, a follow-up `queued` behind it, and a `resume` after the session
+is closed. It uses the signed-in provider, so each chat costs four short turns.
+Each chat's session is closed before the next one starts.
+
+1. Start [the native app](../../../docs/gui-development.md#run-the-native-macos-gui-from-a-worktree)
+   and open a project.
+2. Add `<script type="module" src="/perf/chat-delivery.ts"></script>` to
+   `index.html`, before `main.tsx`. Do not commit it.
+3. Keep the window visible, then run a plan from the repository root:
+
+```sh
+python3 crates/gui/perf/chat-delivery.py '{"label":"before","projectPath":"/path/to/a/git/repo",
+  "harness":"claude","model":"claude-haiku-5-5","chats":10,"delay":{}}' /tmp/before.json
+```
+
+`delay` adds milliseconds before an operation, for example
+`{"resolve_chat_checkout":2000}` for a slow project folder.
+
+- `visible`: until a painted frame shows the text in the conversation.
+- `accepted`: until the daemon answers the request that carries the message.
+- `checkout`: until the last folder check before that request answered.
+- `provider`: that request alone. It is the launch or resume on those two paths.
+- `firstResponse`: until the reply to this message appears.
+- `requests`: what else was in flight, as `operation start+duration`.
+
+Other work on the machine changes the daemon times several-fold. To compare two
+versions, alternate them in short blocks and check that `queued`, a single
+request, takes about as long in both. A p95 needs at least 20 chats per version.

@@ -75,6 +75,22 @@ function recoveredAssociation(
   return next;
 }
 
+/** An answer older than this may describe a folder that has since gone. */
+const SHARED_PROBE_MS = 1_000;
+const probes = new Map<string, { key: string; at: number; status: Promise<ChatCheckoutStatus | null> }>();
+
+/** The window's own check and a send often ask at once; one request answers both. */
+function shareProbe(sessionId: string, projectRoot: string | null, worktreePath: string | null) {
+  const key = JSON.stringify([projectRoot, worktreePath]);
+  const running = probes.get(sessionId);
+  if (running?.key === key && performance.now() - running.at < SHARED_PROBE_MS) return running.status;
+  const status = probeCheckout(projectRoot, worktreePath).finally(() => {
+    if (probes.get(sessionId)?.status === status) probes.delete(sessionId);
+  });
+  probes.set(sessionId, { key, at: performance.now(), status });
+  return status;
+}
+
 async function probeCheckout(
   projectRoot: string | null,
   worktreePath: string | null
@@ -171,7 +187,7 @@ export async function resolveSessionCheckout(
   const worktreePath = readRecord(session.association).worktreePath;
   if (!projectRoot && !worktreePath) return unchanged(session);
 
-  const status = await probeCheckout(projectRoot, worktreePath);
+  const status = await shareProbe(sessionId, projectRoot, worktreePath);
   const live = lookupChat(sessionId);
   if (!live) return null;
   if (isStaleCheckout(session, live, status)) return unchanged(live);

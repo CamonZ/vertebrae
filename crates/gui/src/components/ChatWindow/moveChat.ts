@@ -1,4 +1,5 @@
 import { phaseOf } from "../../chat/sessionPhase";
+import { hasUndelivered } from "../../chat/submissions";
 import { useUIStore } from "../../stores/uiStore";
 import { homeDir } from "@tauri-apps/api/path";
 import { commands } from "../../bindings";
@@ -35,7 +36,8 @@ function blocked(session: ChatSession) {
     return "This chat is linked to a task or gate, so it stays in that project.";
   if (
     isLocalChatLifecycleBusy(getLocalChatLifecycle(session)) ||
-    session.queuedMessages?.length
+    session.queuedMessages?.length ||
+    hasUndelivered(session)
   )
     return "Wait for the current turn and queued messages to finish, then move the chat.";
   return null;

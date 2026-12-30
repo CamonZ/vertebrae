@@ -24,6 +24,7 @@ import {
   type ReplayEvent
 } from "./liveAssistantMessages";
 import { appendMessage } from "./chatMessagePolicy";
+import { reduceSubmission, type SubmissionEvent } from "./submissions";
 
 type Lifecycle =
   | { lifecycle: "error"; lifecycleError: string }
@@ -58,6 +59,7 @@ export type SessionEvent =
   | HistoryEvent
   | MetadataEvent
   | RuntimeEvent
+  | SubmissionEvent
   | ReplayEvent
   | ({ domain: "assistant" } & Completion)
   | ({ domain: "turn" } & TurnEvent)
@@ -215,7 +217,7 @@ function runtime(s: ChatSession, event: RuntimeEvent): ChatSession {
   return { ...next, phase: runtimePhase({ ...base, ...ownership }, base.kind === "unbound" ? base.activity : base.kind) };
 }
 
-function transition(session: ChatSession, event: Exclude<SessionEvent, PhaseEvent | ReplayEvent | HistoryEvent>): ChatSession {
+function transition(session: ChatSession, event: Exclude<SessionEvent, PhaseEvent | ReplayEvent | HistoryEvent | SubmissionEvent>): ChatSession {
   switch (event.domain) {
     case "metadata":
       return reduceMetadata(session, event);
@@ -265,6 +267,7 @@ export function normalizeSessionChange(previous: ChatSession, next: ChatSession)
 export function reduceSession(session: ChatSession, event: SessionEvent): ChatSession {
   if (event.domain === "history") return withReplayPhase(session, reduceHistory(session, event));
   if (event.domain === "replay") return withReplayPhase(session, installReplay(session, event));
+  if (event.domain === "submission") return normalizeSessionChange(session, reduceSubmission(session, event));
   return normalizeSessionChange(
     session,
     event.domain === "session" ? reducePhase(session, event, unavailable) : transition(session, event)

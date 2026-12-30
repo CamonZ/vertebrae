@@ -12,6 +12,7 @@ import {
 import { type GateChatStatus } from "../utils/gateChat";
 import { type ProviderReplayState } from "./replay";
 import { type ToolAnnotations } from "./toolAnnotations";
+import { type Submission } from "./submissions";
 
 export type ChatMessage =
   | { kind: "user"; text: string; timestamp: string; inputId?: string; turnId?: string }
@@ -322,6 +323,8 @@ export interface ChatSession {
   toolAnnotations?: ToolAnnotations;
   /** Runtime-only token of the annotation load allowed to write this session. */
   toolAnnotationsLoad?: number;
+  /** Runtime-only messages the composer handed over, until the daemon takes them. */
+  submissions?: readonly Submission[];
   /** Runtime-only user messages queued while a local turn is still active */
   queuedMessages?: string[];
   /** Invalidates acknowledgements for discarded queue heads. */

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { optionalPhase } from "../chat/chatSession";
 import { phaseOf } from "../chat/sessionPhase";
+import { hasUndelivered } from "../chat/submissions";
 import { commands } from "../bindings";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import { getLocalChatLifecycle, isLocalChatLifecycleBusy, lookupChat, useChatStore, type ChatSession, type LocalChatLifecycle } from "../stores/chatStore";
@@ -11,14 +12,14 @@ import { flushPendingLocalChatText } from "../utils/localChatTextBatch";
 import { loadMainChatWorktree } from "../utils/chatAssociation/defaultWorktree";
 import { reviewPlaceOf } from "../utils/chatAssociation/review";
 import { commandErrorKind, commandErrorMessage, isSessionNotFoundError } from "../utils/localChatCommandError";
-import { doRegenerateSessionTitle, inferSessionTitleInBackground } from "./localChatTitles";
-import { doCloseSession, doStartSession, isPreparingTurn, queueFollowup, sendOrRecoverTurn } from "./localChatTurnDelivery";
+import { doRegenerateSessionTitle } from "./localChatTitles";
+import { submitMessage } from "./localChatOutbox";
+import { doCloseSession } from "./localChatClose";
+import { isPreparingTurn } from "./localChatTurnDelivery";
 
 export { doRegenerateSessionTitle, titleInferenceTranscript } from "./localChatTitles";
-export {
-  currentActiveTurnLocalId, currentBackendSessionId, doCloseSession,
-  doSendMessage, doStartSession, localChatTurnSettings,
-} from "./localChatTurnDelivery";
+export { currentActiveTurnLocalId, currentBackendSessionId, doCloseSession } from "./localChatClose";
+export { doSendMessage, doStartSession, localChatTurnSettings } from "./localChatTurnDelivery";
 
 export function useLocalChat(sessionId: string | null) {
   const [isTitleRegenerating, setIsTitleRegenerating] = useState(false);
@@ -35,30 +36,13 @@ export function useLocalChat(sessionId: string | null) {
     setIsTitleRegenerating(false);
   }, [isTitleRegenerating, session, sessionId, setSessionTitleCandidate]);
 
-  const startSession = useCallback(async (userMessage?: string) => {
-    if (!session || !sessionId) return;
-    if (userMessage && (await dispatchChatCommand(sessionId, userMessage))) return;
-    const initialPrompt = userMessage?.trim();
-    if (!initialPrompt) return;
-    const lifecycle = getLocalChatLifecycle(session);
-    if (isLocalChatLifecycleBusy(lifecycle) || (phaseOf(session).backend && lifecycle !== "error")) return;
-    await doStartSession(session, sessionId, initialPrompt);
-  }, [session, sessionId]);
-
-  const sendMessage = useCallback(async (content: string) => {
-    if (!sessionId || (await dispatchChatCommand(sessionId, content))) return;
-    const live = lookupChat(sessionId);
-    if (!live) return;
-    const phase = phaseOf(live);
-    if (!phase.backend) return;
-    const lifecycle = getLocalChatLifecycle(live);
-    if (lifecycle === "compacting") return;
-    if (!["starting", "resuming"].includes(lifecycle)) inferSessionTitleInBackground(live, content, live.projectPath ?? null);
-    if (["starting", "resuming", "sending", "streaming"].includes(lifecycle) || phase.steering) {
-      await queueFollowup(live, phase.backend, content);
-      return;
-    }
-    await sendOrRecoverTurn(phase.backend, sessionId, content);
+  // The message is in the chat before this returns; the promise follows its delivery.
+  const submit = useCallback(async (text?: string) => {
+    const message = text?.trim();
+    const live = sessionId ? lookupChat(sessionId) : undefined;
+    if (!live || !message) return;
+    if (chatCommandOf(live.harness, message)) await dispatchChatCommand(live.id, message);
+    else await submitMessage(live.id, message);
   }, [sessionId]);
 
   const closeLocalChatSession = useCallback(async (options?: { markClosed?: boolean }) => {
@@ -73,6 +57,7 @@ export function useLocalChat(sessionId: string | null) {
     const { markActiveTurnStopping, restoreActiveTurn } = useChatStore.getState();
     const failureLifecycle = stopFailurePhase(session);
     if (!markActiveTurnStopping(sessionId)) return false;
+    useChatStore.getState().dispatch(sessionId, { domain: "submission", kind: "hold", reason: "The turn was stopped before this message was sent." });
     if (localChatCapabilities(session.harness).interruptInPlace) {
       const result = await commands.interruptLocalChatTurn(backend, activeTurn.turnId).catch(() => null);
       if (result?.status === "ok") return true;
@@ -87,7 +72,7 @@ export function useLocalChat(sessionId: string | null) {
 
   const phase = optionalPhase(session);
   const isActive = session?.status === "open" && !!phase?.backend && phase.kind !== "closing";
-  return { session, isActive, startSession, sendMessage, closeLocalChatSession, stopActiveTurn, regenerateTitle, isTitleRegenerating, titleError };
+  return { session, isActive, startSession: submit, sendMessage: submit, closeLocalChatSession, stopActiveTurn, regenerateTitle, isTitleRegenerating, titleError };
 }
 
 export function useOpenChat() {
@@ -135,6 +120,7 @@ function isCommandBlocked(session: ChatSession) {
     isLocalChatLifecycleBusy(getLocalChatLifecycle(session)) ||
     phaseOf(session).compacting ||
     !!session.queuedMessages?.length ||
+    hasUndelivered(session) ||
     awaitsAnswer(session.messages)
   );
 }

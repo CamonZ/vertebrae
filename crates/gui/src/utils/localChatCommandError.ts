@@ -18,5 +18,10 @@ export function commandErrorKind(error: unknown): string | null {
 }
 
 export function isSessionNotFoundError(error: unknown): boolean {
-  return commandErrorKind(error) === "SessionNotFound";
+  return commandErrorKind(error) === "SessionNotFound" || /\bSession not found: /.test(commandErrorMessage(error));
+}
+
+/** No daemon answered, so what was asked may still have been done. */
+export function isUnansweredError(error: unknown): boolean {
+  return error instanceof Error || (typeof error === "object" && error !== null && "message" in error && !("code" in error && error.code));
 }
