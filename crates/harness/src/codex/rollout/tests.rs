@@ -493,6 +493,46 @@ fn steering_replay_keeps_distinct_same_text_inputs_in_their_provider_turn() {
 }
 
 #[test]
+fn async_question_replays_as_its_text_instead_of_a_tool_call() {
+    let question = "Which release channel?\n- Stable\n- Beta";
+    let response = |payload: Value| {
+        json!({"timestamp":"2026-01-01T00:00:00Z", "type":"response_item", "payload":payload})
+            .to_string()
+            + "\n"
+    };
+    let body = [
+        response(json!({
+            "type":"function_call", "call_id":"ask", "name":"request_user_input_async",
+            "arguments":"{\"questions\":[]}",
+        })),
+        completed(json!({
+            "type":"AgentMessage", "id":"ask", "delivery":"async",
+            "content":[{"type":"Text","text":question}],
+            "questions":[{"title":"Which release channel?","options":["Stable","Beta"]}],
+        })),
+        response(json!({
+            "type":"function_call_output", "call_id":"ask", "output":"{\"accepted\":true}",
+        })),
+    ]
+    .concat();
+
+    let drafts = parse(&body);
+    let texts: Vec<_> = drafts
+        .iter()
+        .filter_map(|draft| match &draft.payload {
+            HarnessEventPayloadV1::Text(event) => Some(event.text.as_str()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(texts, [question]);
+    assert!(drafts.iter().all(|draft| !matches!(
+        draft.payload,
+        HarnessEventPayloadV1::ToolCall(_) | HarnessEventPayloadV1::ToolOutput(_)
+    )));
+}
+
+#[test]
 fn updatable_items_without_provider_ids_get_stable_line_ids() {
     let line = |payload: Value| {
         json!({"timestamp":"2026-01-01T00:00:00Z", "type":"response_item", "payload":payload})

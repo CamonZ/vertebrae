@@ -112,8 +112,7 @@ function question(session: ChatSession | null) {
   const pendingQuestion = session?.messages.find((message) => message.kind === "user_question" && message.status === "pending");
   if (pendingQuestion?.kind !== "user_question") return null;
   if (pendingQuestion.presentation === "approval") return "Choose an approval option above to continue...";
-  if (pendingQuestion.presentation === "fixed_choice") return "Answer the question above to continue...";
-  return "Answer Claude's question above to continue...";
+  return "Answer the question above to continue...";
 }
 function available({ capabilities, harnessCatalog, selectedHarnessInfo }: Catalog, isActive: boolean) {
   const selectedHarnessAvailable =

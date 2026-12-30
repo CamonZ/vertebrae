@@ -1,19 +1,22 @@
 use std::sync::Arc;
 
+use crate::runtime::controls::{Completion, ControlBroker, Pending};
 use crate::runtime::{TraceRecord, TraceSource, trace};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedMutexGuard, mpsc, watch};
 use vertebrae_core::session::{
-    CompletionStatus, HarnessError, HarnessEventPayloadV1, RunId, SendTurnRequest, TurnId,
-    TurnInput, TurnInputProvenance, TurnOutcome, TurnStarted,
+    CompletionStatus, ControlRequestEnvelope, DiagnosticEvent, HarnessError, HarnessEventPayloadV1,
+    RunId, SendTurnRequest, TurnId, TurnInput, TurnInputProvenance, TurnOutcome, TurnSettings,
+    TurnStarted,
 };
 
 use super::connection::{CodexConnection, NotificationMessage, is_draining};
 use super::outcome::{TurnAccumulator, cancelled_outcome, validate_structured_output};
 use super::projection::summary;
+use super::questions::{ANSWER_INPUT_PREFIX, answer_message, async_message};
 use super::session::{RecoveredTurn, SessionState};
 
-use crate::codex::{decode_notification, required_string};
+use crate::codex::{CodexNotification, decode_notification, required_string};
 
 struct ActiveTurn {
     connection: Arc<CodexConnection>,
@@ -22,33 +25,49 @@ struct ActiveTurn {
     notifications: OwnedMutexGuard<mpsc::Receiver<NotificationMessage>>,
     connection_closed: watch::Receiver<Option<String>>,
     accumulator: TurnAccumulator,
+    output_schema: Option<Value>,
+    questions: ControlBroker<CodexNotification>,
+    awaiting_answer: Option<TurnOutcome>,
+}
+
+enum Progress {
+    Running,
+    Ended(Box<TurnOutcome>),
+    Resumed(String),
+}
+
+impl From<Option<TurnOutcome>> for Progress {
+    fn from(outcome: Option<TurnOutcome>) -> Self {
+        outcome.map_or(Self::Running, |outcome| Self::Ended(Box::new(outcome)))
+    }
 }
 
 impl ActiveTurn {
-    async fn next_notification(
-        &mut self,
-        session: &SessionState,
-    ) -> Result<Option<TurnOutcome>, HarnessError> {
+    async fn next_progress(&mut self, session: &SessionState) -> Result<Progress, HarnessError> {
+        let is_listening = self.awaiting_answer.is_none() || !self.connection.is_closed();
+
         tokio::select! {
             biased;
-            notification = self.notifications.recv() => match notification {
+            Some(answer) = self.questions.next(), if !self.questions.is_empty() => {
+                self.settle_question(session, answer).await
+            }
+            notification = self.notifications.recv(), if is_listening => match notification {
                 Some(notification) => {
                     let notification = decode_notification(notification.method, notification.params)
                         .map_err(HarnessError::Operation)?;
-                    session
-                        .process_notification(
-                            notification,
-                            Some(&self.provider_turn),
-                            Some(&self.normalized_turn),
-                            &mut self.accumulator,
-                        )
-                        .await
+
+                    if let Some(request) = self.async_question(session, &notification) {
+                        self.questions.start(request, notification);
+                        return Ok(Progress::Running);
+                    }
+
+                    self.project(session, notification).await.map(Progress::from)
                 }
                 None => Err(HarnessError::Operation(
                     "Codex notification stream closed".into(),
                 )),
             },
-            closed = self.connection_closed.changed() => {
+            closed = self.connection_closed.changed(), if is_listening => {
                 if closed.is_ok()
                     && let Some(error) = self.connection_closed.borrow().clone()
                 {
@@ -61,13 +80,121 @@ impl ActiveTurn {
         }
     }
 
+    async fn project(
+        &mut self,
+        session: &SessionState,
+        notification: CodexNotification,
+    ) -> Result<Option<TurnOutcome>, HarnessError> {
+        session
+            .process_notification(
+                notification,
+                Some(&self.provider_turn),
+                Some(&self.normalized_turn),
+                &mut self.accumulator,
+            )
+            .await
+    }
+
+    fn async_question(
+        &self,
+        session: &SessionState,
+        notification: &CodexNotification,
+    ) -> Option<ControlRequestEnvelope> {
+        let CodexNotification::ItemCompleted(params) = notification else {
+            return None;
+        };
+        let is_root_turn = params["threadId"].as_str() == Some(session.root_thread_id.as_str())
+            && params["turnId"].as_str() == Some(&self.provider_turn);
+
+        is_root_turn
+            .then(|| {
+                async_message(
+                    &params["item"],
+                    &session.root_thread_id,
+                    &self.normalized_turn,
+                )
+            })
+            .flatten()
+    }
+
+    async fn settle_question(
+        &mut self,
+        session: &SessionState,
+        answer: Completion<CodexNotification>,
+    ) -> Result<Progress, HarnessError> {
+        let Pending { request, meta, .. } = answer.pending;
+        let Ok(resolution) = answer.result else {
+            self.project(session, meta).await?;
+            return Ok(self.awaiting_answer.take().into());
+        };
+        let Some(content) = answer_message(&request.request, resolution.decision.as_ref()) else {
+            return Ok(self.awaiting_answer.take().into());
+        };
+        if self.awaiting_answer.is_some() {
+            return Ok(Progress::Resumed(content));
+        }
+
+        let input_id = format!("{ANSWER_INPUT_PREFIX}{}", request.request_id);
+        if let Err(error) = session
+            .send_turn_input(&self.normalized_turn, input_id, content)
+            .await
+        {
+            session
+                .warn_undelivered_answer(&self.normalized_turn, &error)
+                .await?;
+        }
+        Ok(Progress::Running)
+    }
+
+    fn finish(&mut self, outcome: TurnOutcome) -> Option<TurnOutcome> {
+        let can_resume =
+            outcome.status == CompletionStatus::Completed && !self.questions.is_empty();
+        if !can_resume {
+            return Some(outcome);
+        }
+
+        self.awaiting_answer = Some(outcome);
+        None
+    }
+
+    async fn resume(
+        self,
+        session: &SessionState,
+        content: &str,
+    ) -> Result<Option<Self>, HarnessError> {
+        let Self {
+            normalized_turn,
+            notifications,
+            accumulator,
+            output_schema,
+            questions,
+            ..
+        } = self;
+        drop(notifications);
+
+        let next = session
+            .start_provider_turn(
+                &normalized_turn,
+                content,
+                output_schema,
+                TurnSettings::default(),
+            )
+            .await?;
+
+        Ok(next.map(|next| Self {
+            accumulator,
+            questions,
+            ..next
+        }))
+    }
+
     async fn wait_for_terminal(
         &mut self,
         session: &SessionState,
     ) -> Result<TurnOutcome, HarnessError> {
         loop {
-            if let Some(outcome) = self.next_notification(session).await? {
-                return Ok(outcome);
+            if let Progress::Ended(outcome) = self.next_progress(session).await? {
+                return Ok(*outcome);
             }
         }
     }
@@ -179,14 +306,14 @@ impl SessionState {
         turn_id: &TurnId,
         content: &str,
         output_schema: Option<Value>,
-        settings: vertebrae_core::session::TurnSettings,
+        settings: TurnSettings,
     ) -> Result<Option<ActiveTurn>, HarnessError> {
         let mut params = json!({
             "threadId": self.root_thread_id.as_str(),
             "input": [{"type": "text", "text": content}],
         });
-        if let Some(schema) = output_schema {
-            params["outputSchema"] = schema;
+        if let Some(schema) = &output_schema {
+            params["outputSchema"] = schema.clone();
         }
 
         let mut candidate = self
@@ -234,6 +361,9 @@ impl SessionState {
             notifications,
             connection_closed,
             accumulator: TurnAccumulator::default(),
+            output_schema,
+            questions: ControlBroker::new("Codex", Arc::clone(&self.control_sink)),
+            awaiting_answer: None,
         }))
     }
 
@@ -371,14 +501,30 @@ impl SessionState {
                 }
                 changed = cancel_rx.changed() => {
                     if changed.is_ok() && *cancel_rx.borrow() {
+                        if active.awaiting_answer.is_some() {
+                            return Ok(cancelled_outcome(cancel_status, active.accumulator.usage));
+                        }
                         return self.interrupt_active_turn(&mut active, cancel_status).await;
                     }
                 }
-                outcome = active.next_notification(self) => match outcome {
-                    Ok(Some(outcome)) => return Ok(outcome),
-                    Ok(None) => {}
+                progress = active.next_progress(self) => match progress {
+                    Ok(Progress::Running) => {}
+                    Ok(Progress::Ended(outcome)) => {
+                        if let Some(outcome) = active.finish(*outcome) {
+                            return Ok(outcome);
+                        }
+                    }
+                    Ok(Progress::Resumed(answer)) => {
+                        let usage = active.accumulator.usage.clone();
+                        let Some(resumed) = active.resume(self, &answer).await? else {
+                            return Ok(cancelled_outcome(cancel_status, usage));
+                        };
+                        active = resumed;
+                    }
                     Err(error) if active.connection.is_closed() && !*session_closed.borrow() => {
-                        if let Some(outcome) = self.recover_active_turn(&mut active, error).await? {
+                        if let Some(outcome) = self.recover_active_turn(&mut active, error).await?
+                            && let Some(outcome) = active.finish(outcome)
+                        {
                             return Ok(outcome);
                         }
                     }
@@ -498,6 +644,37 @@ impl SessionState {
                 "Steering requires a message".into(),
             ));
         }
+
+        let input_id = format!("steer:{}", uuid::Uuid::new_v4());
+        self.send_turn_input(turn_id, input_id, content).await?;
+        Ok(turn_id.clone())
+    }
+
+    async fn warn_undelivered_answer(
+        &self,
+        turn_id: &TurnId,
+        error: &HarnessError,
+    ) -> Result<(), HarnessError> {
+        self.sink
+            .emit_snapshot(
+                self.root_stream_id.clone(),
+                self.root_correlation(Some(turn_id.clone()), None),
+                HarnessEventPayloadV1::Warning(DiagnosticEvent {
+                    message: format!(
+                        "Codex did not receive your answer. Send it as a message instead. ({error})"
+                    ),
+                    code: Some("codex_answer_undelivered".into()),
+                }),
+            )
+            .await
+    }
+
+    async fn send_turn_input(
+        &self,
+        turn_id: &TurnId,
+        input_id: String,
+        content: String,
+    ) -> Result<(), HarnessError> {
         if *self.closed_rx.borrow() {
             return Err(HarnessError::InvalidRequest(
                 "Codex session has ended".into(),
@@ -512,7 +689,6 @@ impl SessionState {
                     "The requested turn is no longer active or is still starting".into(),
                 )
             })?;
-        let input_id = format!("steer:{}", uuid::Uuid::new_v4());
         let response = connection
             .request_with_timeout(
                 "turn/steer",
@@ -531,7 +707,7 @@ impl SessionState {
                 "Codex did not confirm the requested turn".into(),
             ));
         }
-        Ok(turn_id.clone())
+        Ok(())
     }
 }
 

@@ -1,12 +1,14 @@
 import { useUIStore } from "../../stores/uiStore";
+import { runtimePhase } from "../../chat/chatSession";
 import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, act, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { ChatWindowManager } from "./ChatWindowManager";
+import { routePermissionRequestEvent } from "../../hooks/useLocalChatEventRouter";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
-import { clearPersistedLocalChatSessions, loadPersistedLocalChatSession } from "../../query/localChatPersistence";
+import { clearPersistedLocalChatSessions, loadPersistedLocalChatSession, persistLocalChatSession } from "../../query/localChatPersistence";
 import { commands } from "../../bindings";
 import { queryClient } from "../../query";
 import { setConversationScope } from "../../stores/projectSelection";
@@ -156,6 +158,42 @@ describe("ChatWindowManager", () => {
 
     expect(await screen.findByTestId("local-chat-project-context")).toHaveTextContent("other-project");
     expect(screen.queryByTestId("chat-empty-workspace")).not.toBeInTheDocument();
+  });
+
+  it("stops showing a chat as working in the sidebar while it waits for an answer", async () => {
+    vi.stubGlobal("innerWidth", 1800);
+    const questions = [{ question: "Which target?", header: "Deploy", options: [{ label: "Staging", description: "" }], multi_select: false }];
+    const turn = { phase: "active" as const, localId: "local-1", turnId: "turn-1" };
+    const working = createSession({
+      projectPath: "/test/project",
+      providerResumeId: "conversation-1",
+      hasUserMessage: true,
+      phase: runtimePhase({ turn, backend: "backend-1", compacting: false, summary: null }, "streaming"),
+      messages: [{ kind: "user", text: "Ship it", timestamp: "2026-07-14T00:00:00Z" }],
+    });
+    void persistLocalChatSession(working);
+    useChatStore.setState({
+      sessions: { s1: working },
+      activeSessionId: "s1",
+      paneLayout: { ...EMPTY_WORKSPACE, order: [{ id: "pane-s1", sessionId: "s1" }], activeId: "pane-s1" },
+      panelOpen: true,
+    });
+    render(<ChatWindowManager />, { wrapper: MemoryRouter });
+    fireEvent.keyDown(window, { key: "\\", metaKey: true });
+
+    const rowActivity = () => screen.getByTestId("local-chat-mini-panel").querySelector(".hc-mini-history-row")?.getAttribute("data-activity");
+    await waitFor(() => { expect(rowActivity()).toBe("thinking"); });
+
+    act(() => {
+      routePermissionRequestEvent({
+        request_id: "request-1", session_id: "backend-1", tool_name: "AskUserQuestion", tool_use_id: "tool-1",
+        input: { questions }, message: "", questions, input_error: null,
+      });
+    });
+    expect(rowActivity()).toBeNull();
+
+    act(() => { useChatStore.getState().resolveUserQuestion("s1", "request-1", { "Which target?": "Staging" }); });
+    expect(rowActivity()).toBe("thinking");
   });
 
   it("uses keyboard shortcuts to switch, move and close chats", () => {

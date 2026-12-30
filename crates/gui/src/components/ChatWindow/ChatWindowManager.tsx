@@ -25,6 +25,7 @@ import { ChatHistoryResizeHandle } from "./ChatHistoryResizeHandle";
 import { EmptyChatWorkspace } from "./EmptyChatWorkspace";
 import { LocalChatMiniPanel } from "./LocalChatMiniPanel";
 import type { LocalChatSessionActivity } from "./SessionHistoryRow";
+import { sessionActivity } from "../../utils/localChatActivity";
 import { ChatShortcutHints } from "./ChatShortcutHints";
 import { scrollToSpawn, type SpawnOutlineItem } from "./sessionListUtils";
 import { useHistorySidebarModel } from "./useHistorySidebarModel";
@@ -44,11 +45,8 @@ function computeActivityBySessionId(sessionList: readonly string[]): Map<string,
   const sessions = useChatStore.getState().sessions;
   for (const id of sessionList) {
     const session = lookupSession(sessions, id);
-    if (!session) continue;
-    const { compacting, turn } = phaseOf(session);
-    if (compacting) activity.set(session.id, "compacting");
-    else if (turn?.phase === "stopping") activity.set(session.id, "stopping");
-    else if (turn) activity.set(session.id, "thinking");
+    const current = session && sessionActivity(session);
+    if (current) activity.set(session.id, current);
   }
   return activity;
 }

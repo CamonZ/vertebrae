@@ -7,6 +7,7 @@ use vertebrae_core::session::{
 };
 
 use super::outcome::{TurnAccumulator, outcome_from_completion, parse_usage, usage_delta};
+use super::questions::ANSWER_INPUT_PREFIX;
 use super::session::SessionState;
 use crate::codex::{CodexNotification, optional_string, required_string};
 
@@ -264,7 +265,7 @@ impl SessionState {
     ) -> Result<(), HarnessError> {
         let Some(id) = item["clientId"]
             .as_str()
-            .filter(|id| id.starts_with("steer:"))
+            .filter(|id| id.starts_with("steer:") && !id.starts_with(ANSWER_INPUT_PREFIX))
         else {
             return Ok(());
         };

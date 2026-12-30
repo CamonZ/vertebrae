@@ -50,8 +50,8 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     addMessage: (id: string, message: ChatMessage) => {
       dispatch(id, { domain: "transcript", kind: "message", message });
     },
-    resolveUserQuestion: (id: string, requestId: string) => {
-      dispatch(id, { domain: "request", kind: "user_question", requestId, status: "resolved" });
+    resolveUserQuestion: (id: string, requestId: string, answers?: Record<string, string>) => {
+      dispatch(id, { domain: "request", kind: "user_question", requestId, status: "resolved", ...(answers ? { answers } : {}) });
     },
     setPermissionRequestStatus: (id: string, requestId: string, status: "resolved" | "unavailable") => {
       dispatch(id, { domain: "request", kind: "permission_request", requestId, status });

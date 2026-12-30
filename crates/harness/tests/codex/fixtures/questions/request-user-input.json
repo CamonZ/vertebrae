@@ -1,0 +1,47 @@
+{
+  "method": "item/tool/requestUserInput",
+  "id": 0,
+  "params": {
+    "threadId": "root-thread",
+    "turnId": "provider-turn",
+    "itemId": "exec-c9d05e0c-8141-4e95-8e15-5bd3b5043820",
+    "questions": [
+      {
+        "id": "deployment_environment",
+        "header": "Deployment",
+        "question": "Which deployment environment should I use?",
+        "isOther": true,
+        "isSecret": false,
+        "options": [
+          {
+            "label": "Staging (Recommended)",
+            "description": "Use the pre-production environment for validation."
+          },
+          {
+            "label": "Production",
+            "description": "Use the live customer-facing environment."
+          }
+        ]
+      },
+      {
+        "id": "release_channel",
+        "header": "Release",
+        "question": "Which release channel should I use?",
+        "isOther": true,
+        "isSecret": false,
+        "options": [
+          {
+            "label": "Stable (Recommended)",
+            "description": "Use the broadly validated release channel."
+          },
+          {
+            "label": "Beta",
+            "description": "Use the preview channel for newer changes."
+          }
+        ]
+      }
+    ],
+    "isBlocking": true,
+    "autoResolutionMs": null
+  }
+}

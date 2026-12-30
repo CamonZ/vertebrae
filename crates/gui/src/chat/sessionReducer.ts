@@ -46,6 +46,7 @@ type RequestEvent = {
   kind: "permission_request" | "user_question";
   requestId?: string;
   status: "resolved" | "unavailable";
+  answers?: Record<string, string>;
 };
 
 type ActivityEvent = { kind: "phase"; phase: Lifecycle } | { kind: "stream" } | { kind: "compaction"; active: boolean };
@@ -138,8 +139,8 @@ function answer(session: ChatSession, event: RequestEvent): ChatSession {
   let changed = false;
   for (const [index, row] of session.messages.entries()) {
     if (!matches(row, event)) continue;
-    if (row.status !== event.status) {
-      messages[index] = { ...row, status: event.status };
+    if (row.status !== event.status || event.answers) {
+      messages[index] = { ...row, status: event.status, ...(event.answers ? { answers: event.answers } : {}) };
       changed = true;
     }
     if (event.kind === "permission_request" && event.requestId !== undefined) break;

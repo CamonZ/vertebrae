@@ -1,286 +1,312 @@
-import { useMemo, useState } from "react";
+import { useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { commands } from "../../bindings";
-import type { JsonValue } from "../../bindings";
+import type { JsonValue, UserQuestion } from "../../bindings";
+import { returnFocusToComposer } from "../../hooks/useKeepFocus";
 import type { ChatMessage } from "../../stores/chatStore";
+import {
+  chooseOption,
+  chooseOther,
+  draftAnswers,
+  EMPTY_DRAFT,
+  type QuestionDraft,
+  type QuestionDrafts,
+  writeOther,
+} from "./questionDraft";
 
 type UserQuestionMessage = Extract<ChatMessage, { kind: "user_question" }>;
+type Answers = Record<string, string>;
+type Decision = Pick<
+  Parameters<typeof commands.resolvePermissionRequest>[0],
+  "behavior" | "message" | "updated_input"
+>;
+type Submission =
+  | { kind: "idle" }
+  | { kind: "sending" }
+  | { kind: "failed"; error: string; retryable: boolean };
 
-const approvalCopy = {
-  heading: "Agent approval required",
-  errorAction: "Return error to agent",
-  submit: "Confirm choice",
-  resolved: "Choice sent",
-  unavailable: "This approval is no longer available.",
-};
-
-const questionCopy = {
-  heading: "Claude needs your input",
-  errorAction: "Return error to Claude",
-  submit: "Submit answers",
-  resolved: "Answered",
-  unavailable: "This Claude session is no longer available.",
-};
-
-const fixedChoiceCopy = {
-  ...questionCopy,
-  heading: "Agent needs your input",
-  errorAction: "Return error to agent",
-  unavailable: "This question is no longer available.",
-};
-
-export function UserQuestionTurn({
-  message,
-  sessionAvailable,
-  onResolved,
-  onUnavailable = () => {},
-}: {
+interface UserQuestionTurnProps {
   message: UserQuestionMessage;
+  agentName: string;
   sessionAvailable: boolean;
-  onResolved: (requestId: string) => void;
+  onResolved: (requestId: string, answers?: Answers) => void;
   onUnavailable?: (requestId: string) => void;
-}) {
-  const copy = message.presentation === "approval" ? approvalCopy : message.presentation === "fixed_choice" ? fixedChoiceCopy : questionCopy;
-  const [selections, setSelections] = useState<Record<number, string[]>>({});
-  const [freeText, setFreeText] = useState<Record<number, string>>({});
-  const [submission, setSubmission] = useState<"idle" | "submitting" | "error">(
-    "idle"
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [errorIsRetryable, setErrorIsRetryable] = useState(false);
+}
 
-  const answers = useMemo(
-    () =>
-      Object.fromEntries(
-        message.questions.map((question, index) => {
-          const custom = freeText[index]?.trim() ?? "";
-          const selected = question.options
-            .map((option) => option.label)
-            .filter((label) => selections[index]?.includes(label));
-          const answer = question.multi_select
-            ? [...selected, ...(custom ? [custom] : [])].join(", ")
-            : custom || selected[0] || "";
-          return [question.question, answer];
-        })
-      ),
-    [freeText, message.questions, selections]
-  );
+export function UserQuestionTurn(props: UserQuestionTurnProps) {
+  const { message } = props;
+  const [drafts, setDrafts] = useState<QuestionDrafts>({});
+  const draft = draftAnswers(message.questions, drafts);
 
-  const isPending = message.status === "pending";
-  const isActionable = isPending && sessionAvailable;
-  const canSubmit =
-    isActionable &&
-    !message.inputError &&
-    submission !== "submitting" &&
-    message.questions.length > 0 &&
-    Object.values(answers).every((answer) => answer.length > 0);
+  if (message.status !== "pending") {
+    return <SettledQuestion message={message} answers={message.answers ?? draft} />;
+  }
+  return <PendingQuestion {...props} drafts={drafts} answers={draft} onDraft={setDrafts} />;
+}
 
-  const resolve = async (
-    input: Parameters<typeof commands.resolvePermissionRequest>[0],
-    allowed: boolean
-  ) => {
-    if (!allowed || submission === "submitting") return;
-    setSubmission("submitting");
-    setError(null);
-    setErrorIsRetryable(false);
+function useSubmission({ message, sessionAvailable, onResolved, onUnavailable }: UserQuestionTurnProps) {
+  const [submission, setSubmission] = useState<Submission>({ kind: "idle" });
+  const actionable = sessionAvailable && submission.kind !== "sending";
+
+  const send = async (decision: Decision, answers?: Answers) => {
+    if (!actionable) return false;
+    setSubmission({ kind: "sending" });
+
     try {
-      const result = await commands.resolvePermissionRequest(input);
-      if (result.status === "error") {
-        const unavailable =
-          result.error.kind === "unavailable" ||
-          result.error.kind === "not_found";
-        setSubmission("error");
-        setError(result.error.message);
-        setErrorIsRetryable(!unavailable);
-        if (unavailable) onUnavailable(message.requestId);
-        return;
+      const result = await commands.resolvePermissionRequest({ request_id: message.requestId, ...decision });
+      if (result.status === "ok") {
+        onResolved(message.requestId, answers);
+        return true;
       }
-      onResolved(message.requestId);
-      setSubmission("idle");
+
+      const retryable = result.error.kind !== "unavailable" && result.error.kind !== "not_found";
+      setSubmission({ kind: "failed", error: result.error.message, retryable });
+      if (!retryable) onUnavailable?.(message.requestId);
     } catch (cause) {
-      setSubmission("error");
-      setError(
-        cause instanceof Error ? cause.message : "Failed to resolve question"
-      );
-      setErrorIsRetryable(true);
+      const error = cause instanceof Error ? cause.message : "The answer could not be sent.";
+      setSubmission({ kind: "failed", error, retryable: true });
     }
+    return false;
   };
 
-  const submit = () =>
-    resolve(
-      {
-        request_id: message.requestId,
-        behavior: "allow",
-        message: null,
-        updated_input: {
-          questions: message.originalQuestions,
-          answers,
-        } as JsonValue,
-      },
-      canSubmit
-    );
+  return { submission, actionable, send };
+}
 
-  const rejectMalformed = () =>
-    resolve(
-      {
-        request_id: message.requestId,
-        behavior: "deny",
-        message: message.inputError ?? "Invalid AskUserQuestion input",
-        updated_input: null,
-      },
-      isActionable
-    );
+function PendingQuestion({
+  drafts,
+  answers,
+  onDraft,
+  ...props
+}: UserQuestionTurnProps & {
+  drafts: QuestionDrafts;
+  answers: Answers;
+  onDraft: (drafts: QuestionDrafts) => void;
+}) {
+  const { message, agentName } = props;
+  const { submission, actionable, send } = useSubmission(props);
+  const approval = message.presentation === "approval";
+  const sending = submission.kind === "sending";
+  const answered = message.questions.filter(({ question }) => answers[question]).length;
+  const complete = message.questions.length > 0 && answered === message.questions.length;
 
-  const updateSelection = (
-    questionIndex: number,
-    label: string,
-    multiSelect: boolean
-  ) => {
-    if (!multiSelect) {
-      setFreeText((current) => ({ ...current, [questionIndex]: "" }));
-    }
-    setSelections((current) => {
-      if (!multiSelect) return { ...current, [questionIndex]: [label] };
-      const selected = current[questionIndex] ?? [];
-      return {
-        ...current,
-        [questionIndex]: selected.includes(label)
-          ? selected.filter((item) => item !== label)
-          : [...selected, label],
-      };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!complete) return;
+
+    const pane = event.currentTarget.closest("[data-pane-id]");
+    const updatedInput = { questions: message.originalQuestions, answers } as JsonValue;
+    const sent = await send({ behavior: "allow", message: null, updated_input: updatedInput }, answers);
+
+    if (sent) returnFocusToComposer(pane);
+  };
+
+  const returnError = () =>
+    void send({
+      behavior: "deny",
+      message: message.inputError ?? "Invalid AskUserQuestion input",
+      updated_input: null,
     });
-  };
-
-  const updateFreeText = (
-    questionIndex: number,
-    value: string,
-    multiSelect: boolean
-  ) => {
-    setFreeText((current) => ({ ...current, [questionIndex]: value }));
-    if (!multiSelect && value.length > 0) {
-      setSelections((current) => ({ ...current, [questionIndex]: [] }));
-    }
-  };
 
   return (
-    <section
-      className="needs-you-card"
-      data-settled={
-        message.status === "resolved" || message.status === "unavailable"
-          ? ""
-          : undefined
-      }
-    >
+    <section className="needs-you-card" aria-label={`Question from ${agentName}`}>
       <header className="needs-you-head">
-        <p className="needs-you-eyebrow">{copy.heading}</p>
+        <p className="needs-you-eyebrow">
+          {agentName} needs your {approval ? "approval" : "answer"}
+        </p>
       </header>
 
       {message.inputError ? (
-        <div className="space-y-3">
-          <p className="needs-you-error">
-            This question could not be displayed: {message.inputError}
-          </p>
-          <button
-            type="button"
-            disabled={!isActionable || submission === "submitting"}
-            onClick={() => void rejectMalformed()}
-            className="needs-you-btn"
-            data-danger=""
-          >
-            {submission === "submitting"
-              ? "Returning error..."
-              : copy.errorAction}
-          </button>
-        </div>
+        <>
+          <p className="needs-you-error">This question could not be displayed: {message.inputError}</p>
+          <div className="needs-you-actions">
+            <button type="button" className="needs-you-btn" data-danger="" disabled={!actionable} onClick={returnError}>
+              {sending ? "Returning error…" : `Return error to ${agentName}`}
+            </button>
+          </div>
+        </>
       ) : (
-        <div className="space-y-5">
-          {message.questions.map((question, questionIndex) => (
-            <fieldset
-              key={`${question.question}-${String(questionIndex)}`}
-              disabled={!isActionable || submission === "submitting"}
-              className="space-y-3"
-            >
-              <legend className="w-full">
-                <span className="needs-you-eyebrow block">
-                  {question.header}
-                </span>
-                <span className="needs-you-title mt-1 block">
-                  {question.question}
-                </span>
-              </legend>
-              <div className="space-y-2">
-                {question.options.map((option) => {
-                  const checked =
-                    selections[questionIndex]?.includes(option.label) ?? false;
-                  return (
-                    <label key={option.label} className="needs-you-option">
-                      <input
-                        type={question.multi_select ? "checkbox" : "radio"}
-                        className="sr-only"
-                        name={`${message.requestId}-${String(questionIndex)}`}
-                        checked={checked}
-                        onChange={() =>
-                          { updateSelection(
-                            questionIndex,
-                            option.label,
-                            question.multi_select
-                          ); }
-                        }
-                      />
-                      <span>
-                        <span className="block text-content text-[var(--color-fg)]">
-                          {option.label}
-                        </span>
-                        <span className="block text-secondary text-[var(--color-fg-soft)]">
-                          {option.description}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              {!message.presentation && (
-              <label className="block text-secondary text-[var(--color-fg-soft)]">
-                Other answer (optional)
-                <input
-                  type="text"
-                  value={freeText[questionIndex] ?? ""}
-                  onChange={(event) =>
-                    { updateFreeText(
-                      questionIndex,
-                      event.target.value,
-                      question.multi_select
-                    ); }
-                  }
-                  className="needs-you-field mt-1"
-                />
-              </label>
-              )}
-            </fieldset>
+        <form className="question-form" onSubmit={(event) => void submit(event)}>
+          {message.questions.map((question, index) => (
+            <QuestionField
+              key={`${question.question}-${String(index)}`}
+              name={`${message.requestId}-${String(index)}`}
+              question={question}
+              draft={drafts[index] ?? EMPTY_DRAFT}
+              allowsOther={!message.presentation}
+              disabled={!actionable}
+              onDraft={(draft) => { onDraft({ ...drafts, [index]: draft }); }}
+            />
           ))}
-          <button
-            type="button"
-            disabled={!canSubmit}
-            onClick={() => void submit()}
-            className="needs-you-btn"
-            data-primary=""
-          >
-            {submission === "submitting" ? "Submitting..." : copy.submit}
-          </button>
-        </div>
+
+          <div className="needs-you-actions">
+            <button type="submit" className="needs-you-btn" data-primary="" disabled={!actionable || !complete}>
+              {sending ? "Sending…" : submitLabel(message.questions.length, approval)}
+            </button>
+            {message.questions.length > 1 && (
+              <span className="question-progress" role="status">
+                {answered} of {message.questions.length} answered
+              </span>
+            )}
+          </div>
+        </form>
       )}
 
-      {error && (
+      {submission.kind === "failed" && (
         <p role="alert" className="needs-you-error">
-          {error}
-          {errorIsRetryable ? " You can retry." : ""}
+          {submission.retryable
+            ? `Not sent. Nothing was lost, so you can try again. Details: ${submission.error}`
+            : submission.error}
         </p>
       )}
-      {message.status === "resolved" && (
-        <p className="needs-you-status">{copy.resolved}</p>
+    </section>
+  );
+}
+
+function submitLabel(count: number, approval: boolean) {
+  if (approval) return "Confirm choice";
+  return count > 1 ? "Send answers" : "Send answer";
+}
+
+function QuestionField({
+  name,
+  question,
+  draft,
+  allowsOther,
+  disabled,
+  onDraft,
+}: {
+  name: string;
+  question: UserQuestion;
+  draft: QuestionDraft;
+  allowsOther: boolean;
+  disabled: boolean;
+  onDraft: (draft: QuestionDraft) => void;
+}) {
+  const promptId = useId();
+  const choiceType = question.multi_select ? "checkbox" : "radio";
+  const hasOptions = question.options.length > 0;
+  const write = (text: string) => { onDraft(writeOther(draft, text)); };
+
+  return (
+    <fieldset className="question-field" aria-labelledby={promptId} disabled={disabled}>
+      <div id={promptId} className="question-prompt">
+        {question.header && <span className="question-topic">{question.header}</span>}
+        <span className="needs-you-title">{question.question}</span>
+        {question.multi_select && <span className="question-topic">Choose any that apply</span>}
+      </div>
+
+      {question.options.map((option) => (
+        <label key={option.label} className="question-option" data-focus-halo="within">
+          <input
+            type={choiceType}
+            name={name}
+            checked={draft.selected.includes(option.label)}
+            onChange={() => { onDraft(chooseOption(question, draft, option.label)); }}
+          />
+          <span className="question-choice">
+            <span>{option.label}</span>
+            {option.description && <span className="question-detail">{option.description}</span>}
+          </span>
+        </label>
+      ))}
+
+      {allowsOther && hasOptions && (
+        <OtherOption
+          type={choiceType}
+          name={name}
+          draft={draft}
+          onChoose={() => { onDraft(chooseOther(question, draft)); }}
+          onWrite={write}
+        />
       )}
-      {message.status === "unavailable" && (
-        <p className="needs-you-status">
-          {copy.unavailable}
+      {allowsOther && !hasOptions && (
+        <input
+          type="text"
+          className="question-text"
+          aria-labelledby={promptId}
+          placeholder="Write an answer…"
+          value={draft.other}
+          onChange={(event) => { write(event.target.value); }}
+        />
+      )}
+    </fieldset>
+  );
+}
+
+function OtherOption({
+  type,
+  name,
+  draft,
+  onChoose,
+  onWrite,
+}: {
+  type: "checkbox" | "radio";
+  name: string;
+  draft: QuestionDraft;
+  onChoose: () => void;
+  onWrite: (text: string) => void;
+}) {
+  const choiceId = useId();
+  const textRef = useRef<HTMLInputElement>(null);
+
+  const focusTextAfterPointer = (event: MouseEvent) => {
+    const fromPointer = event.detail > 0;
+    if (fromPointer && !draft.writing) requestAnimationFrame(() => textRef.current?.focus());
+  };
+
+  return (
+    <div className="question-option" data-focus-halo={draft.writing ? undefined : "within"} onClick={focusTextAfterPointer}>
+      <input
+        id={choiceId}
+        type={type}
+        name={name}
+        aria-label="Something else"
+        checked={draft.writing}
+        onChange={onChoose}
+      />
+      {draft.writing ? (
+        <input
+          ref={textRef}
+          type="text"
+          className="question-text"
+          aria-label="Your own answer"
+          placeholder="Write your own answer…"
+          value={draft.other}
+          onChange={(event) => { onWrite(event.target.value); }}
+        />
+      ) : (
+        <label htmlFor={choiceId} className="question-choice">
+          {draft.other.trim() || "Something else…"}
+        </label>
+      )}
+    </div>
+  );
+}
+
+function SettledQuestion({ message, answers }: { message: UserQuestionMessage; answers: Answers }) {
+  const answered = message.status === "resolved";
+  const approval = message.presentation === "approval";
+  const outcome = answered ? (approval ? "Choice sent" : "Answered") : "Not sent";
+
+  return (
+    <section className="question-settled" aria-label={outcome}>
+      <p className="question-outcome" role="status">
+        <span aria-hidden="true">{answered ? "✓" : "–"}</span> {outcome}
+      </p>
+
+      <dl>
+        {message.questions.map(({ question }, index) => (
+          <div key={`${question}-${String(index)}`}>
+            <dt>{question}</dt>
+            {answers[question] && <dd>{answers[question]}</dd>}
+          </div>
+        ))}
+      </dl>
+
+      {!answered && (
+        <p className="question-outcome">
+          {approval
+            ? "This approval is no longer available."
+            : "This question is no longer open. Send a message to reply."}
         </p>
       )}
     </section>

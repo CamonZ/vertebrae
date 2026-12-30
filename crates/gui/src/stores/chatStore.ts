@@ -3,7 +3,7 @@ import {hasOlder} from "../chat/replay";
 import { deleteChatTree, providerThreadSessionId } from "../query/deleteChatTree";
 import { reduceSession, settleChild, type SessionEvent } from "../chat/sessionReducer";
 import { resetAcpHistoryRecovery } from "../utils/acpTranscriptPersistence";
-import { localChatActivityStatus } from "../utils/localChatActivity";
+import { awaitsAnswer, localChatActivityStatus } from "../utils/localChatActivity";
 import { flushPendingLocalChatText } from "../utils/localChatTextBatch";
 import { create } from "zustand";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
@@ -120,7 +120,8 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
     const sessionId = session.id;
     const outlineChanged = next.messages !== session.messages || next.providerResumeId !== session.providerResumeId;
     const before = phaseOf(session), after = phaseOf(next);
-    const activityChanged = after.turn !== before.turn || after.compacting !== before.compacting;
+    const awaitingChanged = next.messages !== session.messages && awaitsAnswer(next.messages) !== awaitsAnswer(session.messages);
+    const activityChanged = after.turn !== before.turn || after.compacting !== before.compacting || awaitingChanged;
 
     return {
       ...(activityChanged && {

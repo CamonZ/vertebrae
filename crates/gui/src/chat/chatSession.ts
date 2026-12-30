@@ -79,6 +79,7 @@ export type ChatMessage =
       toolUseId: string;
       questions: UserQuestion[];
       originalQuestions: JsonValue;
+      answers?: Record<string, string>;
       presentation?: import("../bindings").QuestionPresentation;
       inputError?: string;
       status: "pending" | "resolved" | "unavailable";

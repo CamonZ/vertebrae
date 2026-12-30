@@ -249,10 +249,6 @@
     "src/components/ChatWindow/UserQuestionTurn.test.tsx": {
       "@typescript-eslint/unbound-method": 1
     },
-    "src/components/ChatWindow/UserQuestionTurn.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 5
-    },
     "src/components/ChatWindow/assistantTextComments.property.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },

@@ -25,15 +25,15 @@ use vertebrae_core::session::{
     TurnSettings,
 };
 
-type WsStream = WebSocketStream<TcpStream>;
+pub(super) type WsStream = WebSocketStream<TcpStream>;
 
 #[derive(Default)]
-struct CapturingSink {
+pub(super) struct CapturingSink {
     events: Mutex<Vec<HarnessEventV1>>,
 }
 
 impl CapturingSink {
-    fn snapshot(&self) -> Vec<HarnessEventV1> {
+    pub(super) fn snapshot(&self) -> Vec<HarnessEventV1> {
         self.events.lock().unwrap().clone()
     }
 }
@@ -67,23 +67,28 @@ impl ControlSink for CapturingControl {
     }
 }
 
-fn turn_done_msg(thread: &str, turn: Value) -> Value {
+pub(super) fn turn_done_msg(thread: &str, turn: Value) -> Value {
     json!({"method": "turn/completed", "params": {"threadId": thread, "turn": turn}})
 }
 
-fn item_msg(method: &str, thread: &str, turn: &str, item: Value) -> Value {
+pub(super) fn item_msg(method: &str, thread: &str, turn: &str, item: Value) -> Value {
     json!({"method": method, "params": {"threadId": thread, "turnId": turn, "item": item}})
 }
 
-async fn send_json(socket: &mut WsStream, value: Value) {
+pub(super) async fn send_json(socket: &mut WsStream, value: Value) {
     socket.send(Message::Text(value.to_string())).await.unwrap();
 }
 
-async fn send_result(socket: &mut WsStream, id: &Value, result: Value) {
+pub(super) async fn send_result(socket: &mut WsStream, id: &Value, result: Value) {
     send_json(socket, json!({"id": id, "result": result})).await;
 }
 
-async fn send_turn_completed(socket: &mut WsStream, thread: &str, turn: &str, status: &str) {
+pub(super) async fn send_turn_completed(
+    socket: &mut WsStream,
+    thread: &str,
+    turn: &str,
+    status: &str,
+) {
     send_json(
         socket,
         turn_done_msg(thread, json!({"id": turn, "status": status})),
@@ -91,14 +96,14 @@ async fn send_turn_completed(socket: &mut WsStream, thread: &str, turn: &str, st
     .await;
 }
 
-async fn next_request(socket: &mut WsStream) -> Option<Value> {
+pub(super) async fn next_request(socket: &mut WsStream) -> Option<Value> {
     match socket.next().await? {
         Ok(Message::Text(text)) => Some(serde_json::from_str(&text).unwrap()),
         _ => None,
     }
 }
 
-async fn spawn_ws_server<F, Fut>(handler: F) -> (String, JoinHandle<()>)
+pub(super) async fn spawn_ws_server<F, Fut>(handler: F) -> (String, JoinHandle<()>)
 where
     F: FnOnce(WsStream) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send,
@@ -173,14 +178,14 @@ async fn mock_server() -> (String, JoinHandle<()>, Arc<Mutex<Vec<String>>>) {
     .await
 }
 
-fn runtime(url: String) -> CodexRuntime {
+pub(super) fn runtime(url: String) -> CodexRuntime {
     CodexRuntime::new(CodexProviderConfig {
         launcher: Some(Arc::new(TestLauncher { url })),
         ..Default::default()
     })
 }
 
-fn turn_req(id: &str, content: &str) -> SendTurnRequest {
+pub(super) fn turn_req(id: &str, content: &str) -> SendTurnRequest {
     SendTurnRequest {
         turn_id: TurnId::from(id),
         content: content.into(),
@@ -189,7 +194,7 @@ fn turn_req(id: &str, content: &str) -> SendTurnRequest {
     }
 }
 
-fn start_req(mode: SessionMode, config: RequestConfig) -> StartSessionRequest {
+pub(super) fn start_req(mode: SessionMode, config: RequestConfig) -> StartSessionRequest {
     StartSessionRequest {
         session_id: SessionId::new("execution-1"),
         stream_id: StreamId::new("stream"),
@@ -210,7 +215,7 @@ async fn start_configured(
         .unwrap()
 }
 
-async fn await_outcome(turn: &dyn TurnHandle) -> TurnOutcome {
+pub(super) async fn await_outcome(turn: &dyn TurnHandle) -> TurnOutcome {
     tokio::time::timeout(Duration::from_secs(2), turn.await_outcome())
         .await
         .unwrap()

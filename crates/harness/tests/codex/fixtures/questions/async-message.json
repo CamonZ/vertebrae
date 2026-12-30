@@ -1,0 +1,38 @@
+{
+  "method": "item/completed",
+  "params": {
+    "item": {
+      "type": "agentMessage",
+      "moderation": null,
+      "id": "call_1c81274bbde6431fa1b3270297f449ec",
+      "text": "Which deployment environment?\n- Staging\n- Production\n\nWhich release channel?\n- Stable\n- Beta",
+      "phase": "final_answer",
+      "memoryCitation": null,
+      "delivery": "async",
+      "questions": [
+        {
+          "title": "Which deployment environment?",
+          "options": [
+            "Staging",
+            "Production"
+          ]
+        },
+        {
+          "title": "Which release channel?",
+          "options": [
+            "Stable",
+            "Beta"
+          ]
+        }
+      ],
+      "fileEnvironment": null,
+      "startedAtMs": 1798574611459,
+      "completedAtMs": 1798574611459
+    },
+    "threadId": "root-thread",
+    "turnId": "provider-turn",
+    "contentTokenCount": null,
+    "completedAtMs": 1798574611459
+  },
+  "emittedAtMs": 1798574611459
+}

@@ -12,6 +12,13 @@ function nothingFocused(): boolean {
   return !active || active === document.body;
 }
 
+export function returnFocusToComposer(pane: Element | null): void {
+  requestAnimationFrame(() => {
+    if (!pane?.isConnected || !nothingFocused()) return;
+    focusPaneComposer(pane);
+  });
+}
+
 /**
  * Keeps a text input focused while the user types into it.
  *
@@ -92,11 +99,7 @@ export function useKeepFocus(ref: RefObject<TextInput | null>): void {
     const element = ref.current;
     return () => {
       if (!element || document.activeElement !== element) return;
-      const pane = element.closest("[data-pane-id]");
-      requestAnimationFrame(() => {
-        if (!pane?.isConnected || !nothingFocused()) return;
-        focusPaneComposer(pane);
-      });
+      returnFocusToComposer(element.closest("[data-pane-id]"));
     };
   }, [ref]);
 }

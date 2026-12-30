@@ -5,6 +5,7 @@ mod control;
 mod handles;
 mod outcome;
 pub(crate) mod projection;
+mod questions;
 mod session;
 mod setup;
 mod subscription;
