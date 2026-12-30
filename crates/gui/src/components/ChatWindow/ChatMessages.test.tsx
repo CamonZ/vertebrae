@@ -142,6 +142,23 @@ describe("ChatMessages", () => {
     expect(document.querySelector(".ev-cursor")).not.toBeInTheDocument();
   });
 
+  it("typesets math when a live reply completes and again when history reloads", async () => {
+    const text = "So\n\\[\ny=f_\\theta(x)\n\\]\nwith \\(x^2\\).";
+    const timestamp = "2024-01-01T12:00:01Z";
+    const math = () => screen.queryAllByRole("math").map((el) => el.getAttribute("aria-label"));
+    const { rerender, unmount } = renderChatMessages({ isEmpty: false, streamingAssistant: { text: text.slice(0, 12), timestamp } });
+    rerender(<ChatMessages {...defaultProps({ isEmpty: false, streamingAssistant: { text, timestamp } })} />);
+    expect(screen.getByTestId("chat-streaming-tail").querySelector(".evprose")?.textContent).toBe(text);
+    const messages: ChatMessage[] = [{ kind: "assistant", text, timestamp, isPartial: false }];
+    rerender(<ChatMessages {...defaultProps({ messages, isEmpty: false })} />);
+    await screen.findAllByRole("math");
+    expect(math()).toEqual(["y=f_\\theta(x)", "x^2"]);
+    unmount();
+
+    renderChatMessages({ messages: JSON.parse(JSON.stringify(messages)) as ChatMessage[], isEmpty: false });
+    expect(math()).toEqual(["y=f_\\theta(x)", "x^2"]);
+  });
+
   it("shows loading states, keeps prepend anchor through live messages, and retries history", async () => {
     let resolveLoad: ((applied: boolean) => void) | undefined;
     const onLoadOlderMessages = vi.fn(() => new Promise<boolean>((r) => { resolveLoad = r; }));

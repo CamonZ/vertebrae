@@ -3,7 +3,7 @@ import {
   useId, useMemo, useRef, useState,
   type ComponentPropsWithoutRef, type ComponentType, type CSSProperties, type ReactNode,
 } from "react";
-import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -12,6 +12,7 @@ import { loadGraphviz } from "../../utils/graphviz";
 import { useNearViewport } from "../../hooks/useNearViewport";
 import { isLocalFileLocation } from "./localFileReference";
 import { MarkdownFileReference, MarkdownFileReferences } from "./MarkdownFileReferences";
+import { matchMath, mayContainMath, remarkChatMath } from "./mathSyntax";
 import { StatechartDiagramBlock } from "./StatechartDiagramBlock";
 import { FlowBlock } from "./FlowBlock";
 import { CallDiffBlock, CallTreeBlock } from "./CallDiagramBlock";
@@ -54,6 +55,7 @@ export function MarkdownProjectRootProvider({
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 const CodeSnippet = lazy(() => import("./CodeSnippet"));
+const MarkdownMath = lazy(() => import("./MarkdownMath"));
 
 function PlainCodeSnippet({ source }: { source: string }) {
   return (
@@ -403,6 +405,16 @@ function MarkdownCode({ className, children, node, ...props }: ComponentPropsWit
   return <MarkdownFileReference destination={codeString} syntax="inline" fallback={fallback}>{children}</MarkdownFileReference>;
 }
 
+function MarkdownSpan({ children, node, ...props }: ComponentPropsWithoutRef<"span"> & ExtraProps) {
+  if (node?.properties.dataMath === undefined) return <span {...props}>{children}</span>;
+  const source = <span className="whitespace-pre-wrap wrap-anywhere">{children}</span>;
+  return (
+    <Suspense fallback={source}>
+      <MarkdownMath source={extractNodeText(children)} fallback={source} />
+    </Suspense>
+  );
+}
+
 type StyledTag =
   | "p" | "h1" | "h2" | "h3" | "h4" | "ul" | "ol" | "li"
   | "blockquote" | "thead" | "th" | "td" | "hr" | "strong" | "em";
@@ -440,6 +452,7 @@ const markdownComponents: Components = {
   strong: styled("strong", "font-semibold text-fg"),
   em: styled("em", "font-serif italic text-[var(--color-fg)]"),
   code: MarkdownCode,
+  span: MarkdownSpan,
 };
 
 function convertElixirMapToJson(source: string): string {
@@ -536,6 +549,13 @@ function jsonFencePrefix(result: string): string {
   return result.endsWith("\n") || result.length === 0 ? "\n" : "\n\n";
 }
 
+/** The end of a code span or equation at `index`, whose brackets are not JSON. */
+function literalSpanEnd(text: string, index: number): number | null {
+  if (text.charAt(index) !== "`") return matchMath(text, index)?.end ?? null;
+  const end = text.indexOf("`", index + 1);
+  return end === -1 ? null : end + 1;
+}
+
 function formatInlineJsonBlocks(text: string): string {
   const bare = tryPrettyPrintJson(text);
   if (bare !== null) return "```json\n" + bare + "\n```";
@@ -551,13 +571,11 @@ function formatInlineJsonBlocks(text: string): string {
       inFence = fence.nextFence;
       continue;
     }
-    if (!inFence && text.charAt(i) === "`") {
-      const end = text.indexOf("`", i + 1);
-      if (end !== -1) {
-        result += text.slice(i, end + 1);
-        i = end + 1;
-        continue;
-      }
+    const literalEnd = inFence ? null : literalSpanEnd(text, i);
+    if (literalEnd !== null) {
+      result += text.slice(i, literalEnd);
+      i = literalEnd;
+      continue;
     }
     const inlineJson = inFence ? null : tryFormatInlineJson(text, i);
     if (inlineJson) {
@@ -578,12 +596,16 @@ export const MarkdownContent = memo(function MarkdownContent({
   const effectiveProjectPath = projectPath ?? inherited.projectPath;
   const effectiveRoots = projectPath ? [projectPath] : inherited.roots;
   const prepared = useMemo(() => formatInlineJsonBlocks(text), [text]);
+  const plugins = useMemo<Options["remarkPlugins"]>(
+    () => mayContainMath(prepared) ? [...remarkPlugins, [remarkChatMath, prepared]] : remarkPlugins,
+    [prepared]
+  );
 
   return (
     <div className="markdown-content" data-testid="markdown-content">
       <MarkdownRenderContext.Provider value={prepared}>
         <MarkdownFileReferences {...(referenceReplyId !== undefined ? { replyId: referenceReplyId } : {})} projectPath={effectiveProjectPath} roots={effectiveRoots}>
-          <Markdown remarkPlugins={remarkPlugins} components={markdownComponents} urlTransform={markdownUrlTransform}>
+          <Markdown remarkPlugins={plugins} components={markdownComponents} urlTransform={markdownUrlTransform}>
             {prepared}
           </Markdown>
         </MarkdownFileReferences>
