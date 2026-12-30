@@ -245,23 +245,21 @@ export function shouldPersist(event: SessionEvent, session: ChatSession, next: C
     const message = event.message;
     return message.kind === "user" || (message.kind === "assistant" && assistantLifecycle(message) !== "streaming");
   }
-  if (event.domain === "submission") return session.messages !== next.messages;
-  return persistTransition(event);
+  return persistTransition(event, session, next);
 }
 
-function persistTransition(event: Exclude<SessionEvent, { domain: "session" | "metadata" | "runtime" | "transcript" | "submission" }>): boolean {
-  switch (event.domain) {
-    case "assistant":
-      return event.kind === "clear" ? event.commit : true;
-    case "gate":
-      return { attach: true, detach: true, gateStatus: false, steer: false }[event.kind];
-    case "request":
-      return true;
-    case "work":
-    case "history":
-    case "replay":
-    case "activity":
-    case "turn":
-      return false;
-  }
+const steadyDomains = {
+  request: true,
+  work: false,
+  history: false,
+  replay: false,
+  activity: false,
+  turn: false
+};
+
+function persistTransition(event: Exclude<SessionEvent, { domain: "session" | "metadata" | "runtime" | "transcript" }>, session: ChatSession, next: ChatSession): boolean {
+  if (event.domain === "assistant") return event.kind === "clear" ? event.commit : true;
+  if (event.domain === "gate") return { attach: true, detach: true, gateStatus: false, steer: false }[event.kind];
+  if (event.domain === "submission" || event.domain === "staging") return session.messages !== next.messages;
+  return steadyDomains[event.domain];
 }

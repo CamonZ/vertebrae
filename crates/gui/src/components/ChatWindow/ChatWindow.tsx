@@ -279,6 +279,7 @@ export function ChatWindow({
       ref={rootRef}
       className="chat-association-panel flex h-full min-h-0 flex-col"
       data-testid="local-chat-window"
+      data-staging-scope
       data-project-path={chat.session.projectPath ?? ""}
       // ⌥←/⌥→ and ⌥= resize the side column while it has focus.
       onKeyDownCapture={(event) => {

@@ -1,4 +1,5 @@
 import { phaseOf } from "../../chat/sessionPhase";
+import { stagedMessages } from "../../chat/staging";
 import { hasUndelivered } from "../../chat/submissions";
 import { useUIStore } from "../../stores/uiStore";
 import { homeDir } from "@tauri-apps/api/path";
@@ -37,7 +38,8 @@ function blocked(session: ChatSession) {
   if (
     isLocalChatLifecycleBusy(getLocalChatLifecycle(session)) ||
     session.queuedMessages?.length ||
-    hasUndelivered(session)
+    hasUndelivered(session) ||
+    stagedMessages(session).length
   )
     return "Wait for the current turn and queued messages to finish, then move the chat.";
   return null;

@@ -5,7 +5,9 @@ import { reduceRuntime } from "./sessionRuntime";
 import { reduceMetadata } from "./sessionMetadata";
 import { finishAssistant, stream } from "./liveAssistantMessages";
 import { appendMessage } from "./chatMessagePolicy";
-import { holdSubmissions, markInTranscript } from "./submissions";
+import { holdSubmissions, isUndelivered, markInTranscript, submissionsOf } from "./submissions";
+import { stagedMessages } from "./stagingState";
+import { endSteering } from "./stagedSteering";
 
 type Reply = { localId: string; backend: string };
 type Terminal = { turnId: string | null; itemId: string | null; timestamp: string };
@@ -39,6 +41,17 @@ export type PhaseEvent = { domain: "session"; childThread?: string } & (
 
 function change(s: ChatSession, phase: SessionPhase): ChatSession {
   return { ...s, phase };
+}
+/** Whether a message sent now waits behind a turn. */
+export function isRunning(s: ChatSession) {
+  const phase = phaseOf(s);
+  return ["starting", "resuming", "sending", "streaming"].includes(phaseActivity(phase)) || !!phase.turn || !!phase.steering;
+}
+/** The message that opens the next turn. It is drawn in the transcript at once; the others are staged. */
+export function openingSubmission(s: ChatSession) {
+  if (isRunning(s) || stagedMessages(s).length) return undefined;
+  const next = submissionsOf(s).find(isUndelivered);
+  return next?.inTranscript ? undefined : next;
 }
 function canSend(p: SessionPhase) {
   return ["idle", "error", "closed", "replaying"].includes(p.kind);
@@ -130,7 +143,7 @@ function end(s: ChatSession, p: SessionPhase, e: End, unavailable: Unavailable) 
     steering: p.steering,
     delivery: p.delivery
   };
-  return change(settleQueue(next, stopping, e.failed), terminalPhase(base, closing, stopping, e));
+  return change(settleQueue(endSteering(next, e.turnId), stopping, e.failed), terminalPhase(base, closing, stopping, e));
 }
 function terminalPhase(base: Omit<SessionPhase, "kind">, closing: boolean, stopping: boolean, e: End): SessionPhase {
   if (closing) return { ...base, kind: "closing" };

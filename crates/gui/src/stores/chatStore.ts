@@ -299,7 +299,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
         timestamp: new Date().toISOString()
       } as const;
       const closedSession = reduceSession(session, event);
-      if (!closedSession.submissions && isDisposableClosedLocalChatSession(closedSession)) {
+      if (!closedSession.submissions && !closedSession.staging?.items.length && isDisposableClosedLocalChatSession(closedSession)) {
         void persistLocalChatSession(closedSession);
         set((state) => {
           return removeSessionsFromRuntime(state, new Set([sessionId]));

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChatMessage, ChatSession } from "../../chat/chatSession";
+import { openingSubmission } from "../../chat/sessionPhase";
 import {
   canTakeBack,
   isUndelivered,
@@ -63,28 +64,17 @@ const STEPS: Record<
   },
 };
 
-/** The transcript with the messages still on their way, so handing one over never moves it. */
+/** The transcript with the message that opens the next turn, so handing it over never moves it. */
 export function useWithPendingMessages(
   messages: ChatMessage[],
   session: ChatSession | null
 ): ChatMessage[] {
-  const submissions = session?.submissions;
+  const opening = session ? openingSubmission(session) : undefined;
   return useMemo(() => {
-    const pending = (submissions ?? []).filter(
-      (s) => isUndelivered(s) && !s.inTranscript
-    );
-    if (!pending.length) return messages;
-    return [
-      ...messages,
-      ...pending.map(
-        ({ text, timestamp }): ChatMessage => ({
-          kind: "user",
-          text,
-          timestamp,
-        })
-      ),
-    ];
-  }, [messages, submissions]);
+    if (!opening) return messages;
+    const { text, timestamp } = opening;
+    return [...messages, { kind: "user", text, timestamp }];
+  }, [messages, opening]);
 }
 
 /** How long `since` has been waiting, renewed when it passes each threshold. */
@@ -119,19 +109,23 @@ export function SubmissionStatus({
 }) {
   const submissions = submissionsOf(session);
   const pending = submissions.filter(isUndelivered);
+  const opening = openingSubmission(session);
 
   return (
     <>
       <Progress chatId={session.id} agent={agent} pending={pending} />
       {transcriptHidden &&
-        pending.map((s) => (
-          <p
-            key={s.id}
-            className="px-3 pb-2 text-secondary whitespace-pre-wrap break-words"
-          >
-            {s.text}
-          </p>
-        ))}
+        pending.map(
+          (s) =>
+            (s.inTranscript || s === opening) && (
+              <p
+                key={s.id}
+                className="px-3 pb-2 text-secondary whitespace-pre-wrap break-words"
+              >
+                {s.text}
+              </p>
+            )
+        )}
       {submissions.map(
         (s) =>
           s.kind === "unsent" && (

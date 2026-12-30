@@ -379,7 +379,15 @@ fn decode_claude_line(
 ) {
     let timestamp = record_timestamp(&value);
     let replay_user_text = human_input_text(&value);
-    let user_id = value.get("uuid").and_then(Value::as_str).map(str::to_owned);
+    let steered = value.get("type").and_then(Value::as_str) == Some("attachment");
+    let user_id = value
+        .pointer(if steered {
+            "/attachment/source_uuid"
+        } else {
+            "/uuid"
+        })
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let mut line_drafts = decoder
         .decode_value_at_sequence(value, timestamp, source)
         .unwrap_or_default();
@@ -391,13 +399,16 @@ fn decode_claude_line(
         input.correlation.item_id =
             user_id.map(|id| vertebrae_core::session::ItemId::new(format!("steer:{id}")));
         // The durable human input is a boundary even when Claude's JSONL
-        // has no corresponding result record or normalized turn ID.
-        drafts.push(HarnessEventDraftV1 {
-            payload: HarnessEventPayloadV1::TurnStarted(TurnStarted {
-                input_summary: None,
-            }),
-            ..input.clone()
-        });
+        // has no corresponding result record or normalized turn ID. One that
+        // Claude took up within a turn is not: that turn goes on.
+        if !steered {
+            drafts.push(HarnessEventDraftV1 {
+                payload: HarnessEventPayloadV1::TurnStarted(TurnStarted {
+                    input_summary: None,
+                }),
+                ..input.clone()
+            });
+        }
         drafts.push(input);
     }
     for draft in &mut line_drafts {
@@ -489,7 +500,7 @@ fn claude_replay_cache() -> &'static TranscriptReplayCache {
 
 fn claude_projection_key(request: &TranscriptReplayRequest) -> String {
     format!(
-        "claude-v6:resume={:?}:stream={:?}:project={:?}:created={:?}",
+        "claude-v7:resume={:?}:stream={:?}:project={:?}:created={:?}",
         request.provider_resume_id.as_str(),
         request.stream_id.as_str(),
         request.project_path,
@@ -500,18 +511,39 @@ fn claude_projection_key(request: &TranscriptReplayRequest) -> String {
 /// Text of a record that replay presents as a human turn.
 fn human_input_text(value: &Value) -> Option<String> {
     let flag = |key| value.get(key).and_then(Value::as_bool) == Some(true);
-    let human = value.get("type").and_then(Value::as_str) == Some("user")
+    let kind = value.get("type").and_then(Value::as_str);
+    let human = matches!(kind, Some("user" | "attachment"))
         && value.get("agentId").is_none()
         && value.get("agent_id").is_none()
         && value.get("parent_tool_use_id").is_none()
         && !flag("isSidechain")
         && !flag("isMeta")
         && !flag("isCompactSummary");
-    human.then(|| user_text(value)).flatten()
+    if !human {
+        return None;
+    }
+    if kind == Some("attachment") {
+        steered_text(&value["attachment"])
+    } else {
+        user_text(value)
+    }
+}
+
+/// Input Claude took up in the middle of a turn. It queues task notifications
+/// and messages from other agents the same way, which nobody typed.
+fn steered_text(attachment: &Value) -> Option<String> {
+    let typed = attachment["type"] == "queued_command"
+        && attachment["commandMode"] == "prompt"
+        && attachment["isMeta"] != true
+        && matches!(attachment["origin"]["kind"].as_str(), None | Some("human"));
+    typed.then(|| content_text(&attachment["prompt"])).flatten()
 }
 
 fn user_text(value: &Value) -> Option<String> {
-    let content = value.pointer("/message/content")?;
+    content_text(value.pointer("/message/content")?)
+}
+
+fn content_text(content: &Value) -> Option<String> {
     if let Some(text) = content.as_str() {
         return (!text.trim().is_empty()).then(|| text.to_owned());
     }
@@ -609,6 +641,71 @@ mod tests {
         assert_eq!(results[0].result_text, None);
         assert_eq!(results[0].metrics.duration_ms, Some(25));
         assert_eq!(results[1].result_text.as_deref(), Some("answer"));
+    }
+
+    #[test]
+    fn replay_places_steering_where_claude_took_it_up() {
+        use serde_json::json;
+
+        let mut decoder = ClaudeStreamDecoder::new(ClaudeDecodeContext::interactive(
+            SessionId::new("session"),
+            StreamId::new("replay"),
+        ));
+        let queued = |id: &str, prompt: &str, extra: serde_json::Value| {
+            let mut attachment = json!({"type":"queued_command", "commandMode":"prompt", "source_uuid":id, "prompt":prompt});
+            attachment
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!({"type":"attachment", "uuid":"row", "attachment":attachment})
+        };
+        let records = [
+            json!({"type":"user", "uuid":"first", "message":{"content":"look around"}}),
+            json!({"type":"assistant", "message":{"id":"call","content":[{"type":"tool_use","id":"tool","name":"Bash","input":{}}]}}),
+            json!({"type":"user", "message":{"content":[{"type":"tool_result","tool_use_id":"tool","content":"done"}]}}),
+            queued("steer", "same words", json!({})),
+            queued("typed", "same words", json!({"origin":{"kind":"human"}})),
+            queued(
+                "peer",
+                "from a peer",
+                json!({"origin":{"kind":"peer"}, "isMeta":true}),
+            ),
+            queued(
+                "task",
+                "a task ended",
+                json!({"commandMode":"task-notification"}),
+            ),
+            json!({"type":"assistant", "message":{"id":"reply","content":[{"type":"text","text":"answer"}]}}),
+        ];
+        let mut drafts = Vec::new();
+        for (index, record) in records.into_iter().enumerate() {
+            decode_claude_line(&mut decoder, record, index as u64 + 1, &mut drafts);
+        }
+        let order: Vec<_> = drafts
+            .iter()
+            .filter_map(|draft| match &draft.payload {
+                HarnessEventPayloadV1::TurnStarted(_) => Some("turn".to_owned()),
+                HarnessEventPayloadV1::TurnInput(input) => Some(format!(
+                    "{} {}",
+                    draft.correlation.item_id.as_ref().unwrap(),
+                    input.content
+                )),
+                HarnessEventPayloadV1::ToolOutput(_) => Some("tool ended".to_owned()),
+                HarnessEventPayloadV1::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "turn",
+                "steer:first look around",
+                "tool ended",
+                "steer:steer same words",
+                "steer:typed same words",
+                "answer",
+            ]
+        );
     }
 
     fn assert_stable_events_equal(actual: &[HarnessEventV1], expected: &[HarnessEventV1]) {

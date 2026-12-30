@@ -360,6 +360,12 @@ async fn dispatch_inner(
             backend_session_id,
             gate,
         } => chat::refresh_gate(state, backend_session_id, *gate).await,
+        LocalServerRequest::SubmitLocalChatMessage {
+            backend_session_id,
+            request_id,
+            content,
+            settings,
+        } => chat::submit_message(state, backend_session_id, request_id, content, settings).await,
         LocalServerRequest::SendLocalChatMessage {
             backend_session_id,
             content,

@@ -62,7 +62,7 @@ export function providerBindings() {
 const DICTATION = ["startDictation", "stopDictation", "cancelDictation"];
 /** Drafts are saved on this computer. */
 const SAVES = ["saveChatDraft", "clearChatDraft"];
-const MESSAGES = ["createLocalChatSession", "sendLocalChatMessage", "steerLocalChatTurn"];
+const MESSAGES = ["createLocalChatSession", "sendLocalChatMessage", "submitLocalChatMessage", "steerLocalChatTurn"];
 
 export const dictationCommands = () => calls.map(({ command }) => command).filter((command) => DICTATION.includes(command));
 /** The regular look at the daemon's queue for this chat. */
@@ -76,5 +76,5 @@ export const otherCommands = () => calls
 /** What providers were asked, with the text. */
 export const messages = () => calls.filter(({ command }) => MESSAGES.includes(command)).map(({ command, args }) => ({
   command,
-  text: command === "createLocalChatSession" ? (args[0] as { initial_prompt: string | null }).initial_prompt : args[1],
+  text: command === "createLocalChatSession" ? (args[0] as { initial_prompt: string | null }).initial_prompt : args[command === "submitLocalChatMessage" ? 2 : 1],
 }));

@@ -399,6 +399,19 @@ async fn typed_chat_index_queue_annotation_and_runtime_rpcs_round_trip() {
     .await;
     assert!(matches!(missing_q, LocalServerResponse::Error { .. }));
 
+    let missing_submit = post_rpc(
+        &http,
+        &server,
+        &LocalServerRequest::SubmitLocalChatMessage {
+            backend_session_id: "missing-sess".to_string(),
+            request_id: "request-1".to_string(),
+            content: "hello".to_string(),
+            settings: Default::default(),
+        },
+    )
+    .await;
+    assert!(matches!(missing_submit, LocalServerResponse::Error { .. }));
+
     // Intelligence RPCs
     match post_rpc(
         &http,
@@ -642,6 +655,7 @@ fn exports_concrete_chat_and_realtime_typescript_bindings() {
         "export type LocalChatSessionInitEvent",
         "export type LocalChatSessionTitleEvent",
         "export type LocalChatSteeringInputEvent",
+        "export type LocalChatDeliveredInputEvent",
         "export type LocalChatTurnStartedEvent",
         "export type LocalChatTextEvent",
         "export type LocalChatToolCallEvent",

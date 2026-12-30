@@ -224,6 +224,37 @@ pub(super) async fn send_message(
     }
 }
 
+pub(super) async fn submit_message(
+    state: &LocalServerState,
+    backend_session_id: String,
+    request_id: String,
+    content: String,
+    settings: LocalChatTurnSettings,
+) -> Result<LocalServerResult, ApiError> {
+    match state
+        .local_host
+        .client()
+        .send_command(ChatRuntimeCommand::SubmitTurn {
+            backend_session_id,
+            request_id,
+            content,
+            settings,
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+    {
+        ChatRuntimeCommandOutput::Accepted(accepted) => {
+            Ok(LocalServerResult::TurnAccepted(accepted))
+        }
+        ChatRuntimeCommandOutput::Queue(_)
+        | ChatRuntimeCommandOutput::Unit
+        | ChatRuntimeCommandOutput::Bool(_)
+        | ChatRuntimeCommandOutput::String(_) => {
+            Err(ApiError::internal("Unexpected submit response"))
+        }
+    }
+}
+
 pub(super) async fn delivery_queue(
     state: &LocalServerState,
     backend_session_id: String,

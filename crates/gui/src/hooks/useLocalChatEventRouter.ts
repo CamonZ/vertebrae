@@ -6,7 +6,7 @@ import { events } from "../bindings";
 import { createLocalChatTextBatch } from "../utils/localChatTextBatch";
 import * as bridge from "./localChatEventBridge";
 export * from "./localChatEventBridge";
-export { steerLocalChatTurn } from "./localChatTurnDelivery";
+export { steerLocalChatTurn } from "./localChatSteering";
 type Unlisten = () => void;
 
 let active: ReturnType<typeof subscribe> | undefined;
@@ -72,6 +72,7 @@ function subscribe() {
   listen(events.localChatSessionTitleEvent, bridge.routeLocalChatSessionTitleEvent);
   listen(events.localChatTurnStartedEvent, bridge.routeLocalChatTurnStartedEvent);
   listen(events.localChatSessionUsageEvent, bridge.routeLocalChatSessionUsageEvent);
+  listen(events.localChatDeliveredInputEvent, bridge.routeLocalChatDeliveredInputEvent);
   listen(events.localChatSteeringInputEvent, bridge.routeLocalChatSteeringInputEvent);
   listen(events.localChatToolCallEvent, bridge.routeLocalChatToolCallEvent);
   listen(events.localChatToolResultEvent, bridge.routeLocalChatToolResultEvent);

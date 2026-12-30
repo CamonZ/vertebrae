@@ -150,9 +150,11 @@ async function submit(
       .slice(from)
       .find(
         (c) =>
-          ["create_local_chat_session", "send_local_chat_message"].includes(
-            c.op
-          ) && c.end < Infinity
+          [
+            "create_local_chat_session",
+            "send_local_chat_message",
+            "submit_local_chat_message",
+          ].includes(c.op) && c.end < Infinity
       )
   );
   await seen;

@@ -294,6 +294,13 @@ pub(crate) enum ConversationActorMessage {
     RuntimeExited,
 }
 
+/// The message of the turn being handed to the provider.
+pub(crate) struct DispatchedInput {
+    pub(crate) request_id: String,
+    pub(crate) content: String,
+    pub(crate) queued: bool,
+}
+
 pub(crate) enum Lifecycle {
     Started,
     Ended(TurnCompletionOutcome),
@@ -314,9 +321,31 @@ struct Routing {
     started: Option<String>,
     retired: std::collections::HashSet<String>,
     exited: bool,
+    /// Until its turn starts or ends.
+    input: Option<DispatchedInput>,
+    ended: std::collections::HashSet<String>,
+    /// A steer that came too late for its turn became this one.
+    follow_up: Option<String>,
+    follow_up_ended: Arc<tokio::sync::Notify>,
 }
 
 impl Routing {
+    /// Whether the actor must wait for turn `id`, which a steer started, before
+    /// it hands over the next message. Its end may already have been seen.
+    fn follow(&mut self, id: String) {
+        if !self.ended.contains(&id) {
+            self.follow_up = Some(id);
+        }
+    }
+
+    fn note_end(&mut self, id: Option<&str>) {
+        self.ended.extend(id.map(str::to_owned));
+        if id.is_none() || self.follow_up.as_deref() == id {
+            self.follow_up = None;
+            self.follow_up_ended.notify_waiters();
+        }
+    }
+
     fn accept(&mut self, id: Option<&str>, event: Lifecycle) -> Option<ConversationActorMessage> {
         if !self.active || self.exited || id.is_some_and(|id| self.retired.contains(id)) {
             return None;
@@ -485,21 +514,31 @@ impl ConversationHandle {
         Some(release)
     }
 
-    pub(crate) fn route(&self, epoch: u64, id: Option<&str>, event: Lifecycle) {
+    /// Returns the message this event shows to have been taken up.
+    pub(crate) fn route(
+        &self,
+        epoch: u64,
+        id: Option<&str>,
+        event: Lifecycle,
+    ) -> Option<DispatchedInput> {
         if !crate::turn_delivery_core::owns_delivery(Some(self.epoch), epoch) {
-            return;
+            return None;
         }
         let mut routing = self
             .routing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(message) = routing.accept(id, event) {
-            #[cfg(test)]
-            routing.observations.push("Route");
-            self.enqueue_lifecycle(message);
-            #[cfg(test)]
-            routing.observations.push("Mailbox");
+        if !matches!(event, Lifecycle::Started) {
+            routing.note_end(id);
         }
+        let taken_up = !matches!(event, Lifecycle::Crashed(_));
+        let message = routing.accept(id, event)?;
+        #[cfg(test)]
+        routing.observations.push("Route");
+        self.enqueue_lifecycle(message);
+        #[cfg(test)]
+        routing.observations.push("Mailbox");
+        routing.input.take().filter(|_| taken_up)
     }
 
     pub(crate) async fn submit_turn(
@@ -791,7 +830,7 @@ fn actor_now_iso() -> String {
 
 // A provider may emit End before its send worker vacates the flight slot.
 // Wait for that worker before writing the already-ledgered successor.
-async fn begin_dispatch(routing: &std::sync::Mutex<Routing>) {
+async fn begin_dispatch(routing: &std::sync::Mutex<Routing>, input: DispatchedInput) {
     let previous = routing
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -800,10 +839,68 @@ async fn begin_dispatch(routing: &std::sync::Mutex<Routing>) {
     if let Some(released) = previous {
         let _ = released.await;
     }
-    routing
+    let mut routing = routing
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .active = true;
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    routing.active = true;
+    routing.input = Some(input);
+}
+
+/// Resolves once no turn that a steer started is still running.
+async fn follow_up_ended(routing: &std::sync::Mutex<Routing>) {
+    let lock = || {
+        routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let signal = lock().follow_up_ended.clone();
+    loop {
+        let ended = signal.notified();
+        tokio::pin!(ended);
+        ended.as_mut().enable();
+        if lock().follow_up.is_none() {
+            return;
+        }
+        ended.await;
+    }
+}
+
+/// Resolves once the provider answered the steer in flight.
+async fn steer_settled(steer: &mut Option<oneshot::Receiver<()>>) {
+    match steer {
+        Some(settled) => {
+            let _ = settled.await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// The provider may only confirm a steer when the agent next pauses, which can
+/// take minutes. What acts on the running turn waits for that; the queue, the
+/// permissions and closing the chat do not.
+fn waits_for_steer(message: &ConversationActorMessage) -> bool {
+    use ConversationActorMessage as Message;
+    match message {
+        Message::SendMessage { .. }
+        | Message::Compact { .. }
+        | Message::Interrupt { .. }
+        | Message::Steer { .. }
+        | Message::RefreshGate { .. } => true,
+        Message::MarkStarted
+        | Message::MarkStartFailed { .. }
+        | Message::SubmitTurn { .. }
+        | Message::ProviderTurnEnded { .. }
+        | Message::ProviderConfirmed { .. }
+        | Message::ProviderCrashed { .. }
+        | Message::Queue { .. }
+        | Message::DiscardQueued { .. }
+        | Message::SetRecordingWorktree { .. }
+        | Message::PermissionRequested { .. }
+        | Message::PermissionResolved { .. }
+        | Message::Snapshot { .. }
+        | Message::Close { .. }
+        | Message::RuntimeExited => false,
+    }
 }
 
 #[allow(
@@ -831,15 +928,56 @@ async fn run_conversation_actor(
         return;
     };
 
+    // At most one turn end can be waiting: no turn is handed over before it.
+    let mut turn_end: Option<ConversationActorMessage> = None;
+    let mut deferred = std::collections::VecDeque::new();
+    let mut steer: Option<oneshot::Receiver<()>> = None;
+
     loop {
-        let msg = tokio::select! {
-            biased;
-            Some(event) = events.recv() => event,
-            command = rx.recv() => match command {
-                Some(command) => command,
-                None => break,
-            }
+        let following = routing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .follow_up
+            .is_some();
+        let ready = if steer.is_some() {
+            None
+        } else if following {
+            deferred.pop_front()
+        } else {
+            turn_end.take().or_else(|| deferred.pop_front())
         };
+        let msg = match ready {
+            Some(msg) => msg,
+            None => tokio::select! {
+                biased;
+                () = steer_settled(&mut steer), if steer.is_some() => {
+                    steer = None;
+                    continue;
+                }
+                Some(event) = events.recv() => event,
+                () = follow_up_ended(&routing), if following && steer.is_none() => continue,
+                command = rx.recv() => match command {
+                    Some(command) => command,
+                    None => break,
+                }
+            },
+        };
+        if steer.is_some() && waits_for_steer(&msg) {
+            deferred.push_back(msg);
+            continue;
+        }
+        // The steer may have become a turn of its own, which the next message
+        // must not run into.
+        if (steer.is_some() || following)
+            && matches!(
+                msg,
+                ConversationActorMessage::ProviderTurnEnded { .. }
+                    | ConversationActorMessage::ProviderCrashed { .. }
+            )
+        {
+            turn_end = Some(msg);
+            continue;
+        }
         // The manager can transfer this reservation only after terminal
         // cleanup. Fence every command and provider mutation on that epoch.
         if !crate::turn_delivery_core::owns_delivery(
@@ -916,6 +1054,7 @@ async fn run_conversation_actor(
                     Ok((mut accepted, effects)) => {
                         dispatch_turn(
                             effects,
+                            Some(&accepted.request_id),
                             settings,
                             &mut state,
                             store.as_ref(),
@@ -955,6 +1094,7 @@ async fn run_conversation_actor(
                             .pending_commit = false;
                         dispatch_turn(
                             effects,
+                            None,
                             LocalChatTurnSettings::default(),
                             &mut state,
                             store.as_ref(),
@@ -1013,6 +1153,7 @@ async fn run_conversation_actor(
                     Ok((view, effects)) => {
                         dispatch_turn(
                             effects,
+                            None,
                             LocalChatTurnSettings::default(),
                             &mut state,
                             store.as_ref(),
@@ -1081,16 +1222,29 @@ async fn run_conversation_actor(
                 reply,
             } => {
                 let effects = conversation_step(&mut state, ConversationEvent::SteerTurn);
-                let result = if effects.contains(&ConversationEffect::SteerTurn) {
-                    harness
-                        .steer_turn(&state.session_id, &expected_turn_id, content)
-                        .await
-                } else {
-                    Err(LocalChatSessionError::SessionNotFound(
+                if !effects.contains(&ConversationEffect::SteerTurn) {
+                    let _ = reply.send(Err(LocalChatSessionError::SessionNotFound(
                         state.session_id.clone(),
-                    ))
-                };
-                let _ = reply.send(result);
+                    )));
+                    continue;
+                }
+                let (settled, pending) = oneshot::channel();
+                steer = Some(pending);
+                let session_id = state.session_id.clone();
+                let (harness, routing) = (harness.clone(), routing.clone());
+                tokio::spawn(async move {
+                    let result = harness
+                        .steer_turn(&session_id, &expected_turn_id, content)
+                        .await;
+                    if let Some(turn) = result.as_ref().ok().filter(|id| **id != expected_turn_id) {
+                        routing
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .follow(turn.clone());
+                    }
+                    let _ = settled.send(());
+                    let _ = reply.send(result);
+                });
             }
             ConversationActorMessage::RefreshGate { gate, reply } => {
                 let effects = conversation_step(
@@ -1218,6 +1372,8 @@ async fn execute_terminal_effects(
 #[allow(clippy::too_many_arguments)] // Borrow the actor resources without cloning ownership.
 async fn dispatch_turn(
     effects: Vec<TurnDeliveryEffect>,
+    // The message being submitted now. Any other one waited in the queue.
+    submitted: Option<&str>,
     settings: LocalChatTurnSettings,
     state: &mut ConversationState,
     store: Option<&LocalChatStore>,
@@ -1227,7 +1383,10 @@ async fn dispatch_turn(
     delivery: &mut ActorDelivery,
 ) {
     for effect in effects {
-        if let TurnDeliveryEffect::DispatchToProvider { prompt, .. } = effect {
+        if let TurnDeliveryEffect::DispatchToProvider {
+            prompt, request_id, ..
+        } = effect
+        {
             let _ = conversation_step(state, ConversationEvent::SendTurn);
             if state.harness_kind == LocalChatHarnessKind::Acp {
                 if let Some(store) = store {
@@ -1240,7 +1399,12 @@ async fn dispatch_turn(
                     );
                 }
             }
-            begin_dispatch(routing).await;
+            let input = DispatchedInput {
+                queued: submitted != Some(request_id.as_str()),
+                request_id,
+                content: prompt.clone(),
+            };
+            begin_dispatch(routing, input).await;
             if let Err(error) = harness
                 .send_message(&state.session_id, &prompt, settings.clone())
                 .await

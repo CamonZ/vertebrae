@@ -132,13 +132,13 @@ pub use client::{
 };
 pub use events::{
     LocalChatBackgroundRosterEntry, LocalChatBackgroundRosterEvent, LocalChatBackgroundWorkEvent,
-    LocalChatCompactionEvent, LocalChatEvent, LocalChatEventSink, LocalChatFileChange,
-    LocalChatFileChangeEvent, LocalChatSessionEndEvent, LocalChatSessionErrorEvent,
-    LocalChatSessionInitEvent, LocalChatSessionTitleEvent, LocalChatSessionUsageEvent,
-    LocalChatSessionWarningEvent, LocalChatSpeedTierStatus, LocalChatSteeringInputEvent,
-    LocalChatTextEvent, LocalChatToolCallEvent, LocalChatToolResultEvent,
-    LocalChatTurnStartedEvent, PermissionDismissedEvent, PermissionRequestEvent,
-    QuestionPresentation, UserQuestion, UserQuestionOption,
+    LocalChatCompactionEvent, LocalChatDeliveredInputEvent, LocalChatEvent, LocalChatEventSink,
+    LocalChatFileChange, LocalChatFileChangeEvent, LocalChatSessionEndEvent,
+    LocalChatSessionErrorEvent, LocalChatSessionInitEvent, LocalChatSessionTitleEvent,
+    LocalChatSessionUsageEvent, LocalChatSessionWarningEvent, LocalChatSpeedTierStatus,
+    LocalChatSteeringInputEvent, LocalChatTextEvent, LocalChatToolCallEvent,
+    LocalChatToolResultEvent, LocalChatTurnStartedEvent, PermissionDismissedEvent,
+    PermissionRequestEvent, QuestionPresentation, UserQuestion, UserQuestionOption,
 };
 pub use gate::{LocalChatGateBinding, LocalChatGateRevision};
 pub use harness::{

@@ -155,7 +155,9 @@ export function routeLocalChatCompactionEvent(p: Wire.LocalChatCompactionEvent) 
   return true;
 }
 export const routeLocalChatSteeringInputEvent = (p: Wire.LocalChatSteeringInputEvent) =>
-  routeToOwner(p, { domain: "transcript", kind: "message", message: { kind: "user", text: p.content, timestamp: p.observed_at, inputId: p.input_id, turnId: p.turn_id } });
+  routeToOwner(p, { domain: "staging", kind: "steerApplied", row: { kind: "user", text: p.content, timestamp: p.observed_at, inputId: p.input_id, turnId: p.turn_id } });
+export const routeLocalChatDeliveredInputEvent = (p: Wire.LocalChatDeliveredInputEvent) =>
+  routeToOwner(p, { domain: "staging", kind: "delivered", id: p.request_id, text: p.content, queued: p.queued, timestamp: p.observed_at });
 export const routeLocalChatBackgroundWorkEvent = (p: Wire.LocalChatBackgroundWorkEvent) =>
   routeToOwner(p, { domain: "work", kind: "background", update: backgroundUpdateFromEvent(p) });
 export const routeLocalChatBackgroundRosterEvent = (p: Wire.LocalChatBackgroundRosterEvent) =>

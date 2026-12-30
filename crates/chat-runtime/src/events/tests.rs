@@ -30,6 +30,14 @@ fn local_chat_event_names_match_public_contract() {
             thread_id: Some("thread-1".to_string()),
             is_root: true,
         }),
+        LocalChatEvent::DeliveredInput(LocalChatDeliveredInputEvent {
+            backend_session_id: "session-1".to_string(),
+            request_id: "request-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            content: "hello".to_string(),
+            queued: true,
+            observed_at: "2026-01-01T00:00:00Z".to_string(),
+        }),
         LocalChatEvent::ToolCall(LocalChatToolCallEvent {
             summary: None,
             backend_session_id: "session-1".to_string(),
@@ -134,6 +142,7 @@ fn local_chat_event_names_match_public_contract() {
             "local-chat-session-init-event",
             "local-chat-text-event",
             "local-chat-turn-started-event",
+            "local-chat-delivered-input-event",
             "local-chat-tool-call-event",
             "local-chat-tool-result-event",
             "local-chat-file-change-event",
