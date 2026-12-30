@@ -19,13 +19,14 @@ import { createSessionHistory } from "../query/sessionHistory";
 import { type LocalChatLifecycle, type ChatSession } from "../chat/chatSession";
 import { type ChatStoreState, type ChatStore } from "../chat/chatStoreTypes";
 import { chatNavigation, showSessionInTab, removeSessionsFromRuntime, visibleChatAwaitingTranscript } from "../chat/chatLayout";
+import { fillPendingPane } from "../chat/fillPendingPane";
 import { createProviderThreadSession, hydrateLocalSession, threadEvent, openChat } from "../chat/openChat";
 import { sessionCommands, shouldPersist } from "../chat/sessionCommands";
 
 export { providerThreadSessionId };
 export { isLocalChatLifecycleBusy } from "../utils/localChatActivity";
-export type { ChatPane, ChatWorkspaceLayout, LocalChatPane, RunChatPane, RunPaneTarget } from "../chat/chatWorkspace";
-export { isRunPane, paneSessionIds } from "../chat/chatWorkspace";
+export type { ChatPane, ChatWorkspaceLayout, LocalChatPane, OpeningChatPane, RunChatPane, RunPaneTarget } from "../chat/chatWorkspace";
+export { isLocalPane, isOpeningPane, isRunPane, paneSessionIds } from "../chat/chatWorkspace";
 
 export type * from "../chat/chatSession";
 export type { ChatStore, OpenRunPaneOptions } from "../chat/chatStoreTypes";
@@ -208,6 +209,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
     ...chatNavigation(services),
     ...sessionCommands(services),
     ...openChat(services),
+    ...fillPendingPane(services),
     dispatch,
     loadOlderReplayMessages,
     loadNewerReplayMessages,

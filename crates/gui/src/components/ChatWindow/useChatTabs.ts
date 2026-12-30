@@ -9,6 +9,8 @@ import { queryClient, queryKeys } from "../../query";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import { chatAttentionRecord } from "../../stores/uiStore";
 import {
+  isLocalPane,
+  isOpeningPane,
   isRunPane,
   type ChatPane,
   type RunChatPane,
@@ -19,7 +21,18 @@ import {
   deriveChatAttention,
   type ChatAttention,
 } from "../../utils/chatAttention";
+import { useOpeningChats, type OpeningProgress } from "../../utils/openingChat";
 import { runAttention, type ChatTabModel } from "./chatTabs";
+
+const OPENING: ChatAttention = { state: "idle", reason: "Opening", since: null };
+const COULD_NOT_OPEN: ChatAttention = { state: "error", reason: "Could not open", since: null };
+
+const openingTab = (id: string, progress: OpeningProgress | undefined): ChatTabModel => ({
+  id,
+  title: "New Chat",
+  attention: progress?.kind === "failed" ? COULD_NOT_OPEN : OPENING,
+  isRun: false,
+});
 
 interface LocalChatStatus {
   id: string;
@@ -39,7 +52,7 @@ function localStatus(
   session: ChatSession | undefined,
   attention: Parameters<typeof chatAttentionRecord>[0]
 ): LocalChatStatus[] {
-  if (isRunPane(pane) || !session) return [];
+  if (!session) return [];
   return [
     {
       id: pane.id,
@@ -70,7 +83,7 @@ function useLocalChatStatuses(order: readonly ChatPane[]) {
       const next = order.flatMap((pane) =>
         localStatus(
           pane,
-          isRunPane(pane) ? undefined : state.sessions[pane.sessionId],
+          isLocalPane(pane) ? state.sessions[pane.sessionId] : undefined,
           attention
         )
       );
@@ -156,6 +169,7 @@ function useRunEntries(order: readonly ChatPane[]) {
 export function useChatTabs(order: readonly ChatPane[]): ChatTabModel[] {
   const locals = useLocalChatStatuses(order);
   const runs = useRunEntries(order);
+  const opening = useOpeningChats((state) => state.byPane);
   return useMemo(() => {
     const byId = new Map(locals.map((status) => [status.id, status]));
     return order.flatMap((pane): ChatTabModel[] => {
@@ -170,6 +184,9 @@ export function useChatTabs(order: readonly ChatPane[]): ChatTabModel[] {
           },
         ];
       }
+      if (isOpeningPane(pane)) {
+        return [openingTab(pane.id, opening[pane.id]?.progress)];
+      }
       const status = byId.get(pane.id);
       if (!status) return [];
       return [
@@ -181,7 +198,7 @@ export function useChatTabs(order: readonly ChatPane[]): ChatTabModel[] {
         },
       ];
     });
-  }, [order, locals, runs]);
+  }, [order, locals, runs, opening]);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "../query/queryClient";
 import { queryKeys } from "../query/queryKeys";
-import { useSelectedProjectScope } from "../stores/projectSelection";
+import { getSelectedProjectScope, useSelectedProjectScope } from "../stores/projectSelection";
 import { commands, type ProjectScope } from "../bindings";
 
 interface CurrentProject {
@@ -21,6 +21,12 @@ export function cacheCurrentProject(
     path: project.path,
     name: project.slug,
   });
+}
+
+/** The selected project's path as last cached; it may have changed since. */
+export function cachedCurrentProjectPath(): string | null {
+  const key = queryKeys.currentProject(getSelectedProjectScope());
+  return queryClient.getQueryData<CurrentProject>(key)?.path ?? null;
 }
 
 async function loadCurrentProject(): Promise<CurrentProject> {

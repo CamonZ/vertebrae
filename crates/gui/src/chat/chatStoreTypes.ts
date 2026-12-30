@@ -82,6 +82,16 @@ interface ChatStoreActions {
   focusPaneByOffset: (offset: number) => boolean;
   /** Bind an entry to a session, activating the entry already showing it. */
   bindPaneToSession: (paneId: string, sessionId: string) => boolean;
+  /** Add a tab after the active one for a chat still being opened. Returns its pane id. */
+  openPendingPane: () => string;
+  /**
+   * Put a fresh chat in the tab opened for it, leaving the active tab as it
+   * is. Null, creating nothing, once that tab is gone or shows another chat.
+   */
+  fillPendingPane: (
+    paneId: string,
+    chat: { projectPath: string; place: ChatPlace | null; draft: string; takesFocus: boolean }
+  ) => string | null;
   /** Create a fresh local chat as a new tab after the active one. */
   startFreshSessionInNewTab: ChatStoreActions["openSession"];
 

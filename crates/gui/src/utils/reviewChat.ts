@@ -18,8 +18,9 @@ export function openReviewId(): string | null {
  * checkout. Null with no review open, or none checked out: such a chat is
  * the project's own.
  */
-export async function loadReviewPlace(): Promise<Required<ChatPlace> | null> {
-  const id = openReviewId();
+export async function loadReviewPlace(
+  id = openReviewId()
+): Promise<Required<ChatPlace> | null> {
   if (!id) return null;
 
   const scope = getSelectedProjectScope();

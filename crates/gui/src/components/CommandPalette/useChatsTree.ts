@@ -1,7 +1,7 @@
 import {useSessionSummaries} from "../../query/localChatSessionQueries";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { Task } from "../../bindings";
-import { isRunPane, useChatStore } from "../../stores/chatStore";
+import { isLocalPane, useChatStore } from "../../stores/chatStore";
 import { localChatSessionProjectDisplayName } from "../../utils/localChatSessionGroups";
 import {
   buildChatTree,
@@ -36,7 +36,7 @@ function useTreeChats(tasks: readonly Task[] | undefined): readonly TreeChat[] {
     );
     const tabs = new Map<string, { paneId: string; index: number }>();
     order.forEach((pane, index) => {
-      if (!isRunPane(pane))
+      if (isLocalPane(pane))
         tabs.set(pane.sessionId, { paneId: pane.id, index });
     });
     return paletteChatEntries(

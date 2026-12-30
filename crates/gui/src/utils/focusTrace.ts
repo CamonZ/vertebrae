@@ -80,6 +80,12 @@ export function describeElement(element: Element | null | undefined): string {
   return parts.join("");
 }
 
+/** One composer of a pane took over from another, as when a new chat finishes opening. */
+function isHandover(from: Element, to: Element | null): boolean {
+  const paneOf = (element: Element) => element.closest("[data-pane-id]")?.getAttribute("data-pane-id");
+  return isFocusKeepInput(to) && !from.isConnected && !!paneOf(from) && paneOf(from) === paneOf(to);
+}
+
 function describeStoreChange(
   previous: ReturnType<typeof useChatStore.getState>,
   next: ReturnType<typeof useChatStore.getState>
@@ -212,7 +218,7 @@ export function installFocusTrace(): FocusTrace {
       if (lastActive === target || !document.hasFocus() || explained) return;
       const cause = causeOf();
       setTimeout(() => {
-        if (document.activeElement === target) {
+        if (document.activeElement === target || isHandover(target, document.activeElement)) {
           record({ kind: "recovered", target: describeElement(target), reason: cause });
         } else {
           reportLoss(target, cause, document.activeElement);

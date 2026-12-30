@@ -5,12 +5,14 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { isRunPane, useChatStore } from "../../stores/chatStore";
+import { isOpeningPane, isRunPane, useChatStore } from "../../stores/chatStore";
 import type { ChatPane, LocalChatPane } from "../../stores/chatStore";
 import type { SideSection } from "../../stores/panels";
 import { RunPaneWindow } from "./run/RunChatPane";
 import { ChatWindow } from "./ChatWindow";
+import { OpeningChatWindow } from "./OpeningChatWindow";
 import { chatTabId, chatTabPanelId } from "./chatTabs";
+import { usePendingComposerFocus } from "./usePendingComposerFocus";
 import { chatFocusAreaOf, saveChatFocusArea } from "../../stores/uiSelectors";
 
 /** What ⌘⇧B and ⌘⇧[ ] do to a chat's side column; false when nothing. */
@@ -66,7 +68,9 @@ export const ChatPaneList = memo(function ChatPaneList({
     <div className="hc-chat-panes" tabIndex={-1} data-focus-halo="none">
       {pane && (
         <ChatPaneSlot
-          key={pane.id}
+          // The chat replaces the opening one's composer; a slot of its own
+          // parks focus in between.
+          key={isOpeningPane(pane) ? `opening-${pane.id}` : pane.id}
           id={chatTabPanelId(pane.id)}
           role="tabpanel"
           aria-labelledby={chatTabId(pane.id)}
@@ -79,6 +83,8 @@ export const ChatPaneList = memo(function ChatPaneList({
               closeChatPanel={closeChatPanel}
               registerFind={registerPaneFind}
             />
+          ) : isOpeningPane(pane) ? (
+            <OpeningChatWindow paneId={pane.id} closeChatPanel={closeChatPanel} />
           ) : (
             <ChatPaneWindow
               pane={pane}
@@ -147,13 +153,7 @@ const ChatPaneWindow = memo(function ChatPaneWindow({
     const session = state.sessions[sessionId];
     return session ? session.title?.trim() || session.label : undefined;
   });
-  // The shown chat takes a pending composer focus request, once.
-  const composerFocusRevision = useChatStore((state) =>
-    state.panelOpen &&
-    state.composerFocusRevision > state.composerFocusHandledRevision
-      ? state.composerFocusRevision
-      : null
-  );
+  const composerFocusRevision = usePendingComposerFocus();
   const onStartFresh = useCallback(
     () => void startFreshActiveSession(pane.id),
     [pane.id, startFreshActiveSession]

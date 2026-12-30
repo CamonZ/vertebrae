@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use vertebrae_sacrum_client::VertebraeConfigFile;
+use vertebrae_worktree_changes::git;
 
 pub(super) struct Scope {
     pub root: PathBuf,
@@ -124,6 +125,28 @@ fn project_worktrees(
     if project_root.join(".git").exists() {
         return worktrees(project_root, deadline);
     }
+    let mut seen = HashSet::new();
+    let mut entries = vec![];
+    for repository in primary_repositories(project_root, registered)? {
+        for entry in worktrees(&repository, deadline)? {
+            if seen.insert(entry.path.clone()) {
+                entries.push(entry);
+            }
+            if entries.len() > WORKTREE_LIMIT {
+                return Err(invalid("Project exceeds the worktree discovery limit."));
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(entries)
+}
+
+/// The primary repositories directly inside a project container, without
+/// those of a project registered below it. Reads the directory only.
+fn primary_repositories(
+    project_root: &Path,
+    registered: &[(String, PathBuf)],
+) -> Result<Vec<PathBuf>, IntelligenceError> {
     let unavailable = || invalid("Project repository inventory is unavailable.");
     let children = std::fs::read_dir(project_root)
         .map_err(|_| unavailable())?
@@ -157,53 +180,53 @@ fn project_worktrees(
         repositories.push(path);
     }
     repositories.sort();
-    let mut seen = HashSet::new();
-    let mut entries = vec![];
-    for repository in repositories {
-        for entry in worktrees(&repository, deadline)? {
-            if seen.insert(entry.path.clone()) {
-                entries.push(entry);
-            }
-            if entries.len() > WORKTREE_LIMIT {
-                return Err(invalid("Project exceeds the worktree discovery limit."));
-            }
-        }
-    }
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(entries)
+    Ok(repositories)
 }
 
 pub(super) fn main_chat_worktree(root: &str) -> Option<AssociationWorktree> {
-    main_with_config(root, None)
+    let root = std::fs::canonicalize(root).ok()?;
+    if git::repository(&root).is_ok() {
+        return main_checkout(&root);
+    }
+    container_main_worktree(&root, &vertebrae_sacrum_client::load_config_file().ok()?)
 }
 
-fn main_with_config(
-    root: &str,
-    config: Option<&VertebraeConfigFile>,
+/// A project container has a default only when it owns a single main checkout.
+/// Every new chat waits for this, so it never lists worktrees: that starts Git
+/// once per repository, which takes seconds in a large container.
+fn container_main_worktree(
+    root: &Path,
+    config: &VertebraeConfigFile,
 ) -> Option<AssociationWorktree> {
-    use vertebrae_worktree_changes::git;
-
-    let root = std::fs::canonicalize(root).ok()?;
-    if let Ok(repo) = git::repository(&root) {
-        let main = git::main_worktree(&repo).ok()??.canonicalize().ok()?;
-        return Some(AssociationWorktree {
-            path: main.to_str()?.into(),
-            branch: git::branch(&main).ok()?,
-        });
+    let registered = registered_projects(config);
+    if !registered.iter().any(|(_, path)| path == root) {
+        return None;
     }
-
-    // A project container has a default only when it owns a single main checkout.
-    let scope = match config {
-        Some(config) => scope_with_config(root.clone(), config.clone()),
-        None => scope(root.to_str()?),
+    match primary_repositories(root, &registered).ok()?.as_slice() {
+        [only] => main_checkout(only),
+        _ => None,
     }
-    .ok()?;
-    let mut primary = scope.worktrees.into_iter().filter(|entry| {
-        let path = Path::new(&entry.path);
-        path.parent() == Some(root.as_path()) && path.join(".git").is_dir()
-    });
-    let main = primary.next()?;
-    primary.next().is_none().then_some(main)
+}
+
+fn main_checkout(checkout: &Path) -> Option<AssociationWorktree> {
+    let repo = git::repository(checkout).ok()?;
+    let main = git::main_worktree(&repo).ok()??.canonicalize().ok()?;
+    Some(AssociationWorktree {
+        path: main.to_str()?.into(),
+        branch: git::branch(&main).ok()?,
+    })
+}
+
+fn registered_projects(config: &VertebraeConfigFile) -> Vec<(String, PathBuf)> {
+    config
+        .projects
+        .iter()
+        .filter_map(|(slug, project)| {
+            std::fs::canonicalize(&project.path)
+                .ok()
+                .map(|path| (slug.clone(), path))
+        })
+        .collect()
 }
 
 enum DirectoryProbe {
@@ -236,8 +259,6 @@ fn probe_directory(path: &Path) -> DirectoryProbe {
 /// worktree root. Non-Git project folders (including multi-repository
 /// containers) return `None` so execution and recording stay on the root.
 fn project_root_git_worktree(project_root: &str) -> Option<AssociationWorktree> {
-    use vertebrae_worktree_changes::git;
-
     let canonical_root = std::fs::canonicalize(project_root).ok()?;
     let repo = git::repository(&canonical_root).ok()?;
     let workdir = repo.workdir()?.canonicalize().ok()?;
@@ -338,15 +359,7 @@ fn scope_with_config(
     root: PathBuf,
     config: VertebraeConfigFile,
 ) -> Result<Scope, IntelligenceError> {
-    let mut registered: Vec<_> = config
-        .projects
-        .iter()
-        .filter_map(|(slug, project)| {
-            std::fs::canonicalize(&project.path)
-                .ok()
-                .map(|path| (slug.clone(), path))
-        })
-        .collect();
+    let mut registered = registered_projects(&config);
     registered.sort_by_key(|(_, path)| {
         (
             !root.starts_with(path),
@@ -669,6 +682,53 @@ mod tests {
                 path: path.to_string_lossy().into(),
             },
         );
+    }
+
+    #[test]
+    fn container_default_is_its_only_primary_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut config = VertebraeConfigFile::default();
+        let default_of = |config: &VertebraeConfigFile| container_main_worktree(&root, config);
+
+        let repo = fixture_repo(&root.join("app"));
+        fixture_git(&repo, &["checkout", "-b", "trunk"]);
+        let linked = root.join("app-feature");
+        fixture_git(&repo, &["worktree", "add", linked.to_str().unwrap()]);
+        let only = Some(AssociationWorktree {
+            path: repo.to_string_lossy().into(),
+            branch: Some("trunk".into()),
+        });
+
+        // A folder no project is registered at has no default.
+        assert_eq!(default_of(&config), None);
+        register(&mut config, "container", &root);
+        // The linked checkout beside it is not a second repository.
+        assert_eq!(default_of(&config), only);
+        fixture_git(&repo, &["checkout", "--detach"]);
+        assert_eq!(default_of(&config).unwrap().branch, None);
+        fixture_git(&repo, &["checkout", "trunk"]);
+
+        // A second repository leaves no default, unless it is another project's.
+        let other = fixture_repo(&root.join("other"));
+        assert_eq!(default_of(&config), None);
+        register(&mut config, "other", &other);
+        assert_eq!(default_of(&config), only);
+    }
+
+    #[test]
+    fn container_with_unreadable_repositories_has_no_default() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let mut config = VertebraeConfigFile::default();
+        register(&mut config, "container", &root);
+
+        assert_eq!(container_main_worktree(&root, &config), None);
+        std::fs::create_dir_all(root.join("broken/.git")).unwrap();
+        assert_eq!(container_main_worktree(&root, &config), None);
+        // A repository Git cannot read still counts, so the choice stays open.
+        fixture_repo(&root.join("app"));
+        assert_eq!(container_main_worktree(&root, &config), None);
     }
 
     #[test]

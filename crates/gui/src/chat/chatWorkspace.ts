@@ -38,12 +38,23 @@ export interface RunPaneTarget {
   sessionId?: never;
 }
 
-type ChatPaneTarget = LocalChatPaneTarget | RunPaneTarget;
+/**
+ * A new chat whose project and checkout are still being looked up
+ * (`openingChat.ts`). It has no session, so nothing can be sent from it, and
+ * it is never saved.
+ */
+interface OpeningPaneTarget {
+  kind: "opening";
+  sessionId?: never;
+}
+
+type ChatPaneTarget = LocalChatPaneTarget | RunPaneTarget | OpeningPaneTarget;
 
 export type LocalChatPane = { id: string } & LocalChatPaneTarget;
 export type RunChatPane = { id: string } & RunPaneTarget;
+export type OpeningChatPane = { id: string } & OpeningPaneTarget;
 /** Stable entry identifier plus what the entry renders. */
-export type ChatPane = LocalChatPane | RunChatPane;
+export type ChatPane = LocalChatPane | RunChatPane | OpeningChatPane;
 
 export interface ChatWorkspaceLayout {
   /** Open chats in strip order; every chat-addressing key uses this order. */
@@ -58,9 +69,17 @@ export function isRunPane(pane: ChatPane | null | undefined): pane is RunChatPan
   return pane?.kind === "run";
 }
 
-/** Local sessions shown in entries; run entries own no session. */
+export function isOpeningPane(pane: ChatPane | null | undefined): pane is OpeningChatPane {
+  return pane?.kind === "opening";
+}
+
+export function isLocalPane(pane: ChatPane | null | undefined): pane is LocalChatPane {
+  return !!pane && !isRunPane(pane) && !isOpeningPane(pane);
+}
+
+/** Local sessions shown in entries; run and opening entries own no session. */
 export function paneSessionIds(panes: readonly ChatPane[]): string[] {
-  return panes.flatMap((pane) => (isRunPane(pane) ? [] : [pane.sessionId]));
+  return panes.filter(isLocalPane).map((pane) => pane.sessionId);
 }
 
 /** Same run and the same (optional) focused subagent thread. */
@@ -73,12 +92,13 @@ function sameRunTarget(pane: ChatPane, target: Pick<RunPaneTarget, "runId" | "fo
 }
 
 function sameTarget(pane: ChatPane, target: ChatPaneTarget): boolean {
-  return target.kind === "run"
-    ? sameRunTarget(pane, target)
-    : !isRunPane(pane) && pane.sessionId === target.sessionId;
+  if (target.kind === "run") return sameRunTarget(pane, target);
+  // Each opening chat is its own.
+  return target.kind !== "opening" && isLocalPane(pane) && pane.sessionId === target.sessionId;
 }
 
 export function paneTarget(pane: ChatPane): ChatPaneTarget {
+  if (isOpeningPane(pane)) return { kind: "opening" };
   return isRunPane(pane)
     ? {
         kind: "run",

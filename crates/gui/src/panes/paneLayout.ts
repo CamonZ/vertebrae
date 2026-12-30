@@ -38,9 +38,18 @@ export function openPaneElements(): HTMLElement[] {
   );
 }
 
+const viewportBox = (): Box => ({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
+
+/** Whether the pane is laid out beyond the window's edge, as a panel is when it starts to slide in. */
+export function isOffScreen(element: Element): boolean {
+  const onScreen = intersection(boxOf(element), viewportBox());
+
+  return !onScreen || visibleBox(onScreen, []) === null;
+}
+
 export function visiblePanes(elements = openPaneElements()): VisiblePane[] {
   const surfaces = Array.from(new Set(elements.map((element) => surfaceOf(element) ?? element)));
-  const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  const viewport = viewportBox();
 
   return elements.flatMap((element) => {
     const surface = surfaceOf(element) ?? element;
