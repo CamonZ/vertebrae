@@ -1730,16 +1730,11 @@
   display: grid;
   gap: var(--s-2);
   padding: var(--s-3) var(--s-4);
-  border: 0;
-  border-left: 2px solid var(--accent);
   border-radius: var(--radius-lg);
-  background: var(--bg-2);
+  background: color-mix(in oklch, var(--bg-2), var(--fg) 5%);
   color: var(--fg-soft);
   font-family: var(--sans);
   font-size: var(--text-content);
-}
-.needs-you-card[data-settled] {
-  border-left-color: var(--line-strong);
 }
 .needs-you-head {
   display: flex;
@@ -1793,36 +1788,6 @@
 .needs-you-input:disabled {
   color: var(--fg-mute);
 }
-.needs-you-field {
-  display: block;
-  width: 100%;
-  padding: var(--s-1h) var(--s-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--bg-1);
-  color: var(--fg);
-  font-size: var(--text-content);
-  outline: none;
-}
-.needs-you-option {
-  display: flex;
-  gap: var(--s-2);
-  padding: var(--s-2) var(--s-3);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--bg-1);
-  cursor: pointer;
-  transition:
-    background-color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease);
-}
-.needs-you-option:hover {
-  background: var(--bg-3);
-}
-.needs-you-option:has(:checked) {
-  border-color: var(--accent);
-  background: var(--accent-wash);
-}
 .needs-you-actions {
   display: flex;
   align-items: center;
@@ -1867,11 +1832,6 @@
 .needs-you-btn:disabled {
   cursor: not-allowed;
   opacity: 0.45;
-}
-.needs-you-status {
-  margin: 0;
-  color: var(--fg-mute);
-  font-size: var(--text-secondary);
 }
 .needs-you-error {
   margin: 0;

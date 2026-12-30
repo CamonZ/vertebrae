@@ -1,0 +1,104 @@
+.question-form,
+.question-field {
+  display: grid;
+  min-width: 0;
+}
+.question-form {
+  gap: var(--s-6);
+}
+.question-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.question-prompt {
+  display: grid;
+  gap: var(--s-1);
+  margin-bottom: var(--s-1);
+  overflow-wrap: anywhere;
+}
+.question-topic,
+.question-detail,
+.question-progress {
+  color: var(--fg-mute);
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.question-option {
+  display: flex;
+  gap: var(--s-2);
+  margin-inline: calc(-1 * var(--s-2));
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
+}
+.question-option:hover:not(:has(.question-text)) {
+  background: color-mix(in oklch, var(--fg) 6%, transparent);
+}
+.question-option:has(:checked):not(:has(.question-text)) {
+  background: var(--accent-wash);
+}
+.question-option > :is([type="radio"], [type="checkbox"]) {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0.125rem 0 0;
+}
+:root:not(.light) .question-option > input {
+  color-scheme: dark;
+}
+.question-field:disabled .question-option {
+  cursor: default;
+}
+.question-choice {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.question-text {
+  width: 100%;
+  min-width: 0;
+  max-width: 36rem;
+  padding: var(--s-1h) var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  color: var(--fg);
+  font-size: var(--text-content);
+}
+.question-option .question-text {
+  margin-block: calc(-1 * var(--s-1));
+  padding-block: var(--s-1);
+}
+
+.question-settled {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-1) var(--s-2);
+  font-family: var(--sans);
+  font-size: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+.question-outcome {
+  margin: 0;
+  color: var(--fg-mute);
+}
+.question-settled dl {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.question-settled dt {
+  color: var(--fg-mute);
+}
+.question-settled dd {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-content);
+}

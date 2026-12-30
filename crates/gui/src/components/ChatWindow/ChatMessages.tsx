@@ -1,6 +1,7 @@
 import { restoreRow, visibleRow } from "./historyAnchor";
 import type { Direction } from "../../chat/historyWindow";
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { awaitsAnswer } from "../../utils/localChatActivity";
 import { withFileReferenceReplyIds } from "../../utils/fileReferenceReplyIds";
 import { LiveAssistantText } from "./LiveAssistantText";
 import { liveAssistantKey } from "../../chat/liveAssistantMessages";
@@ -162,6 +163,7 @@ function BareThread({
 const HistoricalChatItems = memo(function HistoricalChatItems({
   items,
   sessionId,
+  assistantLabel,
   isActive,
   registerRef,
   resolveUserQuestion,
@@ -169,9 +171,10 @@ const HistoricalChatItems = memo(function HistoricalChatItems({
 }: {
   items: readonly ChatRenderItem[];
   sessionId: string;
+  assistantLabel: string;
   isActive: boolean;
   registerRef?: (id: string, element: HTMLElement | null) => void;
-  resolveUserQuestion: (sessionId: string, requestId: string) => void;
+  resolveUserQuestion: (sessionId: string, requestId: string, answers?: Record<string, string>) => void;
   markUserQuestionUnavailable: (sessionId: string, requestId: string) => void;
 }) {
   return items.map((item) =>
@@ -187,8 +190,9 @@ const HistoricalChatItems = memo(function HistoricalChatItems({
       <UserQuestionTurn
         key={item.key}
         message={item.message}
+        agentName={assistantLabel}
         sessionAvailable={isActive}
-        onResolved={(requestId) => { resolveUserQuestion(sessionId, requestId); }}
+        onResolved={(requestId, answers) => { resolveUserQuestion(sessionId, requestId, answers); }}
         onUnavailable={(requestId) => { markUserQuestionUnavailable(sessionId, requestId); }}
       />
     )
@@ -267,6 +271,7 @@ function TranscriptItems({
       <HistoricalChatItems
         items={items}
         sessionId={sessionId}
+        assistantLabel={assistantLabel}
         isActive={isActive}
         {...(registerRef ? { registerRef } : {})}
         resolveUserQuestion={resolveUserQuestion}
@@ -654,7 +659,7 @@ export function ChatMessages({
                 </div>
               )}
               <TranscriptItems items={shown} sessionId={sessionId} messages={messages} assistantLabel={assistantLabel} isActive={isActive} turnLive={isWaiting || streamingAssistant !== null} streamingAssistant={streamingAssistant} registerRef={registerMessageRef} />
-              {isWaiting && <ThinkingIndicator label={activityLabel ?? undefined} style={thinkingIndicatorStyle} />}
+              {isWaiting && !awaitsAnswer(messages) && <ThinkingIndicator label={activityLabel ?? undefined} style={thinkingIndicatorStyle} />}
               {!isWaiting && compactionSummary && (
                 <div className="flex justify-start" data-testid="chat-compaction-summary" role="status" aria-live="polite">
                   <span className="text-secondary text-[var(--color-fg-mute)]">

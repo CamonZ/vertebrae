@@ -16,7 +16,7 @@ Element.prototype.scrollIntoView = vi.fn();
 
 function TestChat() {
   const session = required(useChatStore((s) => s.sessions.session));
-  return <ChatMessages sessionId="session" messages={session.messages} assistantLabel="Claude" isEmpty={session.messages.length === 0} isActive={phaseOf(session).backend !== null} isWaiting={false} streamingAssistant={null} />;
+  return <ChatMessages sessionId="session" messages={session.messages} assistantLabel="Claude" isEmpty={session.messages.length === 0} isActive={phaseOf(session).backend !== null} isWaiting activityLabel="Thinking…" streamingAssistant={null} />;
 }
 
 describe("AskUserQuestion frontend integration", () => {
@@ -38,9 +38,10 @@ describe("AskUserQuestion frontend integration", () => {
 
     render(<TestChat />);
     expect(screen.getAllByText("Which layers?")).toHaveLength(1);
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/Frontend/));
     fireEvent.click(screen.getByLabelText(/Backend/));
-    fireEvent.click(screen.getByRole("button", { name: "Submit answers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
 
     await waitFor(() => {
       expect(localServerRpcResult).toHaveBeenCalledWith("resolve_permission_request", {
@@ -49,6 +50,8 @@ describe("AskUserQuestion frontend integration", () => {
       });
     });
     expect(await screen.findByText("Answered")).toBeInTheDocument();
-    expect(required(useChatStore.getState().sessions.session).messages).toEqual([expect.objectContaining({ kind: "user_question", requestId: "request-1", status: "resolved" })]);
+    expect(screen.getAllByText("Thinking…")).not.toHaveLength(0);
+    expect(screen.getByRole("definition")).toHaveTextContent("Backend, Frontend");
+    expect(required(useChatStore.getState().sessions.session).messages).toEqual([expect.objectContaining({ kind: "user_question", requestId: "request-1", status: "resolved", answers: { "Which layers?": "Backend, Frontend" } })]);
   });
 });

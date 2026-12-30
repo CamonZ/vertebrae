@@ -317,8 +317,8 @@ describe("ChatWindow", () => {
       }],
     }), true);
 
-    expect(screen.getByPlaceholderText("Answer Claude's question above to continue...")).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+    expect(screen.getByPlaceholderText("Answer the question above to continue...")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
   });
 
   it("keeps the unsent draft when the pane remounts its chat", () => {

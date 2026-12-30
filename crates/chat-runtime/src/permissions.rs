@@ -1685,7 +1685,7 @@ fn user_question_event_parts(
         .map(|question| {
             serde_json::json!({
                 "question": question.prompt,
-                "header": question.header.as_deref().unwrap_or("Question"),
+                "header": question.header.as_deref().unwrap_or_default(),
                 "options": question.options.iter().map(|option| serde_json::json!({
                     "label": option.label,
                     "description": option.description.clone().unwrap_or_default(),
@@ -1698,7 +1698,7 @@ fn user_question_event_parts(
         .iter()
         .map(|question| crate::events::UserQuestion {
             question: question.prompt.clone(),
-            header: question.header.clone().unwrap_or_else(|| "Question".into()),
+            header: question.header.clone().unwrap_or_default(),
             options: question
                 .options
                 .iter()

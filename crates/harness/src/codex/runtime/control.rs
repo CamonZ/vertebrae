@@ -3,9 +3,11 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 use vertebrae_core::session::{
-    ApprovalCategory, ApprovalRequest, ControlRequest, ControlRequestEnvelope, ControlResolution,
-    GrantScope, SessionId, ThreadId, TurnId,
+    ApprovalCategory, ApprovalRequest, ControlDecision, ControlRequest, ControlRequestEnvelope,
+    ControlResolution, GrantScope, SessionId, ThreadId, TurnId,
 };
+
+use super::questions::{REQUEST_USER_INPUT, encode_answers, question_presentation, user_input};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ControlDisposition {
@@ -172,6 +174,13 @@ impl RootTurnIdentity {
         ControlDisposition::RejectStale
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct Rejection {
+    code: i64,
+    message: String,
+}
+
 pub(super) fn dispatch_control(
     broker: &mut ControlBroker<Value>,
     identity: &RootTurnIdentity,
@@ -179,112 +188,127 @@ pub(super) fn dispatch_control(
     method: &str,
     params: &Value,
 ) -> Option<Value> {
-    let Some(mut request) = control_request(method, params) else {
-        return Some(
-            json!({"id": id, "error": {"code": -32601, "message": format!("unsupported Codex server request '{method}'")}}),
-        );
+    let mut request = match control_request(method, params) {
+        Ok(request) => request,
+        Err(Rejection { code, message }) => {
+            return Some(json!({"id": id, "error": {"code": code, "message": message}}));
+        }
     };
+
     match identity.prepare_control_request(&mut request) {
         ControlDisposition::Forward => {
             broker.start(request, id);
             None
         }
         ControlDisposition::RejectStale => {
-            Some(json!({"id": id, "result": {"decision": "decline"}}))
+            Some(json!({"id": id, "result": encode_decision(&request.request, None)}))
         }
     }
 }
 
 pub(super) fn control_response(answer: Completion<Value>) -> Value {
     let id = answer.pending.meta;
+    let request = answer.pending.request.request;
+
     match answer.result {
-        Ok(resolution) => json!({"id": id, "result": encode_control_resolution(&resolution)}),
+        Ok(ControlResolution { decision, .. }) => {
+            json!({"id": id, "result": encode_decision(&request, decision.as_ref())})
+        }
         Err(error) => json!({"id": id, "error": {"code": -32000, "message": error.to_string()}}),
     }
 }
 
-pub(crate) fn control_request(method: &str, params: &Value) -> Option<ControlRequestEnvelope> {
+pub(crate) fn control_request(
+    method: &str,
+    params: &Value,
+) -> Result<ControlRequestEnvelope, Rejection> {
+    let approval = |category, title: &str| {
+        ControlRequest::Approval(ApprovalRequest {
+            category,
+            title: title.into(),
+            details: Some(params.clone()),
+            modification_supported: false,
+        })
+    };
+
     let request = match method {
-        "item/commandExecution/requestApproval" => ControlRequest::Approval(ApprovalRequest {
-            category: ApprovalCategory::CommandExecution,
-            title: "Codex command execution".into(),
-            details: Some(params.clone()),
-            modification_supported: false,
-        }),
-        "item/fileChange/requestApproval" => ControlRequest::Approval(ApprovalRequest {
-            category: ApprovalCategory::FileChange,
-            title: "Codex file change".into(),
-            details: Some(params.clone()),
-            modification_supported: false,
-        }),
+        "item/commandExecution/requestApproval" => approval(
+            ApprovalCategory::CommandExecution,
+            "Codex command execution",
+        ),
+        "item/fileChange/requestApproval" => {
+            approval(ApprovalCategory::FileChange, "Codex file change")
+        }
         "item/permissions/requestApproval" => {
+            let permissions = params["permissions"].as_array().into_iter().flatten();
             ControlRequest::PermissionGrant(vertebrae_core::session::PermissionGrantRequest {
-                permissions: params
-                    .get("permissions")
-                    .and_then(Value::as_array)
-                    .map(|values| {
-                        values
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(ToOwned::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                permissions: permissions
+                    .filter_map(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .collect(),
                 scope_supported: vec![GrantScope::Turn, GrantScope::Session],
             })
         }
-        "item/question/request" | "item/userQuestion/request" => ControlRequest::UserQuestion {
-            questions: Vec::new(),
+        REQUEST_USER_INPUT => ControlRequest::UserQuestion {
+            questions: user_input(params).map_err(|message| Rejection {
+                code: -32602,
+                message,
+            })?,
         },
-        _ => return None,
+        _ => {
+            return Err(Rejection {
+                code: -32601,
+                message: format!("unsupported Codex server request '{method}'"),
+            });
+        }
     };
-    Some(ControlRequestEnvelope {
-        request_id: params
-            .get("requestId")
-            .and_then(Value::as_str)
-            .unwrap_or(method)
-            .into(),
-        session_id: params
-            .get("threadId")
-            .and_then(Value::as_str)
-            .map(|value| SessionId::new(value.to_string())),
-        turn_id: params
-            .get("turnId")
-            .and_then(Value::as_str)
-            .map(|value| TurnId::new(value.to_string())),
-        thread_id: params
-            .get("threadId")
-            .and_then(Value::as_str)
-            .map(|value| ThreadId::new(value.to_string())),
+
+    let text = |field: &str| params.get(field).and_then(Value::as_str);
+    let request_id = ["requestId", "approvalId", "itemId"]
+        .into_iter()
+        .find_map(text)
+        .unwrap_or(method);
+
+    Ok(ControlRequestEnvelope {
+        request_id: request_id.into(),
+        session_id: text("threadId").map(SessionId::new),
+        turn_id: text("turnId").map(TurnId::new),
+        thread_id: text("threadId").map(ThreadId::new),
         is_root: None,
+        presentation: question_presentation(&request),
         request,
-        presentation: None,
         timeout_ms: None,
         automatic_resolution: None,
     })
 }
 
-fn encode_control_resolution(resolution: &ControlResolution) -> Value {
-    match resolution.decision.as_ref() {
-        Some(vertebrae_core::session::ControlDecision::AllowOnce) => json!({"decision":"accept"}),
-        Some(vertebrae_core::session::ControlDecision::AllowForSession) => {
-            json!({"decision":"acceptForSession"})
+fn encode_decision(request: &ControlRequest, decision: Option<&ControlDecision>) -> Value {
+    if matches!(request, ControlRequest::UserQuestion { .. }) {
+        return encode_answers(decision);
+    }
+
+    match decision {
+        Some(ControlDecision::AllowOnce) => json!({"decision": "accept"}),
+        Some(ControlDecision::AllowForSession) => json!({"decision": "acceptForSession"}),
+        Some(ControlDecision::Cancel) => json!({"decision": "cancel"}),
+        Some(ControlDecision::Modified(value)) => {
+            json!({"decision": "accept", "updatedInput": value})
         }
-        Some(vertebrae_core::session::ControlDecision::Deny) => json!({"decision":"decline"}),
-        Some(vertebrae_core::session::ControlDecision::Cancel) => json!({"decision":"cancel"}),
-        Some(vertebrae_core::session::ControlDecision::Modified(value)) => {
-            json!({"decision":"accept", "updatedInput": value})
+        Some(ControlDecision::PermissionsGranted { permissions, scope }) => {
+            let permissions: serde_json::Map<_, _> = permissions
+                .iter()
+                .map(|permission| (permission.clone(), Value::Bool(true)))
+                .collect();
+            let scope = match scope {
+                GrantScope::Turn => "turn",
+                GrantScope::Session => "session",
+            };
+
+            json!({"permissions": permissions, "scope": scope})
         }
-        Some(vertebrae_core::session::ControlDecision::PermissionsGranted {
-            permissions,
-            scope,
-        }) => {
-            json!({"permissions": permissions.iter().cloned().map(|permission| (permission, Value::Bool(true))).collect::<serde_json::Map<_, _>>(), "scope": match scope { GrantScope::Turn => "turn", GrantScope::Session => "session" }})
+        Some(ControlDecision::Deny | ControlDecision::QuestionsAnswered(_)) | None => {
+            json!({"decision": "decline"})
         }
-        Some(vertebrae_core::session::ControlDecision::QuestionsAnswered(answers)) => {
-            json!({"decision":"accept", "answers": answers})
-        }
-        None => json!({"decision":"decline"}),
     }
 }
 

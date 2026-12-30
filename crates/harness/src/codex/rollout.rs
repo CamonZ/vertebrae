@@ -720,7 +720,7 @@ fn is_legacy_tool_record(raw: &Value, state: &ReplayState) -> bool {
         Some("response_item") => match payload.get("type").and_then(Value::as_str) {
             Some("function_call") => !matches!(
                 payload.get("name").and_then(Value::as_str),
-                Some("exec" | "wait" | "sleep" | "js")
+                Some("exec" | "wait" | "sleep" | "js" | "request_user_input_async")
             ),
             Some("function_call_output") => !payload
                 .get("call_id")
@@ -883,6 +883,17 @@ fn completed_item_drafts(
         }
         return vec![draft];
     }
+    if item["type"] == "AgentMessage" && item["delivery"] == "async" {
+        return vec![state.item_draft(
+            timestamp,
+            provider_sequence,
+            Some(ItemId::new(id)),
+            HarnessEventPayloadV1::Text(TextEvent {
+                text: content_text(item.get("content")),
+                completion_status: Some(CompletionStatus::Completed),
+            }),
+        )];
+    }
     if !normalize_completed_item(&mut item) {
         return Vec::new();
     }
@@ -1006,7 +1017,10 @@ fn tool_call_draft(
         return Vec::new();
     };
     let name = string(payload, "name").unwrap_or_else(|| "tool".into());
-    if matches!(name.as_str(), "exec" | "wait" | "sleep" | "js") {
+    if matches!(
+        name.as_str(),
+        "exec" | "wait" | "sleep" | "js" | "request_user_input_async"
+    ) {
         state.suppressed_tool_ids.insert(tool_id);
         return Vec::new();
     }
