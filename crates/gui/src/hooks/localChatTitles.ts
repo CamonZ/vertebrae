@@ -3,7 +3,7 @@ import { useChatStore } from "../stores/chatStore";
 import { commands } from "../bindings";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import type { ChatMessage, ChatSession, ChatTitleCandidate, TitleCandidateOptions } from "../stores/chatStore";
-import { isAutomaticLocalChatLabel } from "../utils/localChatPersistence";
+import { isPlaceholderLabel } from "../utils/localChatPersistence";
 
 import { commandErrorMessage } from "../utils/localChatCommandError";
 const MAX_TITLE_USER_MESSAGES = 3;
@@ -110,7 +110,7 @@ function shouldInferSessionTitle(session: ChatSession, userMessages: string[]) {
     session.titleStatus !== "generated" &&
     session.titleStatus !== "manual" &&
     (session.titleUserMessageCount ?? 0) < userMessages.length &&
-    isAutomaticLocalChatLabel(session.label)
+    isPlaceholderLabel(session.label)
   );
 }
 

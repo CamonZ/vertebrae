@@ -5,6 +5,10 @@ import {
   latestPersisted,
   isDefaultEmptyLocalChatSession,
   isAutomaticLocalChatLabel,
+  isUnsentDraftLabel,
+  isPlaceholderLabel,
+  hasLocalChatUserMessage,
+  unsentDraftLabel,
   loadPersistedLocalChatSession,
   allPersistedLocalChatSessions,
   normalizeProjectPath,
@@ -12,6 +16,8 @@ import {
 } from "../query/localChatPersistence";
 import { type LocalChatGateBinding } from "../bindings";
 import { sideColumnChatIds } from "../stores/uiSelectors";
+import { useUIStore } from "../stores/uiStore";
+import { serializeDraftAttachments } from "./chatWorkspaceSnapshot";
 import { gateChatLabel, isSameGate } from "../utils/gateChat";
 import { type ChatSession } from "./chatSession";
 import { chatSettings } from "./chatSettings";
@@ -137,6 +143,19 @@ function workedInChatIds(sessions: Record<string, ChatSession>): ReadonlySet<str
   const discussed = discussedChatIds([...Object.values(allPersistedLocalChatSessions()), ...Object.values(sessions)]);
 
   return new Set([...discussed, ...sideColumnChatIds()]);
+}
+
+/**
+ * The label a chat keeps when it is left. History does not list a chat that
+ * was never sent, so one with an unsent draft is named after it.
+ */
+function labelWhenLeft(session: ChatSession): string {
+  const { id, label } = session;
+  if (hasLocalChatUserMessage(session) || !isPlaceholderLabel(label)) return label;
+  const { drafts, byScope } = useUIStore.getState().chatViews;
+  const text = drafts[id] ?? "";
+  if (text.trim() || serializeDraftAttachments(id, byScope).length) return unsentDraftLabel(text);
+  return isUnsentDraftLabel(label) ? "New Chat" : label;
 }
 
 export function findGateSession(
@@ -282,12 +301,14 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         ...chatSettings(source),
         ...(source.gate && { permissionMode: "default" })
       };
+      const left = { ...source, label: labelWhenLeft(source) };
+      if (left.label !== source.label) void persistLocalChatSession(left);
       void persistLocalChatSession(fresh);
       set((state) => {
         const shown = shownEntry(state.paneLayout);
         const inFront = shown !== null && !isRunPane(shown) && shown.sessionId === sessionId;
         return {
-          sessions: { ...state.sessions, [fresh.id]: fresh },
+          sessions: { ...state.sessions, [left.id]: left, [fresh.id]: fresh },
           // The tab may have been left while the old session closed.
           activeSessionId: state.activeSessionId === sessionId ? fresh.id : state.activeSessionId,
           paneLayout: {

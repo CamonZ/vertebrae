@@ -16,6 +16,7 @@ const makeDispatch = (overrides: Partial<ShortcutDispatchState> = {}): ShortcutD
   focusHistorySearch: vi.fn(() => true), openPaneFind: vi.fn(() => true), selectHistorySessionByOffset: vi.fn(() => true),
   closeActivePane: vi.fn(() => true), openFreshChat: vi.fn(() => Promise.resolve(true)),
   startFreshActiveSession: vi.fn(() => Promise.resolve(true)), toggleHistorySelector: vi.fn(() => true),
+  clearShownChat: vi.fn(() => true), chatIsPage: false,
   toggleHistoryVisibility: vi.fn(), toggleSideColumn: vi.fn(() => true), toggleSideSection: vi.fn(() => true),
   ...overrides,
 });

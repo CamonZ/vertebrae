@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { ChatWindow } from "../components/ChatWindow/ChatWindow";
 import { shownEntry } from "../chat/chatWorkspace";
@@ -39,7 +40,7 @@ export async function showProviderChat(id: "new" | "live") {
   await screen.findByRole("button", { name: "Dictate" });
 }
 
-export async function openProviderChats(provider: Provider, drafts: { new: string; live: string }) {
+export async function openProviderChats(provider: Provider, drafts: { new: string; live: string }, ui: ReactNode = <Shown />) {
   localStorage.clear();
   useChatStore.setState({
     ...useChatStore.getInitialState(),
@@ -47,7 +48,7 @@ export async function openProviderChats(provider: Provider, drafts: { new: strin
     panelOpen: true,
   });
   for (const [id, text] of Object.entries(drafts)) useUIStore.getState().setDraft(id, text);
-  render(<Shown />, { wrapper: MemoryRouter });
+  render(ui, { wrapper: MemoryRouter });
   await showProviderChat("live");
   await showProviderChat("new");
 }

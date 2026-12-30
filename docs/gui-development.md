@@ -1009,6 +1009,17 @@ cleared changes. If you close that tab, no fresh chat opens. Staged comments and
 anything typed while the session closes stay with the old chat.
 `clearLocalChat` in `src/hooks/useLocalChat.ts` is the shared entry point.
 
+⌘⇧N (Ctrl+Shift+N outside macOS, `START_FRESH_SHORTCUT`) and **Start fresh in
+this tab** in ⌘K do the same without typing the command. The keys act on the shown
+chat while focus is in it, or nowhere when the chat fills the page. They leave run
+tabs, the chat list, a page beside the chat and open dialogs alone, and holding
+them acts once. A draft in the composer stays with the old conversation. History
+does not list chats that were never sent, so such a chat with a draft or staged
+comments is labelled `Draft: …` when it is left, which lists it and keeps it from
+being dropped as a duplicate empty chat. Sending its first message removes the
+label. ⌥⇧N remains separate: it opens a fresh or empty chat of the selected
+project in the tab, and does not end the old session.
+
 In an idle Codex chat, submit standalone `/compact` to compact the current
 thread without clearing its transcript. It is unavailable while work or a
 question is pending; ordinary sends are blocked during manual compaction.

@@ -1,6 +1,7 @@
 import { required } from "../../test/required";
 import { describe, expect, it } from "vitest";
-import { CHAT_HELP_SHORTCUT, DISCUSSION_ASK_SHORTCUT, DISCUSSION_COLLAPSE_SHORTCUT, DISCUSSION_SEND_SHORTCUT, matchesChatShortcut, presentChatShortcut, REVIEW_HINT_GROUPS, shortcutText } from "./chatShortcuts";
+import * as shortcuts from "./chatShortcuts";
+import { CHAT_HELP_SHORTCUT, DISCUSSION_ASK_SHORTCUT, DISCUSSION_COLLAPSE_SHORTCUT, DISCUSSION_SEND_SHORTCUT, matchesChatShortcut, presentChatShortcut, REVIEW_HINT_GROUPS, shortcutText, startFreshShortcut, type ChatShortcutDefinition } from "./chatShortcuts";
 
 describe("chatShortcuts", () => {
   it("presents Apple/non-Apple shortcuts, matches keys, and exposes review hint groups", () => {
@@ -19,5 +20,21 @@ describe("chatShortcuts", () => {
       ["↵", "Show all turns (on “▸ N earlier turns”)"], ["Esc", "Close and return to line"],
     ]);
     expect(pairs("Review · unchanged lines")).toEqual(expect.arrayContaining([["↵", "Expand toward where you came from"], ["⌥↵", "Expand the other way"]]));
+  });
+
+  it.each([["MacIntel", ["⌘", "⇧", "N"]], ["Linux x86_64", ["Ctrl", "Shift", "N"]], ["Win32", ["Ctrl", "Shift", "N"]]])("starts fresh on %s with keys nothing else has", (platform, keys) => {
+    const fresh = startFreshShortcut(platform);
+    expect(presentChatShortcut(fresh, platform)?.keys).toEqual(keys);
+
+    const isShortcut = (value: unknown): value is ChatShortcutDefinition => typeof value === "object" && value !== null && "modifiers" in value;
+    const others = Object.values(shortcuts)
+      .flatMap((value): unknown[] => (isShortcut(value) || typeof value !== "object" ? [value] : Object.values(value)))
+      .filter(isShortcut)
+      .filter((value) => value !== shortcuts.START_FRESH_SHORTCUT);
+    expect(others.length).toBeGreaterThan(20);
+    const held = (modifier: "ctrl" | "meta") => fresh.modifiers.includes(modifier);
+    const event = { key: "N", code: "KeyN", shiftKey: true, altKey: false, ctrlKey: held("ctrl"), metaKey: held("meta") };
+    expect(shortcuts.matchesExactChatShortcut(event, fresh)).toBe(true);
+    expect(others.filter((other) => shortcuts.matchesExactChatShortcut(event, other))).toEqual([]);
   });
 });

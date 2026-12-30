@@ -1,5 +1,6 @@
 import type { DiscussionBinding } from "../../chat/chatSession";
 import { formatEntityId } from "../shared/EntityId";
+import { isUnsentDraftLabel } from "../../utils/localChatIndex";
 /**
  * Scopes of the focused area, in the chat workspace (decision 49d12c2c §4.1)
  * or on a review: ⌘K opens on the innermost one; the others follow on Tab.
@@ -189,6 +190,7 @@ export function paletteChatEntries(
         !chat.discussion &&
         (chat.status === "open" ||
           chat.hasUserMessage === true ||
+          isUnsentDraftLabel(chat.label) ||
           (chat.hasUserMessage === undefined && (chat.messageCount ?? 0) > 0))
     )
     .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))

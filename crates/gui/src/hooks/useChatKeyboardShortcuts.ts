@@ -3,6 +3,7 @@ import {
   CHAT_HELP_SHORTCUT,
   FRESH_ACTIVE_SESSION,
   SIDE_COLUMN_SHORTCUTS,
+  START_FRESH_SHORTCUT,
   WORKSPACE_SHORTCUTS,
   matchesChatShortcut,
   matchesExactChatShortcut,
@@ -25,6 +26,10 @@ export type ShortcutDispatchState = {
   openPaneFind: () => boolean;
   selectHistorySessionByOffset: (offset: number) => boolean;
   startFreshActiveSession: () => Promise<boolean>;
+  /** Starts fresh in the shown tab, as `/clear` does; false when it shows no chat. */
+  clearShownChat: () => boolean;
+  /** Whether the chat fills the page, rather than sitting beside one. */
+  chatIsPage: boolean;
   toggleHistorySelector: () => boolean;
   toggleHistoryVisibility: () => void;
   toggleSideColumn: () => boolean;
@@ -39,9 +44,21 @@ const startFreshActiveSession: WorkspaceHandler = (dispatch, event) => {
   return true;
 };
 
+const OPEN_DIALOG = "[role='dialog'][aria-modal='true']";
+
+/** Only from the chat itself: not from the page beside it, the chat list or a dialog. */
+function isInChat({ target }: KeyboardEvent, chatIsPage: boolean) {
+  if (!(target instanceof Element) || document.querySelector(OPEN_DIALOG)) return false;
+  return !!target.closest(".hc-workspace") || (chatIsPage && target === document.body);
+}
+
+const clearShownChat: WorkspaceHandler = (dispatch, event) =>
+  isInChat(event, dispatch.chatIsPage) && (event.repeat || dispatch.clearShownChat());
+
 const WORKSPACE_BINDINGS: readonly [ChatShortcutDefinition, WorkspaceHandler][] = [
   [FRESH_ACTIVE_SESSION, startFreshActiveSession],
   [{ ...FRESH_ACTIVE_SESSION, modifiers: ["meta", ...FRESH_ACTIVE_SESSION.modifiers] }, startFreshActiveSession],
+  [START_FRESH_SHORTCUT, clearShownChat],
   [WORKSPACE_SHORTCUTS.toggleExpanded, (d) => { d.toggleExpanded(); return true; }],
   [WORKSPACE_SHORTCUTS.nextChat, (d) => d.focusPaneByOffset(1)],
   [WORKSPACE_SHORTCUTS.previousChat, (d) => d.focusPaneByOffset(-1)],
