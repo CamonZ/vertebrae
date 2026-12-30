@@ -172,6 +172,11 @@
   color: var(--fg);
 }
 
+/* Clear the side chat (70) and detail panels (65) the menu can reach over. */
+.hc-tabs .ovf-menu {
+  z-index: 80;
+}
+
 .hc-tab[data-leaving] {
   overflow: hidden;
   pointer-events: none;

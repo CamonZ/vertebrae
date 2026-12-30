@@ -1,4 +1,5 @@
 pub mod artifact;
+pub mod chat_menu;
 pub mod cli;
 pub mod daemon;
 pub mod daemons;

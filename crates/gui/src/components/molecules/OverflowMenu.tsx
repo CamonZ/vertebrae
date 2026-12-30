@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { menuMaxWidth, placeMenu, unclippedArea, type MenuAlign } from "./menuPlacement";
 
 export interface OverflowMenuItem {
   key: string;
@@ -33,7 +34,36 @@ interface OverflowMenuProps {
   triggerTitle?: string;
   testId?: string;
   /** Which trigger edge the menu lines up with; `start` opens it rightwards. */
-  align?: "start" | "end";
+  align?: MenuAlign;
+}
+
+/** Fits the open menu into the visible area around its trigger. */
+function fitMenu(root: HTMLElement, menu: HTMLElement, align: MenuAlign) {
+  const area = unclippedArea(root);
+  menu.style.setProperty("--ovf-max-width", `${String(menuMaxWidth(area))}px`);
+
+  // Read the full height from the scroll height: lifting the cap to measure
+  // would reset the scroll position.
+  const trigger = root.getBoundingClientRect();
+  const borders = menu.offsetHeight - menu.clientHeight;
+  const size = { width: menu.offsetWidth, height: menu.scrollHeight + borders };
+  const { left, maxHeight, up } = placeMenu({ area, trigger, menu: size, align });
+
+  menu.style.setProperty("--ovf-left", `${String(left - trigger.left)}px`);
+  menu.style.setProperty("--ovf-max-height", `${String(maxHeight)}px`);
+  menu.toggleAttribute("data-up", up);
+}
+
+/** Scrolls only the menu, so no enclosing pane moves. */
+function revealFocusedItem(menu: HTMLElement) {
+  const item = document.activeElement;
+  if (!item || item === menu || !menu.contains(item)) return;
+
+  const top = menu.getBoundingClientRect().top + menu.clientTop;
+  const bottom = top + menu.clientHeight;
+  const bounds = item.getBoundingClientRect();
+  if (bounds.top < top) menu.scrollTop += bounds.top - top;
+  else if (bounds.bottom > bottom) menu.scrollTop += bounds.bottom - bottom;
 }
 
 function DefaultTrigger({ badgeTotal }: { badgeTotal: number }) {
@@ -57,7 +87,8 @@ function DefaultTrigger({ badgeTotal }: { badgeTotal: number }) {
  * A `⋯` trigger that reveals secondary actions in a popover menu. Keeps
  * headers to a few visible controls while every action stays reachable.
  * Closes on selection, outside pointer-down, and Escape (focus returns to
- * the trigger).
+ * the trigger). The menu stays inside the window and any pane that would clip
+ * it, and scrolls when its items don't fit.
  */
 export function OverflowMenu({
   items,
@@ -87,6 +118,21 @@ export function OverflowMenu({
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [open, close]);
+
+  // `items` is a dependency because new rows or a moved trigger change the fit.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const menu = menuRef.current;
+    if (!open || !root || !menu) return;
+
+    fitMenu(root, menu, align);
+    const onResize = () => {
+      fitMenu(root, menu, align);
+      revealFocusedItem(menu);
+    };
+    window.addEventListener("resize", onResize);
+    return () => { window.removeEventListener("resize", onResize); };
+  }, [open, align, items]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,7 +166,7 @@ export function OverflowMenu({
   const badgeTotal = items.reduce((sum, item) => sum + (item.badge ?? 0), 0);
 
   return (
-    <div className="ovf" ref={rootRef} data-align={align} data-owns-escape={open ? "" : undefined}>
+    <div className="ovf" ref={rootRef} data-owns-escape={open ? "" : undefined}>
       <button
         ref={triggerRef}
         type="button"
@@ -142,6 +188,7 @@ export function OverflowMenu({
           role="menu"
           aria-label={label}
           className="ovf-menu"
+          data-fitted=""
           onKeyDown={onMenuKeyDown}
         >
           {items.map((item) => (
