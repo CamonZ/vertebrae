@@ -18,7 +18,7 @@ const pane = (overrides: Partial<ChatPaneCommands> = {}): ChatPaneCommands => ({
   stop: vi.fn(), permissionModes: [{ value: "default", label: "Ask" }, { value: "acceptEdits", label: "Accept edits" }],
   permissionMode: "default", setPermissionMode: vi.fn(), openModelSettings: vi.fn(),
   review: { branch: "vertebrae-b9888dab", open: vi.fn(), opening: false, error: null },
-  linkedTicket: { id: "b9888dab-0000", title: "Palette scopes" }, openTicket: vi.fn(), clearMessages: vi.fn(), ...overrides,
+  linkedTicket: { id: "b9888dab-0000", title: "Palette scopes" }, openTicket: vi.fn(), startFresh: vi.fn(), clearMessages: vi.fn(), ...overrides,
 });
 
 const sectionItem: PaletteItem = { id: "discussions-reply", scope: "discussions", label: "Open and reply", access: { key: "↵" }, run: () => undefined };

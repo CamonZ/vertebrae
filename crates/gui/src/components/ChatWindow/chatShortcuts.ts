@@ -85,6 +85,15 @@ export const FRESH_ACTIVE_SESSION = def(
   ["alt", "shift"], ["n", "N"], "N", "Fresh chat in current project (active pane)", ["KeyN"]
 );
 
+/**
+ * `/clear` from the keyboard. By letter only, so it is the N of every layout.
+ * macOS keeps ⌃⇧N for selecting text down a line; elsewhere the Super key
+ * belongs to the desktop.
+ */
+export const startFreshShortcut = (platform = currentPlatform()): ChatShortcutDefinition =>
+  def([isApplePlatform(platform) ? "meta" : "ctrl", "shift"], ["n", "N"], "N", "Start fresh in this tab (/clear)");
+export const START_FRESH_SHORTCUT = startFreshShortcut();
+
 export const PANE_SHORTCUT = def(
   ["meta", "alt"],
   ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],

@@ -11,5 +11,8 @@ export {
   hasLocalChatUserMessage,
   hasDurableLocalChatContent,
   isAutomaticLocalChatLabel,
+  isUnsentDraftLabel,
+  isPlaceholderLabel,
+  unsentDraftLabel,
   type LocalChatSessionSummary,
 } from "./localChatIndex";

@@ -111,6 +111,24 @@ export const isAutomaticLocalChatLabel = (label: string): boolean => {
   return normalized === "New Chat" || normalized === "Project Chat";
 };
 
+const DRAFT_LABEL_PREFIX = "Draft: ";
+const DRAFT_LABEL_LENGTH = 60;
+
+/**
+ * Names a chat that was left before its first message was sent. The label is
+ * saved with the chat, so history keeps listing it, also after a restart.
+ */
+export function unsentDraftLabel(text: string): string {
+  const line = text.trim().split(/\s*\n/, 1)[0] || "comments";
+  const characters = Array.from(line);
+  return DRAFT_LABEL_PREFIX + (characters.length > DRAFT_LABEL_LENGTH ? `${characters.slice(0, DRAFT_LABEL_LENGTH).join("")}…` : line);
+}
+
+export const isUnsentDraftLabel = (label: string): boolean => label.startsWith(DRAFT_LABEL_PREFIX);
+
+/** Whether the app named the chat for want of a title. */
+export const isPlaceholderLabel = (label: string): boolean => isAutomaticLocalChatLabel(label) || isUnsentDraftLabel(label);
+
 export function discussedChatIds(sessions: Iterable<ChatSession>): ReadonlySet<string> {
   const parents = new Set<string>();
   for (const { discussion } of sessions) {

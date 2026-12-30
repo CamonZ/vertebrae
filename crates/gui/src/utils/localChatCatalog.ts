@@ -3,6 +3,7 @@ import {
   compareLocalChatSessionRecency,
   hasLocalChatUserMessage,
   isDisposableClosedLocalChatSession,
+  isUnsentDraftLabel,
   summarizeLocalChatSession,
 } from "./localChatIndex";
 import type { ChatSession } from "../stores/chatStore";
@@ -33,7 +34,7 @@ export const selectHistory = (sessions: Record<string, ChatSession>, projectPath
       (s) =>
         isOpenLocalChatConversation(s) &&
         !isDisposableClosedLocalChatSession(s) &&
-        hasLocalChatUserMessage(s) &&
+        (hasLocalChatUserMessage(s) || isUnsentDraftLabel(s.label)) &&
         projectPathMatches(s.projectPath, projectPath)
     )
     .map(summarizeLocalChatSession)

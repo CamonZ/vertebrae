@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatSession } from "./chatSession";
+import { isUnsentDraftLabel } from "../utils/localChatIndex";
 import {
   assistantLifecycle,
   liveAssistantKey,
@@ -236,6 +237,7 @@ function insert(session: ChatSession, message: ChatMessage) {
     messages,
     updatedAt: message.timestamp,
     hasUserMessage: session.hasUserMessage || message.kind === "user",
+    ...(message.kind === "user" && isUnsentDraftLabel(session.label) && { label: "New Chat" }),
     ...(message.kind === "user" &&
       message.inputId &&
       message.turnId && {

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { isRunPane, useChatStore, type ChatSession } from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { PANEL_SLIDE_MS, usePanelExitTransition } from "../../hooks/usePanelExitTransition";
-import { doCloseSession } from "../../hooks/useLocalChat";
+import { clearLocalChat, doCloseSession } from "../../hooks/useLocalChat";
 import { useChatPanelLayout } from "../../hooks/useChatPanelLayout";
 import { clampHistoryWidthForLayout, maxHistoryWidthForLayout, useChatHistoryPanelLayout } from "../../hooks/useChatHistoryPanelLayout";
 import { useChatKeyboardShortcuts, type ShortcutDispatchState } from "../../hooks/useChatKeyboardShortcuts";
@@ -340,6 +340,12 @@ export function ChatWindowManager({
     openPaneFind: () => (shownPaneId ? paneFinds.current.get(shownPaneId)?.() : undefined) ?? false,
     selectHistorySessionByOffset,
     startFreshActiveSession: startFreshShownPaneSession,
+    clearShownChat: () => {
+      if (!shownPane || isRunPane(shownPane)) return false;
+      void clearLocalChat(shownPane.sessionId);
+      return true;
+    },
+    chatIsPage: layout.isMaximized,
     toggleHistorySelector,
     toggleHistoryVisibility,
     toggleSideColumn: () => shownSideColumn()?.toggle() ?? false,

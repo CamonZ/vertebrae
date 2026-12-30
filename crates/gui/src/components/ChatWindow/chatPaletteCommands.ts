@@ -9,6 +9,7 @@ import { formatEntityId } from "../shared/EntityId";
  */
 import { createContext, useContext, type RefObject } from "react";
 import type { ShortcutDispatchState } from "../../hooks/useChatKeyboardShortcuts";
+import { clearLocalChat } from "../../hooks/useLocalChat";
 import type { useChatSession } from "../../hooks/useChatSession";
 import type { ChatReview } from "./useChatReview";
 import { permissionModeOptions } from "./permissionModeOptions";
@@ -29,6 +30,7 @@ import {
   CHAT_HELP_SHORTCUT,
   CHAT_HISTORY_SHORTCUT,
   SIDE_COLUMN_SHORTCUTS,
+  START_FRESH_SHORTCUT,
   STOP_GENERATION_SHORTCUT,
   WORKSPACE_SHORTCUTS,
   keyHintText,
@@ -229,6 +231,7 @@ export interface ChatPaneCommands {
   linkedTicket: { id: string; key?: string | null; title: string | null } | null;
   openTicket(id: string): void;
   moveChat?: PaletteItem | undefined;
+  startFresh(): void;
   clearMessages(): void;
 }
 
@@ -282,6 +285,10 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
         ]
       : []),
     ...(commands.moveChat ? [commands.moveChat] : []),
+    {
+      ...shortcutItem("chat", "start-fresh", START_FRESH_SHORTCUT, () => { commands.startFresh(); }),
+      keywords: "new clear reset conversation",
+    },
     paletteOnlyItem("chat", "clear", "Clear messages", commands.clearMessages, {
       keywords: "reset transcript",
     }),
@@ -291,7 +298,7 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
 /**
  * This chat's scope for a ChatWindow whose root is `ref`: the workspace
  * entries plus the chat's own (stop, permission mode, model, review,
- * linked ticket, clear messages).
+ * linked ticket, start fresh, clear messages).
  */
 export function useChatWindowPalette(
   ref: RefObject<HTMLElement | null>,
@@ -328,6 +335,7 @@ export function useChatWindowPalette(
         : null,
       openTicket: openTask,
       moveChat,
+      startFresh: () => void clearLocalChat(session.id),
       clearMessages: () => void chat.handleClearMessages(),
     });
   });
