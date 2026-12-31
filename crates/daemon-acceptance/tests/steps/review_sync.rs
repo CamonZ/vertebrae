@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
 use uuid::Uuid;
+use vertebrae_chat_runtime::store::LEGACY_INSTALLATION_ID_FILENAME;
 use vertebrae_daemon::local_server::{
     LocalServerRequest, LocalServerResult, ReviewThreadChangedDto, WsEventPayload, WsTopic,
 };
@@ -403,9 +404,10 @@ async fn wait_until(what: &str, mut done: impl AsyncFnMut() -> bool) {
     }
 }
 
+/// Leave the ID for the daemon to import when it first starts.
 fn share_installation(data_dir: &Path, installation: Uuid) {
     std::fs::write(
-        data_dir.join("chat-installation-id"),
+        data_dir.join(LEGACY_INSTALLATION_ID_FILENAME),
         installation.to_string(),
     )
     .expect("write the shared installation ID");

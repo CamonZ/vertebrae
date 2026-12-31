@@ -171,19 +171,18 @@ arrive. Duplicate starts of completed tools do not consume idle checkpoints.
 
 ## Durable machine catalog
 
-The installer crate provisions a random installation UUID in `chat-installation-id`
-in the application data directory. Binary installation calls the same API as
-first startup, so upgraded installations keep their existing UUID; concurrent
-installers publish one complete ID and corrupt IDs fail without rotation. This
-is independent of daemon enrollment, project checkout paths, and provider session IDs. Sacrum's catalog is scoped by owner,
+`vtb-daemon` gives its installation a random UUID when it first starts and keeps it
+in `local-chat.db`. An upgraded installation keeps the UUID that older releases
+stored in `chat-installation-id`. See
+[Installation identity](architecture.md#installation-identity) for upgrades,
+backups and copies. The UUID is independent of daemon enrollment, project checkout paths, and provider session IDs. Sacrum's catalog is scoped by owner,
 project, and installation. API-token rotation resolves back to the same stable
 owner/backend scope; an unfamiliar token must authenticate before local history
 is exposed. Existing chat IDs and provider replay identifiers are preserved.
 
 The client installation UUID is separate from `LocalBackendState.installation_id`, which
-identifies a GUI-managed backend stack. Missing client identity is provisioned
-on first catalog use even when connecting exclusively to an external backend;
-that same ID is passed to installation registration and every catalog read/write.
+identifies a GUI-managed backend stack. The daemon creates the client identity even
+when it connects exclusively to an external backend or to none; that same ID is passed to installation registration and every catalog read/write.
 
 The legacy local session index is retired after verified migration. The scoped
 catalog retains a backend snapshot for offline reads, a durable pending-write
@@ -300,7 +299,8 @@ All of these files are under the shared application data directory:
 
 | File | Responsibility | Retirement |
 |---|---|---|
-| `chat-installation-id` | Installer-owned stable installation identity, independent of account and API token | Retained across updates/reinstalls |
+| `local-chat.db` | Holds the installation identity, independent of account and API token | Retained across updates/reinstalls |
+| `chat-installation-id` | Installation identity of releases before storage schema 12, imported when the daemon starts | Never changed; must match `local-chat.db` while it exists |
 | `local-chat-session-index.json` | Legacy catalog rows still awaiting verified import | Verified rows removed; empty file removed |
 | `chat-catalog-<scope>.json` | Backend snapshot, pending writes, local sidecars and versioned migration checkpoints for one backend/account | Snapshot is recoverable; pending writes and local sidecars must be preserved |
 | `chat-catalog-accounts.json` | Maps known connection fingerprints to authenticated backend/account scopes for offline access and token rotation | Retained; contains no raw credentials |

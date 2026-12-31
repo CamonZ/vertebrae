@@ -14,7 +14,6 @@ pub mod daemon_probe;
 pub mod disk;
 mod error;
 pub mod external_editor;
-mod installation;
 pub mod manifest;
 mod paths;
 pub mod release;
@@ -42,7 +41,6 @@ pub use components::{
 };
 pub use disk::{available_space, sha256_file, sha256_hex};
 pub use error::InstallerError;
-pub use installation::{installation_id, installation_id_in};
 pub use manifest::{
     ArtifactManifest, COMPONENT_ORDER, ComponentSpec, DAEMON_PROGRESS, DAEMON_RELEASE_KEY,
     ExpectedRelease, GUI_COMPONENT_KEY, GUI_PROGRESS, MANIFEST_SCHEMA, MAX_MANIFEST_BYTES,

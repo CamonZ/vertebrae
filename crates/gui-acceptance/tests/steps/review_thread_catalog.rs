@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::{net::TcpListener, process::Command, time::sleep};
 use uuid::Uuid;
+use vertebrae_chat_runtime::store::{
+    LEGACY_INSTALLATION_ID_FILENAME, LOCAL_CHAT_DB_FILENAME, LocalChatStore,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -107,9 +110,12 @@ fn peer_home() -> tempfile::TempDir {
     let data = data_dir(home.path());
     fs::create_dir_all(&data).unwrap();
     // Scope both GUI processes to the same installation while retaining separate caches.
-    fs::copy(
-        data_dir(&original).join("chat-installation-id"),
-        data.join("chat-installation-id"),
+    let installation = LocalChatStore::open(data_dir(&original).join(LOCAL_CHAT_DB_FILENAME))
+        .and_then(|store| store.installation_id())
+        .unwrap();
+    fs::write(
+        data.join(LEGACY_INSTALLATION_ID_FILENAME),
+        installation.to_string(),
     )
     .unwrap();
     home
@@ -227,10 +233,7 @@ async fn cascade_updates_open_file(world: &mut GuiWorld) {
     let home = peer_home();
     let source = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
     let (scope, snapshot) = account_catalog(&source);
-    let peer_store = vertebrae_chat_runtime::store::LocalChatStore::open(
-        data_dir(home.path()).join("local-chat.db"),
-    )
-    .unwrap();
+    let peer_store = LocalChatStore::open(data_dir(home.path()).join("local-chat.db")).unwrap();
     peer_store.save_catalog_document(&scope, &snapshot).unwrap();
     drop(peer_store);
     let (_driver, address) = peer_driver(home.path(), &world.env["VTB_URL"]).await;

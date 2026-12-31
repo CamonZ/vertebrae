@@ -490,18 +490,14 @@ async fn assert_position(world: &mut DaemonWorld, line: Option<u32>, noted: bool
 
 /// Read this installation's `query` entries from Sacrum, bypassing the daemon.
 pub(crate) async fn sacrum_entries(world: &DaemonWorld, query: &str, fields: &str) -> Vec<Value> {
-    let path = world
-        .standalone_daemon()
-        .data_dir()
-        .join("chat-installation-id");
-    let installation = std::fs::read_to_string(path).expect("read the installation ID");
+    let installation = world.standalone_daemon().installation_id();
     let page: Value = world
         .graphql()
         .execute(
             &format!(
                 "query($project:Uuid4!,$installation:Uuid4!){{{query}(projectId:$project,installationId:$installation){{entries{{{fields}}}}}}}"
             ),
-            json!({"project": project_id(world), "installation": installation.trim()}),
+            json!({"project": project_id(world), "installation": installation}),
             query,
         )
         .await

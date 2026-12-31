@@ -14,10 +14,7 @@ use vertebrae_chat_intelligence::subscriber::ChatIntelligenceSubscriber;
 use vertebrae_chat_runtime::{
     ChatRuntimeClient, InProcessChatRuntimeClient, LocalChatAnnotationStore, LocalChatEventSink,
     LocalChatSessionManager,
-    store::{
-        LOCAL_CHAT_DB_FILENAME, LegacyImportOptions, LocalChatStore, StoreError,
-        import_legacy_data_dir,
-    },
+    store::{LegacyImportOptions, LocalChatStore, StoreError, import_legacy_data_dir},
 };
 #[cfg(unix)]
 use vertebrae_chat_runtime::{
@@ -221,7 +218,7 @@ impl LocalHost {
         data_dir: &Path,
         projects: Projects,
     ) -> Result<Self, StoreError> {
-        let store = LocalChatStore::open(data_dir.join(LOCAL_CHAT_DB_FILENAME))?;
+        let store = LocalChatStore::open_installation(data_dir)?;
         let report = import_legacy_data_dir(&store, &LegacyImportOptions::new(data_dir))?;
         if !report.quarantined.is_empty() {
             tracing::warn!(
@@ -481,6 +478,7 @@ impl DaemonHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vertebrae_chat_runtime::store::LOCAL_CHAT_DB_FILENAME;
 
     #[test]
     fn a_projects_slug_is_its_key_in_the_configuration() {

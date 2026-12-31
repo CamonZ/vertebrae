@@ -13,7 +13,7 @@ update_machine,daemon_probe}.rs`; the model and its evidence are in
 `vtb-daemon release-info` prints one document without starting anything:
 
 ```json
-{"document":1,"version":"1.2.3","build":"abc","readiness_probe":1,"chat_protocol":3,"storage_schema":11}
+{"document":1,"version":"1.2.3","build":"abc","readiness_probe":1,"chat_protocol":3,"storage_schema":12}
 ```
 
 The release build runs the built daemon to produce it and publishes it as the
