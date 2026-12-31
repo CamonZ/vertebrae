@@ -1,0 +1,36 @@
+/// The account's locations, projects and memberships in one snapshot.
+///
+/// Fails on a Sacrum without project locations.
+pub const LIST_PROJECT_LOCATIONS: &str = r#"
+    query ListProjectLocations {
+        daemons {
+            id
+            display_name
+            status
+            location_id
+            connection_status
+            last_seen_at
+        }
+        projects {
+            id
+            name
+            slug
+            locations {
+                location_id
+                enabled
+                ready
+                revision
+                reported_at
+            }
+        }
+    }
+"#;
+
+/// Setting what is already set changes nothing.
+pub const SET_PROJECT_LOCATION: &str = r#"
+    mutation SetProjectLocation($projectId: Uuid4!, $locationId: Uuid4!, $enabled: Boolean!) {
+        setProjectLocation(projectId: $projectId, locationId: $locationId, enabled: $enabled) {
+            enabled
+        }
+    }
+"#;

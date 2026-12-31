@@ -3,6 +3,7 @@ pub mod daemons;
 pub mod executions;
 pub mod notifications;
 pub mod pipeline;
+pub mod project_locations;
 pub mod projects;
 pub mod steps;
 pub mod tasks;

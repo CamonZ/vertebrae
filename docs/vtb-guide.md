@@ -19,6 +19,7 @@ This entrypoint is intentionally short. The maintained command guide is split by
 | [Code References](vtb-guide/references.md) | `ref`, `refs`, `unref`, and `criterion-ref` |
 | [Workflows](vtb-guide/workflows.md) | workflow CRUD, assignment, transitions, and task movement rules |
 | [Steps](vtb-guide/steps.md) | step CRUD, step types, output schemas, agents, skills, and provider selection |
+| [Locations](vtb-guide/locations.md) | `location list`, `location enable`, and `location disable` |
 | [Runs and TaskRuns](vtb-guide/execution.md) | `run`, `start-taskrun`, `stop-taskrun`, and answering gates with `gate` |
 
 ## Installed Guide Assets
@@ -37,3 +38,4 @@ The detailed command reference now lives with each topic page:
 - [Workflow commands](vtb-guide/workflows.md)
 - [Step commands](vtb-guide/steps.md)
 - [Run commands](vtb-guide/execution.md)
+- [Location commands](vtb-guide/locations.md)

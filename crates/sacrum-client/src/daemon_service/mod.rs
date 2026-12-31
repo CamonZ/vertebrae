@@ -21,10 +21,11 @@ use crate::queries::daemons::DAEMON_CREDENTIAL_METADATA_FIELDS;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The schema error of a Sacrum that predates `Daemon.location_id`.
-fn lacks_locations(error: &SacrumClientError) -> bool {
+/// Whether this is the schema error of a Sacrum that predates `field`.
+pub(crate) fn lacks_field(error: &SacrumClientError, field: &str) -> bool {
+    let message = format!("Cannot query field \"{field}\"");
     matches!(error, SacrumClientError::GraphqlError { items, .. }
-        if items.iter().any(|item| item.message.contains("Cannot query field \"location_id\"")))
+        if items.iter().any(|item| item.message.contains(&message)))
 }
 
 impl GraphqlClient {
@@ -88,7 +89,7 @@ impl GraphqlClient {
                 daemons,
                 supports_locations: true,
             }),
-            Err(error) if lacks_locations(&error) => Ok(AccountDaemons {
+            Err(error) if lacks_field(&error, "location_id") => Ok(AccountDaemons {
                 daemons: self
                     .execute_read(daemons::LIST_DAEMON_NAMES, no_variables, "daemons")
                     .await?,

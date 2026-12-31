@@ -16,6 +16,7 @@ pub mod flow;
 pub mod gate;
 pub mod init;
 pub mod list;
+pub mod location;
 pub mod path;
 pub mod ready;
 pub mod r#ref;
@@ -46,6 +47,7 @@ pub use flow::FlowCommand;
 pub use gate::GateCommand;
 pub use init::InitCommand;
 pub use list::ListCommand;
+pub use location::LocationCommand;
 pub use path::PathCommand;
 pub use ready::ReadyCommand;
 pub use r#ref::RefCommand;
@@ -225,6 +227,9 @@ pub enum Command {
     Init(InitCommand),
     /// List tasks with optional filters
     List(ListCommand),
+    /// Choose which projects are available at which of your locations
+    #[command(subcommand)]
+    Location(LocationCommand),
     /// Find the dependency path between two tasks
     Path(PathCommand),
     /// Show highest-level actionable items (entry points for work/triage)
@@ -586,6 +591,7 @@ impl Command {
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
+            | Command::Location(_)
             | Command::List(_)
             | Command::Path(_)
             | Command::Ready(_)
@@ -621,6 +627,7 @@ impl Command {
             Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
+            | Command::Location(_)
             | Command::Ready(_)
             | Command::Archive(_)
             | Command::Blockers(_)
@@ -675,6 +682,7 @@ impl Command {
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
+            | Command::Location(_)
             | Command::RunWorkflow(_)
             | Command::Step(_)
             | Command::Stop(_)
@@ -727,6 +735,7 @@ impl Command {
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
+            | Command::Location(_)
             | Command::RunWorkflow(_)
             | Command::Stop(_)
             | Command::TransitionTo(_) => Ok(CommandResult::Json(
@@ -936,6 +945,7 @@ async fn execute_task_crud(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Location(_)
         | Command::List(_)
         | Command::Ref(_)
         | Command::Refs(_)
@@ -976,6 +986,7 @@ async fn execute_task_meta(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Location(_)
         | Command::List(_)
         | Command::Path(_)
         | Command::Ready(_)
@@ -1005,6 +1016,7 @@ async fn execute_orchestration_command(
             .await
             .map_err(|e| ServiceError::validation_failed(e.to_string()))?
             .to_string(),
+        Command::Location(c) => c.execute(services).await?,
         Command::RunWorkflow(c) => c.execute(services).await?,
         Command::Step(c) => c.execute(services).await?,
         Command::Stop(c) => c.execute(services).await?,
@@ -1035,6 +1047,14 @@ async fn execute_orchestration_command(
     Ok(CommandResult::Message(msg))
 }
 
+fn archived_result(command: &'static str, id: &str, archived: bool) -> serde_json::Value {
+    operation_result(
+        command,
+        "updated",
+        json!({ "task_id": id.to_lowercase(), "archived": archived }),
+    )
+}
+
 async fn execute_task_crud_json(
     cmd: &Command,
     services: &GraphqlClient,
@@ -1047,11 +1067,7 @@ async fn execute_task_crud_json(
         )),
         Command::Archive(c) => {
             c.execute(services).await?;
-            Ok(operation_result(
-                "archive",
-                "updated",
-                json!({ "task_id": c.id.to_lowercase(), "archived": true }),
-            ))
+            Ok(archived_result("archive", &c.id, true))
         }
         Command::Blockers(c) => json_value(c.execute(services).await?),
         Command::Delete(c) => {
@@ -1066,11 +1082,7 @@ async fn execute_task_crud_json(
         Command::Show(c) => json_value(&c.execute(services).await?),
         Command::Unarchive(c) => {
             c.execute(services).await?;
-            Ok(operation_result(
-                "unarchive",
-                "updated",
-                json!({ "task_id": c.id.to_lowercase(), "archived": false }),
-            ))
+            Ok(archived_result("unarchive", &c.id, false))
         }
         Command::Undepend(c) => json_value(c.execute(services).await?),
         Command::Update(c) => Ok(operation_result(
@@ -1084,6 +1096,7 @@ async fn execute_task_crud_json(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Location(_)
         | Command::Ref(_)
         | Command::Refs(_)
         | Command::RunWorkflow(_)
@@ -1136,6 +1149,7 @@ async fn execute_task_meta_json(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Location(_)
         | Command::List(_)
         | Command::Path(_)
         | Command::Ready(_)
@@ -1166,6 +1180,7 @@ async fn execute_orchestration_json(
                 .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
             json_value(result)
         }
+        Command::Location(c) => c.execute_json(services).await,
         Command::RunWorkflow(c) => json_value(c.execute_result(services).await?),
         Command::Stop(c) => json_value(c.execute_result(services).await?),
         Command::TransitionTo(c) => json_value(c.execute(services).await?),

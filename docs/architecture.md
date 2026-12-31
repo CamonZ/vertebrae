@@ -441,6 +441,9 @@ the next round fetches the memberships and observes again. A project without a
 membership is still served, and a Sacrum without project locations receives no
 reports.
 
+The owner enables and disables projects per location with `vtb location` or on
+the GUI's Daemons page. See [Locations](vtb-guide/locations.md) for the states.
+
 At daemon boot, shell PATH, provider executable discovery, managed skill roots,
 and Claude installed-skill compatibility are captured in one immutable,
 process-local capability snapshot shared by all project and step actors. The

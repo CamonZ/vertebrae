@@ -1550,6 +1550,15 @@ metrics event never creates a phantom daemon. Metrics are ephemeral, so a
 missed event is recovered by the next fleet/detail query rather than a periodic
 list poller.
 
+Which projects are enabled at which daemon's location is the exception. Sacrum
+announces neither those changes nor checkout reports, so `useProjectLocations`
+reads them again every 15 seconds while the Daemons page is open. The daemon
+inspector has a switch per project, and `useSetProjectLocation` gives each its own
+mutation: the switch moves only once Sacrum has confirmed the change, and an
+error stays on its own row. The states are derived in one place,
+`crates/sacrum-client/src/project_locations.rs`, for the CLI and the GUI; see
+[Locations](vtb-guide/locations.md).
+
 ### Activity notifications
 
 The Activity panel (`NotificationsPanel`) shows two kinds of notification from

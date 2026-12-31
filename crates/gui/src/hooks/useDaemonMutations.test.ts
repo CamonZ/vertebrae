@@ -54,7 +54,7 @@ describe("useDaemonMutations", () => {
 
     mocks.createDaemon.mockResolvedValueOnce({
       status: "error",
-      error: { kind: "ambiguous_transport", message: "may have been applied" },
+      error: { code: "ambiguous_transport", message: "may have been applied" },
     });
     await act(async () => { created = await result.current.createDaemon(null); });
     expect(created).toBeNull();
@@ -88,7 +88,7 @@ describe("useDaemonMutations", () => {
     mocks.renameDaemon.mockResolvedValueOnce({ status: "ok", data: { connection_id: "identity-a", daemon: renamed } });
     mocks.setDaemonMaxConcurrency.mockResolvedValueOnce({ status: "ok", data: { connection_id: "identity-a", daemon: capped } });
     mocks.clearDaemonMaxConcurrency.mockResolvedValueOnce({ status: "ok", data: { connection_id: "identity-a", daemon: renamed } });
-    mocks.unregisterDaemon.mockResolvedValueOnce({ status: "error", error: { kind: "active_session", message: "busy" } });
+    mocks.unregisterDaemon.mockResolvedValueOnce({ status: "error", error: { code: "active_session", message: "busy" } });
 
     const { result } = renderHook(() => useDaemonMutations());
     await act(async () => { await result.current.renameDaemon(daemon.id, { kind: "set", value: "renamed" }); });

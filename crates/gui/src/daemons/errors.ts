@@ -8,7 +8,7 @@ export const STALE_CONNECTION_MESSAGE =
   "The Sacrum connection changed while the request was in flight; the response was discarded.";
 
 const STALE_CONNECTION_ERROR: DaemonCommandError = {
-  kind: "stale_connection",
+  code: "stale_connection",
   message: STALE_CONNECTION_MESSAGE,
 };
 
@@ -24,6 +24,7 @@ const DAEMON_ERROR_KINDS: Record<DaemonErrorKind, true> = {
   ownership_unknown: true,
   invalid_name: true,
   invalid_input: true,
+  locations_unsupported: true,
   unknown_refusal: true,
 };
 
@@ -67,13 +68,13 @@ function isDaemonCommandError(cause: unknown): cause is DaemonCommandError {
   if (typeof cause !== "object" || cause === null) {
     return false;
   }
-  if (!("kind" in cause) || !("message" in cause)) {
+  if (!("code" in cause) || !("message" in cause)) {
     return false;
   }
   return (
-    typeof cause.kind === "string" &&
+    typeof cause.code === "string" &&
     typeof cause.message === "string" &&
-    Object.prototype.hasOwnProperty.call(DAEMON_ERROR_KINDS, cause.kind)
+    Object.prototype.hasOwnProperty.call(DAEMON_ERROR_KINDS, cause.code)
   );
 }
 
@@ -84,7 +85,7 @@ export function daemonErrorKind(error: unknown): DaemonErrorKind | null {
   ) {
     return null;
   }
-  return error.cause.kind;
+  return error.cause.code;
 }
 
 /** Kinds that mean "the operation may have been applied; never auto-retry". */

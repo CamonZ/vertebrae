@@ -6,6 +6,7 @@ description = "HTTP client for Sacrum backend"
 license = "Apache-2.0"
 
 [features]
+specta = ["dep:specta", "vertebrae-core/specta"]
 test-support = ["vertebrae-core/test-support"]
 
 [dependencies]
@@ -23,6 +24,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "6"
 sha2 = "0.10"
+specta = { version = "=2.0.0-rc.22", features = ["derive", "uuid"], optional = true }
 
 vertebrae-core = { path = "../core" }
 

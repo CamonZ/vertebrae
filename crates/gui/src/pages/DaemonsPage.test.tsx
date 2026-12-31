@@ -1,12 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Daemon, DaemonEnrollmentMetadata } from "../bindings";
+import type { Availability, Daemon, DaemonEnrollmentMetadata, ProjectLocations } from "../bindings";
 
 const m = vi.hoisted(() => ({
   fleet: vi.fn(),
   detail: vi.fn(),
   enrollment: vi.fn(),
+  projectLocations: vi.fn(),
   wsStatus: vi.fn(),
   mutations: vi.fn(),
   create: vi.fn(),
@@ -23,6 +24,10 @@ vi.mock("../hooks/useDaemonFleet", () => ({ useDaemonFleet: (...a: unknown[]): u
 vi.mock("../hooks/useDaemonDetail", () => ({
   useDaemonDetail: (...a: unknown[]): unknown => m.detail(...a),
   useDaemonEnrollmentMetadata: (): unknown => m.enrollment(),
+}));
+vi.mock("../hooks/useProjectLocations", () => ({
+  useProjectLocations: (): unknown => m.projectLocations(),
+  useSetProjectLocation: () => ({ isPending: false, error: null, mutate: vi.fn() }),
 }));
 vi.mock("../hooks/useWebSocketStatus", () => ({ useWebSocketStatus: (): unknown => m.wsStatus() }));
 vi.mock("../hooks/useDaemonMutations", () => ({ useDaemonMutations: (...a: unknown[]): unknown => m.mutations(...a) }));
@@ -44,12 +49,40 @@ const mkDetail = (data: Daemon | null) => ({
   data, isLoading: false, isRefreshing: false, error: null, errorKind: null, connectionId: "identity-a", refetch: vi.fn(),
 });
 
+const mkProjectLocations = () => {
+  const locations: ProjectLocations["locations"] = [{ id: "here", daemon_id: active.id, name: active.id }];
+  const at = (state: Availability) => [{ location_id: "here", state }];
+  const projects: ProjectLocations["projects"] = [
+    { id: "p1", name: "Alpha", slug: "alpha", locations: at("ready") },
+    { id: "p2", name: "Beta", slug: "beta", locations: at("failed") },
+    { id: "p3", name: "Gamma", slug: "gamma", locations: [] },
+  ];
+  return { data: { locations, projects }, isLoading: false, isRefreshing: false, error: null, errorKind: null, connectionId: "identity-a", refetch: vi.fn() };
+};
+
 describe("DaemonsPage", () => {
+  it("counts a location's ready projects and lists all of them in its inspector", async () => {
+    const user = userEvent.setup();
+    render(<DaemonsPage />);
+    expect(screen.getByTestId("daemon-row-projects-active-1")).toHaveTextContent("1/2 ready");
+    expect(screen.getByTestId("daemon-row-projects-pending-1")).toHaveTextContent("—");
+
+    await user.click(screen.getByTestId("daemon-row-active-1"));
+    const section = within(screen.getByTestId("daemon-projects"));
+    expect(section.getAllByRole("switch").map((control) => control.getAttribute("aria-label"))).toEqual([
+      "Alpha at active-1", "Beta at active-1", "Gamma at active-1",
+    ]);
+
+    await user.click(screen.getByTestId("daemon-row-pending-1"));
+    expect(screen.queryByTestId("daemon-projects")).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     m.fleet.mockReturnValue(mkFleet());
     m.detail.mockImplementation((id: string | null) => mkDetail(id === active.id ? active : id === pending.id ? pending : null));
     m.enrollment.mockReturnValue({ data: null, connectionId: "identity-a" });
+    m.projectLocations.mockReturnValue(mkProjectLocations());
     m.wsStatus.mockReturnValue("connected");
     m.mutations.mockReturnValue({
       createDaemon: m.create, renameDaemon: m.rename, setDaemonMaxConcurrency: m.setMax,

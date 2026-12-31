@@ -18,7 +18,7 @@ describe("daemon error and connection scope", () => {
 
   it("reads stale_connection from a CommandResultError cause", () => {
     const cause: DaemonCommandError = {
-      kind: "stale_connection",
+      code: "stale_connection",
       message: STALE_CONNECTION_MESSAGE,
     };
     const error = new CommandResultError(STALE_CONNECTION_MESSAGE, cause);

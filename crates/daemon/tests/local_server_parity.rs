@@ -17,6 +17,7 @@
 //!   clear_daemon_max_concurrency, unregister_daemon, rotate_daemon_credentials)
 //! - Auth enforcement and concrete specta TypeScript binding export
 
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -1489,6 +1490,91 @@ async fn pipeline_numbering_and_execution_rpcs_round_trip() {
     server.shutdown().await;
 }
 
+#[tokio::test]
+async fn project_locations_are_listed_and_changed_on_the_expected_connection_only() {
+    const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
+    const LOCATION: &str = "22222222-2222-4222-8222-222222222222";
+
+    let sacrum = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("query ListProjectLocations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "daemons": [{
+                "id": "44444444-4444-4444-8444-444444444444", "display_name": "studio",
+                "status": "active", "location_id": LOCATION,
+                "connection_status": "online", "last_seen_at": "2026-12-31T10:00:00Z",
+            }],
+            "projects": [{
+                "id": PROJECT, "name": "Alpha", "slug": "alpha",
+                "locations": [{
+                    "location_id": LOCATION, "enabled": true, "ready": false,
+                    "revision": null, "reported_at": "2026-12-31T10:00:00Z",
+                }],
+            }],
+        }})))
+        .mount(&sacrum)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("mutation SetProjectLocation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "errors": [{ "message": "Project or location unavailable" }]
+        })))
+        .expect(1)
+        .mount(&sacrum)
+        .await;
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let client = Arc::new(GraphqlClient::new(SacrumConfig::new(
+        sacrum.uri(),
+        "secret-token".to_string(),
+        PROJECT.to_string(),
+    )));
+    let current = client.connection_identity().to_string();
+    let (server, _state) = spawn_with_client(data_dir.path(), workspace.path(), Some(client)).await;
+    let http = reqwest::Client::new();
+
+    let list = |connection_id: &str| LocalServerRequest::ListProjectLocations {
+        connection_id: connection_id.to_string(),
+    };
+    let disable = |connection_id: &str| LocalServerRequest::SetProjectLocation {
+        connection_id: connection_id.to_string(),
+        project_id: PROJECT.parse().unwrap(),
+        location_id: LOCATION.parse().unwrap(),
+        enabled: false,
+    };
+
+    let listed = post_rpc(&http, &server, &list(&current)).await;
+    let LocalServerResponse::Ok { data } = listed else {
+        panic!("expected Ok, got {listed:?}");
+    };
+    assert_eq!(
+        serde_json::to_value(&data).unwrap()["value"]["project_locations"],
+        json!({
+            "locations": [{
+                "id": LOCATION, "daemon_id": "44444444-4444-4444-8444-444444444444",
+                "name": "studio",
+            }],
+            "projects": [{
+                "id": PROJECT, "name": "Alpha", "slug": "alpha",
+                "locations": [{ "location_id": LOCATION, "state": "failed" }],
+            }],
+        })
+    );
+
+    for (request, code) in [
+        (list("another"), "stale_connection"),
+        (disable("another"), "stale_connection"),
+        (disable(&current), "unknown_refusal"),
+    ] {
+        match post_rpc(&http, &server, &request).await {
+            LocalServerResponse::Error { error } => assert_eq!(error.code, code),
+            other => panic!("expected {code}, got {other:?}"),
+        }
+    }
+    server.shutdown().await;
+}
+
 #[test]
 fn exports_concrete_typescript_bindings_for_all_parity_types() {
     let ts = export_typescript_bindings().expect("specta TypeScript export");
@@ -1512,6 +1598,9 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type DaemonEnrollmentSnapshotDto",
         "export type DaemonMutationResultDto",
         "export type DaemonBootstrapResultDto",
+        "export type ProjectLocationsSnapshotDto",
+        "export type ProjectLocationMutationResultDto",
+        "export type Availability",
         "export type GateDraft",
         "export type RunLogPage",
         "export type TaskRunHistoryPage",

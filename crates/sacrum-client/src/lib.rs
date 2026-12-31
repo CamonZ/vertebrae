@@ -19,6 +19,7 @@ pub mod execution_service;
 mod hydration;
 pub mod notification_service;
 pub mod project;
+pub mod project_locations;
 pub mod queries;
 pub mod step_service;
 pub mod task_service;
@@ -42,6 +43,9 @@ pub use project::{
     CreateProjectRequest, ProjectListResponse, ProjectResponse, UpdateProjectRequest,
 };
 
+pub use project_locations::{
+    Availability, EnrolledLocation, LocatedProject, ProjectAtLocation, ProjectLocations,
+};
 pub use task_service::TaskCheckout;
 pub use workflow_service::{
     PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,

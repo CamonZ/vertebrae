@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands } from "./bindings";
+import { daemonErrorKind } from "./daemons/errors";
 import {
   localServerRpcResult,
   resetLocalServerClientForTests,
@@ -58,6 +59,19 @@ describe("local server error codes", () => {
     expect(thrown).toBeInstanceOf(CommandResultError);
     expect(thrown).toMatchObject({ message, cause: { code, message } });
   });
+
+  it.each(["ambiguous_transport", "locations_unsupported"] as const)(
+    "lets the daemons page recognise a real %s answer",
+    async (code) => {
+      mockRpcError({ code, message: "no" });
+
+      const thrown: unknown = await unwrapCommand(
+        commands.setProjectLocation("conn-1", "proj-1", "loc-1", true),
+      ).catch((error: unknown) => error);
+
+      expect(daemonErrorKind(thrown)).toBe(code);
+    },
+  );
 
   it("omits the code when the daemon sent none or could not be reached", async () => {
     mockRpcError({ message: "old daemon" });
