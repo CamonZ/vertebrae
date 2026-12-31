@@ -285,6 +285,14 @@ pub(super) async fn report_checkout(
         state.checkouts.last.insert(project_id.clone(), observation);
     }
 
+    let Some(report) = report else {
+        tracing::warn!(
+            project_id,
+            "Checkout report sequence exhausted; not reporting"
+        );
+        return None;
+    };
+
     match state.socket.send_daemon_event(REPORT_EVENT, report).await {
         Ok(_) => None,
         Err(error) => {

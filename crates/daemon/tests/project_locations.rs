@@ -729,6 +729,54 @@ async fn a_refused_report_neither_reconnects_nor_revives_the_old_membership() {
 }
 
 #[tokio::test]
+async fn sequences_grow_past_32_bits_and_stop_before_they_repeat() {
+    let sacrum = Sacrum::start().await;
+    let mut core = Core::boot(CORES[0], &sacrum).await;
+    let checkout = core.checkout("app");
+    core.configure(PROJECTS[0], Some(checkout.clone()));
+    let last_reported = |last: u64| {
+        sacrum.change(|state| {
+            state.set(CORES[0], PROJECTS[0], true);
+            let membership = state.memberships.get_mut(&key(CORES[0], PROJECTS[0]));
+            membership.unwrap().sequence = Some(last);
+        });
+    };
+
+    let above_u32 = u64::from(u32::MAX) + 1;
+    last_reported(above_u32);
+    sacrum.reconnect().await;
+    let accepted = sacrum.membership(core.id, PROJECTS[0]);
+    let revision = git(&checkout, &["rev-parse", "HEAD"]);
+    assert_eq!(accepted.sequence, Some(above_u32 + 1));
+    assert_eq!(accepted.observed, Some(Some(revision)));
+
+    last_reported(u64::MAX);
+    git(
+        &checkout,
+        &["commit", "-q", "--allow-empty", "-m", "unreported"],
+    );
+    sacrum.push(core.id, Push::Disconnect);
+    let exhausted = async {
+        while !core.log().contains("Checkout report sequence exhausted") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, exhausted)
+        .await
+        .expect("the daemon says why it does not report");
+
+    let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
+    sacrum.status(&step, "completed").await;
+    let kept = sacrum.membership(core.id, PROJECTS[0]);
+    assert_eq!(kept.sequence, Some(u64::MAX));
+    assert_eq!(kept.observed, accepted.observed);
+    sacrum.change(|state| {
+        assert!(state.refused.is_empty(), "{:?}", state.refused);
+        assert_eq!(state.connections[CORES[0]].0, 3, "no extra reconnect");
+    });
+}
+
+#[tokio::test]
 async fn a_sacrum_without_project_locations_keeps_dispatching() {
     let sacrum = Sacrum::start().await;
     sacrum.change(|state| state.without_locations = true);
