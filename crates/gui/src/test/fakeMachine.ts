@@ -1,6 +1,7 @@
 import type {
   AssetInstall,
   ComponentStatus,
+  EnrollmentCheck,
   InstallationStatus,
   InstallSelection,
   LocalBackendProgressEvent,
@@ -48,11 +49,19 @@ export interface FakeMachineState {
   staleTools: boolean;
   installError?: string;
   agents: { claude: boolean; codex: boolean };
-  backend: { url: string; token: boolean };
+  backend: { url: string; token: boolean; account?: string | undefined; offline?: boolean };
   runtimes: Record<RuntimeKind, boolean>;
   savedRuntime: RuntimeKind | null;
   assetsFail: boolean;
-  daemon: { endpoint: string | null; registrationError: string | null; statusError?: string; takenName?: boolean };
+  daemon: {
+    endpoint: string | null;
+    registrationError: string | null;
+    statusError?: string;
+    takenName?: boolean;
+    account?: string | undefined;
+    unlinked?: boolean;
+    backendLinks?: boolean;
+  };
   service: { loaded: boolean; worktree?: boolean; error?: string };
 }
 
@@ -131,12 +140,22 @@ export function createFakeMachine(state: FakeMachineState) {
 
   const registeredName = () => state.daemon.takenName ? `${COMPUTER_NAME} 2` : COMPUTER_NAME;
 
+  const check = (): EnrollmentCheck => {
+    if (!state.daemon.endpoint || state.backend.offline) return { result: "unverified" };
+    if (state.daemon.account !== state.backend.account) return { result: "other_account" };
+
+    const registered_name = registeredName();
+    return state.daemon.unlinked
+      ? { result: "unlinked", registered_name, can_link: state.daemon.backendLinks ?? true }
+      : { result: "verified", registered_name };
+  };
+
   const daemon = (): LocalDaemonStatus => ({
     enrollment: state.daemon.endpoint
       ? { state: "enrolled", daemon_id: FAKE_DAEMON_ID, endpoint: state.daemon.endpoint }
       : { state: "not_enrolled" },
+    check: check(),
     computer_name: COMPUTER_NAME,
-    registered_name: state.daemon.endpoint ? registeredName() : null,
   });
 
   const emit = (payload: LocalBackendProgressEvent) => { listeners.forEach((listener) => { listener({ payload }); }); };
@@ -153,7 +172,7 @@ export function createFakeMachine(state: FakeMachineState) {
     getSupportedLocalChatHarnesses: () => ok(catalog()),
     sacrumConfigStatus: () => ok(backend()),
     saveSacrumSettings: (url: string, token: string) => {
-      state.backend = { url, token: state.backend.token || token !== "" };
+      state.backend = { url, token: state.backend.token || token !== "", account: token || state.backend.account };
       return ok(backend());
     },
     localBackendRuntimes: () => ok({ saved_runtime: state.savedRuntime, options: runtimeOptions() }),
@@ -178,6 +197,8 @@ export function createFakeMachine(state: FakeMachineState) {
       if (state.daemon.registrationError) return fail(state.daemon.registrationError);
 
       state.daemon.endpoint = state.backend.url;
+      state.daemon.account = state.backend.account;
+      state.daemon.unlinked = false;
       return ok(daemon());
     },
     startLocalDaemonService: () => {

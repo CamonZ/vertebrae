@@ -459,6 +459,30 @@ export type DictationFailure = "microphone_denied" | "microphone_unavailable" | 
 export type DictationStartError = "busy" | "session_reused"
 export type DictationStatus = "starting" | "recording" | "transcribing" | "cancelled"
 export type DictationUpdate = { type: "status"; status: DictationStatus } | { type: "partial"; text: string } | { type: "final"; text: string } | { type: "error"; error: DictationFailure }
+/**
+ * What the connected account's backend says about this computer's enrollment.
+ */
+export type EnrollmentCheck = 
+/**
+ * Nothing is enrolled, or the backend did not answer.
+ */
+{ result: "unverified" } | 
+/**
+ * The connected account has no such daemon.
+ */
+{ result: "other_account" } | 
+/**
+ * The daemon is bound to another installation.
+ */
+{ result: "other_location" } | 
+/**
+ * The account's daemon, not bound to any installation.
+ */
+{ result: "unlinked"; registered_name: string; can_link: boolean } | 
+/**
+ * The account's daemon, bound to this installation.
+ */
+{ result: "verified"; registered_name: string }
 export type GuiUpdateChannelRelease = { currentVersion: string; version: string; date: string | null; body: string | null; rawJson: JsonValue; isUpdate: boolean }
 export type GuiUpdateChannelStatus = { channel: string; endpoint: string; available: boolean; release: GuiUpdateChannelRelease | null; error: string | null }
 /**
@@ -494,7 +518,7 @@ export type LocalBackendUpdateDiagnostic = { code: string; retryable: boolean; m
 export type LocalBackendUpdateRelease = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateResult = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateStatus = { management: string; configured: boolean; channel: string | null; current_version: string | null; current_build: string | null; current_image_ref: string | null; current_generated_at: string | null; latest: LocalBackendUpdateRelease | null; available: boolean; adoption_message: string | null; diagnostic: LocalBackendUpdateDiagnostic | null }
-export type LocalDaemonStatus = { enrollment: DaemonEnrollment; computer_name: string; registered_name: string | null }
+export type LocalDaemonStatus = { enrollment: DaemonEnrollment; check: EnrollmentCheck; computer_name: string }
 /**
  * An application or editor command that can open local source/text files.
  */

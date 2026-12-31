@@ -131,6 +131,74 @@ fn daemon_summary_serializes_without_secret_fields() {
 }
 
 #[tokio::test]
+async fn list_daemon_locations_tells_bound_daemons_from_unbound_ones() {
+    let server = MockServer::start().await;
+    let location = "55555555-5555-4555-8555-555555555555";
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("ListDaemonLocations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "daemons": [
+                { "id": DAEMON_ID, "display_name": "Farm bot", "location_id": location },
+                { "id": location, "display_name": "Older", "location_id": Value::Null }
+            ]}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let account = service(&server).list_daemon_locations().await.unwrap();
+    assert!(account.supports_locations);
+    let daemons = account.daemons;
+    assert_eq!(daemons[0].id.to_string(), DAEMON_ID);
+    assert_eq!(
+        daemons[0].location_id.map(|id| id.to_string()).as_deref(),
+        Some(location)
+    );
+    assert_eq!(daemons[1].display_name, "Older");
+    assert_eq!(daemons[1].location_id, None);
+}
+
+/// Answers the locations query with `error` and the names query with one daemon.
+async fn server_refusing_locations(error: &str, names_queries: u64) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(body_string_contains("ListDaemonLocations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "errors": [{ "message": error, "locations": [{ "line": 3, "column": 35 }] }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(body_string_contains("ListDaemonNames"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "daemons": [{ "id": DAEMON_ID, "display_name": "Farm bot" }] }
+        })))
+        .expect(names_queries)
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn a_backend_without_locations_still_lists_the_accounts_daemons() {
+    let error = r#"Cannot query field "location_id" on type "Daemon"."#;
+    let server = server_refusing_locations(error, 1).await;
+
+    let account = service(&server).list_daemon_locations().await.unwrap();
+    assert!(!account.supports_locations);
+    assert_eq!(account.daemons.len(), 1);
+    assert_eq!(account.daemons[0].id.to_string(), DAEMON_ID);
+    assert_eq!(account.daemons[0].location_id, None);
+}
+
+#[tokio::test]
+async fn other_errors_are_not_taken_for_a_backend_without_locations() {
+    let server = server_refusing_locations("internal error", 0).await;
+
+    assert!(service(&server).list_daemon_locations().await.is_err());
+}
+
+#[tokio::test]
 async fn list_fleet_maps_the_active_fleet_and_preserves_unknown_statuses() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

@@ -480,9 +480,12 @@ what `account_catalog::projection::classify` returns, raise `VIEW_VERSION` in
 #### Installation identity
 
 The table `installation_identity` in `local-chat.db` holds one UUID, under which
-Sacrum files this installation's chats. `LocalChatStore::open_installation` creates it
-when `vtb-daemon` starts, enrolled or not. Everything else only reads it with
-`installation_id`. Installing binaries does not touch it, and the database refuses
+Sacrum files this installation's chats. It is also the installation's *location*, to which
+[enrollment](SACRUM_CONFIG.md#location) binds the daemon.
+`LocalChatStore::open_installation` creates it when `vtb-daemon` starts, enrolled or not.
+Enrolling a location creates it earlier if needed (`ensure_installation_id`). Everything
+else only reads it, with `installation_id` or, without opening or migrating the store,
+`find_installation_id`. Installing binaries does not touch it, and the database refuses
 to change or delete it.
 
 - **Upgrade:** Releases before schema 12 kept the UUID in `chat-installation-id`. The
@@ -502,7 +505,8 @@ to change or delete it.
   `chat-installation-id`, `chat-catalog-*`, `local-chat-*`, `acp-transcripts`,
   `app-state.json` and `legacy-pre-cutover-snapshot`. The daemon then creates a new
   UUID and an empty chat store. The chats stay with the original, because their catalog
-  state belongs to its UUID.
+  state belongs to its UUID. Enroll the copy again: a copied `daemon.toml` still names
+  the original's daemon, and enrolling the copy gives it its own.
 - **Rollback:** An older daemon cannot open schema 12. After the rollback above it uses
   `chat-installation-id`, which an installation created on schema 12 does not have. To
   keep the UUID, write it to that file first:

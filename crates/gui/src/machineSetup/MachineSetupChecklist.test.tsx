@@ -212,6 +212,77 @@ describe("MachineSetupChecklist", () => {
     expect(machine.registerCalls()).toBe(2);
   });
 
+  it("registers again for each account that signs in to the same backend", async () => {
+    const machine = createFakeMachine(readyMachine());
+    world.machine = machine;
+    await renderChecklist();
+    expect(machine.registerCalls()).toBe(0);
+
+    const backend = within(row("backend"));
+    await userEvent.click(backend.getByRole("button", { expanded: false }));
+    for (const [calls, account] of ["account-b", "account-a", "account-b"].entries()) {
+      const token = backend.getByLabelText("API token");
+      await userEvent.clear(token);
+      await userEvent.type(token, account);
+      await userEvent.click(backend.getByRole("button", { name: "Connect" }));
+
+      await waitFor(() => { expect(machine.registerCalls()).toBe(calls + 1); });
+      await waitFor(() => { expect(rowState("daemon")).toHaveTextContent("Ready"); });
+      expect(machine.state.daemon.account).toBe(account);
+    }
+  });
+
+  it("does not call a registration ready while the backend cannot confirm it", async () => {
+    const machine = createFakeMachine({ ...readyMachine(), backend: { ...readyMachine().backend, offline: true } });
+    world.machine = machine;
+    await renderChecklist();
+
+    expect(rowState("daemon")).toHaveTextContent("Failed");
+    expect(row("daemon")).toHaveTextContent("Could not confirm this registration");
+    expect(row("daemon")).toHaveTextContent("Local chats keep working.");
+    expect(machine.registerCalls()).toBe(0);
+
+    machine.state.backend.offline = false;
+    await userEvent.click(within(row("daemon")).getByRole("button", { name: "Check again" }));
+    await waitFor(() => { expect(rowState("daemon")).toHaveTextContent("Ready"); });
+    expect(machine.registerCalls()).toBe(0);
+  });
+
+  it("links a registration from before locations only when asked", async () => {
+    const machine = createFakeMachine({
+      ...readyMachine(),
+      daemon: { endpoint: "http://localhost:4000", registrationError: null, unlinked: true },
+    });
+    world.machine = machine;
+    await renderChecklist();
+    expect(rowState("daemon")).toHaveTextContent("Ready");
+    expect(machine.registerCalls()).toBe(0);
+
+    const daemon = within(row("daemon"));
+    await userEvent.click(daemon.getByRole("button", { expanded: false }));
+    await userEvent.click(daemon.getByRole("button", { name: "Link this computer" }));
+
+    await waitFor(() => { expect(daemon.queryByRole("button", { name: "Link this computer" })).not.toBeInTheDocument(); });
+    expect(machine.registerCalls()).toBe(1);
+    expect(rowState("daemon")).toHaveTextContent("Ready");
+  });
+
+  it("is ready without offering a link on a backend that has no locations", async () => {
+    const machine = createFakeMachine({
+      ...readyMachine(),
+      daemon: { endpoint: "http://localhost:4000", registrationError: null, unlinked: true, backendLinks: false },
+    });
+    world.machine = machine;
+    await renderChecklist();
+    expect(rowState("daemon")).toHaveTextContent("Ready");
+    expect(machine.registerCalls()).toBe(0);
+
+    const daemon = within(row("daemon"));
+    await userEvent.click(daemon.getByRole("button", { expanded: false }));
+    expect(daemon.getByRole("button", { name: "Open daemons" })).toBeInTheDocument();
+    expect(daemon.queryByRole("button", { name: "Link this computer" })).not.toBeInTheDocument();
+  });
+
   it("keeps a failed daemon check until the user asks to check again", async () => {
     const statusError = "unrecognized subcommand 'enrollment-status'";
     const machine = createFakeMachine({ ...readyMachine(), daemon: { endpoint: null, registrationError: null, statusError } });

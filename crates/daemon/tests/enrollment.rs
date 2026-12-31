@@ -1,14 +1,22 @@
 #![cfg(unix)]
 
+#[path = "support/fake_sacrum.rs"]
+#[allow(dead_code, reason = "the registration unit tests inject its faults")]
+mod fake_sacrum;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
+use vertebrae_installer::daemon_control::{DaemonEnrollment, EnrollmentCheck};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
 };
+
+use fake_sacrum::FakeSacrum;
+use vertebrae_daemon::registration::RegisteredDaemon;
 
 const FIRST_ID: &str = "33333333-3333-3333-3333-333333333333";
 const SECOND_ID: &str = "44444444-4444-4444-4444-444444444444";
@@ -405,75 +413,24 @@ async fn enroll_replace_existing_succeeds_for_active_and_retired_different_daemo
     server.verify().await;
 }
 
-#[tokio::test]
-async fn json_cli_subcommands_emit_clean_stdout_with_info_logging() {
-    use wiremock::matchers::{body_string_contains, path};
+fn sign_in(home: &Path, sacrum: &FakeSacrum, account: &str) {
+    let directory = config_dir(home);
+    std::fs::create_dir_all(&directory).unwrap();
+    let config = format!(
+        "[sacrum]\nurl = \"{}\"\ntoken = \"{account}\"\n",
+        sacrum.url()
+    );
+    std::fs::write(directory.join("config.toml"), config).unwrap();
+}
 
-    let home = tempfile::tempdir().unwrap();
-    let dir = config_dir(home.path());
-    std::fs::create_dir_all(&dir).unwrap();
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("createDaemon"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "data": { "createDaemon": {
-                "daemon": {
-                    "id": FIRST_ID,
-                    "status": "pending",
-                    "name": "Test Box",
-                    "display_name": "Test Box",
-                    "inserted_at": "2026-09-05T10:00:00Z",
-                    "updated_at": "2026-09-05T10:00:00Z"
-                },
-                "enrollment_token": "one-time-token",
-                "expires_at": "2026-09-05T12:00:00Z"
-            }}
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/api/daemon/exchange"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "daemon_id": FIRST_ID,
-            "access_token": "access-tok",
-            "access_token_expires_at": "2099-01-01T00:00:00Z",
-            "refresh_token": "refresh-tok",
-            "refresh_token_expires_at": "2099-01-01T00:00:00Z"
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("GetDaemon"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "data": { "daemon": {
-                "id": FIRST_ID,
-                "status": "online",
-                "name": "Test Box",
-                "display_name": "Test Box",
-                "inserted_at": "2026-09-05T10:00:00Z",
-                "updated_at": "2026-09-05T10:00:00Z"
-            }}
-        })))
-        .mount(&server)
-        .await;
-
-    std::fs::write(
-        dir.join("config.toml"),
-        format!(
-            "[sacrum]\nurl = \"{}\"\ntoken = \"account-token\"\n",
-            server.uri()
-        ),
-    )
-    .unwrap();
-
-    // 1. register with RUST_LOG=info must emit pure JSON on stdout.
-    let reg_out = Command::new(installed_daemon(home.path()))
-        .args(["register", "--computer", "Test Box"])
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("config"))
+/// Run a subcommand of the installed daemon, which must print only JSON even
+/// while it logs.
+async fn json_command<T: serde::de::DeserializeOwned>(home: &Path, args: &[&str]) -> T {
+    let output = Command::new(installed_daemon(home))
+        .args(args)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
         .env_remove("VTB_TOKEN")
         .env_remove("VTB_URL")
         .env("RUST_LOG", "info")
@@ -481,52 +438,136 @@ async fn json_cli_subcommands_emit_clean_stdout_with_info_logging() {
         .await
         .unwrap();
     assert!(
-        reg_out.status.success(),
-        "register failed: {}",
-        String::from_utf8_lossy(&reg_out.stderr)
+        output.status.success(),
+        "{args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    let registered: vertebrae_installer::daemon_control::RegisteredDaemon =
-        serde_json::from_slice(&reg_out.stdout).unwrap_or_else(|e| {
-            panic!(
-                "register stdout must be clean JSON ({e}): {:?}",
-                String::from_utf8_lossy(&reg_out.stdout)
-            )
-        });
-    assert_eq!(registered.daemon_id, FIRST_ID);
-    assert_eq!(registered.display_name, "Test Box");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        panic!("{args:?} must print only JSON ({error}): {stdout:?}")
+    })
+}
 
-    // 2. enrollment-status with RUST_LOG=info must emit pure JSON on stdout.
-    let status_out = Command::new(installed_daemon(home.path()))
-        .arg("enrollment-status")
+#[tokio::test]
+async fn a_headless_machine_registers_and_returns_to_each_accounts_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let sacrum = FakeSacrum::start().await;
+    let mut registered = Vec::new();
+
+    for (account, replace) in [
+        ("account-a", false),
+        ("account-b", true),
+        ("account-a", true),
+    ] {
+        sign_in(home.path(), &sacrum, account);
+        let mut args = vec!["register", "--computer", "Test Box"];
+        args.extend(replace.then_some("--replace-existing"));
+        let daemon: RegisteredDaemon = json_command(home.path(), &args).await;
+        assert_eq!(daemon.display_name, "Test Box");
+        assert_eq!(sacrum.daemons(account).len(), 1);
+
+        let status: DaemonEnrollment = json_command(home.path(), &["enrollment-status"]).await;
+        let enrolled = DaemonEnrollment::Enrolled {
+            daemon_id: daemon.daemon_id.clone(),
+            endpoint: sacrum.url(),
+        };
+        assert_eq!(status, enrolled);
+        registered.push(daemon);
+    }
+
+    assert_eq!(registered[0], registered[2]);
+    assert_eq!(registered[0].location_id, registered[1].location_id);
+    assert_ne!(registered[0].daemon_id, registered[1].daemon_id);
+
+    let checked = ["registered-name", "--daemon-id", &registered[0].daemon_id];
+    let verified: serde_json::Value = json_command(home.path(), &checked).await;
+    assert_eq!(
+        verified,
+        serde_json::json!({ "result": "verified", "registered_name": "Test Box" })
+    );
+    sign_in(home.path(), &sacrum, "account-b");
+    let check: EnrollmentCheck = json_command(home.path(), &checked).await;
+    assert_eq!(check, EnrollmentCheck::OtherAccount);
+}
+
+#[tokio::test]
+async fn registering_over_an_enrollment_needs_replace_existing_and_leaves_it_working() {
+    let home = tempfile::tempdir().unwrap();
+    let sacrum = FakeSacrum::start().await;
+    sign_in(home.path(), &sacrum, "account-a");
+    let register = ["register", "--computer", "Test Box"];
+    let _: RegisteredDaemon = json_command(home.path(), &register).await;
+    let before = sacrum.daemons("account-a");
+
+    let output = Command::new(installed_daemon(home.path()))
+        .args(register)
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
-        .env_remove("VTB_TOKEN")
-        .env_remove("VTB_URL")
-        .env("RUST_LOG", "info")
+        .env("XDG_DATA_HOME", home.path().join("data"))
         .output()
         .await
         .unwrap();
-    assert!(status_out.status.success());
-    let status: vertebrae_installer::daemon_control::DaemonEnrollment =
-        serde_json::from_slice(&status_out.stdout).expect("enrollment-status stdout JSON");
-    assert!(matches!(
-        status,
-        vertebrae_installer::daemon_control::DaemonEnrollment::Enrolled { .. }
-    ));
 
-    // 3. registered-name with RUST_LOG=info must emit pure JSON on stdout.
-    let name_out = Command::new(installed_daemon(home.path()))
-        .args(["registered-name", "--daemon-id", FIRST_ID])
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("config"))
-        .env_remove("VTB_TOKEN")
-        .env_remove("VTB_URL")
-        .env("RUST_LOG", "info")
-        .output()
-        .await
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("already enrolled"));
+    assert_eq!(sacrum.daemons("account-a"), before);
+}
+
+async fn enroll_with_token(
+    home: &Path,
+    sacrum: &FakeSacrum,
+    (id, token): (uuid::Uuid, String),
+    options: &[&str],
+) -> std::process::Output {
+    let mut child = Command::new(installed_daemon(home))
+        .args(["enroll", "--endpoint", &sacrum.url(), "--token-stdin"])
+        .args(["--daemon-id", &id.to_string()])
+        .args(options)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
         .unwrap();
-    assert!(name_out.status.success());
-    let name_json: serde_json::Value =
-        serde_json::from_slice(&name_out.stdout).expect("registered-name stdout JSON");
-    assert_eq!(name_json["registered_name"], "Test Box");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(token.as_bytes()).await.unwrap();
+    drop(stdin);
+    child.wait_with_output().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_token_enrollment_binds_the_location_only_when_asked() {
+    let home = tempfile::tempdir().unwrap();
+    let sacrum = FakeSacrum::start().await;
+    let account = "account-a";
+
+    let unbound = sacrum.issue(account, "Unbound");
+    let output = enroll_with_token(home.path(), &sacrum, unbound, &[]).await;
+    assert!(output.status.success());
+    assert_eq!(sacrum.daemons(account)[0].location, None);
+
+    let bind = ["--replace-existing", "--bind-location"];
+    let bound = sacrum.issue(account, "Bound");
+    let output = enroll_with_token(home.path(), &sacrum, bound, &bind).await;
+    assert!(output.status.success());
+    let location = sacrum.daemons(account)[1].location.expect("bound");
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&location.to_string()));
+
+    // The location has a daemon, so another one cannot take it.
+    let saved = std::fs::read(config_dir(home.path()).join("daemon.toml")).unwrap();
+    let rival = sacrum.issue(account, "Rival");
+    let secret = rival.1.clone();
+    let output = enroll_with_token(home.path(), &sacrum, rival, &bind).await;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(&location.to_string()), "{stderr}");
+    assert!(!stderr.contains(&secret));
+    assert_eq!(sacrum.daemons(account)[2].location, None);
+    assert_eq!(
+        std::fs::read(config_dir(home.path()).join("daemon.toml")).unwrap(),
+        saved
+    );
 }

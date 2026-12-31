@@ -80,7 +80,7 @@ function PickProjectEmptyState() {
   );
 }
 
-export function MachineGuard({ children }: { children: ReactNode }) {
+function SetupGate({ children }: { children: ReactNode }) {
   const readiness = useMachineReadiness();
   const [holdingForcedRun, setHoldingForcedRun] = useState(forcedFirstRun.holding);
   const [settingUp, setSettingUp] = useState(false);
@@ -96,6 +96,17 @@ export function MachineGuard({ children }: { children: ReactNode }) {
   }
 
   return <>{children}</>;
+}
+
+// `staysOpen` is for a page that has the setup checklist itself: once open, it stays
+// open while this computer is set up again, for example for another account.
+export function MachineGuard({ children, staysOpen = false }: { children: ReactNode; staysOpen?: boolean }) {
+  const readiness = useMachineReadiness();
+  const [opened, setOpened] = useState(false);
+
+  if (staysOpen && readiness === "ready" && !opened && !forcedFirstRun.holding) setOpened(true);
+
+  return opened ? <>{children}</> : <SetupGate>{children}</SetupGate>;
 }
 
 function NoProjectPrompt() {

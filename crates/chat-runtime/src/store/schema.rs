@@ -9,7 +9,7 @@ use super::types::StoreError;
 /// Current SQLite schema version for `local-chat.db`.
 pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const WAL_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 const SCHEMA_V1: &str = r#"

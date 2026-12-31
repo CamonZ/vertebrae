@@ -15,7 +15,7 @@ use vertebrae_installer::{
 use crate::commands::CommandError;
 
 pub use vertebrae_installer::daemon_control::{
-    worktree_directory, DaemonEnrollment, LocalDaemonStatus, LocalServerConnection,
+    worktree_directory, DaemonEnrollment, EnrollmentCheck, LocalDaemonStatus, LocalServerConnection,
 };
 
 const TARGET_TRIPLE: &str = env!("TAURI_ENV_TARGET_TRIPLE");
@@ -49,17 +49,8 @@ pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
 #[specta::specta]
 pub async fn local_daemon_status() -> Result<LocalDaemonStatus, CommandError> {
     run_blocking(|| {
-        let mut status = daemon_control::read_daemon_status(
-            TARGET_TRIPLE,
-            whoami::devicename().unwrap_or_default(),
-        )
-        .map_err(failure)?;
-        if let DaemonEnrollment::Enrolled { daemon_id, .. } = &status.enrollment {
-            if let Ok(binary) = daemon_control::resolve_daemon_binary(TARGET_TRIPLE, false) {
-                status.registered_name = daemon_control::registered_name(&binary, daemon_id);
-            }
-        }
-        Ok(status)
+        daemon_control::read_daemon_status(TARGET_TRIPLE, whoami::devicename().unwrap_or_default())
+            .map_err(failure)
     })
     .await
 }
@@ -87,11 +78,15 @@ pub async fn register_local_daemon() -> Result<LocalDaemonStatus, CommandError> 
         let registered = daemon_control::register_daemon(&binary, &computer, replace_existing)
             .map_err(failure)?;
         let _ = daemon_control::start_daemon_service(&worktree_script(), &binary, &SERVICE_CHANGE);
-        let status =
-            daemon_control::read_daemon_status(TARGET_TRIPLE, computer).map_err(failure)?;
         Ok(LocalDaemonStatus {
-            registered_name: Some(registered.display_name),
-            ..status
+            enrollment: DaemonEnrollment::Enrolled {
+                daemon_id: registered.daemon_id,
+                endpoint: registered.endpoint,
+            },
+            check: EnrollmentCheck::Verified {
+                registered_name: registered.display_name,
+            },
+            computer_name: computer,
         })
     })
     .await
@@ -228,6 +223,33 @@ mod tests {
                 endpoint: "http://127.0.0.1:4400".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn an_enrollment_is_verified_only_by_a_daemon_that_says_so() {
+        let verified = EnrollmentCheck::Verified {
+            registered_name: "Studio".to_string(),
+        };
+        for (script, expected) in [
+            (
+                r#"echo '{"result":"verified","registered_name":"Studio"}'"#,
+                verified,
+            ),
+            (
+                r#"echo '{"result":"other_account"}'"#,
+                EnrollmentCheck::OtherAccount,
+            ),
+            // Releases before locations only report the name.
+            (
+                r#"echo '{"registered_name":"Studio"}'"#,
+                EnrollmentCheck::Unverified,
+            ),
+            ("exit 1", EnrollmentCheck::Unverified),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = fake_daemon(dir.path(), script);
+            assert_eq!(daemon_control::check_enrollment(&binary, "d-1"), expected);
+        }
     }
 
     #[test]
