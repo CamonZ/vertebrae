@@ -18,6 +18,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use uuid::Uuid;
 use vertebrae_installer::daemon_control::{self, DaemonEnrollment};
+use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_sacrum_client::ProjectSection;
 
 #[path = "support/fake_sacrum.rs"]
 #[allow(dead_code, reason = "the registration unit tests inject its faults")]
@@ -371,11 +373,21 @@ impl Checkout {
             self.home.join("config/vertebrae")
         };
         std::fs::create_dir_all(&directory).unwrap();
-        let config = format!(
-            "[sacrum]\nurl = {:?}\ntoken = {account:?}\n[projects.app]\nid = {PROJECT:?}\npath = {:?}\n",
-            sacrum.url, self.project
-        );
-        std::fs::write(directory.join("config.toml"), config).unwrap();
+        let config = directory.join("config.toml");
+        std::fs::write(
+            &config,
+            format!("[sacrum]\nurl = {:?}\ntoken = {account:?}\n", sacrum.url),
+        )
+        .unwrap();
+
+        let checkout = ProjectSection {
+            id: PROJECT.into(),
+            path: self.project.to_str().unwrap().into(),
+        };
+        ProjectRegistry::in_data_dir(&self.data())
+            .with_config(&config)
+            .register("app", &checkout)
+            .unwrap();
     }
 
     fn command(&self, program: &Path) -> Command {

@@ -27,6 +27,7 @@ uuid = { version = "1.0", features = ["v4", "serde"] }
 vertebrae-chat-runtime = { path = "../chat-runtime" }
 vertebrae-core = { path = "../core" }
 vertebrae-harness = { path = "../harness" }
+vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
 vertebrae-syntax = { path = "../syntax" }
 vertebrae-worktree-changes = { path = "../worktree-changes" }

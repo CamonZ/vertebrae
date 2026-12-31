@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{RwLock, broadcast, watch};
 use vertebrae_chat_runtime::PathAuthorizer;
-use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig, load_config_file};
+use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_sacrum_client::{GraphqlClient, Projects, SacrumConfig, load_config_file};
 use vertebrae_sacrum_realtime::RealtimeUpdate;
 
 use crate::host::{LocalHost, WorkflowHostState};
@@ -101,12 +102,23 @@ impl LocalServerState {
         self.review_event_tx.subscribe()
     }
 
+    /// The projects registered with the daemon behind this server.
+    pub(super) fn project_registry(&self) -> Result<ProjectRegistry, ApiError> {
+        Ok(ProjectRegistry::in_data_dir(&chat::data_root(self)?))
+    }
+
+    pub(super) fn projects(&self) -> Result<Projects, ApiError> {
+        self.project_registry()?
+            .projects()
+            .map_err(|error| ApiError::internal(error.to_string()))
+    }
+
     /// Reload the Sacrum `GraphqlClient` from `load_config_file()`.
     ///
     /// Returns `true` when a client was built from a non-empty URL and token,
     /// or `false` when Sacrum credentials are not configured yet.
     pub async fn reload_sacrum_client(&self, project_id: Option<&str>) -> bool {
-        let Ok(config) = load_config_file() else {
+        let (Ok(config), Ok(projects)) = (load_config_file(), self.projects()) else {
             return false;
         };
         let base_url = std::env::var("VTB_URL")
@@ -131,21 +143,14 @@ impl LocalServerState {
             .filter(|id| !id.is_empty())
             .map(ToOwned::to_owned)
             .or(existing_project_id)
-            .or_else(|| {
-                config
-                    .projects
-                    .values()
-                    .next()
-                    .map(|section| section.id.clone())
-            })
+            .or_else(|| projects.values().next().map(|project| project.id.clone()))
             .unwrap_or_default();
 
         if !effective_project_id.is_empty() {
-            let matched_path = config
-                .projects
+            let matched_path = projects
                 .values()
-                .find(|section| section.id == effective_project_id)
-                .map(|section| section.path.clone());
+                .find(|project| project.id == effective_project_id)
+                .map(|project| project.path.clone());
             *self.active_project_id.write().await = Some(effective_project_id.clone());
             if let Some(path) = matched_path {
                 *self.active_project_path.write().await = Some(path);
@@ -332,13 +337,13 @@ async fn dispatch_inner(
             worktree_path,
         } => Ok(chat_association::resolve_chat_checkout(project_root, worktree_path).await),
         LocalServerRequest::GetMainChatWorktree { project_root } => {
-            Ok(chat_association::get_main_chat_worktree(project_root).await)
+            chat_association::get_main_chat_worktree(state, project_root).await
         }
         LocalServerRequest::ResolveChatAssociation { input } => {
-            chat_association::resolve_chat_association(input).await
+            chat_association::resolve_chat_association(state, input).await
         }
         LocalServerRequest::ResolveChatAssociationEntity { project_root, id } => {
-            chat_association::resolve_chat_association_entity(project_root, id).await
+            chat_association::resolve_chat_association_entity(state, project_root, id).await
         }
         LocalServerRequest::ChatCommand { command } => chat::handle_command(state, *command).await,
         LocalServerRequest::ChatQuerySnapshot { query } => {
@@ -538,7 +543,7 @@ async fn dispatch_inner(
             numbering,
         } => projects::initialize_project(state, &path, name, numbering).await,
         LocalServerRequest::CheckProjectName { path, name } => {
-            projects::check_project_name(&path, &name)
+            projects::check_project_name(state, &path, &name)
         }
         LocalServerRequest::ListBackendProjects => projects::list_backend_projects(state).await,
         LocalServerRequest::GetProjectNumbering { project_id } => {

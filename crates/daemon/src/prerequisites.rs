@@ -22,7 +22,7 @@ pub(crate) enum UnmetPrerequisite {
     #[error("Provider resolution failed: {0}")]
     Provider(String),
     #[error(
-        "The project checkout configured on this location does not exist. Restore it or update the project path in config.toml."
+        "The project checkout configured on this location does not exist. Restore it or register another with `vtb checkout add`."
     )]
     ProjectCheckout,
     #[error("The worktree assigned to this task does not exist on this location.")]

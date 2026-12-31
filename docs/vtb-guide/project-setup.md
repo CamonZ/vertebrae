@@ -9,8 +9,8 @@ vtb init [OPTIONS]
 ```
 
 The command has no positional arguments or aliases. It registers the current
-directory as a Sacrum project, writes the client configuration, and copies the
-embedded command skills into the project. See
+directory as the checkout of a Sacrum project, writes the client configuration, and
+copies the embedded command skills into the project. See
 [Sacrum Config](../SACRUM_CONFIG.md) for the current config format and
 environment overrides.
 
@@ -53,6 +53,21 @@ With `--json`, successful output is a JSON object containing `config_path`,
 `project_slug`, `project_id`, `project_name`, `skills_copied`,
 `skills_target`, and `project_created`. `skills_target` reports the resolved
 directory used for the copy.
+
+### Checkouts
+
+`vtb checkout` lists, registers and forgets the checkouts of this machine. It needs
+neither Sacrum nor a running daemon:
+
+```bash
+vtb checkout list
+vtb checkout add <slug> <project-id> [path]  # path defaults to the current directory
+vtb checkout remove <slug>
+```
+
+`add` takes the full project ID and moves a slug that is already registered. `remove`
+leaves the files alone. See
+[Project checkouts](../SACRUM_CONFIG.md#project-checkouts) for where they are kept.
 
 ---
 

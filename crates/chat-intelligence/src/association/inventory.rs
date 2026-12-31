@@ -4,7 +4,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use vertebrae_sacrum_client::VertebraeConfigFile;
+use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_sacrum_client::{Projects, VertebraeConfigFile};
 use vertebrae_worktree_changes::git;
 
 pub(super) struct Scope {
@@ -183,22 +184,22 @@ fn primary_repositories(
     Ok(repositories)
 }
 
-pub(super) fn main_chat_worktree(root: &str) -> Option<AssociationWorktree> {
+pub(super) fn main_chat_worktree(
+    projects: &ProjectRegistry,
+    root: &str,
+) -> Option<AssociationWorktree> {
     let root = std::fs::canonicalize(root).ok()?;
     if git::repository(&root).is_ok() {
         return main_checkout(&root);
     }
-    container_main_worktree(&root, &vertebrae_sacrum_client::load_config_file().ok()?)
+    container_main_worktree(&root, &projects.projects().ok()?)
 }
 
 /// A project container has a default only when it owns a single main checkout.
 /// Every new chat waits for this, so it never lists worktrees: that starts Git
 /// once per repository, which takes seconds in a large container.
-fn container_main_worktree(
-    root: &Path,
-    config: &VertebraeConfigFile,
-) -> Option<AssociationWorktree> {
-    let registered = registered_projects(config);
+fn container_main_worktree(root: &Path, projects: &Projects) -> Option<AssociationWorktree> {
+    let registered = registered_projects(projects);
     if !registered.iter().any(|(_, path)| path == root) {
         return None;
     }
@@ -217,9 +218,8 @@ fn main_checkout(checkout: &Path) -> Option<AssociationWorktree> {
     })
 }
 
-fn registered_projects(config: &VertebraeConfigFile) -> Vec<(String, PathBuf)> {
-    config
-        .projects
+fn registered_projects(projects: &Projects) -> Vec<(String, PathBuf)> {
+    projects
         .iter()
         .filter_map(|(slug, project)| {
             std::fs::canonicalize(&project.path)
@@ -347,19 +347,23 @@ pub(super) fn resolve_checkout(
 
 /// Resolve the conversation against registered project containers and their
 /// actual Git worktrees. More-specific registrations own their own repositories.
-pub(super) fn scope(root: &str) -> Result<Scope, IntelligenceError> {
+pub(super) fn scope(projects: &ProjectRegistry, root: &str) -> Result<Scope, IntelligenceError> {
     let root = std::fs::canonicalize(root)
         .map_err(|_| invalid("Conversation workspace is unavailable."))?;
     let config = vertebrae_sacrum_client::load_config_file()
         .map_err(|_| invalid("Could not read shared settings."))?;
-    scope_with_config(root, config)
+    let projects = projects
+        .projects()
+        .map_err(|_| invalid("Could not read the registered projects."))?;
+    scope_among(root, &projects, config)
 }
 
-fn scope_with_config(
+fn scope_among(
     root: PathBuf,
+    projects: &Projects,
     config: VertebraeConfigFile,
 ) -> Result<Scope, IntelligenceError> {
-    let mut registered = registered_projects(&config);
+    let mut registered = registered_projects(projects);
     registered.sort_by_key(|(_, path)| {
         (
             !root.starts_with(path),
@@ -595,7 +599,8 @@ mod tests {
         git(&["init", "-b", "trunk"]);
         git(&["commit", "--allow-empty", "-m", "fixture"]);
         git(&["worktree", "add", "-b", "feature", other.to_str().unwrap()]);
-        let main = main_chat_worktree(other.to_str().unwrap()).expect("main checkout");
+        let registry = ProjectRegistry::in_data_dir(dir.path());
+        let main = main_chat_worktree(&registry, other.to_str().unwrap()).expect("main checkout");
         assert_eq!(Path::new(&main.path), std::fs::canonicalize(&repo).unwrap());
         assert_eq!(main.branch.as_deref(), Some("trunk"));
         let all = worktrees(&repo, Instant::now() + GIT_TIMEOUT).unwrap();
@@ -674,8 +679,8 @@ mod tests {
         std::fs::canonicalize(path).unwrap()
     }
 
-    fn register(config: &mut VertebraeConfigFile, slug: &str, path: &Path) {
-        config.projects.insert(
+    fn register(projects: &mut Projects, slug: &str, path: &Path) {
+        projects.insert(
             slug.into(),
             vertebrae_sacrum_client::ProjectSection {
                 id: "unused-in-inventory-test".into(),
@@ -688,8 +693,8 @@ mod tests {
     fn container_default_is_its_only_primary_checkout() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let mut config = VertebraeConfigFile::default();
-        let default_of = |config: &VertebraeConfigFile| container_main_worktree(&root, config);
+        let mut projects = Projects::default();
+        let default_of = |projects: &Projects| container_main_worktree(&root, projects);
 
         let repo = fixture_repo(&root.join("app"));
         fixture_git(&repo, &["checkout", "-b", "trunk"]);
@@ -701,34 +706,34 @@ mod tests {
         });
 
         // A folder no project is registered at has no default.
-        assert_eq!(default_of(&config), None);
-        register(&mut config, "container", &root);
+        assert_eq!(default_of(&projects), None);
+        register(&mut projects, "container", &root);
         // The linked checkout beside it is not a second repository.
-        assert_eq!(default_of(&config), only);
+        assert_eq!(default_of(&projects), only);
         fixture_git(&repo, &["checkout", "--detach"]);
-        assert_eq!(default_of(&config).unwrap().branch, None);
+        assert_eq!(default_of(&projects).unwrap().branch, None);
         fixture_git(&repo, &["checkout", "trunk"]);
 
         // A second repository leaves no default, unless it is another project's.
         let other = fixture_repo(&root.join("other"));
-        assert_eq!(default_of(&config), None);
-        register(&mut config, "other", &other);
-        assert_eq!(default_of(&config), only);
+        assert_eq!(default_of(&projects), None);
+        register(&mut projects, "other", &other);
+        assert_eq!(default_of(&projects), only);
     }
 
     #[test]
     fn container_with_unreadable_repositories_has_no_default() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let mut config = VertebraeConfigFile::default();
-        register(&mut config, "container", &root);
+        let mut projects = Projects::default();
+        register(&mut projects, "container", &root);
 
-        assert_eq!(container_main_worktree(&root, &config), None);
+        assert_eq!(container_main_worktree(&root, &projects), None);
         std::fs::create_dir_all(root.join("broken/.git")).unwrap();
-        assert_eq!(container_main_worktree(&root, &config), None);
+        assert_eq!(container_main_worktree(&root, &projects), None);
         // A repository Git cannot read still counts, so the choice stays open.
         fixture_repo(&root.join("app"));
-        assert_eq!(container_main_worktree(&root, &config), None);
+        assert_eq!(container_main_worktree(&root, &projects), None);
     }
 
     #[test]
@@ -824,9 +829,9 @@ mod tests {
         let root = std::fs::canonicalize(temp.path()).unwrap();
         let repo = fixture_repo(&root.join("market_processor"));
         let other_repo = fixture_repo(&root.join("trade_gym"));
-        let mut config = VertebraeConfigFile::default();
-        register(&mut config, "tradebananas", &root);
-        let before = scope_with_config(root.clone(), config.clone()).unwrap();
+        let mut projects = Projects::default();
+        register(&mut projects, "tradebananas", &root);
+        let before = scope_among(root.clone(), &projects, VertebraeConfigFile::default()).unwrap();
         assert_eq!(before.project, "tradebananas");
         assert_eq!(before.root, root);
         assert_eq!(before.worktrees.len(), 2);
@@ -845,7 +850,7 @@ mod tests {
                 created.to_str().unwrap(),
             ],
         );
-        let after = scope_with_config(root.clone(), config.clone()).unwrap();
+        let after = scope_among(root.clone(), &projects, VertebraeConfigFile::default()).unwrap();
         let touched = observed_worktrees(
             &serde_json::json!({"cwd": created, "cmd": "cargo test"}).to_string(),
             &after.root,
@@ -855,7 +860,8 @@ mod tests {
         assert_eq!(Path::new(&touched[0].path), created);
         assert_eq!(touched[0].branch.as_deref(), Some("fix/f6f6bf5e"));
         assert!(!before.worktrees.contains(&touched[0]));
-        let from_worktree = scope_with_config(created, config).unwrap();
+        let from_worktree =
+            scope_among(created, &projects, VertebraeConfigFile::default()).unwrap();
         assert_eq!(from_worktree.project, "tradebananas");
         assert!(from_worktree.owns_cache_root(&root));
         assert_eq!(from_worktree.worktrees, after.worktrees);
@@ -873,19 +879,23 @@ mod tests {
             &["worktree", "add", "-b", "foreign", linked.to_str().unwrap()],
         );
         let root = std::fs::canonicalize(root).unwrap();
-        let mut config = VertebraeConfigFile::default();
-        register(&mut config, "container", &root);
-        register(&mut config, "foreign", &foreign);
-        let scope = scope_with_config(root.clone(), config.clone()).unwrap();
+        let mut projects = Projects::default();
+        register(&mut projects, "container", &root);
+        register(&mut projects, "foreign", &foreign);
+        let scope = scope_among(root.clone(), &projects, VertebraeConfigFile::default()).unwrap();
         assert_eq!(scope.worktrees.len(), 1);
         assert_eq!(Path::new(&scope.worktrees[0].path), owned);
         assert!(!scope.owns_cache_root(&foreign));
         assert!(!scope.owns_cache_root(&linked));
         assert!(observed_worktrees(linked.to_str().unwrap(), &root, &scope.worktrees).is_empty());
         assert_eq!(
-            scope_with_config(std::fs::canonicalize(linked).unwrap(), config)
-                .unwrap()
-                .project,
+            scope_among(
+                std::fs::canonicalize(linked).unwrap(),
+                &projects,
+                VertebraeConfigFile::default()
+            )
+            .unwrap()
+            .project,
             "foreign"
         );
     }
@@ -895,14 +905,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(temp.path()).unwrap();
         let child = fixture_repo(&root.join("child"));
-        let mut config = VertebraeConfigFile::default();
-        register(&mut config, "parent", &root);
-        register(&mut config, "child", &child);
-        let parent = scope_with_config(root.clone(), config.clone()).unwrap();
+        let mut projects = Projects::default();
+        register(&mut projects, "parent", &root);
+        register(&mut projects, "child", &child);
+        let parent = scope_among(root.clone(), &projects, VertebraeConfigFile::default()).unwrap();
         assert!(parent.worktrees.is_empty());
         assert!(parent.owns_cache_root(&root));
         assert!(!parent.owns_cache_root(&child));
-        let scope = scope_with_config(child.clone(), config).unwrap();
+        let scope = scope_among(child.clone(), &projects, VertebraeConfigFile::default()).unwrap();
         assert_eq!(scope.project, "child");
         assert!(scope.owns_cache_root(&child));
         assert!(!scope.owns_cache_root(&root));
@@ -917,13 +927,13 @@ mod tests {
         let root = std::fs::canonicalize(root).unwrap();
         let foreign = fixture_repo(&temp.path().join("foreign"));
         std::os::unix::fs::symlink(&foreign, root.join("alias")).unwrap();
-        let mut config = VertebraeConfigFile::default();
-        register(&mut config, "container", &root);
-        assert!(scope_with_config(root, config.clone())
+        let mut projects = Projects::default();
+        register(&mut projects, "container", &root);
+        assert!(scope_among(root, &projects, VertebraeConfigFile::default())
             .unwrap()
             .worktrees
             .is_empty());
-        assert!(scope_with_config(foreign, config).is_err());
+        assert!(scope_among(foreign, &projects, VertebraeConfigFile::default()).is_err());
     }
 
     #[test]
@@ -933,8 +943,8 @@ mod tests {
         for index in 0..=DIRECTORY_ENTRY_LIMIT {
             std::fs::write(root.join(index.to_string()), "").unwrap();
         }
-        let mut config = VertebraeConfigFile::default();
-        register(&mut config, "container", &root);
-        assert!(scope_with_config(root, config).is_err());
+        let mut projects = Projects::default();
+        register(&mut projects, "container", &root);
+        assert!(scope_among(root, &projects, VertebraeConfigFile::default()).is_err());
     }
 }

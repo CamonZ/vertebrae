@@ -31,9 +31,8 @@ pub use capabilities::CapabilityReport;
 pub use client::{DaemonCredentialRecovery, GraphqlClient, SharedBearerToken, with_fragments};
 pub use config::{
     GlobalSacrumSection, ObservabilityConfig, ObservabilityLevel, ObservabilityProtocol,
-    ObservabilitySignal, ObservabilitySubsystem, ProjectSection, SacrumConfig, TypeSafeSection,
-    VertebraeConfigFile, config_path, load_config_file, register_project, save_config_file,
-    unregister_project,
+    ObservabilitySignal, ObservabilitySubsystem, ProjectSection, Projects, SacrumConfig,
+    TypeSafeSection, VertebraeConfigFile, config_path, load_config_file, save_config_file,
 };
 pub use daemon_service::{
     AccountDaemons, DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,

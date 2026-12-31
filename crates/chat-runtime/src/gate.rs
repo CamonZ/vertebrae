@@ -8,6 +8,7 @@
 use super::LocalChatSessionError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use vertebrae_project_registry::ProjectRegistry;
 
 /// Binds a local chat to a waiting `human_input` gate. The chat is identified
 /// by `task_run_id` + `step_id`; `execution_id`, `artifact`, `role`, `question`
@@ -121,6 +122,7 @@ pub struct LocalChatGateRevision {
 }
 
 pub async fn validate_gate_binding(
+    projects: &ProjectRegistry,
     mut supplied: LocalChatGateBinding,
     session_project_id: Option<&str>,
 ) -> Result<LocalChatGateBinding, LocalChatSessionError> {
@@ -134,26 +136,27 @@ pub async fn validate_gate_binding(
         })?;
     supplied.project_id = Some(project_id.clone());
 
-    let service = load_project_sacrum_client(&project_id)?;
+    let service = load_project_sacrum_client(projects, &project_id)?;
     validate_gate_binding_with_service(&service, supplied).await
 }
 
 fn load_project_sacrum_client(
+    projects: &ProjectRegistry,
     project_id: &str,
 ) -> Result<vertebrae_sacrum_client::GraphqlClient, LocalChatSessionError> {
-    let config_file = vertebrae_sacrum_client::load_config_file().map_err(gate_error)?;
-    let slug = config_file
-        .projects
-        .iter()
-        .find(|(_, section)| section.id == project_id)
-        .map(|(slug, _)| slug.clone())
-        .ok_or_else(|| {
-            LocalChatSessionError::StartFailed(format!(
-                "Failed to validate gate chat: project '{project_id}' is not registered"
-            ))
-        })?;
+    let is_registered = projects
+        .projects()
+        .map_err(gate_error)?
+        .values()
+        .any(|project| project.id == project_id);
+    if !is_registered {
+        return Err(LocalChatSessionError::StartFailed(format!(
+            "Failed to validate gate chat: project '{project_id}' is not registered"
+        )));
+    }
+
     let config =
-        vertebrae_sacrum_client::SacrumConfig::load_for_project(&slug).map_err(gate_error)?;
+        vertebrae_sacrum_client::SacrumConfig::load_for_project(project_id).map_err(gate_error)?;
     Ok(vertebrae_sacrum_client::GraphqlClient::new(config))
 }
 
@@ -1470,9 +1473,13 @@ mod binding_tests {
 
     #[tokio::test]
     async fn validate_gate_binding_requires_explicit_project_id() {
-        let err = validate_gate_binding(supplied_gate(), None)
-            .await
-            .expect_err("missing project_id must fail");
+        let err = validate_gate_binding(
+            &ProjectRegistry::in_data_dir(std::path::Path::new("unused")),
+            supplied_gate(),
+            None,
+        )
+        .await
+        .expect_err("missing project_id must fail");
         assert!(
             err.to_string().contains("explicit project_id"),
             "unexpected error: {err}"
@@ -1734,14 +1741,15 @@ mod binding_tests {
             ),
         )
         .expect("write config.toml");
+        let registry = ProjectRegistry::in_data_dir(tmp.path());
 
         let mut supplied = supplied_gate();
         supplied.project_id = Some(project_a_id.clone());
-        let validated = validate_gate_binding(supplied, None).await;
+        let validated = validate_gate_binding(&registry, supplied, None).await;
 
         let mut mismatched = supplied_gate();
         mismatched.project_id = Some(project_b_id.clone());
-        let rejected = validate_gate_binding(mismatched, None).await;
+        let rejected = validate_gate_binding(&registry, mismatched, None).await;
 
         match prev_home {
             Some(v) => std::env::set_var("HOME", v),
@@ -1770,7 +1778,9 @@ mod binding_tests {
 }
 
 /// Resolve the current execution from the project-scoped Sacrum task run and executions.
-pub(crate) struct SacrumGateAuthority;
+pub(crate) struct SacrumGateAuthority {
+    pub projects: ProjectRegistry,
+}
 
 async fn fetch_waiting_gate_with_service(
     service: &vertebrae_sacrum_client::GraphqlClient,
@@ -1841,7 +1851,8 @@ impl crate::subscribers::GateAuthority for SacrumGateAuthority {
         run: &str,
         step: Option<&str>,
     ) -> Result<Option<LocalChatGateBinding>, String> {
-        let service = load_project_sacrum_client(project).map_err(|e| e.to_string())?;
+        let service =
+            load_project_sacrum_client(&self.projects, project).map_err(|e| e.to_string())?;
         fetch_waiting_gate_with_service(&service, project, run, step).await
     }
 

@@ -214,9 +214,9 @@ async fn assert_same_webview(world: &mut GuiWorld) {
 
 #[when(expr = "I create a task {string} in the second project")]
 async fn create_second_project_task(world: &mut GuiWorld, title: String) {
-    let config =
-        vertebrae_sacrum_client::SacrumConfig::load_for_project(&second_project_slug(world))
-            .unwrap();
+    let config = super::setup::project_registry()
+        .connection_to(&second_project_slug(world))
+        .unwrap();
     let previous = world.env.insert("VTB_PROJECT_ID".into(), config.project_id);
     world.run_vtb(&["add", &title]).await;
     world.env.insert("VTB_PROJECT_ID".into(), previous.unwrap());

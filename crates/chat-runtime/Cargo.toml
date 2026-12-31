@@ -51,6 +51,7 @@ vertebrae-agent-context = { path = "../agent-context" }
 vertebrae-core = { path = "../core" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
+vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-review-engine = { path = "../review-engine" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
 vertebrae-syntax = { path = "../syntax" }

@@ -1,6 +1,6 @@
 //! Which projects this daemon serves, and what it tells Sacrum about them.
 //!
-//! The shared configuration decides what is served here and from which
+//! The project registry decides what is served here and from which
 //! checkout; Sacrum decides which projects may be sent here. Neither is changed
 //! by the other: a membership without a checkout is reported as not ready, and
 //! a project without a membership keeps being served.

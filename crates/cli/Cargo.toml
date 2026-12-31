@@ -25,6 +25,7 @@ sha2 = "0.10"
 rand = "0.9"
 uuid = { version = "1", features = ["v7"] }
 vertebrae-core = { path = "../core" }
+vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
 vertebrae-skills-assets = { path = "../skills-assets" }
 tracing = "0.1"
@@ -42,6 +43,7 @@ vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support
 serial_test = "3"
 async-trait = "0.1"
 wiremock = "0.6"
+tempfile = "3"
 vertebrae-core = { path = "../core", features = ["test-support"] }
 
 [[test]]

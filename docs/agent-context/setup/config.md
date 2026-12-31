@@ -1,7 +1,7 @@
 # Config
 
 Purpose: where Vertebrae configuration lives.
-Use this when: keys, endpoints or project registration need to change.
+Use this when: keys or endpoints need to change.
 
 ## How it works
 - The CLI, GUI and daemon share one `config.toml` in the platform config
@@ -9,7 +9,9 @@ Use this when: keys, endpoints or project registration need to change.
   Linux `~/.config/vertebrae/config.toml`. Sections include `[sacrum]`
   (backend URL and token), provider settings such as `[typesafe]`
   (structured_inference API key), `[providers.<id>]` (custom providers),
-  `[daemon]` (daemon-wide settings), and `[projects.<name>]` (registered checkouts).
+  and `[daemon]` (daemon-wide settings).
+- Checkouts are not configured here but [registered](project.md). Old
+  `[projects.<name>]` entries have no effect after an upgrade.
 - `[daemon]` contains daemon-local settings. Rhai execute concurrency is
   controlled by the backend dispatcher; the daemon does not configure a local
   active or pending slot ceiling.

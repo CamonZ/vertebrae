@@ -20,25 +20,23 @@ use crate::local_server::protocol::{
     WsEventPayload,
 };
 
-fn load_catalog_projects() -> Vec<CatalogProject> {
-    load_config_file()
-        .map(|cfg| {
-            cfg.projects
-                .into_iter()
-                .map(|(slug, section)| CatalogProject {
-                    project_id: section.id,
-                    slug,
-                    path: section.path,
-                })
-                .collect()
-        })
+fn load_catalog_projects(state: &LocalServerState) -> Vec<CatalogProject> {
+    state
+        .projects()
         .unwrap_or_default()
+        .into_iter()
+        .map(|(slug, project)| CatalogProject {
+            project_id: project.id,
+            slug,
+            path: project.path,
+        })
+        .collect()
 }
 
 pub(super) fn catalog_ctx(state: &LocalServerState) -> CatalogContext<'_> {
     CatalogContext {
         client: &state.sacrum_client,
-        projects: load_catalog_projects(),
+        projects: load_catalog_projects(state),
         root: data_root(state).ok(),
     }
 }

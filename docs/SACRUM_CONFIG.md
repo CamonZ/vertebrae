@@ -19,10 +19,6 @@ token = "<api-token>"
 api_key = "<typesafe-api-key>"
 url = "https://api.typesafe.ai/v1/systemone"
 
-[projects.vertebrae]
-id = "my-project-id"
-path = "/Users/example/Code/vertebrae"
-
 [providers.openrouter]
 harness = "claude"
 base_url = "https://openrouter.ai/api"
@@ -105,16 +101,8 @@ dispatcher controls execute-step concurrency.
 
 `[projects.<slug>]`
 
-- **id** (required unless using `VTB_PROJECT_ID`): The project ID in Sacrum
-  - Example: `proj-123abc`
-
-- **path** (required for CLI path matching): The git root path for the project
-  - Example: `/Users/example/Code/vertebrae`
-
-A running daemon serves the projects listed here and picks up added, moved and
-removed ones without a restart. The path must be the root of an existing checkout;
-the daemon reports to Sacrum whether it is ready, but never its path, and does not
-create it.
+No longer read once the daemon has stored the projects in its database. See
+[Project checkouts](#project-checkouts).
 
 `[providers.<id>]`
 
@@ -449,10 +437,6 @@ manage either Docker lifecycle; it only uses the shared connection settings.
 [sacrum]
 url = "http://127.0.0.1:<port>"
 token = "<local-api-token>"
-
-[projects.vertebrae]
-id = "dev-project"
-path = "/Users/example/Code/vertebrae"
 ```
 
 ```toml
@@ -460,11 +444,38 @@ path = "/Users/example/Code/vertebrae"
 [sacrum]
 url = "https://vertebrae.dev"
 token = "<remote-api-token>"
-
-[projects.vertebrae]
-id = "prod-project"
-path = "/srv/vertebrae"
 ```
+
+## Project checkouts
+
+Which checkout on this machine belongs to which project is kept in the daemon's
+`local-chat.db`. The CLI, GUI and daemon all use it, whether or not the daemon runs.
+`vtb init` and the GUI register a checkout. `vtb checkout` does it without contacting
+Sacrum, for example on a machine that has no account token:
+
+```bash
+vtb checkout list
+vtb checkout add vertebrae <project-uuid> /srv/vertebrae  # also moves it
+vtb checkout remove vertebrae                             # leaves the files alone
+```
+
+A running daemon picks up added, moved and removed projects without a restart. The
+path must be the root of an existing checkout; the daemon reports to Sacrum whether
+it is ready, but never its path, and does not create it.
+
+For a daemon started with `--data-dir <dir>`, run `vtb` with
+`VTB_WORKTREE_DAEMON_DIR=<dir>`. Otherwise it changes the default database.
+
+**Upgrading.** Older releases kept the projects as `[projects.<slug>]` entries in
+`config.toml`. The new daemon copies them to its database when it first starts, even if
+there are none yet. From then on the entries are not read or changed, so adding or
+editing them has no effect. They stay in the file for three cases:
+
+- A worktree build has a database of its own and copies the entries when it first
+  starts. Later registrations in one installation do not appear in another.
+- An older release reads them again after a rollback. It does not know projects
+  registered since the upgrade.
+- A database restored from a backup made before the upgrade copies them again.
 
 ## Configuration Resolution
 
@@ -472,11 +483,11 @@ The CLI resolves configuration in this order:
 
 1. **Base URL**: `VTB_URL`, then `[sacrum].url`, then `https://vertebrae.dev`
 2. **API token**: `VTB_TOKEN`, then `[sacrum].token`
-3. **Project ID**: `VTB_PROJECT_ID`, otherwise the project whose configured `path` is the longest prefix of the current git root
+3. **Project ID**: `VTB_PROJECT_ID`, otherwise the project whose registered checkout is the longest prefix of the current git root
 
 If required fields are missing, an error will be returned.
 
-The GUI resolves configuration by selected project slug using `SacrumConfig::load_for_project()`. It reads `[sacrum].url`, `[sacrum].token`, and `[projects.<slug>].id` from the global config file.
+The GUI finds the selected project among the [registered checkouts](#project-checkouts) and reads `[sacrum].url` and `[sacrum].token` from the global config file.
 
 Changing backend management in the GUI updates only the connection URL/token and
 the GUI’s private local-backend state. It does not add Docker settings to the

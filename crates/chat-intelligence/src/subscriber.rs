@@ -20,6 +20,7 @@ use vertebrae_chat_runtime::{
     store::LocalChatStore, ChatRuntimeEvent, LocalChatEvent, LocalChatSessionEndEvent,
     LocalChatTextEvent, LocalChatToolCallEvent, LocalChatTurnStartedEvent,
 };
+use vertebrae_project_registry::ProjectRegistry;
 use vertebrae_sacrum_client::VertebraeConfigFile;
 
 use crate::association::{resolve_chat_association, AssociationInput, AssociationResult};
@@ -82,7 +83,9 @@ pub trait IntelligenceBackend: Send + Sync {
 }
 
 /// Default production backend backed by shared `VertebraeConfigFile` settings.
-pub struct DefaultIntelligenceBackend;
+pub struct DefaultIntelligenceBackend {
+    projects: ProjectRegistry,
+}
 
 impl DefaultIntelligenceBackend {
     async fn load_config() -> Result<VertebraeConfigFile, IntelligenceError> {
@@ -140,7 +143,7 @@ impl IntelligenceBackend for DefaultIntelligenceBackend {
         &self,
         input: AssociationInput,
     ) -> Result<AssociationResult, IntelligenceError> {
-        resolve_chat_association(input).await
+        resolve_chat_association(&self.projects, input).await
     }
 }
 
@@ -205,9 +208,10 @@ impl ChatIntelligenceSubscriber {
     }
 
     pub fn with_defaults(store: Arc<LocalChatStore>) -> Self {
+        let projects = store.project_registry();
         Self::new(
             store,
-            Arc::new(DefaultIntelligenceBackend),
+            Arc::new(DefaultIntelligenceBackend { projects }),
             IntelligenceConfig::default(),
         )
     }

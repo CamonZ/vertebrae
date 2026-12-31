@@ -7,9 +7,8 @@ use vertebrae_chat_runtime::{
 };
 use vertebrae_core::ServiceError;
 use vertebrae_sacrum_client::{
-    CreateProjectRequest, GlobalSacrumSection, GraphqlClient, ProjectResponse, SacrumConfig,
-    VertebraeConfigFile, config_path, load_config_file, register_project, save_config_file,
-    unregister_project,
+    CreateProjectRequest, GlobalSacrumSection, GraphqlClient, ProjectResponse, ProjectSection,
+    Projects, SacrumConfig, VertebraeConfigFile, config_path, load_config_file, save_config_file,
 };
 
 use crate::local_server::handlers::LocalServerState;
@@ -21,37 +20,35 @@ use crate::local_server::protocol::{
 };
 
 pub(super) async fn list_projects(state: &LocalServerState) -> Result<LocalServerResult, ApiError> {
-    let config = load_config_file().map_err(|e| ApiError::internal(e.to_string()))?;
     let active_id = state.active_project_id.read().await.clone();
-    let projects = config
-        .projects
-        .iter()
-        .map(|(slug, section)| LocalProjectSummary {
-            slug: slug.clone(),
-            project_id: section.id.clone(),
-            path: section.path.clone(),
-            is_active: active_id.as_deref() == Some(section.id.as_str()),
+    let projects = state
+        .projects()?
+        .into_iter()
+        .map(|(slug, project)| LocalProjectSummary {
+            slug,
+            is_active: active_id.as_deref() == Some(project.id.as_str()),
+            project_id: project.id,
+            path: project.path,
         })
         .collect();
     Ok(LocalServerResult::Projects(projects))
 }
 
-async fn sync_active_project_with_config(
+async fn sync_active_project_with_registry(
     state: &LocalServerState,
 ) -> Result<Option<LocalProjectSummary>, ApiError> {
     let active_id = state.active_project_id.read().await.clone();
     let Some(active_id) = active_id else {
         return Ok(None);
     };
-    let config = load_config_file().map_err(|e| ApiError::internal(e.to_string()))?;
-    let found = config
-        .projects
-        .iter()
-        .find(|(_, section)| section.id == active_id)
-        .map(|(slug, section)| LocalProjectSummary {
-            slug: slug.clone(),
-            project_id: section.id.clone(),
-            path: section.path.clone(),
+    let found = state
+        .projects()?
+        .into_iter()
+        .find(|(_, project)| project.id == active_id)
+        .map(|(slug, project)| LocalProjectSummary {
+            slug,
+            project_id: project.id,
+            path: project.path,
             is_active: true,
         });
     if found.is_none() {
@@ -63,7 +60,7 @@ async fn sync_active_project_with_config(
             clear_active_project(state).await;
             return Ok(None);
         }
-        // Preserve in-memory test-injected clients that aren't backed by config.toml.
+        // Preserve in-memory test-injected clients that aren't registered.
         return Ok(Some(LocalProjectSummary {
             slug: active_id.clone(),
             project_id: active_id,
@@ -84,7 +81,7 @@ pub(super) async fn get_current_project(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
     Ok(LocalServerResult::CurrentProject(
-        sync_active_project_with_config(state).await?,
+        sync_active_project_with_registry(state).await?,
     ))
 }
 
@@ -97,12 +94,12 @@ pub(super) async fn set_current_project(
         return Err(ApiError::bad_request("project_id must not be empty"));
     }
 
-    let config = load_config_file().unwrap_or_default();
-    let matched = config
-        .projects
-        .iter()
-        .find(|(_, section)| section.id == trimmed)
-        .map(|(slug, section)| (slug.clone(), section.path.clone()));
+    let matched = state
+        .projects()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(_, project)| project.id == trimmed)
+        .map(|(slug, project)| (slug, project.path));
 
     *state.active_project_id.write().await = Some(trimmed.to_string());
     *state.active_project_path.write().await = matched.as_ref().map(|(_, path)| path.clone());
@@ -135,9 +132,11 @@ pub(super) async fn remove_project(
     if trimmed.is_empty() {
         return Err(ApiError::bad_request("slug must not be empty"));
     }
-    let config = load_config_file().unwrap_or_default();
-    let removed_id = config.projects.get(trimmed).map(|s| s.id.clone());
-    unregister_project(trimmed).map_err(|e| ApiError::internal(e.to_string()))?;
+    let removed_id = state.projects()?.remove(trimmed).map(|project| project.id);
+    state
+        .project_registry()?
+        .remove(trimmed)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     if removed_id.is_some() && *state.active_project_id.read().await == removed_id {
         clear_active_project(state).await;
     }
@@ -245,19 +244,18 @@ fn is_same_directory(configured_path: &str, project_root: &Path) -> bool {
 }
 
 fn evaluate_project_name(
-    config: &VertebraeConfigFile,
+    projects: &Projects,
     name: &str,
     project_root: &Path,
 ) -> ProjectNameCheckDto {
     let project_slug = slug::slugify(name);
-    let registered = config.projects.get(&project_slug);
+    let registered = projects.get(&project_slug);
 
     if registered.is_some_and(|project| is_same_directory(&project.path, project_root)) {
         return ProjectNameCheckDto::AlreadyAdded { slug: project_slug };
     }
 
-    if let Some((existing_slug, _)) = config
-        .projects
+    if let Some((existing_slug, _)) = projects
         .iter()
         .find(|(_, project)| is_same_directory(&project.path, project_root))
     {
@@ -304,11 +302,14 @@ fn setup_client(config: &VertebraeConfigFile) -> Result<GraphqlClient, ApiError>
     )))
 }
 
-pub(super) fn check_project_name(path: &str, name: &str) -> Result<LocalServerResult, ApiError> {
+pub(super) fn check_project_name(
+    state: &LocalServerState,
+    path: &str,
+    name: &str,
+) -> Result<LocalServerResult, ApiError> {
     let project_root = canonical_project_root(path)?;
-    let config = load_config_file().map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(LocalServerResult::ProjectNameCheck(evaluate_project_name(
-        &config,
+        &state.projects()?,
         name,
         &project_root,
     )))
@@ -410,21 +411,21 @@ pub(super) async fn initialize_project(
         .to_string();
 
     let config_file = load_config_file().map_err(|e| ApiError::internal(e.to_string()))?;
-    let project_slug = match evaluate_project_name(&config_file, &project_name, &project_root) {
-        ProjectNameCheckDto::Available { slug } | ProjectNameCheckDto::AlreadyAdded { slug } => {
-            slug
-        }
-        ProjectNameCheckDto::Taken { slug, path } => {
-            return Err(ApiError::bad_request(format!(
-                "Project '{slug}' already exists at {path}. Choose another name."
-            )));
-        }
-        ProjectNameCheckDto::Unusable => {
-            return Err(ApiError::bad_request(format!(
-                "Could not create valid slug from: {project_name}"
-            )));
-        }
-    };
+    let project_slug =
+        match evaluate_project_name(&state.projects()?, &project_name, &project_root) {
+            ProjectNameCheckDto::Available { slug }
+            | ProjectNameCheckDto::AlreadyAdded { slug } => slug,
+            ProjectNameCheckDto::Taken { slug, path } => {
+                return Err(ApiError::bad_request(format!(
+                    "Project '{slug}' already exists at {path}. Choose another name."
+                )));
+            }
+            ProjectNameCheckDto::Unusable => {
+                return Err(ApiError::bad_request(format!(
+                    "Could not create valid slug from: {project_name}"
+                )));
+            }
+        };
 
     let client = setup_client(&config_file)?;
     let (project, project_created) = get_or_create_project(
@@ -437,8 +438,14 @@ pub(super) async fn initialize_project(
     .await?;
 
     let project_path = project_root.to_string_lossy().to_string();
-    register_project(&project_slug, &project.id, &project_path)
-        .map_err(|e| ApiError::internal(format!("Failed to save config file: {e}")))?;
+    let checkout = ProjectSection {
+        id: project.id.clone(),
+        path: project_path.clone(),
+    };
+    state
+        .project_registry()?
+        .register(&project_slug, &checkout)
+        .map_err(|e| ApiError::internal(format!("Failed to register the project: {e}")))?;
 
     Ok(LocalServerResult::InitializeProject(
         InitializeProjectResultDto {
@@ -503,7 +510,7 @@ pub(super) async fn set_project_key_prefix(
 pub(super) async fn get_current_project_scope(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
-    if sync_active_project_with_config(state).await?.is_none() {
+    if sync_active_project_with_registry(state).await?.is_none() {
         return Ok(LocalServerResult::ProjectScope(None));
     }
     let scope = state
@@ -522,7 +529,7 @@ pub(super) async fn get_current_project_scope(
 pub(super) async fn get_current_project_path(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
-    let path = sync_active_project_with_config(state)
+    let path = sync_active_project_with_registry(state)
         .await?
         .map(|project| project.path);
     Ok(LocalServerResult::OptionalString(path))
@@ -531,7 +538,7 @@ pub(super) async fn get_current_project_path(
 pub(super) async fn has_project_selected(
     state: &LocalServerState,
 ) -> Result<LocalServerResult, ApiError> {
-    let selected = sync_active_project_with_config(state).await?.is_some()
+    let selected = sync_active_project_with_registry(state).await?.is_some()
         && state.sacrum_client.read().await.is_some();
     Ok(LocalServerResult::Bool(selected))
 }

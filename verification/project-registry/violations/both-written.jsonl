@@ -1,0 +1,4 @@
+{"state":{"file":{"a":1,"b":0},"tables":false,"marked":false,"rows":{"a":0,"b":0}}}
+{"action":"CreateTables","state":{"file":{"a":1,"b":0},"tables":true,"marked":false,"rows":{"a":0,"b":0}}}
+{"state":{"file":{"a":1,"b":0},"tables":true,"marked":true,"rows":{"a":1,"b":0}}}
+{"state":{"file":{"a":1,"b":2},"tables":true,"marked":true,"rows":{"a":1,"b":2}}}

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use tokio::process::{Child, Command};
+use vertebrae_project_registry::ProjectRegistry;
 
 #[path = "installed_daemon.rs"]
 mod installed_daemon;
@@ -46,6 +47,19 @@ pub fn config_dir(home: &Path) -> PathBuf {
     } else {
         home.join("config/vertebrae")
     }
+}
+
+pub fn data_dir(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        config_dir(home)
+    } else {
+        home.join(".local/share/vertebrae")
+    }
+}
+
+/// The projects registered with the daemon in `home`.
+pub fn project_registry(home: &Path) -> ProjectRegistry {
+    ProjectRegistry::in_data_dir(&data_dir(home)).with_config(&config_dir(home).join("config.toml"))
 }
 
 pub fn git(directory: &Path, args: &[&str]) -> String {

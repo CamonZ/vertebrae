@@ -160,7 +160,7 @@ async setProjectKeyPrefix(projectId: string, keyPrefix: string | null) : Promise
 /**
  * Remove a project from the saved list
  *
- * Removes the project from config.toml by slug. If the removed project
+ * Forgets the project's checkout by slug. If the removed project
  * is the currently selected project, clears the selection and services.
  */
 async removeProject(slug: string) : Promise<Result<null, CommandError>> {
@@ -3212,7 +3212,7 @@ export type InferLocalChatSessionTitleOutput = { title: string | null; confidenc
  */
 export type InitializeProjectResult = {
 /**
- * Project slug registered in config.toml.
+ * Slug the project is registered as.
  */
 slug: string;
 /**
@@ -4296,7 +4296,7 @@ export type SaveOutcome = { kind: "saved"; revision: string } |
  */
 export type SavedProject = {
 /**
- * Project slug (from config.toml key)
+ * Slug the project is registered as
  */
 slug: string;
 /**

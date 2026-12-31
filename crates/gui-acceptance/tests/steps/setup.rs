@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use fantoccini::Locator;
-use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
+use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_sacrum_client::{GraphqlClient, ProjectSection, SacrumConfig};
 
 use crate::GuiWorld;
 
@@ -70,11 +71,15 @@ fn clear_installed_links() {
     }
 }
 
+pub(super) fn project_registry() -> ProjectRegistry {
+    ProjectRegistry::installed().expect("locate the project registry")
+}
+
 /// Create a unique Sacrum project via GraphQL, back it with a fresh temp
-/// directory, and register it in `~/.config/vertebrae/config.toml`. Returns the
+/// directory, and register it with the daemon. Returns the
 /// `(slug, project_id, temp_path)` so callers can wire it into the GUI flow or
 /// store it for cleanup. The slug doubles as the project name so the avatar
-/// monogram and config slug agree.
+/// monogram and registered slug agree.
 async fn create_and_register_project(base_url: &str, api_token: &str) -> (String, String, PathBuf) {
     let slug = format!("gui-test-{}", uuid::Uuid::new_v4());
     let name = slug.clone();
@@ -103,9 +108,13 @@ async fn create_and_register_project(base_url: &str, api_token: &str) -> (String
     let temp_dir = tempfile::tempdir().expect("failed to create temp directory");
     let temp_path = temp_dir.path().to_path_buf();
 
-    // Register the project in ~/.config/vertebrae/config.toml
-    vertebrae_sacrum_client::register_project(&slug, &project_id, &temp_path.to_string_lossy())
-        .expect("failed to register project in config.toml");
+    let checkout = ProjectSection {
+        id: project_id.clone(),
+        path: temp_path.to_string_lossy().into_owned(),
+    };
+    project_registry()
+        .register(&slug, &checkout)
+        .expect("failed to register project");
 
     // Intentionally leak the TempDir handle so it is not deleted on drop.
     // The after-hook removes it explicitly via the stored path.
@@ -114,7 +123,7 @@ async fn create_and_register_project(base_url: &str, api_token: &str) -> (String
     (slug, project_id, temp_path)
 }
 
-/// Before-hook: create a unique Sacrum project, register it in config.toml,
+/// Before-hook: create a unique Sacrum project, register it,
 /// pick the project from the in-place prompt, and wait for its Tasks page.
 ///
 /// `first_run` is `true` for scenarios tagged `@first_run`. For those we
@@ -126,7 +135,7 @@ async fn create_and_register_project(base_url: &str, api_token: &str) -> (String
 ///
 /// `multi_project` is `true` for scenarios tagged `@multi_project`. After the
 /// usual single-project selection completes, a SECOND project is provisioned
-/// (created + registered in config.toml with its own temp dir) but NOT
+/// (created + registered with its own temp dir) but NOT
 /// selected — the sidebar project switcher exercises switching to it. Its slug
 /// and temp dir are stored on the world for the step assertions and cleanup.
 pub async fn before_scenario(
@@ -158,7 +167,7 @@ pub async fn before_scenario(
     let base_url = std::env::var("VTB_URL").unwrap_or_else(|_| "http://localhost:4000".to_string());
 
     // Create + register the primary project (unique slug per scenario to avoid
-    // config.toml collisions).
+    // collisions).
     let (slug, project_id, temp_path) = create_and_register_project(&base_url, &api_token).await;
 
     // Configure vtb binary and environment for CLI mutations (before values are moved)
@@ -240,8 +249,8 @@ pub async fn before_scenario(
     drop(client);
 
     // For `@multi_project` scenarios, provision a SECOND project so the sidebar
-    // project switcher has another project to switch to. It is registered in
-    // config.toml (which the popover reads via getProjects() on open) but NOT
+    // project switcher has another project to switch to. It is registered
+    // (which the popover reads via getProjects() on open) but NOT
     // selected — the test drives the switch through the UI.
     if multi_project {
         let (second_slug, _second_id, second_path) =
@@ -251,14 +260,13 @@ pub async fn before_scenario(
     }
 }
 
-/// After-hook: unregister the project from config.toml and clean up the temp
+/// After-hook: unregister the project and clean up the temp
 /// directory. First-run scenarios remove their temporary managed links; the
 /// normal GUI scenarios leave the image's preinstalled links in place. The
 /// binaries in the shared data bin remain the GUI runner's component image.
 pub async fn after_scenario(world: &mut GuiWorld, first_run: bool) {
-    // Unregister from config.toml
     if let Some(slug) = &world.project_slug {
-        let _ = vertebrae_sacrum_client::unregister_project(slug);
+        let _ = project_registry().remove(slug);
     }
 
     // Remove temp directory
@@ -267,17 +275,17 @@ pub async fn after_scenario(world: &mut GuiWorld, first_run: bool) {
     }
 
     // Clean up the second project provisioned for `@multi_project` scenarios.
-    // Mirrors the project-#1 cleanup: unregister from config.toml and remove
+    // Mirrors the project-#1 cleanup: unregister and remove
     // the temp dir. Like project #1, the Sacrum project itself is left in place.
     if let Some(slug) = &world.second_project_slug {
-        let _ = vertebrae_sacrum_client::unregister_project(slug);
+        let _ = project_registry().remove(slug);
     }
     if let Some(path) = &world.second_temp_dir {
         let _ = std::fs::remove_dir_all(path);
     }
 
     if let Some(slug) = &world.gui_created_project_slug {
-        let _ = vertebrae_sacrum_client::unregister_project(slug);
+        let _ = project_registry().remove(slug);
     }
     if let Some(path) = &world.project_creation_dir {
         let _ = std::fs::remove_dir_all(path);

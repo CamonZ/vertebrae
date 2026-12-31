@@ -40,15 +40,15 @@ pub struct GuiWorld {
     /// Sacrum project ID returned after creation.
     project_id: Option<String>,
 
-    /// Temporary directory used as the project path in config.toml.
+    /// Temporary directory registered as the project's checkout.
     temp_dir: Option<PathBuf>,
 
     /// Slug of a second project provisioned for `@multi_project` scenarios.
-    /// Registered in config.toml but NOT selected — the test switches to it
+    /// Registered but NOT selected — the test switches to it
     /// via the title-bar project switcher. `None` for single-project scenarios.
     second_project_slug: Option<String>,
 
-    /// Temp directory backing the second project's config.toml entry.
+    /// Temp directory registered as the second project's checkout.
     second_temp_dir: Option<PathBuf>,
 
     /// Directory selected by the project-creation acceptance scenario.
@@ -684,7 +684,7 @@ fn is_skipped(
 /// `true` when the scenario (or its feature) carries the `@multi_project` tag.
 /// cucumber-rs strips the leading `@`, so we match the bare `multi_project`.
 /// Multi-project scenarios provision a SECOND project (registered in
-/// config.toml but not selected) so the sidebar project switcher has another
+/// the daemon but not selected) so the sidebar project switcher has another
 /// project to switch to.
 fn is_multi_project(
     feature: &cucumber::gherkin::Feature,

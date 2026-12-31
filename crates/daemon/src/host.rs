@@ -24,6 +24,7 @@ use vertebrae_chat_runtime::{
 #[cfg(unix)]
 use vertebrae_installer::DaemonRelease;
 use vertebrae_installer::ReleaseIdentity;
+use vertebrae_project_registry::ProjectRegistry;
 
 use crate::config::{ProjectEntry, load_projects};
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
@@ -159,8 +160,8 @@ pub fn workflow_host_step(state: WorkflowHostState, event: WorkflowHostEvent) ->
     }
 }
 
-fn configured_project(project_id: &str) -> Option<ProjectEntry> {
-    match load_projects() {
+fn registered_project(registry: &ProjectRegistry, project_id: &str) -> Option<ProjectEntry> {
+    match load_projects(registry) {
         Ok(projects) => projects
             .into_iter()
             .find(|project| project.project_id == project_id),
@@ -200,11 +201,15 @@ impl LocalHost {
     /// rooted inside `data_dir` and live annotation events wired into
     /// `InProcessChatRuntimeClient`'s event broadcast and `ConversationStreamHub`.
     pub fn in_data_dir(data_dir: &Path) -> Result<Self, StoreError> {
-        Self::in_data_dir_with_projects(data_dir, Arc::new(configured_project))
+        let registry = ProjectRegistry::in_data_dir(data_dir);
+        Self::in_data_dir_with_projects(
+            data_dir,
+            Arc::new(move |project_id| registered_project(&registry, project_id)),
+        )
     }
 
     /// [`Self::in_data_dir`], finding projects with `projects` instead of in
-    /// the user's configuration.
+    /// the registry.
     pub fn in_data_dir_with_projects(
         data_dir: &Path,
         projects: Projects,
