@@ -2,6 +2,10 @@ use fantoccini::Client;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+mod locations;
+
+pub use locations::wait_until_ready_at;
+
 /// Default WebDriver URL where tauri-driver listens.
 pub const WEBDRIVER_URL: &str = "http://localhost:4444";
 
@@ -248,15 +252,11 @@ impl Drop for Timing {
 
 /// Poll immediately, bound both retries and slow predicates by one deadline,
 /// and report the last observed state when readiness cannot be established.
-pub async fn wait_until<F, Fut>(
+pub async fn wait_until(
     description: &str,
     timeout: std::time::Duration,
-    mut probe: F,
-) -> Result<(), String>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<bool, String>>,
-{
+    mut probe: impl AsyncFnMut() -> Result<bool, String>,
+) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + timeout;
     let mut last = "condition was false".to_string();
     loop {

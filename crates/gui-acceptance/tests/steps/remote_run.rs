@@ -59,31 +59,21 @@ async fn headless_checkout(world: &mut GuiWorld) {
         )
         .await;
     world.launch_daemon().await;
-    wait_until_ready(world, &project).await;
+    wait_until_ready(world, &project, &daemon).await;
 }
 
-async fn wait_until_ready(world: &mut GuiWorld, project: &str) {
-    let deadline = Instant::now() + READY_LIMIT;
-    loop {
+async fn wait_until_ready(world: &mut GuiWorld, project: &str, daemon: &str) {
+    let project = crate::id(project);
+    let daemon = daemon.parse().expect("daemon ID");
+
+    gui_acceptance::wait_until_ready_at(project, daemon, READY_LIMIT, async || {
         world
             .run_vtb_ok(&["--json", "location", "list"], "location list")
             .await;
-        let list: serde_json::Value =
-            serde_json::from_str(&world.last_stdout).expect("location list JSON");
-        let rows = list["projects"].as_array().expect("projects");
-        let ready = rows
-            .iter()
-            .filter(|row| row["id"] == project)
-            .any(|row| row["locations"][0]["state"] == "ready");
-        if ready {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the headless checkout is not ready: {list}"
-        );
-        tokio::time::sleep(POLL).await;
-    }
+        serde_json::from_str(&world.last_stdout).expect("location list JSON")
+    })
+    .await
+    .expect("the headless checkout is ready");
 }
 
 #[when(
