@@ -145,7 +145,7 @@ PYTHON
         exec "${SHELL:-/bin/bash}"
         ;;
     stop)
-        worktree_daemon stop
+        worktree_daemon stop || { echo "Backend left running." >&2; exit 1; }
         compose down
         ;;
 esac

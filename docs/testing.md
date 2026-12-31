@@ -123,6 +123,16 @@ launching a copy the test wrote is. On Linux `core_starts.rs` in the daemon test
 starts at least 160 daemons from eight threads and checks which file each one runs
 and that none is left behind.
 
+[AccountSwitch.tla](../crates/daemon/model/AccountSwitch.tla) models three callers of
+`scripts/worktree-daemon.py` that register a checkout with two accounts, start its
+daemon and stop it, with up to three registrations. `scripts/check-account-switch-tla.sh`,
+part of the tla profile, checks that a checkout never runs two daemons, and that
+once every caller is done no running daemon uses a replaced account. Its negative
+controls ensure the daemon instead of restarting it, and restart without waiting for
+the old one to exit. A daemon that hangs while stopping is modelled as stopping, not as
+taking runs. `worktree_account_switch.rs` in the daemon tests checks the same two
+properties on real daemons, over generated account histories.
+
 Remaining risks:
 
 - Production code still launches files it wrote, such as staged binaries. Only

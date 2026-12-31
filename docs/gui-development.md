@@ -114,6 +114,13 @@ and inspect `daemon.log` in that directory for startup failures. The PID is
 informational. A file lock tracks process lifetime, and only the supervising
 process signals its own child.
 
+Registering this computer again, for example after signing in to another
+account, restarts the checkout's running daemon so that it connects as the new
+account. The old daemon exits before the new one starts, which interrupts its
+steps and chats like any other stop. If it takes longer than a minute, setup
+reports that the daemon did not restart. Start the daemon again once it is gone.
+Opening the GUI or starting the service never restarts a running daemon.
+
 1. With the installed app running, record its PID from
    `launchctl list com.vertebrae.daemon`. Use `DOCKER_CONTEXT=colima` for
    each launcher command.
@@ -130,7 +137,9 @@ process signals its own child.
 
 Run `python3 scripts/test_worktree_daemon.py` for isolated process checks, and
 `forge test -p vertebrae-daemon --test worktree_isolation` to run daemons from
-two checkouts beside a regular install in a test home.
+two checkouts beside a regular install in a test home. Run
+`forge test -p vertebrae-daemon --test worktree_account_switch` to switch a
+checkout between accounts while it is idle and busy.
 
 For Linux GUI acceptance, see
 [GUI-managed Docker smoke tests](testing.md#gui-managed-docker-smoke-tests).

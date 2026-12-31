@@ -8,6 +8,8 @@ import sys
 import time
 
 CHECKOUT = Path(__file__).resolve().parents[1]
+# A busy daemon settles its runs and chats for up to 15 seconds each.
+STOP_SECONDS = 60
 
 
 def claim_lease(lock):
@@ -43,8 +45,11 @@ def supervise(directory, lease):
             if (directory / "stop").exists():
                 daemon.terminate()
                 daemon.wait()
-                return
+                break
             time.sleep(0.2)
+
+    # Processes the daemon started inherit the lease and can outlive it.
+    fcntl.flock(lease, fcntl.LOCK_UN)
 
 
 def start(directory, binary, lease):
@@ -79,11 +84,11 @@ def start(directory, binary, lease):
 
 def stop(directory, lease):
     (directory / "stop").touch()
-    for _ in range(150):
+    for _ in range(STOP_SECONDS * 10):
         if claim_lease(lease):
             return
         time.sleep(0.1)
-    sys.exit("Daemon is still stopping. Backend left running.")
+    sys.exit("Daemon is still stopping.")
 
 
 def control(directory, action, args):
@@ -99,11 +104,15 @@ def control(directory, action, args):
                 start(directory, Path(args[0]), lease.fileno())
             elif (directory / "stop").exists():
                 sys.exit("Worktree daemon is still stopping.")
+        elif action == "restart":
+            if not available:
+                stop(directory, lease)
+            start(directory, Path(args[0]), lease.fileno())
         elif action == "stop":
             if not available:
                 stop(directory, lease)
         else:
-            sys.exit("Expected ensure, status or stop")
+            sys.exit("Expected ensure, restart, status or stop")
 
 
 if __name__ == "__main__":
