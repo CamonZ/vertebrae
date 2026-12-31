@@ -11,7 +11,6 @@ import { writeFile } from "node:fs/promises";
 
 const args = new Map();
 const extraComponents = [];
-const legacyComponents = ["gui", "cli", "daemon", "gate", "scorer"];
 for (let index = 2; index < process.argv.length; index += 1) {
   const argument = process.argv[index];
   if (!argument.startsWith("--")) throw new Error(`unexpected argument: ${argument}`);
@@ -42,10 +41,6 @@ if (!version || !build || !target || !output || !baseUrl || !privateKey || !publ
   throw new Error("--version, --build, --target, --base-url, --output, VTB_UPDATE_PRIVATE_KEY, and VTB_UPDATE_PUBLIC_KEY are required");
 }
 
-const format = args.get("format") ?? "v2";
-if (!["v2", "legacy-four", "legacy-five"].includes(format)) {
-  throw new Error(`unsupported manifest format: ${format}`);
-}
 const signingKey = createPrivateKey(privateKey);
 const signingPublicKey = createPublicKey(signingKey).export({ type: "spki", format: "der" });
 const advertisedKey = publicKey.includes("BEGIN PUBLIC KEY")
@@ -56,14 +51,14 @@ if (signingKey.asymmetricKeyType !== "ed25519" ||
   throw new Error("Component signing keys must be a matching Ed25519 key pair");
 }
 
-const names = format === "legacy-four" ? legacyComponents.slice(0, 4) : legacyComponents;
-const inputs = names.map((name) => [name, args.get(name)]);
-if (format === "v2") {
-  const daemonRelease = args.get("daemon-release");
-  if (!daemonRelease) throw new Error("--daemon-release is required");
-  checkDaemonRelease(JSON.parse(readFileSync(daemonRelease, "utf8")));
-  inputs.push(["daemon-release", daemonRelease], ...extraComponents);
-}
+const daemonRelease = args.get("daemon-release");
+if (!daemonRelease) throw new Error("--daemon-release is required");
+checkDaemonRelease(JSON.parse(readFileSync(daemonRelease, "utf8")));
+
+const inputs = [
+  ...["gui", "cli", "daemon", "gate", "scorer", "daemon-release"].map((name) => [name, args.get(name)]),
+  ...extraComponents,
+];
 const components = Object.create(null);
 for (const [name, path] of inputs) {
   if (!path) throw new Error(`missing artifact for ${name}`);
@@ -84,7 +79,7 @@ for (const [name, path] of inputs) {
 }
 
 const manifest = {
-  schema: format === "v2" ? 2 : 1,
+  schema: 2,
   channel,
   generated_at: new Date().toISOString(),
   components,
@@ -117,20 +112,12 @@ function signaturePayload(component, artifact) {
 }
 
 function manifestPayload(value) {
-  if (value.schema === 2) {
-    const entries = Object.keys(value.components).sort().map((name) => {
-      const artifact = value.components[name];
-      return [
-        name, artifact.version, artifact.build, artifact.target, artifact.url,
-        artifact.sha256, artifact.size, artifact.signature, artifact.public_key,
-      ];
-    });
-    return JSON.stringify(["vertebrae-manifest-v2", value.schema, value.channel, value.generated_at, value.public_key, entries]);
-  }
-  let payload = `vertebrae-manifest-v1\nschema=${value.schema}\nchannel=${value.channel}\ngenerated_at=${value.generated_at}\n`;
-  for (const component of legacyComponents) {
-    const artifact = value.components[component];
-    if (artifact) payload += signaturePayload(component, artifact);
-  }
-  return payload;
+  const entries = Object.keys(value.components).sort().map((name) => {
+    const artifact = value.components[name];
+    return [
+      name, artifact.version, artifact.build, artifact.target, artifact.url,
+      artifact.sha256, artifact.size, artifact.signature, artifact.public_key,
+    ];
+  });
+  return JSON.stringify(["vertebrae-manifest-v2", value.schema, value.channel, value.generated_at, value.public_key, entries]);
 }

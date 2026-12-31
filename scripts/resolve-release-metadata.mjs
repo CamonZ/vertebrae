@@ -53,30 +53,8 @@ export function resolveReleaseMetadata({
 }
 
 function nextMasterBuildNumber(baseVersion, previousMasterVersion) {
-  return masterBuildNumber(baseVersion, previousMasterVersion) + 1;
-}
-
-function masterBuildNumber(baseVersion, previousMasterVersion) {
-  if (!previousMasterVersion) return 0;
-
-  const currentBuild = previousMasterVersion.match(MASTER_BUILD_VERSION_PATTERN);
-  if (currentBuild?.[1] === baseVersion) return Number(currentBuild[2]);
-
-  // The old master channel used 0.1.<run number>. Carry that number forward
-  // once so existing clients can see the first build-prerelease update.
-  const legacyVersion = previousMasterVersion.match(/^([0-9]+)\.([0-9]+)\.(\d+)$/);
-  const base = baseVersion.match(/^([0-9]+)\.([0-9]+)\.([0-9]+)$/);
-  if (
-    legacyVersion &&
-    base &&
-    base[1] === legacyVersion[1] &&
-    base[2] === legacyVersion[2] &&
-    base[3] === "0"
-  ) {
-    return Number(legacyVersion[3]);
-  }
-
-  return 0;
+  const previous = previousMasterVersion?.match(MASTER_BUILD_VERSION_PATTERN);
+  return previous?.[1] === baseVersion ? Number(previous[2]) + 1 : 1;
 }
 
 function latestStableVersion() {

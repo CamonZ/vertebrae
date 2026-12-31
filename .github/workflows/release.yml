@@ -74,17 +74,19 @@ jobs:
       - name: Read current master channel version
         id: current_master
         run: |
-          # Without a shell key GitHub runs bash without pipefail.
-          set -o pipefail
-          # The older pointer is the only one before the first v3 release.
-          current_version=""
-          for pointer in latest-v3 latest; do
-            if current_version="$(curl --fail --location --silent --show-error \
-              "https://github.com/${{ github.repository }}/releases/download/channel-master/$pointer-aarch64-apple-darwin.json" \
-              | jq -r '.components.gui.version // empty')"; then
-              break
-            fi
-          done
+          # Only a missing pointer means that no master release exists yet. Any
+          # other failure must not restart the build counter.
+          pointer="$(mktemp)"
+          status="$(curl --location --silent --show-error --retry 2 --output "$pointer" --write-out '%{http_code}' \
+            "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-v3-aarch64-apple-darwin.json")"
+          case "$status" in
+            200) current_version="$(jq -er '.components.gui.version' "$pointer")" ;;
+            404) current_version="" ;;
+            *)
+              echo "::error::Could not read the master channel version (HTTP $status)"
+              exit 1
+              ;;
+          esac
           printf 'version=%s\n' "$current_version" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -158,5 +160,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VTB_UPDATE_PRIVATE_KEY: ${{ secrets.VTB_UPDATE_PRIVATE_KEY }}
           VTB_UPDATE_PUBLIC_KEY: ${{ vars.VTB_UPDATE_PUBLIC_KEY }}
-          VTB_LEGACY_MANIFEST_FORMAT: ${{ vars.VTB_LEGACY_MANIFEST_FORMAT }}
         run: scripts/publish-release-assets.sh

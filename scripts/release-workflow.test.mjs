@@ -10,11 +10,11 @@ import test from "node:test";
 const execFileAsync = promisify(execFile);
 const workflowPath = new URL("../.github/workflows/release.yml", import.meta.url);
 
-test("reads the master version from the newest pointer, following redirects", async () => {
+test("reads the master version from its v3 pointer, and stops when it cannot", async () => {
   const script = extractMasterVersionScript(await readFile(workflowPath, "utf8"));
-  const run = async (versions) => {
+  const run = async (versions, status) => {
     const directory = await mkdtemp(join(tmpdir(), "release-version-"));
-    const { server, url } = await startReleaseServer(versions);
+    const { server, url } = await startReleaseServer(versions, status);
     try {
       const output = join(directory, "output");
       const local = script.replace("https://github.com/${{ github.repository }}/releases/download/channel-master", url);
@@ -29,10 +29,12 @@ test("reads the master version from the newest pointer, following redirects", as
     }
   };
 
-  // The older pointer can stay behind on the last release old updaters verify.
-  assert.equal(await run({ "latest-v3": "0.3.0", latest: "0.2.0" }), "version=0.3.0\n");
-  assert.equal(await run({ latest: "0.2.0" }), "version=0.2.0\n");
+  assert.equal(await run({ "latest-v3": "0.1.0-build.599" }), "version=0.1.0-build.599\n");
   assert.equal(await run({}), "version=\n");
+
+  // An unknown version must not look like a first release.
+  await assert.rejects(run({ "latest-v3": undefined }));
+  await assert.rejects(run({ "latest-v3": "0.1.0-build.599" }, 403), { stdout: /HTTP 403/ });
 });
 
 test("release workflow builds and publishes only macOS from target-scoped artifacts", async () => {
@@ -116,7 +118,7 @@ function extractMasterVersionScript(workflow) {
   return script;
 }
 
-function startReleaseServer(versions) {
+function startReleaseServer(versions, status = 200) {
   const server = createServer((request, response) => {
     const pointer = request.url.match(/^\/(?:stored\/)?(.+)-aarch64-apple-darwin\.json$/)?.[1];
     if (!Object.hasOwn(versions, pointer)) {
@@ -126,6 +128,7 @@ function startReleaseServer(versions) {
       response.writeHead(302, { Location: `/stored${request.url}` });
       response.end();
     } else {
+      response.writeHead(status);
       response.end(JSON.stringify({ components: { gui: { version: versions[pointer] } } }));
     }
   });
