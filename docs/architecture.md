@@ -436,12 +436,24 @@ read, the daemon keeps the projects it has.
 After every join and on each application heartbeat the daemon also asks Sacrum for
 the projects enabled at its location (`project_locations`), then sends one
 `checkout_report` for each: the membership's `generation`, the next `sequence`,
-and either the checkout's commit or that it is not ready. It only reads the
-repository; it never clones, fetches, checks out or cleans. Paths and the reason a
+and either the checkout's commit or that it is not ready. For this it only reads the
+repository; it never clones, checks out or cleans. Paths and the reason a
 checkout is not ready stay in the daemon's log. A refused report is not repeated:
 the next round fetches the memberships and observes again. A project without a
 membership is still served, and a Sacrum without project locations receives no
 reports.
+
+The daemon also compares each checkout's commit with its integration branch, on
+every heartbeat. The result is fresh, ahead, behind, diverged or unknown.
+Uncommitted work does not count. It is logged when it changes, and not yet sent to
+Sacrum. `crates/daemon/src/integration.rs` fetches the branch every five minutes
+and when a `run_step` without a worktree arrives. That step does not wait for the
+fetch. After a failed fetch the result is unknown until the next one succeeds. Work
+that must start from the current tip calls `IntegrationBranches::fetch`, which never
+answers with a tip from before the call. A fetch only writes objects and a ref under
+`refs/vertebrae/integration/`. It leaves `refs/remotes` alone, because moving those
+in the background would let `git push --force-with-lease` drop commits nobody has seen.
+[Project checkouts](SACRUM_CONFIG.md#project-checkouts) says how the branch is chosen.
 
 The owner enables and disables projects per location with `vtb location` or on
 the GUI's Daemons page. See [Locations](vtb-guide/locations.md) for the states.

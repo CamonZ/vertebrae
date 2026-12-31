@@ -1,13 +1,14 @@
 //! The user's own `git`, for what needs their credentials, hooks and
-//! filters: fetching, and adding and removing worktrees.
+//! filters: asking and fetching remotes, and adding and removing worktrees.
 
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::AsyncReadExt;
-use tokio::process::{ChildStderr, Command};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+use tokio::task::JoinHandle;
 use vertebrae_chat_runtime::shell_environment::user_shell_environment;
 
 /// Kept of what a command prints; the rest is read and dropped.
@@ -17,7 +18,7 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(1);
 
 /// Variables that would point a command at another repository, such as those
 /// a Git hook runs with.
-pub(super) const REPOSITORY_VARIABLES: [&str; 15] = [
+pub(crate) const REPOSITORY_VARIABLES: [&str; 15] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_CONFIG",
@@ -37,11 +38,39 @@ pub(super) const REPOSITORY_VARIABLES: [&str; 15] = [
 
 /// Run `git` in `directory`; the error is what it said went wrong. Never
 /// prompts, and is killed at `limit`.
-pub(super) async fn run<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
+pub(crate) async fn run<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
     directory: &Path,
     limit: Duration,
     args: I,
 ) -> Result<(), String> {
+    execute(directory, limit, args, Stdio::null())
+        .await
+        .map(drop)
+}
+
+/// Like `run`, for a command whose first 64 KiB of output are wanted. It must
+/// run no hook: one could keep the output open after git is done.
+pub(crate) async fn output<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
+    directory: &Path,
+    limit: Duration,
+    args: I,
+) -> Result<String, String> {
+    let printed = execute(directory, limit, args, Stdio::piped()).await?;
+
+    tokio::time::timeout(MESSAGE_WAIT, printed)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| "git did not finish its output".to_owned())
+}
+
+/// Run `git` until it exits. What it printed may still be arriving.
+async fn execute<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
+    directory: &Path,
+    limit: Duration,
+    args: I,
+    stdout: Stdio,
+) -> Result<JoinHandle<String>, String> {
     let path = tokio::task::spawn_blocking(|| user_shell_environment().path)
         .await
         .unwrap_or_default();
@@ -60,7 +89,7 @@ pub(super) async fn run<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
@@ -68,9 +97,10 @@ pub(super) async fn run<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
     // Read on its own: a hook may leave a process behind that keeps stderr
     // open long after git is done.
     let said = tokio::spawn(read(child.stderr.take()));
+    let printed = tokio::spawn(read(child.stdout.take()));
 
     match tokio::time::timeout(limit, child.wait()).await {
-        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) if status.success() => Ok(printed),
         Ok(Ok(_)) => {
             let said = tokio::time::timeout(MESSAGE_WAIT, said).await;
             Err(reason(&said.ok().and_then(Result::ok).unwrap_or_default()))
@@ -85,12 +115,12 @@ pub(super) async fn run<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
     }
 }
 
-async fn read(stderr: Option<ChildStderr>) -> String {
-    let Some(stderr) = stderr else {
+async fn read(stream: Option<impl AsyncRead + Unpin>) -> String {
+    let Some(stream) = stream else {
         return String::new();
     };
     let mut kept = Vec::new();
-    let mut limited = stderr.take(MESSAGE_LIMIT);
+    let mut limited = stream.take(MESSAGE_LIMIT);
     let _ = limited.read_to_end(&mut kept).await;
     let _ = tokio::io::copy(&mut limited.into_inner(), &mut tokio::io::sink()).await;
 

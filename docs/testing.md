@@ -143,6 +143,15 @@ the actor without waiting. It leaves out crashes and lost updates to Sacrum.
 `project_supervisor/tests/checkouts.rs` checks the real actor over generated histories,
 including where each step ran and that its result was delivered once.
 
+[IntegrationFetch.tla](../crates/daemon/model/IntegrationFetch.tla) models three callers
+that need the integration branch of one repository, while its remote moves through three
+tips and can fail at any time. `scripts/check-integration-fetch-tla.sh`, part of the tla
+profile, checks that no caller gets a tip the remote had already left when it asked. Its
+negative controls share a fetch with callers who asked after it started, and answer with
+the last tip after a failed fetch. It leaves out callers that give up, and other programs
+that use the same repository. `integration_branch.rs` in the daemon tests checks the same
+on real repositories, and that fetching changes nothing of the developer's.
+
 Remaining risks:
 
 - Production code still launches files it wrote, such as staged binaries. Only

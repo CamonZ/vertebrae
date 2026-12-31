@@ -5,6 +5,7 @@
 //! and background tasks.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ use crate::checkouts::{Membership, Observation};
 use crate::config::{ConfigError, DaemonIdentity, ProjectEntry};
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
 use crate::host::WorkflowHostEvent;
+use crate::integration::Freshness;
 pub use crate::phoenix::ChannelAction;
 use crate::phoenix::{
     ChannelRecovery, PhoenixError, PhoenixMessage, PhoenixSocket,
@@ -33,9 +35,11 @@ use crate::reviews::ReviewService;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
 use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, WorkspaceReader};
 
+mod freshness;
 mod projects;
 mod reads;
 
+use freshness::FreshnessObservations;
 use projects::{
     CheckoutObservations, LocalProject, MembershipFetch, forget_project, handle_reply,
     reconcile_projects, report_checkout, sync_projects,
@@ -366,6 +370,11 @@ pub enum DaemonMessage {
         membership: Membership,
         observation: Observation,
     },
+    FreshnessObserved {
+        project_id: String,
+        root: PathBuf,
+        freshness: Box<Freshness>,
+    },
     /// A read asked for by another machine is done.
     WorkspaceRead {
         id: uuid::Uuid,
@@ -457,6 +466,7 @@ pub struct DaemonState {
     projects: HashMap<String, LocalProject>,
     memberships: MembershipFetch,
     checkouts: CheckoutObservations,
+    freshness: FreshnessObservations,
     reads: PendingReads,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
     reconnect_handle: Option<tokio::task::JoinHandle<()>>,
@@ -528,6 +538,7 @@ impl Actor for DaemonSupervisor {
             projects: HashMap::new(),
             memberships: MembershipFetch::default(),
             checkouts: CheckoutObservations::default(),
+            freshness: FreshnessObservations::default(),
             reads: PendingReads::default(),
             reader_handle: Some(reader_handle),
             reconnect_handle: None,
@@ -562,6 +573,14 @@ impl Actor for DaemonSupervisor {
                 membership,
                 observation,
             } => report_checkout(&membership, observation, state).await,
+            DaemonMessage::FreshnessObserved {
+                project_id,
+                root,
+                freshness,
+            } => {
+                freshness::keep(&project_id, root, *freshness, &myself, state);
+                None
+            }
             DaemonMessage::WorkspaceRead { id, answer } => finish_read(id, &answer, state).await,
             DaemonMessage::Reconnected(new_socket) => {
                 self.handle_reconnected(*new_socket, &myself, state).await?;
@@ -570,6 +589,7 @@ impl Actor for DaemonSupervisor {
             DaemonMessage::ChannelMessage(msg) => {
                 if msg.event == "run_step" {
                     sync_projects(&myself, state).await;
+                    freshness::observe_for_step(&msg.payload, &myself, state);
                 }
                 self.classify_and_route(msg, &myself, state).await
             }
@@ -687,6 +707,7 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         DaemonMessage::PublishHeartbeat => Some(DaemonEvent::PublishHeartbeat),
         DaemonMessage::Shutdown => Some(DaemonEvent::Shutdown),
         DaemonMessage::CheckoutObserved { .. }
+        | DaemonMessage::FreshnessObserved { .. }
         | DaemonMessage::WorkspaceRead { .. }
         | DaemonMessage::ChannelMessage(_)
         | DaemonMessage::Reconnected(_)

@@ -466,6 +466,18 @@ it is ready, but never its path, and does not create it.
 For a daemon started with `--data-dir <dir>`, run `vtb` with
 `VTB_WORKTREE_DAEMON_DIR=<dir>`. Otherwise it changes the default database.
 
+The daemon compares each checkout with the branch its work is integrated into. That is
+the default branch of the remote, whatever its name, unless you set the branch your pull
+requests go to:
+
+```bash
+git config vertebrae.prTarget develop
+```
+
+The remote is the only one, or `origin` if there are several. If neither applies, or the
+setting is not a branch name, the daemon logs that the checkout's freshness is unknown.
+It does not try another branch.
+
 **Upgrading.** Older releases kept the projects as `[projects.<slug>]` entries in
 `config.toml`. The new daemon copies them to its database when it first starts, even if
 there are none yet. From then on the entries are not read or changed, so adding or

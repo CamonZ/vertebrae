@@ -14,7 +14,6 @@ mod discussions;
 mod edits;
 mod error;
 mod findings;
-mod git;
 mod intent;
 mod locks;
 mod merges;

@@ -16,6 +16,7 @@ pub mod files;
 pub mod findings;
 pub mod fingerprint;
 pub mod git;
+pub mod integration;
 pub mod intelligence;
 pub mod merged;
 pub mod outline;
