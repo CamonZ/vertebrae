@@ -256,6 +256,26 @@ first build needs network access to crates.io. `scripts/validate.sh rust-coverag
 runs the property tests of every crate but the GUI's, which `rust-checks` runs with
 the rest of the GUI lib tests.
 
+### Placement requirement matching
+
+`CapabilityReport::satisfies` must answer as Sacrum's `LocationAdmission` does: a
+requirement is met only by a ready capability of that kind and name, or by the
+OS, whatever the letter case and surrounding whitespace of the requirement and
+the OS. Blank names and unknown prefixes are never met. A plain `xcode` means
+the tool, which only counts on macOS.
+
+`crates/sacrum-client/fixtures/capability_names.json` is a copy of Sacrum's
+`test/support/fixtures/capability_names.json`. Copy it again when Sacrum changes
+it; nothing detects a stale copy. `only_an_offered_capability_meets_a_requirement`
+compares generated spellings with a list of what the machine offers. Run both with
+`forge test -p vertebrae-sacrum-client capabilities`.
+
+Reported names are assumed to be trimmed and lowercase already, as daemons send
+them and Sacrum stores them. Sacrum's resource requests, such as `memory_mib:8192`,
+are not capabilities and count as unknown prefixes here. Matching has no state or
+concurrency, so there is no TLA+ model. Sacrum proves the handling of colliding
+names in `formal/CapabilityKeys.lean`.
+
 ### Dictation
 
 `forge test -p vertebrae-dictation` needs no microphone. `tests/sequences.rs`
