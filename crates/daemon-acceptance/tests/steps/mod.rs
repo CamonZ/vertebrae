@@ -4,6 +4,7 @@ pub mod cancel;
 pub mod codex_mocks;
 pub mod credential_renewal;
 pub mod cross_run_sessions;
+pub mod distributed_execution;
 pub mod execute;
 pub mod fleet;
 pub mod hierarchy;

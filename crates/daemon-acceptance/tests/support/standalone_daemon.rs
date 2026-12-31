@@ -22,11 +22,13 @@ pub struct StandaloneDaemon {
 impl StandaloneDaemon {
     /// Create a home holding `config` and run `vtb-daemon enroll` in it. A
     /// refused enrollment removes the home and returns what the command printed.
+    /// `bind_location` binds the daemon to the location this home is.
     pub async fn enroll(
         binary: &Path,
         sacrum_url: &str,
         daemon_id: &str,
         enrollment_token: &str,
+        bind_location: bool,
         config: &str,
     ) -> Result<Self, String> {
         let daemon = Self {
@@ -58,6 +60,7 @@ impl StandaloneDaemon {
                 daemon_id,
                 "--token-stdin",
             ])
+            .args(bind_location.then_some("--bind-location"))
             .env("HOME", &daemon.home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

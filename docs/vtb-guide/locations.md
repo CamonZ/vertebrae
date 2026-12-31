@@ -42,6 +42,9 @@ disabled. A Sacrum without project locations is reported as such.
 The GUI has the same switches in the inspector of each daemon on the
 [Daemons page](../gui-development.md#real-time-sync).
 
+For a whole setup with two machines, see
+[Tickets on Two Installations](distributed-tickets.md).
+
 ## Choosing where tasks run
 
 `vtb place` shows and changes where tasks may run. Without options it changes

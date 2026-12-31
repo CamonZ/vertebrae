@@ -9,6 +9,7 @@ pub mod gate_chat;
 pub mod install;
 pub mod navigation;
 pub mod project;
+pub mod remote_run;
 pub mod setup;
 pub mod streaming;
 

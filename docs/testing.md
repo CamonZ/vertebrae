@@ -533,6 +533,29 @@ fields and the project form are in the `DaemonsPage`, `DaemonInspector` and
 | `local_backend_podman_setup` (creates a project) | The running app does not load on a project it has just initialized and selected |
 | `local_backend_colima` | The first-project form, folder dialog or resulting title-bar selection fails in the running app |
 
+### Distributed tickets
+
+`crates/daemon-acceptance/tests/features/distributed_execution.feature` runs the
+setup of [Tickets on Two Installations](vtb-guide/distributed-tickets.md): two
+daemons with separate homes, locations and clones of one repository. Six tickets of
+one epic are split 1, 2, 5 and 3, 4, 6. Their builds record when and in which
+worktree they ran, which shows that each location reached its limit without
+exceeding it. The other scenarios cover a pinned location that is offline, a build
+that needs a tool neither installation has, and an installation enrolled without a
+location.
+
+| GUI journey | Browser failure only it catches |
+|---|---|
+| `remote_run_observation` | The app does not recover a remote run after it was closed, or cannot show the run's changes without a local checkout |
+
+`docker-compose.yml` turns on `SACRUM_DISTRIBUTED_TICKETS` and
+`SACRUM_WORKSPACE_READS` for these, in every suite.
+
+```bash
+VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{distributed_execution.feature}' python3 scripts/acceptance.py daemon
+VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/gui-acceptance/tests/features/{remote_run_observation.feature}' python3 scripts/acceptance.py gui
+```
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

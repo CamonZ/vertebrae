@@ -64,11 +64,16 @@ pub async fn webdriver() -> Arc<Mutex<Client>> {
     client
 }
 
+/// The application that a session opens.
+pub fn gui_binary() -> String {
+    std::env::var("GUI_BINARY").unwrap_or_else(|_| GUI_BINARY.to_string())
+}
+
 async fn create_webdriver() -> Arc<Mutex<Client>> {
     let webdriver_url =
         std::env::var("WEBDRIVER_URL").unwrap_or_else(|_| WEBDRIVER_URL.to_string());
 
-    let gui_binary = std::env::var("GUI_BINARY").unwrap_or_else(|_| GUI_BINARY.to_string());
+    let gui_binary = gui_binary();
 
     let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":99".to_string());
     let claude_code_path = std::env::var("CLAUDE_CODE_PATH")
