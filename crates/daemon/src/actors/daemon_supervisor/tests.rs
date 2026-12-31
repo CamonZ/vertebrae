@@ -361,6 +361,7 @@ fn sample_daemon_config() -> DaemonConfig {
             access_token_expires_at: "2099-01-01T00:00:00Z".to_string(),
         },
         Arc::new(crate::capabilities::DaemonCapabilities {
+            platform: crate::HostPlatform::current(),
             harnesses: HashMap::new(),
             provider_binaries,
             shell_path: "/usr/bin:/bin".to_string(),
@@ -1026,4 +1027,79 @@ fn daemon_step_pure_transitions_cover_join_reconnect_renewal_and_shutdown() {
     );
     assert_eq!(model.phase, ConnectionPhase::ShuttingDown);
     assert!(daemon_step(&mut model, DaemonEvent::ConnectionLost).is_empty());
+}
+
+/// Sacrum must learn about a lost provider on the next heartbeat, once, and
+/// again when it comes back.
+#[cfg(unix)]
+#[tokio::test]
+async fn heartbeat_reports_provider_loss_and_recovery_once_each() {
+    use futures::{SinkExt, StreamExt};
+
+    let temp = tempfile::tempdir().unwrap();
+    let cli = temp.path().join("claude");
+    let install = || vertebrae_test_executables::fake_executable(temp.path(), "claude", "");
+    install().unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (config, _tokens) = renewal_config(ScriptedRenewer::new(false)).await;
+    let mut config = DaemonConfig {
+        base_url: format!("http://{}", listener.local_addr().unwrap()),
+        ..config
+    };
+    config.identity.access_token_expires_at = "2099-01-01T00:00:00Z".into();
+    let mut capabilities = (*config.capabilities).clone();
+    capabilities.provider_binaries.anthropic = Some(cli.clone());
+    config.capabilities = Arc::new(capabilities);
+
+    let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        while let Some(Ok(frame)) = socket.next().await {
+            let Ok(message) = serde_json::from_slice::<serde_json::Value>(&frame.into_data())
+            else {
+                continue;
+            };
+            if message[2] == "phoenix" {
+                continue;
+            }
+            let reply = serde_json::json!([message[0], message[1], message[2], "phx_reply", {"status": "ok"}]);
+            socket
+                .send(Message::Text(reply.to_string().into()))
+                .await
+                .unwrap();
+            events_tx.send(message).unwrap();
+        }
+    });
+    let mut next = async || {
+        let message = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let event = message[3].as_str().unwrap().to_owned();
+        let anthropic = message[4]["capabilities"]["providers"]["anthropic"].as_bool();
+        (event, anthropic)
+    };
+    let (actor, handle) = Actor::spawn(None, DaemonSupervisor, config).await.unwrap();
+    assert_eq!(next().await.0, "phx_join");
+    assert_eq!(next().await, ("report".into(), Some(true)));
+
+    for available in [false, true] {
+        if available {
+            install().unwrap();
+        } else {
+            std::fs::remove_file(&cli).unwrap();
+        }
+
+        actor.cast(DaemonMessage::PublishHeartbeat).unwrap();
+        actor.cast(DaemonMessage::PublishHeartbeat).unwrap();
+
+        assert_eq!(next().await, ("report".into(), Some(available)));
+        assert_eq!(next().await, ("heartbeat".into(), None));
+        assert_eq!(next().await, ("heartbeat".into(), None));
+    }
+
+    actor.cast(DaemonMessage::Shutdown).unwrap();
+    handle.await.unwrap();
 }

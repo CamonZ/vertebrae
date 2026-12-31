@@ -33,9 +33,9 @@ pub use claude_plugin_dir::{ClaudePluginDirResolution, resolve_claude_plugin_dir
 pub use components::{
     CLI_BIN, COMPONENTS_ADDED_ON_UPGRADE, ComponentStatus, DAEMON_BIN, GATE_BIN, InstallSelection,
     InstallationStatus, LEGACY_MANAGED_COMPONENTS, SCORER_BIN, ServiceState,
-    component_status_from_paths, find_on_path, has_managed_legacy_components,
-    install_added_upgrade_components_with, installed_at_symlink_path, is_on_path,
-    managed_install_needs_refresh, path_is_missing, record_upgrade_component_handled,
+    component_status_from_paths, find_in_search_path, find_on_path, has_managed_legacy_components,
+    install_added_upgrade_components_with, installed_at_symlink_path, is_executable_file,
+    is_on_path, managed_install_needs_refresh, path_is_missing, record_upgrade_component_handled,
     resolve_component, resolve_sidecar_path_for, sidecar_path_in, stale_components_for_refresh,
     symlink_points_to_staged, upgrade_component_marker,
 };

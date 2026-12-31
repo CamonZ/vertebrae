@@ -35,6 +35,7 @@ pub(super) fn test_execute_config(
         vertebrae_core::fixture_id("execute-project"),
     )));
     let capabilities = Arc::new(DaemonCapabilities {
+        platform: crate::HostPlatform::current(),
         harnesses: HashMap::new(),
         provider_binaries: crate::helpers::ProviderBinaries {
             anthropic: None,

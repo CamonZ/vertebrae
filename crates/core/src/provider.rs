@@ -199,6 +199,21 @@ fn redacted_base_url(value: &str) -> &str {
 }
 
 impl ProviderProfile {
+    /// The environment variable that must hold the API key because the profile
+    /// stores no other credential.
+    pub fn required_credential_env(&self) -> Option<&str> {
+        let has_stored_key = self.api_key_secret.is_some()
+            || self
+                .api_key
+                .as_deref()
+                .is_some_and(|key| !key.trim().is_empty());
+
+        self.api_key_env
+            .as_deref()
+            .map(str::trim)
+            .filter(|_| !has_stored_key)
+    }
+
     pub fn new(harness: StepHarness) -> Self {
         Self {
             harness,

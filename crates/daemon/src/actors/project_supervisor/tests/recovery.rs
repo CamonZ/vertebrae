@@ -307,6 +307,18 @@ impl ReconciliationBackend {
             return acknowledge_execution(request);
         }
 
+        // `read_mode` scripts execution reads, not the check before launch.
+        if body["query"]
+            .as_str()
+            .unwrap()
+            .contains("GetTaskPlacementRequirements")
+        {
+            return ResponseTemplate::new(200).set_body_json(json!({"data": {"task": {
+                "placement_requirements": [],
+                "project": {"require_capabilities": false},
+            }}}));
+        }
+
         self.read_requests.push(id.to_owned());
 
         match &self.read_mode {

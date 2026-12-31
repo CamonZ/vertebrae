@@ -13,10 +13,11 @@ use std::{
 };
 
 use vertebrae_core::{ProviderId, ProviderProfile, StepHarness};
-use vertebrae_harness::{AcpLaunch, HarnessFactoryConfig};
-use vertebrae_installer::ClaudePluginDirResolution;
+use vertebrae_harness::{AcpLaunch, HarnessFactoryConfig, ResolvedProvider};
+use vertebrae_installer::{ClaudePluginDirResolution, is_executable_file};
 
 use crate::helpers::{ProviderBinaries, ProviderDiscoveryDiagnostics};
+use crate::host_platform::HostPlatform;
 
 /// The startup-discovered state for one built-in provider harness.
 #[derive(Debug, Clone)]
@@ -29,6 +30,7 @@ pub struct HarnessCapability {
 
 #[derive(Clone)]
 pub struct DaemonCapabilities {
+    pub platform: HostPlatform,
     pub harnesses: HashMap<StepHarness, HarnessCapability>,
     pub provider_binaries: ProviderBinaries,
     pub shell_path: String,
@@ -47,6 +49,7 @@ impl fmt::Debug for DaemonCapabilities {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("DaemonCapabilities")
+            .field("platform", &self.platform)
             .field("harnesses", &self.harnesses)
             .field("provider_binaries", &self.provider_binaries)
             .field("shell_path", &self.shell_path)
@@ -106,6 +109,7 @@ impl DaemonCapabilities {
         );
 
         Self {
+            platform: HostPlatform::current(),
             harnesses,
             provider_binaries,
             shell_path,
@@ -249,23 +253,90 @@ impl DaemonCapabilities {
     }
 
     /// Whether a configured custom provider can currently run: its profile is
-    /// valid and its harness executable was resolved at startup.
+    /// valid and [`Self::check_provider`] finds nothing missing.
     pub fn custom_provider_available(&self, id: &ProviderId, profile: &ProviderProfile) -> bool {
-        profile.validate(id).is_ok()
-            && match profile.harness {
-                StepHarness::Claude | StepHarness::Codex => {
-                    self.provider_binaries.get(profile.harness).is_some()
-                }
-                StepHarness::Typesafe => true,
-                StepHarness::Acp => profile.executable.as_deref().is_some_and(|executable| {
-                    AcpLaunch::resolve(
-                        executable,
-                        profile.args.clone(),
-                        Some(self.shell_path.as_ref()),
-                    )
-                    .is_ok()
-                }),
+        profile.validate(id).is_ok() && self.check_custom_provider(id, profile).is_ok()
+    }
+
+    /// Whether anyone set up the built-in TypeSafe provider here. A custom
+    /// endpoint may need no key, so either setting counts.
+    pub fn typesafe_configured(&self) -> bool {
+        [
+            &self.typesafe_api_key,
+            &self.typesafe_api_key_secret,
+            &self.typesafe_base_url,
+            &self.typesafe_url,
+        ]
+        .into_iter()
+        .any(Option::is_some)
+    }
+
+    /// Recheck what `provider` needs on this machine right now. This never
+    /// opens the OS credential store.
+    pub fn check_provider(&self, provider: &ResolvedProvider) -> Result<(), String> {
+        match provider {
+            ResolvedProvider::Builtin(builtin) => self.check_harness(builtin.harness()),
+            ResolvedProvider::Custom { id, profile } => self.check_custom_provider(id, profile),
+        }
+    }
+
+    fn check_custom_provider(
+        &self,
+        id: &ProviderId,
+        profile: &ProviderProfile,
+    ) -> Result<(), String> {
+        if let Some(name) = profile.required_credential_env()
+            && std::env::var(name).map_or(true, |value| value.trim().is_empty())
+        {
+            return Err(format!(
+                "provider '{id}' credential is not configured; set {name} in the environment or api_key in [providers.{id}]"
+            ));
+        }
+        if profile.harness != StepHarness::Acp {
+            return self.check_harness(profile.harness);
+        }
+
+        let executable = profile
+            .executable
+            .as_deref()
+            .ok_or_else(|| format!("Set the executable in [providers.{id}]"))?;
+
+        AcpLaunch::resolve(
+            executable,
+            profile.args.clone(),
+            Some(self.shell_path.as_ref()),
+        )
+        .map(drop)
+        .map_err(|error| {
+            format!(
+                "ACP provider '{id}': {error}. Check [providers.{id}] and the login shell PATH."
+            )
+        })
+    }
+
+    /// The executable chosen at startup must still be there. Installing one
+    /// later still takes a daemon restart.
+    pub(crate) fn check_harness(&self, harness: StepHarness) -> Result<(), String> {
+        if !matches!(harness, StepHarness::Claude | StepHarness::Codex) {
+            return Ok(());
+        }
+
+        match self.provider_binaries.get(harness) {
+            Some(executable) if is_executable_file(executable) => Ok(()),
+            Some(_) => Err(format!(
+                "the '{harness}' executable found at daemon startup is no longer available; reinstall it or restart the daemon"
+            )),
+            None => {
+                let diagnostic = self
+                    .harnesses
+                    .get(&harness)
+                    .and_then(|capability| capability.discovery_diagnostic.as_deref())
+                    .unwrap_or("its executable was not found at daemon startup");
+                Err(format!(
+                    "selected '{harness}' harness is unavailable: {diagnostic}"
+                ))
             }
+        }
     }
 
     /// Log the cached compatibility result once during daemon startup.

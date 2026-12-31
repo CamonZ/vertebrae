@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use futures::future::join_all;
 use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
+use vertebrae_core::error::ServiceError;
 use vertebrae_core::execution_service::UpdateExecutionStatusParams;
 use vertebrae_core::models::ExecutionStatus;
 use vertebrae_sacrum_client::GraphqlClient;
@@ -21,6 +22,7 @@ use crate::actors::step_executor::{
 };
 use crate::capabilities::SharedDaemonCapabilities;
 use crate::phoenix::PhoenixMessage;
+use crate::prerequisites;
 use crate::script_worker::{ScriptCompletion, ScriptScope, ScriptWorker};
 use crate::startup_gate::HarnessStartups;
 
@@ -701,29 +703,63 @@ impl ProjectSupervisor {
         state: &mut ProjectState,
     ) -> Result<Option<(SharedDaemonCapabilities, Option<ExecutionMetadata>)>, ActorProcessingErr>
     {
-        let request_capabilities = if req.step_config.execution_kind.is_execute() {
-            state.capabilities.clone()
-        } else {
-            match state.capabilities.latest_provider_metadata().await {
-                Ok(capabilities) => Arc::new(capabilities),
-                Err(error) => {
-                    let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
-                        .with_output(format!("Provider settings reload failed: {error}"));
-                    self.persist_terminal(&req.execution_id, params, state)
-                        .await?;
-                    return Ok(None);
-                }
+        let is_script = req.step_config.execution_kind.is_execute();
+        let request_capabilities = match state.capabilities.latest_provider_metadata().await {
+            Ok(capabilities) => Arc::new(capabilities),
+            Err(_) if is_script => state.capabilities.clone(),
+            Err(error) => {
+                let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
+                    .with_output(format!("Provider settings reload failed: {error}"));
+                self.persist_terminal(&req.execution_id, params, state)
+                    .await?;
+                return Ok(None);
             }
         };
-        let metadata = (!req.step_config.execution_kind.is_execute()).then(|| {
+        let metadata = (!is_script).then(|| {
             resolved_execution_metadata(
                 &req.step_config.agent_config,
                 req.step_config.harness,
                 &request_capabilities,
             )
         });
+
+        let Some(requirements) = self.placement_requirements(req, state).await else {
+            return Ok(None);
+        };
+        if let Err(unmet) = prerequisites::check(
+            &req.step_config,
+            &state.project_root,
+            req.worktree.as_deref(),
+            &requirements,
+            &request_capabilities,
+        ) {
+            tracing::warn!(
+                execution_id = req.execution_id,
+                %unmet,
+                "Refusing a step this machine cannot run"
+            );
+            let result = StepResult::failed(None, unmet.to_string());
+            let params = terminal_update_params(&result, metadata.as_ref());
+            self.persist_terminal(&req.execution_id, params, state)
+                .await?;
+            return Ok(None);
+        }
+
+        Ok(self
+            .report_running(req, metadata.as_ref(), state)
+            .await?
+            .then_some((request_capabilities, metadata)))
+    }
+
+    /// Whether Sacrum accepted the step as running, so it may launch now.
+    async fn report_running(
+        &self,
+        req: &LaunchStepRequest,
+        metadata: Option<&ExecutionMetadata>,
+        state: &mut ProjectState,
+    ) -> Result<bool, ActorProcessingErr> {
         let mut running_params = UpdateExecutionStatusParams::new(ExecutionStatus::InProgress);
-        if let Some(metadata) = &metadata {
+        if let Some(metadata) = metadata {
             running_params = attach_resolved_metadata(running_params, metadata);
         }
         if let Err(e) =
@@ -740,16 +776,57 @@ impl ProjectSupervisor {
                     %e,
                     "Execution already terminal on Sacrum before launch; acknowledging receipt"
                 );
-                return Ok(None);
+                return Ok(false);
             }
             tracing::error!(
                 "[project:{}] Failed to update execution {} to running: {e}",
                 state.project_id,
                 req.execution_id
             );
-            return Ok(None);
+            return Ok(false);
         }
-        Ok(Some((request_capabilities, metadata)))
+        Ok(true)
+    }
+
+    /// The task's enforced placement requirements, or `None` when Sacrum could
+    /// not be reached and the pending receipt should be retried later.
+    ///
+    /// Sacrum has already admitted the task, so an answer it refuses to give
+    /// (an older server lacks these fields) leaves only the local checks.
+    async fn placement_requirements(
+        &self,
+        req: &LaunchStepRequest,
+        state: &ProjectState,
+    ) -> Option<Vec<String>> {
+        let requirements = match req.task_id.parse().map_err(ServiceError::from) {
+            Ok(task_id) => {
+                state
+                    .services
+                    .enforced_placement_requirements(task_id)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+
+        match requirements {
+            Ok(requirements) => Some(requirements),
+            Err(error) if classify_delivery_error(&error) == DeliveryFailure::Transient => {
+                tracing::warn!(
+                    execution_id = req.execution_id,
+                    %error,
+                    "Could not read placement requirements; the step will be retried"
+                );
+                None
+            }
+            Err(error) => {
+                tracing::warn!(
+                    execution_id = req.execution_id,
+                    %error,
+                    "Sacrum did not provide placement requirements; checking local prerequisites only"
+                );
+                Some(Vec::new())
+            }
+        }
     }
 
     async fn spawn_step_executor(
@@ -1094,6 +1171,8 @@ mod tests {
     #[cfg(unix)]
     mod acp;
     mod lifecycle;
+    #[cfg(unix)]
+    mod prerequisites;
     mod recovery;
     #[cfg(unix)]
     mod startup;

@@ -391,17 +391,45 @@ commands started by `vtb::cmd` are owned and reaped, but not sandboxed.
 
 Standalone daemons publish a bounded, sanitized v1 report after the enrolled
 `daemon:<id>` channel join and restart a single 30-second application heartbeat
-publisher after reconnect. The report contains daemon version, host/platform
-metadata, startup time, and discovered provider/harness readiness booleans.
+publisher after reconnect. The report contains daemon version, operating
+system, architecture, host name, startup time, and readiness booleans for tools,
+providers and harnesses. Each heartbeat rechecks them and sends a new report
+only when something changed.
 Credentials, executable paths, diagnostics, project identifiers, and capacity
 or queue counts are never sent. Phoenix protocol heartbeats keep the socket
 alive but do not update Sacrum daemon liveness; application heartbeats do.
+
+Sacrum treats any `false` entry as a degraded location and refuses
+capability-aware admission there. So `git` is always reported, while `bun`,
+`cargo`, `docker`, `gh`, `node`, `python3` and `xcode` appear only when they are
+usable. A missing optional tool then blocks only tasks that require it. Tools are
+looked up in the login shell `PATH` without being run: presence does not prove
+that a Docker engine is running or an Xcode license is accepted. `xcode` needs
+`xcodebuild` in the active developer directory, because `/usr/bin/xcodebuild`
+exists on every Mac. TypeSafe is reported when it has a key or an endpoint.
+Report changes stay within version 1, which Sacrum already accepts.
+
+Before a step is marked running, the daemon rechecks that this machine can still
+run it (`crates/daemon/src/prerequisites.rs`):
+
+- every step: the task's placement requirements, when the project has
+  `requireCapabilities` on;
+- inference steps: the provider's profile, credential variable and executable,
+  then the assigned worktree, or the project checkout when none is assigned.
+
+A failed check fails the execution with the reason and launches nothing. If
+Sacrum cannot be reached for the requirements, the step stays pending and is
+retried. If Sacrum rejects that query, as releases without placement
+requirements do, only the local checks apply. Scripts skip the directory check
+because they may create or remove the worktree; `vtb::cmd` checks its directory
+for each command.
 
 At daemon boot, shell PATH, provider executable discovery, managed skill roots,
 and Claude installed-skill compatibility are captured in one immutable,
 process-local capability snapshot shared by all project and step actors. The
 snapshot is observational: a missing provider remains present with its
-diagnostic, and the requested step retains the existing provider error path.
+diagnostic, and a step that requests it fails with that diagnostic. An
+executable that disappears after boot is reported as unavailable.
 Installing or updating Claude Code, providers, or skills while the daemon is
 running takes effect after restart. File-backed provider profiles, TypeSafe
 settings and credential references are captured separately for each new request;

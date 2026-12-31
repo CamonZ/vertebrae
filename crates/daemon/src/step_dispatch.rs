@@ -679,6 +679,7 @@ mod tests {
         use vertebrae_core::models::ExecutionStatus;
 
         let caps = DaemonCapabilities {
+            platform: crate::HostPlatform::current(),
             harnesses: std::collections::HashMap::new(),
             provider_binaries: crate::helpers::ProviderBinaries::default(),
             shell_path: String::new(),
