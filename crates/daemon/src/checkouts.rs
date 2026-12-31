@@ -20,7 +20,7 @@ pub struct Membership {
     /// Changes whenever the membership is disabled or enabled again.
     generation: String,
     /// The last report Sacrum accepted for this generation.
-    sequence: Option<u32>,
+    sequence: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -65,21 +65,25 @@ impl Membership {
     }
 
     /// The next report for this generation. `observation` must have been made
-    /// after this membership was fetched.
-    pub(crate) fn report(&self, observation: &Observation) -> Value {
-        serde_json::json!({
+    /// after this membership was fetched. `None` once the sequence cannot grow:
+    /// repeating the last one would pass a new observation off as an old report.
+    pub(crate) fn report(&self, observation: &Observation) -> Option<Value> {
+        let sequence = self.sequence.unwrap_or(0).checked_add(1)?;
+
+        Some(serde_json::json!({
             "project_id": self.project_id,
             "generation": self.generation,
-            "sequence": self.sequence.unwrap_or(0).saturating_add(1),
+            "sequence": sequence,
             "ready": observation.is_ok(),
             "revision": observation.as_ref().ok(),
-        })
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hegel::generators as gs;
     use serde_json::json;
 
     fn membership(sequence: Value) -> Membership {
@@ -114,19 +118,88 @@ mod tests {
 
         assert_eq!(
             membership(Value::Null).report(&Ok(revision.into())),
-            json!({
+            Some(json!({
                 "project_id": "p1", "generation": "g1", "sequence": 1,
                 "ready": true, "revision": revision,
-            })
+            }))
         );
         let private = NotReady::Unreadable("/home/me/secret".into());
         assert_eq!(
             membership(json!(7)).report(&Err(private)),
-            json!({
+            Some(json!({
                 "project_id": "p1", "generation": "g1", "sequence": 8,
                 "ready": false, "revision": null,
-            })
+            }))
         );
+    }
+
+    /// The sequence reported after Sacrum lists `field` in a membership, both
+    /// as JSON text.
+    fn reported_after(field: &str) -> Result<Option<String>, serde_json::Error> {
+        let listed =
+            format!(r#"{{"locations": [{{"project_id": "p1", "generation": "g1"{field}}}]}}"#);
+        let memberships = parse_memberships(&serde_json::from_str(&listed)?)?;
+        let report = memberships[0].report(&Err(NotReady::Missing));
+
+        Ok(report.map(|report| report["sequence"].to_string()))
+    }
+
+    #[test]
+    fn sequences_keep_their_exact_value_on_the_wire() {
+        for (field, reported) in [
+            ("", Some("1")),
+            (r#", "sequence": null"#, Some("1")),
+            // The highest sequence Sacrum accepts today is 2147483647.
+            (r#", "sequence": 2147483646"#, Some("2147483647")),
+            (r#", "sequence": 2147483647"#, Some("2147483648")),
+            (r#", "sequence": 4294967295"#, Some("4294967296")),
+            (r#", "sequence": 4294967296"#, Some("4294967297")),
+            (
+                r#", "sequence": 18446744073709551614"#,
+                Some("18446744073709551615"),
+            ),
+            (r#", "sequence": 18446744073709551615"#, None),
+        ] {
+            assert_eq!(
+                reported_after(field).unwrap().as_deref(),
+                reported,
+                "{field}"
+            );
+        }
+
+        for field in [
+            r#", "sequence": 18446744073709551616"#,
+            r#", "sequence": 1.5"#,
+            r#", "sequence": "1""#,
+        ] {
+            assert!(reported_after(field).is_err(), "{field}");
+        }
+    }
+
+    /// Sacrum takes a new observation only when its sequence is above the last
+    /// one. The model counts in `u128`, where nothing here can overflow.
+    #[hegel::test]
+    fn every_report_is_the_successor_of_the_last_accepted_one(tc: hegel::TestCase) {
+        let boundary = tc.draw(gs::sampled_from(vec![
+            0,
+            u128::from(u32::MAX),
+            u128::from(u64::MAX),
+        ]));
+        let below = tc.draw(gs::integers::<u128>().max_value(5));
+        let reports = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+        let mut last = boundary.saturating_sub(below);
+
+        for _ in 0..reports {
+            let reported = reported_after(&format!(r#", "sequence": {last}"#)).unwrap();
+            let next = last + 1;
+
+            if next > u128::from(u64::MAX) {
+                assert_eq!(reported, None, "after {last}");
+                break;
+            }
+            assert_eq!(reported, Some(next.to_string()), "after {last}");
+            last = next;
+        }
     }
 
     #[test]
