@@ -494,20 +494,14 @@ pub fn migrate_to(
          PRAGMA synchronous = NORMAL;",
     )?;
 
-    let current: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-    if current > newest {
-        return Err(StoreError::UnsupportedSchemaVersion {
-            found: current,
-            max_supported: newest,
-        });
-    }
+    let mut stored = read_supported_version(conn, newest)?;
 
     for (version, migration) in (1_u32..).zip(MIGRATIONS) {
-        if current < version && version <= newest {
+        if stored < version && version <= newest {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
             // Another connection may have migrated while this one waited to write.
-            let stored: u32 = tx.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+            stored = read_supported_version(&tx, newest)?;
             if stored >= version {
                 continue;
             }
@@ -515,12 +509,25 @@ pub fn migrate_to(
             tx.execute_batch(migration)?;
             tx.pragma_update(None, "user_version", version)?;
             tx.commit()?;
+            stored = version;
             committed(version)?;
         }
     }
 
-    let final_version: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
-    Ok(final_version)
+    Ok(stored)
+}
+
+/// The stored schema version, unless only a release newer than `newest` can
+/// use it.
+fn read_supported_version(conn: &Connection, newest: u32) -> Result<u32, StoreError> {
+    let found = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+    if found > newest {
+        return Err(StoreError::UnsupportedSchemaVersion {
+            found,
+            max_supported: newest,
+        });
+    }
+    Ok(found)
 }
 
 /// Switch to WAL, waiting for others that open a new database at the same time.
