@@ -14,7 +14,7 @@ import { reviewPlaceOf } from "../utils/chatAssociation/review";
 import { commandErrorKind, commandErrorMessage, isSessionNotFoundError } from "../utils/localChatCommandError";
 import { doRegenerateSessionTitle } from "./localChatTitles";
 import { submitMessage } from "./localChatOutbox";
-import { doCloseSession } from "./localChatClose";
+import { closeBackendSession, doCloseSession } from "./localChatClose";
 import { isPreparingTurn } from "./localChatTurnDelivery";
 
 export { doRegenerateSessionTitle, titleInferenceTranscript } from "./localChatTitles";
@@ -125,8 +125,8 @@ function isCommandBlocked(session: ChatSession) {
   );
 }
 
-/** Clearing also drops the session, so nothing may still be on its way to it. */
-function isClearBlocked(session: ChatSession) {
+/** Leaving a conversation drops its session, so nothing may still be on its way to it. */
+export function isOccupied(session: ChatSession) {
   const { backend, steering, delivery } = phaseOf(session);
   const awaitsPermission =
     !!backend && session.messages.some((m) => m.kind === "permission_request" && (m.status ?? "pending") === "pending");
@@ -171,7 +171,7 @@ const clearing = new Set<string>();
 export async function clearLocalChat(id: string): Promise<void> {
   const session = lookupChat(id);
   if (!session || clearing.has(id)) return;
-  if (isClearBlocked(session)) { feedback(id, BUSY); return; }
+  if (isOccupied(session)) { feedback(id, BUSY); return; }
   clearing.add(id);
   try {
     await replaceConversation(session);
@@ -200,7 +200,7 @@ async function replaceConversation(session: ChatSession) {
 
 function changedMeanwhile(live: ChatSession, backend: string | null) {
   if (phaseOf(live).backend !== backend) return CHANGED;
-  return isClearBlocked(live) ? BUSY : null;
+  return isOccupied(live) ? BUSY : null;
 }
 
 /** Why the daemon still holds messages for this chat, if it does. */
@@ -223,7 +223,7 @@ async function closeForClear(session: ChatSession, backend: string) {
   // Text still batched belongs to the conversation being left.
   flushPendingLocalChatText();
   dispatch(id, { domain: "session", kind: "closing" });
-  const error = await closeError(backend);
+  const error = await closeBackendSession(backend);
   const now = optionalPhase(lookupChat(id));
   if (!now) return false;
 
@@ -244,14 +244,4 @@ function restorePhase(before: ChatSession) {
     domain: "activity", kind: "phase",
     phase: phase.kind === "error" ? { lifecycle: "error", lifecycleError: phase.error } : { lifecycle: "idle", lifecycleError: null },
   });
-}
-
-async function closeError(backend: string): Promise<string | null> {
-  try {
-    const result = await commands.closeLocalChatSession(backend);
-    if (result.status === "ok" || isSessionNotFoundError(result.error)) return null;
-    return commandErrorMessage(result.error);
-  } catch (error) {
-    return commandErrorMessage(error);
-  }
 }

@@ -384,6 +384,9 @@ pub(crate) struct ConversationHandle {
     pub(crate) epoch: u64,
     pub(crate) conversation_id: String,
     routing: Arc<std::sync::Mutex<Routing>>,
+    /// Set by the first request to close, which may come while the provider
+    /// session is still starting and there is nothing to close yet.
+    closing: Arc<std::sync::atomic::AtomicBool>,
     lifecycle: mpsc::Sender<ConversationActorMessage>,
     harness_kind: LocalChatHarnessKind,
     tx: mpsc::Sender<ConversationActorMessage>,
@@ -429,8 +432,20 @@ impl ConversationHandle {
             tx,
             epoch,
             routing,
+            closing: Arc::default(),
             lifecycle,
         }
+    }
+
+    /// Also counts requests to close `previous`, which this actor replaces
+    /// while the same session starts.
+    pub(crate) fn replacing(mut self, previous: &Self) -> Self {
+        self.closing = previous.closing.clone();
+        self
+    }
+
+    pub(crate) fn close_requested(&self) -> bool {
+        self.closing.load(std::sync::atomic::Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -715,6 +730,8 @@ impl ConversationHandle {
     }
 
     pub(crate) async fn close(&self) -> Result<(), LocalChatSessionError> {
+        self.closing
+            .store(true, std::sync::atomic::Ordering::Release);
         self.close_for_replacement(false).await
     }
 

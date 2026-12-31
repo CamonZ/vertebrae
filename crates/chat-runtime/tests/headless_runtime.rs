@@ -32,6 +32,7 @@ struct FakeHarness {
     kind: LocalChatHarnessKind,
     sessions: Mutex<HashMap<String, FakeSession>>,
     recorded_script: Vec<LocalChatEvent>,
+    close_fails: bool,
 }
 
 impl FakeHarness {
@@ -40,6 +41,7 @@ impl FakeHarness {
             kind,
             sessions: Mutex::new(HashMap::new()),
             recorded_script: Vec::new(),
+            close_fails: false,
         }
     }
 
@@ -51,6 +53,7 @@ impl FakeHarness {
             kind,
             sessions: Mutex::new(HashMap::new()),
             recorded_script,
+            close_fails: false,
         }
     }
 
@@ -197,6 +200,9 @@ impl LocalChatHarness for FakeHarness {
         let _ = sessions
             .remove(backend_session_id)
             .ok_or_else(|| LocalChatSessionError::SessionNotFound(backend_session_id.into()))?;
+        if self.close_fails {
+            return Err(LocalChatSessionError::SendFailed("stuck".into()));
+        }
         Ok(())
     }
 
@@ -616,4 +622,48 @@ async fn recorded_claude_codex_and_acp_fixtures_replay_headless() {
     assert_eq!(tool_calls, 3);
     assert_eq!(tool_results, 3);
     assert_eq!(session_ends, 3);
+}
+
+#[tokio::test]
+async fn a_close_that_fails_keeps_nothing_of_the_session() {
+    for (kind, id) in [
+        (LocalChatHarnessKind::Claude, "rec-claude"),
+        (LocalChatHarnessKind::Codex, "rec-codex"),
+        (LocalChatHarnessKind::Acp, "rec-acp"),
+    ] {
+        let mut harness =
+            FakeHarness::with_recorded_script(kind, recorded_fixture_events(kind, id));
+        harness.close_fails = true;
+        let manager = Arc::new(LocalChatSessionManager::with_harnesses(vec![Arc::new(
+            harness,
+        )]));
+        let client = InProcessChatRuntimeClient::new(manager);
+        client
+            .send_command(ChatRuntimeCommand::CreateSession(create_input(
+                kind, id, id, None,
+            )))
+            .await
+            .expect("create session");
+        client
+            .send_command(ChatRuntimeCommand::SendMessage {
+                backend_session_id: id.into(),
+                content: "hello".into(),
+                settings: LocalChatTurnSettings::default(),
+            })
+            .await
+            .expect("send message");
+        assert_ne!(client.stream_hub().cursor(id).seq, 0);
+
+        let close = || {
+            client.send_command(ChatRuntimeCommand::CloseSession {
+                backend_session_id: id.into(),
+            })
+        };
+        assert!(close().await.is_err());
+        assert_eq!(client.stream_hub().cursor(id).seq, 0);
+        assert!(matches!(
+            close().await,
+            Err(LocalChatSessionError::SessionNotFound(_))
+        ));
+    }
 }

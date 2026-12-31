@@ -1,4 +1,4 @@
-import { phaseOf } from "../../chat/sessionPhase";
+import { sessionToEnd } from "../../chat/sessionPhase";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useShallow } from "zustand/react/shallow";
@@ -287,7 +287,7 @@ export function ChatWindowManager({
       setDeleteError(null);
       void chatActions
         .deleteLocalSession(sessionId, async (target) => {
-          const backend = phaseOf(target).backend;
+          const backend = sessionToEnd(target);
           if (!backend) return;
           if (!(await doCloseSession(backend, target.id, { markClosed: true })))
             throw new Error("Provider session close failed");

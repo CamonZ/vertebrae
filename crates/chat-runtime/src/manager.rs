@@ -733,22 +733,26 @@ impl LocalChatSessionManager {
         let started = match self.standbys.take(&input).await {
             Some(standby) => match self.adopt(&input, standby, &handle).await {
                 Adoption::Taken => Ok(()),
+                // The standby may be gone because its chat was closed.
+                Adoption::Died(_) if handle.close_requested() => Err(closed_while_starting()),
                 Adoption::Died(error) => {
                     log::warn!(
                         "[LOCAL_CHAT] standby {backend_session_id} was gone when its chat came; starting anew: {error}"
                     );
                     handle.mark_start_failed().await;
-                    handle = self.spawn_conversation_handle(
-                        &backend_session_id,
-                        &input.chat_session_id,
-                        lease.clone(),
-                        Arc::clone(&harness),
-                        gate_for_actor,
-                        recording_worktree_for_actor,
-                    );
+                    handle = self
+                        .spawn_conversation_handle(
+                            &backend_session_id,
+                            &input.chat_session_id,
+                            lease.clone(),
+                            Arc::clone(&harness),
+                            gate_for_actor,
+                            recording_worktree_for_actor,
+                        )
+                        .replacing(&handle);
                     self.write_actors()
                         .insert(backend_session_id.clone(), handle.clone());
-                    self.start_session(input, harness, provider, ask, runtime, &handle)
+                    self.start_session(input, Arc::clone(&harness), provider, ask, runtime, &handle)
                         .await
                 }
                 // Its process may have the first turn: starting another
@@ -756,11 +760,29 @@ impl LocalChatSessionManager {
                 Adoption::Failed(error) => Err(error),
             },
             None => {
-                self.start_session(input, harness, provider, ask, runtime, &handle)
+                self.start_session(input, Arc::clone(&harness), provider, ask, runtime, &handle)
                     .await
             }
         };
+        // A close that came during the start found no session to end.
+        let started = match started {
+            Ok(()) if handle.close_requested() => {
+                match harness.close_session(&backend_session_id).await {
+                    Ok(()) | Err(LocalChatSessionError::SessionNotFound(_)) => {}
+                    Err(error) => log::warn!(
+                        "[LOCAL_CHAT] session {backend_session_id} was closed while starting and did not end cleanly: {error}"
+                    ),
+                }
+                Err(closed_while_starting())
+            }
+            started => started,
+        };
         if let Err(error) = &started {
+            if handle.close_requested() {
+                // Its actor cleaned up when it closed, maybe before these began.
+                self.recordings.end(&backend_session_id);
+                self.permission_bridge.unbind_gate(&backend_session_id);
+            }
             turn_hold.end(EditOutcome::Failed(error.to_string()));
             self.remove_actor_entry(&backend_session_id, &handle);
             handle.mark_start_failed().await;
@@ -1524,6 +1546,10 @@ impl LocalChatSessionManager {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+fn closed_while_starting() -> LocalChatSessionError {
+    LocalChatSessionError::StartFailed("The chat was closed while its agent was starting".into())
 }
 
 impl Default for LocalChatSessionManager {
