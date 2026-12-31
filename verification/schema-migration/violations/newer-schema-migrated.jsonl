@@ -1,0 +1,5 @@
+{"state":{"stored":0,"pc":"closed"},"older":2}
+{"action":"OlderCommit","state":{"stored":1}}
+{"action":"NewerCommit","state":{"stored":2}}
+{"action":"NewerCommit","state":{"stored":3}}
+{"action":"OlderCommit","state":{"stored":2}}

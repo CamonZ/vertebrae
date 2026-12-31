@@ -166,6 +166,7 @@ run_tla_conform() {
   python3 verification/catalog-outbox/check.py --conform
   python3 verification/dictation/check.py --conform
   python3 verification/parakeet-install/check.py --conform
+  python3 verification/schema-migration/check.py --conform
   bash scripts/check-local-backend-tla.sh --conform
   bash scripts/check-chat-intelligence-tla.sh --conform
   bash scripts/check-review-engine-tla.sh --conform
@@ -189,6 +190,7 @@ run_formal() {
   python3 verification/dictation/check.py
   python3 verification/dictation/check.py --composer
   python3 verification/parakeet-install/check.py
+  python3 verification/schema-migration/check.py
   bash scripts/check-local-backend-tla.sh
   bash scripts/check-chat-intelligence-tla.sh
   bash scripts/check-review-engine-tla.sh
@@ -219,6 +221,7 @@ case "$mode" in
     python3 verification/dictation/check.py
     python3 verification/dictation/check.py --composer
     python3 verification/parakeet-install/check.py
+    python3 verification/schema-migration/check.py
     bash scripts/check-local-backend-tla.sh
     bash scripts/check-chat-intelligence-tla.sh
     bash scripts/check-review-engine-tla.sh

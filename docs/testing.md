@@ -1435,6 +1435,10 @@ The [speech model installer](../verification/parakeet-install/README.md) checks
 two pinned revisions with overlapping retries, cancels and restarts. Run
 `python3 verification/parakeet-install/check.py` in the same two ways.
 
+The [schema migration model](../verification/schema-migration/README.md) checks
+an older release that migrates a store while a newer one takes it further. Run
+`python3 verification/schema-migration/check.py` in the same two ways.
+
 The [project cache models](../crates/gui/src/query/model/README.md) check
 project switches, delayed replies, live events and reconnects against the
 TanStack Query cache. Vitest drives the production queries and listeners
