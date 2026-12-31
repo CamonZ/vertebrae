@@ -3,6 +3,8 @@
 #[path = "support/fake_sacrum.rs"]
 #[allow(dead_code, reason = "the registration unit tests inject its faults")]
 mod fake_sacrum;
+#[path = "support/installed_daemon.rs"]
+mod installed_daemon;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -16,6 +18,7 @@ use wiremock::{
 };
 
 use fake_sacrum::FakeSacrum;
+use installed_daemon::installed_daemon;
 use vertebrae_daemon::registration::RegisteredDaemon;
 
 const FIRST_ID: &str = "33333333-3333-3333-3333-333333333333";
@@ -27,20 +30,6 @@ fn config_dir(home: &Path) -> PathBuf {
     } else {
         home.join("config/vertebrae")
     }
-}
-
-/// The daemon as an installed binary. On macOS one inside this checkout would
-/// use the checkout's own enrollment and data instead of `home`.
-fn installed_daemon(home: &Path) -> PathBuf {
-    let built = PathBuf::from(env!("CARGO_BIN_EXE_vtb-daemon"));
-    if !cfg!(target_os = "macos") {
-        return built;
-    }
-    let installed = home.join("installed-vtb-daemon");
-    if !installed.exists() {
-        std::fs::copy(built, &installed).unwrap();
-    }
-    installed
 }
 
 async fn enroll(home: &Path, endpoint: &str, id: &str) -> Child {

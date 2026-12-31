@@ -5,6 +5,11 @@ use std::process::Stdio;
 
 use tokio::process::{Child, Command};
 
+#[path = "installed_daemon.rs"]
+mod installed_daemon;
+
+use installed_daemon::installed_daemon;
+
 /// Start the daemon in `home`, enrolled as `daemon_id`. It logs to `daemon.log`.
 pub fn spawn_core(home: &Path, daemon_id: &str, sacrum_url: &str) -> Child {
     let config = config_dir(home);
@@ -19,11 +24,8 @@ pub fn spawn_core(home: &Path, daemon_id: &str, sacrum_url: &str) -> Child {
     )
     .unwrap();
 
-    // On macOS a binary in this checkout would use the checkout's own data.
-    let binary = home.join("vtb-daemon");
-    std::fs::copy(env!("CARGO_BIN_EXE_vtb-daemon"), &binary).unwrap();
     let log = std::fs::File::create(home.join("daemon.log")).unwrap();
-    Command::new(binary)
+    Command::new(installed_daemon(home))
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))

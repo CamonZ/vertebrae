@@ -113,7 +113,15 @@ installed one:
 | Chat runtime trace conformance | Shared `everystate` install | CI installs it before the tests. Only the turn delivery tests install it when missing; the others skip, but fail on any other launch error |
 | Daemon hook script in `settings_synthesis` | `bash` with the script as an argument | The script is only read |
 | Daemon, CLI and acceptance tests | Binaries Cargo built, or the running test binary | Built before the tests start and never written by them |
+| Daemon enrollment, project locations and workspace reads | `vtb-daemon` for a home of its own | `installed_daemon` in `crates/daemon/tests/support` launches the built binary on Linux. It copies it only on macOS, which has no such check |
 | ACP launch resolution, Docker CLI lookup, installer staging and PATH lookup, worktree changes | Nothing; the tests only inspect the file | None needed |
+
+[SpawnBusy.tla](../crates/daemon/model/SpawnBusy.tla) models three tests that fork
+and launch daemons in one process. `scripts/check-spawn-busy-tla.sh`, part of the
+tla profile, checks that launching the built binary is never refused, and that
+launching a copy the test wrote is. On Linux `core_starts.rs` in the daemon tests
+starts at least 160 daemons from eight threads and checks which file each one runs
+and that none is left behind.
 
 Remaining risks:
 
