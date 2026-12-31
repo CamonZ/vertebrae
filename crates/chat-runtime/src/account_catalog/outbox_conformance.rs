@@ -461,7 +461,7 @@ impl Peer {
 
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join(TEST_DOCUMENT);
-        let store = LocalChatStore::open(home.path().join(crate::store::LOCAL_CHAT_DB_FILENAME));
+        let store = LocalChatStore::open_installation(home.path());
         let engine = CatalogSyncEngine::new(Arc::new(store.unwrap()));
         let mut saved = DurableCatalog::load(path.clone()).unwrap();
         let _ = saved.observe(known.project, [seeded]);

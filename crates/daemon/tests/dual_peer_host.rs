@@ -437,7 +437,7 @@ async fn verify_automatic_delivery(
     use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
     let root = store.path().parent().unwrap();
     let client = GraphqlClient::new(SacrumConfig::load_account().unwrap());
-    let machine = vertebrae_installer::installation_id_in(root).unwrap();
+    let machine = store.installation_id().unwrap().to_string();
     client.execute::<Value>("mutation RegisterChatInstallation($id:Uuid4!){registerChatInstallation(installationId:$id){id userId}}",json!({"id":machine}),"registerChatInstallation").await.unwrap();
     let scope = "a".repeat(64);
     store
@@ -771,7 +771,7 @@ async fn exercise_closed_gui(gate: Option<vertebrae_chat_runtime::LocalChatGateB
     let execution_id = "22222222-2222-2222-2222-222222222222".to_string();
     let task_id = "33333333-3333-3333-3333-333333333333".to_string();
 
-    let store = LocalChatStore::open(data_dir.path().join("local-chat.db")).unwrap();
+    let store = LocalChatStore::open_installation(data_dir.path()).unwrap();
     let harness = Arc::new(ClosedGuiChatHarness::new());
     let manager = Arc::new(
         LocalChatSessionManager::with_harnesses(vec![harness.clone() as Arc<dyn LocalChatHarness>])

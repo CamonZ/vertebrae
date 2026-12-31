@@ -9,6 +9,7 @@
 mod catalog;
 pub(crate) mod chat_visibility;
 pub mod importer;
+mod installation;
 mod ops;
 pub mod review_discussions;
 pub mod review_edits;
@@ -26,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::Connection;
 
 pub use importer::{import_legacy_data_dir, import_legacy_data_dir_with_hook, LegacyImportOptions};
+pub use installation::LEGACY_INSTALLATION_ID_FILENAME;
 pub use ops::{DispatchQueuedTurn, QuarantineEntry, TransitionWithTranscript};
 pub use review_discussions::{
     is_review_discussion, new_review_discussion_id, NewReviewDiscussion, ReviewDiscussionAgent,

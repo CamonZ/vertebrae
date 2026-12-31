@@ -2,9 +2,11 @@
 //! batched delivery crash recovery, and on-demand reconciliation diagnostics.
 
 use super::{
-    apply_entry, apply_local_projection, deliver, enqueue, expected_diagnostic, key, load,
-    project_session, tests::payload, write_expected_diagnostic, ChatView, DurableCatalog,
-    EntityKey, Entry, HistoryQuery, Mutation, SaveTrigger, SyncRequest,
+    apply_entry, apply_local_projection, deliver, enqueue, expected_diagnostic, installation, key,
+    load, project_session,
+    tests::{payload, provision},
+    write_expected_diagnostic, ChatView, DurableCatalog, EntityKey, Entry, HistoryQuery, Mutation,
+    SaveTrigger, SyncRequest,
 };
 use super::{CatalogMetadata, LocalChatActivityStatus, LocalChatSessionIndexEntry};
 use hegel::{generators as gs, TestCase};
@@ -139,7 +141,7 @@ fn independent_diagnostic_oracle(root: &Path, catalog_path: &Path) -> Value {
         }
     }
 
-    let installation_id = vertebrae_installer::installation_id_in(root).unwrap();
+    let installation_id = installation(root).unwrap();
     let migration_pending: Vec<_> = raw["migration"]["pending"]
         .as_object()
         .map(|m| m.keys().cloned().collect())
@@ -164,6 +166,7 @@ fn independent_diagnostic_oracle(root: &Path, catalog_path: &Path) -> Value {
 #[hegel::test]
 fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
     let dir = tempfile::tempdir().unwrap();
+    provision(dir.path());
     let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     super::save(&path, &super::Catalog::default()).unwrap();
     let mut store = DurableCatalog::load(path.clone()).unwrap();
@@ -597,6 +600,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
     });
 
     let dir = tempfile::tempdir().unwrap();
+    provision(dir.path());
     let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
 
     // Seed a realistic 5-project catalog with 40 chats per project (200 chats total).

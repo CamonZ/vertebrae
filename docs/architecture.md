@@ -477,6 +477,37 @@ what `account_catalog::projection::classify` returns, raise `VIEW_VERSION` in
   `local-chat.db` (plus `-wal`/`-shm`) aside, and restore the previous binary
   release; the legacy files remain intact.
 
+#### Installation identity
+
+The table `installation_identity` in `local-chat.db` holds one UUID, under which
+Sacrum files this installation's chats. `LocalChatStore::open_installation` creates it
+when `vtb-daemon` starts, enrolled or not. Everything else only reads it with
+`installation_id`. Installing binaries does not touch it, and the database refuses
+to change or delete it.
+
+- **Upgrade:** Releases before schema 12 kept the UUID in `chat-installation-id`. The
+  daemon imports it and leaves the file alone. If the file is invalid, or names
+  another UUID than the database, the daemon does not start and its log names the file
+  and, for a conflict, both UUIDs. An invalid file is refused before the database is
+  migrated. Put back the right file. Remove it only if `local-chat.db` already holds
+  the right UUID.
+- **Restored backup:** The UUID belongs to the data directory, not to the machine.
+  Restoring `local-chat.db`, on this or another machine, continues the same
+  installation. Never run the original and the copy at the same time: Sacrum cannot
+  tell them apart. A backup from before schema 12 has no UUID, so restore its
+  `chat-installation-id` too. Without that file the daemon creates a new one.
+- **Independent clone:** A copied home directory or disk image is still the same
+  installation. To make the copy independent, before its daemon first starts, move
+  every chat file in its data directory aside: `local-chat.db` (plus `-wal`/`-shm`),
+  `chat-installation-id`, `chat-catalog-*`, `local-chat-*`, `acp-transcripts`,
+  `app-state.json` and `legacy-pre-cutover-snapshot`. The daemon then creates a new
+  UUID and an empty chat store. The chats stay with the original, because their catalog
+  state belongs to its UUID.
+- **Rollback:** An older daemon cannot open schema 12. After the rollback above it uses
+  `chat-installation-id`, which an installation created on schema 12 does not have. To
+  keep the UUID, write it to that file first:
+  `sqlite3 local-chat.db "SELECT installation_id FROM installation_identity" > chat-installation-id`
+
 ### Reviews of Branches
 
 `crates/daemon/src/reviews` owns reviews and is their only writer; the GUI goes

@@ -1,11 +1,16 @@
 //! Versioned SQLite schema migrations driven by `PRAGMA user_version`.
 
-use rusqlite::Connection;
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 11;
+pub const CURRENT_SCHEMA_VERSION: u32 = 12;
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const WAL_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS conversations (
@@ -429,6 +434,27 @@ BEGIN
 END;
 "#;
 
+// The identity of this installation (see `installation`). It never changes once
+// written.
+const SCHEMA_V12: &str = r#"
+CREATE TABLE IF NOT EXISTS installation_identity (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    installation_id TEXT NOT NULL CHECK (length(installation_id) = 36)
+);
+
+CREATE TRIGGER IF NOT EXISTS installation_identity_never_changes
+    BEFORE UPDATE ON installation_identity
+BEGIN
+    SELECT RAISE(ABORT, 'an installation never changes its identity');
+END;
+
+CREATE TRIGGER IF NOT EXISTS installation_identity_is_never_removed
+    BEFORE DELETE ON installation_identity
+BEGIN
+    SELECT RAISE(ABORT, 'an installation never loses its identity');
+END;
+"#;
+
 /// What takes a database to each version from the one before, from 1 on.
 const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V1,
@@ -442,6 +468,7 @@ const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V9,
     SCHEMA_V10,
     SCHEMA_V11,
+    SCHEMA_V12,
 ];
 
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run
@@ -460,11 +487,11 @@ pub fn migrate_to(
     newest: u32,
     mut committed: impl FnMut(u32) -> Result<(), StoreError>,
 ) -> Result<u32, StoreError> {
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    enable_wal(conn)?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA foreign_keys = ON;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;",
+        "PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;",
     )?;
 
     let current: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
@@ -477,7 +504,14 @@ pub fn migrate_to(
 
     for (version, migration) in (1_u32..).zip(MIGRATIONS) {
         if current < version && version <= newest {
-            let tx = conn.transaction()?;
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+            // Another connection may have migrated while this one waited to write.
+            let stored: u32 = tx.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
+            if stored >= version {
+                continue;
+            }
+
             tx.execute_batch(migration)?;
             tx.pragma_update(None, "user_version", version)?;
             tx.commit()?;
@@ -487,4 +521,21 @@ pub fn migrate_to(
 
     let final_version: u32 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
     Ok(final_version)
+}
+
+/// Switch to WAL, waiting for others that open a new database at the same time.
+/// SQLite reports those as busy at once, whatever the busy timeout.
+fn enable_wal(conn: &Connection) -> Result<(), StoreError> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(WAL_RETRY_INTERVAL);
+            }
+            result => return Ok(result?),
+        }
+    }
 }

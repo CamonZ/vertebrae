@@ -1,5 +1,5 @@
 use super::super::{
-    tests::{accept, empty_thread_snapshot, payload},
+    tests::{accept, empty_thread_snapshot, payload, provision},
     *,
 };
 use crate::store::{chat_visibility::read_stats, LocalChatStore, LOCAL_CHAT_DB_FILENAME};
@@ -77,6 +77,7 @@ fn context<'a>(
 #[tokio::test]
 async fn history_follows_a_ticket_while_every_chat_stays_available_offline() {
     let dir = tempfile::tempdir().unwrap();
+    provision(dir.path());
     let completed = Completed::default();
     let server = sacrum(completed.clone()).await;
     let client = connection(&server.uri(), "a");
@@ -118,6 +119,7 @@ async fn history_follows_a_ticket_while_every_chat_stays_available_offline() {
 #[tokio::test]
 async fn a_history_read_delivers_pending_edits_first() {
     let dir = tempfile::tempdir().unwrap();
+    provision(dir.path());
     let server = sacrum(Completed::default()).await;
     let client = connection(&server.uri(), "a");
     let ctx = context(&client, dir.path());

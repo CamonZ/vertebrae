@@ -1,5 +1,6 @@
 //! Account-scoped catalog projection, review threads/anchors, and Sacrum revision reconciliation.
 
+use crate::store::LOCAL_CHAT_DB_FILENAME;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -489,7 +490,10 @@ pub(crate) fn load(path: &Path) -> Result<Catalog, CommandError> {
 }
 
 pub(crate) fn installation(root: &Path) -> Result<String, CommandError> {
-    vertebrae_installer::installation_id_in(root).map_err(|_| error())
+    transport::store(&root.join(LOCAL_CHAT_DB_FILENAME))?
+        .installation_id()
+        .map(|id| id.to_string())
+        .map_err(|_| error())
 }
 
 pub fn reset_inactive_activity(

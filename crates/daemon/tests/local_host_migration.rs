@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used)]
 use std::fs;
 use tempfile::tempdir;
-use vertebrae_chat_runtime::store::LocalChatStore;
+use vertebrae_chat_runtime::store::{LEGACY_INSTALLATION_ID_FILENAME, LocalChatStore};
 use vertebrae_daemon::LocalHost;
 
 #[test]
@@ -83,6 +83,36 @@ fn boot_rejects_broken_database_or_snapshot() -> std::io::Result<()> {
         fs::write(dir.path().join("local-chat-session-index.json"), "[]")?;
         assert!(LocalHost::in_data_dir(dir.path()).is_err(), "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_headless_daemon_creates_its_identity_once() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
+    let started = || -> Result<_, Box<dyn std::error::Error>> {
+        let host = LocalHost::in_data_dir(dir.path())?;
+        let store = host.manager().local_store().expect("store");
+        Ok(store.installation_id()?)
+    };
+
+    let id = started()?;
+
+    assert_eq!(started()?, id);
+    assert!(!dir.path().join(LEGACY_INSTALLATION_ID_FILENAME).exists());
+    Ok(())
+}
+
+#[test]
+fn boot_rejects_an_invalid_identity_before_it_migrates() -> std::io::Result<()> {
+    let dir = tempdir()?;
+    let legacy = dir.path().join(LEGACY_INSTALLATION_ID_FILENAME);
+    fs::write(&legacy, "corrupt")?;
+
+    let error = LocalHost::in_data_dir(dir.path()).err().expect("refused");
+
+    assert!(error.to_string().contains(LEGACY_INSTALLATION_ID_FILENAME));
+    assert_eq!(fs::read_to_string(legacy)?, "corrupt");
+    assert!(!dir.path().join("local-chat.db").exists());
     Ok(())
 }
 

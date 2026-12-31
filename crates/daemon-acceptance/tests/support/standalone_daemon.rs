@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
+use vertebrae_chat_runtime::store::{LOCAL_CHAT_DB_FILENAME, LocalChatStore};
 
 use super::local_api::{LocalApiEndpoint, LocalApiError};
 
@@ -91,6 +92,13 @@ impl StandaloneDaemon {
     /// The daemon's data directory inside its home (Linux layout).
     pub fn data_dir(&self) -> PathBuf {
         self.home.join(".local/share/vertebrae")
+    }
+
+    /// The installation ID in the daemon's chat store, once it has started.
+    pub fn installation_id(&self) -> uuid::Uuid {
+        LocalChatStore::open(self.data_dir().join(LOCAL_CHAT_DB_FILENAME))
+            .and_then(|store| store.installation_id())
+            .expect("read the installation ID")
     }
 
     pub fn log(&self) -> String {

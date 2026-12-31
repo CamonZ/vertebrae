@@ -7,7 +7,7 @@ use super::super::{
     history::HistoryQuery,
     load, merge, save,
     storage::{decode, encode, retry_rejections},
-    tests::{accept, empty_thread_snapshot, payload},
+    tests::{accept, empty_thread_snapshot, payload, provision},
     write_expected_diagnostic, Catalog, DurableCatalog, EntityKey, EntityKind, Entry,
     ReviewThreadInput, ThreadId,
 };
@@ -94,6 +94,7 @@ fn catalog_response(entries: Value) -> ResponseTemplate {
 
 fn catalog_file(catalog: &Catalog) -> (tempfile::TempDir, PathBuf, DurableCatalog) {
     let dir = tempfile::tempdir().unwrap();
+    provision(dir.path());
     let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);
     save(&path, catalog).unwrap();
     let store = DurableCatalog::load(path.clone()).unwrap();

@@ -508,9 +508,7 @@ async fn save_index(world: &mut DaemonWorld, input: Value) {
 
 /// Chats the account catalog holds for `project`, read from Sacrum itself.
 async fn catalog_chats(world: &DaemonWorld, project: &Project) -> Vec<(String, Value)> {
-    let data_dir = world.standalone_daemon().data_dir();
-    let installation = std::fs::read_to_string(data_dir.join("chat-installation-id"))
-        .expect("the daemon has an installation ID");
+    let installation = world.standalone_daemon().installation_id();
     let page: Value = world
         .graphql()
         .for_project(project.id.clone())
@@ -518,7 +516,7 @@ async fn catalog_chats(world: &DaemonWorld, project: &Project) -> Vec<(String, V
             "query ChatCatalog($p:Uuid4!,$m:Uuid4!){\
              chatCatalog(projectId:$p,installationId:$m,limit:100,includeCompleted:true){\
              entries{chatId payload} nextCursor}}",
-            json!({"p": project.id, "m": installation.trim()}),
+            json!({"p": project.id, "m": installation}),
             "chatCatalog",
         )
         .await

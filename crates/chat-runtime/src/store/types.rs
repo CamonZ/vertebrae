@@ -1,8 +1,11 @@
 //! Domain records and error types for the unified SQLite WAL local chat store.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
+use uuid::Uuid;
 
 /// Errors returned by [`super::LocalChatStore`] and the legacy importer.
 #[derive(Debug, Error)]
@@ -19,6 +22,19 @@ pub enum StoreError {
     UnsupportedSchemaVersion { found: u32, max_supported: u32 },
     #[error("Invalid store input: {0}")]
     InvalidInput(String),
+    #[error("Invalid legacy installation ID in {}: {reason}; refusing to replace it", path.display())]
+    InvalidLegacyInstallationId { path: PathBuf, reason: String },
+    #[error(
+        "Installation ID {stored} in local-chat.db conflicts with {legacy} in {}; refusing to replace either",
+        path.display()
+    )]
+    ConflictingInstallationId {
+        stored: Uuid,
+        legacy: Uuid,
+        path: PathBuf,
+    },
+    #[error("local-chat.db has no installation ID yet; vtb-daemon creates it when it starts")]
+    MissingInstallationId,
     #[error("Legacy import interrupted at stage {stage:?}")]
     Interrupted { stage: ImportStage },
 }

@@ -44,9 +44,8 @@ impl CatalogSyncEngine {
             .as_str()
             .ok_or_else(error)?
             .to_owned();
-        let root = self.store.path().parent().ok_or_else(error)?;
-        let machine = vertebrae_installer::installation_id_in(root).map_err(|_| error())?;
-        Ok((client, scope, machine))
+        let machine = self.store.installation_id().map_err(|_| error())?;
+        Ok((client, scope, machine.to_string()))
     }
 
     pub fn merge_account_entry(

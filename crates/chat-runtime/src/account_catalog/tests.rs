@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::LocalChatStore;
 use delivery::DELIVERY_ATTEMPTS;
 use hegel::{generators as gs, TestCase};
 use vertebrae_sacrum_client::SacrumConfig;
@@ -46,6 +47,12 @@ fn store(dir: &Path, catalog: &Catalog) -> DurableCatalog {
     DurableCatalog::load(path).unwrap()
 }
 
+/// Give `root` an installation ID, as a starting daemon does.
+pub(super) fn provision(root: &Path) -> String {
+    let store = LocalChatStore::open_installation(root).unwrap();
+    store.installation_id().unwrap().to_string()
+}
+
 fn client(server: &MockServer, token: &str) -> GraphqlClient {
     GraphqlClient::new(SacrumConfig {
         base_url: server.uri(),
@@ -58,7 +65,7 @@ fn client(server: &MockServer, token: &str) -> GraphqlClient {
 async fn installation_and_owner_survive_rotation_without_crossing_accounts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let machine = installation(root).unwrap();
+    let machine = provision(root);
     assert!(!Uuid::parse_str(&machine).unwrap().is_nil());
     let expected = machine.clone();
     let server = MockServer::start().await;
@@ -134,7 +141,7 @@ async fn real_backend_catalog_roundtrip_restart_and_tombstone() {
         project_id: project.clone(),
     });
     let dir = tempfile::tempdir().unwrap();
-    let machine = installation(dir.path()).unwrap();
+    let machine = provision(dir.path());
     scope_identity(dir.path(), &client, &machine, true)
         .await
         .unwrap();
@@ -240,13 +247,12 @@ fn legacy_import_yields_to_canonical_data() {
     assert_eq!(record.visible(), &canonical);
 }
 #[test]
-fn installation_is_stable_and_corrupt_identity_never_silently_rotates() {
+fn catalog_reads_the_installation_but_never_creates_it() {
     let dir = tempfile::tempdir().unwrap();
-    let id = installation(dir.path()).unwrap();
-    assert_eq!(installation(dir.path()).unwrap(), id);
-
-    fs::write(dir.path().join("chat-installation-id"), "broken").unwrap();
     assert!(installation(dir.path()).is_err());
+
+    let id = provision(dir.path());
+    assert_eq!(installation(dir.path()).unwrap(), id);
 }
 
 #[test]
@@ -836,7 +842,7 @@ async fn mid_flight_client_change_aborts_sync_save_move_and_history() {
     };
 
     let seed_account = |root: &Path, client: &GraphqlClient, catalog: &Catalog| -> PathBuf {
-        let machine = installation(root).unwrap();
+        let machine = provision(root);
         let owner = format!("{}/user-a", client.backend_identity());
         let scope = format!("{:x}", Sha256::digest(owner.as_bytes()));
         let mut aliases = BTreeMap::new();
