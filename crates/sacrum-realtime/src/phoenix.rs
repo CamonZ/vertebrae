@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::sink::SinkExt;
@@ -133,7 +134,6 @@ pub struct PhoenixSocket {
     writer: Arc<AsyncMutex<WsSink>>,
     reader: AsyncMutex<Option<WsReader>>,
     joined_channels: JoinedChannels,
-    ref_counter: std::sync::atomic::AtomicU64,
     heartbeat_handle: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -179,7 +179,6 @@ impl PhoenixSocket {
             writer,
             reader: AsyncMutex::new(Some(read)),
             joined_channels,
-            ref_counter: std::sync::atomic::AtomicU64::new(1),
             heartbeat_handle: std::sync::Mutex::new(Some(heartbeat_handle)),
         })
     }
@@ -200,8 +199,8 @@ impl PhoenixSocket {
         topic: &str,
         join_payload: serde_json::Value,
     ) -> Result<(String, String), PhoenixError> {
-        let join_ref = self.next_ref();
-        let msg_ref = self.next_ref();
+        let join_ref = next_ref();
+        let msg_ref = next_ref();
         let join_msg = serde_json::json!([join_ref, msg_ref, topic, "phx_join", join_payload]);
         tracing::info!("Joining channel: {}", topic);
         self.writer
@@ -223,7 +222,7 @@ impl PhoenixSocket {
         let Some(joined) = self.joined_channels.lock().await.remove(topic) else {
             return Ok(());
         };
-        let msg_ref = self.next_ref();
+        let msg_ref = next_ref();
         let leave_msg = serde_json::json!([joined.join_ref, msg_ref, topic, "phx_leave", {}]);
         self.writer
             .lock()
@@ -288,7 +287,7 @@ impl PhoenixSocket {
             .get(topic)
             .map(|channel| channel.join_ref.clone())
             .ok_or_else(|| PhoenixError::Protocol(format!("{topic} is not joined")))?;
-        let msg_ref = self.next_ref();
+        let msg_ref = next_ref();
         let message = serde_json::json!([join_ref, msg_ref, topic, event, payload]);
 
         self.writer
@@ -329,12 +328,14 @@ impl PhoenixSocket {
         }
         let _ = self.writer.lock().await.close().await;
     }
+}
 
-    fn next_ref(&self) -> String {
-        self.ref_counter
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .to_string()
-    }
+/// A reference no other message of this process has, on any connection, so that
+/// a reply left over from an earlier connection matches nothing on the next.
+fn next_ref() -> String {
+    static NEXT_REF: AtomicU64 = AtomicU64::new(1);
+
+    NEXT_REF.fetch_add(1, Ordering::Relaxed).to_string()
 }
 
 /// Read the next valid Phoenix V2 text frame from a split WebSocket reader.

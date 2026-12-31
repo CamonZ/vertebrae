@@ -60,6 +60,20 @@ struct State {
     without_locations: bool,
     /// Disable and enable again whatever is listed next, behind its report.
     reenable: bool,
+    /// Replies sent ahead of every answer that the daemon must not act on.
+    forged: Vec<Forged>,
+    /// Every answer each daemon got, on any connection.
+    answered: BTreeMap<String, Vec<Value>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Forged {
+    OtherDaemon,
+    ProjectTopic,
+    OtherRef,
+    NoRef,
+    /// Everything answered so far, also on earlier connections.
+    Earlier,
 }
 
 enum Push {
@@ -260,6 +274,51 @@ impl State {
         Ok(json!({"sequence": sequence}))
     }
 
+    /// The answer to `request`, behind the replies forged for it.
+    fn replies(&mut self, core: &str, request: &Value) -> Vec<Value> {
+        let mut replies = Vec::new();
+        for forged in &self.forged {
+            let own_topic = &request[2];
+            let (msg_ref, topic) = match forged {
+                Forged::OtherDaemon => {
+                    let other = CORES.into_iter().find(|other| *other != core).unwrap();
+                    (request[1].clone(), json!(format!("daemon:{other}")))
+                }
+                Forged::ProjectTopic => (
+                    request[1].clone(),
+                    json!(format!("project:{}", PROJECTS[0])),
+                ),
+                Forged::OtherRef => (json!("not-asked"), own_topic.clone()),
+                Forged::NoRef => (Value::Null, own_topic.clone()),
+                Forged::Earlier => {
+                    replies.extend(self.answered.get(core).into_iter().flatten().cloned());
+                    continue;
+                }
+            };
+
+            let locations: Vec<_> = self
+                .of(core)
+                .map(|(project, _)| {
+                    json!({"project_id": project, "generation": Uuid::new_v4(), "sequence": null})
+                })
+                .collect();
+            let listed = json!({"status": "ok", "response": {"locations": locations}});
+            let refused = json!({"status": "error", "response": {"reason": "not_found"}});
+            for payload in [listed, refused] {
+                replies.push(json!([request[0], msg_ref, topic, "phx_reply", payload]));
+            }
+        }
+
+        let answer = self.answer(core, request[3].as_str().unwrap(), &request[4]);
+        let reply = json!([request[0], request[1], request[2], "phx_reply", answer]);
+        self.answered
+            .entry(core.into())
+            .or_default()
+            .push(reply.clone());
+        replies.push(reply);
+        replies
+    }
+
     fn answer(&mut self, core: &str, event: &str, payload: &Value) -> Value {
         let answer = match event {
             "phx_join" => {
@@ -321,7 +380,7 @@ async fn serve_channel(stream: TcpStream, state: watch::Sender<Arc<Mutex<State>>
         let sent = tokio::select! {
             push = pushes.recv() => match push {
                 Some(Push::RunStep(step)) => {
-                    json!([null, null, format!("daemon:{core}"), "run_step", step])
+                    vec![json!([null, null, format!("daemon:{core}"), "run_step", step])]
                 }
                 Some(Push::Disconnect) | None => return,
             },
@@ -332,13 +391,13 @@ async fn serve_channel(stream: TcpStream, state: watch::Sender<Arc<Mutex<State>>
                 if message[2] == "phoenix" {
                     continue;
                 }
-                let event = message[3].as_str().unwrap();
-                let answer = change_state(&state, |state| state.answer(&core, event, &message[4]));
-                json!([message[0], message[1], message[2], "phx_reply", answer])
+                change_state(&state, |state| state.replies(&core, &message))
             }
         };
-        if socket.send(Message::text(sent.to_string())).await.is_err() {
-            return;
+        for frame in sent {
+            if socket.send(Message::text(frame.to_string())).await.is_err() {
+                return;
+            }
         }
     }
 }
@@ -730,6 +789,68 @@ async fn a_refused_report_neither_reconnects_nor_revives_the_old_membership() {
         sacrum.membership(core.id, PROJECTS[0]).observed,
         Some(Some(revision))
     );
+}
+
+/// Replies for another topic, daemon or request, and those of earlier
+/// connections, neither stand in for an answer nor end the connection.
+#[hegel::test(test_cases = 8, suppress_health_check = [HealthCheck::TooSlow])]
+fn only_the_reply_to_a_request_is_acted_on(tc: TestCase) {
+    let forgeries = vec![
+        Forged::OtherDaemon,
+        Forged::ProjectTopic,
+        Forged::OtherRef,
+        Forged::NoRef,
+        Forged::Earlier,
+    ];
+    let connections = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+    let history = (0..connections)
+        .map(|_| tc.draw(gs::vecs(gs::sampled_from(forgeries.clone())).max_size(4)))
+        .collect();
+
+    runtime().block_on(ignore_forged(history));
+}
+
+/// Each forgery alone, whatever the generator draws.
+#[test]
+fn each_forged_reply_is_ignored() {
+    for forged in [
+        Forged::OtherDaemon,
+        Forged::ProjectTopic,
+        Forged::OtherRef,
+        Forged::NoRef,
+        Forged::Earlier,
+    ] {
+        runtime().block_on(ignore_forged(vec![vec![forged]; 2]));
+    }
+}
+
+async fn ignore_forged(history: Vec<Vec<Forged>>) {
+    let sacrum = Sacrum::start().await;
+    let core = Core::boot(CORES[0], &sacrum).await;
+    let checkout = core.checkout("app");
+    let revision = git(&checkout, &["rev-parse", "HEAD"]);
+    core.configure(PROJECTS[0], Some(checkout));
+
+    let connections = history.len() + 1;
+    for forged in history {
+        sacrum.change(|state| {
+            state.forged = forged;
+            // Earlier answers now list a generation that is over.
+            state.set(core.id, PROJECTS[0], false);
+            state.set(core.id, PROJECTS[0], true);
+        });
+        sacrum.reconnect().await;
+
+        let observed = sacrum.membership(core.id, PROJECTS[0]).observed;
+        assert_eq!(observed, Some(Some(revision.clone())));
+    }
+
+    let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
+    sacrum.status(&step, "completed").await;
+    sacrum.change(|state| {
+        assert!(state.refused.is_empty(), "{:?}", state.refused);
+        assert_eq!(state.connections[core.id].0, connections);
+    });
 }
 
 #[tokio::test]

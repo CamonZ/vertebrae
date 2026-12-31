@@ -3,11 +3,14 @@ use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 // ===== Test helpers =====
 
+const DAEMON: &str = "33333333-3333-3333-3333-333333333333";
+const JOIN_REF: &str = "join-ref";
+
 /// Build a PhoenixMessage for testing.
 fn msg(topic: &str, event: &str, payload: serde_json::Value) -> PhoenixMessage {
     PhoenixMessage {
         join_ref: None,
-        msg_ref: None,
+        msg_ref: Some(JOIN_REF.to_string()),
         topic: topic.to_string(),
         event: event.to_string(),
         payload,
@@ -20,6 +23,19 @@ fn known_projects(ids: &[&str]) -> HashMap<String, ()> {
     ids.iter().map(|id| (id.to_string(), ())).collect()
 }
 
+fn joining() -> ConnectionPhase {
+    ConnectionPhase::Joining {
+        join_ref: JOIN_REF.to_string(),
+    }
+}
+
+fn classify_while_joining(
+    msg: &PhoenixMessage,
+    known_projects: &HashMap<String, ()>,
+) -> ChannelAction {
+    classify_channel_message(msg, known_projects, &joining(), DAEMON)
+}
+
 // ===== classify_channel_message tests =====
 
 #[test]
@@ -27,7 +43,7 @@ fn classify_project_channel_event_is_ignored() {
     let projects = known_projects(&["proj-1"]);
     let m = msg("project:proj-1", "task_created", serde_json::json!({}));
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::NonProjectTopic
     );
 }
@@ -41,7 +57,7 @@ fn classify_project_channel_join_reply_is_ignored() {
         serde_json::json!({"status": "ok", "response": {}}),
     );
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::NonProjectTopic
     );
 }
@@ -55,7 +71,7 @@ fn classify_daemon_run_step_routes_by_payload_project() {
         serde_json::json!({"project_id": "proj-1", "id": "execution-1", "task_id": "task-1"}),
     );
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::RouteDaemonToProject("proj-1".to_string())
     );
 }
@@ -74,7 +90,7 @@ fn classify_run_step_routes_unknown_harness_to_project_for_execution_failure() {
         }),
     );
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::RouteDaemonToProject("proj-1".to_string())
     );
 }
@@ -92,7 +108,7 @@ fn classify_daemon_cancel_step_routes_by_payload_project() {
         }),
     );
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::RouteDaemonToProject("proj-1".to_string())
     );
 }
@@ -106,12 +122,7 @@ fn classify_rejects_messages_for_a_different_daemon() {
         serde_json::json!({"project_id": "proj-1", "id": "execution-1", "task_id": "task-1"}),
     );
     assert_eq!(
-        classify_channel_message_with_join_ref(
-            &m,
-            &projects,
-            None,
-            Some("33333333-3333-3333-3333-333333333333"),
-        ),
+        classify_channel_message(&m, &projects, &ConnectionPhase::Connected, DAEMON,),
         ChannelAction::RejectedDaemonMessage(
             "message received for unauthenticated daemon 44444444-4444-4444-4444-444444444444"
                 .to_string(),
@@ -128,24 +139,68 @@ fn classify_standalone_join_success() {
         serde_json::json!({"status": "ok"}),
     );
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::DaemonJoinConfirmed("33333333-3333-3333-3333-333333333333".to_string())
     );
 }
 
+/// Every combination of topic, phase, reference and status: only this daemon's
+/// topic counts, and a join is answered only by the reply to it.
 #[test]
-fn classify_daemon_report_ack_without_restarting_the_publisher() {
-    let projects = known_projects(&[]);
-    let mut report_ack = msg(
-        "daemon:33333333-3333-3333-3333-333333333333",
-        "phx_reply",
-        serde_json::json!({"status": "ok", "response": {"accepted": true}}),
-    );
-    report_ack.msg_ref = Some("report-ref".to_string());
-    assert_eq!(
-        classify_channel_message_with_join_ref(&report_ack, &projects, Some("join-ref"), None),
-        ChannelAction::DaemonMessageAcknowledged
-    );
+fn only_the_authenticated_reply_that_is_waited_for_counts() {
+    let own = format!("daemon:{DAEMON}");
+    let topics = [
+        own.as_str(),
+        "daemon:44444444-4444-4444-4444-444444444444",
+        "daemon:",
+        DAEMON,
+        "project:proj-1",
+        "phoenix",
+    ];
+    let phases = [
+        joining(),
+        ConnectionPhase::Connected,
+        ConnectionPhase::Reconnecting,
+        ConnectionPhase::ShuttingDown,
+    ];
+    let mut counted = Vec::new();
+
+    for topic in topics {
+        for phase in &phases {
+            for msg_ref in [None, Some("earlier-ref"), Some(JOIN_REF)] {
+                for status in ["ok", "error"] {
+                    let mut reply = msg(topic, "phx_reply", serde_json::json!({"status": status}));
+                    reply.msg_ref = msg_ref.map(str::to_string);
+
+                    let action =
+                        classify_channel_message(&reply, &known_projects(&[]), phase, DAEMON);
+                    let ignored = matches!(
+                        action,
+                        ChannelAction::NonProjectTopic
+                            | ChannelAction::RejectedDaemonMessage(_)
+                            | ChannelAction::UnexpectedDaemonReply
+                    );
+                    if !ignored {
+                        counted.push((topic, action));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut expected = vec![
+        (
+            own.as_str(),
+            ChannelAction::DaemonJoinConfirmed(DAEMON.to_string()),
+        ),
+        (
+            own.as_str(),
+            ChannelAction::DaemonJoinFailed(DAEMON.to_string(), None),
+        ),
+    ];
+    // Once connected, the reference is compared with the requests in flight.
+    expected.extend((0..6).map(|_| (own.as_str(), ChannelAction::DaemonReply)));
+    assert_eq!(counted, expected);
 }
 
 #[test]
@@ -160,7 +215,7 @@ fn classify_standalone_credential_rejection_as_permanent() {
         }),
     );
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::DaemonJoinFailed(
             "33333333-3333-3333-3333-333333333333".to_string(),
             Some("invalid_credentials".to_string())
@@ -181,7 +236,7 @@ fn classify_standalone_not_found_and_deregistered_as_terminal_retirement() {
             }),
         );
         assert_eq!(
-            classify_channel_message(&m, &projects),
+            classify_while_joining(&m, &projects),
             ChannelAction::DaemonJoinFailed(
                 "33333333-3333-3333-3333-333333333333".to_string(),
                 Some(reason.to_string())
@@ -199,7 +254,7 @@ fn classify_non_project_topic() {
     let projects = known_projects(&["proj-1"]);
     let m = msg("phoenix", "heartbeat", serde_json::json!({}));
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::NonProjectTopic
     );
 }
@@ -209,7 +264,7 @@ fn classify_project_topic_with_unknown_project_is_ignored() {
     let projects = known_projects(&["proj-1"]);
     let m = msg("project:unknown", "task_created", serde_json::json!({}));
     assert_eq!(
-        classify_channel_message(&m, &projects),
+        classify_while_joining(&m, &projects),
         ChannelAction::NonProjectTopic
     );
 }
@@ -218,8 +273,8 @@ fn classify_project_topic_with_unknown_project_is_ignored() {
 fn channel_interruptions_and_duplicate_connections_are_recoverable() {
     for event in ["phx_close", "phx_error"] {
         assert_eq!(
-            classify_channel_message(
-                &msg("daemon:id", event, serde_json::json!({})),
+            classify_while_joining(
+                &msg(&format!("daemon:{DAEMON}"), event, serde_json::json!({})),
                 &known_projects(&[])
             ),
             ChannelAction::DaemonChannelInterrupted
@@ -971,7 +1026,12 @@ async fn rejected_refresh_invalidates_all_existing_http_clients() {
 #[test]
 fn daemon_step_pure_transitions_cover_join_reconnect_renewal_and_shutdown() {
     let mut model = DaemonModel::new("daemon-1".into(), "tok-1".into(), "ref-1".into());
-    assert_eq!(model.join_ref(), Some("ref-1"));
+    assert_eq!(
+        model.phase,
+        ConnectionPhase::Joining {
+            join_ref: "ref-1".into()
+        }
+    );
 
     // JoinConfirmed -> Connected, starts credential check + telemetry.
     assert_eq!(
