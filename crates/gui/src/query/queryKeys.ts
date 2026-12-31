@@ -132,12 +132,17 @@ export const queryKeys = {
       [...queryKeys.artifacts.all(scope), "project"] as const,
     presentations: (scope: ProjectScope | null) =>
       [...queryKeys.artifacts.all(scope), "presentations"] as const,
-    inspector: (scope: ProjectScope | null, artifactId: string) =>
-      [...queryKeys.artifacts.all(scope), "inspector", artifactId] as const,
+    /** Without a run, also the prefix of every run's reading of the artifact. */
+    inspector: (scope: ProjectScope | null, artifactId: string, runId?: string) =>
+      [...queryKeys.artifacts.all(scope), "inspector", artifactId, ...(runId ? [runId] : [])] as const,
     tasks: (scope: ProjectScope | null) =>
       [...queryKeys.artifacts.all(scope), "task"] as const,
     task: (scope: ProjectScope | null, taskId: string) =>
       [...queryKeys.artifacts.tasks(scope), taskId] as const,
+    runs: (scope: ProjectScope | null) =>
+      [...queryKeys.artifacts.all(scope), "run"] as const,
+    run: (scope: ProjectScope | null, runId: string) =>
+      [...queryKeys.artifacts.runs(scope), runId] as const,
   },
   reviews: {
     all: (scope: ProjectScope | null) =>

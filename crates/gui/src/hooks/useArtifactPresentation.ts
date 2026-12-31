@@ -10,16 +10,24 @@ import {
 
 export function useArtifactPresentation(
   artifactId: string,
-  target: ProjectTarget = SELECTED_PROJECT_TARGET
+  target: ProjectTarget = SELECTED_PROJECT_TARGET,
+  runId?: string
 ) {
   const { scope, canQuery, isResultCurrent } = useProjectQueryTarget(target);
   const client = useQueryClient();
-  const queryKey = queryKeys.artifacts.inspector(scope, artifactId);
+  const queryKey = queryKeys.artifacts.inspector(scope, artifactId, runId);
 
   return useQuery({
     queryKey,
     queryFn: canQuery
       ? async () => {
+          if (runId) {
+            const attachment = await unwrapCommand(
+              commands.getRunArtifact(runId, artifactId)
+            );
+            return isResultCurrent() ? attachment : null;
+          }
+
           const current = client.getQueryState(queryKey);
 
           if (

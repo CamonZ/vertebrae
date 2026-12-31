@@ -2,7 +2,7 @@ import { partialMatchKey, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { ProjectScope, Task, TaskRun, TaskRunHistoryTask } from "../bindings";
 import { queryClient, queryKeys, taskRunHistoryQueryOptions, type TaskRunHistoryData } from "../query";
-import { historyRunMatchesQuery, isCompletedRun } from "../query/taskRunHistoryQueries";
+import { historyRunMatchesQuery, isCompletedRun, withKnownOwner } from "../query/taskRunHistoryQueries";
 import { projectTargetForScope, SELECTED_PROJECT_TARGET } from "../query/projectTarget";
 import { useSelectedProjectScope } from "../stores/projectSelection";
 import { normalizeLocalChatSessionQuery, type LocalChatRunRow } from "../utils/localChatSessionGroups";
@@ -54,9 +54,18 @@ function taskFromHistory(task: TaskRunHistoryTask): Task {
 
 function rememberRun(runsById: Map<string, { run: TaskRun; task: Task }>, run: TaskRun, task: Task) {
   const prev = runsById.get(run.id);
-  if (!prev || Date.parse(runActivityAt(prev.run)) < Date.parse(runActivityAt(run))) {
+  if (!prev) {
     runsById.set(run.id, { run, task });
+    return;
   }
+
+  const isNewer = Date.parse(runActivityAt(prev.run)) < Date.parse(runActivityAt(run));
+  runsById.set(
+    run.id,
+    isNewer
+      ? { run: withKnownOwner(run, prev.run), task }
+      : { run: withKnownOwner(prev.run, run), task: prev.task }
+  );
 }
 
 function addActiveTaskRuns(runsById: Map<string, { run: TaskRun; task: Task }>, liveTasksById: Map<string, Task>) {

@@ -1,4 +1,4 @@
-use crate::id::{SessionLogId, StepExecutionId, TaskId, TaskRunId, WorkflowId};
+use crate::id::{ArtifactId, SessionLogId, StepExecutionId, TaskId, TaskRunId, WorkflowId};
 use crate::models::{ExecutionStatus, Level, TaskRun};
 
 use chrono::{DateTime, Utc};
@@ -35,6 +35,15 @@ pub struct RunHistoryLog {
     pub item_started_at: Option<DateTime<Utc>>,
     pub inserted_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// An artifact attached to a run or to one of its step executions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunArtifact {
+    pub artifact_id: ArtifactId,
+    pub filename: String,
+    pub logical_name: Option<String>,
 }
 
 /// Largest run-history page Sacrum serves.

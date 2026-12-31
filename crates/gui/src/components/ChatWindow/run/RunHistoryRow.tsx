@@ -22,7 +22,8 @@ export function RunHistoryRow({
 }: RunHistoryRowProps) {
   const { run } = row;
   const shortId = run.id.slice(0, 8);
-  const title = `${row.label} ${shortId}`;
+  const place = row.location ? ` on ${row.location.label}` : "";
+  const title = `${row.label} ${shortId}${place}`;
   const working = isActiveRunStatus(run.status);
 
   return (
@@ -41,11 +42,12 @@ export function RunHistoryRow({
           {...rowTargetMark}
           className="hc-mini-history-open"
           onClick={() => { onSelect(row); }}
-          title={`Open run ${run.id}`}
+          title={`Open run ${run.id}${place}`}
           aria-label={`Open run ${title}`}
           aria-current={isActive ? "true" : undefined}
         >
           <span className="label">{row.label}</span>
+          {row.location && <span className="hc-mini-history-run-location">on {row.location.label}</span>}
         </button>
         <div className="hc-mini-history-secondary">
           <div className="hc-mini-history-row-actions">

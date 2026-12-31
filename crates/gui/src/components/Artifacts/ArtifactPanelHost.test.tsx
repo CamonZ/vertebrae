@@ -349,6 +349,95 @@ describe("artifact links in the shared inspector", () => {
     ).toEqual([["find_artifact_presentation", { artifact_id: first }]]);
   });
 
+  it("opens a run attachment that no project or task lists", async () => {
+    vi.mocked(localServerRpcResult).mockImplementation((command) => {
+      const data = { get_run_artifact: report, find_artifact_presentation: null }[command];
+      return Promise.resolve({ status: "ok", data: data === undefined ? [] : data });
+    });
+    renderChat();
+
+    act(() => {
+      useUIStore.getState().openRunArtifact("run-1", first, {
+        kind: "project",
+        scope: testProjectScope,
+      });
+    });
+
+    expect(await screen.findByText("Markdown fixture")).toBeVisible();
+    expect(localServerRpcResult).toHaveBeenCalledWith("get_run_artifact", {
+      run_id: "run-1",
+      artifact_id: first,
+    });
+  });
+
+  const runTarget = { kind: "project", scope: testProjectScope } as const;
+
+  function openFromRun(runId: string) {
+    act(() => { useUIStore.getState().openRunArtifact(runId, first, runTarget); });
+  }
+
+  function serveRunArtifacts(byRun: Record<string, Artifact>) {
+    vi.mocked(localServerRpcResult).mockImplementation((command, args) => {
+      if (command === "find_artifact_presentation") {
+        return Promise.resolve({ status: "ok", data: null });
+      }
+      const data = command === "get_run_artifact"
+        ? byRun[(args as { run_id: string }).run_id] ?? null
+        : [];
+      return Promise.resolve({ status: "ok", data });
+    });
+  }
+
+  it.each([{ closeFirst: false }, { closeFirst: true }])(
+    "opens a run attachment after its plain link found nothing (closed first: $closeFirst)",
+    async ({ closeFirst }) => {
+      serveRunArtifacts({ "run-1": report });
+      renderChat();
+      act(() => { useUIStore.getState().openArtifact(first, runTarget); });
+      expect(await screen.findByRole("alert")).toHaveTextContent("missing or unavailable");
+
+      if (closeFirst) {
+        act(() => { useUIStore.getState().closeArtifact(); });
+        await waitFor(() => { expect(screen.queryByRole("alert")).not.toBeInTheDocument(); });
+      }
+      openFromRun("run-1");
+
+      expect(await screen.findByRole("heading", { name: "Markdown fixture" })).toBeVisible();
+      expect(localServerRpcResult).toHaveBeenCalledWith("get_run_artifact", {
+        run_id: "run-1",
+        artifact_id: first,
+      });
+    }
+  );
+
+  it("reads an attachment through each run, whatever the project or another run holds", async () => {
+    client.setQueryData(queryKeys.artifacts.project(testProjectScope), [
+      { ...report, body: "# Project copy" },
+    ]);
+    serveRunArtifacts({ "run-1": report });
+    renderChat();
+
+    openFromRun("run-1");
+    expect(await screen.findByRole("heading", { name: "Markdown fixture" })).toBeVisible();
+
+    openFromRun("run-2");
+    expect(await screen.findByRole("alert")).toHaveTextContent("missing or unavailable");
+  });
+
+  it("refreshes an open run attachment when its file changes", async () => {
+    serveRunArtifacts({ "run-1": report });
+    renderChat();
+    openFromRun("run-1");
+    expect(await screen.findByRole("heading", { name: "Markdown fixture" })).toBeVisible();
+
+    serveRunArtifacts({ "run-1": { ...report, body: "# Updated by the run" } });
+    await act(() =>
+      client.invalidateQueries({ queryKey: queryKeys.artifacts.inspector(testProjectScope, first) })
+    );
+
+    expect(await screen.findByRole("heading", { name: "Updated by the run" })).toBeVisible();
+  });
+
   it("keeps the ticket and conversation accessible when an artifact is missing", async () => {
     vi.mocked(localServerRpcResult).mockImplementation(async (command) => ({
       status: "ok",

@@ -169,6 +169,8 @@ pub const TASK_RUN_HISTORY: &str = r#"
                     parent_task_run_id
                     root_task_run_id
                     triggered_by_step_execution_id
+                    actual_location_id
+                    actual_daemon_id
                     inserted_at
                     updated_at
                 }
@@ -380,7 +382,8 @@ pub const RUN_LOG_PAGE: &str = r#"
         task_run_log_history(task_run_id: $run, before_cursor: $before, limit: 50) {
             task_run {
                 id task_id project_id status started_at ended_at stop_requested_at
-                latest_step_execution_id inserted_at updated_at
+                latest_step_execution_id actual_location_id actual_daemon_id
+                inserted_at updated_at
             }
             entries {
                 step_execution {
@@ -393,6 +396,16 @@ pub const RUN_LOG_PAGE: &str = r#"
                 }
             }
             has_more next_cursor
+        }
+    }
+"#;
+
+/// Attachments of a run and of its step executions, newest first.
+pub const RUN_ARTIFACT_LINKS: &str = r#"
+    query RunArtifactLinks($run: Uuid4!) {
+        task_run(id: $run) {
+            project_id
+            artifact_links { artifact_id logical_name subject_type subject_id }
         }
     }
 "#;

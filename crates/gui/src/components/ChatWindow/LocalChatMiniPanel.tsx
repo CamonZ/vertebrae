@@ -1,6 +1,7 @@
 import { paneAttributes } from "../../panes/paneAttributes";
 import { memo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelMotionProps } from "../../hooks/usePanelExitTransition";
+import { locationChoices, type RunLocation } from "../../hooks/useRunLocations";
 import type { ThinkingIndicatorStyle } from "../../stores/preferencesStore";
 import { siblingProjectScope, useSelectedProjectScope } from "../../stores/projectSelection";
 import {
@@ -13,6 +14,7 @@ import { OverflowMenu } from "../molecules/OverflowMenu";
 import { SearchInput } from "../molecules/SearchInput";
 import { focusHistoryRow, historyRowButtons, type RevealedSession } from "./historyReveal";
 import { ProjectHistorySection, type ProjectHistoryStatus } from "./ProjectHistorySection";
+import { NoRunsAtLocation, RunLocationBar, runLocationItems } from "./RunLocationFilter";
 import { RetryAlert } from "./RetryAlert";
 import type { LocalChatSessionActivity } from "./SessionHistoryRow";
 import type { SpawnOutlineItem } from "./sessionListUtils";
@@ -39,6 +41,9 @@ export interface LocalChatMiniPanelProps {
   hiddenCompletedCount?: number;
   showCompleted: boolean;
   onShowCompletedChange: (show: boolean) => void;
+  /** Shows only the runs executing here; chats belong to this computer. */
+  runLocation: RunLocation | null;
+  onRunLocationChange: (location: RunLocation | null) => void;
   historyLoad?: HistoryLoadState;
   spawnOutlineBySessionId: Map<string, SpawnOutlineItem[]>;
   activityBySessionId?: ReadonlyMap<string, LocalChatSessionActivity>;
@@ -105,6 +110,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   hiddenCompletedCount = 0,
   showCompleted,
   onShowCompletedChange: setShowCompleted,
+  runLocation,
+  onRunLocationChange: setRunLocation,
   historyLoad,
   spawnOutlineBySessionId,
   activityBySessionId,
@@ -121,7 +128,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
     if (!revealSession || revealPreference.current === revealSession) return;
     revealPreference.current = revealSession;
     setShowCompleted(true);
-  }, [revealSession, setShowCompleted]);
+    setRunLocation(null);
+  }, [revealSession, setShowCompleted, setRunLocation]);
 
   const selectedScope = useSelectedProjectScope();
   const sections = useMemo(
@@ -129,11 +137,13 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
       projects.map((project) => ({
         project,
         scope: allProjects ? siblingProjectScope(selectedScope, project.projectId) : undefined,
-        sessions: filterLocalChatSessionGroups([project], searchQuery, excludedProviderThreadIds, nestedSessionIds).flatMap(
-          (group) => group.allSessions ?? group.sessions
-        ),
+        sessions: runLocation
+          ? []
+          : filterLocalChatSessionGroups([project], searchQuery, excludedProviderThreadIds, nestedSessionIds).flatMap(
+              (group) => group.allSessions ?? group.sessions
+            ),
       })),
-    [allProjects, projects, selectedScope, searchQuery, excludedProviderThreadIds, nestedSessionIds]
+    [runLocation, allProjects, projects, selectedScope, searchQuery, excludedProviderThreadIds, nestedSessionIds]
   );
   const sessionItems = useMemo(() => sections.flatMap((section) => section.sessions), [sections]);
 
@@ -188,14 +198,17 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
 
   const isLoading = statuses.some((status) => status.isLoading);
   const showsRuns = statuses.some((status) => status.runCount > 0 || status.isError);
-  const isLoadingChats = !!historyLoad?.isLoading && !sessionItems.length;
+  const hasMoreRuns = statuses.some((status) => status.hasMore);
+  const locations = useMemo(() => locationChoices(statuses.flatMap((status) => status.locations)), [statuses]);
+  const lacksLocatedRuns = runLocation !== null && !showsRuns && !isLoading;
+  const isLoadingChats = !runLocation && !!historyLoad?.isLoading && !sessionItems.length;
   const hasSessions = projects.some((project) => project.sessions.length > 0);
   const totalHiddenCompleted = statuses.reduce((total, status) => total + status.hiddenCompletedCount, hiddenCompletedCount);
   // Only a finished, successful read can say that a project has no chats.
   const lacksProjects = projectWarning !== null && (allProjects || !projects.some((project) => project.projectId));
   const isUnconfirmed = isLoadingChats || !!historyLoad?.isError || lacksProjects;
   const isFilteredOut = totalHiddenCompleted > 0 || (hasSearchQuery && hasSessions);
-  const isEmpty = sessionItems.length === 0 && !showsRuns && !isLoading && (isFilteredOut || !isUnconfirmed);
+  const isEmpty = !runLocation && sessionItems.length === 0 && !showsRuns && !isLoading && (isFilteredOut || !isUnconfirmed);
   const chatsLabel = allProjects ? "All projects chats" : projects.length ? `${projects[0].label} chats` : "Project chats";
 
   return (
@@ -228,10 +241,15 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
             <OverflowMenu
               label="Chat list filters"
               testId="local-chat-filters"
-              items={[{ key: "show-completed", label: "Show completed", checked: showCompleted, onSelect: () => { setShowCompleted(!showCompleted); }, testId: "local-chat-show-completed" }]}
+              items={[
+                { key: "show-completed", label: "Show completed", checked: showCompleted, onSelect: () => { setShowCompleted(!showCompleted); }, testId: "local-chat-show-completed" },
+                ...runLocationItems(locations, runLocation, setRunLocation),
+              ]}
             />
           </div>
         </div>
+
+        {runLocation && <RunLocationBar location={runLocation} onClear={() => { setRunLocation(null); }} />}
 
         <div data-testid="local-chat-history-drawer" className="hc-mini-history-body">
           {deleteError && <div role="alert" className="hc-mini-history-error">{deleteError}</div>}
@@ -260,7 +278,15 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
             </div>
           )}
 
-          <div ref={listRef} className="hc-mini-history-list" data-testid="local-chat-history-scroll-region" hidden={isEmpty}>
+          {lacksLocatedRuns && (
+            <NoRunsAtLocation
+              location={runLocation}
+              hasMore={hasMoreRuns}
+              onShowCompleted={showCompleted ? undefined : () => { setShowCompleted(true); }}
+            />
+          )}
+
+          <div ref={listRef} className="hc-mini-history-list" data-testid="local-chat-history-scroll-region" hidden={isEmpty || (lacksLocatedRuns && !hasMoreRuns)}>
             {sections.map(({ project, scope, sessions }) => (
               <ProjectHistorySection
                 key={project.id}
@@ -273,6 +299,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
                 activeProviderThreadId={activeProviderThreadId}
                 searchQuery={searchQuery}
                 showCompleted={showCompleted}
+                runLocation={runLocation}
                 completedSessionIds={completedSessionIds}
                 revealSession={revealSession}
                 expandedTickets={expandedTickets}

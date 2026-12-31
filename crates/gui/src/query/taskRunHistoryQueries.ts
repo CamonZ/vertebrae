@@ -50,11 +50,24 @@ function timeMs(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+/**
+ * Placement is recorded once per attempt, but realtime rows and task
+ * projections omit it, so a row without an owner keeps the one already known.
+ */
+export function withKnownOwner(run: TaskRun, known: TaskRun): TaskRun {
+  if (run.actual_daemon_id || !known.actual_daemon_id) return run;
+  return {
+    ...run,
+    actual_daemon_id: known.actual_daemon_id,
+    actual_location_id: known.actual_location_id ?? null,
+  };
+}
+
 /** The newer of two snapshots of one run; ties keep `current`. */
 function newerRun(current: TaskRun, incoming: TaskRun): TaskRun {
   return timeMs(incoming.updated_at) > timeMs(current.updated_at)
-    ? incoming
-    : current;
+    ? withKnownOwner(incoming, current)
+    : withKnownOwner(current, incoming);
 }
 
 function cachedRunsById(data: TaskRunHistoryData | undefined) {
@@ -265,11 +278,18 @@ function applyRunToHistory(
   return { ...data, pages };
 }
 
+/** Realtime rows cannot say where a run was placed; only a fresh page can. */
+function awaitsOwner(data: TaskRunHistoryData, runId: string): boolean {
+  const run = cachedRunsById(data).get(runId);
+  return run?.status === "executing" && !run.actual_daemon_id;
+}
+
 /**
  * Apply a realtime TaskRun to every cached history list of the project:
  * update it in place, drop it once the completed filter hides it, or add a
  * new run to the first page. A run whose task no cache knows cannot be
- * labelled, so that list is reconciled with the server instead.
+ * labelled, so that list is reconciled with the server instead, as is a list
+ * holding an executing run whose location is still unknown.
  */
 export function upsertTaskRunInHistoryCache(run: TaskRun, scope: ProjectScope | null) {
   for (const [key, data] of queryClient.getQueriesData<TaskRunHistoryData>({
@@ -277,10 +297,11 @@ export function upsertTaskRunInHistoryCache(run: TaskRun, scope: ProjectScope | 
   })) {
     if (!data) continue;
     const next = applyRunToHistory(data, key as HistoryKey, run, scope);
-    if (next === "unknown_task") {
-      void queryClient.invalidateQueries({ queryKey: key, exact: true });
-    } else if (next !== data) {
+    if (next !== "unknown_task" && next !== data) {
       queryClient.setQueryData<TaskRunHistoryData>(key, next);
+    }
+    if (next === "unknown_task" || awaitsOwner(next, run.id)) {
+      void queryClient.invalidateQueries({ queryKey: key, exact: true });
     }
   }
 }

@@ -1348,6 +1348,8 @@ impl Memory {
             parent_task_run_id: None,
             root_task_run_id: None,
             triggered_by_step_execution_id: None,
+            actual_location_id: None,
+            actual_daemon_id: None,
             inserted_at: Some(now),
             updated_at: Some(now),
         };

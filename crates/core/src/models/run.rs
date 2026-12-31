@@ -137,6 +137,15 @@ pub struct TaskRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triggered_by_step_execution_id: Option<StepExecutionId>,
 
+    /// Location that executes this attempt. Set once when the run is placed;
+    /// absent before placement and from responses that do not request it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_location_id: Option<uuid::Uuid>,
+
+    /// Daemon that executes this attempt, recorded with `actual_location_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_daemon_id: Option<uuid::Uuid>,
+
     /// Creation timestamp from Sacrum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_at: Option<DateTime<Utc>>,

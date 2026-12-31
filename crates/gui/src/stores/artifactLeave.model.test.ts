@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { beforeEach, expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { SELECTED_PROJECT_TARGET } from "../query/projectTarget";
-import { sameArtifactSelection, type EntityArtifactSelection } from "./panels";
+import type { EntityArtifactSelection } from "./panels";
 import { useUIStore } from "./uiStore";
 
 interface Model {
@@ -17,6 +18,8 @@ const SELECTIONS: readonly (EntityArtifactSelection | null)[] = [
   null,
   { kind: "file", id: "a", target },
   { kind: "file", id: "b", target },
+  { kind: "file", id: "a", runId: "run-1", target },
+  { kind: "file", id: "a", runId: "run-2", target },
   { kind: "draft", taskId: null, target },
   { kind: "draft", taskId: "t", target },
 ];
@@ -25,6 +28,8 @@ const store = () => useUIStore.getState();
 
 function open(selection: EntityArtifactSelection | null) {
   if (selection === null) store().closeArtifact();
+  else if (selection.kind === "file" && selection.runId)
+    store().openRunArtifact(selection.runId, selection.id, selection.target);
   else if (selection.kind === "file")
     store().openArtifact(selection.id, selection.target);
   else store().openArtifactDraft(selection.taskId, selection.target);
@@ -42,7 +47,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
       const next = tc.draw(gs.sampledFrom(SELECTIONS));
       open(next);
 
-      if (sameArtifactSelection(model.shown, next)) return;
+      if (isDeepStrictEqual(model.shown, next)) return;
       if (model.dirty) model.pending = { next };
       else shown(model, next);
     },

@@ -19,6 +19,8 @@ const ACTIVE = ["queued", "executing", "waiting", "stopping"] as const;
 const TERMINAL = ["completed", "stopped", "failed"] as const;
 const LEVELS = ["epic", "ticket", "task"] as const;
 const at = (rev: number) => new Date(Date.UTC(2026, 10, 15, 0, rev)).toISOString();
+/** Placed runs; an executing run without an owner is refetched instead. */
+const placedRun = (run: Partial<TaskRun>) => createMockTaskRun({ actual_daemon_id: "daemon-a", ...run });
 const latestActive = (runs: TaskRun[]) => [...runs].reverse().find((r) => ACTIVE.some((s) => s === r.status));
 const entry = (t: Task, task_run: TaskRun): TaskRunHistoryEntry => ({
   task_run, task: { id: t.id, title: t.title, level: t.level, parent_id: t.parent_id ?? null, workflow_id: t.workflow_id ?? null, workflow_name: t.workflow_name ?? null, completed_at: t.completed_at ?? null },
@@ -30,7 +32,7 @@ test("generated lifecycle sequences keep the latest active run of every open ent
     const generation = getSelectedProjectScope(), tasksKey = queryKeys.tasks.list(generation, null), historyKey = queryKeys.taskRunHistory.list(generation, false, "entity");
     const entities = LEVELS.map((level, i) => ({
       task: createMockTask({ id: `entity-${String(i)}`, title: `Entity ${level}`, level, parent_id: i ? `entity-${String(i - 1)}` : null, workflow_id: "workflow", workflow_name: "Delivery" }),
-      runs: [createMockTaskRun({ id: `initial-${String(i)}`, task_id: `entity-${String(i)}`, status: tc.draw(gs.sampledFrom(ACTIVE)), inserted_at: at(i), started_at: at(i), updated_at: at(i) })],
+      runs: [placedRun({ id: `initial-${String(i)}`, task_id: `entity-${String(i)}`, status: tc.draw(gs.sampledFrom(ACTIVE)), inserted_at: at(i), started_at: at(i), updated_at: at(i) })],
     }));
     const publishTasks = () => queryClient.setQueryData(tasksKey, entities.map((e) => { const active = latestActive(e.runs); return { ...e.task, run_controls: active ? createMockTaskRunControls(active) : null }; }));
     const noise = createMockTask({ id: "noise", title: "Entity noise", workflow_id: "workflow" });
@@ -68,7 +70,7 @@ test("generated lifecycle sequences keep the latest active run of every open ent
       for (const [i, a] of actions.entries()) {
         const e = required(entities[a.entity]), rev = 200 + i;
         await act(async () => {
-          if (a.kind === "start") e.runs.push(createMockTaskRun({ id: `new-${String(rev)}`, task_id: e.task.id, status: a.status, inserted_at: at(rev), started_at: at(rev), updated_at: at(rev) }));
+          if (a.kind === "start") e.runs.push(placedRun({ id: `new-${String(rev)}`, task_id: e.task.id, status: a.status, inserted_at: at(rev), started_at: at(rev), updated_at: at(rev) }));
           else if (a.kind === "status") { const updated = { ...required(e.runs.at(-1)), status: a.status, updated_at: at(rev) }; e.runs[e.runs.length - 1] = updated; upsertTaskRunInHistoryCache(updated, generation); }
           else if (a.kind === "complete") e.task = { ...e.task, completed_at: at(rev) };
           else if (a.kind === "reopen") e.task = { ...e.task, completed_at: null, archived: false };

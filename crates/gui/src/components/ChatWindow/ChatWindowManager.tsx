@@ -440,6 +440,8 @@ export function ChatWindowManager({
               hiddenCompletedCount={sidebar.hiddenCompletedCount}
               showCompleted={sidebar.showCompletedHistory}
               onShowCompletedChange={sidebar.setShowCompletedHistory}
+              runLocation={sidebar.runLocation}
+              onRunLocationChange={sidebar.setRunLocation}
               historyLoad={sidebar.historyLoad}
               spawnOutlineBySessionId={sidebar.spawnOutlineBySessionId}
               activityBySessionId={activityBySessionId}

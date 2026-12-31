@@ -19,6 +19,7 @@ import {
 } from "react";
 import { commands, type TaskRun } from "../../../bindings";
 import { useTask } from "../../../hooks";
+import { useRunLocations } from "../../../hooks/useRunLocations";
 import { useRunLogHistory } from "../../../hooks/useRunLogHistory";
 import { useSelectedProjectScope, useConnectionGeneration } from "../../../stores/projectSelection";
 import type { ProjectScope } from "../../../bindings";
@@ -35,6 +36,7 @@ import { EventLog, RunConversation, runToThreads } from "../../thread";
 import type { Thread as ThreadModel } from "../../thread/types";
 import { PaneControls, SvgIcon, useWorkspaceActions, type HeaderAction } from "../ChatHeader";
 import { HumanInputGate } from "./HumanInputGate";
+import { RunArtifactsMenu } from "./RunArtifactsMenu";
 import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
 import { ThreadFindContext } from "../../thread/find";
@@ -112,6 +114,9 @@ function RunContent({
     () => (focusThreadId ? (focused ? [focused] : []) : threads),
     [focusThreadId, focused, threads]
   );
+
+  const locate = useRunLocations(scope?.connection_id ?? null);
+  const location = run && locate(run);
 
   const rollups = useMemo(
     () => computeExecutionRollups(stepExecutions, logBucketsByExecutionId),
@@ -347,6 +352,12 @@ function RunContent({
               {history.hasMore && "Loaded "}{rollups.totalAttempts}{" "}
               {rollups.totalAttempts === 1 ? "step" : "steps"}
             </span>
+            {location && (
+              <span className="font-sans" title={`Location ${location.id}`} data-testid="run-pane-location">
+                on {location.label}
+              </span>
+            )}
+            <RunArtifactsMenu runId={runId} scope={scope} />
             {rollups.totalWallTimeMs > 0 && (
               <span>{formatDurationMs(rollups.totalWallTimeMs)}</span>
             )}

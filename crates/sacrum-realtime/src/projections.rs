@@ -255,7 +255,8 @@ impl Row<'_> {
                 let id = self.required("artifact_id")?;
                 let task = match self.required("subject_type")?.as_str() {
                     "task" => self.text("subject_id"),
-                    "project" => None,
+                    // Run lists cover the run and its steps, so the event needs no owner.
+                    "project" | "task_run" | "step_execution" => None,
                     _ => return Ok(ChannelEffect::Ignore),
                 };
                 (id, task, ArtifactChangeType::Updated)
@@ -725,6 +726,46 @@ mod tests {
                     assert_eq!(event["change_type"], expected);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn artifact_links_report_runs_and_steps_without_an_owner() {
+        for verb in ["created", "updated", "deleted"] {
+            let name = format!("artifact_link_{verb}");
+            for (subject, task) in [
+                ("task", json!("subject")),
+                ("project", Value::Null),
+                ("task_run", Value::Null),
+                ("step_execution", Value::Null),
+            ] {
+                let row = json!({
+                    "id": "link",
+                    "project_id": "p",
+                    "artifact_id": "artifact",
+                    "subject_type": subject,
+                    "subject_id": "subject"
+                });
+
+                let (channel, event) = projected(&name, row);
+
+                assert_eq!(channel, "artifact-changed-event");
+                assert_eq!(event["artifact_id"], "artifact");
+                assert_eq!(event["task_id"], task, "{subject}");
+                assert_eq!(
+                    event["scope"],
+                    json!({"project_id": "p", "connection_id": "backend"})
+                );
+            }
+
+            let workflow = json!({
+                "project_id": "p", "artifact_id": "artifact",
+                "subject_type": "workflow", "subject_id": "subject"
+            });
+            assert!(matches!(
+                project_account_frame(frame("accounts:me", &name, workflow), "backend"),
+                Ok(ChannelEffect::Ignore)
+            ));
         }
     }
 

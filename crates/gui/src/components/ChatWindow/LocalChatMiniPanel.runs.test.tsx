@@ -40,7 +40,7 @@ describe("LocalChatMiniPanel run rows", () => {
 
     const open = screen.getByRole("button", { name: "Open run Delivery run run-1234" });
     expect(open).toHaveAttribute("aria-current", "true");
-    fireEvent.click(open); expect(props.onSelectRun).toHaveBeenCalledWith(mocks.rows[0]);
+    fireEvent.click(open); expect(props.onSelectRun).toHaveBeenCalledWith(expect.objectContaining(mocks.rows[0]));
 
     expect(screen.queryByRole("button", { name: /Steps for|Jump to step/ })).toBeNull();
     open.focus();
