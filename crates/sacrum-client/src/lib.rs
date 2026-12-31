@@ -11,6 +11,7 @@ macro_rules! in_memory {
 }
 
 pub mod artifact_service;
+pub mod capabilities;
 pub mod client;
 pub mod config;
 pub mod daemon_service;
@@ -22,9 +23,11 @@ pub mod project;
 pub mod project_locations;
 pub mod queries;
 pub mod step_service;
+pub mod task_placement;
 pub mod task_service;
 pub mod workflow_service;
 
+pub use capabilities::CapabilityReport;
 pub use client::{DaemonCredentialRecovery, GraphqlClient, SharedBearerToken, with_fragments};
 pub use config::{
     GlobalSacrumSection, ObservabilityConfig, ObservabilityLevel, ObservabilityProtocol,
@@ -45,6 +48,10 @@ pub use project::{
 
 pub use project_locations::{
     Availability, EnrolledLocation, LocatedProject, ProjectAtLocation, ProjectLocations,
+};
+pub use task_placement::{
+    LocationCandidate, Obstacle, PlacementChange, PlacementOutcome, PlacementRefusal,
+    PlacementResult, RequestedPlacement, ResolvedPlacement, TaskPlacement,
 };
 pub use task_service::TaskCheckout;
 pub use workflow_service::{

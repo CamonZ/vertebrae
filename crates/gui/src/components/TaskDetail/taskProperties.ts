@@ -35,6 +35,11 @@ export function presentChip(name: string, valueLabel: string | null): ChipPresen
   };
 }
 
+export function chipClassName(empty: boolean): string {
+  const ink = empty ? "text-[var(--color-fg-mute)]" : "text-[var(--color-fg)]";
+  return `inline-flex h-7 max-w-[18rem] cursor-pointer items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-secondary transition-colors hover:bg-bg-hover aria-expanded:bg-bg-hover ${ink}`;
+}
+
 export function choiceLabel<V>(choices: readonly PropertyChoice<V>[], value: V): string | null {
   return choices.find((choice) => choice.value === value && choice.value !== null)?.label ?? null;
 }

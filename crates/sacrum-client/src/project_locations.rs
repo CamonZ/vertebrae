@@ -75,11 +75,11 @@ struct Snapshot {
 }
 
 #[derive(Deserialize)]
-struct DaemonRow {
-    id: Uuid,
-    display_name: String,
-    status: DaemonStatus,
-    location_id: Option<Uuid>,
+pub(crate) struct DaemonRow {
+    pub(crate) id: Uuid,
+    pub(crate) display_name: String,
+    pub(crate) status: DaemonStatus,
+    pub(crate) location_id: Option<Uuid>,
     connection_status: Option<String>,
     last_seen_at: Option<DateTime<Utc>>,
 }
@@ -93,16 +93,20 @@ struct ProjectRow {
 }
 
 #[derive(Deserialize)]
-struct MembershipRow {
-    location_id: Uuid,
-    enabled: bool,
+pub(crate) struct MembershipRow {
+    pub(crate) location_id: Uuid,
+    pub(crate) enabled: bool,
     ready: Option<bool>,
     reported_at: Option<DateTime<Utc>>,
 }
 
 impl DaemonRow {
-    fn availability(&self, membership: &MembershipRow) -> Availability {
-        if self.connection_status.as_deref() != Some("online") {
+    pub(crate) fn is_online(&self) -> bool {
+        self.connection_status.as_deref() == Some("online")
+    }
+
+    pub(crate) fn availability(&self, membership: &MembershipRow) -> Availability {
+        if !self.is_online() {
             return match membership.ready {
                 None => Availability::Requested,
                 Some(_) => Availability::Offline,

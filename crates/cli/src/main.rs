@@ -119,6 +119,10 @@ fn print_command_result(result: CommandResult) {
         CommandResult::Message(_) | CommandResult::Table(_) | CommandResult::Json(_) => {
             println!("{result}");
         }
+        CommandResult::Incomplete(result) => {
+            print_command_result(*result);
+            process::exit(1);
+        }
     }
 }
 

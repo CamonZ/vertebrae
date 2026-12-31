@@ -10,14 +10,14 @@ use vertebrae_core::{
     ArtifactLinkMetadata, CodeRef, CreateArtifactInput, CreateTaskOptions, CreateWorkflowOptions,
     HumanInputRejection, Level, NotificationCursor, NotificationId, NotificationPageQuery,
     ProjectId, Section, SectionType, ServiceError, Step, StepKind, StepUpdate, StopRunTarget,
-    TaskFilter, TaskRunHistoryCursor, TaskRunHistoryQuery, UpdateArtifactInput, UpdateTaskOptions,
-    UpdateWorkflowOptions, apply_config_patch,
+    TaskFilter, TaskId, TaskRunHistoryCursor, TaskRunHistoryQuery, UpdateArtifactInput,
+    UpdateTaskOptions, UpdateWorkflowOptions, apply_config_patch,
 };
-use vertebrae_sacrum_client::GraphqlClient;
 use vertebrae_sacrum_client::daemon_service::{
     DaemonBootstrap, DaemonCredentialMetadata, DaemonEnrollmentMetadata, DaemonRefusal,
     DaemonRename, DaemonServiceError, DaemonSummary,
 };
+use vertebrae_sacrum_client::{GraphqlClient, PlacementChange};
 use vertebrae_sacrum_client::{
     PipelineStepResponse, PipelineStepTransitionResponse, PipelineWorkflowResponse,
     PipelineWorkflowTransitionResponse,
@@ -32,8 +32,8 @@ use crate::local_server::protocol::{
     LocalServerResult, PipelineStepDto, PipelineStepTransitionDto, PipelineSummaryDto,
     PipelineTaskCountsDto, PipelineWorkflowDto, PipelineWorkflowTransitionDto,
     ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto, StopRunTargetDto,
-    UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto,
-    WorkflowWithTasksDto,
+    TaskPlacementResultsDto, TaskPlacementsSnapshotDto, UpdateStepRequest, UpdateTaskRequest,
+    UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto,
 };
 
 fn parse_id<K>(text: &str) -> Result<vertebrae_core::Id<K>, ApiError> {
@@ -1522,6 +1522,43 @@ pub(super) async fn set_project_location(
     .await?;
     Ok(LocalServerResult::ProjectLocationMutation(
         ProjectLocationMutationResultDto { connection_id },
+    ))
+}
+
+pub(super) async fn list_task_placements(
+    state: &LocalServerState,
+    connection_id: &str,
+    task_ids: &[TaskId],
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, placements) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.task_placements(task_ids).await
+        })
+        .await?;
+    Ok(LocalServerResult::TaskPlacements(
+        TaskPlacementsSnapshotDto {
+            connection_id,
+            placements,
+        },
+    ))
+}
+
+pub(super) async fn place_tasks(
+    state: &LocalServerState,
+    connection_id: &str,
+    task_ids: &[TaskId],
+    change: &PlacementChange,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, results) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.place_tasks(task_ids, change).await
+        })
+        .await?;
+    Ok(LocalServerResult::TaskPlacementResults(
+        TaskPlacementResultsDto {
+            connection_id,
+            results,
+        },
     ))
 }
 
