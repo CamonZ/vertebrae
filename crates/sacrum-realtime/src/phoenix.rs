@@ -238,13 +238,17 @@ impl PhoenixSocket {
         Ok(msg_ref)
     }
 
-    /// Publish daemon telemetry without logging its potentially sensitive payload.
+    /// Publish a daemon event without logging its potentially sensitive payload.
+    /// Returns the message reference its reply carries.
     pub async fn send_daemon_event(
         &self,
         event: &str,
         payload: serde_json::Value,
     ) -> Result<String, PhoenixError> {
-        if !matches!(event, "report" | "heartbeat") {
+        if !matches!(
+            event,
+            "report" | "heartbeat" | "project_locations" | "checkout_report"
+        ) {
             return Err(PhoenixError::Protocol(format!(
                 "unsupported daemon event: {event}"
             )));

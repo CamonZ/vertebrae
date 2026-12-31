@@ -1,4 +1,5 @@
 use super::*;
+use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 // ===== Test helpers =====
 
@@ -1069,7 +1070,9 @@ async fn heartbeat_reports_provider_loss_and_recovery_once_each() {
                 .send(Message::Text(reply.to_string().into()))
                 .await
                 .unwrap();
-            events_tx.send(message).unwrap();
+            if message[3] != "project_locations" {
+                events_tx.send(message).unwrap();
+            }
         }
     });
     let mut next = async || {

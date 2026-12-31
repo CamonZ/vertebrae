@@ -24,9 +24,8 @@ use vertebrae_chat_runtime::{
 #[cfg(unix)]
 use vertebrae_installer::DaemonRelease;
 use vertebrae_installer::ReleaseIdentity;
-use vertebrae_sacrum_client::{VertebraeConfigFile, load_config_file};
 
-use crate::config::ProjectEntry;
+use crate::config::{ProjectEntry, load_projects};
 use crate::host_lock::{DaemonHostLock, HostLockError, resolve_daemon_data_dir};
 use crate::local_server::handlers::github::github_lookup;
 use crate::renewal::ReenrollmentReason;
@@ -159,25 +158,15 @@ pub fn workflow_host_step(state: WorkflowHostState, event: WorkflowHostEvent) ->
 }
 
 fn configured_project(project_id: &str) -> Option<ProjectEntry> {
-    match load_config_file() {
-        Ok(config) => project_in(config, project_id),
+    match load_projects() {
+        Ok(projects) => projects
+            .into_iter()
+            .find(|project| project.project_id == project_id),
         Err(error) => {
             tracing::warn!(%error, "projects not read");
             None
         }
     }
-}
-
-fn project_in(config: VertebraeConfigFile, project_id: &str) -> Option<ProjectEntry> {
-    config
-        .projects
-        .into_iter()
-        .find(|(_, project)| project.id == project_id)
-        .map(|(slug, project)| ProjectEntry {
-            slug,
-            project_id: project.id,
-            path: project.path,
-        })
 }
 
 /// Always-on local peer hosting `crates/chat-runtime` and
@@ -479,20 +468,6 @@ impl DaemonHost {
 mod tests {
     use super::*;
     use vertebrae_chat_runtime::store::LOCAL_CHAT_DB_FILENAME;
-
-    #[test]
-    fn a_projects_slug_is_its_key_in_the_configuration() {
-        let config: VertebraeConfigFile = toml::from_str(
-            "[projects.other]\nid = \"p2\"\npath = \"/code/other\"\n\
-             [projects.atlas]\nid = \"p1\"\npath = \"/code/work\"\n",
-        )
-        .unwrap();
-
-        let project = project_in(config.clone(), "p1").unwrap();
-        assert_eq!(project.slug, "atlas");
-        assert_eq!(project.path, "/code/work");
-        assert!(project_in(config, "p3").is_none());
-    }
 
     #[test]
     fn workflow_host_state_transitions_enforce_retirement_invariant() {

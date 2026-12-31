@@ -424,6 +424,23 @@ requirements do, only the local checks apply. Scripts skip the directory check
 because they may create or remove the worktree; `vtb::cmd` checks its directory
 for each command.
 
+The projects a daemon serves are the `[projects]` checkouts in the shared
+`config.toml`. It is read again at startup, after every join, on each application
+heartbeat and before each `run_step`, so projects are added, moved and removed
+without a restart. Running steps finish in the directory they started in, and a
+removed project stops once their results are delivered. If the file cannot be
+read, the daemon keeps the projects it has.
+
+After every join and on each application heartbeat the daemon also asks Sacrum for
+the projects enabled at its location (`project_locations`), then sends one
+`checkout_report` for each: the membership's `generation`, the next `sequence`,
+and either the checkout's commit or that it is not ready. It only reads the
+repository; it never clones, fetches, checks out or cleans. Paths and the reason a
+checkout is not ready stay in the daemon's log. A refused report is not repeated:
+the next round fetches the memberships and observes again. A project without a
+membership is still served, and a Sacrum without project locations receives no
+reports.
+
 At daemon boot, shell PATH, provider executable discovery, managed skill roots,
 and Claude installed-skill compatibility are captured in one immutable,
 process-local capability snapshot shared by all project and step actors. The

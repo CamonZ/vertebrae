@@ -179,7 +179,7 @@ async fn workflow_host_unenrolled_keeps_local_host_serving_chats() {
     let hooks = WorkflowHostHooks {
         load_identity: Arc::new(|| Ok(None)),
         load_retired_id: Arc::new(|| "unknown".to_string()),
-        projects: Vec::new(),
+        load_projects: Arc::new(|| Ok(Vec::new())),
         capabilities: test_capabilities(),
         poll_interval: Duration::from_millis(25),
         customize_config: None,
@@ -225,7 +225,7 @@ async fn workflow_host_unreachable_sacrum_retries_while_local_host_serves_chats(
     let hooks = WorkflowHostHooks {
         load_identity: Arc::new(move || Ok(Some(identity.clone()))),
         load_retired_id: Arc::new(|| "unknown".to_string()),
-        projects: Vec::new(),
+        load_projects: Arc::new(|| Ok(Vec::new())),
         capabilities: test_capabilities(),
         poll_interval: Duration::from_millis(25),
         customize_config: None,
@@ -281,7 +281,7 @@ async fn workflow_host_connects_refreshes_credentials_and_retires_while_local_ho
     let hooks = WorkflowHostHooks {
         load_identity: Arc::new(move || Ok(Some(identity.clone()))),
         load_retired_id: Arc::new(|| "33333333-3333-3333-3333-333333333333".to_string()),
-        projects: Vec::new(),
+        load_projects: Arc::new(|| Ok(Vec::new())),
         capabilities: test_capabilities(),
         poll_interval: Duration::from_millis(25),
         customize_config: Some(Arc::new(move |cfg| {
@@ -905,14 +905,15 @@ async fn exercise_closed_gui(gate: Option<vertebrae_chat_runtime::LocalChatGateB
         now + chrono::Duration::days(30),
         now + chrono::Duration::days(30),
     );
+    let project = ProjectEntry {
+        slug: "closed-gui-proj".to_string(),
+        project_id: project_id.clone(),
+        path: project_dir.to_string_lossy().into_owned(),
+    };
     let hooks = WorkflowHostHooks {
         load_identity: Arc::new(move || Ok(Some(identity.clone()))),
         load_retired_id: Arc::new(|| "unknown".to_string()),
-        projects: vec![ProjectEntry {
-            slug: "closed-gui-proj".to_string(),
-            project_id: project_id.clone(),
-            path: project_dir.to_string_lossy().into_owned(),
-        }],
+        load_projects: Arc::new(move || Ok(vec![project.clone()])),
         capabilities: test_capabilities(),
         poll_interval: Duration::from_millis(25),
         customize_config: None,

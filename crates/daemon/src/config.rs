@@ -193,6 +193,28 @@ pub struct ProjectEntry {
     pub path: String,
 }
 
+impl ProjectEntry {
+    /// The projects mapped to a checkout in the shared configuration.
+    pub fn all_in(config: &VertebraeConfigFile) -> Vec<Self> {
+        config
+            .projects
+            .iter()
+            .map(|(slug, section)| Self {
+                slug: slug.clone(),
+                project_id: section.id.clone(),
+                path: section.path.clone(),
+            })
+            .collect()
+    }
+}
+
+/// The projects mapped to a checkout on this machine now.
+pub fn load_projects() -> Result<Vec<ProjectEntry>, ConfigError> {
+    load_config_file()
+        .map(|config| ProjectEntry::all_in(&config))
+        .map_err(|error| ConfigError::LoadFailed(error.to_string()))
+}
+
 #[derive(Clone)]
 pub struct ResolvedConfig {
     pub sacrum_url: String,
@@ -569,15 +591,6 @@ impl ResolvedConfig {
             ));
         }
 
-        let projects = config
-            .projects
-            .iter()
-            .map(|(slug, section)| ProjectEntry {
-                slug: slug.clone(),
-                project_id: section.id.clone(),
-                path: section.path.clone(),
-            })
-            .collect();
         let sacrum_url = daemon_identity
             .as_ref()
             .map(|identity| identity.endpoint.clone())
@@ -591,7 +604,7 @@ impl ResolvedConfig {
             typesafe_url: config.typesafe.url.clone(),
             provider_profiles: config.providers.clone(),
             daemon_identity,
-            projects,
+            projects: ProjectEntry::all_in(config),
         })
     }
 }
@@ -623,6 +636,17 @@ mod tests {
             decision_model: Default::default(),
             source_revision: None,
         }
+    }
+
+    #[test]
+    fn a_projects_slug_is_its_key_in_the_configuration() {
+        let config: VertebraeConfigFile =
+            toml::from_str("[projects.atlas]\nid = \"p1\"\npath = \"/code/work\"\n").unwrap();
+
+        let [project] = ProjectEntry::all_in(&config).try_into().unwrap();
+        assert_eq!(project.slug, "atlas");
+        assert_eq!(project.project_id, "p1");
+        assert_eq!(project.path, "/code/work");
     }
 
     fn identity(id: &str, token: &str) -> DaemonIdentity {

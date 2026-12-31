@@ -1,5 +1,6 @@
 pub mod actors;
 pub mod capabilities;
+mod checkouts;
 pub mod config;
 mod connection;
 pub mod enrollment;
@@ -37,7 +38,7 @@ pub use capabilities::{DaemonCapabilities, HarnessCapability, SharedDaemonCapabi
 pub use config::{
     ConfigError, DaemonEnrollmentStorage, DaemonIdentity, EnrolledDaemon, EnrollmentStatus,
     ProjectEntry, ResolvedConfig, daemon_config_path, enrollment_status, load_daemon_identity,
-    persist_renewed_credential, retire_daemon_identity, save_daemon_identity,
+    load_projects, persist_renewed_credential, retire_daemon_identity, save_daemon_identity,
 };
 pub use enrollment::{DaemonEnrollmentClient, EnrollmentError, EnrollmentResult};
 pub use host::{DaemonHost, LocalHost, WorkflowHostEvent, WorkflowHostState, workflow_host_step};

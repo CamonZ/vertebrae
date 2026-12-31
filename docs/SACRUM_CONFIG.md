@@ -111,6 +111,11 @@ dispatcher controls execute-step concurrency.
 - **path** (required for CLI path matching): The git root path for the project
   - Example: `/Users/example/Code/vertebrae`
 
+A running daemon serves the projects listed here and picks up added, moved and
+removed ones without a restart. The path must be the root of an existing checkout;
+the daemon reports to Sacrum whether it is ready, but never its path, and does not
+create it.
+
 `[providers.<id>]`
 
 For ACP, set `harness = "acp"` on a named provider and supply `executable`
