@@ -9,21 +9,23 @@
 use clap::{Parser, Subcommand};
 use std::{
     io::{IsTerminal, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process,
     sync::Arc,
     time::Duration,
 };
 use tracing_subscriber::EnvFilter;
 
+use vertebrae_chat_runtime::store::LocalChatStore;
 use vertebrae_daemon::helpers::{
     resolve_all_provider_binaries_with_diagnostics, resolve_shell_path,
 };
 use vertebrae_daemon::{
-    DaemonCapabilities, DaemonEnrollmentClient, DaemonEnrollmentStorage, DaemonHost,
-    DaemonIdentity, LocalHost, ProjectEntry, WorkflowHostHooks, run_workflow_host,
+    DaemonCapabilities, DaemonEnrollmentStorage, DaemonHost, LocalHost, ProjectEntry,
+    WorkflowHostHooks, run_workflow_host,
 };
 use vertebrae_harness::HarnessFactoryConfig;
+use vertebrae_installer::daemon_control::EnrollmentCheck;
 use vertebrae_installer::{DaemonRelease, release_identity};
 
 #[derive(Debug, Parser)]
@@ -45,11 +47,12 @@ enum DaemonCommand {
     Enroll(EnrollArgs),
     /// Print this machine's enrollment as JSON, without credentials.
     EnrollmentStatus,
-    /// Create a daemon record in Sacrum (retrying on name collisions) and enroll this machine.
+    /// Enroll this machine with the configured account, reusing its daemon if it has one.
     Register(RegisterArgs),
     /// Print this build's release, chat protocol and storage schema as JSON.
     ReleaseInfo,
-    /// Print the backend-assigned display name for a daemon ID as JSON.
+    /// Print as JSON whether a daemon ID is the configured account's daemon for this
+    /// machine, and its display name.
     RegisteredName(RegisteredNameArgs),
 }
 
@@ -78,6 +81,10 @@ struct EnrollArgs {
     token_stdin: bool,
     #[arg(long)]
     replace_existing: bool,
+    /// Bind the daemon to this machine's location, so that it is recognised when it
+    /// enrolls again. The backend never binds it to another location.
+    #[arg(long)]
+    bind_location: bool,
 }
 
 /// Initialize structured logging using tracing-subscriber.
@@ -170,9 +177,12 @@ fn build_startup_capabilities(
     capabilities
 }
 
-async fn handle_cli_command(command: DaemonCommand) -> Result<(), Box<dyn std::error::Error>> {
+async fn handle_cli_command(
+    command: DaemonCommand,
+    data_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     match command {
-        DaemonCommand::Enroll(args) => enroll(args).await,
+        DaemonCommand::Enroll(args) => enroll(args, data_dir).await,
         DaemonCommand::ReleaseInfo => {
             println!(
                 "{}",
@@ -189,6 +199,7 @@ async fn handle_cli_command(command: DaemonCommand) -> Result<(), Box<dyn std::e
         }
         DaemonCommand::Register(args) => {
             let registered = vertebrae_daemon::registration::register_local_daemon(
+                data_dir,
                 &args.computer,
                 args.replace_existing,
             )
@@ -197,35 +208,39 @@ async fn handle_cli_command(command: DaemonCommand) -> Result<(), Box<dyn std::e
             Ok(())
         }
         DaemonCommand::RegisteredName(args) => {
-            let registered_name = match vertebrae_sacrum_client::SacrumConfig::load_account() {
-                Ok(config) => {
-                    vertebrae_daemon::registration::lookup_registered_name(config, &args.daemon_id)
-                        .await
-                }
-                Err(_) => None,
-            };
-            println!(
-                "{}",
-                serde_json::to_string(&vertebrae_daemon::registration::RegisteredDaemonName {
-                    registered_name,
-                })?
-            );
+            let check = check_registered_daemon(&args.daemon_id, data_dir).await;
+            println!("{}", serde_json::to_string(&check)?);
             Ok(())
         }
     }
 }
 
+async fn check_registered_daemon(daemon_id: &str, data_dir: &Path) -> EnrollmentCheck {
+    let Ok(config) = vertebrae_sacrum_client::SacrumConfig::load_account() else {
+        return EnrollmentCheck::Unverified;
+    };
+    let location = match LocalChatStore::find_installation_id(data_dir) {
+        Ok(location) => location,
+        Err(error) => {
+            tracing::warn!(%error, "Could not read this machine's location");
+            return EnrollmentCheck::Unverified;
+        }
+    };
+
+    vertebrae_daemon::registration::check_enrollment(config, daemon_id, location).await
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = DaemonCli::parse();
+    let data_dir = cli
+        .data_dir
+        .map_or_else(vertebrae_daemon::resolve_daemon_data_dir, Ok)?;
     if let Some(command) = cli.command {
-        return handle_cli_command(command).await;
+        return handle_cli_command(command, &data_dir).await;
     }
 
     // Acquire the daemon-lifetime lock and boot LocalHost unconditionally,
     // even when unenrolled, offline, or retired.
-    let data_dir = cli
-        .data_dir
-        .map_or_else(vertebrae_daemon::resolve_daemon_data_dir, Ok)?;
     let daemon_host = Arc::new(DaemonHost::start_in(&data_dir)?);
     tracing::info!(
         lock_path = %daemon_host.lock_path().display(),
@@ -411,7 +426,7 @@ fn load_workflow_projects_and_capabilities() -> (Vec<ProjectEntry>, Arc<DaemonCa
     (projects, capabilities)
 }
 
-async fn enroll(args: EnrollArgs) -> Result<(), Box<dyn std::error::Error>> {
+async fn enroll(args: EnrollArgs, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     vertebrae_daemon::enrollment::validate_daemon_id(&args.daemon_id)?;
     if std::io::stdin().is_terminal() {
         return Err(
@@ -431,22 +446,24 @@ async fn enroll(args: EnrollArgs) -> Result<(), Box<dyn std::error::Error>> {
         return Err(vertebrae_daemon::EnrollmentError::EmptyToken.into());
     }
 
-    let storage = DaemonEnrollmentStorage::begin(&args.daemon_id, args.replace_existing)?;
-    let result = DaemonEnrollmentClient::new()?
-        .exchange(&args.endpoint, &args.daemon_id, token)
-        .await?;
-    let identity = DaemonIdentity {
-        endpoint: args.endpoint,
-        daemon_id: result.daemon_id,
-        access_token: result.access_token,
-        refresh_token: result.refresh_token,
-        refresh_token_expires_at: result.refresh_token_expires_at,
-        access_token_expires_at: result.access_token_expires_at,
-    };
-    storage.save(&identity)?;
+    let storage = DaemonEnrollmentStorage::begin(args.replace_existing)?;
+    let location = args
+        .bind_location
+        .then(|| LocalChatStore::ensure_installation_id(data_dir))
+        .transpose()?;
+    vertebrae_daemon::registration::complete_enrollment(
+        storage,
+        &args.endpoint,
+        &args.daemon_id,
+        token,
+        location,
+    )
+    .await?;
+
+    let place = location.map_or_else(String::new, |location| format!(" at location {location}"));
     println!(
-        "Enrolled daemon {}. Reconnect credentials were stored in the protected daemon configuration.",
-        identity.daemon_id
+        "Enrolled daemon {}{place}. Reconnect credentials were stored in the protected daemon configuration.",
+        args.daemon_id
     );
     Ok(())
 }

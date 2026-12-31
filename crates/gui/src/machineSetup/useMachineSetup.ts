@@ -108,6 +108,10 @@ function useBackendSetup() {
     client.invalidateQueries({ queryKey: keys.runtimes }),
   ]);
 
+  // Another account can own the same URL. The old answer stays until the new one
+  // arrives, because a pending check would unmount the page that asked.
+  const recheckRegistration = () => client.invalidateQueries({ queryKey: keys.daemon, exact: true });
+
   const startLocal = useMutation({
     mutationFn: ({ runtime, adopt }: { runtime: RuntimeKind; adopt: boolean }) =>
       unwrapCommand(commands.setupLocalBackend(adopt, runtime)),
@@ -119,13 +123,17 @@ function useBackendSetup() {
 
       setAdoptionPrompt(null);
       await refreshBackend();
+      await recheckRegistration();
     },
   });
 
   const connect = useMutation({
     mutationFn: ({ url, token }: { url: string; token: string }) =>
       unwrapCommand(commands.saveSacrumSettings(url, token)),
-    onSuccess: (status) => { client.setQueryData(keys.backend, status); },
+    onSuccess: async (status) => {
+      client.setQueryData(keys.backend, status);
+      await recheckRegistration();
+    },
   });
 
   const progress = useLocalBackendProgress(startLocal.isPending);
@@ -166,6 +174,7 @@ function useRunOnce(target: string | null, mutationKey: readonly string[], run: 
   useEffect(() => { latestRun.current = run; });
 
   useEffect(() => {
+    if (!target) attempted.current = null;
     if (!target || running || attempted.current === target) return;
 
     attempted.current = target;

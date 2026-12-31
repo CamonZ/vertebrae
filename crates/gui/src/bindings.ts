@@ -2447,6 +2447,34 @@ export type EntryKind = "file" | "directory" |
  * Special files, and symlinks that dangle or leave the worktree.
  */
 "other"
+/**
+ * What the connected account's backend says about this computer's enrollment.
+ */
+export type EnrollmentCheck =
+/**
+ * Nothing is enrolled, or the backend did not answer.
+ */
+{ result: "unverified" } |
+/**
+ * The connected account has no such daemon.
+ */
+{ result: "other_account" } |
+/**
+ * The daemon is bound to another installation.
+ */
+{ result: "other_location" } |
+/**
+ * The account's daemon, not bound to any installation.
+ */
+{ result: "unlinked"; registered_name: string;
+/**
+ * Whether the backend supports binding it.
+ */
+can_link: boolean } |
+/**
+ * The account's daemon, bound to this installation.
+ */
+{ result: "verified"; registered_name: string }
 export type EnvironmentEdit = { name: string; secret: SecretEdit }
 /**
  * Provider-independent configuration for a daemon-run Rhai transformation.
@@ -3368,7 +3396,7 @@ export type LocalChatToolResultEvent = { backend_session_id: string; harness: Lo
  */
 export type LocalChatTurnSettings = { speed_tier?: string | null; model_id?: string | null; reasoning_effort?: string | null; permission_mode?: PermissionMode | null }
 export type LocalChatTurnStartedEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id: string; thread_id?: string | null; is_root: boolean }
-export type LocalDaemonStatus = { enrollment: DaemonEnrollment; computer_name: string; registered_name: string | null }
+export type LocalDaemonStatus = { enrollment: DaemonEnrollment; check: EnrollmentCheck; computer_name: string }
 /**
  * An application or editor command that can open local source/text files.
  */

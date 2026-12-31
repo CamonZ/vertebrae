@@ -1,14 +1,15 @@
-import type { AssetInstall, DaemonEnrollment, LocalBackendRuntimes, LocalDaemonStatus } from "../bindings";
+import type { AssetInstall, LocalBackendRuntimes } from "../bindings";
 import {
   agentHarnesses,
   daemonBlocker,
   daemonName,
   isBackendConfigured,
-  isRegisteredWith,
   isToolAvailable,
+  registrationWith,
   REQUIRED_TOOLS,
   type MachineSnapshot,
   type Probe,
+  type Registration,
   type RowKey,
 } from "./machineChecklist";
 
@@ -68,25 +69,28 @@ function backendSummary(snapshot: MachineSnapshot, runtimes: Probe<LocalBackendR
   return savedRuntime ? `Local, on ${runtimeLabel(savedRuntime)} · ${status.url}` : `Existing backend · ${status.url}`;
 }
 
-const UNREGISTERED: Record<Exclude<DaemonEnrollment["state"], "not_enrolled">, string> = {
-  enrolled: "Registered with another backend",
+const REGISTRATION_ISSUES: Record<Exclude<Registration, "not_enrolled" | "verified" | "unlinked">, string> = {
+  unverified: "Could not confirm this registration",
   retired: "Registration removed",
   legacy: "Registration out of date",
+  other_backend: "Registered with another backend",
+  other_account: "Registered with another account",
+  other_location: "Registration belongs to another computer",
 };
 
 const SERVICE_SUMMARIES = { running: "running", loaded: "stopped", not_loaded: "not started at login", worktree_stopped: "worktree daemon stopped" } as const;
 
 const BLOCKER_SUMMARIES = { tool: "Waits for vtb-daemon", backend: "Waits for the backend" } as const;
 
-const unregisteredSummary = ({ enrollment, computer_name }: LocalDaemonStatus) =>
-  enrollment.state === "not_enrolled" ? `Registers as ${computer_name}` : UNREGISTERED[enrollment.state];
-
 function daemonSummary(snapshot: MachineSnapshot) {
   const { backend, daemon, tools } = snapshot;
   if (daemon.status !== "ok" || backend.status !== "ok") return null;
-  if (!isRegisteredWith(daemon.data, backend.data.url)) return unregisteredSummary(daemon.data);
 
   const name = daemonName(daemon.data);
+  const registration = registrationWith(daemon.data, backend.data.url);
+  if (registration === "not_enrolled") return `Registers as ${name}`;
+  if (registration !== "verified" && registration !== "unlinked") return REGISTRATION_ISSUES[registration];
+
   return tools.status === "ok" ? `${name} · ${SERVICE_SUMMARIES[tools.data.service.kind]}` : name;
 }
 

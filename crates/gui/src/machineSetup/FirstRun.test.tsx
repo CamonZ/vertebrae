@@ -26,7 +26,8 @@ vi.mock("../bindings", () => {
   };
 });
 
-import { GuardedRoute } from "./FirstRun";
+import { GuardedRoute, MachineGuard } from "./FirstRun";
+import { MachineSetupChecklist } from "./MachineSetupChecklist";
 
 function renderGuardedPage() {
   render(<GuardedRoute><h1>Tasks</h1></GuardedRoute>);
@@ -68,6 +69,42 @@ describe("first run in the app shell", () => {
 
     answerDaemon();
     expect(await screen.findByRole("heading", { name: "Add your first project" })).toBeInTheDocument();
+  });
+
+  it("keeps the page open while it rechecks this computer after reconnecting the same account", async () => {
+    const machine = createFakeMachine(readyMachine());
+    world.machine = machine;
+    render(<MachineGuard><h1>Settings</h1><MachineSetupChecklist /></MachineGuard>);
+
+    const page = await screen.findByRole("heading", { name: "Settings" });
+    const backend = within(screen.getByTestId("machine-row-backend"));
+    await userEvent.click(backend.getByRole("button", { expanded: false }));
+
+    const answerDaemon = machine.holdDaemonStatus();
+    await userEvent.click(backend.getByRole("button", { name: "Connect" }));
+    expect(page).toBeInTheDocument();
+
+    answerDaemon();
+    await waitFor(() => { expect(backend.getByRole("button", { name: "Connect" })).toBeEnabled(); });
+    expect(page).toBeInTheDocument();
+    expect(machine.registerCalls()).toBe(0);
+  });
+
+  it("keeps Settings open while another account registers this computer", async () => {
+    const machine = createFakeMachine(readyMachine());
+    world.machine = machine;
+    render(<MachineGuard staysOpen><h1>Settings</h1><MachineSetupChecklist /></MachineGuard>);
+
+    const page = await screen.findByRole("heading", { name: "Settings" });
+    const backend = within(screen.getByTestId("machine-row-backend"));
+    await userEvent.click(backend.getByRole("button", { expanded: false }));
+    await userEvent.type(backend.getByLabelText("API token"), "account-b");
+    await userEvent.click(backend.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => { expect(machine.state.daemon.account).toBe("account-b"); });
+    await waitFor(() => { expect(screen.getByTestId("machine-row-daemon-state")).toHaveTextContent("Ready"); });
+    expect(page).toBeInTheDocument();
+    expect(machine.registerCalls()).toBe(1);
   });
 
   it("keeps the checklist when stale managed binaries need a refresh", async () => {

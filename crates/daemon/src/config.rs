@@ -66,17 +66,30 @@ struct PersistedDaemonIdentity {
     retired: bool,
 }
 
-#[derive(Debug)]
-struct RetiredDaemonIdentity {
-    endpoint: String,
-    daemon_id: String,
+/// The daemon that `daemon.toml` names, whatever became of its credentials.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrolledDaemon {
+    pub endpoint: String,
+    pub daemon_id: String,
 }
 
 #[derive(Debug)]
 enum PersistedDaemonState {
     Active(DaemonIdentity),
-    Legacy(RetiredDaemonIdentity),
-    Retired(RetiredDaemonIdentity),
+    Legacy(EnrolledDaemon),
+    Retired(EnrolledDaemon),
+}
+
+impl PersistedDaemonState {
+    fn into_daemon(self) -> EnrolledDaemon {
+        match self {
+            Self::Active(identity) => EnrolledDaemon {
+                endpoint: identity.endpoint,
+                daemon_id: identity.daemon_id,
+            },
+            Self::Legacy(daemon) | Self::Retired(daemon) => daemon,
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -98,14 +111,14 @@ impl PersistedDaemonIdentity {
                 ));
             }
 
-            return Ok(PersistedDaemonState::Retired(RetiredDaemonIdentity {
+            return Ok(PersistedDaemonState::Retired(EnrolledDaemon {
                 endpoint: self.endpoint,
                 daemon_id: self.daemon_id,
             }));
         }
 
         if self.legacy_reconnect.is_some() {
-            return Ok(PersistedDaemonState::Legacy(RetiredDaemonIdentity {
+            return Ok(PersistedDaemonState::Legacy(EnrolledDaemon {
                 endpoint: self.endpoint,
                 daemon_id: self.daemon_id,
             }));
@@ -309,7 +322,7 @@ fn load_daemon_state_at(path: &Path) -> Result<Option<PersistedDaemonState>, Con
 /// Its parent is the user's trusted, owner-only configuration directory.
 pub struct DaemonEnrollmentStorage {
     path: PathBuf,
-    daemon_id: String,
+    previous: Option<EnrolledDaemon>,
     replace_existing: bool,
     lock: std::fs::File,
 }
@@ -323,11 +336,11 @@ impl Drop for DaemonEnrollmentStorage {
 }
 
 impl DaemonEnrollmentStorage {
-    pub fn begin(daemon_id: &str, replace_existing: bool) -> Result<Self, ConfigError> {
-        Self::begin_at(&daemon_config_path()?, daemon_id, replace_existing)
+    pub fn begin(replace_existing: bool) -> Result<Self, ConfigError> {
+        Self::begin_at(&daemon_config_path()?, replace_existing)
     }
 
-    fn begin_at(path: &Path, daemon_id: &str, replace_existing: bool) -> Result<Self, ConfigError> {
+    pub(crate) fn begin_at(path: &Path, replace_existing: bool) -> Result<Self, ConfigError> {
         let parent = path.parent().ok_or_else(|| {
             ConfigError::PersistFailed("daemon config has no parent directory".to_string())
         })?;
@@ -356,52 +369,41 @@ impl DaemonEnrollmentStorage {
                 "cannot lock enrollment; another enrollment may be running: {error}"
             ))
         })?;
-        let storage = Self {
+        let mut storage = Self {
             path: path.to_owned(),
-            daemon_id: daemon_id.to_owned(),
+            previous: None,
             replace_existing,
             lock,
         };
-        if let Some(existing) = load_daemon_state_at(path)? {
-            let existing_id = match existing {
-                PersistedDaemonState::Active(identity) => identity.daemon_id,
-                PersistedDaemonState::Retired(identity)
-                | PersistedDaemonState::Legacy(identity) => identity.daemon_id,
-            };
-            if !replace_existing {
-                return Err(ConfigError::AlreadyEnrolled {
-                    daemon_id: existing_id,
-                });
-            }
+
+        storage.previous = load_daemon_state_at(path)?.map(PersistedDaemonState::into_daemon);
+        match &storage.previous {
+            Some(previous) if !replace_existing => Err(ConfigError::AlreadyEnrolled {
+                daemon_id: previous.daemon_id.clone(),
+            }),
+            _ => Ok(storage),
         }
-        Ok(storage)
+    }
+
+    /// The daemon this enrollment replaces.
+    pub fn previous(&self) -> Option<&EnrolledDaemon> {
+        self.previous.as_ref()
     }
 
     pub fn save(self, identity: &DaemonIdentity) -> Result<(), ConfigError> {
-        if identity.daemon_id != self.daemon_id {
-            return Err(ConfigError::IdentityMismatch {
-                existing_id: self.daemon_id.clone(),
-            });
-        }
         write_daemon_identity(&self.path, identity, self.replace_existing)
     }
 
-    fn retire(self) -> Result<(), ConfigError> {
-        let existing = load_daemon_state_at(&self.path)?.ok_or_else(|| {
+    fn retire(self, daemon_id: &str) -> Result<(), ConfigError> {
+        let previous = self.previous.as_ref().ok_or_else(|| {
             ConfigError::Missing("daemon identity disappeared before retirement".to_string())
         })?;
-        let (endpoint, daemon_id) = match existing {
-            PersistedDaemonState::Active(identity) => (identity.endpoint, identity.daemon_id),
-            PersistedDaemonState::Retired(identity) | PersistedDaemonState::Legacy(identity) => {
-                (identity.endpoint, identity.daemon_id)
-            }
-        };
-        if daemon_id != self.daemon_id {
+        if previous.daemon_id != daemon_id {
             return Err(ConfigError::IdentityMismatch {
-                existing_id: daemon_id,
+                existing_id: previous.daemon_id.clone(),
             });
         }
-        write_retired_daemon_identity(&self.path, &endpoint, &self.daemon_id)
+        write_retired_daemon_identity(&self.path, &previous.endpoint, daemon_id)
     }
 }
 
@@ -409,7 +411,7 @@ pub fn save_daemon_identity(
     identity: &DaemonIdentity,
     replace_existing: bool,
 ) -> Result<(), ConfigError> {
-    DaemonEnrollmentStorage::begin(&identity.daemon_id, replace_existing)?.save(identity)
+    DaemonEnrollmentStorage::begin(replace_existing)?.save(identity)
 }
 
 /// Remove the reconnect credential while leaving a retired marker in place.
@@ -418,7 +420,7 @@ pub fn save_daemon_identity(
 /// to use the account token. The enrollment lock file is deliberately retained
 /// so a later explicit re-enrollment uses the same synchronization boundary.
 pub fn retire_daemon_identity(daemon_id: &str) -> Result<(), ConfigError> {
-    DaemonEnrollmentStorage::begin(daemon_id, true)?.retire()
+    DaemonEnrollmentStorage::begin(true)?.retire(daemon_id)
 }
 
 /// Replace `previous` with its renewed successor in `daemon.toml`.
@@ -438,7 +440,7 @@ pub(crate) fn persist_renewed_credential_at(
     previous: &DaemonIdentity,
     renewed: &DaemonIdentity,
 ) -> Result<(), ConfigError> {
-    let storage = DaemonEnrollmentStorage::begin_at(path, &previous.daemon_id, true)?;
+    let storage = DaemonEnrollmentStorage::begin_at(path, true)?;
     match load_daemon_state_at(path)? {
         Some(PersistedDaemonState::Active(current)) if current == *previous => {
             storage.save(renewed)
@@ -465,7 +467,7 @@ fn save_daemon_identity_at(
     identity: &DaemonIdentity,
     replace_existing: bool,
 ) -> Result<(), ConfigError> {
-    DaemonEnrollmentStorage::begin_at(path, &identity.daemon_id, replace_existing)?.save(identity)
+    DaemonEnrollmentStorage::begin_at(path, replace_existing)?.save(identity)
 }
 
 fn write_daemon_identity(
@@ -645,11 +647,11 @@ mod tests {
             Err(ConfigError::LegacyCredentials)
         ));
         assert!(matches!(
-            DaemonEnrollmentStorage::begin_at(&path, "daemon-1", false),
+            DaemonEnrollmentStorage::begin_at(&path, false),
             Err(ConfigError::AlreadyEnrolled { .. })
         ));
         let next = identity("daemon-1", "new-secret");
-        DaemonEnrollmentStorage::begin_at(&path, "daemon-1", true)
+        DaemonEnrollmentStorage::begin_at(&path, true)
             .unwrap()
             .save(&next)
             .unwrap();
@@ -684,9 +686,9 @@ mod tests {
         assert!(json.contains(r#""state":"enrolled""#));
         assert!(!json.contains("status-secret"));
 
-        DaemonEnrollmentStorage::begin_at(&path, "daemon-1", true)
+        DaemonEnrollmentStorage::begin_at(&path, true)
             .unwrap()
-            .retire()
+            .retire("daemon-1")
             .unwrap();
         assert_eq!(
             enrollment_status_at(&path).unwrap(),
@@ -818,9 +820,9 @@ mod tests {
         assert_eq!(load_daemon_identity_at(&path).unwrap(), Some(replacement));
 
         // Retiring daemon-2 and replacing with daemon-3 also succeeds.
-        DaemonEnrollmentStorage::begin_at(&path, "daemon-2", true)
+        DaemonEnrollmentStorage::begin_at(&path, true)
             .unwrap()
-            .retire()
+            .retire("daemon-2")
             .unwrap();
         assert!(matches!(
             load_daemon_identity_at(&path),
@@ -854,9 +856,9 @@ mod tests {
         let lock_path = dir.path().join("daemon.lock");
         assert!(lock_path.exists());
 
-        DaemonEnrollmentStorage::begin_at(&path, &original.daemon_id, true)
+        DaemonEnrollmentStorage::begin_at(&path, true)
             .unwrap()
-            .retire()
+            .retire(&original.daemon_id)
             .unwrap();
 
         let retired = std::fs::read_to_string(&path).unwrap();
@@ -896,7 +898,7 @@ mod tests {
     fn enrollment_lock_covers_exchange_and_is_released_on_failure() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("daemon.toml");
-        let transaction = DaemonEnrollmentStorage::begin_at(&path, "daemon-1", false).unwrap();
+        let transaction = DaemonEnrollmentStorage::begin_at(&path, false).unwrap();
         let other_path = path.clone();
         let competing = std::thread::spawn(move || {
             save_daemon_identity_at(&other_path, &identity("daemon-2", "other"), false)
@@ -1000,7 +1002,7 @@ mod tests {
             ..original.clone()
         };
         // An in-progress enrollment holds the lock: renewal fails before writing.
-        let held = DaemonEnrollmentStorage::begin_at(&path, "daemon-1", true).unwrap();
+        let held = DaemonEnrollmentStorage::begin_at(&path, true).unwrap();
         assert!(persist_renewed_credential_at(&path, &original, &renewed).is_err());
         drop(held);
         assert_eq!(

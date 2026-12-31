@@ -226,14 +226,104 @@ uses its protected `daemon.toml` endpoint and access/refresh token pair instead.
 
 ## Standalone daemon enrollment
 
-The GUI issues a one-time bootstrap credential for a daemon identity. On the
-machine that will run the daemon, exchange it without installing an account
-API token:
+A daemon needs neither the GUI nor a backend to run. Unenrolled or offline, it
+still serves local chats and stored data. Enrollment only adds workflow runs from
+Sacrum.
+
+### Install without the GUI
+
+1. Build the tools from this repository and put them on the `PATH`:
+
+   ```bash
+   cargo build --release --bin vtb --bin vtb-daemon --bin vtb-gate
+   install -d ~/.local/bin
+   install -m 755 target/release/{vtb,vtb-daemon,vtb-gate} ~/.local/bin/
+   ```
+
+2. Enroll the machine in one of the two ways below.
+3. Run `vtb-daemon` in the foreground, or let a service manager start it. On Linux,
+   save this as `~/.config/systemd/user/vertebrae-daemon.service`, the unit the GUI
+   also manages, then run `systemctl --user enable --now vertebrae-daemon`:
+
+   ```ini
+   [Unit]
+   Description=Vertebrae daemon
+   After=network.target
+
+   [Service]
+   ExecStart=%h/.local/bin/vtb-daemon
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=default.target
+   ```
+
+   Run `loginctl enable-linger` to keep it running after you log out.
+
+Run every command as the user that runs the daemon. If the daemon runs with
+`--data-dir`, pass the same one before the subcommand:
+`vtb-daemon --data-dir <dir> register …`.
+
+### Location
+
+The machine enrolls as its *location*: the UUID in its `local-chat.db`, described in
+[Installation identity](architecture.md#installation-identity). Enrolling creates
+the UUID if the daemon has never started. Sacrum binds one daemon per account to a
+location and never moves the binding. Host names and daemon names play no part in it.
+A Sacrum without locations (exchange v2) still enrolls daemons, but without the binding:
+`register` reuses only the daemon that this machine's `daemon.toml` names at that
+endpoint, so switching accounts there adds a daemon each time. Update Sacrum, then
+register again to bind the daemon.
+
+### Enroll with an account token
+
+This is what the GUI's machine setup does. Set `[sacrum].url` and `[sacrum].token` in
+`config.toml`, then run:
+
+```bash
+vtb-daemon register --computer "$(hostname)"
+```
+
+The command prints the daemon ID, endpoint, name and location (`null` if it was not
+bound) as JSON. It uses the
+account's daemon for this location if there is one: that daemon gets new credentials
+and keeps its ID and name. Otherwise it creates one. Add `--replace-existing` when the
+machine is already enrolled, which covers these cases:
+
+- **Lost, expired or revoked credentials:** the same daemon is enrolled again. Do the
+  same if the command was interrupted, because it revokes the old credentials first.
+- **Another account or backend:** change `[sacrum]`, register, then restart the daemon,
+  which otherwise keeps its previous connection. Each account has its own daemon for the
+  location, and switching back finds the earlier one.
+- **Enrolled before locations:** the daemon in `daemon.toml` is bound to this location,
+  provided the account owns it and it has none. This never happens by itself.
+- **Reinstalled GUI or tools:** nothing to do. Enrollment and location are in the
+  configuration and data directories, not in the app.
+
+`vtb-daemon registered-name --daemon-id <id>` asks the backend whether that daemon is the
+connected account's daemon for this location. `result` is `verified`, `unlinked` (the
+account's, without a location; `can_link` tells whether the backend can bind it), `other_account`, `other_location`, or `unverified` when
+the backend gave no answer. A matching endpoint alone proves nothing, because several
+accounts can share it.
+
+### Enroll with a one-time credential
+
+This keeps the account token off the machine. The GUI issues a one-time bootstrap
+credential for a daemon identity under Daemons:
 
 ```bash
 vtb-daemon enroll --endpoint 'https://sacrum.example.com' \
-  --daemon-id '<daemon-uuid>' --token-stdin < /path/to/protected-bootstrap-token
+  --daemon-id '<daemon-uuid>' --token-stdin --bind-location \
+  < /path/to/protected-bootstrap-token
 ```
+
+`--bind-location` binds the daemon to this machine's location and prints the location.
+Without it the daemon is enrolled as before locations, which is also the only way on a
+Sacrum that has none. Sacrum refuses the
+credential if the daemon is bound to another location, or if the account already has a
+daemon for this one. In the second case, rotate that daemon's credentials in the GUI and
+enroll with its ID.
 
 The input must be a pipe or redirected file; terminal input is rejected to avoid
 echoing the secret. Protect any input file with owner-only permissions.
@@ -244,8 +334,7 @@ ID, access token, refresh token and both expiries in the protected sibling file
 is `~/Library/Application Support/vertebrae/daemon.toml`; on Linux it is normally
 `~/.config/vertebrae/daemon.toml`. A daemon running from a checkout on macOS
 keeps its own copy under `test-output/macos-gui-home` there. Neither token is ever
-printed. Re-enrollment for the same identity requires `--replace-existing`;
-an attempt to replace a different configured identity is rejected. A corrupt
+printed. Replacing an existing enrollment requires `--replace-existing`. A corrupt
 or partial file is reported without its contents and is never replaced automatically.
 Enrollment holds a process lock across the exchange and local write, so a competing
 enrollment fails before consuming its bootstrap credential. The persistent
@@ -315,9 +404,11 @@ inspector. To recover:
 
    ```bash
    vtb-daemon enroll --endpoint 'https://sacrum.example.com' \
-     --daemon-id '<daemon-uuid>' --token-stdin --replace-existing \
+     --daemon-id '<daemon-uuid>' --token-stdin --bind-location --replace-existing \
      < /path/to/protected-bootstrap-token
    ```
+
+If the machine has the account token, `vtb-daemon register --replace-existing` does both.
 
 The waiting daemon detects the new credential in `daemon.toml` within a few
 seconds and reconnects without a restart. The daemon never calls

@@ -1,6 +1,8 @@
 import type {
   AssetInstall,
   ComponentStatus,
+  DaemonEnrollment,
+  EnrollmentCheck,
   InstallationStatus,
   InstallSelection,
   LocalChatHarnessCatalog,
@@ -48,12 +50,35 @@ export const isBackendConfigured = (status: SacrumConfigStatus) =>
 
 const withoutTrailingSlash = (url: string) => url.trim().replace(/\/+$/, "");
 
-export const daemonName = (daemon: LocalDaemonStatus) => daemon.registered_name ?? daemon.computer_name;
+export const daemonName = ({ check, computer_name }: LocalDaemonStatus) =>
+  "registered_name" in check ? check.registered_name : computer_name;
 
-export function isRegisteredWith(daemon: LocalDaemonStatus, backendUrl: string) {
-  const { enrollment } = daemon;
-  return enrollment.state === "enrolled" && withoutTrailingSlash(enrollment.endpoint) === withoutTrailingSlash(backendUrl);
+export type Registration =
+  | Exclude<DaemonEnrollment["state"], "enrolled">
+  | "other_backend"
+  | EnrollmentCheck["result"];
+
+export function registrationWith({ enrollment, check }: LocalDaemonStatus, backendUrl: string): Registration {
+  if (enrollment.state !== "enrolled") return enrollment.state;
+  if (withoutTrailingSlash(enrollment.endpoint) !== withoutTrailingSlash(backendUrl)) return "other_backend";
+
+  return check.result;
 }
+
+const REGISTRATION_STATES: Record<Registration, "ready" | "error" | "missing"> = {
+  verified: "ready",
+  unlinked: "ready",
+  unverified: "error",
+  not_enrolled: "missing",
+  retired: "missing",
+  legacy: "missing",
+  other_backend: "missing",
+  other_account: "missing",
+  other_location: "missing",
+};
+
+const needsRegistration = (daemon: LocalDaemonStatus, backendUrl: string) =>
+  REGISTRATION_STATES[registrationWith(daemon, backendUrl)] === "missing";
 
 export function daemonBlocker({ tools, backend }: Pick<MachineSnapshot, "tools" | "backend">): DaemonBlocker | null {
   if (tools.status === "ok" && !isToolAvailable(tools.data.daemon)) return "tool";
@@ -87,7 +112,9 @@ function daemonState({ tools, backend, daemon }: ReadinessProbes): RowState {
   if (daemonBlocker({ tools, backend })) return "waiting";
   if (backend.status !== "ok") return "checking";
 
-  return probeState(daemon, (status) => isRegisteredWith(status, backend.data.url));
+  if (daemon.status !== "ok") return probeState(daemon, () => true);
+
+  return REGISTRATION_STATES[registrationWith(daemon.data, backend.data.url)];
 }
 
 function agentsState(probe: Probe<LocalChatHarnessCatalog>): RowState {
@@ -118,7 +145,7 @@ export function registrationTarget(snapshot: ReadinessProbes): string | null {
   const { backend, daemon } = snapshot;
   if (daemonBlocker(snapshot) || backend.status !== "ok" || daemon.status !== "ok") return null;
 
-  return isRegisteredWith(daemon.data, backend.data.url) ? null : backend.data.url;
+  return needsRegistration(daemon.data, backend.data.url) ? backend.data.url : null;
 }
 
 export function serviceTarget({ tools, backend, daemon }: ReadinessProbes): string | null {
@@ -126,7 +153,7 @@ export function serviceTarget({ tools, backend, daemon }: ReadinessProbes): stri
   if (tools.status !== "ok" || backend.status !== "ok" || daemon.status !== "ok") return null;
   const { kind } = tools.data.service;
   if (kind !== "not_loaded" && kind !== "worktree_stopped") return null;
-  if (!isRegisteredWith(daemon.data, backend.data.url)) return null;
+  if (needsRegistration(daemon.data, backend.data.url)) return null;
 
   return daemon.data.enrollment.state === "enrolled" ? daemon.data.enrollment.daemon_id : null;
 }

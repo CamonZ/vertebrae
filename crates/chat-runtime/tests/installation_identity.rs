@@ -295,3 +295,59 @@ fn a_store_without_an_identity_says_so() {
         Err(StoreError::MissingInstallationId)
     ));
 }
+
+#[test]
+fn finding_the_identity_neither_creates_nor_migrates_the_store() {
+    let installation = Installation::new();
+    let data_dir = installation.dir.path();
+    let database = installation.file(LOCAL_CHAT_DB_FILENAME);
+    assert_eq!(
+        LocalChatStore::find_installation_id(data_dir).unwrap(),
+        None
+    );
+    assert!(!database.exists());
+
+    let legacy = Uuid::new_v4();
+    let older = CURRENT_SCHEMA_VERSION - 1;
+    migrate_to(&mut Connection::open(&database).unwrap(), older, |_| Ok(())).unwrap();
+    fs::write(
+        installation.file(LEGACY_INSTALLATION_ID_FILENAME),
+        legacy.to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        LocalChatStore::find_installation_id(data_dir).unwrap(),
+        Some(legacy)
+    );
+    let schema: u32 = Connection::open(&database)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(schema, older);
+}
+
+#[test]
+fn an_ensured_identity_is_the_one_the_daemon_then_starts_with() {
+    let installation = Installation::new();
+    let data_dir = installation.dir.path();
+    let id = LocalChatStore::ensure_installation_id(data_dir).unwrap();
+
+    assert_eq!(
+        LocalChatStore::ensure_installation_id(data_dir).unwrap(),
+        id
+    );
+    let store = LocalChatStore::open_installation(data_dir).unwrap();
+    assert_eq!(store.installation_id().unwrap(), id);
+
+    let legacy = Uuid::new_v4();
+    fs::write(
+        installation.file(LEGACY_INSTALLATION_ID_FILENAME),
+        legacy.to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        LocalChatStore::find_installation_id(data_dir),
+        Err(StoreError::ConflictingInstallationId { .. })
+    ));
+}

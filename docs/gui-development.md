@@ -1247,16 +1247,21 @@ prerequisites are missing shows **Waiting**. Each row can still be opened.
 - **Daemon** registers this computer under its computer name, without asking,
   once `vtb-daemon` is installed and the backend is connected.
   `local_daemon_status` runs `vtb-daemon enrollment-status`, which prints the
-  enrollment without credentials, and reads the registered name from the
-  backend (bounded to two seconds; the computer name stands in when it cannot).
-  `register_local_daemon` creates the daemon on the backend; when the name is
-  taken it tries `<name> 2`, `<name> 3` and so on. It pipes the one-time token
-  to `vtb-daemon enroll --token-stdin` (with `--replace-existing` when this
-  computer was registered before), then restarts the service, or installs it
-  to start at login when no launch agent is registered. If enrollment fails,
-  the new daemon is unregistered. Registration runs once per backend URL;
-  after a failure it waits for **Try again**. The row is ready when the
-  enrollment points at the configured backend URL. A registered daemon whose
+  enrollment without credentials, and `vtb-daemon registered-name`, which asks
+  the backend whether that daemon is the connected account's daemon for this
+  location (bounded to two seconds). `register_local_daemon` runs `vtb-daemon
+  register`, which reuses the account's daemon for this location or creates one
+  (when the name is taken it tries `<name> 2`, `<name> 3` and so on), then
+  restarts the service, or installs it to start at login when no launch agent is
+  registered. See [Enroll with an account token](SACRUM_CONFIG.md#enroll-with-an-account-token).
+  Registration runs once when this computer turns out not to be registered with
+  the connected account. After a failure it waits for **Try again**. Settings
+  stays open while another account registers this computer. The row is ready when the enrollment points at the
+  configured backend URL and the backend confirmed it. An enrollment that the
+  backend could not confirm, for example offline, shows **Check again**. It is
+  not registered again and does not block the app. A daemon enrolled before
+  locations is ready and offers **Link this computer**, unless the backend has no
+  locations to bind it to. A registered daemon whose
   service is not loaded is set to start at login (`start_local_daemon_service`)
   once, with **Try again** on failure.
 - **Agents** shows whether Claude and Codex are available, from the local chat

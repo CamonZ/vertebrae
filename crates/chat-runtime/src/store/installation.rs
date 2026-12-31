@@ -7,9 +7,12 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use rusqlite::{params, types::Type, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{
+    params, types::Type, Connection, OpenFlags, OptionalExtension, TransactionBehavior,
+};
 use uuid::Uuid;
 
+use super::schema::BUSY_TIMEOUT;
 use super::{LocalChatStore, StoreError, LOCAL_CHAT_DB_FILENAME};
 
 /// Where releases before schema 12 kept the installation ID.
@@ -28,19 +31,72 @@ impl LocalChatStore {
         let store = Self::open(data_dir.join(LOCAL_CHAT_DB_FILENAME))?;
 
         let id = store.with_conn(|conn| initialize(conn, legacy))?;
-        match legacy {
-            Some(legacy) if legacy != id => Err(StoreError::ConflictingInstallationId {
-                stored: id,
-                legacy,
-                path: data_dir.join(LEGACY_INSTALLATION_ID_FILENAME),
-            }),
-            _ => Ok(store),
+        refuse_conflict(data_dir, id, legacy)?;
+        Ok(store)
+    }
+
+    /// The identity of the installation in `data_dir`, or `None` before its
+    /// first start.
+    ///
+    /// Safe beside a daemon of any release: it neither creates nor migrates the
+    /// store.
+    pub fn find_installation_id(data_dir: &Path) -> Result<Option<Uuid>, StoreError> {
+        let legacy = read_legacy_id(data_dir)?;
+        let Some(stored) = read_stored_id(&data_dir.join(LOCAL_CHAT_DB_FILENAME))? else {
+            return Ok(legacy);
+        };
+
+        refuse_conflict(data_dir, stored, legacy)?;
+        Ok(Some(stored))
+    }
+
+    /// The identity of the installation in `data_dir`, created if it has none.
+    pub fn ensure_installation_id(data_dir: &Path) -> Result<Uuid, StoreError> {
+        match Self::find_installation_id(data_dir)? {
+            Some(id) => Ok(id),
+            None => Self::open_installation(data_dir)?.installation_id(),
         }
     }
 
     /// The identity that [`Self::open_installation`] gave this installation.
     pub fn installation_id(&self) -> Result<Uuid, StoreError> {
         self.with_conn(|conn| stored_id(conn)?.ok_or(StoreError::MissingInstallationId))
+    }
+}
+
+fn refuse_conflict(data_dir: &Path, stored: Uuid, legacy: Option<Uuid>) -> Result<(), StoreError> {
+    match legacy {
+        Some(legacy) if legacy != stored => Err(StoreError::ConflictingInstallationId {
+            stored,
+            legacy,
+            path: data_dir.join(LEGACY_INSTALLATION_ID_FILENAME),
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn read_stored_id(database: &Path) -> Result<Option<Uuid>, StoreError> {
+    if !database.try_exists()? {
+        return Ok(None);
+    }
+
+    // Read-write without create: a read-only connection cannot recover a WAL
+    // that a stopped daemon left behind.
+    let conn = Connection::open_with_flags(
+        database,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+
+    let has_identity_table = conn
+        .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'installation_identity'",
+        )?
+        .exists([])?;
+    if has_identity_table {
+        stored_id(&conn)
+    } else {
+        Ok(None)
     }
 }
 

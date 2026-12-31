@@ -7,17 +7,25 @@
 mod types;
 
 pub use types::{
-    DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,
+    AccountDaemons, DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,
     DaemonCredentialMetadataResponse, DaemonEnrollmentMetadata, DaemonEnrollmentMetadataResponse,
-    DaemonRefusal, DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
+    DaemonLocation, DaemonRefusal, DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus,
+    DaemonSummary,
 };
 pub(crate) use types::{DaemonTransport, map_client_error};
 
 use crate::client::GraphqlClient;
+use crate::error::SacrumClientError;
 use crate::queries::daemons;
 use crate::queries::daemons::DAEMON_CREDENTIAL_METADATA_FIELDS;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+/// The schema error of a Sacrum that predates `Daemon.location_id`.
+fn lacks_locations(error: &SacrumClientError) -> bool {
+    matches!(error, SacrumClientError::GraphqlError { items, .. }
+        if items.iter().any(|item| item.message.contains("Cannot query field \"location_id\"")))
+}
 
 impl GraphqlClient {
     fn daemon_id(id: &str) -> Result<String, DaemonServiceError> {
@@ -60,6 +68,34 @@ impl GraphqlClient {
             .into_iter()
             .map(DaemonResponse::into_summary)
             .collect()
+    }
+
+    /// Every daemon of the account with its location. Other accounts' daemons
+    /// are absent, so this also tells whether the account owns a daemon. On a
+    /// backend without locations, no daemon has one.
+    pub async fn list_daemon_locations(&self) -> Result<AccountDaemons, DaemonServiceError> {
+        let no_variables = serde_json::json!({});
+        let located = self
+            .execute(
+                daemons::LIST_DAEMON_LOCATIONS,
+                no_variables.clone(),
+                "daemons",
+            )
+            .await;
+
+        match located {
+            Ok(daemons) => Ok(AccountDaemons {
+                daemons,
+                supports_locations: true,
+            }),
+            Err(error) if lacks_locations(&error) => Ok(AccountDaemons {
+                daemons: self
+                    .execute_read(daemons::LIST_DAEMON_NAMES, no_variables, "daemons")
+                    .await?,
+                supports_locations: false,
+            }),
+            Err(error) => Err(map_client_error(error, DaemonTransport::Read)),
+        }
     }
 
     pub async fn get_daemon(&self, id: &str) -> Result<Option<DaemonSummary>, DaemonServiceError> {

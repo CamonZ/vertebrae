@@ -5,6 +5,7 @@ import type {
   AssetInstall,
   ComponentStatus,
   DaemonEnrollment,
+  EnrollmentCheck,
   InstallationStatus,
   LocalChatHarnessCatalog,
   LocalChatHarnessInfo,
@@ -18,10 +19,10 @@ import {
   daemonBlocker,
   daemonName,
   focusRow,
-  isRegisteredWith,
   machineReadiness,
   missingTools,
   registrationTarget,
+  registrationWith,
   serviceTarget,
   ROW_ORDER,
   rowState,
@@ -113,9 +114,17 @@ function drawEnrollment(tc: TC): DaemonEnrollment {
   }
 }
 
+const CHECKS: EnrollmentCheck[] = [
+  { result: "unverified" },
+  { result: "other_account" },
+  { result: "other_location" },
+  { result: "unlinked", registered_name: "studio 2", can_link: true },
+  { result: "unlinked", registered_name: "studio 2", can_link: false },
+  { result: "verified", registered_name: "studio 2" },
+];
+
 function drawDaemon(tc: TC): LocalDaemonStatus {
-  const registered_name = tc.draw(gs.sampledFrom([null, "studio 2"]));
-  return { enrollment: drawEnrollment(tc), computer_name: "studio", registered_name };
+  return { enrollment: drawEnrollment(tc), check: tc.draw(gs.sampledFrom(CHECKS)), computer_name: "studio" };
 }
 
 function drawSnapshot(tc: TC): MachineSnapshot {
@@ -146,8 +155,10 @@ function expectedBackendOk(backend: MachineSnapshot["backend"]) {
 function expectedDaemonOk(daemon: MachineSnapshot["daemon"]) {
   if (daemon.status !== "ok") return daemon.status === "error";
 
-  const { enrollment } = daemon.data;
-  return enrollment.state === "enrolled" && enrollment.endpoint.startsWith(BACKEND_URL);
+  const { enrollment, check } = daemon.data;
+  return enrollment.state === "enrolled"
+    && enrollment.endpoint.startsWith(BACKEND_URL)
+    && !check.result.startsWith("other_");
 }
 
 function expectedReadiness({ tools, backend, daemon }: MachineSnapshot) {
@@ -246,16 +257,25 @@ describe("machine setup rows", () => {
 });
 
 describe("the daemon row", () => {
-  test("a registration counts only for the configured backend, whatever its trailing slash", () => {
+  test("is ready only when the configured backend confirmed the account's daemon, whatever its trailing slash", () => {
     hegel.test((tc) => {
       const daemon = drawDaemon(tc);
       const backendUrl = tc.draw(gs.sampledFrom(ENDPOINTS));
-      const { enrollment } = daemon;
+      const { enrollment, check } = daemon;
+      const snapshot: MachineSnapshot = {
+        ...drawSnapshot(tc),
+        tools: { status: "pending" },
+        backend: { status: "ok", data: { config_path: "", config_exists: true, has_token: true, url: backendUrl } },
+        daemon: { status: "ok", data: daemon },
+      };
       const sameBackend = enrollment.state === "enrolled"
         && enrollment.endpoint.replace(/\/$/, "") === backendUrl.replace(/\/$/, "");
 
-      expect(isRegisteredWith(daemon, backendUrl)).toBe(sameBackend);
-    }, { testCases: 200 });
+      expect(rowState(snapshot, "daemon") === "ready").toBe(sameBackend && "registered_name" in check);
+      if (enrollment.state === "enrolled") {
+        expect(registrationWith(daemon, backendUrl)).toBe(sameBackend ? check.result : "other_backend");
+      }
+    }, { testCases: 300 });
   });
 
   test("waits on vtb-daemon and a connected backend before offering registration", () => {
@@ -319,12 +339,12 @@ describe("automatic steps", () => {
     }, { testCases: 200 });
   });
 
-  test("starts the login service only for a daemon registered with this backend whose service is not loaded", () => {
+  test("starts the login service only for an enrollment not known to be another's, even while it is unconfirmed", () => {
     hegel.test((tc) => {
       const snapshot = drawSnapshot(tc);
       const { tools, daemon } = snapshot;
       const notLoaded = tools.status === "ok" && tools.data.service.kind === "not_loaded";
-      const registered = rowState(snapshot, "daemon") === "ready" && daemon.status === "ok";
+      const registered = ["ready", "error"].includes(rowState(snapshot, "daemon")) && daemon.status === "ok";
 
       expect(serviceTarget(snapshot) !== null).toBe(notLoaded && registered);
       if (serviceTarget(snapshot) !== null) expect(registrationTarget(snapshot)).toBeNull();

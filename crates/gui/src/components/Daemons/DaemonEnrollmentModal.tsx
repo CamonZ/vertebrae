@@ -125,7 +125,7 @@ export function DaemonEnrollmentModal({
     const endpoint = serverEndpoint ?? "<configured-sacrum-endpoint>";
     // A re-issued token replaces the credential of an already-enrolled machine.
     const replace = isReissue ? " --replace-existing" : "";
-    return `vtb-daemon enroll --endpoint '${endpoint}' --daemon-id '${bootstrap.daemon.id}' --token-stdin${replace} < /path/to/protected-bootstrap-token`;
+    return `vtb-daemon enroll --endpoint '${endpoint}' --daemon-id '${bootstrap.daemon.id}' --token-stdin --bind-location${replace} < /path/to/protected-bootstrap-token`;
   }, [bootstrap, isReissue, serverEndpoint]);
 
   const handleCopy = async (target: CopyTarget, value: string) => {

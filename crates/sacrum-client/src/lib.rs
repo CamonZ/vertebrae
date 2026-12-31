@@ -32,9 +32,9 @@ pub use config::{
     unregister_project,
 };
 pub use daemon_service::{
-    DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,
+    AccountDaemons, DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,
     DaemonCredentialMetadataResponse, DaemonEnrollmentMetadata, DaemonEnrollmentMetadataResponse,
-    DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
+    DaemonLocation, DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
 };
 pub use error::{SacrumClientError, SacrumClientResult};
 

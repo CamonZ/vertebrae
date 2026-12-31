@@ -85,6 +85,22 @@ pub struct DaemonSummary {
     pub health_reason: Option<String>,
 }
 
+/// One of the account's daemons and the installation it is bound to, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DaemonLocation {
+    pub id: uuid::Uuid,
+    pub display_name: String,
+    pub location_id: Option<uuid::Uuid>,
+}
+
+/// The account's daemons, from a backend that may predate locations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountDaemons {
+    pub daemons: Vec<DaemonLocation>,
+    /// Whether the backend can bind a daemon to a location.
+    pub supports_locations: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonCredentialMetadata {
     pub id: String,

@@ -3,6 +3,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde::Deserialize;
 use url::Url;
+use uuid::Uuid;
 
 const EXCHANGE_PATH: &str = "/api/daemon/exchange";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -39,6 +40,17 @@ pub enum EnrollmentError {
     EmptyToken,
     #[error("bootstrap credential was rejected; request a fresh credential from the GUI")]
     InvalidCredentials,
+    #[error(
+        "the backend refused to enroll daemon {daemon_id} at location {location_id}: the credential was used or has expired, or the daemon or the location is already bound to another; run vtb-daemon register to reuse this location's daemon, or request a fresh credential from the GUI"
+    )]
+    LocationRefused {
+        daemon_id: String,
+        location_id: Uuid,
+    },
+    #[error(
+        "the backend does not support enrolling a location; update Sacrum, or enroll without --bind-location"
+    )]
+    LocationUnsupported,
     #[error("bootstrap exchange request failed: {0}")]
     Transport(String),
     #[error("bootstrap exchange is unavailable; retry when the backend is reachable")]
@@ -56,6 +68,8 @@ struct ExchangeResponse {
     refresh_token: String,
     refresh_token_expires_at: String,
     access_token_expires_at: String,
+    #[serde(default)]
+    location_id: Option<Uuid>,
 }
 
 pub struct DaemonEnrollmentClient {
@@ -80,11 +94,14 @@ impl DaemonEnrollmentClient {
         Ok(Self { client })
     }
 
+    /// Exchange the one-time credential for a token pair. With a `location`,
+    /// the backend also binds the daemon to it for good, or refuses.
     pub async fn exchange(
         &self,
         endpoint: &str,
         daemon_id: &str,
         bootstrap_token: &str,
+        location: Option<Uuid>,
     ) -> Result<EnrollmentResult, EnrollmentError> {
         let url = exchange_url(endpoint)?;
         validate_daemon_id(daemon_id)?;
@@ -92,13 +109,18 @@ impl DaemonEnrollmentClient {
             return Err(EnrollmentError::EmptyToken);
         }
 
+        let mut request = serde_json::json!({
+            "daemon_id": daemon_id,
+            "bootstrap_token": bootstrap_token,
+        });
+        if let Some(location) = location {
+            request["location_id"] = serde_json::json!(location);
+        }
+
         let response = self
             .client
             .post(url)
-            .json(&serde_json::json!({
-                "daemon_id": daemon_id,
-                "bootstrap_token": bootstrap_token,
-            }))
+            .json(&request)
             .send()
             .await
             .map_err(|error| {
@@ -108,9 +130,19 @@ impl DaemonEnrollmentClient {
                     EnrollmentError::Transport(error.to_string())
                 }
             })?;
-        check_exchange_status(response.status())?;
+        check_exchange_status(response.status()).map_err(|error| match (error, location) {
+            (EnrollmentError::InvalidCredentials, Some(location_id)) => {
+                EnrollmentError::LocationRefused {
+                    daemon_id: daemon_id.to_string(),
+                    location_id,
+                }
+            }
+            // The request is well formed, so only a backend without locations refuses it.
+            (EnrollmentError::HttpStatus(400), Some(_)) => EnrollmentError::LocationUnsupported,
+            (error, _) => error,
+        })?;
         let body = read_bounded_body(response).await?;
-        parse_exchange_response(&body, daemon_id)
+        parse_exchange_response(&body, daemon_id, location)
     }
 }
 
@@ -156,12 +188,18 @@ async fn read_bounded_body(response: reqwest::Response) -> Result<Vec<u8>, Enrol
 fn parse_exchange_response(
     body: &[u8],
     daemon_id: &str,
+    location: Option<Uuid>,
 ) -> Result<EnrollmentResult, EnrollmentError> {
     let response: ExchangeResponse = serde_json::from_slice(body)
         .map_err(|_| EnrollmentError::MalformedResponse("invalid token pair JSON".into()))?;
     if response.daemon_id != daemon_id {
         return Err(EnrollmentError::MalformedResponse(
             "response daemon ID did not match the requested identity".to_string(),
+        ));
+    }
+    if location.is_some() && response.location_id != location {
+        return Err(EnrollmentError::MalformedResponse(
+            "response did not confirm the requested location".to_string(),
         ));
     }
     if [&response.access_token, &response.refresh_token]

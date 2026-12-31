@@ -140,7 +140,7 @@ describe("DaemonEnrollmentModal", () => {
     await waitFor(() => expect(mockSacrumConfigStatus).toHaveBeenCalledOnce());
     // Re-issue replaces the credential of an already-enrolled machine.
     expect(screen.getByText(/vtb-daemon enroll/)).toHaveTextContent(
-      "--token-stdin --replace-existing"
+      "--token-stdin --bind-location --replace-existing"
     );
   });
 

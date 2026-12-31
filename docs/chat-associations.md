@@ -175,7 +175,8 @@ arrive. Duplicate starts of completed tools do not consume idle checkpoints.
 in `local-chat.db`. An upgraded installation keeps the UUID that older releases
 stored in `chat-installation-id`. See
 [Installation identity](architecture.md#installation-identity) for upgrades,
-backups and copies. The UUID is independent of daemon enrollment, project checkout paths, and provider session IDs. Sacrum's catalog is scoped by owner,
+backups and copies. The UUID is independent of project checkout paths, daemon IDs and credentials, and provider session IDs.
+Daemon enrollment uses it as the [location](SACRUM_CONFIG.md#location). Sacrum's catalog is scoped by owner,
 project, and installation. API-token rotation resolves back to the same stable
 owner/backend scope; an unfamiliar token must authenticate before local history
 is exposed. Existing chat IDs and provider replay identifiers are preserved.

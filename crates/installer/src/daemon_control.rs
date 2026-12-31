@@ -33,12 +33,33 @@ pub enum DaemonEnrollment {
     Legacy { daemon_id: String, endpoint: String },
 }
 
+/// What the connected account's backend says about this computer's enrollment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum EnrollmentCheck {
+    /// Nothing is enrolled, or the backend did not answer.
+    Unverified,
+    /// The connected account has no such daemon.
+    OtherAccount,
+    /// The daemon is bound to another installation.
+    OtherLocation,
+    /// The account's daemon, not bound to any installation.
+    Unlinked {
+        registered_name: String,
+        /// Whether the backend supports binding it.
+        can_link: bool,
+    },
+    /// The account's daemon, bound to this installation.
+    Verified { registered_name: String },
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LocalDaemonStatus {
     pub enrollment: DaemonEnrollment,
+    pub check: EnrollmentCheck,
     pub computer_name: String,
-    pub registered_name: Option<String>,
 }
 
 /// Loopback discovery descriptor written by `vtb-daemon` at
@@ -148,11 +169,8 @@ pub struct RegisteredDaemon {
     pub daemon_id: String,
     pub endpoint: String,
     pub display_name: String,
-}
-
-#[derive(Deserialize)]
-struct RegisteredDaemonNameResponse {
-    registered_name: Option<String>,
+    /// Absent when the backend predates locations.
+    pub location_id: Option<String>,
 }
 
 /// Register and enroll this computer via `vtb-daemon register`.
@@ -187,17 +205,15 @@ pub fn register_daemon(
     })
 }
 
-/// Ask `vtb-daemon` to look up the backend display name for `daemon_id`.
-pub fn registered_name(binary: &Path, daemon_id: &str) -> Option<String> {
-    let output = Command::new(binary)
+/// Ask `vtb-daemon` what the backend knows about `daemon_id`.
+pub fn check_enrollment(binary: &Path, daemon_id: &str) -> EnrollmentCheck {
+    Command::new(binary)
         .args(["registered-name", "--daemon-id", daemon_id])
         .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let parsed: RegisteredDaemonNameResponse = serde_json::from_slice(&output.stdout).ok()?;
-    parsed.registered_name
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+        .unwrap_or(EnrollmentCheck::Unverified)
 }
 
 pub fn enrollment_status(binary: &Path) -> Result<DaemonEnrollment, String> {
@@ -796,10 +812,18 @@ pub fn read_daemon_status(
     computer_name: String,
 ) -> Result<LocalDaemonStatus, String> {
     let binary = resolve_daemon_binary(target_triple, false)?;
+    let enrollment = enrollment_status(&binary)?;
+    let check = match &enrollment {
+        DaemonEnrollment::Enrolled { daemon_id, .. } => check_enrollment(&binary, daemon_id),
+        DaemonEnrollment::NotEnrolled
+        | DaemonEnrollment::Retired { .. }
+        | DaemonEnrollment::Legacy { .. } => EnrollmentCheck::Unverified,
+    };
+
     Ok(LocalDaemonStatus {
-        enrollment: enrollment_status(&binary)?,
+        enrollment,
+        check,
         computer_name,
-        registered_name: None,
     })
 }
 

@@ -29,6 +29,19 @@ pub const LIST_FLEET: &str = r#"
     }
 "#;
 
+/// Fails on a Sacrum without locations, which then answers [`LIST_DAEMON_NAMES`].
+pub const LIST_DAEMON_LOCATIONS: &str = r#"
+    query ListDaemonLocations {
+        daemons { id display_name location_id }
+    }
+"#;
+
+pub const LIST_DAEMON_NAMES: &str = r#"
+    query ListDaemonNames {
+        daemons { id display_name }
+    }
+"#;
+
 /// Unknown and foreign ids resolve to null without disclosure.
 pub const GET_DAEMON: &str = r#"
     query GetDaemon($id: Uuid4!) {
@@ -119,6 +132,8 @@ mod tests {
     fn operations_are_account_scoped_and_project_independent() {
         for operation in [
             LIST_FLEET,
+            LIST_DAEMON_LOCATIONS,
+            LIST_DAEMON_NAMES,
             GET_DAEMON,
             GET_DAEMON_ENROLLMENT_METADATA,
             CREATE_DAEMON,

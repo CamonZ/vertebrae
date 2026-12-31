@@ -89,7 +89,7 @@ export const appRoutes: RouteObject[] = [
       {
         path: "settings",
         element: (
-          <MachineGuard>
+          <MachineGuard staysOpen>
             <SettingsPage />
           </MachineGuard>
         ),
