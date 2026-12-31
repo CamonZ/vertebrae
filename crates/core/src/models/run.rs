@@ -305,6 +305,7 @@ pub struct TaskRunTrace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hegel::generators as gs;
 
     #[test]
     fn task_run_rejects_unknown_status() {
@@ -344,6 +345,74 @@ mod tests {
         .unwrap();
         let state_json = serde_json::to_value(run.state()).unwrap();
         assert_eq!(&state_json["type"], &serde_json::json!(status.as_str()));
+    }
+
+    #[hegel::test(test_cases = 256)]
+    fn task_run_round_trips_generated_placement_ids(tc: hegel::TestCase) {
+        let location = tc.draw(gs::optional(gs::integers::<u128>()));
+        let daemon = tc.draw(gs::optional(gs::integers::<u128>()));
+
+        let mut wire = serde_json::json!({
+            "id": crate::fixture_id("run-prop"),
+            "task_id": crate::fixture_id("task-prop"),
+            "project_id": crate::fixture_id("proj-prop"),
+            "status": "executing",
+            "max_concurrency": null,
+        });
+
+        for (field, raw) in [
+            ("actual_location_id", location),
+            ("actual_daemon_id", daemon),
+        ] {
+            if let Some(raw) = raw {
+                wire[field] = canonical_uuid_text(raw).into();
+            }
+        }
+
+        let run: TaskRun = serde_json::from_value(wire.clone()).unwrap();
+
+        assert_eq!(run.actual_location_id.map(|id| id.as_u128()), location);
+        assert_eq!(run.actual_daemon_id.map(|id| id.as_u128()), daemon);
+        assert_eq!(serde_json::to_value(run).unwrap(), wire);
+    }
+
+    /// Formats the wire text without the `uuid` crate, as an independent oracle.
+    fn canonical_uuid_text(raw: u128) -> String {
+        let hex = format!("{raw:032x}");
+
+        [
+            &hex[..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..],
+        ]
+        .join("-")
+    }
+
+    #[test]
+    fn task_run_rejects_malformed_placement_ids() {
+        for field in ["actual_location_id", "actual_daemon_id"] {
+            for malformed in [
+                serde_json::json!(""),
+                serde_json::json!("not-a-uuid"),
+                serde_json::json!("43672f40-4877-5bee-bf67-1d137e3c743"),
+                serde_json::json!(7),
+            ] {
+                let mut run = serde_json::json!({
+                    "id": crate::fixture_id("run-1"),
+                    "task_id": crate::fixture_id("task-1"),
+                    "project_id": crate::fixture_id("project-1"),
+                    "status": "executing",
+                });
+                run[field] = malformed.clone();
+
+                assert!(
+                    serde_json::from_value::<TaskRun>(run).is_err(),
+                    "{field}: {malformed}"
+                );
+            }
+        }
     }
 
     #[test]
