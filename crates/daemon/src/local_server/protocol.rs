@@ -50,7 +50,7 @@ use vertebrae_chat_runtime::{
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
     Priority, ProjectId, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution,
-    StepHarness, StepId, StepType, Task, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage,
+    StepHarness, StepId, StepType, Task, TaskId, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage,
     TaskRunTrace, TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
     service::TaskLevel,
 };
@@ -65,7 +65,7 @@ use vertebrae_review_engine::review_threads::{
     CapturedReviewAnchor, DiscussionEditRequest, MappedReviewThread, ReviewAnchorError,
     ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
 };
-use vertebrae_sacrum_client::ProjectLocations;
+use vertebrae_sacrum_client::{PlacementChange, PlacementResult, ProjectLocations, TaskPlacement};
 use vertebrae_sacrum_realtime::RealtimeUpdate;
 use vertebrae_sacrum_realtime::client::ConnectionState;
 use vertebrae_sacrum_realtime::projections::ProjectedEvent;
@@ -583,6 +583,20 @@ pub struct ProjectLocationMutationResultDto {
     pub connection_id: String,
 }
 
+/// Where tasks run, as returned by `list_task_placements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TaskPlacementsSnapshotDto {
+    pub connection_id: String,
+    pub placements: Vec<TaskPlacement>,
+}
+
+/// What became of each task of a `place_tasks`; some may have been refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TaskPlacementResultsDto {
+    pub connection_id: String,
+    pub results: Vec<PlacementResult>,
+}
+
 /// DTO for creating a Sacrum task.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct CreateTaskRequest {
@@ -1093,6 +1107,15 @@ pub enum LocalServerRequest {
         project_id: ProjectId,
         location_id: Uuid,
         enabled: bool,
+    },
+    ListTaskPlacements {
+        connection_id: String,
+        task_ids: Vec<TaskId>,
+    },
+    PlaceTasks {
+        connection_id: String,
+        task_ids: Vec<TaskId>,
+        change: PlacementChange,
     },
 
     // --- Sacrum Notifications ---
@@ -1628,6 +1651,8 @@ pub enum LocalServerResult {
     DaemonBootstrap(DaemonBootstrapResultDto),
     ProjectLocations(ProjectLocationsSnapshotDto),
     ProjectLocationMutation(ProjectLocationMutationResultDto),
+    TaskPlacements(TaskPlacementsSnapshotDto),
+    TaskPlacementResults(TaskPlacementResultsDto),
     NotificationPage(NotificationPage),
     Notifications(Vec<Notification>),
     ChatOutput(ChatRuntimeCommandOutput),
@@ -1845,6 +1870,8 @@ fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
     types.register::<DaemonBootstrapResultDto>();
     types.register::<ProjectLocationsSnapshotDto>();
     types.register::<ProjectLocationMutationResultDto>();
+    types.register::<TaskPlacementsSnapshotDto>();
+    types.register::<TaskPlacementResultsDto>();
     types.register::<NotificationPage>();
 }
 

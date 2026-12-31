@@ -1575,6 +1575,119 @@ async fn project_locations_are_listed_and_changed_on_the_expected_connection_onl
     server.shutdown().await;
 }
 
+#[tokio::test]
+async fn tasks_are_placed_on_the_expected_connection_only() {
+    const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
+    const LOCATION: &str = "22222222-2222-4222-8222-222222222222";
+    const DAEMON: &str = "44444444-4444-4444-8444-444444444444";
+    const TASK: &str = "55555555-5555-4555-8555-555555555555";
+
+    let sacrum = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("query TaskPlacements"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "daemons": [{
+                "id": DAEMON, "display_name": "studio", "status": "active",
+                "location_id": LOCATION, "connection_status": "offline", "last_seen_at": null,
+                "os": null, "health": "offline", "capabilities": null,
+            }],
+            "task0": {
+                "id": TASK, "key": "VTB-1", "title": "Build", "pinned_location_id": LOCATION,
+                "placement_requirements": ["tool:xcode"],
+                "workspace": { "daemon_id": DAEMON, "worktree_path": "/work/one" },
+                "run_controls": { "active_run": null }, "current_step": null,
+                "project": {
+                    "require_locations": false, "require_capabilities": true, "locations": [],
+                },
+            },
+        }})))
+        .mount(&sacrum)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("mutation PlaceTask"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "errors": [{ "message": "workspace_locked" }]
+        })))
+        .expect(1)
+        .mount(&sacrum)
+        .await;
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let client = Arc::new(GraphqlClient::new(SacrumConfig::new(
+        sacrum.uri(),
+        "secret-token".to_string(),
+        PROJECT.to_string(),
+    )));
+    let current = client.connection_identity().to_string();
+    let (server, _state) = spawn_with_client(data_dir.path(), workspace.path(), Some(client)).await;
+    let http = reqwest::Client::new();
+
+    let requests = |connection_id: &str| {
+        let list = json!({
+            "op": "list_task_placements",
+            "params": { "connection_id": connection_id, "task_ids": [TASK] },
+        });
+        let place = json!({
+            "op": "place_tasks",
+            "params": {
+                "connection_id": connection_id, "task_ids": [TASK],
+                "change": {
+                    "requested": { "kind": "automatic" }, "requirements": null,
+                    "release_workspace": false,
+                },
+            },
+        });
+        [list, place].map(|wire| serde_json::from_value::<LocalServerRequest>(wire).unwrap())
+    };
+
+    let mut answers = Vec::new();
+    for request in requests(&current) {
+        let answer = post_rpc(&http, &server, &request).await;
+        let LocalServerResponse::Ok { data } = answer else {
+            panic!("expected Ok, got {answer:?}");
+        };
+        answers.push(serde_json::to_value(&data).unwrap()["value"].clone());
+    }
+    assert_eq!(
+        answers,
+        [
+            json!({
+                "connection_id": current,
+                "placements": [{
+                    "task_id": TASK, "key": "VTB-1", "title": "Build",
+                    "requested": { "kind": "pinned", "location_id": LOCATION },
+                    "resolved": {
+                        "daemon_id": DAEMON, "location_id": LOCATION, "name": "studio",
+                    },
+                    "worktree_path": "/work/one",
+                    "requirements": ["tool:xcode"], "requirements_enforced": true,
+                    "has_active_run": false,
+                    "candidates": [{
+                        "location_id": LOCATION, "name": "studio", "considered": true,
+                        "obstacles": [{ "kind": "offline" }, { "kind": "project_disabled" }],
+                    }],
+                }],
+            }),
+            json!({
+                "connection_id": current,
+                "results": [{
+                    "task_id": TASK,
+                    "outcome": { "kind": "refused", "reason": { "kind": "active_run" } },
+                }],
+            }),
+        ]
+    );
+
+    for request in requests("another") {
+        match post_rpc(&http, &server, &request).await {
+            LocalServerResponse::Error { error } => assert_eq!(error.code, "stale_connection"),
+            other => panic!("expected stale_connection, got {other:?}"),
+        }
+    }
+    server.shutdown().await;
+}
+
 #[test]
 fn exports_concrete_typescript_bindings_for_all_parity_types() {
     let ts = export_typescript_bindings().expect("specta TypeScript export");
@@ -1601,6 +1714,10 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type ProjectLocationsSnapshotDto",
         "export type ProjectLocationMutationResultDto",
         "export type Availability",
+        "export type TaskPlacementsSnapshotDto",
+        "export type TaskPlacementResultsDto",
+        "export type PlacementChange",
+        "export type Obstacle",
         "export type GateDraft",
         "export type RunLogPage",
         "export type TaskRunHistoryPage",

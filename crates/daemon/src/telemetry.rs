@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use vertebrae_core::StepHarness;
+pub use vertebrae_sacrum_client::CapabilityReport;
 
 use crate::capabilities::DaemonCapabilities;
 
@@ -18,15 +19,6 @@ pub const REPORT_VERSION: u8 = 1;
 /// Application heartbeat interval. Phoenix protocol heartbeats are separate
 /// and do not update Sacrum's daemon liveness metrics.
 pub const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct CapabilityReport {
-    pub tools: BTreeMap<String, bool>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub providers: BTreeMap<String, bool>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub harnesses: BTreeMap<String, bool>,
-}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DaemonReport {
@@ -44,30 +36,6 @@ pub struct DaemonReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
     pub capabilities: CapabilityReport,
-}
-
-impl CapabilityReport {
-    /// Whether this machine meets one placement requirement, such as
-    /// `os:macos`, `tool:xcode`, `provider:openai`, `harness:codex` or a plain
-    /// name. This follows the matching Sacrum applies when it admits a task.
-    pub fn satisfies(&self, requirement: &str, os: &str) -> bool {
-        let requirement = requirement.trim().to_lowercase();
-        let ready = |group: &BTreeMap<String, bool>, name: &str| group.get(name) == Some(&true);
-
-        match requirement.split_once(':') {
-            Some(("os", name)) => name == os,
-            Some(("tool", name)) => ready(&self.tools, name),
-            Some(("provider", name)) => ready(&self.providers, name),
-            Some(("harness", name)) => ready(&self.harnesses, name),
-            Some(_) => false,
-            None => {
-                requirement == os
-                    || [&self.tools, &self.providers, &self.harnesses]
-                        .into_iter()
-                        .any(|group| ready(group, &requirement))
-            }
-        }
-    }
 }
 
 impl DaemonReport {
@@ -288,48 +256,6 @@ mod tests {
         let lost = report(&caps).capabilities;
         assert!(!lost.providers["anthropic"]);
         assert!(!lost.harnesses["claude_code"]);
-    }
-
-    /// The cases mirror `LocationAdmission.matches?` in Sacrum.
-    #[test]
-    fn requirements_match_like_sacrum_admission() {
-        let ready = |names: &[&str]| -> BTreeMap<String, bool> {
-            names
-                .iter()
-                .map(|name| ((*name).to_owned(), true))
-                .collect()
-        };
-        let mut report = CapabilityReport {
-            tools: ready(&["git", "xcode"]),
-            providers: ready(&["openai"]),
-            harnesses: ready(&["codex"]),
-        };
-        report.providers.insert("anthropic".into(), false);
-
-        for (requirement, expected) in [
-            ("os:macos", true),
-            ("macos", true),
-            (" Tool:Xcode ", true),
-            ("xcode", true),
-            ("provider:openai", true),
-            ("openai", true),
-            ("harness:codex", true),
-            ("codex", true),
-            ("os:linux", false),
-            ("linux", false),
-            ("tool:docker", false),
-            ("tool:openai", false),
-            ("provider:anthropic", false),
-            ("anthropic", false),
-            ("region:eu", false),
-            ("", false),
-        ] {
-            assert_eq!(
-                report.satisfies(requirement, "macos"),
-                expected,
-                "{requirement:?}"
-            );
-        }
     }
 
     #[test]

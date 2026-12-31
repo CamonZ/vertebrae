@@ -851,6 +851,15 @@ async fn dispatch_inner(
             sacrum::set_project_location(state, &connection_id, project_id, location_id, enabled)
                 .await
         }
+        LocalServerRequest::ListTaskPlacements {
+            connection_id,
+            task_ids,
+        } => sacrum::list_task_placements(state, &connection_id, &task_ids).await,
+        LocalServerRequest::PlaceTasks {
+            connection_id,
+            task_ids,
+            change,
+        } => sacrum::place_tasks(state, &connection_id, &task_ids, &change).await,
         LocalServerRequest::ListNotifications {
             after_inserted_at,
             after_id,

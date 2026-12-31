@@ -18,6 +18,7 @@ pub mod init;
 pub mod list;
 pub mod location;
 pub mod path;
+pub mod place;
 pub mod ready;
 pub mod r#ref;
 pub mod refs;
@@ -49,6 +50,7 @@ pub use init::InitCommand;
 pub use list::ListCommand;
 pub use location::LocationCommand;
 pub use path::PathCommand;
+pub use place::PlaceCommand;
 pub use ready::ReadyCommand;
 pub use r#ref::RefCommand;
 pub use refs::RefsCommand;
@@ -232,6 +234,8 @@ pub enum Command {
     Location(LocationCommand),
     /// Find the dependency path between two tasks
     Path(PathCommand),
+    /// Choose where tasks run, or show where they can
+    Place(PlaceCommand),
     /// Show highest-level actionable items (entry points for work/triage)
     Ready(ReadyCommand),
     /// Add a code reference to a task
@@ -290,6 +294,9 @@ pub enum CommandResult {
     Raw(String),
     /// A successful command whose output was written to a file.
     NoOutput,
+    /// Output of a command that did only part of what it was asked. It is
+    /// printed like any other, and the exit code is not zero.
+    Incomplete(Box<CommandResult>),
 }
 
 fn json_value<T: serde::Serialize>(value: T) -> Result<serde_json::Value, ServiceError> {
@@ -326,6 +333,7 @@ impl std::fmt::Display for CommandResult {
             }
             CommandResult::Raw(value) => write!(f, "{value}"),
             CommandResult::NoOutput => Ok(()),
+            CommandResult::Incomplete(result) => result.fmt(f),
         }
     }
 }
@@ -594,6 +602,7 @@ impl Command {
             | Command::Location(_)
             | Command::List(_)
             | Command::Path(_)
+            | Command::Place(_)
             | Command::Ready(_)
             | Command::Step(_)
             | Command::Undepend(_)
@@ -621,6 +630,7 @@ impl Command {
             Command::Undepend(cmd) => {
                 resolve_pair_ids(&mut cmd.id, &mut cmd.blocker_id, services).await
             }
+            Command::Place(cmd) => cmd.resolve_ids(services).await,
             Command::Update(cmd) => resolve_update_ids(cmd, services).await,
             Command::Step(cmd) => resolve_step_command_ids(cmd, services).await,
             Command::Workflow(cmd) => resolve_workflow_command_ids(cmd, services).await,
@@ -652,6 +662,7 @@ impl Command {
     pub async fn execute(&self, services: &GraphqlClient) -> Result<CommandResult, ServiceError> {
         match self {
             Command::List(cmd) => execute_list_text(cmd, services).await,
+            Command::Place(cmd) => cmd.execute(services).await,
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
                 match cmd.execute(services).await? {
                     Some(bytes) => Ok(CommandResult::Raw(bytes)),
@@ -702,6 +713,7 @@ impl Command {
                     None => Ok(CommandResult::NoOutput),
                 }
             }
+            Command::Place(cmd) => cmd.execute_json(services).await,
             Command::Step(cmd) => Ok(CommandResult::Json(execute_step_json(cmd, services).await?)),
             Command::Workflow(cmd) => Ok(CommandResult::Json(
                 execute_workflow_json(cmd, services).await?,
@@ -940,6 +952,7 @@ async fn execute_task_crud(
         Command::Undepend(c) => c.execute(services).await?.to_string(),
         Command::Update(c) => format!("Updated task: {}", c.execute(services).await?),
         Command::Artifact(_)
+        | Command::Place(_)
         | Command::CheckItem(_)
         | Command::CriterionRef(_)
         | Command::Flow(_)
@@ -978,6 +991,7 @@ async fn execute_task_meta(
         Command::Unref(c) => c.execute(services).await?.to_string(),
         Command::Unsection(c) => c.execute(services).await?.to_string(),
         Command::Add(_)
+        | Command::Place(_)
         | Command::Archive(_)
         | Command::Artifact(_)
         | Command::Blockers(_)
@@ -1042,6 +1056,7 @@ async fn execute_orchestration_command(
         | Command::Undepend(_)
         | Command::Unref(_)
         | Command::Unsection(_)
+        | Command::Place(_)
         | Command::Update(_) => unreachable!("dispatched by execute"),
     };
     Ok(CommandResult::Message(msg))
@@ -1091,6 +1106,7 @@ async fn execute_task_crud_json(
             json!({ "task_id": c.execute(services).await? }),
         )),
         Command::Artifact(_)
+        | Command::Place(_)
         | Command::CheckItem(_)
         | Command::CriterionRef(_)
         | Command::Flow(_)
@@ -1141,6 +1157,7 @@ async fn execute_task_meta_json(
         Command::Unref(c) => json_value(c.execute(services).await?),
         Command::Unsection(c) => json_value(c.execute(services).await?),
         Command::Add(_)
+        | Command::Place(_)
         | Command::Archive(_)
         | Command::Artifact(_)
         | Command::Blockers(_)
@@ -1185,6 +1202,7 @@ async fn execute_orchestration_json(
         Command::Stop(c) => json_value(c.execute_result(services).await?),
         Command::TransitionTo(c) => json_value(c.execute(services).await?),
         Command::Add(_)
+        | Command::Place(_)
         | Command::Archive(_)
         | Command::Blockers(_)
         | Command::CheckItem(_)

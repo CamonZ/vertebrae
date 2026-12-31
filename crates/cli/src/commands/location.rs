@@ -80,12 +80,7 @@ impl LocationCommand {
                 names: vec![&project.slug, &project.name],
             }
         })?;
-        let location = choose("location", &pair.location, &known.locations, |location| {
-            Candidate {
-                ids: vec![location.id, location.daemon_id],
-                names: vec![&location.name],
-            }
-        })?;
+        let location = choose_location(&pair.location, &known.locations)?;
 
         services
             .set_project_location(project.id, location.id, enabled)
@@ -99,6 +94,25 @@ impl LocationCommand {
     }
 }
 
+/// The enrolled location that `query` names.
+pub(super) async fn find_location(
+    query: &str,
+    services: &GraphqlClient,
+) -> Result<EnrolledLocation, ServiceError> {
+    let known = list(services).await?;
+    choose_location(query, &known.locations).cloned()
+}
+
+fn choose_location<'a>(
+    query: &str,
+    locations: &'a [EnrolledLocation],
+) -> Result<&'a EnrolledLocation, ServiceError> {
+    choose("location", query, locations, |location| Candidate {
+        ids: vec![location.id, location.daemon_id],
+        names: vec![&location.name],
+    })
+}
+
 async fn list(services: &GraphqlClient) -> Result<ProjectLocations, ServiceError> {
     services
         .list_project_locations()
@@ -106,7 +120,7 @@ async fn list(services: &GraphqlClient) -> Result<ProjectLocations, ServiceError
         .map_err(service_error)
 }
 
-fn service_error(error: DaemonServiceError) -> ServiceError {
+pub(super) fn service_error(error: DaemonServiceError) -> ServiceError {
     match error {
         DaemonServiceError::AmbiguousTransport(cause) => ServiceError::network_error(format!(
             "no answer from Sacrum, so the change may or may not be saved; \

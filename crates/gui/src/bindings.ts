@@ -1511,6 +1511,12 @@ async rotateDaemonCredentials(connectionId: string, daemonId: string) : Promise<
 async listProjectLocations(connectionId: string) : Promise<Result<ProjectLocationsSnapshot, DaemonCommandError>> {
     return await localServerRpcResult("list_project_locations", { connection_id: connectionId }) as Promise<Result<ProjectLocationsSnapshot, DaemonCommandError>>;
 },
+async listTaskPlacements(connectionId: string, taskIds: string[]) : Promise<Result<TaskPlacementsSnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("list_task_placements", { connection_id: connectionId, task_ids: taskIds }) as Promise<Result<TaskPlacementsSnapshot, DaemonCommandError>>;
+},
+async placeTasks(connectionId: string, taskIds: string[], change: PlacementChange) : Promise<Result<TaskPlacementResults, DaemonCommandError>> {
+    return await localServerRpcResult("place_tasks", { connection_id: connectionId, task_ids: taskIds, change }) as Promise<Result<TaskPlacementResults, DaemonCommandError>>;
+},
 async setProjectLocation(connectionId: string, projectId: string, locationId: string, enabled: boolean) : Promise<Result<ProjectLocationMutationResult, DaemonCommandError>> {
     return await localServerRpcResult("set_project_location", { connection_id: connectionId, project_id: projectId, location_id: locationId, enabled }) as Promise<Result<ProjectLocationMutationResult, DaemonCommandError>>;
 },
@@ -2358,6 +2364,34 @@ export type LocatedProject = { id: string; name: string; slug: string; locations
 export type ProjectLocations = { locations: EnrolledLocation[]; projects: LocatedProject[] }
 export type ProjectLocationsSnapshot = { connection_id: string; project_locations: ProjectLocations }
 export type ProjectLocationMutationResult = { connection_id: string }
+/**
+ * Where the owner wants a task to run.
+ */
+export type RequestedPlacement = { kind: "automatic" } | { kind: "pinned"; location_id: string }
+/**
+ * Why a task cannot start at a location now.
+ */
+export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "degraded" }
+/**
+ * `location_id` is null for a daemon without a location, which no task can be
+ * pinned to. `considered` is false when a pin, a workspace or the project rules
+ * the location out. Without `obstacles`, a considered task could start there.
+ */
+export type LocationCandidate = { location_id: string | null; name: string; considered: boolean; obstacles: Obstacle[] }
+/**
+ * The location that holds a task's workspace.
+ */
+export type ResolvedPlacement = { daemon_id: string; location_id: string | null; name: string | null }
+export type TaskPlacement = { task_id: string; key: string | null; title: string; requested: RequestedPlacement; resolved: ResolvedPlacement | null; worktree_path: string | null; requirements: string[]; requirements_enforced: boolean; has_active_run: boolean; candidates: LocationCandidate[] }
+/**
+ * What to change about where tasks run. Whatever is null stays as it is.
+ */
+export type PlacementChange = { requested: RequestedPlacement | null; requirements: string[] | null; release_workspace: boolean }
+export type PlacementRefusal = { kind: "active_run" } | { kind: "workspace_elsewhere" } | { kind: "location_unavailable" } | { kind: "other"; message: string }
+export type PlacementOutcome = { kind: "saved" } | { kind: "refused"; reason: PlacementRefusal } | { kind: "not_sent" } | { kind: "unconfirmed" }
+export type PlacementResult = { task_id: string; outcome: PlacementOutcome }
+export type TaskPlacementsSnapshot = { connection_id: string; placements: TaskPlacement[] }
+export type TaskPlacementResults = { connection_id: string; results: PlacementResult[] }
 export type DaemonFleetSnapshot = { connection_id: string; daemons: Daemon[] }
 /**
  * Live, ephemeral fields published by Sacrum's daemon telemetry registry.

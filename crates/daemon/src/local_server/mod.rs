@@ -36,8 +36,9 @@ pub use protocol::{
     RealtimeStatusPayload, RedactedSharedSettings, ReviewThreadCatalogRecoveredDto,
     ReviewThreadCatalogRecoveryNeededDto, ReviewThreadChangedDto, SacrumConfigSummary,
     SecretEditDto, SessionInfo, SettingsEditDto, SharedSettingsDto, StopRunTargetDto,
-    TicketNumberingDto, UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest,
-    WorkflowTransitionDetailsDto, WorkflowWithTasksDto, WorkspaceEntry, WorkspaceFileContent,
-    WsClientFrame, WsEventPayload, WsServerFrame, WsTopic, export_typescript_bindings,
+    TaskPlacementResultsDto, TaskPlacementsSnapshotDto, TicketNumberingDto, UpdateStepRequest,
+    UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto,
+    WorkspaceEntry, WorkspaceFileContent, WsClientFrame, WsEventPayload, WsServerFrame, WsTopic,
+    export_typescript_bindings,
 };
 pub use server::LocalServer;

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { partialMatchKey, useQuery } from "@tanstack/react-query";
 import type { DaemonErrorKind } from "../bindings";
 import { useSacrumConnection } from "../hooks/useSacrumConnection";
 import { errorMessage } from "../query";
@@ -27,6 +27,8 @@ interface DaemonQueryOptions<
   enabled?: boolean;
   /** For data that no realtime event announces. */
   refetchInterval?: (errorKind: DaemonErrorKind | null) => number | false;
+  /** Keep showing the previous data of this connection while a new key loads. */
+  keepPrevious?: boolean;
   invoke: (captured: string) => Promise<TSnapshot>;
   project: (snapshot: TSnapshot) => TData;
 }
@@ -37,11 +39,18 @@ export function useDaemonQuery<
 >(options: DaemonQueryOptions<TSnapshot, TData>): DaemonReadResult<TData> {
   const { identity, isLoading: connectionLoading } = useSacrumConnection();
 
-  const query = useQuery({
+  const query = useQuery<TData>({
     queryKey: options.queryKey(identity ?? queryKeys.daemons.unresolved),
     enabled: identity !== null && (options.enabled ?? true),
     refetchInterval: (query) =>
       options.refetchInterval?.(daemonErrorKind(query.state.error)) ?? false,
+    placeholderData: (previous, previousQuery) =>
+      options.keepPrevious &&
+      identity !== null &&
+      previousQuery &&
+      partialMatchKey(previousQuery.queryKey, queryKeys.daemons.all(identity))
+        ? previous
+        : undefined,
     queryFn: async () => {
       const captured = identity;
       if (!captured) {

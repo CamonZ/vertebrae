@@ -1559,6 +1559,11 @@ error stays on its own row. The states are derived in one place,
 `crates/sacrum-client/src/project_locations.rs`, for the CLI and the GUI; see
 [Locations](vtb-guide/locations.md).
 
+Where tasks may run is read the same way by `useTaskPlacements`. The task detail
+shows it under the properties and opens `AssignLocationsDialog`, which changes
+any number of tasks at once. `usePlaceTasks` succeeds with one outcome per task:
+saved tasks are deselected, and the others stay selected with their reason.
+
 ### Activity notifications
 
 The Activity panel (`NotificationsPanel`) shows two kinds of notification from

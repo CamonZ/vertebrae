@@ -22,6 +22,7 @@ import { TaskDetailSummary } from "./TaskDetailSummary";
 import { TaskDetailHeader } from "./TaskDetailHeader";
 import { TaskRelationsEditor, type RelationKind } from "./TaskRelationsEditor";
 import { TaskDetailDetailsSection } from "./TaskDetailDetailsSection";
+import { TaskPlacementControl } from "./TaskPlacementControl";
 import { TaskPropertyRow, type ParentRef } from "./TaskPropertyRow";
 import { deriveRunControlsState, deriveHearthStateBreakdown, isActiveRunStatus } from "../../utils/runState";
 import { resolveHumanInputGate } from "../../utils/humanInputGate";
@@ -465,6 +466,7 @@ export function TaskDetailPanel({
               onTags={saveTags}
               onOpenTask={onTaskSelect}
             />
+            <TaskPlacementControl key={taskData.id} task={taskData} subtasks={children} allTasks={allTasks} />
           </div>
 
           {humanInputGate && (

@@ -1,0 +1,138 @@
+import { describe, expect, test } from "vitest";
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+import type { Obstacle, RequestedPlacement, TaskPlacement } from "../../bindings";
+import { changeFrom, eligibilityOf, heldByWorktree, obstaclesAt, sharedRequirements } from "./placement";
+
+const LOCATIONS = ["studio", "attic", "cellar"];
+const OBSTACLES: Obstacle[] = [
+  { kind: "offline" },
+  { kind: "project_disabled" },
+  { kind: "checkout_not_ready" },
+  { kind: "draining" },
+  { kind: "degraded" },
+  { kind: "missing_capability", requirement: "tool:xcode" },
+];
+
+function drawPlacement(tc: hegel.TestCase, id: string): TaskPlacement {
+  const pin = tc.draw(gs.sampledFrom([null, ...LOCATIONS]));
+  const owner = tc.draw(gs.sampledFrom([null, ...LOCATIONS]));
+
+  return {
+    task_id: id,
+    key: null,
+    title: id,
+    requested: pin ? { kind: "pinned", location_id: pin } : { kind: "automatic" },
+    resolved: owner ? { daemon_id: `${owner}-daemon`, location_id: owner, name: owner } : null,
+    worktree_path: tc.draw(gs.sampledFrom([null, "/work"])),
+    requirements: tc.draw(gs.sampledFrom([[], ["tool:xcode"], ["os:macos", "tool:xcode"], ["tool:xcode", "os:macos"]])),
+    requirements_enforced: true,
+    has_active_run: tc.draw(gs.booleans()),
+    candidates: LOCATIONS.map((location) => ({
+      location_id: location,
+      name: location,
+      considered: (!pin || pin === location) && (!owner || owner === location),
+      obstacles: tc.draw(gs.arrays(gs.sampledFrom(OBSTACLES), { maxSize: 2 })),
+    })),
+  };
+}
+
+function drawRequest(tc: hegel.TestCase): RequestedPlacement | null {
+  const choice = tc.draw(gs.sampledFrom([null, "automatic", ...LOCATIONS]));
+  if (!choice) return null;
+  return choice === "automatic" ? { kind: "automatic" } : { kind: "pinned", location_id: choice };
+}
+
+describe("task placement", () => {
+  test("names exactly the locations that can take the task, and never calls a task blocked that has one", () => {
+    hegel.test((tc) => {
+      const placement = drawPlacement(tc, "task");
+      const open = placement.candidates.filter((each) => each.considered && each.obstacles.length === 0);
+
+      const { state, text } = eligibilityOf(placement);
+
+      if (placement.has_active_run) {
+        expect(state).toBe("locked");
+      } else {
+        expect(state).toBe(open.length > 0 ? "eligible" : "blocked");
+        const named = LOCATIONS.filter((name) => text.includes(name));
+        const allowed = placement.candidates.filter((each) => each.considered);
+        const enabled = allowed.filter((each) => each.obstacles.every(({ kind }) => kind !== "project_disabled"));
+        const closest = enabled.length > 0 ? enabled : allowed;
+        expect(named).toEqual((open.length > 0 ? open : closest).map(({ name }) => name));
+      }
+    }, { testCases: 200 });
+  });
+
+  test("a worktree is only left behind when asked, and only for a task it holds back", () => {
+    hegel.test((tc) => {
+      const count = tc.draw(gs.integers({ minValue: 0, maxValue: 4 }));
+      const placements = Array.from({ length: count }, (_, index) => drawPlacement(tc, `task-${String(index)}`));
+      const requested = drawRequest(tc);
+      const requirements = tc.draw(gs.sampledFrom([null, "", " Tool:Xcode, os:macos,, tool:xcode "]));
+      const leaveWorktrees = tc.draw(gs.booleans());
+
+      const change = changeFrom({ requested, requirements, leaveWorktrees }, placements);
+
+      // The rule Sacrum applies before it accepts a pin.
+      const conflicts = (placement: TaskPlacement, target: string) => {
+        const owner = placement.resolved?.location_id ?? null;
+        if (!owner && !placement.worktree_path) return false;
+        const pin = placement.requested.kind === "pinned" ? placement.requested.location_id : null;
+        return owner !== target && !(owner === null && pin === target);
+      };
+      const held = placements.filter((placement) => {
+        if (requested?.kind === "pinned") return conflicts(placement, requested.location_id);
+        return requested !== null && Boolean(placement.resolved ?? placement.worktree_path);
+      });
+      expect(heldByWorktree(placements, requested)).toEqual(held);
+
+      if (count === 0 || (requested === null && requirements === null)) {
+        expect(change).toBeNull();
+      } else {
+        expect(change).toEqual({
+          requested,
+          requirements: requirements === null ? null : requirements === "" ? [] : ["tool:xcode", "os:macos"],
+          release_workspace: leaveWorktrees && held.length > 0,
+        });
+      }
+    }, { testCases: 300 });
+  });
+
+  test("requirements are shared whatever their order, and unknown when they differ", () => {
+    hegel.test((tc) => {
+      const placements = [drawPlacement(tc, "a"), drawPlacement(tc, "b")];
+      const [a = "", b = ""] = placements.map(({ requirements }) => [...requirements].sort().join(", "));
+
+      expect(sharedRequirements(placements)).toBe(a === b ? a : null);
+    }, { testCases: 100 });
+  });
+
+  test("a dropped requirement no longer stands in the way of a pin", () => {
+    const placement: TaskPlacement = {
+      task_id: "task",
+      key: null,
+      title: "task",
+      requested: { kind: "automatic" },
+      resolved: null,
+      worktree_path: null,
+      requirements: ["tool:xcode"],
+      requirements_enforced: true,
+      has_active_run: false,
+      candidates: [{
+        location_id: "attic",
+        name: "Attic",
+        considered: true,
+        obstacles: [
+          { kind: "missing_capability", requirement: "tool:xcode" },
+          { kind: "missing_capability", requirement: "provider:openai" },
+        ],
+      }],
+    };
+    const at = (requirements: string | null) =>
+      obstaclesAt("attic", [placement], { requested: null, requirements, leaveWorktrees: false });
+
+    expect(at(null)).toEqual(["does not have tool:xcode", "does not have provider:openai"]);
+    expect(at("")).toEqual(["does not have provider:openai"]);
+  });
+});

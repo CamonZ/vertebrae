@@ -80,6 +80,8 @@ export const queryKeys = {
       [...queryKeys.daemons.all(connectionId), "enrollment", daemonId] as const,
     projectLocations: (connectionId: string) =>
       [...queryKeys.daemons.all(connectionId), "projectLocations"] as const,
+    taskPlacements: (connectionId: string) =>
+      [...queryKeys.daemons.all(connectionId), "taskPlacements"] as const,
   },
   tasks: {
     all: (scope: ProjectScope | null) =>

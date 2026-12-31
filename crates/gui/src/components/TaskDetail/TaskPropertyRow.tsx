@@ -9,6 +9,7 @@ import { TaskSearchPicker } from "./TaskSearchPicker";
 import {
   LEVEL_CHOICES,
   PRIORITY_CHOICES,
+  chipClassName,
   choiceLabel,
   formatTags,
   parseTags,
@@ -43,12 +44,7 @@ interface TaskPropertyRowProps {
   onOpenTask?: ((taskId: string) => void) | undefined;
 }
 
-function chipClassName(empty: boolean): string {
-  const ink = empty ? "text-[var(--color-fg-mute)]" : "text-[var(--color-fg)]";
-  return `inline-flex h-7 max-w-[18rem] cursor-pointer items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-secondary transition-colors hover:bg-bg-hover aria-expanded:bg-bg-hover ${ink}`;
-}
-
-function ChipFace({ icon, chip }: { icon: ReactNode; chip: ChipPresentation }) {
+export function ChipFace({ icon, chip }: { icon: ReactNode; chip: Pick<ChipPresentation, "text"> }) {
   return (
     <>
       <span className="inline-flex w-3.5 flex-shrink-0 justify-center" aria-hidden="true">{icon}</span>

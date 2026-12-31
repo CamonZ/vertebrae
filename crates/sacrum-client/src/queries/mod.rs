@@ -6,5 +6,6 @@ pub mod pipeline;
 pub mod project_locations;
 pub mod projects;
 pub mod steps;
+pub mod task_placement;
 pub mod tasks;
 pub mod workflows;
