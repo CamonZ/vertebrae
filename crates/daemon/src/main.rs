@@ -247,7 +247,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "vtb-daemon LocalHost booted"
     );
 
-    let (projects, capabilities) = load_workflow_projects_and_capabilities();
+    let capabilities = load_workflow_capabilities();
 
     #[cfg(unix)]
     let uds_server = bind_local_uds(&data_dir, daemon_host.local_host())?;
@@ -259,7 +259,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {
         let host = Arc::clone(&daemon_host);
-        let hooks = WorkflowHostHooks::production(projects, capabilities);
+        let hooks = WorkflowHostHooks::production(capabilities);
         tokio::spawn(async move {
             if let Err(error) = run_workflow_host(host, hooks, shutdown_rx).await {
                 tracing::error!(%error, "WorkflowHost stopped with error; LocalHost remains active");
@@ -405,25 +405,16 @@ fn bind_local_uds(
     Ok(server)
 }
 
-fn load_workflow_projects_and_capabilities() -> (Vec<ProjectEntry>, Arc<DaemonCapabilities>) {
+fn load_workflow_capabilities() -> Arc<DaemonCapabilities> {
     let config = vertebrae_sacrum_client::load_config_file().unwrap_or_default();
-    let projects: Vec<ProjectEntry> = config
-        .projects
-        .iter()
-        .map(|(slug, section)| ProjectEntry {
-            slug: slug.clone(),
-            project_id: section.id.clone(),
-            path: section.path.clone(),
-        })
-        .collect();
-    let capabilities = build_startup_capabilities(
-        &projects,
+
+    build_startup_capabilities(
+        &ProjectEntry::all_in(&config),
         config.typesafe.api_key,
         config.typesafe.api_key_secret,
         config.typesafe.url,
         config.providers,
-    );
-    (projects, capabilities)
+    )
 }
 
 async fn enroll(args: EnrollArgs, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {

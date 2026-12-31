@@ -12,11 +12,12 @@ use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
 use tokio_tungstenite::tungstenite::Message;
-use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig, SharedBearerToken};
+use vertebrae_sacrum_client::SharedBearerToken;
 
-use crate::actors::project_supervisor::{ProjectConfig, ProjectMessage, ProjectSupervisor};
+use crate::actors::project_supervisor::ProjectMessage;
 use crate::capabilities::SharedDaemonCapabilities;
-use crate::config::DaemonIdentity;
+use crate::checkouts::{Membership, Observation};
+use crate::config::{ConfigError, DaemonIdentity, ProjectEntry};
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
 use crate::host::WorkflowHostEvent;
 pub use crate::phoenix::ChannelAction;
@@ -30,6 +31,13 @@ use crate::renewal::{
 };
 use crate::reviews::ReviewService;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
+
+mod projects;
+
+use projects::{
+    CheckoutObservations, LocalProject, MembershipFetch, forget_project, handle_reply,
+    reconcile_projects, report_checkout, sync_projects,
+};
 
 const PROJECT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -271,7 +279,11 @@ pub struct DaemonConfig {
     pub workflow_observer: Option<Arc<dyn Fn(WorkflowHostEvent) + Send + Sync>>,
     /// What `vtb::reviews` calls: the service local clients use too.
     pub reviews: Option<Arc<ReviewService>>,
+    pub load_projects: ProjectLoader,
 }
+
+/// Reads the projects mapped to a checkout on this machine.
+pub type ProjectLoader = Arc<dyn Fn() -> Result<Vec<ProjectEntry>, ConfigError> + Send + Sync>;
 
 impl DaemonConfig {
     pub fn new(
@@ -288,7 +300,13 @@ impl DaemonConfig {
             reenrollment: ReenrollmentSignal::default(),
             workflow_observer: None,
             reviews: None,
+            load_projects: Arc::new(|| Ok(Vec::new())),
         }
+    }
+
+    pub fn with_projects(mut self, load_projects: ProjectLoader) -> Self {
+        self.load_projects = load_projects;
+        self
     }
 
     pub fn with_reviews(mut self, reviews: Option<Arc<ReviewService>>) -> Self {
@@ -324,14 +342,11 @@ impl std::fmt::Debug for DaemonConfig {
 
 #[derive(Debug)]
 pub enum DaemonMessage {
-    AddProject {
-        project_id: String,
-        project_root: std::path::PathBuf,
-    },
-    RemoveProject {
-        project_id: String,
-    },
     ChannelMessage(PhoenixMessage),
+    CheckoutObserved {
+        membership: Membership,
+        observation: Observation,
+    },
     ConnectionLost,
     Reconnected(Box<PhoenixSocket>),
     ReconnectFailed(String),
@@ -415,7 +430,9 @@ pub struct DaemonState {
     harness_startups: Arc<crate::startup_gate::HarnessStartups>,
     socket: PhoenixSocket,
     config: DaemonConfig,
-    projects: HashMap<String, ActorRef<ProjectMessage>>,
+    projects: HashMap<String, LocalProject>,
+    memberships: MembershipFetch,
+    checkouts: CheckoutObservations,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
     reconnect_handle: Option<tokio::task::JoinHandle<()>>,
     telemetry_handle: Option<tokio::task::JoinHandle<()>>,
@@ -484,6 +501,8 @@ impl Actor for DaemonSupervisor {
             socket,
             config: args,
             projects: HashMap::new(),
+            memberships: MembershipFetch::default(),
+            checkouts: CheckoutObservations::default(),
             reader_handle: Some(reader_handle),
             reconnect_handle: None,
             telemetry_handle: None,
@@ -497,6 +516,15 @@ impl Actor for DaemonSupervisor {
         })
     }
 
+    async fn post_start(
+        &self,
+        myself: ActorRef<Self::Msg>,
+        state: &mut Self::State,
+    ) -> Result<(), ActorProcessingErr> {
+        sync_projects(&myself, state).await;
+        Ok(())
+    }
+
     async fn handle(
         &self,
         myself: ActorRef<Self::Msg>,
@@ -504,21 +532,22 @@ impl Actor for DaemonSupervisor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
-            DaemonMessage::AddProject {
-                project_id,
-                project_root,
+            DaemonMessage::CheckoutObserved {
+                membership,
+                observation,
             } => {
-                self.handle_add_project(&myself, &project_id, &project_root, state)
-                    .await?;
-            }
-            DaemonMessage::RemoveProject { project_id } => {
-                self.handle_remove_project(&project_id, state).await?;
+                if let Some(event) = report_checkout(&membership, observation, state).await {
+                    self.drive(event, None, &myself, state).await;
+                }
             }
             DaemonMessage::Reconnected(new_socket) => {
                 self.handle_reconnected(*new_socket, &myself, state).await?;
             }
             DaemonMessage::ChannelMessage(msg) => {
-                if let Some(event) = self.classify_and_route(msg, state) {
+                if msg.event == "run_step" {
+                    sync_projects(&myself, state).await;
+                }
+                if let Some(event) = self.classify_and_route(msg, &myself, state) {
                     self.drive(event, None, &myself, state).await;
                 }
             }
@@ -548,7 +577,7 @@ impl Actor for DaemonSupervisor {
         &self,
         _myself: ActorRef<Self::Msg>,
         message: SupervisionEvent,
-        _state: &mut Self::State,
+        state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match &message {
             SupervisionEvent::ActorStarted(c) => {
@@ -556,9 +585,11 @@ impl Actor for DaemonSupervisor {
             }
             SupervisionEvent::ActorTerminated(c, _, r) => {
                 tracing::warn!("Child terminated: {:?} ({r:?})", c.get_name());
+                forget_project(c, state);
             }
             SupervisionEvent::ActorFailed(c, e) => {
                 tracing::error!("Child failed: {:?} ({e})", c.get_name());
+                forget_project(c, state);
             }
             SupervisionEvent::ProcessGroupChanged(c) => {
                 tracing::debug!("Process group changed: {}", c.get_group());
@@ -633,8 +664,7 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         }
         DaemonMessage::PublishHeartbeat => Some(DaemonEvent::PublishHeartbeat),
         DaemonMessage::Shutdown => Some(DaemonEvent::Shutdown),
-        DaemonMessage::AddProject { .. }
-        | DaemonMessage::RemoveProject { .. }
+        DaemonMessage::CheckoutObserved { .. }
         | DaemonMessage::ChannelMessage(_)
         | DaemonMessage::Reconnected(_)
         | DaemonMessage::CredentialRenewed(_) => None,
@@ -684,13 +714,14 @@ impl DaemonSupervisor {
                 state.config.notify_workflow(WorkflowHostEvent::Connected {
                     endpoint: state.config.base_url.clone(),
                 });
+                state.memberships = MembershipFetch::default();
                 self.start_daemon_telemetry(myself, state).await
             }
             DaemonEffect::StopTelemetry => {
                 abort_handle(&mut state.telemetry_handle);
                 None
             }
-            DaemonEffect::PublishTelemetryHeartbeat => self.publish_heartbeat(state).await,
+            DaemonEffect::PublishTelemetryHeartbeat => self.publish_heartbeat(myself, state).await,
             DaemonEffect::StartReconnect {
                 delay,
                 abort_existing,
@@ -736,7 +767,18 @@ impl DaemonSupervisor {
         myself.stop(Some("shutdown requested".to_string()));
     }
 
-    fn classify_and_route(&self, msg: PhoenixMessage, state: &DaemonState) -> Option<DaemonEvent> {
+    fn classify_and_route(
+        &self,
+        msg: PhoenixMessage,
+        myself: &ActorRef<DaemonMessage>,
+        state: &mut DaemonState,
+    ) -> Option<DaemonEvent> {
+        // Only while joining can a reply be the join's: a request Sacrum
+        // refuses later does not mean the channel is lost.
+        if msg.event == "phx_reply" && state.model.join_ref().is_none() {
+            handle_reply(&msg, myself, state);
+            return None;
+        }
         match classify_channel_message_with_join_ref(
             &msg,
             &state.projects,
@@ -744,8 +786,8 @@ impl DaemonSupervisor {
             Some(state.config.identity.daemon_id.as_str()),
         ) {
             ChannelAction::RouteDaemonToProject(project_id) => {
-                if let Some(actor_ref) = state.projects.get(&project_id) {
-                    if let Err(error) = actor_ref.cast(ProjectMessage::ChannelEvent(msg)) {
+                if let Some(project) = state.projects.get(&project_id) {
+                    if let Err(error) = project.actor.cast(ProjectMessage::ChannelEvent(msg)) {
                         tracing::error!(
                             "Failed to route daemon message to project {project_id}: {error}"
                         );
@@ -836,7 +878,11 @@ impl DaemonSupervisor {
         Ok(())
     }
 
-    async fn publish_heartbeat(&self, state: &mut DaemonState) -> Option<DaemonEvent> {
+    async fn publish_heartbeat(
+        &self,
+        myself: &ActorRef<DaemonMessage>,
+        state: &mut DaemonState,
+    ) -> Option<DaemonEvent> {
         let report = self.current_report(state).await;
         if state.published_capabilities.as_ref() != Some(&report.capabilities) {
             match report.payload() {
@@ -856,7 +902,7 @@ impl DaemonSupervisor {
             tracing::warn!(%error, "Daemon telemetry heartbeat send failed");
             return Some(DaemonEvent::ConnectionLost);
         }
-        None
+        reconcile_projects(myself, state).await
     }
 
     async fn start_daemon_telemetry(
@@ -893,7 +939,7 @@ impl DaemonSupervisor {
                 }
             }
         }));
-        None
+        reconcile_projects(myself, state).await
     }
 
     async fn current_report(&self, state: &mut DaemonState) -> DaemonReport {
@@ -916,74 +962,6 @@ impl DaemonSupervisor {
                 state.config.capabilities = Arc::new(unavailable);
             }
         }
-    }
-
-    async fn handle_add_project(
-        &self,
-        myself: &ActorRef<DaemonMessage>,
-        project_id: &str,
-        project_root: &std::path::Path,
-        state: &mut DaemonState,
-    ) -> Result<(), ActorProcessingErr> {
-        if state.projects.contains_key(project_id) {
-            tracing::warn!("Project {project_id} already registered, skipping");
-            return Ok(());
-        }
-        tracing::info!("Registered daemon project mapping {project_id}");
-        let sacrum_config = SacrumConfig::new(
-            state.config.base_url.clone(),
-            state.credential.get(),
-            project_id.to_string(),
-        );
-        let client = Arc::new(
-            GraphqlClient::new_with_daemon_credential(
-                sacrum_config,
-                &state.config.identity.daemon_id,
-                state.credential.clone(),
-            )
-            .with_daemon_credential_recovery(state.coordinator.clone()),
-        );
-        let project = std::path::Path::new(project_id);
-        if !matches!(project.components().next(), Some(std::path::Component::Normal(name)) if name == project_id)
-        {
-            return Err("Invalid project id for execution receipts".into());
-        }
-        let project_config = ProjectConfig {
-            receipt_dir: crate::config::daemon_config_path()
-                .map_err(|e| e.to_string())?
-                .with_file_name("execution-receipts")
-                .join(project),
-            script_worker: Arc::clone(&state.script_worker),
-            harness_startups: Arc::clone(&state.harness_startups),
-            project_id: project_id.to_string(),
-            services: client,
-            project_root: project_root.to_path_buf(),
-            capabilities: state.config.capabilities.clone(),
-        };
-        let (child_ref, _) = Actor::spawn_linked(
-            Some(format!("project-{project_id}")),
-            ProjectSupervisor,
-            project_config,
-            myself.get_cell(),
-        )
-        .await
-        .map_err(|e| format!("Failed to spawn ProjectSupervisor for {project_id}: {e}"))?;
-        state.projects.insert(project_id.to_string(), child_ref);
-        Ok(())
-    }
-
-    async fn handle_remove_project(
-        &self,
-        project_id: &str,
-        state: &mut DaemonState,
-    ) -> Result<(), ActorProcessingErr> {
-        let Some(actor_ref) = state.projects.remove(project_id) else {
-            tracing::warn!("Project {project_id} not registered, nothing to remove");
-            return Ok(());
-        };
-        stop_projects(vec![(project_id.to_string(), actor_ref)], "project removed").await;
-        tracing::info!("Removed project {project_id}");
-        Ok(())
     }
 
     async fn ws_reader_pump(
@@ -1120,15 +1098,13 @@ async fn run_reconnect_task(
     }
 }
 
-async fn stop_projects(
-    projects: impl IntoIterator<Item = (String, ActorRef<ProjectMessage>)>,
-    reason: &str,
-) {
+async fn stop_projects(projects: impl IntoIterator<Item = (String, LocalProject)>, reason: &str) {
     let reason = reason.to_string();
-    let results = join_all(projects.into_iter().map(|(project_id, actor_ref)| {
+    let results = join_all(projects.into_iter().map(|(project_id, project)| {
         let reason = reason.clone();
         async move {
-            let result = actor_ref
+            let result = project
+                .actor
                 .stop_and_wait(Some(reason.clone()), Some(PROJECT_SHUTDOWN_TIMEOUT))
                 .await;
             (project_id, reason, result)

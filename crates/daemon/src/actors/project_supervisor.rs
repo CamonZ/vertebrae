@@ -70,6 +70,10 @@ impl std::fmt::Debug for ProjectConfig {
 
 #[derive(Debug)]
 pub enum ProjectMessage {
+    /// Start new steps from this checkout, or from nowhere once the project is
+    /// no longer configured here: the actor then stops when running steps are
+    /// done and their results delivered. Running steps keep their directory.
+    Configure(Option<PathBuf>),
     RecoverReceipts,
     ChannelEvent(PhoenixMessage),
     ExecuteStep {
@@ -238,6 +242,7 @@ pub struct ProjectState {
     project_id: String,
     services: Arc<GraphqlClient>,
     project_root: PathBuf,
+    retiring: bool,
     capabilities: SharedDaemonCapabilities,
     script_worker: Arc<ScriptWorker>,
     harness_startups: Arc<HarnessStartups>,
@@ -270,6 +275,7 @@ impl Actor for ProjectSupervisor {
             project_id: args.project_id,
             services: args.services,
             project_root: args.project_root,
+            retiring: false,
             capabilities: args.capabilities,
             script_worker: args.script_worker,
             harness_startups: args.harness_startups,
@@ -285,11 +291,21 @@ impl Actor for ProjectSupervisor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
+            ProjectMessage::Configure(root) => {
+                state.retiring = root.is_none();
+                state.project_root = root.unwrap_or_else(|| state.project_root.clone());
+            }
             ProjectMessage::RecoverReceipts => {
                 self.handle_recover_receipts(&myself, state).await?;
             }
             ProjectMessage::ChannelEvent(msg) => {
                 self.handle_channel_event(msg, &myself, state).await;
+            }
+            ProjectMessage::ExecuteStep { execution_id, .. } if state.retiring => {
+                tracing::warn!(
+                    "[project:{}] Ignoring step {execution_id}: the project is no longer configured here",
+                    state.project_id
+                );
             }
             ProjectMessage::ExecuteStep {
                 execution_id,
@@ -321,6 +337,13 @@ impl Actor for ProjectSupervisor {
                 apply_metadata_or_session_update(state, message);
             }
             ProjectMessage::Shutdown => myself.stop(Some("shutdown requested".to_string())),
+        }
+
+        if state.retiring
+            && state.running_executors.is_empty()
+            && !state.receipts.has_undelivered_result()?
+        {
+            myself.stop(Some("project no longer configured".to_string()));
         }
         Ok(())
     }
@@ -431,7 +454,8 @@ fn apply_metadata_or_session_update(state: &mut ProjectState, msg: ProjectMessag
             execution_id,
             native_session_id,
         },
-        ProjectMessage::RecoverReceipts
+        ProjectMessage::Configure(_)
+        | ProjectMessage::RecoverReceipts
         | ProjectMessage::ChannelEvent(_)
         | ProjectMessage::ExecuteStep { .. }
         | ProjectMessage::CancelStep { .. }
@@ -1084,6 +1108,7 @@ impl ProjectSupervisor {
         state: &mut ProjectState,
     ) -> Result<(), ActorProcessingErr> {
         match state.receipts.read(id)? {
+            Some(Receipt::Received { .. }) if state.retiring => return Ok(()),
             Some(Receipt::Received {
                 task_id,
                 step_config,

@@ -87,6 +87,16 @@ impl Receipts {
         }
     }
 
+    /// Whether Sacrum has yet to accept the result of a finished execution.
+    pub fn has_undelivered_result(&self) -> io::Result<bool> {
+        for id in &self.recovery {
+            if matches!(self.read(id)?, Some(Receipt::Pending(_))) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn receive(
         &mut self,
         id: &str,

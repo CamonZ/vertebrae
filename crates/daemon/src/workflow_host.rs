@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use ractor::Actor;
 
-use crate::actors::{DaemonConfig, DaemonMessage, DaemonSupervisor};
+use crate::actors::{DaemonConfig, DaemonMessage, DaemonSupervisor, ProjectLoader};
 use crate::capabilities::SharedDaemonCapabilities;
-use crate::config::{ConfigError, DaemonIdentity, EnrollmentStatus, ProjectEntry};
+use crate::config::{ConfigError, DaemonIdentity, EnrollmentStatus};
 use crate::host::{DaemonHost, WorkflowHostEvent};
 use crate::renewal::{
     CredentialStatus, RENEWAL_LEAD, ReenrollmentReason, ReenrollmentSignal, credential_status,
@@ -28,7 +28,8 @@ type ConfigCustomizer = Arc<dyn Fn(&mut DaemonConfig) + Send + Sync>;
 pub struct WorkflowHostHooks {
     pub load_identity: IdentityLoader,
     pub load_retired_id: RetiredIdLoader,
-    pub projects: Vec<ProjectEntry>,
+    /// Read again whenever the projects served here are reconciled.
+    pub load_projects: ProjectLoader,
     pub capabilities: SharedDaemonCapabilities,
     pub poll_interval: Duration,
     pub customize_config: Option<ConfigCustomizer>,
@@ -36,14 +37,14 @@ pub struct WorkflowHostHooks {
 
 impl WorkflowHostHooks {
     /// Production hooks backed by `daemon.toml` and `vtb-daemon` enrollment status.
-    pub fn production(projects: Vec<ProjectEntry>, capabilities: SharedDaemonCapabilities) -> Self {
+    pub fn production(capabilities: SharedDaemonCapabilities) -> Self {
         Self {
             load_identity: Arc::new(crate::load_daemon_identity),
             load_retired_id: Arc::new(|| match crate::enrollment_status() {
                 Ok(EnrollmentStatus::Retired { daemon_id, .. }) => daemon_id,
                 _ => "unknown".to_string(),
             }),
-            projects,
+            load_projects: Arc::new(crate::load_projects),
             capabilities,
             poll_interval: REENROLLMENT_POLL_INTERVAL,
             customize_config: None,
@@ -158,6 +159,7 @@ async fn run_supervisor_cycle(
         identity.clone(),
         hooks.capabilities.clone(),
     )
+    .with_projects(Arc::clone(&hooks.load_projects))
     .with_reviews(daemon_host.local_host().reviews().cloned())
     .with_workflow_observer(Arc::new(move |event| {
         observer_host.transition_workflow(event);
@@ -166,7 +168,7 @@ async fn run_supervisor_cycle(
         customize(&mut daemon_config);
     }
     let signal = daemon_config.reenrollment.clone();
-    match run_supervisor(daemon_config, &hooks.projects, &signal, shutdown).await {
+    match run_supervisor(daemon_config, &signal, shutdown).await {
         Ok(SupervisorExit::Shutdown) => {
             daemon_host.transition_workflow(WorkflowHostEvent::Stopped);
             Ok(None)
@@ -242,7 +244,6 @@ pub(crate) enum SupervisorExit {
 
 async fn run_supervisor(
     daemon_config: DaemonConfig,
-    projects: &[ProjectEntry],
     signal: &ReenrollmentSignal,
     shutdown: impl std::future::Future<Output = ()> + Unpin,
 ) -> Result<SupervisorExit, Box<dyn std::error::Error + Send + Sync>> {
@@ -261,24 +262,6 @@ async fn run_supervisor(
         Err(_) if signal.get().is_some() => return Ok(SupervisorExit::Stopped),
         Err(error) => return Err(format!("Failed to start DaemonSupervisor: {error}").into()),
     };
-
-    for ProjectEntry {
-        slug,
-        project_id,
-        path,
-    } in projects
-    {
-        tracing::info!(
-            project_id = %project_id,
-            slug = %slug,
-            path = %path,
-            "Registering project"
-        );
-        actor_ref.cast(DaemonMessage::AddProject {
-            project_id: project_id.clone(),
-            project_root: std::path::PathBuf::from(path),
-        })?;
-    }
 
     tracing::info!("vtb-daemon is running. Press Ctrl+C to stop.");
 
@@ -451,7 +434,7 @@ mod tests {
         let hooks = WorkflowHostHooks {
             load_identity: Arc::new(|| Ok(None)),
             load_retired_id: Arc::new(|| "unknown".to_string()),
-            projects: Vec::new(),
+            load_projects: Arc::new(|| Ok(Vec::new())),
             capabilities: Arc::new(crate::DaemonCapabilities::new(
                 String::new(),
                 Default::default(),
