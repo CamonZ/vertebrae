@@ -194,6 +194,7 @@ run_formal() {
   python3 verification/parakeet-install/check.py
   python3 verification/schema-migration/check.py
   python3 verification/integration-lab/check.py
+  python3 verification/gate-answer/check.py
   bash scripts/check-local-backend-tla.sh
   bash scripts/check-chat-intelligence-tla.sh
   bash scripts/check-review-engine-tla.sh
@@ -227,6 +228,7 @@ case "$mode" in
     python3 verification/parakeet-install/check.py
     python3 verification/schema-migration/check.py
     python3 verification/integration-lab/check.py
+    python3 verification/gate-answer/check.py
     bash scripts/check-local-backend-tla.sh
     bash scripts/check-chat-intelligence-tla.sh
     bash scripts/check-review-engine-tla.sh

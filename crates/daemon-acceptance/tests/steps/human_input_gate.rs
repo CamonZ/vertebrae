@@ -27,6 +27,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 const ARTIFACT: &str = "approval";
+const REPORT_STEP: &str = "report";
 const TASK_TITLE: &str = "Ship the parser";
 const RENDERED_QUESTION: &str = "Approve Ship the parser?";
 const OUTDATED: &str = "outdated-gate-detail";
@@ -455,9 +456,72 @@ pub async fn run_waiting_at_gate(world: &mut DaemonWorld, reviewed: String, kind
         add_review(world, &workflow_id, &gate, &done).await;
     }
 
+    start_run_at(world, &workflow_id, gate).await;
+}
+
+/// gate -> report -> done, where report's prompt quotes the gate's answer.
+#[given("a run waiting at a gate whose answer the next step reads")]
+pub async fn run_waiting_before_reader(world: &mut DaemonWorld) {
+    let schema = json!({
+        "type": "object",
+        "required": ["summary"],
+        "properties": {
+            "summary": {"type": "string", "minLength": 1, "description": "What is the result?"}
+        }
+    });
+
+    let workflow_id = world.create_workflow("gate-answer", &[]).await;
+    let gate = world
+        .add_step_ok(
+            &workflow_id,
+            "confirm",
+            &[
+                "--step-type",
+                "human_input",
+                "--order",
+                "0",
+                "--harness",
+                "claude",
+                "--artifact",
+                ARTIFACT,
+                "--output-schema",
+                &schema.to_string(),
+            ],
+        )
+        .await;
+    let report = world
+        .add_step_ok(
+            &workflow_id,
+            REPORT_STEP,
+            &[
+                "--order",
+                "1",
+                "--harness",
+                "claude",
+                "--model",
+                "claude-sonnet-4-6",
+                "--prompt",
+                "Operator answer: {{ execution.previous_output.summary }}\nReport it.",
+            ],
+        )
+        .await;
+    let done = control_step(world, &workflow_id, "done", "finish", "2").await;
+
+    world
+        .update_step_ok(&gate, &["--transition-to", &report])
+        .await;
+    world
+        .update_step_ok(&report, &["--transition-to", &done])
+        .await;
+
+    start_run_at(world, &workflow_id, gate).await;
+}
+
+/// Run a new task through the workflow and wait until it parks at `gate`.
+async fn start_run_at(world: &mut DaemonWorld, workflow_id: &str, gate: String) {
     let task_id = create_task(world, TASK_TITLE, None).await;
     world.task_id = Some(task_id.clone());
-    world.assign_workflow(&task_id, &workflow_id).await;
+    world.assign_workflow(&task_id, workflow_id).await;
     world
         .run_vtb_ok(&["start-taskrun", &task_id], "start-taskrun")
         .await;
@@ -538,6 +602,23 @@ pub async fn record_answers(world: &mut DaemonWorld, values: String) {
 pub async fn submit(world: &mut DaemonWorld) {
     let execution_id = world.human_gate.run().execution_id;
     accepted(world, submit_draft(&execution_id)).await;
+}
+
+/// Two clients resolve the gate concurrently. Sacrum must accept only one.
+#[when("the gate's draft is submitted twice at once")]
+pub async fn submit_twice(world: &mut DaemonWorld) {
+    let execution_id = crate::id(&world.human_gate.run().execution_id);
+    let sacrum = world.graphql();
+    let (first, second) = tokio::join!(
+        sacrum.submit_human_input_draft(execution_id),
+        sacrum.submit_human_input_draft(execution_id),
+    );
+
+    let refusal = match (first, second) {
+        (Ok(_), Err(refusal)) | (Err(refusal), Ok(_)) => refusal.to_string(),
+        outcomes => panic!("expected one accepted submission: {outcomes:?}"),
+    };
+    assert!(refusal.contains(NOT_WAITING), "{refusal:?}");
 }
 
 /// Attach the artifact with the command a whole-artifact gate chat is given.
@@ -707,6 +788,29 @@ pub async fn run_completes(world: &mut DaemonWorld, values: String) {
     let execution = sacrum_execution(world, &world.human_gate.run().execution_id).await;
     let output = execution.output.expect("an answered gate has an output");
     assert_eq!(answers(&output), answers(&values));
+}
+
+#[then("the next step was asked once, with the recorded summary")]
+pub async fn next_step_got_answer(world: &mut DaemonWorld) {
+    let draft = world.human_gate.draft.as_ref().expect("answers recorded");
+    let summary = draft.values["summary"].as_str().expect("summary is text");
+    let expected = format!("Operator answer: {summary}\nReport it.");
+
+    let task_id = world.task_id.clone().expect("task created");
+    let rendered: Vec<_> = (*world.graphql())
+        .list_executions_for_task(crate::id(&task_id))
+        .await
+        .expect("read the task's executions")
+        .into_iter()
+        .filter(|execution| execution.step_name == REPORT_STEP)
+        .map(|execution| execution.prompt().map(str::to_owned))
+        .collect();
+    assert_eq!(rendered, [Some(expected.clone())]);
+
+    assert_eq!(
+        received_turns(world, LocalChatHarnessKind::Claude),
+        [expected]
+    );
 }
 
 #[then(expr = "the run is stopped at the gate with the answers {string}")]

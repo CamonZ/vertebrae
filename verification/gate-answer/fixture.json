@@ -1,0 +1,21 @@
+{
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {"summary": {"type": "string", "minLength": 1}},
+    "required": ["summary"]
+  },
+  "prompts": {
+    "qualified": "Operator answer: {{ execution.previous_output.summary }}\nRead the ticket.",
+    "by_step": "Operator answer: {{ steps.ConfirmDelivery.output.summary }}\nRead the ticket.",
+    "bare": "Operator answer: {{ previous_output.summary }}\nRead the ticket."
+  },
+  "answers": [
+    "x",
+    "Keep the outstanding checks as a follow-up. Do not mark those checks passed.",
+    "Accepted.\n\nStill open:\n- credential rotation\n- account switching",
+    "{{ previous_output.summary }} {% if %} \"quoted\" \\n é 日本 🙂",
+    " ",
+    "\n"
+  ]
+}

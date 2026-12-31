@@ -24,6 +24,22 @@ Feature: Human input gates through the local API
     And the gate no longer accepts answers
     And no provider conversation was started
 
+  Scenario: The next step is asked with the gate's answer
+    Given a run waiting at a gate whose answer the next step reads
+    Then recording the gate answers '{"summary": ""}' is rejected for "summary"
+    When I record the gate answers '{"summary": "Keep the checks open. Do not mark them passed."}'
+    And the gate's draft is submitted twice at once
+    Then the run completes with the gate answered '{"summary": "Keep the checks open. Do not mark them passed."}'
+    And the gate no longer accepts answers
+    And the next step was asked once, with the recorded summary
+
+  Scenario: The next step is asked with every line of the gate's answer
+    Given a run waiting at a gate whose answer the next step reads
+    When I record the gate answers '{"summary": "Accepted.\n\nStill open:\n- credential rotation"}'
+    And I submit the gate's draft
+    Then the run completes with the gate answered '{"summary": "Accepted.\n\nStill open:\n- credential rotation"}'
+    And the next step was asked once, with the recorded summary
+
   Scenario Outline: A gate chat gets the waiting gate's protocol and resumes its own conversation
     Given a run waiting at a whole-artifact gate
     Then the gate reports no draft
