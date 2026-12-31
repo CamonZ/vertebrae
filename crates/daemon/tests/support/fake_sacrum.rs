@@ -2,8 +2,10 @@
 //! one-time credentials and location bindings (`docs/daemon-lifecycle.md` there).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -27,10 +29,52 @@ pub enum Fault {
     ReplyLost,
 }
 
+/// The operations of a registration that wait for the backend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Operation {
+    List,
+    Create,
+    Rotate,
+    Exchange,
+    Unregister,
+}
+
+impl Operation {
+    pub const ALL: [Self; 5] = [
+        Self::List,
+        Self::Create,
+        Self::Rotate,
+        Self::Exchange,
+        Self::Unregister,
+    ];
+
+    fn of(request: &Request, body: &Value) -> Self {
+        if request.url.path() == "/api/daemon/exchange" {
+            return Self::Exchange;
+        }
+
+        let query = body["query"].as_str().unwrap();
+        match query {
+            _ if query.contains("mutation CreateDaemon") => Self::Create,
+            _ if query.contains("mutation RotateDaemonCredentials") => Self::Rotate,
+            _ if query.contains("mutation UnregisterDaemon") => Self::Unregister,
+            _ => Self::List,
+        }
+    }
+}
+
+/// A request that gets no answer, whether or not it takes effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stall {
+    pub operation: Operation,
+    pub applied: bool,
+}
+
 #[derive(Default)]
 struct State {
     daemons: Vec<FakeDaemon>,
     fault: Option<Fault>,
+    stall: Option<(Stall, oneshot::Sender<()>)>,
     without_locations: bool,
 }
 
@@ -74,6 +118,14 @@ impl FakeSacrum {
         self.state.lock().unwrap().fault = Some(fault);
     }
 
+    /// Withhold the next answer to an operation. The receiver resolves when the
+    /// request arrives.
+    pub fn stall_next(&self, stall: Stall) -> oneshot::Receiver<()> {
+        let (arrived, arrival) = oneshot::channel();
+        self.state.lock().unwrap().stall = Some((stall, arrived));
+        arrival
+    }
+
     pub fn support_locations(&self, supported: bool) {
         self.state.lock().unwrap().without_locations = !supported;
     }
@@ -95,6 +147,21 @@ impl State {
             access: None,
         });
         self.daemons.last().unwrap()
+    }
+
+    fn answer(
+        &mut self,
+        operation: Operation,
+        request: &Request,
+        body: &Value,
+    ) -> ResponseTemplate {
+        if operation == Operation::Exchange {
+            return self.exchange(body);
+        }
+
+        let authorization = request.headers["authorization"].to_str().unwrap();
+        let account = authorization.trim_start_matches("Bearer ");
+        ResponseTemplate::new(200).set_body_json(self.graphql(account, body))
     }
 
     fn graphql(&mut self, account: &str, body: &Value) -> Value {
@@ -238,12 +305,21 @@ impl Respond for Responder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let mut state = self.0.lock().unwrap();
         let body: Value = request.body_json().unwrap();
-        if request.url.path() == "/api/daemon/exchange" {
-            return state.exchange(&body);
-        }
+        let operation = Operation::of(request, &body);
 
-        let authorization = request.headers["authorization"].to_str().unwrap();
-        let account = authorization.trim_start_matches("Bearer ");
-        ResponseTemplate::new(200).set_body_json(state.graphql(account, &body))
+        let Some((stall, arrived)) = state
+            .stall
+            .take_if(|(stall, _)| stall.operation == operation)
+        else {
+            return state.answer(operation, request, &body);
+        };
+
+        let withheld = if stall.applied {
+            state.answer(operation, request, &body)
+        } else {
+            ResponseTemplate::new(200)
+        };
+        arrived.send(()).unwrap();
+        withheld.set_delay(Duration::from_secs(3600))
     }
 }

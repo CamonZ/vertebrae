@@ -298,6 +298,11 @@ machine is already enrolled, which covers these cases:
 
 - **Lost, expired or revoked credentials:** the same daemon is enrolled again. Do the
   same if the command was interrupted, because it revokes the old credentials first.
+- **The backend did not answer in time:** each step waits at most 15 seconds, then the
+  command fails and releases the enrollment lock without changing `daemon.toml`. The
+  backend may still have applied the request, so the old credentials can be revoked:
+  register again. A first registration can also leave an unused daemon under
+  Daemons, which you can unregister there.
 - **Another account or backend:** change `[sacrum]`, register, then restart the daemon,
   which otherwise keeps its previous connection. Each account has its own daemon for the
   location, and switching back finds the earlier one.

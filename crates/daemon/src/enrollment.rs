@@ -6,7 +6,8 @@ use url::Url;
 use uuid::Uuid;
 
 const EXCHANGE_PATH: &str = "/api/daemon/exchange";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long each step of an enrollment may wait for the backend.
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BODY_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
