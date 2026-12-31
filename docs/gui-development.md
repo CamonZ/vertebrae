@@ -79,6 +79,10 @@ through to both Tauri and sidecar builds. The host development port defaults to
 the port it was started with and keeps running after the app quits, so run
 `scripts/gui-macos.sh stop` before starting the same checkout on another port.
 
+To run the app against a backend with two Linux machines, use the
+[integration lab](testing.md#integration-lab). It sets `VTB_GUI_BACKEND_URL` and
+`VTB_GUI_APP_HOME`, with which the launcher starts no backend of its own.
+
 ### Verify daemon isolation on macOS
 
 Any debug or release build running from a checkout on macOS keeps its daemon,

@@ -142,4 +142,6 @@ conversations, read from `builder`, which must be online. See
 
 Two acceptance suites run this setup in Docker, with a provider mock and separate
 homes and checkouts for the installations. See
-[Distributed tickets](../testing.md#distributed-tickets).
+[Distributed tickets](../testing.md#distributed-tickets). To try it by hand with
+two Linux machines and the macOS app, start the
+[integration lab](../testing.md#integration-lab).

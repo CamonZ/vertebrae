@@ -564,6 +564,58 @@ VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{distr
 VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/gui-acceptance/tests/features/{remote_run_observation.feature}' python3 scripts/acceptance.py gui
 ```
 
+### Integration lab
+
+`scripts/integration-lab.py` runs a disposable Sacrum and database, two headless
+Linux locations and this checkout's native macOS app. Use it for behavior that
+needs separate machines, such as work that continues while the app is closed.
+
+```bash
+export DOCKER_CONTEXT=colima              # any engine, on macOS also a profile of its own
+scripts/integration-lab.py up             # replaces this checkout's previous lab
+scripts/integration-lab.py verify
+GUI_DEV_PORT=1431 scripts/integration-lab.py gui
+scripts/integration-lab.py vtb location list
+scripts/integration-lab.py status         # IDs and build revisions, no credentials
+scripts/integration-lab.py down
+```
+
+| Part | Isolation |
+|---|---|
+| Sacrum, Postgres | Random account token and key for each `up`, and a free loopback port |
+| `builder-a`, `builder-b` | Own container, home volume and checkout. Enrolled with a one-time credential, without the account token. Each shares a network only with Sacrum |
+| App | Home and daemon under `test-output/integration-lab/gui-home`. Its project folder is empty, so it only observes |
+| CLI | `vtb` in a container of its own, with the account token |
+
+If `up` reports that Sacrum's URL does not answer on this host, the engine is not
+forwarding ports. Restart its virtual machine, for example with `colima restart`.
+
+`up` compiles the tools for Linux from the tracked and untracked files of the
+checkout, without ignored ones. The engine needs no checkout mount and no buildx.
+Builds reuse the caches of the acceptance suites. Locations answer provider steps
+with the acceptance mocks, because Sacrum schedules nothing at a location without
+providers.
+
+`verify` checks that Sacrum refuses each daemon's credential for the other, that
+neither location has the account token, and that a task pinned to each location ran
+there and left its file only in that home. It can be repeated.
+
+A failed or interrupted `up` removes what it created and keeps the logs in
+`test-output/integration-lab-logs`. After a kill, the next `up` or `down` removes
+the rest. Only Docker resources labeled with this checkout's lab are touched. The
+image `vtb-lab:<key>` and the build caches stay. Quit the app before `up` or
+`down`, which are refused while `gui` runs. After `kill -9` of `gui` they are not
+refused, but the app may still be open, so quit it yourself. To test the removal,
+inject a failure after any stage:
+
+```bash
+scripts/integration-lab.py up --fail-after enroll_locations
+```
+
+`scripts/tests/test_integration_lab.py` runs histories of failed, killed and
+repeated commands against a fake Docker. The
+[model](../verification/integration-lab/README.md) covers overlapping commands.
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

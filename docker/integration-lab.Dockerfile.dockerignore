@@ -1,0 +1,3 @@
+# Nothing but the compiled tools can reach a location's image.
+*
+!bin/
