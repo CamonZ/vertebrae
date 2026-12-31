@@ -133,6 +133,16 @@ the old one to exit. A daemon that hangs while stopping is modelled as stopping,
 taking runs. `worktree_account_switch.rs` in the daemon tests checks the same two
 properties on real daemons, over generated account histories.
 
+[ProjectCheckout.tla](../crates/daemon/model/ProjectCheckout.tla) models one project
+actor with two checkouts, two steps and a mailbox of three messages, while the
+project is moved, removed and added again. `scripts/check-project-checkout-tla.sh`,
+part of the tla profile, checks that no step starts without a checkout, and that the
+actor of a removed project never stops before its steps are delivered. Its negative
+controls check the checkout only when a dispatch arrives, not when it starts, and stop
+the actor without waiting. It leaves out crashes and lost updates to Sacrum.
+`project_supervisor/tests/checkouts.rs` checks the real actor over generated histories,
+including where each step ran and that its result was delivered once.
+
 Remaining risks:
 
 - Production code still launches files it wrote, such as staged binaries. Only

@@ -241,8 +241,9 @@ pub struct ProjectState {
     receipts: Receipts,
     project_id: String,
     services: Arc<GraphqlClient>,
-    project_root: PathBuf,
-    retiring: bool,
+    /// Where new steps start; `None` while the actor finishes the steps of a
+    /// project that is no longer configured.
+    checkout: Option<PathBuf>,
     capabilities: SharedDaemonCapabilities,
     script_worker: Arc<ScriptWorker>,
     harness_startups: Arc<HarnessStartups>,
@@ -274,8 +275,7 @@ impl Actor for ProjectSupervisor {
             receipts,
             project_id: args.project_id,
             services: args.services,
-            project_root: args.project_root,
-            retiring: false,
+            checkout: Some(args.project_root),
             capabilities: args.capabilities,
             script_worker: args.script_worker,
             harness_startups: args.harness_startups,
@@ -291,17 +291,14 @@ impl Actor for ProjectSupervisor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
-            ProjectMessage::Configure(root) => {
-                state.retiring = root.is_none();
-                state.project_root = root.unwrap_or_else(|| state.project_root.clone());
-            }
+            ProjectMessage::Configure(root) => state.checkout = root,
             ProjectMessage::RecoverReceipts => {
                 self.handle_recover_receipts(&myself, state).await?;
             }
             ProjectMessage::ChannelEvent(msg) => {
                 self.handle_channel_event(msg, &myself, state).await;
             }
-            ProjectMessage::ExecuteStep { execution_id, .. } if state.retiring => {
+            ProjectMessage::ExecuteStep { execution_id, .. } if state.checkout.is_none() => {
                 tracing::warn!(
                     "[project:{}] Ignoring step {execution_id}: the project is no longer configured here",
                     state.project_id
@@ -339,7 +336,7 @@ impl Actor for ProjectSupervisor {
             ProjectMessage::Shutdown => myself.stop(Some("shutdown requested".to_string())),
         }
 
-        if state.retiring
+        if state.checkout.is_none()
             && state.running_executors.is_empty()
             && !state.receipts.has_undelivered_result()?
         {
@@ -469,6 +466,7 @@ struct LaunchStepRequest {
     execution_id: String,
     task_id: String,
     step_config: StepConfig,
+    project_root: PathBuf,
     worktree: Option<PathBuf>,
 }
 
@@ -497,12 +495,12 @@ fn build_executor_config(
     let working_dir = req
         .worktree
         .clone()
-        .unwrap_or_else(|| state.project_root.clone());
+        .unwrap_or_else(|| req.project_root.clone());
     Ok(StepExecutorConfig {
         execution_id: req.execution_id.clone(),
         task_id: req.task_id.clone(),
         step_config: req.step_config,
-        project_root: state.project_root.clone(),
+        project_root: req.project_root,
         worktree: req.worktree,
         capabilities: request_capabilities,
         execution_service: state.services.clone(),
@@ -569,6 +567,14 @@ impl ProjectSupervisor {
         myself: &ActorRef<ProjectMessage>,
         state: &mut ProjectState,
     ) {
+        if state.checkout.is_none() {
+            tracing::warn!(
+                "[project:{}] Ignoring run_step: the project is no longer configured here",
+                state.project_id
+            );
+            return;
+        }
+
         let payload = match parse_run_step_payload(raw_payload) {
             Ok(payload) => payload,
             Err(e) => {
@@ -752,7 +758,7 @@ impl ProjectSupervisor {
         };
         if let Err(unmet) = prerequisites::check(
             &req.step_config,
-            &state.project_root,
+            &req.project_root,
             req.worktree.as_deref(),
             &requirements,
             &request_capabilities,
@@ -1108,12 +1114,14 @@ impl ProjectSupervisor {
         state: &mut ProjectState,
     ) -> Result<(), ActorProcessingErr> {
         match state.receipts.read(id)? {
-            Some(Receipt::Received { .. }) if state.retiring => return Ok(()),
             Some(Receipt::Received {
                 task_id,
                 step_config,
                 worktree,
             }) => {
+                let Some(project_root) = state.checkout.clone() else {
+                    return Ok(());
+                };
                 return self
                     .handle_execute_step(
                         myself.clone(),
@@ -1121,6 +1129,7 @@ impl ProjectSupervisor {
                             execution_id: id.to_string(),
                             task_id,
                             step_config: *step_config,
+                            project_root,
                             worktree,
                         },
                         state,
@@ -1195,6 +1204,8 @@ async fn update_status_by_wire_id(
 mod tests {
     #[cfg(unix)]
     mod acp;
+    #[cfg(unix)]
+    mod checkouts;
     mod lifecycle;
     #[cfg(unix)]
     mod prerequisites;
