@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { beforeEach, expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
+import { PROJECT_ARTIFACT_SOURCE } from "../query/artifactSource";
 import { SELECTED_PROJECT_TARGET } from "../query/projectTarget";
 import type { EntityArtifactSelection } from "./panels";
 import { useUIStore } from "./uiStore";
@@ -16,10 +17,10 @@ const target = SELECTED_PROJECT_TARGET;
 
 const SELECTIONS: readonly (EntityArtifactSelection | null)[] = [
   null,
-  { kind: "file", id: "a", target },
-  { kind: "file", id: "b", target },
-  { kind: "file", id: "a", runId: "run-1", target },
-  { kind: "file", id: "a", runId: "run-2", target },
+  { kind: "file", id: "a", source: PROJECT_ARTIFACT_SOURCE, target },
+  { kind: "file", id: "b", source: PROJECT_ARTIFACT_SOURCE, target },
+  { kind: "file", id: "a", source: { kind: "run", runId: "run-1" }, target },
+  { kind: "file", id: "a", source: { kind: "run", runId: "run-2" }, target },
   { kind: "draft", taskId: null, target },
   { kind: "draft", taskId: "t", target },
 ];
@@ -28,8 +29,8 @@ const store = () => useUIStore.getState();
 
 function open(selection: EntityArtifactSelection | null) {
   if (selection === null) store().closeArtifact();
-  else if (selection.kind === "file" && selection.runId)
-    store().openRunArtifact(selection.runId, selection.id, selection.target);
+  else if (selection.kind === "file" && selection.source.kind === "run")
+    store().openRunArtifact(selection.source.runId, selection.id, selection.target);
   else if (selection.kind === "file")
     store().openArtifact(selection.id, selection.target);
   else store().openArtifactDraft(selection.taskId, selection.target);
@@ -105,5 +106,5 @@ test("a dirty artifact panel survives opening another record", () => {
   store().setArtifactDirty(true);
   store().openTask("task");
 
-  expect(store().project.artifact).toEqual({ kind: "file", id: "a", target });
+  expect(store().project.artifact).toEqual({ kind: "file", id: "a", source: PROJECT_ARTIFACT_SOURCE, target });
 });

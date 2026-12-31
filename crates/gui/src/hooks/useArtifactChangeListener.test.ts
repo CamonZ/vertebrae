@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact, ArtifactChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
 import { ARTIFACT_CHANGE_COALESCE_MS } from "../query/artifactChanges";
+import { PROJECT_ARTIFACT_SOURCE } from "../query/artifactSource";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { testProjectScope } from "../test/test-utils";
@@ -59,7 +60,7 @@ describe("useArtifactChangeListener", () => {
       queryKeys.artifacts.project(scope),
       queryKeys.artifacts.presentations(scope),
       queryKeys.artifacts.task(scope, "task-1"),
-      queryKeys.artifacts.inspector(scope, "artifact-1"),
+      queryKeys.artifacts.inspector(scope, "artifact-1", PROJECT_ARTIFACT_SOURCE),
     ];
     const initial = artifact();
     queryClient.setQueryData(projectKey, [initial]);

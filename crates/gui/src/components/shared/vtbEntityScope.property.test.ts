@@ -13,6 +13,7 @@ import {
   type ProjectTarget,
 } from "../../query/projectTarget";
 import { resolveConversationProjectScope } from "../../query/savedProjects";
+import { PROJECT_ARTIFACT_SOURCE } from "../../query/artifactSource";
 import { type EntityArtifactSelection, type EntityPanelSelection } from "../../stores/panels";
 
 const KNOWN_PATHS = [
@@ -125,7 +126,7 @@ const PANEL_HANDLERS: Record<
       sameProjectTarget(model.selection.target, target);
     return {
       selection: keepTask ? model.selection : null,
-      artifact: { kind: "file", id, target },
+      artifact: { kind: "file", id, source: PROJECT_ARTIFACT_SOURCE, target },
     };
   },
   close: (model) => {

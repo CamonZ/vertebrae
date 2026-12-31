@@ -89,7 +89,7 @@ export function cachedArtifactsForId(
 ): Artifact[] {
   const found = client
     .getQueriesData<Artifact | null>({
-      queryKey: queryKeys.artifacts.inspector(scope, artifactId),
+      queryKey: queryKeys.artifacts.inspectors(scope, artifactId),
     })
     .flatMap(([, inspector]) => inspector ?? []);
 
@@ -339,7 +339,7 @@ export function applyArtifactChanges(
 
     invalidateKeyOnce(
       invalidatedKeys,
-      queryKeys.artifacts.inspector(scope, change.artifactId),
+      queryKeys.artifacts.inspectors(scope, change.artifactId),
       false
     );
 
