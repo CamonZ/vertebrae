@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
+use vertebrae_project_registry::ProjectRegistry;
 
 pub use importer::{import_legacy_data_dir, import_legacy_data_dir_with_hook, LegacyImportOptions};
 pub use installation::LEGACY_INSTALLATION_ID_FILENAME;
@@ -94,6 +95,11 @@ impl LocalChatStore {
     /// Path to the underlying SQLite database file.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The projects with a checkout on this machine, kept in this database.
+    pub fn project_registry(&self) -> ProjectRegistry {
+        ProjectRegistry::in_database(&self.path)
     }
 
     /// Return the current `PRAGMA user_version` of the open database.

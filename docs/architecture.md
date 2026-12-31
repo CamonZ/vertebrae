@@ -251,10 +251,12 @@ The CLI, GUI and daemon use the same typed GraphQL operations.
 
 ### Configuration
 
-- `~/.config/vertebrae/config.toml` holds global Sacrum settings and project registrations
+- `~/.config/vertebrae/config.toml` holds global Sacrum settings
 - `VTB_URL`, `VTB_TOKEN`, and `VTB_PROJECT_ID` can override CLI configuration
-- `SacrumConfig::load()` resolves the CLI project by matching the current git root against configured project paths
-- `SacrumConfig::load_for_project()` resolves a GUI-selected project by slug
+- `SacrumConfig::load()` resolves the CLI project by matching the current git root against the registered checkouts
+- `SacrumConfig::load_for_project()` connects the configured account to a project ID
+- `crates/project-registry` holds the registered checkouts, described under
+  [Project registry](#project-registry)
 
 See [SACRUM_CONFIG.md](SACRUM_CONFIG.md) for full reference.
 
@@ -424,11 +426,11 @@ requirements do, only the local checks apply. Scripts skip the directory check
 because they may create or remove the worktree; `vtb::cmd` checks its directory
 for each command.
 
-The projects a daemon serves are the `[projects]` checkouts in the shared
-`config.toml`. It is read again at startup, after every join, on each application
+The projects a daemon serves are the checkouts in its
+[project registry](#project-registry). It is read again at startup, after every join, on each application
 heartbeat and before each `run_step`, so projects are added, moved and removed
 without a restart. Running steps finish in the directory they started in, and a
-removed project stops once their results are delivered. If the file cannot be
+removed project stops once their results are delivered. If the registry cannot be
 read, the daemon keeps the projects it has.
 
 After every join and on each application heartbeat the daemon also asks Sacrum for
@@ -459,7 +461,7 @@ pushes `workspace_read` to the owning daemon, which advertises
 (`crates/daemon/src/workspace_reads/`) checks again before it reads anything:
 
 - the project's membership still has the `generation` the read was authorized
-  under, and `[projects]` names one checkout for it;
+  under, and the project registry names one checkout for it;
 - the task belongs to the project and is assigned to this daemon;
 - the task's worktree path is absolute, has no `..`, and is a worktree of that
   checkout's repository. The main checkout never stands in for a missing one;
@@ -589,6 +591,22 @@ to change or delete it.
   `chat-installation-id`, which an installation created on schema 12 does not have. To
   keep the UUID, write it to that file first:
   `sqlite3 local-chat.db "SELECT installation_id FROM installation_identity" > chat-installation-id`
+
+### Project registry
+
+`crates/project-registry` owns which checkout on this machine belongs to which
+project. Its table `project_checkouts` in `local-chat.db` maps a slug to a project ID,
+a path and the connection (backend and API token) it was registered with. The
+catalog's `accounts` document names the account behind a connection.
+
+The daemon creates the tables with the store's other migrations (schema 13). The CLI,
+GUI and daemon then read and change them directly, so the daemon need not run. Until
+the tables exist, the `[projects]` entries of `config.toml` count. The first use of the
+tables copies the entries and marks them as copied in one transaction, while holding
+the lock of `config.toml`. After that only the database is read and written; nothing
+is written to both. [Project checkouts](SACRUM_CONFIG.md#project-checkouts) describes
+upgrades, rollbacks and worktrees, and
+[the model](../verification/project-registry/README.md) covers races and crashes.
 
 ### Reviews of Branches
 
@@ -749,8 +767,8 @@ one review per branch, and opening it again returns it.
   `<project slug>-<ticket short id>` when the branch names a ticket
   (`ticket/7765cee8-title` → `vertebrae-7765cee8`), else
   `<project slug>-<branch>`, with a number if that is taken. The slug is the
-  project's key in the configuration (`[projects.<slug>]`), whatever the main
-  checkout's directory is called. Worktrees that already exist are used where
+  one the project is registered as, whatever the main checkout's directory is
+  called. Worktrees that already exist are used where
   they are and never renamed. A branch only on a remote is fetched and made
   local first. An open that fails takes back the worktree and branch it made.
   Making a worktree again for an existing review is announced at once, also

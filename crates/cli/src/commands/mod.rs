@@ -9,6 +9,7 @@ pub mod archive;
 pub mod artifact;
 pub mod blockers;
 pub mod check_item;
+pub mod checkout;
 pub mod criterion_ref;
 pub mod delete;
 pub mod depend;
@@ -41,6 +42,7 @@ pub use archive::{ArchiveCommand, UnarchiveCommand};
 pub use artifact::ArtifactCommand;
 pub use blockers::BlockersCommand;
 pub use check_item::CheckItemCommand;
+pub use checkout::CheckoutCommand;
 pub use criterion_ref::CriterionRefCommand;
 pub use delete::DeleteCommand;
 pub use depend::DependCommand;
@@ -217,6 +219,9 @@ pub enum Command {
     CriterionRef(CriterionRefCommand),
     /// Delete a task (with optional cascade)
     Delete(DeleteCommand),
+    /// Register which checkout on this machine belongs to which project
+    #[command(subcommand)]
+    Checkout(CheckoutCommand),
     /// Create a dependency relationship between tasks
     Depend(DependCommand),
     /// Machine-diagram flow spec tools (offline)
@@ -596,6 +601,7 @@ impl Command {
             Command::Add(_)
             | Command::Artifact(_)
             | Command::Depend(_)
+            | Command::Checkout(_)
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
@@ -634,7 +640,8 @@ impl Command {
             Command::Update(cmd) => resolve_update_ids(cmd, services).await,
             Command::Step(cmd) => resolve_step_command_ids(cmd, services).await,
             Command::Workflow(cmd) => resolve_workflow_command_ids(cmd, services).await,
-            Command::Flow(_)
+            Command::Checkout(_)
+            | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
             | Command::Location(_)
@@ -690,6 +697,7 @@ impl Command {
             | Command::Unref(_)
             | Command::Unsection(_) => execute_task_meta(self, services).await,
             Command::Artifact(_)
+            | Command::Checkout(_)
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
@@ -744,6 +752,7 @@ impl Command {
                 execute_task_meta_json(self, services).await?,
             )),
             Command::Artifact(_)
+            | Command::Checkout(_)
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
@@ -955,6 +964,7 @@ async fn execute_task_crud(
         | Command::Place(_)
         | Command::CheckItem(_)
         | Command::CriterionRef(_)
+        | Command::Checkout(_)
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
@@ -997,6 +1007,7 @@ async fn execute_task_meta(
         | Command::Blockers(_)
         | Command::Delete(_)
         | Command::Depend(_)
+        | Command::Checkout(_)
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
@@ -1023,6 +1034,7 @@ async fn execute_orchestration_command(
 ) -> Result<CommandResult, ServiceError> {
     let msg = match cmd {
         Command::Artifact(c) => c.execute(services).await?,
+        Command::Checkout(c) => c.execute()?.to_string(),
         Command::Flow(c) => c.execute()?.into_result()?.to_string(),
         Command::Gate(c) => c.execute(services).await?,
         Command::Init(c) => c
@@ -1109,6 +1121,7 @@ async fn execute_task_crud_json(
         | Command::Place(_)
         | Command::CheckItem(_)
         | Command::CriterionRef(_)
+        | Command::Checkout(_)
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
@@ -1163,6 +1176,7 @@ async fn execute_task_meta_json(
         | Command::Blockers(_)
         | Command::Delete(_)
         | Command::Depend(_)
+        | Command::Checkout(_)
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
@@ -1188,6 +1202,7 @@ async fn execute_orchestration_json(
 ) -> Result<serde_json::Value, ServiceError> {
     match cmd {
         Command::Artifact(c) => c.execute_json(services).await,
+        Command::Checkout(c) => json_value(c.execute()?),
         Command::Flow(c) => json_value(c.execute()?.into_result()?),
         Command::Gate(c) => json_value(c.execute_result(services).await?),
         Command::Init(c) => {

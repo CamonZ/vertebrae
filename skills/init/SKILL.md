@@ -46,7 +46,7 @@ There are no positional arguments, short flags, value enums, or aliases for this
 3. Applies `--url` when provided
 4. Derives project slug from current directory name
 5. Checks if project exists in Sacrum, creates if needed
-6. Registers project in global config
+6. Registers the checkout in the daemon's database (see `vtb checkout list`)
 7. Copies embedded skill files to `--skills-target`
 
 ## Output

@@ -1522,6 +1522,11 @@ delivered more than once on its way to the next step's prompt. Run
 `python3 verification/gate-answer/check.py`, or add `--sacrum` to render fixture
 and generated answers with a Sacrum release, which needs Docker.
 
+The [project registry model](../verification/project-registry/README.md) checks that
+no registered project is lost while the projects move from `config.toml` to
+`local-chat.db`. Run `python3 verification/project-registry/check.py` in the same two
+ways.
+
 The [project cache models](../crates/gui/src/query/model/README.md) check
 project switches, delayed replies, live events and reconnects against the
 TanStack Query cache. Vitest drives the production queries and listeners

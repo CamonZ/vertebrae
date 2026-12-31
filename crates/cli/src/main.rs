@@ -6,7 +6,8 @@ use tracing_subscriber::EnvFilter;
 use vertebrae_cli::CliArgs;
 use vertebrae_cli::commands::{Command, CommandResult};
 use vertebrae_core::ServiceError;
-use vertebrae_sacrum_client::SacrumConfig;
+use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_sacrum_client::{Projects, SacrumClientError, SacrumClientResult, SacrumConfig};
 
 /// Initialize logging based on DEBUGGING environment variable
 ///
@@ -77,8 +78,17 @@ async fn run_with_args(args: CliArgs) -> Result<(), ServiceError> {
         return Ok(());
     }
 
-    // Load Sacrum configuration from ~/.config/vertebrae/config.toml
-    let config = SacrumConfig::load().map_err(|e| {
+    if let Some(Command::Checkout(ref cmd)) = args.command {
+        let report = cmd.execute()?;
+        if args.json {
+            print_json(&report)?;
+        } else {
+            println!("{report}");
+        }
+        return Ok(());
+    }
+
+    let config = SacrumConfig::load(registered_projects).map_err(|e| {
         ServiceError::config_error(format!("Failed to load Sacrum configuration: {}", e))
     })?;
 
@@ -103,6 +113,12 @@ async fn run_with_args(args: CliArgs) -> Result<(), ServiceError> {
     }
 
     Ok(())
+}
+
+fn registered_projects() -> SacrumClientResult<Projects> {
+    ProjectRegistry::installed()
+        .and_then(|registry| registry.projects())
+        .map_err(|error| SacrumClientError::ConfigError(error.to_string()))
 }
 
 fn print_json<T: Serialize>(value: &T) -> Result<(), ServiceError> {

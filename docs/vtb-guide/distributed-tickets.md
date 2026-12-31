@@ -46,16 +46,14 @@ machine. They are not shared.
 
 ## 3. Associate the project
 
-Clone the repository on the headless machine and add it to the `config.toml` of the
-user that runs the daemon, with the same project ID as on the desktop:
+Clone the repository on the headless machine and register it as the user that runs
+the daemon, with the same project ID as on the desktop:
 
-```toml
-[projects.vertebrae]
-id = "<project-uuid>"
-path = "/srv/vertebrae"
+```bash
+vtb checkout add vertebrae <project-uuid> /srv/vertebrae
 ```
 
-If the machine has the account token, `vtb init` in the clone writes this entry. It
+If the machine has the account token, `vtb init` in the clone does the same. It
 finds the project by the folder's name, so the folder must be named like the
 project's slug; otherwise it creates a new project.
 
@@ -131,7 +129,7 @@ conversations, read from `builder`, which must be online. See
 | All tickets run at one location | `SACRUM_DISTRIBUTED_TICKETS` was off when the epic was started. Turn it on and start a new run |
 | `vtb place --at` does not know the machine | It was enrolled without a location. [Register it again](../SACRUM_CONFIG.md#enroll-with-an-account-token) with `--replace-existing`, or enroll it with `--bind-location` |
 | `offline` | The pinned location is not connected. A ticket started with its epic waits for it and never runs elsewhere. Start `vtb-daemon` there, or pin the ticket to another location |
-| `no usable checkout reported lately` | Check the project's `id` and `path` in that machine's `config.toml`. A report is sent on connecting and every 30 seconds |
+| `no usable checkout reported lately` | Check the project's ID and path with `vtb checkout list` on that machine. A report is sent on connecting and every 30 seconds |
 | `does not have tool:xcode` | The location cannot do this build, for example Xcode on Linux. Install the tool, place the ticket elsewhere or [change its requirements](locations.md#choosing-where-tasks-run) |
 | `this project does not enforce requirements` | `requireCapabilities` is off for the project |
 | A ticket stays queued and nothing blocks it | The location is at its limit. It starts when a step there ends |

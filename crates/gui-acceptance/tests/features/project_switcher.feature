@@ -6,8 +6,8 @@ Feature: Title-bar project switcher
   and closes the palette, and choosing the active project just closes it.
 
   These scenarios are tagged @multi_project so the harness provisions a SECOND
-  project (registered in config.toml but not selected) — the palette reads
-  config.toml via getProjects() on open, so the second project appears as a
+  project (registered with the daemon but not selected) — the palette reads
+  the projects via getProjects() on open, so the second project appears as a
   switchable entry.
 
   # The daemon suite's project_initialization.feature covers the project

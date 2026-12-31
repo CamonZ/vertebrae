@@ -11,7 +11,7 @@ mod read_broker;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use core::{config_dir, git, spawn_core};
+use core::{config_dir, data_dir, git, project_registry, spawn_core};
 use hegel::{HealthCheck, TestCase, generators as gs};
 use read_broker::{Broker, CORES, PROJECT, TASK, USER, Workspace};
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use tokio::process::Child;
 use uuid::Uuid;
 use vertebrae_chat_runtime::store::{ConversationRecord, LocalChatStore};
+use vertebrae_sacrum_client::ProjectSection;
 use vertebrae_sacrum_client::client::connection_identity;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
@@ -135,14 +136,6 @@ impl Installation {
 
     fn log(&self) -> String {
         std::fs::read_to_string(self.home.path().join("daemon.log")).unwrap()
-    }
-}
-
-fn data_dir(home: &Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        config_dir(home)
-    } else {
-        home.join(".local/share/vertebrae")
     }
 }
 
@@ -328,13 +321,13 @@ async fn the_owner_refuses_what_is_not_its_own() {
             path: Some(worktree),
         }
     });
-    let config = config_dir(core.home.path()).join("config.toml");
-    let twice = format!(
-        "{}[projects.copy]\nid = \"{PROJECT}\"\npath = {:?}\n",
-        std::fs::read_to_string(&config).unwrap(),
-        core.path("elsewhere")
-    );
-    std::fs::write(config, twice).unwrap();
+    let copy = ProjectSection {
+        id: PROJECT.into(),
+        path: core.path("elsewhere").to_str().unwrap().into(),
+    };
+    project_registry(core.home.path())
+        .register("copy", &copy)
+        .unwrap();
     let request = broker.request(CORES[0], core.location, "changes");
     let answer = broker.ask(CORES[0], request).await;
     assert_eq!(

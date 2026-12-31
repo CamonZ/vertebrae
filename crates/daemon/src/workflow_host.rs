@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ractor::Actor;
+use vertebrae_project_registry::ProjectRegistry;
 
 use crate::actors::{DaemonConfig, DaemonMessage, DaemonSupervisor, ProjectLoader};
 use crate::capabilities::SharedDaemonCapabilities;
@@ -36,15 +37,16 @@ pub struct WorkflowHostHooks {
 }
 
 impl WorkflowHostHooks {
-    /// Production hooks backed by `daemon.toml` and `vtb-daemon` enrollment status.
-    pub fn production(capabilities: SharedDaemonCapabilities) -> Self {
+    /// Production hooks backed by `daemon.toml`, the project registry and
+    /// `vtb-daemon` enrollment status.
+    pub fn production(capabilities: SharedDaemonCapabilities, projects: ProjectRegistry) -> Self {
         Self {
             load_identity: Arc::new(crate::load_daemon_identity),
             load_retired_id: Arc::new(|| match crate::enrollment_status() {
                 Ok(EnrollmentStatus::Retired { daemon_id, .. }) => daemon_id,
                 _ => "unknown".to_string(),
             }),
-            load_projects: Arc::new(crate::load_projects),
+            load_projects: Arc::new(move || crate::load_projects(&projects)),
             capabilities,
             poll_interval: REENROLLMENT_POLL_INTERVAL,
             customize_config: None,

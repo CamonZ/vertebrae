@@ -8,6 +8,7 @@ mod references;
 use crate::IntelligenceError;
 use serde::{Deserialize, Serialize};
 use vertebrae_core::Level;
+use vertebrae_project_registry::ProjectRegistry;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -73,8 +74,11 @@ pub async fn resolve_chat_checkout(
 }
 
 /// Resolve a new conversation's default checkout from its captured project path.
-pub async fn get_main_chat_worktree(project_root: String) -> Option<AssociationWorktree> {
-    tokio::task::spawn_blocking(move || inventory::main_chat_worktree(&project_root))
+pub async fn get_main_chat_worktree(
+    projects: ProjectRegistry,
+    project_root: String,
+) -> Option<AssociationWorktree> {
+    tokio::task::spawn_blocking(move || inventory::main_chat_worktree(&projects, &project_root))
         .await
         .ok()
         .flatten()
@@ -139,6 +143,7 @@ pub(super) fn invalid(message: &str) -> IntelligenceError {
 }
 
 pub async fn resolve_chat_association(
+    projects: &ProjectRegistry,
     input: AssociationInput,
 ) -> Result<AssociationResult, IntelligenceError> {
     let attempt = input
@@ -150,7 +155,7 @@ pub async fn resolve_chat_association(
     let started = std::time::Instant::now();
     log::info!(target: "chat_association", "attempt={} phase=start event={:?} text_bytes={} candidates={} has_entity={} has_worktree={}",
         attempt, input.event_kind, input.text.len(), input.candidates.len(), input.entity.is_some(), input.worktree_path.is_some());
-    let outcome = resolve(input, &attempt).await;
+    let outcome = resolve(projects, input, &attempt).await;
     match &outcome {
         Ok(result) => {
             log::info!(target: "chat_association", "attempt={} phase=finish elapsed_ms={} selection={} worktree={} worktrees={} create_worktree={} diagnostic={}",
@@ -176,6 +181,7 @@ fn empty_result() -> AssociationResult {
 }
 
 async fn resolve_with_scope(
+    projects: &ProjectRegistry,
     input: &AssociationInput,
     scope: inventory::Scope,
     state: inference::State<'_>,
@@ -198,6 +204,7 @@ async fn resolve_with_scope(
         &[]
     };
     let lookup = ProjectEntities {
+        projects: projects.clone(),
         project: scope.project.clone(),
     };
 
@@ -232,6 +239,7 @@ async fn resolve_with_scope(
 }
 
 async fn resolve(
+    projects: &ProjectRegistry,
     input: AssociationInput,
     attempt: &str,
 ) -> Result<AssociationResult, IntelligenceError> {
@@ -256,8 +264,8 @@ async fn resolve(
         return Ok(empty_result());
     }
 
-    let project_root = input.project_root.clone();
-    let scope = tokio::task::spawn_blocking(move || inventory::scope(&project_root))
+    let (registry, project_root) = (projects.clone(), input.project_root.clone());
+    let scope = tokio::task::spawn_blocking(move || inventory::scope(&registry, &project_root))
         .await
         .map_err(|_| invalid("Could not inspect the conversation workspace."))??;
     log::info!(target: "chat_association", "attempt={} phase=inventory worktrees={} path_fingerprints={:?}", attempt, scope.worktrees.len(), scope.worktrees.iter().take(8).map(|w| fingerprint(&w.path)).collect::<Vec<_>>());
@@ -269,26 +277,25 @@ async fn resolve(
         return Ok(result);
     }
 
-    Ok(resolve_with_scope(&input, scope, state, attempt).await)
+    Ok(resolve_with_scope(projects, &input, scope, state, attempt).await)
 }
 
 /// Entities of the conversation's registered project, independent of the
 /// project currently selected in the window.
 struct ProjectEntities {
+    projects: ProjectRegistry,
     project: String,
 }
 
 #[async_trait::async_trait]
 impl references::EntityLookup for ProjectEntities {
     async fn by_prefix(&self, prefix: &str) -> Result<Option<AssociationEntity>, ()> {
-        let config = vertebrae_sacrum_client::SacrumConfig::load_for_project(&self.project)
-            .map_err(|_| ())?;
+        let config = self.projects.connection_to(&self.project).map_err(|_| ())?;
         lookup_project_entity(config, prefix).await
     }
 
     async fn by_key(&self, key: &vertebrae_core::TaskKey) -> Result<Option<AssociationEntity>, ()> {
-        let config = vertebrae_sacrum_client::SacrumConfig::load_for_project(&self.project)
-            .map_err(|_| ())?;
+        let config = self.projects.connection_to(&self.project).map_err(|_| ())?;
         lookup_project_entity_by_key(config, key).await
     }
 }
@@ -381,6 +388,7 @@ fn eligible_entity(task: &vertebrae_core::Task) -> bool {
 /// Manual correction uses the same project-scoped eligible-entity lookup,
 /// without asking the decision model to reinterpret the user's exact ID.
 pub async fn resolve_chat_association_entity(
+    projects: &ProjectRegistry,
     project_root: String,
     id: String,
 ) -> Result<AssociationEntity, IntelligenceError> {
@@ -392,10 +400,12 @@ pub async fn resolve_chat_association_entity(
         ));
     }
 
-    let scope = tokio::task::spawn_blocking(move || inventory::scope(&project_root))
+    let registry = projects.clone();
+    let scope = tokio::task::spawn_blocking(move || inventory::scope(&registry, &project_root))
         .await
         .map_err(|_| invalid("Could not inspect the conversation workspace."))??;
     let lookup = ProjectEntities {
+        projects: projects.clone(),
         project: scope.project,
     };
 

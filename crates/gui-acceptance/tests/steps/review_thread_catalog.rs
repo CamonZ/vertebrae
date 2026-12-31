@@ -1,3 +1,4 @@
+use super::setup::project_registry;
 use crate::GuiWorld;
 use cucumber::then;
 use fantoccini::{Client, ClientBuilder, Locator};
@@ -8,6 +9,7 @@ use uuid::Uuid;
 use vertebrae_chat_runtime::store::{
     LEGACY_INSTALLATION_ID_FILENAME, LOCAL_CHAT_DB_FILENAME, LocalChatStore,
 };
+use vertebrae_project_registry::ProjectRegistry;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -91,7 +93,13 @@ fn peer_home() -> tempfile::TempDir {
     let config = vertebrae_sacrum_client::config_path().unwrap();
     let isolated_config = home.path().join(".config/vertebrae");
     fs::create_dir_all(&isolated_config).unwrap();
-    fs::copy(&config, isolated_config.join("config.toml")).unwrap();
+    let isolated_file = isolated_config.join("config.toml");
+    fs::copy(&config, &isolated_file).unwrap();
+    let peer = ProjectRegistry::in_data_dir(&data_dir(home.path())).with_config(&isolated_file);
+    for (slug, project) in project_registry().projects().unwrap() {
+        peer.register(&slug, &project).unwrap();
+    }
+
     let enrollment = std::env::var_os("GUI_ACCEPTANCE_DESKTOP_CONFIG")
         .map(std::path::PathBuf::from)
         .map_or_else(

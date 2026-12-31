@@ -85,7 +85,7 @@ pub type EndConversation = Arc<dyn Fn(String) -> BoxFuture<'static, ()> + Send +
 /// A project whose branches are reviewed.
 #[derive(Debug, Clone)]
 struct Project {
-    /// The key in `[projects.<slug>]`, which names its worktrees.
+    /// The slug it is registered as, which names its worktrees.
     slug: String,
     /// The directory it is configured at, which holds the main checkout or
     /// is it.
@@ -808,9 +808,11 @@ impl ReviewService {
         })
         .await?;
 
-        let main = get_main_chat_worktree(path.clone()).await.ok_or_else(|| {
-            ReviewError::Invalid(format!("{path} does not hold exactly one Git repository"))
-        })?;
+        let main = get_main_chat_worktree(self.store.project_registry(), path.clone())
+            .await
+            .ok_or_else(|| {
+                ReviewError::Invalid(format!("{path} does not hold exactly one Git repository"))
+            })?;
 
         Ok(Project {
             slug,

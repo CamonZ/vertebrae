@@ -1509,8 +1509,8 @@ themselves.
 | Daemon logs | `~/Library/Logs/vertebrae/{daemon.log,daemon.error.log}` | `~/.local/state/vertebrae/logs/{daemon.log,daemon.error.log}` |
 
 `app-state.json` holds GUI-local view state (currently the last opened
-project). The project registry itself lives in the shared
-`~/.config/vertebrae/config.toml`. All client data dirs are derived from
+project). The project registry is in the daemon's `local-chat.db`; see
+[Project registry](architecture.md#project-registry). All client data dirs are derived from
 `vertebrae_installer::data_dir()`.
 
 Vertebrae-installed skills use the provider-neutral

@@ -260,7 +260,7 @@ mod tests {
     fn local_client_config_updates_only_the_connection_fields() {
         let token = ApiToken::new(format!("sac_{}", "a".repeat(64))).expect("valid token");
         let mut config = vertebrae_sacrum_client::VertebraeConfigFile::default();
-        config.projects.insert(
+        config.legacy_projects.insert(
             "demo".to_string(),
             vertebrae_sacrum_client::ProjectSection {
                 id: "project-id".to_string(),
@@ -273,7 +273,7 @@ mod tests {
 
         assert_eq!(config.sacrum.url, "http://127.0.0.1:4400");
         assert_eq!(config.sacrum.token.as_deref(), Some(token.as_str()));
-        assert_eq!(config.projects["demo"].id, "project-id");
+        assert_eq!(config.legacy_projects["demo"].id, "project-id");
         let serialized = toml::to_string(&config).expect("serialize config");
         assert!(!serialized.contains("local_backend"));
         assert!(!serialized.contains("docker"));

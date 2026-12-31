@@ -7,7 +7,7 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use super::types::StoreError;
 
 /// Current SQLite schema version for `local-chat.db`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 12;
+pub const CURRENT_SCHEMA_VERSION: u32 = 13;
 
 pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const WAL_RETRY_INTERVAL: Duration = Duration::from_millis(5);
@@ -469,6 +469,7 @@ const MIGRATIONS: [&str; CURRENT_SCHEMA_VERSION as usize] = [
     SCHEMA_V10,
     SCHEMA_V11,
     SCHEMA_V12,
+    vertebrae_project_registry::SCHEMA,
 ];
 
 /// Configure SQLite pragmas (WAL mode, foreign keys, busy timeout) and run

@@ -6,14 +6,15 @@
 //! 3. Accept --url flag for Sacrum API endpoint (default from config or https://vertebrae.dev)
 //! 4. Derive project slug from current directory name
 //! 5. Check if project exists in Sacrum API, create if needed
-//! 6. Register the project in global config
+//! 6. Register the checkout in the project registry
 //! 7. Write embedded skills to the configured target directory
 
 use clap::Args;
 use serde::Serialize;
 use std::path::PathBuf;
+use vertebrae_project_registry::ProjectRegistry;
 use vertebrae_sacrum_client::{
-    GraphqlClient, SacrumConfig, config_path, load_config_file, register_project, save_config_file,
+    GraphqlClient, ProjectSection, SacrumConfig, config_path, load_config_file, save_config_file,
 };
 use vertebrae_skills_assets::{SkillsAssetError, install_embedded_skills};
 
@@ -106,6 +107,8 @@ pub enum InitError {
     },
     /// Failed to write config file
     WriteConfig { path: PathBuf, reason: String },
+    /// Failed to register the checkout
+    Register { reason: String },
     /// Config error
     ConfigError { reason: String },
 }
@@ -152,6 +155,9 @@ impl std::fmt::Display for InitError {
                     reason
                 )
             }
+            InitError::Register { reason } => {
+                write!(f, "Failed to register the checkout: {}", reason)
+            }
             InitError::ConfigError { reason } => {
                 write!(f, "Config error: {}", reason)
             }
@@ -186,7 +192,7 @@ impl InitCommand {
     /// 3. Gets current directory
     /// 4. Derives project slug from folder name
     /// 5. Checks if project exists in Sacrum, creates if not
-    /// 6. Registers project in global config
+    /// 6. Registers the checkout in the project registry
     fn resolve_sacrum_credentials(&self) -> Result<(String, String), InitError> {
         let mut config_file = load_config_file().map_err(|e| InitError::ConfigError {
             reason: e.to_string(),
@@ -248,12 +254,15 @@ impl InitCommand {
             .to_string_lossy()
             .to_string();
 
-        register_project(&project_slug, &project.id, &project_path).map_err(|e| {
-            InitError::WriteConfig {
-                path: config_path().unwrap_or_default(),
+        let checkout = ProjectSection {
+            id: project.id.clone(),
+            path: project_path,
+        };
+        ProjectRegistry::installed()
+            .and_then(|registry| registry.register(&project_slug, &checkout))
+            .map_err(|e| InitError::Register {
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
 
         let skills_target = current_dir.join(&self.skills_target);
         let skills_copied = install_embedded_skills(&skills_target).map_err(InitError::from)?;

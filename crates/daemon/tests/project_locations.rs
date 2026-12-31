@@ -17,11 +17,12 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use uuid::Uuid;
+use vertebrae_sacrum_client::ProjectSection;
 
 #[path = "support/core.rs"]
 mod core;
 
-use core::{config_dir, git, spawn_core};
+use core::{config_dir, git, project_registry, spawn_core};
 
 const CORES: [&str; 2] = [
     "33333333-3333-3333-3333-333333333333",
@@ -380,11 +381,10 @@ async fn serve_graphql(mut stream: TcpStream, state: watch::Sender<Arc<Mutex<Sta
         .await;
 }
 
-/// One machine: a daemon, its configuration and the checkouts on its disk.
+/// One machine: a daemon, its registry and the checkouts on its disk.
 struct Core {
     id: &'static str,
     home: tempfile::TempDir,
-    configured: BTreeMap<&'static str, PathBuf>,
     _daemon: Child,
 }
 
@@ -400,7 +400,6 @@ impl Core {
         Self {
             id,
             home,
-            configured: BTreeMap::new(),
             _daemon: daemon,
         }
     }
@@ -417,17 +416,22 @@ impl Core {
         path
     }
 
-    fn configure(&mut self, project: &'static str, checkout: Option<PathBuf>) {
+    fn configure(&self, project: &str, checkout: Option<PathBuf>) {
+        self.write_config("");
+        let registry = project_registry(self.home.path());
+        let slug = format!("p{project}");
         match checkout {
-            Some(path) => self.configured.insert(project, path),
-            None => self.configured.remove(project),
-        };
-        let projects: String = self
-            .configured
-            .iter()
-            .map(|(id, path)| format!("[projects.p{id}]\nid = \"{id}\"\npath = {path:?}\n"))
-            .collect();
-        self.write_config(&projects);
+            Some(path) => {
+                let checkout = ProjectSection {
+                    id: project.into(),
+                    path: path.to_str().unwrap().into(),
+                };
+                registry.register(&slug, &checkout).unwrap();
+            }
+            None => {
+                registry.remove(&slug).unwrap();
+            }
+        }
     }
 
     fn write_config(&self, content: &str) {
@@ -467,7 +471,7 @@ struct Expected {
     work: Option<String>,
 }
 
-fn apply(action: Action, step: usize, core: &mut Core, project: usize, expected: &mut Expected) {
+fn apply(action: Action, step: usize, core: &Core, project: usize, expected: &mut Expected) {
     let checkouts = [0, 1].map(|n| {
         core.home
             .path()
@@ -604,7 +608,7 @@ async fn converge(history: Vec<(usize, usize, Action)>) {
     let sacrum = Sacrum::start().await;
     let (first, second) =
         tokio::join!(Core::boot(CORES[0], &sacrum), Core::boot(CORES[1], &sacrum));
-    let mut cores = [first, second];
+    let cores = [first, second];
     let mut expected: [[Expected; 2]; 2] = Default::default();
     for (core, projects) in cores.iter().zip(&mut expected) {
         for (project, expected) in projects.iter_mut().enumerate() {
@@ -621,7 +625,7 @@ async fn converge(history: Vec<(usize, usize, Action)>) {
         apply(
             action,
             step,
-            &mut cores[at],
+            &cores[at],
             project,
             &mut expected[at][project],
         );
@@ -656,7 +660,7 @@ async fn converge(history: Vec<(usize, usize, Action)>) {
 #[tokio::test]
 async fn projects_are_added_moved_and_removed_while_connected() {
     let sacrum = Sacrum::start().await;
-    let mut core = Core::boot(CORES[0], &sacrum).await;
+    let core = Core::boot(CORES[0], &sacrum).await;
     let [project, other] = PROJECTS;
     let (first, second) = (core.checkout("first"), core.checkout("second"));
 
@@ -705,7 +709,7 @@ async fn projects_are_added_moved_and_removed_while_connected() {
 #[tokio::test]
 async fn a_refused_report_neither_reconnects_nor_revives_the_old_membership() {
     let sacrum = Sacrum::start().await;
-    let mut core = Core::boot(CORES[0], &sacrum).await;
+    let core = Core::boot(CORES[0], &sacrum).await;
     let checkout = core.checkout("app");
     core.configure(PROJECTS[0], Some(checkout.clone()));
     sacrum.set(core.id, PROJECTS[0], true);
@@ -780,7 +784,7 @@ async fn sequences_grow_past_32_bits_and_stop_before_they_repeat() {
 async fn a_sacrum_without_project_locations_keeps_dispatching() {
     let sacrum = Sacrum::start().await;
     sacrum.change(|state| state.without_locations = true);
-    let mut core = Core::boot(CORES[0], &sacrum).await;
+    let core = Core::boot(CORES[0], &sacrum).await;
     let checkout = core.checkout("app");
     core.configure(PROJECTS[0], Some(checkout));
 

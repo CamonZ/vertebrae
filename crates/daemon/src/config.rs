@@ -1,8 +1,8 @@
 //! Daemon configuration and protected standalone identity storage.
 //!
-//! Project mappings continue to use the shared `config.toml`. Standalone
-//! enrollment is kept in a separate `daemon.toml` so GUI/CLI account
-//! configuration writes cannot replace the daemon's stable identity.
+//! Project mappings are in the daemon's database. Standalone enrollment is kept
+//! in a separate `daemon.toml` so GUI/CLI account configuration writes cannot
+//! replace the daemon's stable identity.
 
 use std::fmt;
 use std::io::Write;
@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use vertebrae_core::{ProviderId, ProviderProfile};
-use vertebrae_sacrum_client::{VertebraeConfigFile, config_path, load_config_file};
+use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_sacrum_client::{Projects, VertebraeConfigFile, config_path, load_config_file};
 
 const DAEMON_CONFIG_FILENAME: &str = "daemon.toml";
 
@@ -185,7 +186,7 @@ impl fmt::Debug for DaemonIdentity {
 /// A project entry with its Sacrum ID and local path.
 #[derive(Debug, Clone)]
 pub struct ProjectEntry {
-    /// Project slug (the key in `[projects.<name>]`).
+    /// The slug the project is registered as.
     pub slug: String,
     /// Sacrum project ID (UUID).
     pub project_id: String,
@@ -194,24 +195,23 @@ pub struct ProjectEntry {
 }
 
 impl ProjectEntry {
-    /// The projects mapped to a checkout in the shared configuration.
-    pub fn all_in(config: &VertebraeConfigFile) -> Vec<Self> {
-        config
-            .projects
-            .iter()
-            .map(|(slug, section)| Self {
-                slug: slug.clone(),
-                project_id: section.id.clone(),
-                path: section.path.clone(),
+    fn all_in(projects: Projects) -> Vec<Self> {
+        projects
+            .into_iter()
+            .map(|(slug, project)| Self {
+                slug,
+                project_id: project.id,
+                path: project.path,
             })
             .collect()
     }
 }
 
 /// The projects mapped to a checkout on this machine now.
-pub fn load_projects() -> Result<Vec<ProjectEntry>, ConfigError> {
-    load_config_file()
-        .map(|config| ProjectEntry::all_in(&config))
+pub fn load_projects(registry: &ProjectRegistry) -> Result<Vec<ProjectEntry>, ConfigError> {
+    registry
+        .projects()
+        .map(ProjectEntry::all_in)
         .map_err(|error| ConfigError::LoadFailed(error.to_string()))
 }
 
@@ -225,7 +225,6 @@ pub struct ResolvedConfig {
     /// Custom `[providers.<id>]` profiles; Debug output redacts secrets.
     pub provider_profiles: BTreeMap<ProviderId, ProviderProfile>,
     pub daemon_identity: Option<DaemonIdentity>,
-    pub projects: Vec<ProjectEntry>,
 }
 
 impl fmt::Debug for ResolvedConfig {
@@ -243,7 +242,6 @@ impl fmt::Debug for ResolvedConfig {
             )
             .field("provider_profiles", &self.provider_profiles)
             .field("daemon_identity", &self.daemon_identity)
-            .field("projects", &self.projects)
             .finish()
     }
 }
@@ -604,7 +602,6 @@ impl ResolvedConfig {
             typesafe_url: config.typesafe.url.clone(),
             provider_profiles: config.providers.clone(),
             daemon_identity,
-            projects: ProjectEntry::all_in(config),
         })
     }
 }
@@ -622,7 +619,7 @@ mod tests {
                 url: "https://sacrum.example.com".to_string(),
                 token: token.map(str::to_string),
             },
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "vertebrae".to_string(),
                 ProjectSection {
                     id: "proj-1".to_string(),
@@ -639,11 +636,17 @@ mod tests {
     }
 
     #[test]
-    fn a_projects_slug_is_its_key_in_the_configuration() {
-        let config: VertebraeConfigFile =
-            toml::from_str("[projects.atlas]\nid = \"p1\"\npath = \"/code/work\"\n").unwrap();
+    fn a_projects_slug_is_its_key_in_the_registry() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(
+            &config,
+            "[projects.atlas]\nid = \"p1\"\npath = \"/code/work\"\n",
+        )
+        .unwrap();
+        let registry = ProjectRegistry::in_data_dir(dir.path()).with_config(&config);
 
-        let [project] = ProjectEntry::all_in(&config).try_into().unwrap();
+        let [project] = load_projects(&registry).unwrap().try_into().unwrap();
         assert_eq!(project.slug, "atlas");
         assert_eq!(project.project_id, "p1");
         assert_eq!(project.path, "/code/work");
@@ -747,7 +750,6 @@ mod tests {
         .unwrap();
         assert_eq!(resolved.api_token, None);
         assert_eq!(resolved.sacrum_url, "https://sacrum.example.com/base");
-        assert_eq!(resolved.projects.len(), 1);
     }
 
     #[test]

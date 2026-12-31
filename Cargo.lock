@@ -2734,6 +2734,7 @@ dependencies = [
  "uuid",
  "vertebrae-chat-runtime",
  "vertebrae-core",
+ "vertebrae-project-registry",
  "vertebrae-sacrum-client",
 ]
 
@@ -8426,6 +8427,7 @@ dependencies = [
  "vertebrae-chat-runtime",
  "vertebrae-core",
  "vertebrae-harness",
+ "vertebrae-project-registry",
  "vertebrae-sacrum-client",
  "vertebrae-syntax",
  "vertebrae-worktree-changes",
@@ -8471,6 +8473,7 @@ dependencies = [
  "vertebrae-github",
  "vertebrae-harness",
  "vertebrae-installer",
+ "vertebrae-project-registry",
  "vertebrae-review-engine",
  "vertebrae-sacrum-client",
  "vertebrae-syntax",
@@ -8496,6 +8499,7 @@ dependencies = [
  "serial_test",
  "sha2 0.10.9",
  "slug",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
@@ -8505,6 +8509,7 @@ dependencies = [
  "unicode-width",
  "uuid",
  "vertebrae-core",
+ "vertebrae-project-registry",
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",
  "wiremock",
@@ -8617,6 +8622,7 @@ dependencies = [
  "vertebrae-github",
  "vertebrae-harness",
  "vertebrae-installer",
+ "vertebrae-project-registry",
  "vertebrae-review-engine",
  "vertebrae-sacrum-client",
  "vertebrae-sacrum-realtime",
@@ -8744,6 +8750,19 @@ dependencies = [
  "vertebrae-sacrum-client",
  "wiremock",
  "zeroize",
+]
+
+[[package]]
+name = "vertebrae-project-registry"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vertebrae-installer",
+ "vertebrae-sacrum-client",
 ]
 
 [[package]]

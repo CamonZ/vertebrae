@@ -51,6 +51,7 @@ vertebrae-github = { path = "../github" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-review-engine = { path = "../review-engine", features = ["specta"] }
+vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["specta"] }
 vertebrae-sacrum-realtime = { path = "../sacrum-realtime", features = ["specta"] }
 vertebrae-syntax = { path = "../syntax", features = ["specta"] }
@@ -59,6 +60,7 @@ vertebrae-worktree-changes = { path = "../worktree-changes" }
 [dev-dependencies]
 vertebrae-installer = { path = "../installer", features = ["chat-store", "fault-injection"] }
 vertebrae-core = { path = "../core", features = ["specta", "test-support"] }
+vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["specta", "test-support"] }
 hegeltest = "0.50.3"
 fs2 = "0.4"

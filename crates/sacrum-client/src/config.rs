@@ -5,7 +5,8 @@
 //! Configuration resolution:
 //! - `[sacrum].token` in config file for API token
 //! - `[sacrum].url` in config file for base URL (default: https://vertebrae.dev)
-//! - `[projects.<name>]` entries matched by CWD longest-prefix (CLI) or by name (GUI)
+//! - The project comes from the registry in the daemon's database, matched by CWD
+//!   longest-prefix. `[projects.<name>]` entries are only where it was kept before.
 //! - `[providers.<id>]` custom provider profiles used by steps and local chat
 
 use crate::error::{SacrumClientError, SacrumClientResult};
@@ -42,9 +43,14 @@ pub struct VertebraeConfigFile {
     /// Global sacrum defaults
     #[serde(default)]
     pub sacrum: GlobalSacrumSection,
-    /// Per-project configuration keyed by slug
-    #[serde(default)]
-    pub projects: BTreeMap<String, ProjectSection>,
+    /// Checkouts registered before the daemon's database held them. Only
+    /// `vertebrae-project-registry` reads or writes these.
+    #[serde(
+        default,
+        rename = "projects",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub legacy_projects: Projects,
     /// Optional server-owned provider configuration.
     #[serde(default, skip_serializing_if = "TypeSafeSection::is_default")]
     pub typesafe: TypeSafeSection,
@@ -197,8 +203,11 @@ impl Default for GlobalSacrumSection {
     }
 }
 
-/// Per-project configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The projects with a checkout on this machine, by slug.
+pub type Projects = BTreeMap<String, ProjectSection>;
+
+/// A project's checkout on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSection {
     /// Sacrum project ID (UUID)
     #[serde(alias = "project_id")]
@@ -213,16 +222,18 @@ fn default_url() -> String {
 }
 
 impl SacrumConfig {
-    /// Load configuration by matching CWD against project paths in the global config.
+    /// Load configuration by matching CWD against the paths of `projects`.
     ///
     /// 1. Reads ~/.config/vertebrae/config.toml
     /// 2. Applies env var overrides (`VTB_URL`, `VTB_TOKEN`, `VTB_PROJECT_ID`)
     /// 3. Extracts token from env or config (error if neither is set)
     /// 4. If `VTB_PROJECT_ID` is set, uses it directly; otherwise resolves via CWD
     /// 5. Returns `SacrumConfig { base_url, api_token, project_id }`
-    pub fn load() -> SacrumClientResult<Self> {
+    pub fn load(
+        projects: impl FnOnce() -> SacrumClientResult<Projects>,
+    ) -> SacrumClientResult<Self> {
         let config = load_config_file()?;
-        Self::load_from_config(config)
+        Self::load_from_config(config, projects)
     }
 
     /// Build a SacrumConfig from a parsed config file, applying env var overrides.
@@ -231,7 +242,10 @@ impl SacrumConfig {
     /// - `VTB_URL` overrides `[sacrum].url`
     /// - `VTB_TOKEN` overrides `[sacrum].token`
     /// - `VTB_PROJECT_ID` overrides CWD-based project resolution entirely
-    fn load_from_config(config: VertebraeConfigFile) -> SacrumClientResult<Self> {
+    fn load_from_config(
+        config: VertebraeConfigFile,
+        projects: impl FnOnce() -> SacrumClientResult<Projects>,
+    ) -> SacrumClientResult<Self> {
         let base_url = resolve_base_url(&config.sacrum.url);
 
         let api_token = std::env::var("VTB_TOKEN")
@@ -252,8 +266,7 @@ impl SacrumConfig {
             Some(id) => id,
             None => {
                 let cwd = resolve_project_root()?;
-                let (_name, section) = find_project_by_path(&config, &cwd)?;
-                section.id.clone()
+                find_project_by_path(&projects()?, &cwd)?.1.id.clone()
             }
         };
 
@@ -264,32 +277,17 @@ impl SacrumConfig {
         })
     }
 
-    /// Load configuration for a specific project by name.
-    ///
-    /// Used by the GUI which doesn't have a meaningful CWD.
-    pub fn load_for_project(name: &str) -> SacrumClientResult<Self> {
-        let config = load_config_file()?;
-        Self::load_for_project_from_config(config, name)
+    /// The configured account's connection to one project.
+    pub fn load_for_project(project_id: &str) -> SacrumClientResult<Self> {
+        Self::project_from_config(&load_config_file()?, project_id)
     }
 
-    /// Build a SacrumConfig for a named project from a parsed config file.
-    ///
-    /// Applies the same `VTB_URL` env var precedence as [`Self::load_from_config`]
-    /// (env var, if set and non-empty, wins over `[sacrum].url`).
-    fn load_for_project_from_config(
-        config: VertebraeConfigFile,
-        name: &str,
+    fn project_from_config(
+        config: &VertebraeConfigFile,
+        project_id: &str,
     ) -> SacrumClientResult<Self> {
-        let section = config.projects.get(name).ok_or_else(|| {
-            SacrumClientError::ConfigError(format!(
-                "Project '{}' not found in ~/.config/vertebrae/config.toml",
-                name
-            ))
-        })?;
-
-        let project_id = section.id.clone();
-        let mut connection = Self::account_from_config(&config)?;
-        connection.project_id = project_id;
+        let mut connection = Self::account_from_config(config)?;
+        connection.project_id = project_id.to_string();
         Ok(connection)
     }
 
@@ -416,12 +414,12 @@ fn resolve_project_root() -> SacrumClientResult<PathBuf> {
 
 /// Find the project whose path is the longest prefix of the given directory.
 fn find_project_by_path<'a>(
-    config: &'a VertebraeConfigFile,
+    projects: &'a Projects,
     cwd: &std::path::Path,
 ) -> SacrumClientResult<(&'a str, &'a ProjectSection)> {
     let mut best_match: Option<(&str, &ProjectSection, usize)> = None;
 
-    for (name, section) in &config.projects {
+    for (name, section) in projects {
         let project_path = std::path::Path::new(&section.path);
         let project_path = project_path
             .canonicalize()
@@ -440,7 +438,7 @@ fn find_project_by_path<'a>(
         .ok_or_else(|| {
             SacrumClientError::ConfigError(
                 "No vertebrae project found for the current directory.\n\
-             Run `vtb init` to register this project, or check ~/.config/vertebrae/config.toml"
+             Run `vtb init` to register this project, or check `vtb checkout list`"
                     .to_string(),
             )
         })
@@ -567,43 +565,75 @@ pub fn save_config_file(config: &VertebraeConfigFile) -> SacrumClientResult<()> 
 }
 
 fn save_config_at(path: &Path, config: &VertebraeConfigFile) -> SacrumClientResult<()> {
-    use fs2::FileExt;
-    let lock = open_config_lock(path)?;
-    lock.lock_exclusive()
-        .map_err(|_| config_error("Could not lock configuration"))?;
-    let content = read_config_text(path)?;
-    if config
-        .source_revision
-        .as_ref()
-        .is_some_and(|rev| *rev != config_revision(&content))
-    {
-        return Err(config_error(
-            "Configuration changed on disk. Reload and reapply your edits.",
-        ));
+    ConfigWriteGuard::lock(path)?.save(config)
+}
+
+/// The exclusive right to change the config file. Until it is dropped, no
+/// cooperating process saves the file or holds a [`ConfigReadGuard`].
+pub struct ConfigWriteGuard {
+    path: PathBuf,
+    lock: std::fs::File,
+}
+
+impl Drop for ConfigWriteGuard {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.lock);
     }
-    let previous: VertebraeConfigFile =
-        toml::from_str(&content).map_err(|_| config_error("Configuration is not valid TOML"))?;
-    let old =
-        toml::to_string(&previous).map_err(|_| config_error("Could not encode configuration"))?;
-    let new =
-        toml::to_string(config).map_err(|_| config_error("Could not encode configuration"))?;
-    let old = old
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|_| config_error("Could not encode configuration"))?;
-    let new = new
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|_| config_error("Could not encode configuration"))?;
-    let mut document = content
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|_| config_error("Configuration is not valid TOML"))?;
-    merge_config_table(document.as_table_mut(), old.as_table(), new.as_table());
-    document.remove("local_chat_acp_agents");
-    if read_config_text(path)? != content {
-        return Err(config_error(
-            "Configuration changed on disk. Reload and reapply your edits.",
-        ));
+}
+
+impl ConfigWriteGuard {
+    pub fn lock(path: &Path) -> SacrumClientResult<Self> {
+        let lock = open_config_lock(path)?;
+        fs2::FileExt::lock_exclusive(&lock)
+            .map_err(|_| config_error("Could not lock configuration"))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            lock,
+        })
     }
-    write_config_atomically(path, document.to_string().as_bytes())
+
+    pub fn read(&self) -> SacrumClientResult<VertebraeConfigFile> {
+        load_config_file_at(&self.path)
+    }
+
+    pub fn save(&self, config: &VertebraeConfigFile) -> SacrumClientResult<()> {
+        let path = &self.path;
+        let content = read_config_text(path)?;
+        if config
+            .source_revision
+            .as_ref()
+            .is_some_and(|rev| *rev != config_revision(&content))
+        {
+            return Err(config_error(
+                "Configuration changed on disk. Reload and reapply your edits.",
+            ));
+        }
+
+        let previous: VertebraeConfigFile = toml::from_str(&content)
+            .map_err(|_| config_error("Configuration is not valid TOML"))?;
+        let old = toml::to_string(&previous)
+            .map_err(|_| config_error("Could not encode configuration"))?;
+        let new =
+            toml::to_string(config).map_err(|_| config_error("Could not encode configuration"))?;
+        let old = old
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|_| config_error("Could not encode configuration"))?;
+        let new = new
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|_| config_error("Could not encode configuration"))?;
+
+        let mut document = content
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|_| config_error("Configuration is not valid TOML"))?;
+        merge_config_table(document.as_table_mut(), old.as_table(), new.as_table());
+        document.remove("local_chat_acp_agents");
+        if read_config_text(path)? != content {
+            return Err(config_error(
+                "Configuration changed on disk. Reload and reapply your edits.",
+            ));
+        }
+        write_config_atomically(path, document.to_string().as_bytes())
+    }
 }
 
 fn config_error(message: &str) -> SacrumClientError {
@@ -742,37 +772,16 @@ fn write_config_atomically(path: &Path, content: &[u8]) -> SacrumClientResult<()
     result
 }
 
-/// Register a project in the global config file.
-///
-/// Inserts or updates the project entry and saves.
-pub fn register_project(name: &str, project_id: &str, path: &str) -> SacrumClientResult<()> {
-    let mut config = load_config_file()?;
-    config.projects.insert(
-        name.to_string(),
-        ProjectSection {
-            id: project_id.to_string(),
-            path: path.to_string(),
-        },
-    );
-    save_config_file(&config)
-}
-
-/// Remove a project from the global config file.
-///
-/// Returns true if the project was found and removed, false if not found.
-pub fn unregister_project(name: &str) -> SacrumClientResult<bool> {
-    let mut config = load_config_file()?;
-    let removed = config.projects.remove(name).is_some();
-    if removed {
-        save_config_file(&config)?;
-    }
-    Ok(removed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serial_test::serial;
+
+    /// Resolve against the projects in the file, as before the registry had them.
+    fn load_from(config: VertebraeConfigFile) -> SacrumClientResult<SacrumConfig> {
+        let projects = config.legacy_projects.clone();
+        SacrumConfig::load_from_config(config, || Ok(projects))
+    }
 
     #[test]
     fn test_config_creation() {
@@ -851,7 +860,7 @@ mod tests {
                 url: "http://localhost:4000".to_string(),
                 token: Some("test".to_string()),
             },
-            projects: BTreeMap::from([
+            legacy_projects: BTreeMap::from([
                 (
                     "parent".to_string(),
                     ProjectSection {
@@ -877,13 +886,13 @@ mod tests {
 
         // CWD inside child-project should match the child (longer prefix)
         let cwd = std::path::Path::new("/home/user/code/child-project/src");
-        let (name, section) = find_project_by_path(&config, cwd).unwrap();
+        let (name, section) = find_project_by_path(&config.legacy_projects, cwd).unwrap();
         assert_eq!(name, "child");
         assert_eq!(section.id, "id-child");
 
         // CWD inside parent but not child should match parent
         let cwd = std::path::Path::new("/home/user/code/other-stuff");
-        let (name, section) = find_project_by_path(&config, cwd).unwrap();
+        let (name, section) = find_project_by_path(&config.legacy_projects, cwd).unwrap();
         assert_eq!(name, "parent");
         assert_eq!(section.id, "id-parent");
     }
@@ -892,7 +901,7 @@ mod tests {
     fn test_find_project_by_path_no_match() {
         let config = VertebraeConfigFile {
             sacrum: GlobalSacrumSection::default(),
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "myproject".to_string(),
                 ProjectSection {
                     id: "id1".to_string(),
@@ -908,7 +917,7 @@ mod tests {
         };
 
         let cwd = std::path::Path::new("/tmp/unrelated");
-        let result = find_project_by_path(&config, cwd);
+        let result = find_project_by_path(&config.legacy_projects, cwd);
         assert!(result.is_err());
         assert!(
             result
@@ -922,7 +931,7 @@ mod tests {
     fn test_find_project_by_path_exact_match() {
         let config = VertebraeConfigFile {
             sacrum: GlobalSacrumSection::default(),
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "myproject".to_string(),
                 ProjectSection {
                     id: "id1".to_string(),
@@ -938,18 +947,9 @@ mod tests {
         };
 
         let cwd = std::path::Path::new("/home/user/code/myproject");
-        let (name, section) = find_project_by_path(&config, cwd).unwrap();
+        let (name, section) = find_project_by_path(&config.legacy_projects, cwd).unwrap();
         assert_eq!(name, "myproject");
         assert_eq!(section.id, "id1");
-    }
-
-    #[test]
-    fn test_load_for_project_missing_token() {
-        // This will use the real config path; if no config exists, it defaults
-        // and the token will be None, so we should get an error.
-        // We can't easily mock the filesystem, so just test the error path.
-        let result = SacrumConfig::load_for_project("nonexistent-project-xyz");
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1113,7 +1113,7 @@ models = ["kimi-k2"]
                 url: "http://localhost:4000".to_string(),
                 token: Some("sac_test123".to_string()),
             },
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "vertebrae".to_string(),
                 ProjectSection {
                     id: "bb747fd8-5395-486f-bc8b-24ccd1615e18".to_string(),
@@ -1133,8 +1133,8 @@ models = ["kimi-k2"]
 
         assert_eq!(deserialized.sacrum.url, "http://localhost:4000");
         assert_eq!(deserialized.sacrum.token.as_deref(), Some("sac_test123"));
-        assert_eq!(deserialized.projects.len(), 1);
-        let project = deserialized.projects.get("vertebrae").unwrap();
+        assert_eq!(deserialized.legacy_projects.len(), 1);
+        let project = deserialized.legacy_projects.get("vertebrae").unwrap();
         assert_eq!(project.id, "bb747fd8-5395-486f-bc8b-24ccd1615e18");
         assert_eq!(project.path, "/Users/test/code/vertebrae");
     }
@@ -1153,7 +1153,7 @@ path = "/tmp/myproject"
         let config: VertebraeConfigFile = toml::from_str(toml_str).unwrap();
         assert!(config.sacrum.token.is_none());
         assert_eq!(config.sacrum.url, "http://localhost:4000");
-        assert_eq!(config.projects.len(), 1);
+        assert_eq!(config.legacy_projects.len(), 1);
     }
 
     #[test]
@@ -1174,7 +1174,7 @@ path = "/Users/test/other"
 
         let config: VertebraeConfigFile = toml::from_str(toml_str).unwrap();
         assert_eq!(config.sacrum.token.as_deref(), Some("sac_mytoken"));
-        assert_eq!(config.projects.len(), 2);
+        assert_eq!(config.legacy_projects.len(), 2);
     }
 
     #[cfg(unix)]
@@ -1215,7 +1215,7 @@ path = "/Users/test/other"
                 url: "http://file-url:4000".to_string(),
                 token: Some("file-token".to_string()),
             },
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "testproject".to_string(),
                 ProjectSection {
                     id: "file-project-id".to_string(),
@@ -1245,7 +1245,7 @@ path = "/Users/test/other"
     fn test_load_from_config_without_env_vars_uses_file_values() {
         clear_vtb_env_vars();
         let config = config_with_cwd_project();
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "file-token");
@@ -1260,7 +1260,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_URL", "http://env-url:9999");
         }
         let config = config_with_cwd_project();
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://env-url:9999");
         assert_eq!(result.api_token, "file-token");
@@ -1276,7 +1276,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_TOKEN", "env-token");
         }
         let config = config_with_cwd_project();
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "env-token");
@@ -1292,7 +1292,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_PROJECT_ID", "env-project-id");
         }
         let config = config_with_cwd_project();
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "file-token");
@@ -1313,7 +1313,7 @@ path = "/Users/test/other"
                 url: "http://localhost:4000".to_string(),
                 token: Some("some-token".to_string()),
             },
-            projects: BTreeMap::new(),
+            legacy_projects: BTreeMap::new(),
 
             typesafe: Default::default(),
             providers: Default::default(),
@@ -1321,7 +1321,7 @@ path = "/Users/test/other"
             decision_model: Default::default(),
             source_revision: None,
         };
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.project_id, "env-project-id");
         assert_eq!(result.api_token, "some-token");
@@ -1342,7 +1342,7 @@ path = "/Users/test/other"
                 url: "http://localhost:4000".to_string(),
                 token: None,
             },
-            projects: BTreeMap::new(),
+            legacy_projects: BTreeMap::new(),
 
             typesafe: Default::default(),
             providers: Default::default(),
@@ -1350,7 +1350,7 @@ path = "/Users/test/other"
             decision_model: Default::default(),
             source_revision: None,
         };
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.api_token, "env-token");
         assert_eq!(result.project_id, "env-project-id");
@@ -1367,7 +1367,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_PROJECT_ID", "env-project-all");
         }
         let config = config_with_cwd_project();
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://env-url:8080");
         assert_eq!(result.api_token, "env-token-all");
@@ -1385,7 +1385,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_PROJECT_ID", "");
         }
         let config = config_with_cwd_project();
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "file-token");
@@ -1629,7 +1629,7 @@ path = "/Users/test/other"
                 url: "http://file-url:4000".to_string(),
                 token: Some("file-token".to_string()),
             },
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "jj-project".to_string(),
                 ProjectSection {
                     id: "jj-project-id".to_string(),
@@ -1645,7 +1645,7 @@ path = "/Users/test/other"
         };
 
         let _cwd = CurrentDirGuard::push(&subdir);
-        let result = SacrumConfig::load_from_config(config).unwrap();
+        let result = load_from(config).unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "file-token");
@@ -1662,7 +1662,7 @@ path = "/Users/test/other"
                 url: "http://file-url:4000".to_string(),
                 token: Some("file-token".to_string()),
             },
-            projects: BTreeMap::from([(
+            legacy_projects: BTreeMap::from([(
                 "myproject".to_string(),
                 ProjectSection {
                     id: "named-project-id".to_string(),
@@ -1683,7 +1683,7 @@ path = "/Users/test/other"
     fn test_load_for_project_uses_config_url_when_env_unset() {
         clear_vtb_env_vars();
         let config = config_for_named_project();
-        let result = SacrumConfig::load_for_project_from_config(config, "myproject").unwrap();
+        let result = SacrumConfig::project_from_config(&config, "named-project-id").unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "file-token");
@@ -1698,7 +1698,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_URL", "http://env-override:7777");
         }
         let config = config_for_named_project();
-        let result = SacrumConfig::load_for_project_from_config(config, "myproject").unwrap();
+        let result = SacrumConfig::project_from_config(&config, "named-project-id").unwrap();
 
         assert_eq!(result.base_url, "http://env-override:7777");
         assert_eq!(result.api_token, "file-token");
@@ -1714,7 +1714,7 @@ path = "/Users/test/other"
             std::env::set_var("VTB_URL", "");
         }
         let config = config_for_named_project();
-        let result = SacrumConfig::load_for_project_from_config(config, "myproject").unwrap();
+        let result = SacrumConfig::project_from_config(&config, "named-project-id").unwrap();
 
         assert_eq!(result.base_url, "http://file-url:4000");
         assert_eq!(result.api_token, "file-token");
@@ -1734,7 +1734,7 @@ path = "/Users/test/other"
                 url: "http://localhost:4000".to_string(),
                 token: None,
             },
-            projects: BTreeMap::new(),
+            legacy_projects: BTreeMap::new(),
 
             typesafe: Default::default(),
             providers: Default::default(),
@@ -1742,7 +1742,7 @@ path = "/Users/test/other"
             decision_model: Default::default(),
             source_revision: None,
         };
-        let result = SacrumConfig::load_from_config(config);
+        let result = load_from(config);
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
         assert!(
@@ -1776,7 +1776,7 @@ mod settings_persistence_tests {
         let stored = parse_config(&text).unwrap();
         assert_eq!(stored.sacrum.url, "https://new.example");
         assert_eq!(stored.sacrum.token.as_deref(), Some("stored-secret"));
-        assert_eq!(stored.projects["existing"].path, "/code/project");
+        assert_eq!(stored.legacy_projects["existing"].path, "/code/project");
     }
 
     #[test]
@@ -1824,7 +1824,7 @@ mod settings_persistence_tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         let mut config = parse_config("").unwrap();
-        config.projects.insert(
+        config.legacy_projects.insert(
             "first".into(),
             ProjectSection {
                 id: "id-1".into(),
@@ -1838,12 +1838,12 @@ mod settings_persistence_tests {
             .insert(ProviderId::new("custom").unwrap(), provider);
         save_config_at(&path, &config).unwrap();
         let mut saved = parse_config(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved.projects["first"].id, "id-1");
+        assert_eq!(saved.legacy_projects["first"].id, "id-1");
         assert_eq!(
             saved.providers[&ProviderId::new("custom").unwrap()].models,
             vec!["model-a"]
         );
-        saved.projects.insert(
+        saved.legacy_projects.insert(
             "second".into(),
             ProjectSection {
                 id: "id-2".into(),
@@ -1852,7 +1852,7 @@ mod settings_persistence_tests {
         );
         save_config_at(&path, &saved).unwrap();
         let saved = parse_config(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert_eq!(saved.projects.len(), 2);
+        assert_eq!(saved.legacy_projects.len(), 2);
     }
 
     #[test]

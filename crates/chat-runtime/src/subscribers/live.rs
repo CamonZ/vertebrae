@@ -26,11 +26,12 @@ struct Session {
 
 impl LiveCatalog {
     pub fn new(client: &InProcessChatRuntimeClient, store: LocalChatStore) -> Self {
+        let projects = store.project_registry();
         let store = Arc::new(store);
         let engine = Arc::new(CatalogSyncEngine::new(store.clone()));
         let subscribers = HeadlessSubscribers::new(
             Arc::new(GateSyncSubscriber::new(
-                Arc::new(crate::gate::SacrumGateAuthority),
+                Arc::new(crate::gate::SacrumGateAuthority { projects }),
                 Some(engine.clone()),
             )),
             Arc::new(TitleInferenceSubscriber::new(

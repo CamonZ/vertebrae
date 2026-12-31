@@ -27,6 +27,7 @@ use vertebrae_daemon::{
 use vertebrae_harness::HarnessFactoryConfig;
 use vertebrae_installer::daemon_control::EnrollmentCheck;
 use vertebrae_installer::{DaemonRelease, release_identity};
+use vertebrae_project_registry::ProjectRegistry;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -247,7 +248,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "vtb-daemon LocalHost booted"
     );
 
-    let capabilities = load_workflow_capabilities();
+    let projects = ProjectRegistry::in_data_dir(&data_dir);
+    let capabilities = load_workflow_capabilities(&projects);
 
     #[cfg(unix)]
     let uds_server = bind_local_uds(&data_dir, daemon_host.local_host())?;
@@ -259,7 +261,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {
         let host = Arc::clone(&daemon_host);
-        let hooks = WorkflowHostHooks::production(capabilities);
+        let hooks = WorkflowHostHooks::production(capabilities, projects);
         tokio::spawn(async move {
             if let Err(error) = run_workflow_host(host, hooks, shutdown_rx).await {
                 tracing::error!(%error, "WorkflowHost stopped with error; LocalHost remains active");
@@ -292,13 +294,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(unix)]
-fn configured_project_authorizer() -> vertebrae_chat_runtime::PathAuthorizer {
-    vertebrae_chat_runtime::PathAuthorizer::with_root_provider(Arc::new(|| {
-        vertebrae_sacrum_client::load_config_file()
+fn registered_project_authorizer(
+    projects: ProjectRegistry,
+) -> vertebrae_chat_runtime::PathAuthorizer {
+    vertebrae_chat_runtime::PathAuthorizer::with_root_provider(Arc::new(move || {
+        projects
+            .projects()
             .unwrap_or_default()
-            .projects
-            .values()
-            .map(|section| PathBuf::from(&section.path))
+            .into_values()
+            .map(|project| PathBuf::from(project.path))
             .collect()
     }))
 }
@@ -371,7 +375,7 @@ async fn bind_local_server(
         }
     }
     #[cfg(unix)]
-    let authorizer = configured_project_authorizer();
+    let authorizer = registered_project_authorizer(ProjectRegistry::in_data_dir(data_dir));
     #[cfg(not(unix))]
     let authorizer = vertebrae_chat_runtime::PathAuthorizer::default();
     let state = Arc::new(vertebrae_daemon::local_server::LocalServerState::new(
@@ -396,7 +400,7 @@ fn bind_local_uds(
     data_dir: &std::path::Path,
     local_host: &LocalHost,
 ) -> Result<vertebrae_chat_runtime::UdsChatRuntimeServer, Box<dyn std::error::Error>> {
-    let authorizer = configured_project_authorizer();
+    let authorizer = registered_project_authorizer(ProjectRegistry::in_data_dir(data_dir));
     let server = local_host.bind_uds(data_dir, authorizer)?;
     tracing::info!(
         socket_path = %server.socket_path().display(),
@@ -405,11 +409,15 @@ fn bind_local_uds(
     Ok(server)
 }
 
-fn load_workflow_capabilities() -> Arc<DaemonCapabilities> {
+fn load_workflow_capabilities(projects: &ProjectRegistry) -> Arc<DaemonCapabilities> {
     let config = vertebrae_sacrum_client::load_config_file().unwrap_or_default();
+    let projects = vertebrae_daemon::load_projects(projects).unwrap_or_else(|error| {
+        tracing::warn!(%error, "Projects not read");
+        Vec::new()
+    });
 
     build_startup_capabilities(
-        &ProjectEntry::all_in(&config),
+        &projects,
         config.typesafe.api_key,
         config.typesafe.api_key_secret,
         config.typesafe.url,
