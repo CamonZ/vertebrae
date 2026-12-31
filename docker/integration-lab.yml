@@ -1,0 +1,59 @@
+# Used by scripts/integration-lab.py on top of docker-compose.dev.yml.
+#
+# Every location has its own home volume and a network it shares only with
+# Sacrum. Variables default to empty so that `down` works without a lab.
+x-location: &location
+  image: ${VTB_LAB_IMAGE:-vtb-lab}
+  init: true
+  environment:
+    RUST_LOG: info
+
+services:
+  postgres:
+    image: public.ecr.aws/docker/library/postgres:17-alpine
+
+  sacrum:
+    environment: &sacrum-environment
+      SECRET_KEY_BASE: ${VTB_LAB_SECRET_KEY_BASE:-}
+      SACRUM_DISTRIBUTED_TICKETS: "true"
+      SACRUM_WORKSPACE_READS: "true"
+    ports: !override
+      - "127.0.0.1::4000"
+    networks: [default, builder-a, builder-b]
+
+  # The seed script arrives on stdin, so the engine needs no checkout mount.
+  seeder:
+    environment: *sacrum-environment
+    volumes: !reset []
+    entrypoint: !override ["/bin/sh", "-c", "chmod -R a+x /app/bin && /app/bin/sacrum eval \"$$(cat)\""]
+
+  builder-a:
+    <<: *location
+    hostname: builder-a
+    networks: [builder-a]
+    volumes:
+      - builder-a-home:/home/lab
+
+  builder-b:
+    <<: *location
+    hostname: builder-b
+    networks: [builder-b]
+    volumes:
+      - builder-b-home:/home/lab
+
+  # The account's command line. The builders never see its token.
+  cli:
+    image: ${VTB_LAB_IMAGE:-vtb-lab}
+    init: true
+    environment:
+      VTB_URL: http://localhost:4000
+      VTB_TOKEN: ${SEED_TOKEN:-}
+      VTB_PROJECT_ID: ${VTB_LAB_PROJECT_ID:-}
+
+networks:
+  builder-a:
+  builder-b:
+
+volumes:
+  builder-a-home:
+  builder-b-home:

@@ -15,13 +15,16 @@ if [[ $(uname -s) != Darwin ]]; then
     echo "Run this launcher on macOS." >&2
     exit 1
 fi
-context=$(docker context show)
-case "$context" in
-    colima|colima-*) ;;
-    *) echo "Select a running Colima Docker context with DOCKER_CONTEXT." >&2; exit 1 ;;
-esac
-key=$(printf '%s' "$root" | shasum -a 256 | cut -c1-16)
+hash_key() { printf '%s' "$1" | shasum -a 256 | cut -c1-16; }
+key=$(hash_key "$root")
 app_home="$root/test-output/macos-gui-home"
+short_home="/tmp/vtb-home-$key"
+# Another script can run the backend and name its URL and a separate app home
+# inside this checkout. This launcher then only manages the app and its daemon.
+if [[ -n ${VTB_GUI_BACKEND_URL:-} ]]; then
+    app_home="${VTB_GUI_APP_HOME:?Set VTB_GUI_APP_HOME with VTB_GUI_BACKEND_URL}"
+    short_home="/tmp/vtb-home-$(hash_key "$app_home")"
+fi
 unset VTB_PROJECT_ID VTB_HOST_LOGINS_CHECKOUT
 export VTB_WORKTREE_DAEMON_DIR="$app_home/daemon"
 worktree_daemon() {
@@ -31,9 +34,18 @@ export SEED_TOKEN="${SEED_TOKEN:-sac_dev-local-token}"
 # The Vite dev server port; set another to run beside a checkout holding 1420.
 port="${GUI_DEV_PORT:-1420}"
 [[ $port =~ ^[0-9]+$ ]] || { echo "GUI_DEV_PORT must be a port number." >&2; exit 2; }
-compose() {
-    docker --context "$context" compose -p "vtb-macos-$key" \
-        -f "$root/docker-compose.dev.yml" -f - "$@" <<'YAML'
+if [[ -n ${VTB_GUI_BACKEND_URL:-} ]]; then
+    compose() { echo "Backend is managed elsewhere: $VTB_GUI_BACKEND_URL" >&2; }
+    backend_url() { printf '%s' "$VTB_GUI_BACKEND_URL"; }
+else
+    context=$(docker context show)
+    case "$context" in
+        colima|colima-*) ;;
+        *) echo "Select a running Colima Docker context with DOCKER_CONTEXT." >&2; exit 1 ;;
+    esac
+    compose() {
+        docker --context "$context" compose -p "vtb-macos-$key" \
+            -f "$root/docker-compose.dev.yml" -f - "$@" <<'YAML'
 services:
   postgres:
     image: public.ecr.aws/docker/library/postgres:17-alpine
@@ -41,7 +53,13 @@ services:
     ports: !override
       - "127.0.0.1::4000"
 YAML
-}
+    }
+    backend_url() {
+        local binding
+        binding=$(compose port sacrum 4000) || return
+        printf 'http://localhost:%s' "${binding##*:}"
+    }
+fi
 
 case "$1" in
     start)
@@ -51,23 +69,22 @@ case "$1" in
         fi
         compose up -d --wait postgres sacrum
         compose run --rm -T --no-deps seeder
-        binding=$(compose port sacrum 4000)
-        address="localhost:${binding##*:}"
+        url=$(backend_url)
         config="$app_home/Library/Application Support/vertebrae"
         mkdir -p "$config"
         if [[ ! -e "$config/config.toml" ]]; then
-            (umask 077; export address; export config_path="$config/config.toml"; python3 - <<'PYTHON'
+            (umask 077; export url; export config_path="$config/config.toml"; python3 - <<'PYTHON'
 import json
 import os
 
 with open(os.environ["config_path"], "x") as config:
     config.write("[sacrum]\n")
-    config.write("url = " + json.dumps("http://" + os.environ["address"]) + "\n")
+    config.write("url = " + json.dumps(os.environ["url"]) + "\n")
     config.write("token = " + json.dumps(os.environ["SEED_TOKEN"]) + "\n")
 PYTHON
             )
         fi
-        printf 'Worktree: %s\nBackend: http://%s\n' "$root" "$address"
+        printf 'Worktree: %s\nBackend: %s\n' "$root" "$url"
         cd "$root/crates/gui"
         # Forge's backend and store live in the host home even when Tauri
         # and its subprocesses use the isolated application home.
@@ -111,11 +128,15 @@ PYTHON
         for tool in claude:CLAUDE_CODE_PATH codex:CODEX_PATH; do
             if path=$(command -v "${tool%%:*}"); then export "${tool#*:}=$path"; fi
         done
+        if [[ -n ${VTB_GUI_BACKEND_URL:-} ]]; then
+            # Codex's detached server would outlive the app home and keep the
+            # daemon's lease. An app that only observes does without Codex.
+            export CODEX_PATH="$app_home/no-codex"
+        fi
         # The scorer's socket lives under the app's data directory; reach
         # the app home through a short link so it fits the socket length limit.
-        short_home="/tmp/vtb-home-$key"
         ln -sfn "$app_home" "$short_home"
-        export HOME="$short_home" VTB_URL="http://$address" VTB_TOKEN="$SEED_TOKEN"
+        export HOME="$short_home" VTB_URL="$url" VTB_TOKEN="$SEED_TOKEN"
         # Leave CARGO_INCREMENTAL and CARGO_PROFILE_DEV_DEBUG unset by default
         # so Forge keeps local incremental compilation fast while reusing
         # [profile.dev] store units across worktrees; explicit overrides pass through.
@@ -135,11 +156,11 @@ PYTHON
         ;;
     logs) compose logs --follow --tail 80 sacrum postgres ;;
     shell)
-        binding=$(compose port sacrum 4000)
+        url=$(backend_url)
         # Match the default app's Codex home, for provider sign-in.
         export CODEX_HOME="/tmp/vtb-codex-$key"
         mkdir -p -m 700 "$CODEX_HOME"
-        export HOME="$app_home" VTB_URL="http://localhost:${binding##*:}" VTB_TOKEN="$SEED_TOKEN"
+        export HOME="$app_home" VTB_URL="$url" VTB_TOKEN="$SEED_TOKEN"
         export PATH="$root/target/debug:$HOME/.local/bin:$PATH"
         cd "$root"
         exec "${SHELL:-/bin/bash}"
