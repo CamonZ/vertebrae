@@ -25,6 +25,8 @@ interface DaemonQueryOptions<
 > {
   queryKey: (connectionId: string) => readonly unknown[];
   enabled?: boolean;
+  /** For data that no realtime event announces. */
+  refetchInterval?: (errorKind: DaemonErrorKind | null) => number | false;
   invoke: (captured: string) => Promise<TSnapshot>;
   project: (snapshot: TSnapshot) => TData;
 }
@@ -38,6 +40,8 @@ export function useDaemonQuery<
   const query = useQuery({
     queryKey: options.queryKey(identity ?? queryKeys.daemons.unresolved),
     enabled: identity !== null && (options.enabled ?? true),
+    refetchInterval: (query) =>
+      options.refetchInterval?.(daemonErrorKind(query.state.error)) ?? false,
     queryFn: async () => {
       const captured = identity;
       if (!captured) {

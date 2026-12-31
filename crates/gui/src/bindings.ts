@@ -1508,6 +1508,12 @@ async unregisterDaemon(connectionId: string, daemonId: string) : Promise<Result<
 async rotateDaemonCredentials(connectionId: string, daemonId: string) : Promise<Result<DaemonBootstrapResult, DaemonCommandError>> {
     return await localServerRpcResult("rotate_daemon_credentials", { connection_id: connectionId, daemon_id: daemonId }) as Promise<Result<DaemonBootstrapResult, DaemonCommandError>>;
 },
+async listProjectLocations(connectionId: string) : Promise<Result<ProjectLocationsSnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("list_project_locations", { connection_id: connectionId }) as Promise<Result<ProjectLocationsSnapshot, DaemonCommandError>>;
+},
+async setProjectLocation(connectionId: string, projectId: string, locationId: string, enabled: boolean) : Promise<Result<ProjectLocationMutationResult, DaemonCommandError>> {
+    return await localServerRpcResult("set_project_location", { connection_id: connectionId, project_id: projectId, location_id: locationId, enabled }) as Promise<Result<ProjectLocationMutationResult, DaemonCommandError>>;
+},
 /**
  * Quit the application.
  *
@@ -2316,7 +2322,7 @@ export type DaemonChangeType = "Created" | "Updated" | "Deleted"
  * backend/account socket from mutating the active GUI cache.
  */
 export type DaemonChangedEvent = { connection_id: string; daemon_id: string; change_type: DaemonChangeType; daemon: Daemon | null }
-export type DaemonCommandError = { kind: DaemonErrorKind; message: string }
+export type DaemonCommandError = { code: DaemonErrorKind; message: string }
 /**
  * Frontend-visible daemon UDS connection state (discriminated union).
  */
@@ -2330,7 +2336,28 @@ export type DaemonDetailSnapshot = { connection_id: string; daemon: Daemon | nul
 export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
 export type DaemonEnrollmentMetadata = { daemon_id: string; status: string; enrolled_at: string | null; credentials: DaemonCredentialMetadata[] }
 export type DaemonEnrollmentSnapshot = { connection_id: string; metadata: DaemonEnrollmentMetadata | null }
-export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "ownership_unknown" | "invalid_name" | "invalid_input" | "unknown_refusal"
+export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "ownership_unknown" | "invalid_name" | "invalid_input" | "locations_unsupported" | "unknown_refusal"
+/**
+ * Where an enabled project stands at one location.
+ *
+ * - `requested`: the location has been offline since the project was enabled there.
+ * - `provisioning`: the location is online and has yet to report its checkout.
+ * - `offline`: the location reported before, but is offline now.
+ * - `failed`: the location has no checkout that work can start from.
+ */
+export type Availability = "requested" | "provisioning" | "ready" | "offline" | "failed"
+/**
+ * An enrolled installation that projects can be enabled at.
+ */
+export type EnrolledLocation = { id: string; daemon_id: string; name: string }
+export type ProjectAtLocation = { location_id: string; state: Availability }
+/**
+ * `locations` lists where the project is enabled. It is disabled everywhere else.
+ */
+export type LocatedProject = { id: string; name: string; slug: string; locations: ProjectAtLocation[] }
+export type ProjectLocations = { locations: EnrolledLocation[]; projects: LocatedProject[] }
+export type ProjectLocationsSnapshot = { connection_id: string; project_locations: ProjectLocations }
+export type ProjectLocationMutationResult = { connection_id: string }
 export type DaemonFleetSnapshot = { connection_id: string; daemons: Daemon[] }
 /**
  * Live, ephemeral fields published by Sacrum's daemon telemetry registry.

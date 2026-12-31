@@ -5,11 +5,12 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
+use uuid::Uuid;
 use vertebrae_core::{
     ArtifactLinkMetadata, CodeRef, CreateArtifactInput, CreateTaskOptions, CreateWorkflowOptions,
-    HumanInputRejection, Level, NotificationCursor, NotificationId, NotificationPageQuery, Section,
-    SectionType, ServiceError, Step, StepKind, StepUpdate, StopRunTarget, TaskFilter,
-    TaskRunHistoryCursor, TaskRunHistoryQuery, UpdateArtifactInput, UpdateTaskOptions,
+    HumanInputRejection, Level, NotificationCursor, NotificationId, NotificationPageQuery,
+    ProjectId, Section, SectionType, ServiceError, Step, StepKind, StepUpdate, StopRunTarget,
+    TaskFilter, TaskRunHistoryCursor, TaskRunHistoryQuery, UpdateArtifactInput, UpdateTaskOptions,
     UpdateWorkflowOptions, apply_config_patch,
 };
 use vertebrae_sacrum_client::GraphqlClient;
@@ -29,7 +30,8 @@ use crate::local_server::protocol::{
     DaemonDetailSnapshotDto, DaemonEnrollmentMetadataDto, DaemonEnrollmentSnapshotDto,
     DaemonFleetSnapshotDto, DaemonMutationResultDto, DaemonNameUpdateDto, DaemonRecordSummary,
     LocalServerResult, PipelineStepDto, PipelineStepTransitionDto, PipelineSummaryDto,
-    PipelineTaskCountsDto, PipelineWorkflowDto, PipelineWorkflowTransitionDto, StopRunTargetDto,
+    PipelineTaskCountsDto, PipelineWorkflowDto, PipelineWorkflowTransitionDto,
+    ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto, StopRunTargetDto,
     UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto,
     WorkflowWithTasksDto,
 };
@@ -1237,6 +1239,9 @@ fn daemon_service_err(error: DaemonServiceError) -> ApiError {
             }
             DaemonRefusal::Other(message) => ApiError::new("unknown_refusal", message),
         },
+        unsupported @ DaemonServiceError::LocationsUnsupported => {
+            ApiError::new("locations_unsupported", unsupported.to_string())
+        }
         DaemonServiceError::InvalidName(message) => ApiError::new("invalid_name", message),
         DaemonServiceError::MalformedResponse(message) => {
             ApiError::new("malformed_response", message)
@@ -1483,6 +1488,41 @@ pub(super) async fn revoke_daemon(
         connection_id,
         daemon: daemon.into(),
     }))
+}
+
+pub(super) async fn list_project_locations(
+    state: &LocalServerState,
+    connection_id: &str,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, project_locations) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.list_project_locations().await
+        })
+        .await?;
+    Ok(LocalServerResult::ProjectLocations(
+        ProjectLocationsSnapshotDto {
+            connection_id,
+            project_locations,
+        },
+    ))
+}
+
+pub(super) async fn set_project_location(
+    state: &LocalServerState,
+    connection_id: &str,
+    project_id: ProjectId,
+    location_id: Uuid,
+    enabled: bool,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, ()) = with_daemon_connection(state, connection_id, |client| async move {
+        client
+            .set_project_location(project_id, location_id, enabled)
+            .await
+    })
+    .await?;
+    Ok(LocalServerResult::ProjectLocationMutation(
+        ProjectLocationMutationResultDto { connection_id },
+    ))
 }
 
 pub(super) async fn list_notifications(

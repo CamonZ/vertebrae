@@ -839,6 +839,18 @@ async fn dispatch_inner(
             connection_id,
             daemon_id,
         } => sacrum::rotate_daemon_credentials(state, &connection_id, &daemon_id).await,
+        LocalServerRequest::ListProjectLocations { connection_id } => {
+            sacrum::list_project_locations(state, &connection_id).await
+        }
+        LocalServerRequest::SetProjectLocation {
+            connection_id,
+            project_id,
+            location_id,
+            enabled,
+        } => {
+            sacrum::set_project_location(state, &connection_id, project_id, location_id, enabled)
+                .await
+        }
         LocalServerRequest::ListNotifications {
             after_inserted_at,
             after_id,

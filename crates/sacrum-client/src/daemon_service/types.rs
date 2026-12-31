@@ -167,6 +167,9 @@ pub enum DaemonServiceError {
     #[error("{0}")]
     Refused(DaemonRefusal),
 
+    #[error("this Sacrum does not support project locations; update it to manage them")]
+    LocationsUnsupported,
+
     #[error("invalid daemon name: {0}")]
     InvalidName(String),
 

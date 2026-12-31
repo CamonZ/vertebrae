@@ -1,4 +1,4 @@
-import type { Daemon } from "../../bindings";
+import type { Daemon, ProjectLocations } from "../../bindings";
 import { Badge } from "../../components/atoms/Badge";
 import { Button } from "../../components/atoms/Button";
 import { EmptyState } from "../../components/molecules/EmptyState";
@@ -11,6 +11,7 @@ import {
   formatDaemonHeartbeatAge,
   normalizedDaemonStatus,
 } from "../../daemons/filters";
+import { formatProjectReadiness } from "../../daemons/projectLocations";
 import { openingRow } from "../../panes/rows";
 
 function daemonLabel(daemon: Daemon): string {
@@ -37,13 +38,23 @@ function DaemonCell({
   return <>{value}</>;
 }
 
+function ProjectsCell({ known, daemonId }: { known: ProjectLocations | null; daemonId: string }) {
+  return known ? (
+    <DaemonCell value={formatProjectReadiness(known, daemonId)} emptyTitle="No projects enabled" />
+  ) : (
+    <DaemonCell value={null} emptyTitle="Projects unknown" />
+  );
+}
+
 function DaemonRow({
   daemon,
+  projectLocations,
   rowIndex,
   selected,
   onSelect,
 }: {
   daemon: Daemon;
+  projectLocations: ProjectLocations | null;
   rowIndex: number;
   selected: boolean;
   onSelect: (id: string) => void;
@@ -89,10 +100,13 @@ function DaemonRow({
             {daemonStatusLabel(daemon.status)}
           </Badge>
         </span>
-        <span className="daemon-col">
+        <span className="daemon-col" data-testid={`daemon-row-projects-${daemon.id}`}>
+          <ProjectsCell known={projectLocations} daemonId={daemon.id} />
+        </span>
+        <span className="daemon-col daemon-col-wide">
           <DaemonCell value={formatDaemonCapabilityReadiness(daemon.capabilities)} emptyWhen="Unknown" emptyTitle="Capabilities unknown" />
         </span>
-        <span className="daemon-col">
+        <span className="daemon-col daemon-col-wide">
           <DaemonCell
             value={daemon.max_concurrency == null ? null : `${String(daemon.max_concurrency)} at once`}
             emptyTitle="No concurrency limit"
@@ -121,6 +135,7 @@ export function DaemonFleetList(p: {
   totalCount: number;
   filteredDaemons: Daemon[];
   groups: DaemonGroup[];
+  projectLocations: ProjectLocations | null;
   selectedDaemonId: string | null;
   isGroupCollapsed: (status: string) => boolean;
   onToggleGroup: (status: string) => void;
@@ -174,8 +189,9 @@ export function DaemonFleetList(p: {
           <div className="daemon-list-head" aria-hidden>
             <span>Daemon</span>
             <span>Status</span>
-            <span>Capabilities</span>
-            <span>Concurrency</span>
+            <span>Projects</span>
+            <span className="daemon-col-wide">Capabilities</span>
+            <span className="daemon-col-wide">Concurrency</span>
             <span className="daemon-col-seen">Last seen</span>
           </div>
           {p.groups.map((group) => {
@@ -201,6 +217,7 @@ export function DaemonFleetList(p: {
                       <DaemonRow
                         key={daemon.id}
                         daemon={daemon}
+                        projectLocations={p.projectLocations}
                         rowIndex={p.filteredDaemons.findIndex((item) => item.id === daemon.id)}
                         selected={p.selectedDaemonId === daemon.id}
                         onSelect={p.onSelectDaemon}

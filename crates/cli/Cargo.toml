@@ -41,6 +41,7 @@ rquickjs = "0.14"
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support"] }
 serial_test = "3"
 async-trait = "0.1"
+wiremock = "0.6"
 vertebrae-core = { path = "../core", features = ["test-support"] }
 
 [[test]]

@@ -22,8 +22,8 @@
 }
 .daemon-row {
   display: grid;
-  /* name/meta · status · capabilities · concurrency · last seen */
-  grid-template-columns: minmax(0, 1fr) 120px 150px 110px 90px;
+  /* name/meta · status · projects · capabilities · concurrency · last seen */
+  grid-template-columns: minmax(0, 1fr) 120px 90px 150px 110px 90px;
   width: 100%;
   /* Cap the table so data columns stay near the name on wide windows. */
   max-width: 64rem;
@@ -106,7 +106,7 @@
 /* Column labels over the fleet, on the same grid as .daemon-row. */
 .daemon-list-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 150px 110px 90px;
+  grid-template-columns: minmax(0, 1fr) 120px 90px 150px 110px 90px;
   max-width: 64rem;
   column-gap: var(--s-3);
   padding: 0 calc(var(--s-3) + 1px) var(--s-2);
@@ -114,18 +114,17 @@
   font-weight: 500;
   color: var(--fg-faint);
 }
-@media (max-width: 980px) {
-  .daemon-row {
-    grid-template-columns: minmax(0, 1fr) 120px 90px;
-  }
-  .daemon-row > .daemon-col:not(.daemon-col-seen) {
-    display: none;
-  }
+/* The inspector narrows the list, not the window. */
+.daemons-page [data-testid="daemon-fleet-list"] {
+  container: daemon-fleet / inline-size;
+}
+@container daemon-fleet (max-width: 860px) {
+  .daemon-row,
   .daemon-list-head {
-    grid-template-columns: minmax(0, 1fr) 120px 90px;
+    grid-template-columns: minmax(0, 1fr) 90px 90px 80px;
   }
-  .daemon-list-head > span:nth-child(3),
-  .daemon-list-head > span:nth-child(4) {
+  .daemon-row > .daemon-col-wide,
+  .daemon-list-head > .daemon-col-wide {
     display: none;
   }
 }
@@ -182,4 +181,56 @@
   line-height: 1rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* Projects of a location, in the daemon inspector. */
+.daemon-project-list {
+  border-top: 1px solid var(--line);
+}
+.daemon-project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px var(--s-3);
+  min-height: 36px;
+  padding: var(--s-1h) 0;
+  border-bottom: 1px solid var(--line);
+}
+.daemon-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-content);
+  color: var(--fg);
+}
+/* A pointer target taller than the drawn track. */
+.daemon-project .app-toggle {
+  position: relative;
+}
+.daemon-project .app-toggle::after {
+  position: absolute;
+  inset: -6px;
+  content: "";
+}
+.daemon-project-note {
+  grid-column: 1 / -1;
+  font-size: var(--text-secondary);
+  color: var(--fg-mute);
+}
+.daemon-project-error {
+  color: var(--err);
+}
+.daemon-projects-hint {
+  margin-top: var(--s-2);
+  font-size: var(--text-secondary);
+  color: var(--fg-mute);
+}
+.daemon-projects-read-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+  font-size: var(--text-secondary);
+  color: var(--warn);
 }

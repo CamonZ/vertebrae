@@ -4,6 +4,7 @@ import { Badge } from "../components/atoms/Badge";
 import { Input } from "../components/atoms/Input";
 import { DaemonEnrollmentModal } from "../components/Daemons/DaemonEnrollmentModal";
 import { DaemonInspector } from "../components/Daemons/DaemonInspector";
+import { DaemonProjects } from "../components/Daemons/DaemonProjects";
 import type { DaemonLifecycleAction } from "../components/Daemons/DaemonLifecycleStatus";
 import {
   daemonRequiresReenrollment,
@@ -16,6 +17,7 @@ import {
 } from "../hooks/useDaemonDetail";
 import { useDaemonFleet } from "../hooks/useDaemonFleet";
 import { useDaemonMutations } from "../hooks/useDaemonMutations";
+import { useProjectLocations } from "../hooks/useProjectLocations";
 import { usePanelExitTransition } from "../hooks/usePanelExitTransition";
 import { useWebSocketStatus } from "../hooks/useWebSocketStatus";
 import { DaemonFleetList } from "./daemons/DaemonFleetList";
@@ -120,6 +122,7 @@ function useDaemonActions(
 
 export function DaemonsPage() {
   const fleet = useDaemonFleet();
+  const projectLocations = useProjectLocations();
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set(INITIALLY_COLLAPSED));
   const [selectedDaemonId, setSelectedDaemonId] = useState<string | null>(null);
@@ -233,6 +236,7 @@ export function DaemonsPage() {
             totalCount={fleet.daemons.length}
             filteredDaemons={filteredDaemons}
             groups={groups}
+            projectLocations={projectLocations.data}
             selectedDaemonId={selectedDaemonId}
             isGroupCollapsed={isGroupCollapsed}
             onToggleGroup={toggleGroup}
@@ -257,6 +261,9 @@ export function DaemonsPage() {
           isUnregistering={actions.daemonAction === "unregister"}
           reenrollmentRequired={enrollment.connectionId === fleet.connectionId && daemonRequiresReenrollment(enrollment.data)}
           closing={inspector.closing}
+          projects={selectedDetailDaemon && (
+            <DaemonProjects daemon={selectedDetailDaemon} read={projectLocations} />
+          )}
           onClose={closeInspector}
           onRename={actions.handleRename}
           onMaxConcurrencyChange={actions.handleMaxConcurrencyChange}

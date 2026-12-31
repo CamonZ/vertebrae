@@ -49,9 +49,9 @@ use vertebrae_chat_runtime::{
 };
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
-    Priority, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution, StepHarness,
-    StepId, StepType, Task, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage, TaskRunTrace,
-    TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
+    Priority, ProjectId, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution,
+    StepHarness, StepId, StepType, Task, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage,
+    TaskRunTrace, TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
     service::TaskLevel,
 };
 use vertebrae_review_engine::github::{
@@ -65,6 +65,7 @@ use vertebrae_review_engine::review_threads::{
     CapturedReviewAnchor, DiscussionEditRequest, MappedReviewThread, ReviewAnchorError,
     ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
 };
+use vertebrae_sacrum_client::ProjectLocations;
 use vertebrae_sacrum_realtime::RealtimeUpdate;
 use vertebrae_sacrum_realtime::client::ConnectionState;
 use vertebrae_sacrum_realtime::projections::ProjectedEvent;
@@ -569,6 +570,19 @@ pub struct DaemonBootstrapResultDto {
     pub bootstrap: DaemonBootstrapDto,
 }
 
+/// Which projects are available where, as returned by `list_project_locations`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectLocationsSnapshotDto {
+    pub connection_id: String,
+    pub project_locations: ProjectLocations,
+}
+
+/// Confirms a `set_project_location`; list again for the resulting state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectLocationMutationResultDto {
+    pub connection_id: String,
+}
+
 /// DTO for creating a Sacrum task.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct CreateTaskRequest {
@@ -1070,6 +1084,15 @@ pub enum LocalServerRequest {
     RotateDaemonCredentials {
         connection_id: String,
         daemon_id: String,
+    },
+    ListProjectLocations {
+        connection_id: String,
+    },
+    SetProjectLocation {
+        connection_id: String,
+        project_id: ProjectId,
+        location_id: Uuid,
+        enabled: bool,
     },
 
     // --- Sacrum Notifications ---
@@ -1603,6 +1626,8 @@ pub enum LocalServerResult {
     DaemonEnrollment(DaemonEnrollmentSnapshotDto),
     DaemonMutation(DaemonMutationResultDto),
     DaemonBootstrap(DaemonBootstrapResultDto),
+    ProjectLocations(ProjectLocationsSnapshotDto),
+    ProjectLocationMutation(ProjectLocationMutationResultDto),
     NotificationPage(NotificationPage),
     Notifications(Vec<Notification>),
     ChatOutput(ChatRuntimeCommandOutput),
@@ -1818,6 +1843,8 @@ fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
     types.register::<DaemonEnrollmentSnapshotDto>();
     types.register::<DaemonMutationResultDto>();
     types.register::<DaemonBootstrapResultDto>();
+    types.register::<ProjectLocationsSnapshotDto>();
+    types.register::<ProjectLocationMutationResultDto>();
     types.register::<NotificationPage>();
 }
 

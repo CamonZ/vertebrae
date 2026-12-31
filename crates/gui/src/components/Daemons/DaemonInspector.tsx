@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { paneEntry } from "../../panes/paneAttributes";
 import type { Daemon, DaemonErrorKind, DaemonNameUpdate } from "../../bindings";
 import { Badge } from "../atoms/Badge";
@@ -44,6 +44,8 @@ interface DaemonInspectorProps {
   /** The enrolled daemon has no usable refresh credential. */
   reenrollmentRequired?: boolean;
   closing?: boolean;
+  /** The projects section of an active daemon. */
+  projects?: ReactNode;
   onClose: () => void;
   onRename?: (daemonId: string, name: DaemonNameUpdate) => Promise<boolean>;
   onMaxConcurrencyChange?: (
@@ -112,6 +114,7 @@ export function DaemonInspector({
   isUnregistering = false,
   reenrollmentRequired = false,
   closing = false,
+  projects = null,
   onClose,
   onRename = async () => false,
   onMaxConcurrencyChange = async () => false,
@@ -263,6 +266,7 @@ export function DaemonInspector({
                   </Button>
                 </div>
               )}
+              {daemon.status === "active" && projects}
               <section aria-labelledby="daemon-identity-heading">
                 <h2
                   id="daemon-identity-heading"
