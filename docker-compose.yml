@@ -54,6 +54,9 @@ services:
       PHX_HOST: "localhost"
       PHX_SERVER: "true"
       PORT: "4000"
+      # Both are off by default in Sacrum; distributed_execution.feature needs them.
+      SACRUM_DISTRIBUTED_TICKETS: "true"
+      SACRUM_WORKSPACE_READS: "true"
     entrypoint: ["/bin/sh", "-c", "chmod -R a+x /app/bin && /app/bin/migrate && exec /app/bin/server"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:4000/healthz"]

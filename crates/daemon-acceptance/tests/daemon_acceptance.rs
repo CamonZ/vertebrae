@@ -71,6 +71,8 @@ pub struct DaemonWorld {
     /// Put the account token in new daemon homes, as a signed-in GUI user has.
     /// The local API needs it to reach Sacrum.
     pub daemon_has_account_token: bool,
+    /// Bind new daemon homes to their own location when they enroll.
+    pub daemon_binds_location: bool,
     pub capture_dir: PathBuf,
     pub managed_plugin_root: Option<PathBuf>,
     pub typesafe_server: Option<MockServer>,
@@ -101,6 +103,8 @@ pub struct DaemonWorld {
     pub fleet: steps::fleet::FleetState,
     /// Results of the project initialization scenarios.
     pub project_init: steps::project_init::ProjectInitState,
+    /// Installations and tickets of the distributed execution scenarios.
+    pub distributed: Option<steps::distributed_execution::Distributed>,
 }
 
 impl std::fmt::Debug for DaemonWorld {
@@ -166,6 +170,7 @@ impl DaemonWorld {
             daemon: None,
             peer_daemon: None,
             daemon_has_account_token: false,
+            daemon_binds_location: false,
             capture_dir: PathBuf::from(format!(
                 "/tmp/daemon-acc-cap-{}",
                 uuid::Uuid::new_v4().simple()
@@ -187,6 +192,7 @@ impl DaemonWorld {
 
             fleet: Default::default(),
             project_init: Default::default(),
+            distributed: None,
         }
     }
 
@@ -314,6 +320,7 @@ impl DaemonWorld {
             sacrum_url,
             daemon_id,
             enrollment_token,
+            self.daemon_binds_location,
             &config,
         )
         .await

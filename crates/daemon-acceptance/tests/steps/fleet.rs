@@ -42,7 +42,7 @@ fn unique_name(prefix: &str) -> String {
     format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
 }
 
-async fn connection_id(world: &mut DaemonWorld) -> String {
+pub(crate) async fn connection_id(world: &mut DaemonWorld) -> String {
     let request = LocalServerRequest::GetSacrumConnectionIdentity;
     let LocalServerResult::OptionalString(Some(id)) =
         ok(world.local_api.client().rpc(request).await)

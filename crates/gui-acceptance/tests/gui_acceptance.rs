@@ -5,7 +5,7 @@ pub(crate) fn id<K>(text: &str) -> vertebrae_core::Id<K> {
 }
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,6 +19,11 @@ use tokio::sync::Mutex;
 use vertebrae_core::StopRunTarget;
 use vertebrae_sacrum_client::GraphqlClient;
 use vertebrae_sacrum_client::daemon_service::{DaemonRefusal, DaemonServiceError};
+
+fn daemon_binary() -> String {
+    std::env::var("VTB_DAEMON_BINARY")
+        .unwrap_or_else(|_| "/app/target/debug/vtb-daemon".to_string())
+}
 
 #[derive(World)]
 #[world(init = Self::new)]
@@ -129,6 +134,9 @@ pub struct GuiWorld {
     pub backend_result: Option<serde_json::Value>,
 
     pub daemon_log_path: Option<PathBuf>,
+
+    /// The headless location's checkout, the only one of the project.
+    pub remote_checkout: Option<tempfile::TempDir>,
 }
 
 impl std::fmt::Debug for GuiWorld {
@@ -193,6 +201,7 @@ impl GuiWorld {
             backend_token: None,
             backend_result: None,
             daemon_log_path: None,
+            remote_checkout: None,
         }
     }
 
@@ -223,59 +232,65 @@ impl GuiWorld {
         }
     }
 
+    /// Start a daemon that serves the scenario's project from its temp folder.
     pub async fn start_daemon(&mut self) {
-        assert!(self.daemon.is_none(), "daemon already running");
-        let project_id = self
-            .project_id
-            .as_ref()
-            .expect("project_id not set — setup hook must run first")
-            .clone();
+        let checkout = self.temp_dir.clone().expect("primary project path");
+        self.create_daemon_enrollment().await;
+        self.enroll_daemon(Some(&checkout), false).await;
+        self.launch_daemon().await;
+    }
 
-        let client = self
+    /// Start the daemon that was registered through the GUI.
+    pub async fn start_standalone_daemon(&mut self) {
+        self.enroll_daemon(None, false).await;
+        self.launch_daemon().await;
+    }
+
+    pub async fn create_daemon_enrollment(&mut self) {
+        let name = format!("gui-acceptance-{}", uuid::Uuid::new_v4());
+        let bootstrap = self
             .graphql_client
             .as_ref()
             .expect("graphql_client not initialized")
-            .clone();
-        let bootstrap = client
-            .create_daemon(Some(&format!("gui-acceptance-{}", uuid::Uuid::new_v4())))
+            .create_daemon(Some(&name))
             .await
             .expect("create standalone daemon enrollment");
-        let daemon_id = bootstrap.daemon.id.clone();
-        self.daemon_id = Some(daemon_id.clone());
-        self.daemon_enrollment_token = Some(bootstrap.enrollment_token.clone());
+        self.daemon_id = Some(bootstrap.daemon.id);
+        self.daemon_enrollment_token = Some(bootstrap.enrollment_token);
+        self.daemon_name = Some(name);
+    }
+
+    /// Enroll a new daemon home with the scenario's credential. It serves the
+    /// project from `checkout`, if given, and is bound to its own location if
+    /// `bind_location` is set.
+    pub async fn enroll_daemon(&mut self, checkout: Option<&Path>, bind_location: bool) {
+        assert!(self.daemon.is_none(), "daemon already running");
+        let daemon_id = self.daemon_id.clone().expect("daemon ID not captured");
+        let enrollment_token = self
+            .daemon_enrollment_token
+            .clone()
+            .expect("daemon enrollment token not captured");
         let endpoint =
             std::env::var("VTB_URL").unwrap_or_else(|_| "http://localhost:4000".to_string());
+
         let home = PathBuf::from(format!(
             "/tmp/gui-acc-standalone-home-{}",
             uuid::Uuid::new_v4().simple()
         ));
         let config_dir = home.join(".config/vertebrae");
         std::fs::create_dir_all(&config_dir).expect("create standalone daemon home");
-        let project_path = self
-            .temp_dir
-            .as_ref()
-            .expect("primary project path not provisioned")
-            .to_string_lossy();
-        std::fs::write(
-            config_dir.join("config.toml"),
-            format!(
-                "[sacrum]\nurl = \"{endpoint}\"\n\n[projects.acceptance]\nid = \"{project_id}\"\npath = \"{project_path}\"\n"
-            ),
-        )
-        .expect("write standalone daemon config");
+        let mut config = format!("[sacrum]\nurl = \"{endpoint}\"\n");
+        if let Some(checkout) = checkout {
+            let project_id = self.project_id.as_ref().expect("project_id not set");
+            config.push_str(&format!(
+                "\n[projects.acceptance]\nid = \"{project_id}\"\npath = \"{}\"\n",
+                checkout.display()
+            ));
+        }
+        std::fs::write(config_dir.join("config.toml"), config)
+            .expect("write standalone daemon config");
 
-        let daemon_binary = std::env::var("VTB_DAEMON_BINARY")
-            .unwrap_or_else(|_| "/app/target/debug/vtb-daemon".to_string());
-        let claude_path = std::env::var("CLAUDE_CODE_PATH")
-            .unwrap_or_else(|_| "/usr/local/bin/mock-claude".to_string());
-        let mock_dir = self.mock_output_dir.clone();
-        let log_path = PathBuf::from(format!("/tmp/gui-acc-daemon-{project_id}.log"));
-        self.daemon_log_path = Some(log_path.clone());
-        let log = std::fs::File::create(&log_path).expect("create daemon log");
-        let log_dup = log.try_clone().expect("dup daemon log");
-
-        let mut enroll = Command::new(&daemon_binary);
-        enroll
+        let mut enroll = Command::new(daemon_binary())
             .args([
                 "enroll",
                 "--endpoint",
@@ -284,57 +299,72 @@ impl GuiWorld {
                 &daemon_id,
                 "--token-stdin",
             ])
+            .args(bind_location.then_some("--bind-location"))
             .env("HOME", &home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut enroll = enroll.spawn().expect("spawn standalone enrollment");
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn standalone enrollment");
         enroll
             .stdin
             .take()
             .expect("standalone enrollment stdin")
-            .write_all(bootstrap.enrollment_token.as_bytes())
+            .write_all(enrollment_token.as_bytes())
             .await
             .expect("write standalone enrollment token");
-        let enrollment_output = enroll
+        let output = enroll
             .wait_with_output()
             .await
             .expect("wait for standalone enrollment");
+        self.standalone_home = Some(home);
         assert!(
-            enrollment_output.status.success(),
+            output.status.success(),
             "standalone enrollment failed: stdout={} stderr={}",
-            String::from_utf8_lossy(&enrollment_output.stdout),
-            String::from_utf8_lossy(&enrollment_output.stderr)
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
+    }
 
-        let mut cmd = Command::new(&daemon_binary);
+    /// Start the enrolled daemon and wait until Sacrum has accepted it.
+    pub async fn launch_daemon(&mut self) {
+        let home = self.standalone_home.as_ref().expect("daemon is enrolled");
+        let log_path = PathBuf::from(format!(
+            "/tmp/gui-acc-daemon-{}.log",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let log = std::fs::File::create(&log_path).expect("create daemon log");
+        let log_dup = log.try_clone().expect("dup daemon log");
+
+        let mut command = Command::new(daemon_binary());
         // Harness capture is for the GUI's launches; daemon runs keep the
         // uncaptured mock behaviour.
-        cmd.env("HOME", &home)
+        command
+            .env("HOME", home)
             .env_remove("MOCK_CAPTURE_DIR")
-            .env("CLAUDE_CODE_PATH", claude_path)
-            .env("MOCK_OUTPUT_DIR", &mock_dir)
+            .env(
+                "CLAUDE_CODE_PATH",
+                std::env::var("CLAUDE_CODE_PATH")
+                    .unwrap_or_else(|_| "/usr/local/bin/mock-claude".to_string()),
+            )
+            .env("MOCK_OUTPUT_DIR", &self.mock_output_dir)
             .env("RUST_LOG", "info")
             .stdout(Stdio::from(log_dup))
             .stderr(Stdio::from(log))
             .kill_on_drop(true);
-
-        let child = cmd.spawn().expect("spawn vtb-daemon");
-        self.daemon = Some(child);
-        self.standalone_home = Some(home);
+        self.daemon = Some(command.spawn().expect("spawn vtb-daemon"));
+        self.daemon_log_path = Some(log_path.clone());
 
         let expected = "Standalone daemon identity registered";
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            if Instant::now() >= deadline {
-                let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
-                self.stop_daemon().await;
-                panic!("daemon did not log {expected:?} within 30s. log:\n{tail}");
-            }
-            if let Ok(text) = std::fs::read_to_string(&log_path)
-                && text.contains(expected)
-            {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            if log.contains(expected) {
                 return;
+            }
+            if Instant::now() >= deadline {
+                self.stop_daemon().await;
+                panic!("daemon did not log {expected:?} within 30s. log:\n{log}");
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -381,109 +411,6 @@ impl GuiWorld {
             if let Err(error) = client.delete_workflow(id(workflow_id)).await {
                 eprintln!("Failed to delete scenario workflow {workflow_id}: {error}");
             }
-        }
-    }
-
-    pub async fn start_standalone_daemon(&mut self) {
-        assert!(self.daemon.is_none(), "daemon already running");
-        let daemon_id = self
-            .daemon_id
-            .as_ref()
-            .expect("registered daemon ID not captured")
-            .clone();
-        let enrollment_token = self
-            .daemon_enrollment_token
-            .as_ref()
-            .expect("daemon enrollment token not captured")
-            .clone();
-        let endpoint =
-            std::env::var("VTB_URL").unwrap_or_else(|_| "http://localhost:4000".to_string());
-        let home = PathBuf::from(format!(
-            "/tmp/gui-acc-standalone-home-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let cfg_dir = home.join(".config").join("vertebrae");
-        std::fs::create_dir_all(&cfg_dir).expect("create standalone daemon home");
-        std::fs::write(
-            cfg_dir.join("config.toml"),
-            format!("[sacrum]\nurl = \"{endpoint}\"\n"),
-        )
-        .expect("write standalone daemon config");
-
-        let daemon_binary = std::env::var("VTB_DAEMON_BINARY")
-            .unwrap_or_else(|_| "/app/target/debug/vtb-daemon".to_string());
-        let mut enroll = Command::new(&daemon_binary);
-        enroll
-            .args([
-                "enroll",
-                "--endpoint",
-                &endpoint,
-                "--daemon-id",
-                &daemon_id,
-                "--token-stdin",
-            ])
-            .env("HOME", &home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut enroll = enroll.spawn().expect("spawn standalone enrollment");
-        enroll
-            .stdin
-            .take()
-            .expect("standalone enrollment stdin")
-            .write_all(enrollment_token.as_bytes())
-            .await
-            .expect("write standalone enrollment token");
-        let enrollment_output = enroll
-            .wait_with_output()
-            .await
-            .expect("wait for standalone enrollment");
-        assert!(
-            enrollment_output.status.success(),
-            "standalone enrollment failed: stdout={} stderr={}",
-            String::from_utf8_lossy(&enrollment_output.stdout),
-            String::from_utf8_lossy(&enrollment_output.stderr)
-        );
-
-        let log_path = PathBuf::from(format!(
-            "/tmp/gui-acc-standalone-{}.log",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let log = std::fs::File::create(&log_path).expect("create standalone daemon log");
-        let log_dup = log.try_clone().expect("dup standalone daemon log");
-        let mut cmd = Command::new(&daemon_binary);
-        cmd.env("HOME", &home)
-            .env_remove("MOCK_CAPTURE_DIR")
-            .env(
-                "CLAUDE_CODE_PATH",
-                std::env::var("CLAUDE_CODE_PATH").unwrap_or_default(),
-            )
-            .env(
-                "CODEX_PATH",
-                std::env::var("CODEX_PATH").unwrap_or_default(),
-            )
-            .env("MOCK_OUTPUT_DIR", &self.mock_output_dir)
-            .env("RUST_LOG", "info")
-            .stdout(Stdio::from(log_dup))
-            .stderr(Stdio::from(log))
-            .kill_on_drop(true);
-        self.daemon = Some(cmd.spawn().expect("spawn standalone daemon"));
-        self.standalone_home = Some(home);
-
-        let expected = "Standalone daemon identity registered";
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if Instant::now() >= deadline {
-                self.stop_daemon().await;
-                let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
-                panic!("daemon did not log {expected:?} within 30s. log:\n{tail}");
-            }
-            if let Ok(text) = std::fs::read_to_string(&log_path)
-                && text.contains(expected)
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
