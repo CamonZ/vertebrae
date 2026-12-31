@@ -43,6 +43,8 @@ pub fn unavailable_channel_status(
     }
 }
 
+/// Whether the master channel's `release` is newer than `current`. Master builds
+/// of a base version come after its stable release, unlike SemVer prereleases.
 pub fn is_newer_master_version(current: &semver::Version, release: &semver::Version) -> bool {
     match (master_version_key(current), master_version_key(release)) {
         (Some(current), Some(release)) => release > current,
@@ -52,7 +54,7 @@ pub fn is_newer_master_version(current: &semver::Version, release: &semver::Vers
 
 pub fn master_version_key(version: &semver::Version) -> Option<(u64, u64, u64, u64)> {
     if version.pre.is_empty() {
-        return Some((version.major, version.minor, 0, version.patch));
+        return Some((version.major, version.minor, version.patch, 0));
     }
     let mut identifiers = version.pre.as_str().split('.');
     if identifiers.next()? != "build" {
@@ -339,6 +341,37 @@ pub mod http {
                 )
             }
             Err(error) => format!("endpoint={endpoint} error={error}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_versions_are_newer_exactly_in_publication_order() {
+        let published = [
+            "0.1.0",
+            "0.1.0-build.1",
+            "0.1.0-build.9",
+            "0.1.0-build.600",
+            "0.1.5",
+            "0.1.5-build.1",
+            "0.2.0",
+            "0.2.0-build.1",
+            "1.0.0",
+        ]
+        .map(|version| semver::Version::parse(version).unwrap());
+
+        for (current_index, current) in published.iter().enumerate() {
+            for (release_index, release) in published.iter().enumerate() {
+                assert_eq!(
+                    is_newer_master_version(current, release),
+                    release_index > current_index,
+                    "{current} -> {release}"
+                );
+            }
         }
     }
 }

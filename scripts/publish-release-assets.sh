@@ -13,15 +13,6 @@ set -euo pipefail
 : "${UPDATE_BUILD:?UPDATE_BUILD is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
-legacy_format="${VTB_LEGACY_MANIFEST_FORMAT:-legacy-four}"
-case "$legacy_format" in
-  legacy-four|legacy-five) ;;
-  *)
-    echo "Unsupported legacy manifest format: $legacy_format" >&2
-    exit 1
-    ;;
-esac
-
 case "$UPDATE_CHANNEL" in
   master) release_label=edge ;;
   release) release_label=stable ;;
@@ -101,15 +92,6 @@ if [[ -z "$daemon_release" ]]; then
   echo "Missing daemon release metadata" >&2
   exit 1
 fi
-# Updaters that read the older pointers verify a new daemon with their own chat
-# protocol and storage schema, and put their old daemon back when either
-# differs. Past these versions the older pointers therefore stay on the last
-# release such an updater can verify, whose updater can continue from there.
-# See docs/update-recovery.md.
-bridge_release=false
-if [[ "$(jq -r '"\(.chat_protocol) \(.storage_schema)"' "$daemon_release")" == "3 11" ]]; then
-  bridge_release=true
-fi
 
 mkdir -p gui-assets
 copy_gui_asset() {
@@ -145,20 +127,14 @@ copy_gui_asset() {
 copy_gui_asset darwin-aarch64 "gui-$target" '*.app.tar.gz'
 source gui-assets/paths.env
 
+gui_pointer=gui-assets/gui-latest-v3.json
 bun scripts/create-gui-update-manifest.mjs \
   --version "$UPDATE_VERSION" \
   --build "$UPDATE_BUILD" \
   --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
   --darwin-aarch64-artifact "$darwin_aarch64_artifact" \
   --darwin-aarch64-signature "$darwin_aarch64_signature" \
-  --output gui-assets/gui-latest-v3.json
-gui_pointers=(gui-assets/gui-latest-v3.json)
-if [[ "$bridge_release" == true ]]; then
-  for pointer in gui-latest-v2.json gui-latest.json; do
-    cp gui-assets/gui-latest-v3.json "gui-assets/$pointer"
-    gui_pointers+=("gui-assets/$pointer")
-  done
-fi
+  --output "$gui_pointer"
 
 # The channel release is a mutable pointer to signed metadata. For master it
 # is also the artifact release; for stable it remains a separate pointer.
@@ -169,56 +145,29 @@ if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
     --notes "Signed channel metadata"
 fi
 mkdir -p manifests
-manifest_args=(
-  --channel "$UPDATE_CHANNEL"
-  --version "$UPDATE_VERSION"
-  --build "$UPDATE_BUILD"
-  --target "$target"
-  --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG"
-  --gui "$darwin_aarch64_artifact"
-  --cli "$(find "$binaries_dir" -name "vtb-$UPDATE_VERSION-*" -type f | head -1)"
-  --daemon "$(find "$binaries_dir" -name 'vtb-daemon-*' -type f | head -1)"
-  --gate "$(find "$binaries_dir" -name 'vtb-gate-*' -type f | head -1)"
-  --daemon-release "$daemon_release"
-  --scorer "$(find "$binaries_dir" -name 'vtb-scorer-*' -type f | head -1)"
-)
-bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
-  --format v2 --output "manifests/latest-v3-$target.json"
-component_pointers=("manifests/latest-v3-$target.json")
-if [[ "$bridge_release" == true ]]; then
-  cp "manifests/latest-v3-$target.json" "manifests/latest-v2-$target.json"
-  bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
-    --format "$legacy_format" --output "manifests/latest-$target.json"
-  component_pointers+=("manifests/latest-v2-$target.json" "manifests/latest-$target.json")
-fi
-
-# Keep what the older pointers still refer to on the rolling channel.
-keep_last_bridge_release() {
-  local pointer referenced
-  mkdir -p bridge
-  for pointer in "latest-v2-$target.json" "latest-$target.json" gui-latest-v2.json gui-latest.json; do
-    grep -Fxq "$pointer" <<<"$existing_assets" || continue
-    gh release download "$CHANNEL_TAG" --pattern "$pointer" --dir bridge --clobber
-    record_kept_asset "$pointer"
-    referenced="$(jq -r '(.components // .platforms)[].url | split("/") | last' "bridge/$pointer")"
-    while IFS= read -r asset_name; do
-      record_kept_asset "$asset_name"
-    done <<< "$referenced"
-  done
-}
-if [[ "$bridge_release" == false && "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  keep_last_bridge_release
-fi
+component_pointer="manifests/latest-v3-$target.json"
+bun scripts/create-release-manifest.mjs \
+  --channel "$UPDATE_CHANNEL" \
+  --version "$UPDATE_VERSION" \
+  --build "$UPDATE_BUILD" \
+  --target "$target" \
+  --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
+  --gui "$darwin_aarch64_artifact" \
+  --cli "$(find "$binaries_dir" -name "vtb-$UPDATE_VERSION-*" -type f | head -1)" \
+  --daemon "$(find "$binaries_dir" -name 'vtb-daemon-*' -type f | head -1)" \
+  --gate "$(find "$binaries_dir" -name 'vtb-gate-*' -type f | head -1)" \
+  --daemon-release "$daemon_release" \
+  --scorer "$(find "$binaries_dir" -name 'vtb-scorer-*' -type f | head -1)" \
+  --output "$component_pointer"
 
 if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
-  gh release upload "$ARTIFACT_TAG" "${component_pointers[@]}" --clobber=false
+  gh release upload "$ARTIFACT_TAG" "$component_pointer" --clobber=false
 fi
-gh release upload "$CHANNEL_TAG" "${component_pointers[@]}" --clobber
-gh release upload "$CHANNEL_TAG" "${gui_pointers[@]}" --clobber
+gh release upload "$CHANNEL_TAG" "$component_pointer" --clobber
+gh release upload "$CHANNEL_TAG" "$gui_pointer" --clobber
 if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  for manifest in "${gui_pointers[@]}" "${component_pointers[@]}"; do
-    record_kept_asset "$(basename "$manifest")"
-  done
+  record_kept_asset "$(basename "$component_pointer")"
+  record_kept_asset "$(basename "$gui_pointer")"
 fi
 
 if [[ "$UPDATE_CHANNEL" == "master" && "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then

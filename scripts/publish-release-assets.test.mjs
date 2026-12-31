@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile, cp } from "node:fs/promises";
-import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -27,7 +27,7 @@ test("publishes only macOS assets and prunes Linux assets from the rolling maste
       env: {
         GH_LOG: logPath,
         GH_ASSETS:
-          "stale-master-asset\ngui-latest.json\nlatest-aarch64-apple-darwin.json\nvtb-1.2.3-build-aarch64-apple-darwin\nlatest-x86_64-unknown-linux-gnu.json",
+          "stale-master-asset\ngui-latest-v3.json\nlatest-v3-aarch64-apple-darwin.json\nvtb-1.2.3-build-aarch64-apple-darwin\nlatest-x86_64-unknown-linux-gnu.json",
         GH_TOKEN: "test-token",
         ...signingKeys,
         ARTIFACT_TAG: "channel-master",
@@ -50,18 +50,14 @@ test("publishes only macOS assets and prunes Linux assets from the rolling maste
       "mac signature\n",
     );
 
-    const manifest = JSON.parse(await readFile(join(directory, "gui-assets/gui-latest.json"), "utf8"));
+    const manifest = JSON.parse(await readFile(join(directory, "gui-assets/gui-latest-v3.json"), "utf8"));
     assert.deepEqual(manifest.platforms, {
       "darwin-aarch64": {
         url: "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz",
         signature: "mac signature",
       },
     });
-    assert.deepEqual((await readdir(join(directory, "manifests"))).sort(), [
-      "latest-aarch64-apple-darwin.json",
-      "latest-v2-aarch64-apple-darwin.json",
-      "latest-v3-aarch64-apple-darwin.json",
-    ]);
+    assert.deepEqual(await readdir(join(directory, "manifests")), ["latest-v3-aarch64-apple-darwin.json"]);
     const componentManifest = JSON.parse(
       await readFile(
         join(directory, "manifests/latest-v3-aarch64-apple-darwin.json"),
@@ -86,10 +82,10 @@ test("publishes only macOS assets and prunes Linux assets from the rolling maste
       masterGhLog,
       /release delete-asset channel-master vtb-1\.2\.3-build-aarch64-apple-darwin --yes/,
     );
-    assert.doesNotMatch(masterGhLog, /release delete-asset channel-master gui-latest\.json --yes/);
+    assert.doesNotMatch(masterGhLog, /release delete-asset channel-master gui-latest-v3\.json --yes/);
     assert.doesNotMatch(
       masterGhLog,
-      /release delete-asset channel-master latest-aarch64-apple-darwin\.json --yes/,
+      /release delete-asset channel-master latest-v3-aarch64-apple-darwin\.json --yes/,
     );
 
     await runPublisher({
@@ -110,7 +106,7 @@ test("publishes only macOS assets and prunes Linux assets from the rolling maste
     });
 
     const stableManifest = JSON.parse(
-      await readFile(join(directory, "gui-assets/gui-latest.json"), "utf8"),
+      await readFile(join(directory, "gui-assets/gui-latest-v3.json"), "utf8"),
     );
     assert.equal(
       stableManifest.platforms["darwin-aarch64"].url,
@@ -169,7 +165,6 @@ test("publishes when the channel release already exists", async () => {
   }
 });
 
-
 function testSigningKeys() {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   return {
@@ -178,27 +173,64 @@ function testSigningKeys() {
   };
 }
 
-// The two shipped schema 1 verifiers signed the same prefix but used
-// different, fixed component lists. Keep this independent of the publisher.
-function acceptsLegacyManifest(manifest, components) {
-  if (manifest.schema !== 1 || components.some((name) => !manifest.components[name])) return false;
-  let payload = `vertebrae-manifest-v1\nschema=1\nchannel=${manifest.channel}\ngenerated_at=${manifest.generated_at}\n`;
-  for (const component of components) {
-    const artifact = manifest.components[component];
-    payload += `vertebrae-artifact-v1\ncomponent=${component}\nversion=${artifact.version}\nbuild=${artifact.build}\ntarget=${artifact.target}\nurl=${artifact.url}\nsha256=${artifact.sha256}\nsize=${artifact.size}\n`;
-  }
-  const key = createPublicKey({ key: Buffer.from(manifest.public_key, "base64"), type: "spki", format: "der" });
-  return verify(null, Buffer.from(payload), key, Buffer.from(manifest.signature, "base64"));
+const target = "aarch64-apple-darwin";
+const componentPointer = `latest-v3-${target}.json`;
+const guiPointer = "gui-latest-v3.json";
+const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+function releaseAssets(version, build = "build") {
+  const gui = `vertebrae-gui-darwin-aarch64-${version}-${build}.app.tar.gz`;
+  return [
+    ...["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"].map((name) => `${name}-${version}-${build}-${target}`),
+    `daemon-release-${version}-${build}-${target}.json`,
+    gui,
+    `${gui}.sig`,
+  ];
 }
 
-test("successive releases publish matching legacy and v2 update metadata", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-compatibility-"));
+// What a shipped v3 updater checks, written from its contract instead of the
+// publisher's code: the signed list, then every download against its entry.
+async function assertServesRelease(channel, version, publicKey) {
+  const manifest = await readJson(join(channel, componentPointer));
+  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), type: "spki", format: "der" });
+  const signed = (payload, signature) => verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64"));
+  const names = ["cli", "daemon", "daemon-release", "gate", "gui", "scorer"];
+  const entries = names.map((name) => {
+    const entry = manifest.components[name];
+    return [name, entry.version, entry.build, entry.target, entry.url, entry.sha256, entry.size, entry.signature, entry.public_key];
+  });
+
+  assert.equal(manifest.schema, 2);
+  assert.equal(manifest.public_key, publicKey);
+  assert.deepEqual(Object.keys(manifest.components).sort(), names);
+  assert.ok(signed(
+    JSON.stringify(["vertebrae-manifest-v2", 2, "master", manifest.generated_at, publicKey, entries]),
+    manifest.signature,
+  ));
+
+  for (const [name, entry] of Object.entries(manifest.components)) {
+    const bytes = await readFile(join(channel, entry.url.split("/").at(-1)));
+    assert.equal(entry.version, version);
+    assert.equal(entry.size, bytes.length);
+    assert.equal(entry.sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.ok(signed(
+      `vertebrae-artifact-v1\ncomponent=${name}\nversion=${version}\nbuild=${entry.build}\ntarget=${target}\nurl=${entry.url}\nsha256=${entry.sha256}\nsize=${entry.size}\n`,
+      entry.signature,
+    ));
+  }
+
+  const gui = await readJson(join(channel, guiPointer));
+  const { url, signature } = gui.platforms["darwin-aarch64"];
+  assert.equal(gui.version, version);
+  assert.equal(url, manifest.components.gui.url);
+  assert.equal(signature, (await readFile(join(channel, `${url.split("/").at(-1)}.sig`), "utf8")).trim());
+}
+
+async function withMasterChannel(run) {
+  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-channel-"));
   const binDirectory = join(directory, "bin");
   const releaseInput = join(directory, "release-input");
   const store = join(directory, "store");
-  const channel = join(store, "channel-master");
-  const legacyFour = ["gui", "cli", "daemon", "gate"];
-  const legacyFive = [...legacyFour, "scorer"];
   const env = {
     ...testSigningKeys(),
     GH_LOG: join(directory, "gh.log"),
@@ -208,117 +240,80 @@ test("successive releases publish matching legacy and v2 update metadata", async
     UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
     UPDATE_CHANNEL: "master",
     CHANNEL_TAG: "channel-master",
-    GITHUB_REPOSITORY: "CamonZ/vertebrae",
-    PATH: `${binDirectory}:${process.env.PATH}`,
-  };
-  try {
-    await mkdir(binDirectory);
-    await mkdir(join(directory, "scripts"));
-    await writeFakeGh(binDirectory);
-
-    for (const [version, format, reader, otherReader] of [
-      ["1.2.3", "legacy-five", legacyFive, legacyFour],
-      ["1.2.4", "", legacyFour, legacyFive],
-      ["1.2.5", "", legacyFour, legacyFive],
-    ]) {
-      await rm(releaseInput, { recursive: true, force: true });
-      await writeReleaseInputs(releaseInput, version);
-      await runPublisher({
-        cwd: directory,
-        env: { ...env, UPDATE_VERSION: version, UPDATE_BUILD: "build", VTB_LEGACY_MANIFEST_FORMAT: format },
-      });
-
-      const gui = JSON.parse(await readFile(join(channel, "gui-latest.json"), "utf8"));
-      for (const pointer of ["gui-latest-v2.json", "gui-latest-v3.json"]) {
-        assert.deepEqual(JSON.parse(await readFile(join(channel, pointer), "utf8")), gui);
-      }
-      assert.equal(gui.version, version);
-
-      const legacy = JSON.parse(await readFile(join(channel, "latest-aarch64-apple-darwin.json"), "utf8"));
-      const current = JSON.parse(await readFile(join(channel, "latest-v2-aarch64-apple-darwin.json"), "utf8"));
-      assert.equal(legacy.components.gui.url, gui.platforms["darwin-aarch64"].url);
-      assert.equal(current.components.gui.url, legacy.components.gui.url);
-      assert.equal(current.schema, 2);
-      assert.ok(current.components.scorer);
-      assert.equal(Boolean(legacy.components.scorer), format === "legacy-five");
-      assert.equal(acceptsLegacyManifest(legacy, reader), true);
-      assert.equal(acceptsLegacyManifest(legacy, otherReader), false);
-      assert.equal(acceptsLegacyManifest(current, reader), false);
-      for (const artifact of Object.values(current.components)) {
-        await readFile(join(channel, artifact.url.split("/").at(-1)));
-      }
-
-      legacy.components.cli.url += "-tampered";
-      assert.equal(acceptsLegacyManifest(legacy, reader), false);
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
-
-test("older pointers stay on the last release their updaters can verify", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-bridge-"));
-  const binDirectory = join(directory, "bin");
-  const releaseInput = join(directory, "release-input");
-  const channel = join(directory, "store/channel-master");
-  const env = {
-    ...testSigningKeys(),
-    GH_LOG: join(directory, "gh.log"),
-    GH_STORE: join(directory, "store"),
-    GH_TOKEN: "test-token",
-    ARTIFACT_TAG: "channel-master",
-    UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
-    UPDATE_CHANNEL: "master",
-    CHANNEL_TAG: "channel-master",
     UPDATE_BUILD: "build",
     GITHUB_REPOSITORY: "CamonZ/vertebrae",
     PATH: `${binDirectory}:${process.env.PATH}`,
   };
-  const publish = async (version, compatibility, fails) => {
+  const publish = async (version, { compatibility, fails, failDelete = "" } = {}) => {
     await rm(releaseInput, { recursive: true, force: true });
     await writeReleaseInputs(releaseInput, version, compatibility);
-    await runPublisher({ cwd: directory, env: { ...env, UPDATE_VERSION: version }, fails });
+    await runPublisher({
+      cwd: directory,
+      env: { ...env, UPDATE_VERSION: version, GH_FAIL_DELETE: failDelete },
+      fails,
+    });
   };
-  const target = "aarch64-apple-darwin";
+
   try {
     await mkdir(binDirectory);
     await mkdir(join(directory, "scripts"));
     await writeFakeGh(binDirectory);
-
-    await publish("1.0.0");
-    await publish("1.1.0");
-    // A client that skips every release after the bridge still goes through it.
-    await publish("1.2.0", { storage_schema: 12 });
-    await publish("1.3.0", { chat_protocol: 4, storage_schema: 13 });
-
-    for (const [pointers, version] of [
-      [[`latest-v3-${target}.json`, "gui-latest-v3.json"], "1.3.0"],
-      [[`latest-v2-${target}.json`, "gui-latest-v2.json"], "1.1.0"],
-      [[`latest-${target}.json`, "gui-latest.json"], "1.1.0"],
-    ]) {
-      const [components, gui] = await Promise.all(pointers.map((name) => readJson(join(channel, name))));
-      assert.equal(components.components.daemon.version, version);
-      assert.equal(gui.version, version);
-      for (const { url } of [...Object.values(components.components), ...Object.values(gui.platforms)]) {
-        await readFile(join(channel, url.split("/").at(-1)));
-      }
-    }
-    const released = (await readJson(join(channel, `latest-v3-${target}.json`))).components["daemon-release"];
-    const document = await readJson(join(channel, released.url.split("/").at(-1)));
-    assert.deepEqual([document.chat_protocol, document.storage_schema], [4, 13]);
-    const assets = await readdir(channel);
-    assert.ok(!assets.some((name) => /1\.[02]\.0/.test(name)), assets.join());
-
-    // Metadata of another build never reaches the channel.
-    await publish("1.4.0", { version: "1.3.0" }, /daemon release is 1\.3\.0/);
-    await publish("1.4.0", { storage_schema: 0 }, /no valid storage_schema/);
-    await publish("1.4.0", { document: 2 }, /unsupported daemon release document/);
-    assert.equal((await readJson(join(channel, `latest-v3-${target}.json`))).components.daemon.version, "1.3.0");
+    await run({ channel: join(store, "channel-master"), publicKey: env.VTB_UPDATE_PUBLIC_KEY, publish });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+test("a mixed channel converges on the current release, also after an interrupted cleanup", async () => {
+  const bridge = releaseAssets("0.1.0-build.589", "7e87cdfe");
+  const previous = releaseAssets("0.1.0-build.599", "cc097cd0");
+  const olderPointers = ["gui-latest.json", "gui-latest-v2.json", `latest-${target}.json`, `latest-v2-${target}.json`];
+  const mixed = [...bridge, ...previous, ...olderPointers, guiPointer, componentPointer];
+  const version = "0.1.0-build.600";
+  const current = [...releaseAssets(version), guiPointer, componentPointer].sort();
+
+  // Stopping at each obsolete asset covers every partial cleanup.
+  await Promise.all(["", ...bridge, ...previous, ...olderPointers].map((failDelete) =>
+    withMasterChannel(async ({ channel, publicKey, publish }) => {
+      await mkdir(channel, { recursive: true });
+      for (const name of mixed) await writeFile(join(channel, name), `old ${name}`);
+
+      if (failDelete) {
+        await publish(version, { failDelete, fails: /could not delete/ });
+        assert.ok((await readdir(channel)).includes(failDelete));
+        await assertServesRelease(channel, version, publicKey);
+      }
+
+      for (let repeat = 0; repeat < 2; repeat += 1) {
+        await publish(version);
+        assert.deepEqual((await readdir(channel)).sort(), current);
+        await assertServesRelease(channel, version, publicKey);
+      }
+    }),
+  ));
+});
+
+test("every release moves the channel whatever daemon it ships, and bad daemon metadata does not", async () => {
+  await withMasterChannel(async ({ channel, publicKey, publish }) => {
+    for (const [version, compatibility] of [
+      ["1.0.0", { chat_protocol: 3, storage_schema: 11 }],
+      ["1.1.0", { chat_protocol: 3, storage_schema: 12 }],
+      ["1.2.0", { chat_protocol: 4, storage_schema: 13 }],
+    ]) {
+      await publish(version, { compatibility });
+      await assertServesRelease(channel, version, publicKey);
+      assert.deepEqual((await readdir(channel)).sort(), [...releaseAssets(version), guiPointer, componentPointer].sort());
+
+      const document = await readJson(join(channel, `daemon-release-${version}-build-${target}.json`));
+      assert.deepEqual([document.chat_protocol, document.storage_schema], Object.values(compatibility));
+    }
+
+    // Metadata of another build never reaches the channel.
+    await publish("1.4.0", { compatibility: { version: "1.3.0" }, fails: /daemon release is 1\.3\.0/ });
+    await publish("1.4.0", { compatibility: { storage_schema: 0 }, fails: /no valid storage_schema/ });
+    await publish("1.4.0", { compatibility: { document: 2 }, fails: /unsupported daemon release document/ });
+    await assertServesRelease(channel, "1.2.0", publicKey);
+  });
 });
 
 function assertUploadsOnlyMacos(ghLog) {
@@ -346,8 +341,9 @@ async function writeFakeGh(binDirectory) {
       '        name="${upload#*#}"',
       '        cp "$file" "$release/$(basename "$name")"',
       '      done ;;',
-      '    delete-asset) rm "$release/$4" ;;',
-      '    download) cp "$release/$5" "$7/$5" ;;',
+      '    delete-asset)',
+      '      if [[ "$4" == "${GH_FAIL_DELETE:-}" ]]; then echo "could not delete $4" >&2; exit 1; fi',
+      '      rm "$release/$4" ;;',
       '    *) exit 1 ;;',
       '  esac',
       '  exit 0',
@@ -370,7 +366,6 @@ async function writeReleaseInputs(releaseInput, version = "1.2.3", compatibility
   await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz`), "mac app");
   await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz.sig`), "mac signature\n");
 
-  const target = "aarch64-apple-darwin";
   const targetDirectory = join(releaseInput, `binaries-${target}`);
   await mkdir(targetDirectory, { recursive: true });
   await writeFile(join(targetDirectory, `vtb-${version}-build-${target}`), "cli");

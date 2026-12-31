@@ -33,18 +33,6 @@ test("increments the master build counter for the current version", () => {
   );
 });
 
-test("carries the legacy master build number into the new format", () => {
-  assert.equal(
-    resolveReleaseMetadata({
-      requestedRef: "master",
-      baseVersion: "0.1.0",
-      previousMasterVersion: "0.1.18",
-      sourceSha: "0123456789abcdef",
-    }).version,
-    "0.1.0-build.19",
-  );
-});
-
 test("resets the master build counter when the base version changes", () => {
   assert.equal(
     resolveReleaseMetadata({
