@@ -127,10 +127,11 @@ describe("DaemonInspector", () => {
           os: "linux",
           daemon_version: "0.1.0",
           connection_status: "online",
-          health: "healthy",
+          health: "degraded",
           capabilities: {
             providers: { anthropic: true, openai: true },
             harnesses: { claude_code: true, codex: true },
+            tools: { git: false },
           },
         }}
         {...props}
@@ -142,8 +143,8 @@ describe("DaemonInspector", () => {
     expect(field("Operating system")).toHaveTextContent("linux");
     expect(field("Binary version")).toHaveTextContent("0.1.0");
     expect(field("Connection")).toHaveTextContent("online");
-    expect(field("Health")).toHaveTextContent("healthy");
-    expect(field("Capability readiness")).toHaveTextContent(/^4\/4 ready$/);
+    expect(field("Health")).toHaveTextContent("degraded");
+    expect(field("Capability readiness")).toHaveTextContent("4/5 ready (1 unavailable)");
   });
 
   it("fires close, re-issue, and confirmed unregister actions", async () => {

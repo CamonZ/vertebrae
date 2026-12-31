@@ -2233,7 +2233,7 @@
     "src/daemons/filters.ts": {
       "@typescript-eslint/no-redundant-type-constituents": 1,
       "@typescript-eslint/switch-exhaustiveness-check": 1,
-      "@typescript-eslint/restrict-template-expressions": 9
+      "@typescript-eslint/restrict-template-expressions": 8
     },
     "src/daemons/name.test.ts": {
       "@typescript-eslint/restrict-template-expressions": 1
