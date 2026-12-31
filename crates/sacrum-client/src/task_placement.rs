@@ -14,7 +14,7 @@ use uuid::Uuid;
 use vertebrae_core::{TaskId, TaskKey};
 
 use crate::GraphqlClient;
-use crate::capabilities::CapabilityReport;
+use crate::capabilities::{CapabilityReport, normalize_name};
 use crate::client::with_fragments;
 use crate::daemon_service::{
     DaemonServiceError, DaemonStatus, DaemonTransport, lacks_field, map_client_error,
@@ -369,7 +369,7 @@ impl PlacementChange {
 fn normalize_requirements(requirements: &[String]) -> Result<Vec<String>, DaemonServiceError> {
     let mut normalized: Vec<String> = Vec::with_capacity(requirements.len());
     for requirement in requirements {
-        let requirement = requirement.trim().to_lowercase();
+        let requirement = normalize_name(requirement);
         if requirement.is_empty() {
             return Err(DaemonServiceError::InvalidInput {
                 field: "placement requirement",
