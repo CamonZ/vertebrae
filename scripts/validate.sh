@@ -178,6 +178,7 @@ run_formal() {
   bash scripts/check-history-window.sh
   bash scripts/check-gui-chat-tla.sh
   bash scripts/check-project-cache-tla.sh
+  bash scripts/check-registration-retry-tla.sh
   bash scripts/check-turn-delivery-tla.sh
   python3 verification/updater/check.py
   bash scripts/check-host-ownership.sh

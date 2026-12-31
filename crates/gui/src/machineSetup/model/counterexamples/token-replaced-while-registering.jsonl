@@ -1,0 +1,6 @@
+{"state":{"saved":1,"enrolled":0}}
+{"action":"Attempt","state":{"saved":1,"enrolled":0,"connect":"idle","register":"running","view":"missing","tries":1,"needless":false}}
+{"action":"Connect","params":[2],"state":{"saved":1,"enrolled":0,"connect":"saving","register":"running","view":"missing","tries":1,"needless":false}}
+{"action":"Save","state":{"saved":2,"enrolled":0,"connect":"checking","register":"running","view":"missing","tries":0,"needless":false}}
+{"action":"Check","state":{"saved":2,"enrolled":0,"connect":"idle","register":"running","view":"missing","tries":0,"needless":false}}
+{"action":"Accept","state":{"saved":2,"enrolled":1,"connect":"idle","register":"idle","view":"ready","tries":0,"needless":false}}

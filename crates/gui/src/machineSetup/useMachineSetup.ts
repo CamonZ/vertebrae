@@ -5,6 +5,7 @@ import {
   events,
   type InstallSelection,
   type LocalBackendProgressEvent,
+  type LocalDaemonStatus,
   type RuntimeKind,
 } from "../bindings";
 import { errorMessage, unwrapCommand } from "../query/commandResult";
@@ -102,6 +103,8 @@ function useLocalBackendProgress(listening: boolean) {
 function useBackendSetup() {
   const client = useQueryClient();
   const [adoptionPrompt, setAdoptionPrompt] = useState<string | null>(null);
+  const [credentialRevision, setCredentialRevision] = useState(0);
+  const savedToken = useRef<string | null>(null);
 
   const refreshBackend = () => Promise.all([
     client.invalidateQueries({ queryKey: keys.backend }),
@@ -111,6 +114,14 @@ function useBackendSetup() {
   // Another account can own the same URL. The old answer stays until the new one
   // arrives, because a pending check would unmount the page that asked.
   const recheckRegistration = () => client.invalidateQueries({ queryKey: keys.daemon, exact: true });
+
+  // A blank token keeps the saved one.
+  const noteSavedToken = (token: string) => {
+    if (token === "" || token === savedToken.current) return;
+
+    savedToken.current = token;
+    setCredentialRevision((revision) => revision + 1);
+  };
 
   const startLocal = useMutation({
     mutationFn: ({ runtime, adopt }: { runtime: RuntimeKind; adopt: boolean }) =>
@@ -122,6 +133,7 @@ function useBackendSetup() {
       }
 
       setAdoptionPrompt(null);
+      savedToken.current = null;
       await refreshBackend();
       await recheckRegistration();
     },
@@ -130,7 +142,8 @@ function useBackendSetup() {
   const connect = useMutation({
     mutationFn: ({ url, token }: { url: string; token: string }) =>
       unwrapCommand(commands.saveSacrumSettings(url, token)),
-    onSuccess: async (status) => {
+    onSuccess: async (status, { token }) => {
+      noteSavedToken(token);
       client.setQueryData(keys.backend, status);
       await recheckRegistration();
     },
@@ -145,6 +158,8 @@ function useBackendSetup() {
     reset: resetBoth,
     retry: () => { resetBoth(); void refreshBackend(); },
     adoptionPrompt,
+    credentialRevision,
+    recheckRegistration,
     progress,
     localActivity: toActivity(startLocal),
     connectActivity: toActivity(connect),
@@ -166,7 +181,7 @@ function useMutationActivity(mutationKey: readonly string[]): Activity {
   return latest ? toActivity({ isPending: latest.status === "pending", error: latest.error }) : IDLE;
 }
 
-function useRunOnce(target: string | null, mutationKey: readonly string[], run: () => void) {
+function useRunOnce(target: string | null, mutationKey: readonly string[], run: () => void, held = false) {
   const attempted = useRef<string | null>(null);
   const latestRun = useRef(run);
   const running = useIsMutating({ mutationKey }) > 0;
@@ -175,20 +190,25 @@ function useRunOnce(target: string | null, mutationKey: readonly string[], run: 
 
   useEffect(() => {
     if (!target) attempted.current = null;
-    if (!target || running || attempted.current === target) return;
+    if (!target || held || running || attempted.current === target) return;
 
     attempted.current = target;
     latestRun.current();
-  }, [target, running]);
+  }, [target, held, running]);
 }
 
-function useAutomaticSteps(snapshot: MachineSnapshot, steps: {
+function useAutomaticSteps(snapshot: MachineSnapshot, backend: BackendSetup, steps: {
   installTools: (tools: ToolKey[]) => void; register: () => void; startService: () => void;
 }) {
   const missing = snapshot.tools.status === "ok" ? missingTools(snapshot.tools.data) : [];
 
   useRunOnce(missing.length > 0 ? missing.join(",") : null, INSTALL_KEY, () => { steps.installTools(missing); });
-  useRunOnce(registrationTarget(snapshot), REGISTER_KEY, steps.register);
+
+  // Until a connection finishes rechecking, the daemon status describes the previous credential.
+  const url = registrationTarget(snapshot);
+  const registration = url && `${String(backend.credentialRevision)} ${url}`;
+  useRunOnce(registration, REGISTER_KEY, steps.register, backend.connectActivity.status === "working");
+
   useRunOnce(serviceTarget(snapshot), SERVICE_KEY, steps.startService);
 }
 
@@ -209,11 +229,14 @@ export function useMachineSetup() {
     onError: refreshTools,
   });
 
-  const registerDaemon = useMutation({
+  const registerDaemon = useMutation<LocalDaemonStatus, Error, number>({
     mutationKey: REGISTER_KEY,
     mutationFn: () => unwrapCommand(commands.registerLocalDaemon()),
-    onSuccess: async (status) => {
-      client.setQueryData(keys.daemon, status);
+    onSuccess: async (status, sentRevision) => {
+      // A token saved in the meantime can belong to another account.
+      if (sentRevision === backendSetup.credentialRevision) client.setQueryData(keys.daemon, status);
+      else await backendSetup.recheckRegistration();
+
       await refreshTools();
     },
   });
@@ -237,14 +260,16 @@ export function useMachineSetup() {
     assets: toProbe(assets),
   };
 
+  const register = () => { registerDaemon.mutate(backendSetup.credentialRevision); };
+
   const installMissing = () => {
     const missing = tools.data ? missingTools(tools.data) : [];
     if (missing.length > 0) installTools.mutate(selectionOf(missing));
   };
 
-  useAutomaticSteps(snapshot, {
+  useAutomaticSteps(snapshot, backendSetup, {
     installTools: (missing) => { installTools.mutate(selectionOf(missing)); },
-    register: () => { registerDaemon.mutate(); },
+    register,
     startService: () => { startService.mutate(); },
   });
 
@@ -265,7 +290,7 @@ export function useMachineSetup() {
     },
     backend: backendSetup,
     daemon: {
-      register: () => { registerDaemon.mutate(); },
+      register,
       startService: () => { startService.mutate(); },
       retry: () => { void daemon.refetch(); },
       activity: registerActivity.status === "idle" ? serviceActivity : registerActivity,

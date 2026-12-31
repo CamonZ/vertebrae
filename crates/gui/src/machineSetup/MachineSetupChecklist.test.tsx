@@ -212,6 +212,25 @@ describe("MachineSetupChecklist", () => {
     expect(machine.registerCalls()).toBe(2);
   });
 
+  it("registers on its own after a failure once a new token is saved for the same backend", async () => {
+    const machine = createFakeMachine({
+      ...readyMachine(),
+      daemon: { endpoint: null, registrationError: "The backend rejected the API token" },
+    });
+    world.machine = machine;
+    await renderChecklist();
+    await waitFor(() => { expect(rowState("daemon")).toHaveTextContent("Failed"); });
+
+    const backend = within(row("backend"));
+    await userEvent.click(backend.getByRole("button", { expanded: false }));
+    machine.state.daemon.registrationError = null;
+    await userEvent.type(backend.getByLabelText("API token"), "corrected");
+    await userEvent.click(backend.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => { expect(rowState("daemon")).toHaveTextContent("Ready"); });
+    expect(machine.registerCalls()).toBe(2);
+  });
+
   it("registers again for each account that signs in to the same backend", async () => {
     const machine = createFakeMachine(readyMachine());
     world.machine = machine;
