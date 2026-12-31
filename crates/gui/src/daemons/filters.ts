@@ -186,23 +186,30 @@ export function formatDaemonHeartbeatAge(
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-/** Summarize only boolean capability entries supplied by Sacrum. */
-export function formatDaemonCapabilityReadiness(capabilities: unknown): string {
-  if (!capabilities || typeof capabilities !== "object") return "Unknown";
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
-  const groups = ["providers", "harnesses"];
-  const values = groups.flatMap((group) => {
-    const entries = (capabilities as Record<string, unknown>)[group];
-    if (!entries || typeof entries !== "object") return [];
-    return Object.values(entries as Record<string, unknown>);
-  });
-  const known = values.filter(
-    (value): value is boolean => typeof value === "boolean"
-  );
-  if (known.length === 0) return "Unknown";
-  const ready = known.filter(Boolean).length;
-  const unavailable = known.length - ready;
-  return unavailable === 0
-    ? `${ready}/${known.length} ready`
-    : `${ready}/${known.length} ready (${unavailable} unavailable)`;
+/**
+ * Counts the entries of every reported group, as Sacrum does when it derives
+ * daemon health, so only a healthy report reads as fully ready.
+ */
+export function formatDaemonCapabilityReadiness(capabilities: unknown): string {
+  if (!isRecord(capabilities)) return "Unknown";
+
+  const entries = Object.values(capabilities)
+    .filter(isRecord)
+    .flatMap((group) => Object.values(group));
+  const ready = entries.filter((entry) => entry === true).length;
+  const unavailable = entries.filter((entry) => entry === false).length;
+  const unknown = entries.length - ready - unavailable;
+  if (unknown === entries.length) return "Unknown";
+
+  const shortfalls = [
+    unavailable > 0 && `${unavailable} unavailable`,
+    unknown > 0 && `${unknown} unknown`,
+  ].filter(Boolean);
+  const summary = `${ready}/${entries.length} ready`;
+  return shortfalls.length === 0
+    ? summary
+    : `${summary} (${shortfalls.join(", ")})`;
 }

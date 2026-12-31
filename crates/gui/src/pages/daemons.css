@@ -23,7 +23,7 @@
 .daemon-row {
   display: grid;
   /* name/meta · status · projects · capabilities · concurrency · last seen */
-  grid-template-columns: minmax(0, 1fr) 120px 90px 150px 110px 90px;
+  grid-template-columns: minmax(0, 1fr) 120px 90px 170px 110px 90px;
   width: 100%;
   /* Cap the table so data columns stay near the name on wide windows. */
   max-width: 64rem;
@@ -106,7 +106,7 @@
 /* Column labels over the fleet, on the same grid as .daemon-row. */
 .daemon-list-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 90px 150px 110px 90px;
+  grid-template-columns: minmax(0, 1fr) 120px 90px 170px 110px 90px;
   max-width: 64rem;
   column-gap: var(--s-3);
   padding: 0 calc(var(--s-3) + 1px) var(--s-2);
