@@ -31,13 +31,16 @@ use crate::renewal::{
 };
 use crate::reviews::ReviewService;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
+use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, WorkspaceReader};
 
 mod projects;
+mod reads;
 
 use projects::{
     CheckoutObservations, LocalProject, MembershipFetch, forget_project, handle_reply,
     reconcile_projects, report_checkout, sync_projects,
 };
+use reads::{PendingReads, begin_read, cancel_read, confirm_read, finish_read};
 
 const PROJECT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -279,6 +282,8 @@ pub struct DaemonConfig {
     pub workflow_observer: Option<Arc<dyn Fn(WorkflowHostEvent) + Send + Sync>>,
     /// What `vtb::reviews` calls: the service local clients use too.
     pub reviews: Option<Arc<ReviewService>>,
+    /// Answers reads from other machines; without it none are offered.
+    pub workspace_reader: Option<Arc<WorkspaceReader>>,
     pub load_projects: ProjectLoader,
 }
 
@@ -300,6 +305,7 @@ impl DaemonConfig {
             reenrollment: ReenrollmentSignal::default(),
             workflow_observer: None,
             reviews: None,
+            workspace_reader: None,
             load_projects: Arc::new(|| Ok(Vec::new())),
         }
     }
@@ -312,6 +318,19 @@ impl DaemonConfig {
     pub fn with_reviews(mut self, reviews: Option<Arc<ReviewService>>) -> Self {
         self.reviews = reviews;
         self
+    }
+
+    pub fn with_workspace_reader(mut self, reader: Option<Arc<WorkspaceReader>>) -> Self {
+        self.workspace_reader = reader;
+        self
+    }
+
+    fn join_payload(&self) -> serde_json::Value {
+        if self.workspace_reader.is_some() {
+            serde_json::json!({ "workspace_read_version": WORKSPACE_READ_VERSION })
+        } else {
+            serde_json::json!({})
+        }
     }
 
     pub fn with_workflow_observer(
@@ -346,6 +365,11 @@ pub enum DaemonMessage {
     CheckoutObserved {
         membership: Membership,
         observation: Observation,
+    },
+    /// A read asked for by another machine is done.
+    WorkspaceRead {
+        id: uuid::Uuid,
+        answer: Box<WorkspaceReadAnswer>,
     },
     ConnectionLost,
     Reconnected(Box<PhoenixSocket>),
@@ -433,6 +457,7 @@ pub struct DaemonState {
     projects: HashMap<String, LocalProject>,
     memberships: MembershipFetch,
     checkouts: CheckoutObservations,
+    reads: PendingReads,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
     reconnect_handle: Option<tokio::task::JoinHandle<()>>,
     telemetry_handle: Option<tokio::task::JoinHandle<()>>,
@@ -464,7 +489,7 @@ impl Actor for DaemonSupervisor {
         );
         let socket = connect_initial_socket(&mut args).await?;
         let join_ref = socket
-            .join_daemon(&args.identity.daemon_id)
+            .join_daemon(&args.identity.daemon_id, args.join_payload())
             .await
             .map_err(|e| format!("Failed to register daemon identity: {e}"))?;
         let reader = socket
@@ -503,6 +528,7 @@ impl Actor for DaemonSupervisor {
             projects: HashMap::new(),
             memberships: MembershipFetch::default(),
             checkouts: CheckoutObservations::default(),
+            reads: PendingReads::default(),
             reader_handle: Some(reader_handle),
             reconnect_handle: None,
             telemetry_handle: None,
@@ -531,25 +557,21 @@ impl Actor for DaemonSupervisor {
         message: Self::Msg,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        match message {
+        let event = match message {
             DaemonMessage::CheckoutObserved {
                 membership,
                 observation,
-            } => {
-                if let Some(event) = report_checkout(&membership, observation, state).await {
-                    self.drive(event, None, &myself, state).await;
-                }
-            }
+            } => report_checkout(&membership, observation, state).await,
+            DaemonMessage::WorkspaceRead { id, answer } => finish_read(id, &answer, state).await,
             DaemonMessage::Reconnected(new_socket) => {
                 self.handle_reconnected(*new_socket, &myself, state).await?;
+                None
             }
             DaemonMessage::ChannelMessage(msg) => {
                 if msg.event == "run_step" {
                     sync_projects(&myself, state).await;
                 }
-                if let Some(event) = self.classify_and_route(msg, &myself, state) {
-                    self.drive(event, None, &myself, state).await;
-                }
+                self.classify_and_route(msg, &myself, state).await
             }
             DaemonMessage::CredentialRenewed(identity) => {
                 let event = DaemonEvent::CredentialRenewed {
@@ -557,6 +579,7 @@ impl Actor for DaemonSupervisor {
                     access_token: identity.access_token.clone(),
                 };
                 self.drive(event, Some(identity), &myself, state).await;
+                None
             }
             DaemonMessage::ConnectionLost
             | DaemonMessage::ReconnectFailed(_)
@@ -564,11 +587,10 @@ impl Actor for DaemonSupervisor {
             | DaemonMessage::CredentialCheckComplete
             | DaemonMessage::ReenrollmentRequired(_)
             | DaemonMessage::PublishHeartbeat
-            | DaemonMessage::Shutdown => {
-                if let Some(event) = map_simple_daemon_event(message, state) {
-                    self.drive(event, None, &myself, state).await;
-                }
-            }
+            | DaemonMessage::Shutdown => map_simple_daemon_event(message, state),
+        };
+        if let Some(event) = event {
+            self.drive(event, None, &myself, state).await;
         }
         Ok(())
     }
@@ -665,6 +687,7 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         DaemonMessage::PublishHeartbeat => Some(DaemonEvent::PublishHeartbeat),
         DaemonMessage::Shutdown => Some(DaemonEvent::Shutdown),
         DaemonMessage::CheckoutObserved { .. }
+        | DaemonMessage::WorkspaceRead { .. }
         | DaemonMessage::ChannelMessage(_)
         | DaemonMessage::Reconnected(_)
         | DaemonMessage::CredentialRenewed(_) => None,
@@ -767,7 +790,7 @@ impl DaemonSupervisor {
         myself.stop(Some("shutdown requested".to_string()));
     }
 
-    fn classify_and_route(
+    async fn classify_and_route(
         &self,
         msg: PhoenixMessage,
         myself: &ActorRef<DaemonMessage>,
@@ -776,6 +799,9 @@ impl DaemonSupervisor {
         // Only while joining can a reply be the join's: a request Sacrum
         // refuses later does not mean the channel is lost.
         if msg.event == "phx_reply" && state.model.join_ref().is_none() {
+            if let Some(event) = confirm_read(&msg, myself, state).await {
+                return event;
+            }
             handle_reply(&msg, myself, state);
             return None;
         }
@@ -795,6 +821,11 @@ impl DaemonSupervisor {
                 } else {
                     tracing::warn!("No local supervisor for daemon project {project_id}");
                 }
+                None
+            }
+            ChannelAction::BeginWorkspaceRead => begin_read(&msg.payload, state).await,
+            ChannelAction::CancelWorkspaceRead => {
+                cancel_read(&msg.payload, state);
                 None
             }
             ChannelAction::NonProjectTopic => {
@@ -836,6 +867,7 @@ impl DaemonSupervisor {
             abort_handle(&mut state.reconnect_handle);
         }
         abort_handle(&mut state.reader_handle);
+        state.reads.clear();
         let _ = tokio::time::timeout(Duration::from_secs(5), state.socket.close()).await;
         tracing::warn!("Connection lost, starting reconnection with exponential backoff");
         let base_url = state.config.base_url.clone();
@@ -853,6 +885,8 @@ impl DaemonSupervisor {
         state: &mut DaemonState,
     ) -> Result<(), ActorProcessingErr> {
         state.reconnect_handle = None;
+        // A read that arrived just before the connection was lost.
+        state.reads.clear();
         state.socket = new_socket;
         let reader = state
             .socket
@@ -862,7 +896,10 @@ impl DaemonSupervisor {
         state.reader_handle = Some(tokio::spawn(Self::ws_reader_pump(reader, myself.clone())));
         match state
             .socket
-            .join_daemon(&state.config.identity.daemon_id)
+            .join_daemon(
+                &state.config.identity.daemon_id,
+                state.config.join_payload(),
+            )
             .await
         {
             Ok(join_ref) => {

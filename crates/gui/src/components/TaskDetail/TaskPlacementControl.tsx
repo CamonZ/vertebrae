@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import type { Task, TaskPlacement } from "../../bindings";
 import { useTaskPlacements } from "../../hooks/useTaskPlacements";
+import { TaskWorkLink } from "../Daemons/TaskWorkLink";
 import { Button } from "../atoms/Button";
 import { AssignLocationsDialog } from "./AssignLocationsDialog";
-import { eligibilityOf, requestedLabel, resolvedLabel } from "./placement";
+import { eligibilityOf, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
 import { chipClassName } from "./taskProperties";
 import { ChipFace } from "./TaskPropertyRow";
 
@@ -51,17 +52,20 @@ export function TaskPlacementControl({ task, subtasks, allTasks }: TaskPlacement
 
   return (
     <div className="-mx-2" data-testid="task-placement">
-      <button
-        ref={trigger}
-        type="button"
-        className={chipClassName(false)}
-        title="Assign locations"
-        aria-label={`Location: ${label}`}
-        aria-haspopup="dialog"
-        onClick={() => { setAssigning(true); }}
-      >
-        <ChipFace icon={<LocationIcon />} chip={{ text: label }} />
-      </button>
+      <div className="flex flex-wrap items-center">
+        <button
+          ref={trigger}
+          type="button"
+          className={chipClassName(false)}
+          title="Assign locations"
+          aria-label={`Location: ${label}`}
+          aria-haspopup="dialog"
+          onClick={() => { setAssigning(true); }}
+        >
+          <ChipFace icon={<LocationIcon />} chip={{ text: label }} />
+        </button>
+        <TaskWorkLink locationId={resolvedLocationId(placement)} projectId={task.project_id} taskId={task.id} />
+      </div>
 
       {eligibility.state === "blocked" && !task.completed_at && (
         <p className="px-2 text-secondary text-[var(--color-warn)]">{eligibility.text}</p>

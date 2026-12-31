@@ -252,6 +252,19 @@ pub const TASK_CHECKOUTS: &str = r#"
     }
 "#;
 
+/// Which project a task belongs to, and where its work is checked out.
+pub const GET_TASK_WORKSPACE: &str = r#"
+    query GetTaskWorkspace($id: Uuid4!) {
+        task(id: $id) {
+            project_id
+            workspace {
+                daemon_id
+                worktree_path
+            }
+        }
+    }
+"#;
+
 /// Placement requirements, and whether the project enforces them.
 pub const GET_TASK_PLACEMENT_REQUIREMENTS: &str = r#"
     query GetTaskPlacementRequirements($id: Uuid4!) {

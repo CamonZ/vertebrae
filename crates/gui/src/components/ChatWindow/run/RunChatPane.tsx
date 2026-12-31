@@ -30,6 +30,7 @@ import { formatDurationMs } from "../../../utils/formatDuration";
 import { resolveHumanInputGate } from "../../../utils/humanInputGate";
 import type { HumanInputGateContext } from "../../../utils/humanInputGate";
 import { isActiveRunStatus, runStatusLabel } from "../../../utils/runState";
+import { TaskWorkLink } from "../../Daemons/TaskWorkLink";
 import { formatEntityId, IdentityBadge } from "../../shared/EntityId";
 import { IdChip } from "../../shared/HearthPrimitives";
 import { EventLog, RunConversation, runToThreads } from "../../thread";
@@ -357,6 +358,7 @@ function RunContent({
                 on {location.label}
               </span>
             )}
+            <TaskWorkLink locationId={run?.actual_location_id} projectId={scope?.project_id} taskId={taskId} />
             <RunArtifactsMenu runId={runId} scope={scope} />
             {rollups.totalWallTimeMs > 0 && (
               <span>{formatDurationMs(rollups.totalWallTimeMs)}</span>

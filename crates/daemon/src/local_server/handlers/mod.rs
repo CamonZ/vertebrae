@@ -867,6 +867,11 @@ async fn dispatch_inner(
             task_ids,
             change,
         } => sacrum::place_tasks(state, &connection_id, &task_ids, &change).await,
+        LocalServerRequest::ReadRemoteWorkspace {
+            connection_id,
+            target,
+            operation,
+        } => sacrum::read_remote_workspace(state, &connection_id, target, operation).await,
         LocalServerRequest::ListNotifications {
             after_inserted_at,
             after_id,

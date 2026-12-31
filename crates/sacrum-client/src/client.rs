@@ -61,6 +61,8 @@ pub struct GraphqlClient {
     endpoint: String,
     pub(crate) project_id: String,
     connection_identity: String,
+    base_url: String,
+    api_token: String,
     /// Replaces the constructor's bearer token on every request when set.
     shared_token: Option<SharedBearerToken>,
     recovery: Option<std::sync::Arc<dyn DaemonCredentialRecovery>>,
@@ -158,6 +160,8 @@ impl GraphqlClient {
             endpoint,
             project_id: config.project_id,
             connection_identity,
+            base_url: config.base_url,
+            api_token: config.api_token,
             shared_token: None,
             recovery: None,
         }
@@ -215,6 +219,14 @@ impl GraphqlClient {
 
     pub fn connection_identity(&self) -> &str {
         &self.connection_identity
+    }
+
+    /// The base URL and API token of an account client, to open a socket on the
+    /// same connection. A daemon's client renews its token, so it has none.
+    pub fn account_credential(&self) -> Option<(&str, &str)> {
+        self.shared_token
+            .is_none()
+            .then_some((self.base_url.as_str(), self.api_token.as_str()))
     }
 
     async fn send_with_recovery(

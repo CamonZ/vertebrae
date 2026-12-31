@@ -66,19 +66,7 @@ fn resolve_endpoint_in(
         }
         ComparisonEndpoint::Ref(name) => resolve_commit_in(repo, name),
         ComparisonEndpoint::Worktree(path) => {
-            // Refuse removed/pruned/foreign paths rather than using a different repository.
-            let canonical = Path::new(path)
-                .canonicalize()
-                .map_err(|error| GitError::Failed(error.to_string()))?;
-            let known = git::worktree_roots(repo)?
-                .into_iter()
-                .any(|candidate| candidate.canonicalize().ok().as_ref() == Some(&canonical));
-
-            if !known || !Path::new(path).is_dir() {
-                return Err(GitError::Failed("Linked worktree is unavailable".into()));
-            }
-
-            resolve_commit(Path::new(path), "HEAD")
+            resolve_commit(&git::registered_worktree(repo, Path::new(path))?, "HEAD")
         }
     }
 }

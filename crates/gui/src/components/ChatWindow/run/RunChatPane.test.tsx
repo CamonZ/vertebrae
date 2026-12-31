@@ -1,7 +1,8 @@
+import { MemoryRouter } from "react-router-dom";
 import { EMPTY_WORKSPACE } from "../../../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createMockStepExecution, createMockTask, createMockTaskRun } from "../../../test/test-utils";
+import { createMockStepExecution, createMockTask, createMockTaskRun, testProjectScope } from "../../../test/test-utils";
 import type { Thread } from "../../thread/types";
 import { useChatStore, type RunChatPane } from "../../../stores/chatStore";
 import { RunPaneWindow } from "./RunChatPane";
@@ -60,7 +61,7 @@ const renderPane = (overrides: Partial<RunChatPane> = {}) => {
     focusPane: vi.fn(), closePane: vi.fn(), unsplitPanes: vi.fn(), closeChatPanel: vi.fn(),
     toggleHistorySelector: vi.fn(() => true), toggleMaximized: vi.fn(), splitWithFreshSession: vi.fn(async () => true),
   };
-  return { props, ...render(<RunPaneWindow {...props} />) };
+  return { props, ...render(<RunPaneWindow {...props} />, { wrapper: MemoryRouter }) };
 };
 
 describe("RunPaneWindow", () => {
@@ -111,6 +112,18 @@ describe("RunPaneWindow", () => {
       .toEqual(["build", "build · Retry"]);
     expect(container.querySelector('[data-thread-id="first"] .thread-head.sel')).toBeInTheDocument();
     expect(mocks.older).toHaveBeenCalledOnce();
+  });
+
+  it("links to the task's work at the location that ran it, and not before one is known", () => {
+    const { unmount } = renderPane({ scope: testProjectScope });
+    expect(screen.queryByRole("link", { name: "View work" })).toBeNull();
+    unmount();
+
+    mocks.runs = [createMockTaskRun({ id: "run-1", task_id: "task-1", actual_location_id: "attic", actual_daemon_id: "attic-daemon" })];
+    renderPane({ scope: testProjectScope });
+    expect(screen.getByRole("link", { name: "View work" })).toHaveAttribute(
+      "href", `/daemons/locations/attic/projects/${testProjectScope.project_id}/tasks/task-1`
+    );
   });
 
   it("shows an empty run until its first execution arrives", () => {

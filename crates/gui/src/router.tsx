@@ -18,12 +18,14 @@ import {
   ThinkingLinesGalleryPage,
   ReviewPage,
   ParakeetPage,
+  TaskWorkPage,
 } from "./pages";
 import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { GuardedRoute, MachineGuard } from "./machineSetup/FirstRun";
 import { DEV_FLOWS_PATH, DICTATION_PREVIEW_PATH, THINKING_LINES_GALLERY_PATH } from "./devRoutes";
 import { PARAKEET_PATH } from "./parakeetRoute";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "./reviewRoutes";
+import { TASK_WORK_ROUTE } from "./taskWorkRoute";
 import { useRunChatDeepLink } from "./hooks/useRunChatDeepLink";
 
 function RootLayout() {
@@ -107,6 +109,14 @@ export const appRoutes: RouteObject[] = [
         element: (
           <MachineGuard>
             <DaemonsPage />
+          </MachineGuard>
+        ),
+      },
+      {
+        path: TASK_WORK_ROUTE.slice(1),
+        element: (
+          <MachineGuard>
+            <TaskWorkPage />
           </MachineGuard>
         ),
       },

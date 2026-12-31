@@ -25,6 +25,8 @@ const DAEMON_ERROR_KINDS: Record<DaemonErrorKind, true> = {
   invalid_name: true,
   invalid_input: true,
   locations_unsupported: true,
+  location_unavailable: true,
+  location_timed_out: true,
   unknown_refusal: true,
 };
 

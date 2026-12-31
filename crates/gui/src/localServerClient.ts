@@ -138,6 +138,7 @@ async function postRpcOnce(
   conn: LocalServerConnection,
   op: string,
   params?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const payload =
     params !== undefined && Object.keys(params).length > 0
@@ -151,6 +152,7 @@ async function postRpcOnce(
         Authorization: `Bearer ${conn.bearerToken}`,
       },
       body: JSON.stringify(payload),
+      ...(signal ? { signal } : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -199,17 +201,19 @@ const CHAT_STREAM_OPS = new Set([
 
 /**
  * Send a typed RPC request to `POST /api/v1/rpc` and unwrap its `value`.
+ * Aborting `signal` drops the request, which cancels reads that support it.
  */
 export async function localServerRpc<T = unknown>(
   op: string,
   params?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<T> {
   if (CHAT_STREAM_OPS.has(op) && testConnectionOverride === undefined) {
     await waitForLocalServerChatReady();
   }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const conn = await getLocalServerConnection(attempt > 0);
-    const res = await postRpcOnce(conn, op, params);
+    const res = await postRpcOnce(conn, op, params, signal);
     if (res.status === 401 && attempt === 0) {
       cachedConnection = null;
       continue;
@@ -231,9 +235,10 @@ export async function localServerRpc<T = unknown>(
 export async function localServerRpcResult<T = unknown>(
   op: string,
   params?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<LocalServerResult<T>> {
   try {
-    const data = await localServerRpc<T>(op, params);
+    const data = await localServerRpc<T>(op, params, signal);
     return { status: "ok", data };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -234,3 +234,151 @@
   font-size: var(--text-secondary);
   color: var(--warn);
 }
+
+/* A task's changes and conversations, read from the location that has them. */
+.task-work-page {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  background: var(--surface-content);
+}
+.task-work-head {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.task-work-heading {
+  min-width: 14rem;
+  flex: 1;
+}
+.task-work-heading h1 {
+  font-family: var(--font-sans);
+  font-size: var(--text-content);
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.task-work-task {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  font-size: var(--text-secondary);
+  color: var(--fg-mute);
+}
+.task-work-task .c-id-chip {
+  /* Its padding would indent the ID from the heading. */
+  margin-left: -5px;
+}
+.task-work-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--s-3) var(--s-4) var(--s-5);
+}
+.task-work-freshness {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--s-2);
+}
+.task-work-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-5);
+}
+.task-work-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-3);
+}
+.task-work-meta {
+  font-size: var(--text-secondary);
+  color: var(--fg-mute);
+}
+.task-work-warning {
+  margin-bottom: var(--s-3);
+  font-size: var(--text-secondary);
+  color: var(--warn);
+}
+.task-work-added {
+  color: var(--ok);
+}
+.task-work-removed {
+  color: var(--err);
+}
+.task-work-diff,
+.task-work-chat {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.task-work-files li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--s-3);
+  padding: var(--s-1) 0;
+}
+.task-work-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-secondary);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.task-work-chat > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  cursor: pointer;
+}
+.task-work-chat > summary:hover {
+  background: var(--color-bg-hover);
+}
+.task-work-chat-title {
+  min-width: 0;
+  font-size: var(--text-content);
+  font-weight: 500;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.task-work-chat-title::before {
+  content: "▸ ";
+  color: var(--fg-faint);
+}
+.task-work-chat[open] > summary .task-work-chat-title::before {
+  content: "▾ ";
+}
+.task-work-transcript {
+  padding: var(--s-2) var(--s-3) var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.task-work-transcript > .evlog {
+  max-width: 64rem;
+}
+/* Links to that location's files lead nowhere from here. */
+.task-work-transcript a:not([href]) {
+  color: inherit !important;
+  text-decoration: none !important;
+}
+.task-work-link {
+  border-radius: var(--radius-inner);
+  padding: 2px var(--s-2);
+  font-family: var(--font-sans);
+  font-size: var(--text-secondary);
+  color: var(--color-accent);
+}
+.task-work-link:hover {
+  text-decoration: underline;
+}

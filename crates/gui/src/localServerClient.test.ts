@@ -48,6 +48,29 @@ describe("localServerClient", () => {
     resetLocalServerClientForTests();
   });
 
+  it("drops a remote read's request when the read is abandoned", async () => {
+    const requests: RequestInit[] = [];
+    setLocalServerConnectionForTests(CONNECTION, ((_url: string, init: RequestInit) => {
+      requests.push(init);
+      return new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () => { reject(new Error("aborted")); });
+      });
+    }) as typeof fetch);
+    const target = { project_id: "project-1", task_id: "task-1", location_id: "location-1" };
+    const leaving = new AbortController();
+
+    const read = commands.readRemoteWorkspace("identity-a", target, "changes", leaving.signal);
+    await vi.waitFor(() => { expect(requests).toHaveLength(1); });
+    leaving.abort();
+
+    expect(await read).toEqual({ status: "error", error: { message: "aborted" } });
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      op: "read_remote_workspace",
+      params: { connection_id: "identity-a", target, operation: "changes" },
+    });
+  });
+
   it("posts authenticated RPC envelopes and unwraps typed results", async () => {
     const fetchMock = mockRpc(() => [{ slug: "alpha" }]);
 

@@ -149,6 +149,20 @@ describe("TaskPlacementControl", () => {
     for (const { id } of [EPIC, ...TICKETS, OTHER]) set(id, {});
   });
 
+  it("links to the task's work once a location holds it", async () => {
+    const task = createMockTask({ id: "VTB-1", project_id: "project-1" });
+    const { unmount } = render(<TaskPlacementControl task={task} subtasks={[]} allTasks={[task]} />);
+    await screen.findByRole("button", { name: /^Location:/ });
+    expect(screen.queryByRole("link")).toBeNull();
+    unmount();
+
+    queryClient.clear();
+    set("VTB-1", { at: "attic" });
+    render(<TaskPlacementControl task={task} subtasks={[]} allTasks={[task]} />);
+    expect(await screen.findByRole("link", { name: "View work" }))
+      .toHaveAttribute("href", "/daemons/locations/attic/projects/project-1/tasks/VTB-1");
+  });
+
   it("assigns tickets 1, 2, 5 to one location and 3, 4, 6 to another", async () => {
     const user = await open();
     await user.click(box("VTB-0"));

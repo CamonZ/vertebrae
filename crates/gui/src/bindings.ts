@@ -1527,6 +1527,9 @@ async listTaskPlacements(connectionId: string, taskIds: string[]) : Promise<Resu
 async placeTasks(connectionId: string, taskIds: string[], change: PlacementChange) : Promise<Result<TaskPlacementResults, DaemonCommandError>> {
     return await localServerRpcResult("place_tasks", { connection_id: connectionId, task_ids: taskIds, change }) as Promise<Result<TaskPlacementResults, DaemonCommandError>>;
 },
+async readRemoteWorkspace(connectionId: string, target: WorkspaceReadTarget, operation: WorkspaceReadOperation, signal?: AbortSignal) : Promise<Result<RemoteWorkspaceSnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("read_remote_workspace", { connection_id: connectionId, target, operation }, signal) as Promise<Result<RemoteWorkspaceSnapshot, DaemonCommandError>>;
+},
 async setProjectLocation(connectionId: string, projectId: string, locationId: string, enabled: boolean) : Promise<Result<ProjectLocationMutationResult, DaemonCommandError>> {
     return await localServerRpcResult("set_project_location", { connection_id: connectionId, project_id: projectId, location_id: locationId, enabled }) as Promise<Result<ProjectLocationMutationResult, DaemonCommandError>>;
 },
@@ -2352,7 +2355,7 @@ export type DaemonDetailSnapshot = { connection_id: string; daemon: Daemon | nul
 export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
 export type DaemonEnrollmentMetadata = { daemon_id: string; status: string; enrolled_at: string | null; credentials: DaemonCredentialMetadata[] }
 export type DaemonEnrollmentSnapshot = { connection_id: string; metadata: DaemonEnrollmentMetadata | null }
-export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "ownership_unknown" | "invalid_name" | "invalid_input" | "locations_unsupported" | "unknown_refusal"
+export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "ownership_unknown" | "invalid_name" | "invalid_input" | "locations_unsupported" | "location_unavailable" | "location_timed_out" | "unknown_refusal"
 /**
  * Where an enabled project stands at one location.
  *
@@ -2402,6 +2405,54 @@ export type PlacementOutcome = { kind: "saved" } | { kind: "refused"; reason: Pl
 export type PlacementResult = { task_id: string; outcome: PlacementOutcome }
 export type TaskPlacementsSnapshot = { connection_id: string; placements: TaskPlacement[] }
 export type TaskPlacementResults = { connection_id: string; results: PlacementResult[] }
+export type WorkspaceReadOperation = "changes" | "conversation"
+/**
+ * The task to read, and the location that must own it.
+ */
+export type WorkspaceReadTarget = { project_id: string; task_id: string; location_id: string }
+/**
+ * Why the owner did not read. Details stay in its own log.
+ */
+export type WorkspaceReadRefusal =
+/**
+ * The task, project or membership is not this location's.
+ */
+"out_of_scope" |
+/**
+ * The task has no worktree in the project's repository.
+ */
+"no_worktree" | "unreadable"
+export type RemoteTranscript =
+/**
+ * Serialized `HarnessEventV1` objects, as in a local replay page.
+ */
+{ kind: "harness_events"; value: string[] } |
+/**
+ * `ChatMessage` objects, as ACP transcripts are saved.
+ */
+{ kind: "chat_messages"; value: JsonValue[] } |
+/**
+ * The provider's transcript is missing or cannot be read.
+ */
+{ kind: "unavailable" }
+/**
+ * A saved conversation with the most recent part of its transcript.
+ */
+export type RemoteConversation = { id: string; title: string | null; label: string; harness: LocalChatHarnessKind; provider_resume_id: string | null; created_at: string; updated_at: string; transcript: RemoteTranscript;
+/**
+ * Earlier messages were left out.
+ */
+truncated: boolean }
+export type WorkspaceReadOutcome = { kind: "changes"; value: WorktreeChanges } | { kind: "conversations"; value: RemoteConversation[] } | { kind: "refused"; value: WorkspaceReadRefusal }
+/**
+ * The owner's answer. It repeats the target so that the asking side can tell
+ * it from the answer to another read.
+ */
+export type WorkspaceReadAnswer = { target: WorkspaceReadTarget; outcome: WorkspaceReadOutcome }
+/**
+ * What a task's owning location answered to `read_remote_workspace`.
+ */
+export type RemoteWorkspaceSnapshot = { connection_id: string; answer: WorkspaceReadAnswer }
 export type DaemonFleetSnapshot = { connection_id: string; daemons: Daemon[] }
 /**
  * Live, ephemeral fields published by Sacrum's daemon telemetry registry.

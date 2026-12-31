@@ -26,6 +26,7 @@ pub mod step_dispatch;
 mod story_run;
 pub mod telemetry;
 pub mod workflow_host;
+pub mod workspace_reads;
 
 pub use actors::project_supervisor::{
     CancelStepPayload, RunStepPayload, build_step_config_from_payload, parse_cancel_step_payload,

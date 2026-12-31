@@ -31,9 +31,12 @@ use crate::local_server::protocol::{
     DaemonFleetSnapshotDto, DaemonMutationResultDto, DaemonNameUpdateDto, DaemonRecordSummary,
     LocalServerResult, PipelineStepDto, PipelineStepTransitionDto, PipelineSummaryDto,
     PipelineTaskCountsDto, PipelineWorkflowDto, PipelineWorkflowTransitionDto,
-    ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto, StopRunTargetDto,
-    TaskPlacementResultsDto, TaskPlacementsSnapshotDto, UpdateStepRequest, UpdateTaskRequest,
-    UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto,
+    ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto, RemoteWorkspaceSnapshotDto,
+    StopRunTargetDto, TaskPlacementResultsDto, TaskPlacementsSnapshotDto, UpdateStepRequest,
+    UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto,
+};
+use crate::workspace_reads::{
+    WorkspaceReadError, WorkspaceReadOperation, WorkspaceReadTarget, read_from_owner,
 };
 
 fn parse_id<K>(text: &str) -> Result<vertebrae_core::Id<K>, ApiError> {
@@ -1583,6 +1586,34 @@ pub(super) async fn place_tasks(
         TaskPlacementResultsDto {
             connection_id,
             results,
+        },
+    ))
+}
+
+pub(super) async fn read_remote_workspace(
+    state: &LocalServerState,
+    connection_id: &str,
+    target: WorkspaceReadTarget,
+    operation: WorkspaceReadOperation,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, answer) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            Ok(read_from_owner(&client, target, operation).await)
+        })
+        .await?;
+    let answer = answer.map_err(|error| {
+        let code = match &error {
+            WorkspaceReadError::Transport(_) => "unavailable",
+            WorkspaceReadError::Unavailable => "location_unavailable",
+            WorkspaceReadError::TimedOut => "location_timed_out",
+            WorkspaceReadError::Malformed => "malformed_response",
+        };
+        ApiError::new(code, error.to_string())
+    })?;
+    Ok(LocalServerResult::RemoteWorkspace(
+        RemoteWorkspaceSnapshotDto {
+            connection_id,
+            answer,
         },
     ))
 }
