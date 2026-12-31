@@ -5,6 +5,7 @@ import type {
   WorkspaceReadTarget,
 } from "../bindings";
 import type { TaskFilterOptions } from "../bindings";
+import { artifactSourceKey, type ArtifactSource } from "./artifactSource";
 
 /** Collapse equivalent unfiltered filters to one project-scoped cache key. */
 export function normalizeTaskFilter(
@@ -150,9 +151,11 @@ export const queryKeys = {
       [...queryKeys.artifacts.all(scope), "project"] as const,
     presentations: (scope: ProjectScope | null) =>
       [...queryKeys.artifacts.all(scope), "presentations"] as const,
-    /** Without a run, also the prefix of every run's reading of the artifact. */
-    inspector: (scope: ProjectScope | null, artifactId: string, runId?: string) =>
-      [...queryKeys.artifacts.all(scope), "inspector", artifactId, ...(runId ? [runId] : [])] as const,
+    /** Every source's reading of the artifact. */
+    inspectors: (scope: ProjectScope | null, artifactId: string) =>
+      [...queryKeys.artifacts.all(scope), "inspector", artifactId] as const,
+    inspector: (scope: ProjectScope | null, artifactId: string, source: ArtifactSource) =>
+      [...queryKeys.artifacts.inspectors(scope, artifactId), ...artifactSourceKey(source)] as const,
     tasks: (scope: ProjectScope | null) =>
       [...queryKeys.artifacts.all(scope), "task"] as const,
     task: (scope: ProjectScope | null, taskId: string) =>

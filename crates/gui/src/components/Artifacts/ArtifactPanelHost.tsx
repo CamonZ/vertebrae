@@ -4,7 +4,6 @@ import { useArtifactPresentation } from "../../hooks/useArtifactPresentation";
 import { usePanelExitTransition } from "../../hooks/usePanelExitTransition";
 import { useTaskArtifacts } from "../../hooks/useTaskArtifacts";
 import {
-  projectTargetKey,
   sameProjectTarget,
   SELECTED_PROJECT_TARGET,
   type ProjectTarget,
@@ -12,6 +11,9 @@ import {
 import {
   ARTIFACT_INSPECTOR_PANEL_ID,
   TASK_DETAIL_PANEL_ID,
+  artifactSelectionKey,
+  sameArtifactSelection,
+  type ArtifactFileSelection,
   type EntityArtifactSelection,
 } from "../../stores/panels";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
@@ -23,9 +25,7 @@ import {
 import { ArtifactInspectorPanel } from "./ArtifactInspectorPanel";
 
 interface ResolvedArtifactPanelProps {
-  artifactId: string;
-  runId: string | undefined;
-  target: ProjectTarget;
+  selection: ArtifactFileSelection;
   closing: boolean;
   onExitAnimationEnd: ReturnType<
     typeof usePanelExitTransition
@@ -87,29 +87,25 @@ function artifactPanelStatus(
 }
 
 function shouldCloseDetachedTask(
-  artifactId: string,
-  target: ProjectTarget,
+  artifact: ArtifactFileSelection,
   taskId: string | null
 ): boolean {
   const state = useUIStore.getState();
 
   return (
-    state.project.artifact?.kind === "file" &&
-    state.project.artifact.id === artifactId &&
-    sameProjectTarget(state.project.artifact.target, target) &&
+    sameArtifactSelection(state.project.artifact, artifact) &&
     state.project.selection?.type === "task" &&
     state.project.selection.taskId === taskId &&
-    sameProjectTarget(state.project.selection.target, target)
+    sameProjectTarget(state.project.selection.target, artifact.target)
   );
 }
 
 function ResolvedArtifactPanel({
-  artifactId,
-  runId,
-  target: rawTarget,
+  selection,
   closing,
   onExitAnimationEnd,
 }: ResolvedArtifactPanelProps) {
+  const { id: artifactId, source, target: rawTarget } = selection;
   const target = useResolvedProjectTarget(rawTarget);
   const crossProjectLabel = useCrossProjectLabel(target);
   const taskSelection = useUIStore((state) =>
@@ -121,7 +117,7 @@ function ResolvedArtifactPanel({
     taskSelection != null && sameProjectTarget(taskSelection.target, rawTarget);
   const taskId = sameTaskTarget ? taskSelection.taskId : null;
 
-  const presentation = useArtifactPresentation(artifactId, target, runId);
+  const presentation = useArtifactPresentation(artifactId, source, target);
   const resolvedArtifact =
     target.kind !== "unavailable" &&
     target.kind !== "loading" &&
@@ -141,16 +137,15 @@ function ResolvedArtifactPanel({
   useEffect(() => {
     if (closing || !resolvedArtifact || !relationshipKnown || attachment)
       return;
-    if (shouldCloseDetachedTask(artifactId, rawTarget, taskId)) {
+    if (shouldCloseDetachedTask(selection, taskId)) {
       useUIStore.getState().close();
     }
   }, [
-    artifactId,
     attachment,
     closing,
-    rawTarget,
     resolvedArtifact,
     relationshipKnown,
+    selection,
     taskId,
   ]);
 
@@ -231,15 +226,6 @@ function DraftArtifactPanel({
   return panel;
 }
 
-function selectionKey(selection: EntityArtifactSelection): string {
-  const subject =
-    selection.kind === "file"
-      ? `${selection.id}:${selection.runId ?? "project"}`
-      : `draft:${selection.taskId ?? "project"}`;
-
-  return `${projectTargetKey(selection.target)}:${subject}`;
-}
-
 function ArtifactPanelPresence() {
   const artifact = useUIStore((state) => state.project.artifact);
   const artifactRevision = useUIStore(
@@ -269,7 +255,7 @@ function ArtifactPanelPresence() {
   if (active.kind === "draft") {
     return (
       <DraftArtifactPanel
-        key={selectionKey(active)}
+        key={artifactSelectionKey(active)}
         taskId={active.taskId}
         target={active.target}
         closing={closing}
@@ -280,10 +266,8 @@ function ArtifactPanelPresence() {
 
   return (
     <ResolvedArtifactPanel
-      key={selectionKey(active)}
-      artifactId={active.id}
-      runId={active.runId}
-      target={active.target}
+      key={artifactSelectionKey(active)}
+      selection={active}
       closing={closing}
       onExitAnimationEnd={onAnimationEnd}
     />

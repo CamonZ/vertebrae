@@ -27,7 +27,7 @@ describe("RunArtifactsMenu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "report.md" }));
 
     expect(useUIStore.getState().project.artifact).toMatchObject({
-      kind: "file", id: "artifact-1", runId: "run-1", target: projectTargetForScope(scope),
+      kind: "file", id: "artifact-1", source: { kind: "run", runId: "run-1" }, target: projectTargetForScope(scope),
     });
   });
 

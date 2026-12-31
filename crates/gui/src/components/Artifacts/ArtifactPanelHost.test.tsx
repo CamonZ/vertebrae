@@ -336,7 +336,7 @@ describe("artifact links in the shared inspector", () => {
     );
 
     await act(() =>
-      client.invalidateQueries({ queryKey: keys.inspector(testProjectScope, first) })
+      client.invalidateQueries({ queryKey: keys.inspectors(testProjectScope, first) })
     );
 
     expect(
@@ -432,7 +432,7 @@ describe("artifact links in the shared inspector", () => {
 
     serveRunArtifacts({ "run-1": { ...report, body: "# Updated by the run" } });
     await act(() =>
-      client.invalidateQueries({ queryKey: queryKeys.artifacts.inspector(testProjectScope, first) })
+      client.invalidateQueries({ queryKey: queryKeys.artifacts.inspectors(testProjectScope, first) })
     );
 
     expect(await screen.findByRole("heading", { name: "Updated by the run" })).toBeVisible();

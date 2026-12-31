@@ -1,6 +1,7 @@
 import type { SelectedLineRange } from "@pierre/diffs";
 import type { SavedProject } from "../bindings";
-import { sameProjectTarget, type ProjectTarget } from "../query/projectTarget";
+import { artifactSourceKey, type ArtifactSource } from "../query/artifactSource";
+import { projectTargetKey, sameProjectTarget, type ProjectTarget } from "../query/projectTarget";
 
 export const TASK_DETAIL_PANEL_ID = "task-detail";
 export const GLOBAL_ENTITY_PANEL_ID = "global-entity-panel";
@@ -29,14 +30,10 @@ export function isWorkflowEntity(selection: EntityPanelSelection | null): select
 }
 
 export type EntityArtifactSelection =
-  | {
-      kind: "file";
-      id: string;
-      target: ProjectTarget;
-      /** The run that links it; project lookups omit run attachments. */
-      runId?: string;
-    }
+  | { kind: "file"; id: string; source: ArtifactSource; target: ProjectTarget }
   | { kind: "draft"; taskId: string | null; target: ProjectTarget };
+
+export type ArtifactFileSelection = Extract<EntityArtifactSelection, { kind: "file" }>;
 
 export interface ArtifactLeave {
   next: EntityArtifactSelection | null;
@@ -54,16 +51,29 @@ export interface EntityPanelState {
 
 export const CLOSED_SELECTION = { selection: null, hoveredEdgeId: null };
 
+function artifactSubjectKey(selection: EntityArtifactSelection): string {
+  switch (selection.kind) {
+    case "file":
+      return JSON.stringify([selection.kind, selection.id, ...artifactSourceKey(selection.source)]);
+    case "draft":
+      return JSON.stringify([selection.kind, selection.taskId]);
+  }
+}
+
+export function artifactSelectionKey(selection: EntityArtifactSelection): string {
+  return JSON.stringify([projectTargetKey(selection.target), artifactSubjectKey(selection)]);
+}
+
 export function sameArtifactSelection(
   left: EntityArtifactSelection | null,
   right: EntityArtifactSelection | null
 ): boolean {
   if (left === null || right === null) return left === right;
-  if (!sameProjectTarget(left.target, right.target)) return false;
 
-  return left.kind === "file"
-    ? right.kind === "file" && left.id === right.id && left.runId === right.runId
-    : right.kind === "draft" && left.taskId === right.taskId;
+  return (
+    sameProjectTarget(left.target, right.target) &&
+    artifactSubjectKey(left) === artifactSubjectKey(right)
+  );
 }
 
 export function artifactShown(

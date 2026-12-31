@@ -7,6 +7,7 @@ import type { SavedProject } from "../bindings";
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { combine } from "zustand/middleware";
+import { PROJECT_ARTIFACT_SOURCE } from "../query/artifactSource";
 import { SELECTED_PROJECT_TARGET, type ProjectTarget } from "../query/projectTarget";
 import {
   columnActions,
@@ -206,9 +207,9 @@ export const useUIStore = create(
       expandForSideColumn: (sideColumnExpandedFor: string) =>
         { chrome({ chatPanelPresentation: "expanded", sideColumnExpandedFor }); },
       openArtifact: (id: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
-        { project(artifactReplaced(get().project, { kind: "file", id, target })); },
+        { project(artifactReplaced(get().project, { kind: "file", id, source: PROJECT_ARTIFACT_SOURCE, target })); },
       openRunArtifact: (runId: string, id: string, target: ProjectTarget) =>
-        { project(artifactReplaced(get().project, { kind: "file", id, target, runId })); },
+        { project(artifactReplaced(get().project, { kind: "file", id, source: { kind: "run", runId }, target })); },
       openArtifactDraft: (taskId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { project(artifactReplaced(get().project, { kind: "draft", taskId, target })); },
       closeArtifact: () => { project(artifactReplaced(get().project, null)); },
