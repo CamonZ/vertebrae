@@ -2726,6 +2726,7 @@ dependencies = [
  "cucumber",
  "daemon-acceptance",
  "fantoccini",
+ "hegeltest",
  "rusqlite",
  "serde_json",
  "tempfile",

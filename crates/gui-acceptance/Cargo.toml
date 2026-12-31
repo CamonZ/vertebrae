@@ -23,6 +23,7 @@ harness = false
 workspace = true
 
 [dev-dependencies]
+hegeltest = "0.50.3"
 vertebrae-chat-runtime = { path = "../chat-runtime" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["test-util"] }
