@@ -20,6 +20,17 @@ struct TaskTitle {
     title: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct TaskPlacementRequirements {
+    placement_requirements: Option<Vec<String>>,
+    project: Option<ProjectPlacementPolicy>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProjectPlacementPolicy {
+    require_capabilities: bool,
+}
+
 /// Where a task's work is checked out, and what names the task.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TaskCheckout {
@@ -231,6 +242,26 @@ impl GraphqlClient {
         in_memory!(self, get_task_summary(id));
         let task = self.fetch_task_summary(id).await?;
         Ok(self.fetch_lookups().await.hydrate(task))
+    }
+
+    /// The placement requirements a location must meet to run this task. Empty
+    /// unless the project requires capabilities.
+    pub async fn enforced_placement_requirements(&self, id: TaskId) -> ServiceResult<Vec<String>> {
+        let task: TaskPlacementRequirements = self
+            .execute(
+                tasks::GET_TASK_PLACEMENT_REQUIREMENTS,
+                json!({ "id": id }),
+                "task",
+            )
+            .await?;
+        let enforced = task
+            .project
+            .is_some_and(|project| project.require_capabilities);
+
+        Ok(task
+            .placement_requirements
+            .filter(|_| enforced)
+            .unwrap_or_default())
     }
 
     pub async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {
@@ -1734,6 +1765,43 @@ mod tests {
         assert!(query.contains("task1: task(id: $id1)"));
         assert_eq!(bodies[0]["variables"]["id0"], fid("task-a"));
         assert_eq!(bodies[0]["variables"]["id1"], fid("task-b"));
+    }
+
+    #[tokio::test]
+    async fn placement_requirements_apply_only_when_the_project_enforces_them() {
+        for (task, expected) in [
+            (
+                json!({"placement_requirements": ["tool:xcode"], "project": {"require_capabilities": true}}),
+                vec!["tool:xcode".to_string()],
+            ),
+            (
+                json!({"placement_requirements": ["tool:xcode"], "project": {"require_capabilities": false}}),
+                vec![],
+            ),
+            (
+                json!({"placement_requirements": null, "project": {"require_capabilities": true}}),
+                vec![],
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_string_contains("GetTaskPlacementRequirements"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({"data": {"task": task}})),
+                )
+                .mount(&server)
+                .await;
+
+            let requirements = create_wiremock_service(&server.uri())
+                .enforced_placement_requirements(Id::fixture("task-a"))
+                .await
+                .unwrap();
+
+            assert_eq!(requirements, expected);
+            let bodies = captured_graphql_bodies(&server).await;
+            assert_eq!(bodies[0]["variables"]["id"], fid("task-a"));
+        }
     }
 
     #[tokio::test]

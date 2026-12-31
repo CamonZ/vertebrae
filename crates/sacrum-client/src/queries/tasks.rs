@@ -252,6 +252,18 @@ pub const TASK_CHECKOUTS: &str = r#"
     }
 "#;
 
+/// Placement requirements, and whether the project enforces them.
+pub const GET_TASK_PLACEMENT_REQUIREMENTS: &str = r#"
+    query GetTaskPlacementRequirements($id: Uuid4!) {
+        task(id: $id) {
+            placement_requirements
+            project {
+                require_capabilities
+            }
+        }
+    }
+"#;
+
 pub const GET_TASK_TITLE: &str = r#"
     query GetTaskTitle($id: Uuid4!) {
         task(id: $id) {

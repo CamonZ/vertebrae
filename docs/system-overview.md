@@ -329,7 +329,8 @@ configuration must be enrolled before the daemon can execute work.
 
 After a standalone join, `vtb-daemon` publishes the versioned, bounded report
 and sends application heartbeats every 30 seconds. The report is limited to
-sanitized daemon metadata and readiness booleans; credentials, executable
+sanitized daemon metadata and readiness booleans for tools, providers and
+harnesses; credentials, executable
 paths, diagnostics, project data, and capacity/queue counts are excluded.
 Sacrum keeps the normalized live report in connection memory only and derives
 the `online`/`stale`/`offline` health state and capability readiness.

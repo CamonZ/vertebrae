@@ -21,6 +21,7 @@ pub const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_se
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CapabilityReport {
+    pub tools: BTreeMap<String, bool>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, bool>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -42,32 +43,50 @@ pub struct DaemonReport {
     pub host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<CapabilityReport>,
+    pub capabilities: CapabilityReport,
+}
+
+impl CapabilityReport {
+    /// Whether this machine meets one placement requirement, such as
+    /// `os:macos`, `tool:xcode`, `provider:openai`, `harness:codex` or a plain
+    /// name. This follows the matching Sacrum applies when it admits a task.
+    pub fn satisfies(&self, requirement: &str, os: &str) -> bool {
+        let requirement = requirement.trim().to_lowercase();
+        let ready = |group: &BTreeMap<String, bool>, name: &str| group.get(name) == Some(&true);
+
+        match requirement.split_once(':') {
+            Some(("os", name)) => name == os,
+            Some(("tool", name)) => ready(&self.tools, name),
+            Some(("provider", name)) => ready(&self.providers, name),
+            Some(("harness", name)) => ready(&self.harnesses, name),
+            Some(_) => false,
+            None => {
+                requirement == os
+                    || [&self.tools, &self.providers, &self.harnesses]
+                        .into_iter()
+                        .any(|group| ready(group, &requirement))
+            }
+        }
+    }
 }
 
 impl DaemonReport {
-    /// Build a report from the startup snapshot, omitting any data that was
-    /// not discovered. The snapshot is reused on reconnect so a report never
-    /// exposes transient paths or diagnostics gathered by the daemon.
+    /// Build a report, checking tools and provider executables as it does so.
+    /// Only names and readiness are included, never paths or diagnostics.
     pub fn from_capabilities(
         daemon_id: &str,
         capabilities: &DaemonCapabilities,
         started_at: DateTime<Utc>,
     ) -> Self {
-        let capability_report = capability_report(capabilities);
-
         Self {
             version: REPORT_VERSION,
             daemon_id: non_empty(daemon_id).map(str::to_owned),
             daemon_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-            os: Some(std::env::consts::OS.to_owned()),
+            os: Some(capabilities.platform.os().to_owned()),
             architecture: Some(std::env::consts::ARCH.to_owned()),
             host: host_name(),
             started_at: Some(started_at.to_rfc3339()),
-            capabilities: (!capability_report.providers.is_empty()
-                || !capability_report.harnesses.is_empty())
-            .then_some(capability_report),
+            capabilities: capability_report(capabilities),
         }
     }
 
@@ -81,7 +100,7 @@ impl DaemonReport {
     }
 }
 
-fn capability_report(capabilities: &DaemonCapabilities) -> CapabilityReport {
+pub(crate) fn capability_report(capabilities: &DaemonCapabilities) -> CapabilityReport {
     let mut providers = BTreeMap::new();
     let mut harnesses = BTreeMap::new();
 
@@ -89,13 +108,18 @@ fn capability_report(capabilities: &DaemonCapabilities) -> CapabilityReport {
         (StepHarness::Claude, "anthropic", "claude_code"),
         (StepHarness::Codex, "openai", "codex"),
     ] {
-        if let Some(capability) = capabilities.harnesses.get(&harness) {
-            providers.insert(provider_name.to_owned(), capability.executable.is_some());
-            harnesses.insert(harness_name.to_owned(), capability.executable.is_some());
-        } else if capabilities.provider_binaries.get(harness).is_some() {
-            providers.insert(provider_name.to_owned(), true);
-            harnesses.insert(harness_name.to_owned(), true);
+        if !capabilities.harnesses.contains_key(&harness)
+            && capabilities.provider_binaries.get(harness).is_none()
+        {
+            continue;
         }
+        let available = capabilities.check_harness(harness).is_ok();
+        providers.insert(provider_name.to_owned(), available);
+        harnesses.insert(harness_name.to_owned(), available);
+    }
+    if capabilities.typesafe_configured() {
+        providers.insert("typesafe".into(), true);
+        harnesses.insert("typesafe".into(), true);
     }
     // Custom providers are advertised by ID only; endpoints and credentials
     // never leave the daemon.
@@ -109,6 +133,7 @@ fn capability_report(capabilities: &DaemonCapabilities) -> CapabilityReport {
     }
 
     CapabilityReport {
+        tools: capabilities.platform.tools(&capabilities.shell_path),
         providers,
         harnesses,
     }
@@ -144,6 +169,7 @@ mod tests {
 
     fn capabilities(anthropic: Option<&str>, openai: Option<&str>) -> DaemonCapabilities {
         DaemonCapabilities {
+            platform: crate::HostPlatform::current(),
             harnesses: HashMap::from([
                 (
                     StepHarness::Claude,
@@ -180,59 +206,130 @@ mod tests {
         }
     }
 
-    #[test]
-    fn report_contains_supported_version_and_discovered_capabilities() {
-        let report = DaemonReport::from_capabilities(
+    fn report(capabilities: &DaemonCapabilities) -> DaemonReport {
+        DaemonReport::from_capabilities(
             "33333333-3333-3333-3333-333333333333",
-            &capabilities(Some("/usr/local/bin/claude"), None),
-            DateTime::parse_from_rfc3339("2026-09-18T10:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
-        );
+            capabilities,
+            DateTime::from_timestamp(1_789_725_600, 0).unwrap(),
+        )
+    }
 
-        let payload = report.payload().unwrap();
-        assert_eq!(payload["version"], 1);
-        assert_eq!(payload["capabilities"]["providers"]["anthropic"], true);
-        assert_eq!(payload["capabilities"]["providers"]["openai"], false);
-        assert_eq!(payload["capabilities"]["harnesses"]["claude_code"], true);
-        assert_eq!(payload["capabilities"]["harnesses"]["codex"], false);
-        assert!(!payload.to_string().contains("/usr/local/bin"));
-        assert!(!payload.to_string().contains("secret"));
+    /// An executable every Unix test host has.
+    const PRESENT: &str = "/bin/sh";
+
+    #[test]
+    fn report_wire_format_holds_only_names_and_readiness() {
+        let mut caps = capabilities(Some(PRESENT), None);
+        caps.platform = crate::HostPlatform::Other { os: "linux".into() };
+        caps.typesafe_api_key = Some("secret key".into());
+        caps.typesafe_url = Some("https://secret.example".into());
+
+        let mut payload = report(&caps).payload().unwrap();
+        payload.as_object_mut().unwrap().remove("host");
+
+        assert_eq!(
+            payload,
+            serde_json::json!({
+                "version": 1,
+                "daemon_id": "33333333-3333-3333-3333-333333333333",
+                "daemon_version": env!("CARGO_PKG_VERSION"),
+                "os": "linux",
+                "architecture": std::env::consts::ARCH,
+                "started_at": "2026-09-18T10:00:00+00:00",
+                "capabilities": {
+                    "tools": {"git": false},
+                    "providers": {"anthropic": true, "openai": false, "typesafe": true},
+                    "harnesses": {"claude_code": true, "codex": false, "typesafe": true},
+                },
+            })
+        );
     }
 
     #[test]
     fn report_advertises_custom_provider_ids_without_secrets() {
-        let mut caps = capabilities(Some("/usr/local/bin/claude"), None);
-        for (id, harness) in [
-            ("openrouter", StepHarness::Claude),
-            ("local", StepHarness::Codex),
+        let mut caps = capabilities(Some(PRESENT), None);
+        for (id, harness, api_key) in [
+            ("openrouter", StepHarness::Claude, Some("provider-secret")),
+            ("local", StepHarness::Codex, Some("provider-secret")),
+            ("lost-key", StepHarness::Claude, None),
         ] {
             caps.provider_profiles.insert(
                 vertebrae_core::ProviderId::new(id).unwrap(),
                 vertebrae_core::ProviderProfile {
                     base_url: Some("https://secret-endpoint.example".into()),
-                    api_key: Some("provider-secret".into()),
+                    api_key: api_key.map(str::to_owned),
+                    api_key_env: Some("VTB_TEST_UNSET_PROVIDER_KEY".into()),
                     models: vec!["model-a".into()],
                     ..vertebrae_core::ProviderProfile::new(harness)
                 },
             );
         }
 
-        let payload = DaemonReport::from_capabilities("daemon", &caps, Utc::now())
-            .payload()
-            .unwrap();
-        assert_eq!(payload["capabilities"]["providers"]["openrouter"], true);
-        assert_eq!(payload["capabilities"]["providers"]["local"], false);
-        assert!(!payload.to_string().contains("provider-secret"));
-        assert!(!payload.to_string().contains("secret-endpoint"));
+        let payload = report(&caps).payload().unwrap();
+
+        let providers = &payload["capabilities"]["providers"];
+        assert_eq!(providers["openrouter"], true);
+        assert_eq!(providers["local"], false);
+        assert_eq!(providers["lost-key"], false);
+        for private in ["provider-secret", "secret-endpoint", "VTB_TEST"] {
+            assert!(!payload.to_string().contains(private), "{private}");
+        }
     }
 
     #[test]
-    fn empty_capability_snapshot_is_not_fabricated() {
-        let mut caps = capabilities(None, None);
-        caps.harnesses.clear();
-        let report = DaemonReport::from_capabilities("daemon", &caps, Utc::now());
-        assert!(report.capabilities.is_none());
+    fn provider_is_unavailable_once_its_executable_is_gone() {
+        let temp = tempfile::tempdir().unwrap();
+        let cli = vertebrae_test_executables::fake_executable(temp.path(), "claude", "").unwrap();
+        let caps = capabilities(cli.to_str(), None);
+        assert!(report(&caps).capabilities.providers["anthropic"]);
+
+        std::fs::remove_file(cli).unwrap();
+
+        let lost = report(&caps).capabilities;
+        assert!(!lost.providers["anthropic"]);
+        assert!(!lost.harnesses["claude_code"]);
+    }
+
+    /// The cases mirror `LocationAdmission.matches?` in Sacrum.
+    #[test]
+    fn requirements_match_like_sacrum_admission() {
+        let ready = |names: &[&str]| -> BTreeMap<String, bool> {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), true))
+                .collect()
+        };
+        let mut report = CapabilityReport {
+            tools: ready(&["git", "xcode"]),
+            providers: ready(&["openai"]),
+            harnesses: ready(&["codex"]),
+        };
+        report.providers.insert("anthropic".into(), false);
+
+        for (requirement, expected) in [
+            ("os:macos", true),
+            ("macos", true),
+            (" Tool:Xcode ", true),
+            ("xcode", true),
+            ("provider:openai", true),
+            ("openai", true),
+            ("harness:codex", true),
+            ("codex", true),
+            ("os:linux", false),
+            ("linux", false),
+            ("tool:docker", false),
+            ("tool:openai", false),
+            ("provider:anthropic", false),
+            ("anthropic", false),
+            ("region:eu", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                report.satisfies(requirement, "macos"),
+                expected,
+                "{requirement:?}"
+            );
+        }
     }
 
     #[test]

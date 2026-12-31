@@ -7,9 +7,11 @@ mod harness_sinks;
 pub mod helpers;
 pub mod host;
 pub mod host_lock;
+pub mod host_platform;
 pub mod local_server;
 pub mod output_validator;
 pub mod phoenix;
+mod prerequisites;
 pub mod provider;
 pub mod registration;
 pub mod renewal;
@@ -42,6 +44,7 @@ pub use host::{DaemonHost, LocalHost, WorkflowHostEvent, WorkflowHostState, work
 pub use host_lock::{
     DaemonHostLock, HostLockError, WORKTREE_DAEMON_DIR_ENV, resolve_daemon_data_dir,
 };
+pub use host_platform::HostPlatform;
 pub use provider::{
     ProviderResolutionError, reported_provider_and_harness, resolve_provider,
     resolve_provider_from_agent_config,

@@ -29,7 +29,7 @@ use crate::renewal::{
     RenewalPolicy, SacrumCredentialRenewer, credential_status, renew_with_retry,
 };
 use crate::reviews::ReviewService;
-use crate::telemetry::{DaemonReport, HEARTBEAT_INTERVAL};
+use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
 
 const PROJECT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -420,6 +420,8 @@ pub struct DaemonState {
     reconnect_handle: Option<tokio::task::JoinHandle<()>>,
     telemetry_handle: Option<tokio::task::JoinHandle<()>>,
     started_at: DateTime<Utc>,
+    /// What Sacrum last received on the current or an earlier connection.
+    published_capabilities: Option<CapabilityReport>,
     credential: SharedBearerToken,
     coordinator: Arc<CredentialCoordinator>,
     renewal_handle: Option<tokio::task::JoinHandle<()>>,
@@ -486,6 +488,7 @@ impl Actor for DaemonSupervisor {
             reconnect_handle: None,
             telemetry_handle: None,
             started_at: Utc::now(),
+            published_capabilities: None,
             credential,
             coordinator,
             renewal_handle: None,
@@ -834,27 +837,18 @@ impl DaemonSupervisor {
     }
 
     async fn publish_heartbeat(&self, state: &mut DaemonState) -> Option<DaemonEvent> {
-        let previous = DaemonReport::from_capabilities(
-            &state.config.identity.daemon_id,
-            &state.config.capabilities,
-            state.started_at,
-        );
-        self.refresh_provider_metadata(state).await;
-        let report = DaemonReport::from_capabilities(
-            &state.config.identity.daemon_id,
-            &state.config.capabilities,
-            state.started_at,
-        );
-        if report.capabilities != previous.capabilities {
+        let report = self.current_report(state).await;
+        if state.published_capabilities.as_ref() != Some(&report.capabilities) {
             match report.payload() {
                 Ok(payload) => {
                     if let Err(error) = state.socket.send_daemon_report(payload).await {
-                        tracing::warn!(%error, "Provider capability update failed; reconnecting");
+                        tracing::warn!(%error, "Capability update failed; reconnecting");
                         return Some(DaemonEvent::ConnectionLost);
                     }
+                    state.published_capabilities = Some(report.capabilities);
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "Could not serialize provider capability update")
+                    tracing::warn!(%error, "Could not serialize capability update")
                 }
             }
         }
@@ -873,12 +867,7 @@ impl DaemonSupervisor {
         if state.telemetry_handle.is_some() {
             return None;
         }
-        self.refresh_provider_metadata(state).await;
-        let report = DaemonReport::from_capabilities(
-            &state.config.identity.daemon_id,
-            &state.config.capabilities,
-            state.started_at,
-        );
+        let report = self.current_report(state).await;
         let payload = match report.payload() {
             Ok(payload) => payload,
             Err(error) => {
@@ -890,6 +879,7 @@ impl DaemonSupervisor {
             tracing::warn!(%error, "Daemon telemetry report send failed; reconnecting");
             return Some(DaemonEvent::ConnectionLost);
         }
+        state.published_capabilities = Some(report.capabilities);
         let actor_ref = myself.clone();
         let mut interval = tokio::time::interval_at(
             tokio::time::Instant::now() + HEARTBEAT_INTERVAL,
@@ -904,6 +894,16 @@ impl DaemonSupervisor {
             }
         }));
         None
+    }
+
+    async fn current_report(&self, state: &mut DaemonState) -> DaemonReport {
+        self.refresh_provider_metadata(state).await;
+
+        DaemonReport::from_capabilities(
+            &state.config.identity.daemon_id,
+            &state.config.capabilities,
+            state.started_at,
+        )
     }
 
     async fn refresh_provider_metadata(&self, state: &mut DaemonState) {

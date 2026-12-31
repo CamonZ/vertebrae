@@ -2,6 +2,7 @@
 //! resolution shared between the GUI and headless installer flows.
 
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -319,14 +320,18 @@ pub fn is_on_path(name: &str) -> bool {
 }
 
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path_var = env::var_os("PATH")?;
-    env::split_paths(&path_var)
+    find_in_search_path(name, &env::var_os("PATH")?)
+}
+
+/// First executable called `name` in a `PATH`-style list of directories.
+pub fn find_in_search_path(name: &str, search_path: &OsStr) -> Option<PathBuf> {
+    env::split_paths(search_path)
         .map(|dir| dir.join(name))
         .find(|candidate| is_executable_file(candidate))
 }
 
 #[cfg(unix)]
-fn is_executable_file(path: &Path) -> bool {
+pub fn is_executable_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     match fs::metadata(path) {
         Ok(m) if m.is_file() => m.permissions().mode() & 0o111 != 0,
@@ -335,7 +340,7 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_executable_file(path: &Path) -> bool {
+pub fn is_executable_file(path: &Path) -> bool {
     path.is_file()
 }
 
