@@ -304,7 +304,8 @@ machine is already enrolled, which covers these cases:
   register again. A first registration can also leave an unused daemon under
   Daemons, which you can unregister there.
 - **Another account or backend:** change `[sacrum]`, register, then restart the daemon,
-  which otherwise keeps its previous connection. Each account has its own daemon for the
+  which otherwise keeps its previous connection. The GUI restarts it for you, in an
+  installed app and in a macOS worktree. Each account has its own daemon for the
   location, and switching back finds the earlier one.
 - **Enrolled before locations:** the daemon in `daemon.toml` is bound to this location,
   provided the account owns it and it has none. This never happens by itself.

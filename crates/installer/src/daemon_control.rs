@@ -827,29 +827,40 @@ pub fn read_daemon_status(
     })
 }
 
-/// Parameters for enrolling a local daemon and starting its service.
-pub struct DaemonEnrollmentRequest<'a> {
-    pub script: &'a Path,
-    pub binary: &'a Path,
-    pub endpoint: &'a str,
-    pub daemon_id: &'a str,
-    pub token: &'a str,
-    pub replace_existing: bool,
-    pub service_lock: &'a std::sync::Mutex<()>,
-}
+/// Enroll this computer with the configured account and start its daemon.
+///
+/// A connected daemon keeps the enrollment it connected with, so replacing an
+/// enrollment also restarts the daemon.
+pub fn register_computer(
+    script: &Path,
+    binary: &Path,
+    computer_name: String,
+    service_lock: &std::sync::Mutex<()>,
+) -> Result<LocalDaemonStatus, String> {
+    let replace_existing = enrollment_status(binary)? != DaemonEnrollment::NotEnrolled;
+    let registered = register_daemon(binary, &computer_name, replace_existing)?;
 
-/// Apply the enrollment subcommand with a freshly issued token and start the
-/// daemon service on success.
-pub fn finish_daemon_enrollment(request: DaemonEnrollmentRequest<'_>) -> Result<(), String> {
-    enroll(
-        request.binary,
-        request.endpoint,
-        request.daemon_id,
-        request.token,
-        request.replace_existing,
-    )?;
-    let _ = start_daemon_service(request.script, request.binary, request.service_lock);
-    Ok(())
+    match worktree_directory() {
+        Some(directory) if replace_existing => {
+            worktree_command(script, &directory, "restart", Some(binary)).map_err(|error| {
+                format!("This computer is registered, but its daemon did not restart: {error}")
+            })?;
+        }
+        _ => {
+            let _ = start_daemon_service(script, binary, service_lock);
+        }
+    }
+
+    Ok(LocalDaemonStatus {
+        enrollment: DaemonEnrollment::Enrolled {
+            daemon_id: registered.daemon_id,
+            endpoint: registered.endpoint,
+        },
+        check: EnrollmentCheck::Verified {
+            registered_name: registered.display_name,
+        },
+        computer_name,
+    })
 }
 
 #[cfg(test)]

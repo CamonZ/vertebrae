@@ -72,22 +72,9 @@ pub async fn register_local_daemon() -> Result<LocalDaemonStatus, CommandError> 
     run_blocking(|| {
         let binary =
             daemon_control::resolve_daemon_binary(TARGET_TRIPLE, false).map_err(failure)?;
-        let replace_existing = daemon_control::enrollment_status(&binary).map_err(failure)?
-            != DaemonEnrollment::NotEnrolled;
         let computer = whoami::devicename().unwrap_or_default();
-        let registered = daemon_control::register_daemon(&binary, &computer, replace_existing)
-            .map_err(failure)?;
-        let _ = daemon_control::start_daemon_service(&worktree_script(), &binary, &SERVICE_CHANGE);
-        Ok(LocalDaemonStatus {
-            enrollment: DaemonEnrollment::Enrolled {
-                daemon_id: registered.daemon_id,
-                endpoint: registered.endpoint,
-            },
-            check: EnrollmentCheck::Verified {
-                registered_name: registered.display_name,
-            },
-            computer_name: computer,
-        })
+        daemon_control::register_computer(&worktree_script(), &binary, computer, &SERVICE_CHANGE)
+            .map_err(failure)
     })
     .await
 }
