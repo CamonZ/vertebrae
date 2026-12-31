@@ -185,6 +185,7 @@ run_formal() {
   bash scripts/check-host-ownership.sh
   bash scripts/check-spawn-busy-tla.sh
   bash scripts/check-account-switch-tla.sh
+  bash scripts/check-project-checkout-tla.sh
   bash scripts/check-local-server-tla.sh
   bash scripts/check-stream-cursor-tla.sh
   bash scripts/check-catalog-sync-tla.sh
@@ -217,6 +218,7 @@ case "$mode" in
     bash scripts/check-host-ownership.sh
     bash scripts/check-spawn-busy-tla.sh
     bash scripts/check-account-switch-tla.sh
+    bash scripts/check-project-checkout-tla.sh
     bash scripts/check-local-server-tla.sh
     bash scripts/check-stream-cursor-tla.sh
     bash scripts/check-catalog-sync-tla.sh
