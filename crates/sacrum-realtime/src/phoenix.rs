@@ -185,8 +185,12 @@ impl PhoenixSocket {
     }
 
     /// Join the standalone daemon identity channel.
-    pub async fn join_daemon(&self, daemon_id: &str) -> Result<String, PhoenixError> {
-        self.send_join(&format!("daemon:{daemon_id}"), serde_json::json!({}))
+    pub async fn join_daemon(
+        &self,
+        daemon_id: &str,
+        join_payload: serde_json::Value,
+    ) -> Result<String, PhoenixError> {
+        self.send_join(&format!("daemon:{daemon_id}"), join_payload)
             .await
     }
 
@@ -247,21 +251,43 @@ impl PhoenixSocket {
     ) -> Result<String, PhoenixError> {
         if !matches!(
             event,
-            "report" | "heartbeat" | "project_locations" | "checkout_report"
+            "report"
+                | "heartbeat"
+                | "project_locations"
+                | "checkout_report"
+                | "workspace_read_result"
         ) {
             return Err(PhoenixError::Protocol(format!(
                 "unsupported daemon event: {event}"
             )));
         }
 
-        let (topic, join_ref) = self
+        let topic = self
             .joined_channels
             .lock()
             .await
-            .iter()
-            .find(|(topic, _)| topic.starts_with("daemon:"))
-            .map(|(topic, channel)| (topic.clone(), channel.join_ref.clone()))
+            .keys()
+            .find(|topic| topic.starts_with("daemon:"))
+            .cloned()
             .ok_or(PhoenixError::DaemonChannelNotJoined)?;
+        self.push(&topic, event, payload).await
+    }
+
+    /// Push an event on a joined topic without logging its payload. Returns the
+    /// message reference its reply carries.
+    pub async fn push(
+        &self,
+        topic: &str,
+        event: &str,
+        payload: serde_json::Value,
+    ) -> Result<String, PhoenixError> {
+        let join_ref = self
+            .joined_channels
+            .lock()
+            .await
+            .get(topic)
+            .map(|channel| channel.join_ref.clone())
+            .ok_or_else(|| PhoenixError::Protocol(format!("{topic} is not joined")))?;
         let msg_ref = self.next_ref();
         let message = serde_json::json!([join_ref, msg_ref, topic, event, payload]);
 

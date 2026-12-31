@@ -12,7 +12,8 @@ use crate::hydration::{WorkflowIndex, WorkflowWithStepSummaries, hydrate_task};
 use crate::queries::executions::TASK_RUN_FIELDS;
 use crate::queries::tasks;
 use crate::queries::workflows as wf_queries;
-use vertebrae_core::{StepId, TaskId, TaskKey, WorkflowId};
+use uuid::Uuid;
+use vertebrae_core::{ProjectId, StepId, TaskId, TaskKey, WorkflowId};
 
 /// Display-only task title.
 #[derive(Debug, Deserialize)]
@@ -24,6 +25,19 @@ struct TaskTitle {
 struct TaskPlacementRequirements {
     placement_requirements: Option<Vec<String>>,
     project: Option<ProjectPlacementPolicy>,
+}
+
+/// A task's project, and the workspace Sacrum assigned to it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AssignedTask {
+    pub project_id: ProjectId,
+    pub workspace: Option<TaskWorkspace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TaskWorkspace {
+    pub daemon_id: Option<Uuid>,
+    pub worktree_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -262,6 +276,12 @@ impl GraphqlClient {
             .placement_requirements
             .filter(|_| enforced)
             .unwrap_or_default())
+    }
+
+    pub async fn assigned_task(&self, id: TaskId) -> ServiceResult<AssignedTask> {
+        Ok(self
+            .execute(tasks::GET_TASK_WORKSPACE, json!({ "id": id }), "task")
+            .await?)
     }
 
     pub async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {

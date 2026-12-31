@@ -19,9 +19,13 @@ impl ChatView {
     /// The account's saved chats, rebuilt first if another writer changed the
     /// document or no view of it was saved yet.
     pub(crate) fn open(path: &Path) -> Result<Self, CommandError> {
+        Self::open_in(transport::store(path)?, path)
+    }
+
+    pub(crate) fn open_in(store: LocalChatStore, path: &Path) -> Result<Self, CommandError> {
         let view = Self {
             path: path.to_path_buf(),
-            store: transport::store(path)?,
+            store,
             scope: document_key(path)?,
         };
         if !view.is_current()?

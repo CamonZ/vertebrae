@@ -3,8 +3,7 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,11 +12,16 @@ use hegel::{HealthCheck, TestCase, generators as gs};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use uuid::Uuid;
+
+#[path = "support/core.rs"]
+mod core;
+
+use core::{config_dir, git, spawn_core};
 
 const CORES: [&str; 2] = [
     "33333333-3333-3333-3333-333333333333",
@@ -376,25 +380,6 @@ async fn serve_graphql(mut stream: TcpStream, state: watch::Sender<Arc<Mutex<Sta
         .await;
 }
 
-fn git(directory: &Path, args: &[&str]) -> String {
-    let mut command = std::process::Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .current_dir(directory)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
-
 /// One machine: a daemon, its configuration and the checkouts on its disk.
 struct Core {
     id: &'static str,
@@ -406,36 +391,7 @@ struct Core {
 impl Core {
     async fn boot(id: &'static str, sacrum: &Sacrum) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let config = config_dir(home.path());
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(
-            config.join("daemon.toml"),
-            format!(
-                "endpoint = \"{}\"\ndaemon_id = \"{id}\"\naccess_token = \"a\"\nrefresh_token = \"r\"\n\
-                 access_token_expires_at = \"2099-01-01T00:00:00Z\"\n\
-                 refresh_token_expires_at = \"2099-01-01T00:00:00Z\"\n",
-                sacrum.url
-            ),
-        )
-        .unwrap();
-
-        // On macOS a binary in this checkout would use the checkout's own data.
-        let binary = home.path().join("vtb-daemon");
-        std::fs::copy(env!("CARGO_BIN_EXE_vtb-daemon"), &binary).unwrap();
-        let log = std::fs::File::create(home.path().join("daemon.log")).unwrap();
-        let daemon = Command::new(binary)
-            .env_clear()
-            .env("HOME", home.path())
-            .env("XDG_CONFIG_HOME", home.path().join("config"))
-            .env("SHELL", "/bin/sh")
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(home.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(log)
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+        let daemon = spawn_core(home.path(), id, &sacrum.url);
         sacrum
             .until("the daemon to connect", |state| {
                 state.reconciled(id, 0) || state.refused.len() == 1
@@ -483,14 +439,6 @@ impl Core {
 
     fn log(&self) -> String {
         std::fs::read_to_string(self.home.path().join("daemon.log")).unwrap()
-    }
-}
-
-fn config_dir(home: &Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/vertebrae")
-    } else {
-        home.join("config/vertebrae")
     }
 }
 

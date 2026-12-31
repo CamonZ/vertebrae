@@ -63,6 +63,7 @@ vertebrae-sacrum-client = { path = "../sacrum-client", features = ["specta", "te
 hegeltest = "0.50.3"
 fs2 = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
 vertebrae-test-executables = { path = "../test-executables" }

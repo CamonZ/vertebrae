@@ -90,6 +90,7 @@ use crate::reviews::{
     ReviewReport, ReviewTicket, SyncBranch, WorktreeRemoval,
 };
 pub use crate::story_run::DiscussionModelDto;
+use crate::workspace_reads::{WorkspaceReadAnswer, WorkspaceReadOperation, WorkspaceReadTarget};
 
 /// Current local-server wire protocol version.
 pub const LOCAL_SERVER_PROTOCOL_VERSION: u32 = 1;
@@ -596,6 +597,13 @@ pub struct TaskPlacementsSnapshotDto {
 pub struct TaskPlacementResultsDto {
     pub connection_id: String,
     pub results: Vec<PlacementResult>,
+}
+
+/// What a task's owning location answered to `read_remote_workspace`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct RemoteWorkspaceSnapshotDto {
+    pub connection_id: String,
+    pub answer: WorkspaceReadAnswer,
 }
 
 /// DTO for creating a Sacrum task.
@@ -1124,6 +1132,13 @@ pub enum LocalServerRequest {
         connection_id: String,
         task_ids: Vec<TaskId>,
         change: PlacementChange,
+    },
+    /// Read a task's changes or conversations from the location that owns it.
+    /// Never answered from this machine's own checkout or chats.
+    ReadRemoteWorkspace {
+        connection_id: String,
+        target: WorkspaceReadTarget,
+        operation: WorkspaceReadOperation,
     },
 
     // --- Sacrum Notifications ---
@@ -1662,6 +1677,7 @@ pub enum LocalServerResult {
     ProjectLocationMutation(ProjectLocationMutationResultDto),
     TaskPlacements(TaskPlacementsSnapshotDto),
     TaskPlacementResults(TaskPlacementResultsDto),
+    RemoteWorkspace(RemoteWorkspaceSnapshotDto),
     NotificationPage(NotificationPage),
     Notifications(Vec<Notification>),
     ChatOutput(ChatRuntimeCommandOutput),
@@ -1881,6 +1897,7 @@ fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
     types.register::<ProjectLocationMutationResultDto>();
     types.register::<TaskPlacementsSnapshotDto>();
     types.register::<TaskPlacementResultsDto>();
+    types.register::<RemoteWorkspaceSnapshotDto>();
     types.register::<NotificationPage>();
 }
 

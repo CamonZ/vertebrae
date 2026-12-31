@@ -157,22 +157,10 @@ async fn start_project(
         .with_file_name("execution-receipts")
         .join(directory);
 
-    let sacrum = SacrumConfig::new(
-        state.config.base_url.clone(),
-        state.credential.get(),
-        project_id.to_string(),
-    );
-    let services = GraphqlClient::new_with_daemon_credential(
-        sacrum,
-        &state.config.identity.daemon_id,
-        state.credential.clone(),
-    )
-    .with_daemon_credential_recovery(state.coordinator.clone());
-
     let config = ProjectConfig {
         receipt_dir,
         project_id: project_id.to_string(),
-        services: Arc::new(services),
+        services: Arc::new(project_client(project_id, state)),
         project_root: root.to_path_buf(),
         capabilities: state.config.capabilities.clone(),
         script_worker: Arc::clone(&state.script_worker),
@@ -183,6 +171,21 @@ async fn start_project(
         .await
         .map(|(actor, _)| actor)
         .map_err(|error| error.to_string())
+}
+
+/// Sacrum as this daemon's account sees it, for one project.
+pub(super) fn project_client(project_id: &str, state: &DaemonState) -> GraphqlClient {
+    let sacrum = SacrumConfig::new(
+        state.config.base_url.clone(),
+        state.credential.get(),
+        project_id.to_string(),
+    );
+    GraphqlClient::new_with_daemon_credential(
+        sacrum,
+        &state.config.identity.daemon_id,
+        state.credential.clone(),
+    )
+    .with_daemon_credential_recovery(state.coordinator.clone())
 }
 
 /// Drop a stopped actor. If its project is configured, the next sync starts it

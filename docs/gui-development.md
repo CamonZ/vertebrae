@@ -891,6 +891,26 @@ lookups cover only project and task attachments. Reopening a run
 reads its newest log page from Sacrum and merges live log events by ID, so
 progress made while the GUI was closed appears once.
 
+#### Work at other locations
+
+**View work** in a task's properties and in a run pane opens
+`/daemons/locations/:locationId/projects/:projectId/tasks/:taskId`, the
+read-only **Changes** and **Conversations** of the task at the location that holds
+it. The link needs a resolved or recorded location ID; the requested location is
+never used. The page shows this for the task's own location too, by the same
+route through Sacrum.
+
+`useRemoteWorkspace` reads through `readRemoteWorkspace`, keyed by connection,
+location, project, task and view. It has no placeholder and no local fallback, so
+an offline or slow location shows that it did not answer. Leaving the page or
+view aborts the request and drops the answer. The content is a snapshot: the page
+says when it was read and has **Refresh**. When a refresh fails, the location's
+earlier answer stays with a warning.
+
+Transcripts render without `ChatSessionContext` or a project root, because a
+session ID, tool call or file path from another computer must not resolve against
+this one. `change_scope` still limits the local chat list to this installation.
+
 ### Completed conversations in local chat history
 
 The maximized chat sidebar hides conversations associated with a ticket or task

@@ -29,7 +29,13 @@ interface DaemonQueryOptions<
   refetchInterval?: (errorKind: DaemonErrorKind | null) => number | false;
   /** Keep showing the previous data of this connection while a new key loads. */
   keepPrevious?: boolean;
-  invoke: (captured: string) => Promise<TSnapshot>;
+  /** How long unused data stays in memory. */
+  gcTime?: number;
+  /** Reading `signal` cancels the read once nothing shows it any more. */
+  invoke: (
+    captured: string,
+    context: { readonly signal: AbortSignal }
+  ) => Promise<TSnapshot>;
   project: (snapshot: TSnapshot) => TData;
 }
 
@@ -44,6 +50,7 @@ export function useDaemonQuery<
     enabled: identity !== null && (options.enabled ?? true),
     refetchInterval: (query) =>
       options.refetchInterval?.(daemonErrorKind(query.state.error)) ?? false,
+    ...(options.gcTime === undefined ? {} : { gcTime: options.gcTime }),
     placeholderData: (previous, previousQuery) =>
       options.keepPrevious &&
       identity !== null &&
@@ -51,12 +58,12 @@ export function useDaemonQuery<
       partialMatchKey(previousQuery.queryKey, queryKeys.daemons.all(identity))
         ? previous
         : undefined,
-    queryFn: async () => {
+    queryFn: async (context) => {
       const captured = identity;
       if (!captured) {
         throw new Error(NO_BACKEND_ERROR);
       }
-      const snapshot = await options.invoke(captured);
+      const snapshot = await options.invoke(captured, context);
       assertCurrentDaemonSnapshot(captured, snapshot.connection_id);
       return options.project(snapshot);
     },

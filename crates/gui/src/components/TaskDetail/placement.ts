@@ -59,6 +59,8 @@ export function resolvedLabel({ resolved }: TaskPlacement): string | null {
   return resolved && (resolved.name ?? NO_LONGER_ENROLLED);
 }
 
+export const resolvedLocationId = ({ resolved }: TaskPlacement) => resolved?.location_id;
+
 export interface Eligibility {
   state: "locked" | "eligible" | "blocked";
   text: string;

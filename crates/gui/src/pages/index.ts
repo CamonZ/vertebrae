@@ -11,3 +11,4 @@ export { FlowPlayerDevPage } from "./FlowPlayerDevPage";
 export { ThinkingLinesGalleryPage } from "./ThinkingLinesGalleryPage";
 export { ReviewPage } from "./review/ReviewPage";
 export { ParakeetPage } from "./parakeet/ParakeetPage";
+export { TaskWorkPage } from "./daemons/TaskWorkPage";

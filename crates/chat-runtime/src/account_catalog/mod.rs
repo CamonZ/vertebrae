@@ -29,6 +29,7 @@ pub mod review_anchors;
 pub mod review_threads;
 pub mod storage;
 mod sync;
+pub mod task_chats;
 pub mod transport;
 pub mod types;
 #[cfg(test)]
@@ -590,11 +591,16 @@ async fn scope_identity(
         json!({"id": machine}), "registerChatInstallation",
     ).await.map_err(|_| error())?;
     let user = response["userId"].as_str().ok_or_else(error)?;
-    let owner = format!("{}/{user}", client.backend_identity());
-    let scope = format!("{:x}", Sha256::digest(owner.as_bytes()));
+    let scope = account_scope(&client.backend_identity(), user);
     aliases.insert(client.connection_identity().into(), scope.clone());
     durable_write(&path, &serde_json::to_vec(&aliases).map_err(|_| error())?)?;
     Ok(scope)
+}
+
+/// Names the document that holds one account's catalog.
+fn account_scope(backend_identity: &str, user_id: &str) -> String {
+    let owner = format!("{backend_identity}/{user_id}");
+    format!("{:x}", Sha256::digest(owner.as_bytes()))
 }
 
 pub(crate) struct CatalogAccess {
@@ -921,10 +927,27 @@ fn change_scope(
     machine: &str,
     projects: Vec<CatalogProject>,
 ) -> Option<CatalogProject> {
-    if change.installation_id != machine {
+    project_in_scope(
+        &change.installation_id,
+        &change.project_id,
+        machine,
+        projects,
+    )
+}
+
+/// The project whose chats belong to this machine: `installation_id` must name
+/// it, and the project must be configured here. This holds for chats Sacrum
+/// sends and for chats another machine asks for.
+pub fn project_in_scope(
+    installation_id: &str,
+    project_id: &str,
+    machine: &str,
+    projects: Vec<CatalogProject>,
+) -> Option<CatalogProject> {
+    if installation_id != machine {
         return None;
     }
-    configured_project(projects, &change.project_id)
+    configured_project(projects, project_id)
 }
 
 pub(crate) fn project_id_for_path(

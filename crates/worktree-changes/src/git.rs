@@ -271,6 +271,22 @@ pub fn worktree_roots(repo: &git2::Repository) -> Result<Vec<PathBuf>, GitError>
     Ok(roots)
 }
 
+/// The canonical root of `path`, which must be a live worktree of `repo`.
+/// Refuses removed, pruned and foreign paths rather than using a different repository.
+pub fn registered_worktree(repo: &git2::Repository, path: &Path) -> Result<PathBuf, GitError> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| GitError::Failed(error.to_string()))?;
+    let known = worktree_roots(repo)?
+        .into_iter()
+        .any(|candidate| candidate.canonicalize().ok().as_ref() == Some(&canonical));
+
+    if !known || !canonical.is_dir() {
+        return Err(GitError::Failed("Linked worktree is unavailable".into()));
+    }
+    Ok(canonical)
+}
+
 pub fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     match repo.head() {
         Ok(head) => Ok(Some(head.peel_to_commit()?.id().to_string())),

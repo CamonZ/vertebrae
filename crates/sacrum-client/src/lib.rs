@@ -53,7 +53,7 @@ pub use task_placement::{
     LocationCandidate, Obstacle, PlacementChange, PlacementOutcome, PlacementRefusal,
     PlacementResult, RequestedPlacement, ResolvedPlacement, TaskPlacement,
 };
-pub use task_service::TaskCheckout;
+pub use task_service::{AssignedTask, TaskCheckout, TaskWorkspace};
 pub use workflow_service::{
     PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,
     PipelineTaskCountsResponse, PipelineWorkflowResponse, PipelineWorkflowTransitionResponse,

@@ -60,6 +60,10 @@ pub(crate) fn observe(checkout: &Path) -> Observation {
 }
 
 impl Membership {
+    pub(crate) fn is(&self, project_id: &str, generation: &str) -> bool {
+        self.project_id == project_id && self.generation == generation
+    }
+
     /// The next report for this generation. `observation` must have been made
     /// after this membership was fetched.
     pub(crate) fn report(&self, observation: &Observation) -> Value {

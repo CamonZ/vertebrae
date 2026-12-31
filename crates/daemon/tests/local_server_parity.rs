@@ -1793,6 +1793,7 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type Availability",
         "export type TaskPlacementsSnapshotDto",
         "export type TaskPlacementResultsDto",
+        "export type RemoteWorkspaceSnapshotDto",
         "export type PlacementChange",
         "export type Obstacle",
         "export type GateDraft",

@@ -451,6 +451,29 @@ it; the GUI does so with the local server's `list_task_placements` and
 `place_tasks`. A bulk change is one Sacrum update per task, with one outcome
 each.
 
+A task's changes and conversations can be read from the location that holds it.
+The asking daemon handles `read_remote_workspace` by opening a user socket and
+sending `read` on Sacrum's `workspace_read:<id>` channel. Sacrum authorizes it and
+pushes `workspace_read` to the owning daemon, which advertises
+`workspace_read_version` when it joins. The owner
+(`crates/daemon/src/workspace_reads/`) checks again before it reads anything:
+
+- the project's membership still has the `generation` the read was authorized
+  under, and `[projects]` names one checkout for it;
+- the task belongs to the project and is assigned to this daemon;
+- the task's worktree path is absolute, has no `..`, and is a worktree of that
+  checkout's repository. The main checkout never stands in for a missing one;
+- chats come from the catalog of the asking account.
+
+An answer is either the content or `out_of_scope`, `no_worktree` or `unreadable`;
+paths and causes stay in the owner's log. Conversations are limited to the five
+newest, 200 events each and 2 MiB in all. The answer repeats the target, and the
+asking daemon refuses one for another target. It never reads its own checkout or
+chats instead, and writes nothing to its catalog. An offline owner is
+`location_unavailable` and a silent one `location_timed_out`. Closing the HTTP
+request leaves the channel, which cancels the read at the owner. Sacrum serves
+these reads only when it runs with `SACRUM_WORKSPACE_READS=true`.
+
 At daemon boot, shell PATH, provider executable discovery, managed skill roots,
 and Claude installed-skill compatibility are captured in one immutable,
 process-local capability snapshot shared by all project and step actors. The

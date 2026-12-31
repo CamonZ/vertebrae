@@ -77,6 +77,13 @@ Vertebrae cannot do yet; elsewhere `requires` says that they are not enforced.
 Eligibility follows the last reports of each location. Whether one has free
 capacity is only known to Sacrum when a run starts.
 
+### Seeing a task's work
+
+In the GUI, **View work** next to a task's location shows the changes in its
+worktree and its saved conversations as that location has them, without copying
+either. The location must be online, and the project still enabled there. See
+[Work at other locations](../gui-development.md#work-at-other-locations).
+
 ### Existing worktrees
 
 A task that a run has assigned to a location stays there. Sacrum refuses to pin

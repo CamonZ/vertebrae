@@ -34,6 +34,8 @@ use crate::reviews::{
     ask_through, find_through,
 };
 
+use crate::workspace_reads::WorkspaceReader;
+
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
 ///
 /// Matches `crates/daemon/model/HostOwnership.tla` 1-to-1 so holding an active
@@ -302,6 +304,13 @@ impl LocalHost {
     /// Reviews of branches, if booted with a local SQLite store.
     pub fn reviews(&self) -> Option<&Arc<ReviewService>> {
         self.reviews.as_ref()
+    }
+
+    /// Reads for other machines, if booted with a local SQLite store.
+    pub fn workspace_reader(&self) -> Option<Arc<WorkspaceReader>> {
+        let store = self.store.clone()?;
+        let annotations = self.manager.annotation_store()?.clone();
+        Some(Arc::new(WorkspaceReader::new(store, annotations)))
     }
 
     pub fn subscribe_reviews(&self) -> broadcast::Receiver<BranchReviewChanged> {

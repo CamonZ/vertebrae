@@ -1,4 +1,9 @@
-import type { ProjectScope, SyncBranch } from "../bindings";
+import type {
+  ProjectScope,
+  SyncBranch,
+  WorkspaceReadOperation,
+  WorkspaceReadTarget,
+} from "../bindings";
 import type { TaskFilterOptions } from "../bindings";
 
 /** Collapse equivalent unfiltered filters to one project-scoped cache key. */
@@ -82,6 +87,19 @@ export const queryKeys = {
       [...queryKeys.daemons.all(connectionId), "projectLocations"] as const,
     taskPlacements: (connectionId: string) =>
       [...queryKeys.daemons.all(connectionId), "taskPlacements"] as const,
+    remoteWorkspace: (
+      connectionId: string,
+      { location_id, project_id, task_id }: WorkspaceReadTarget,
+      operation: WorkspaceReadOperation
+    ) =>
+      [
+        ...queryKeys.daemons.all(connectionId),
+        "remoteWorkspace",
+        location_id,
+        project_id,
+        task_id,
+        operation,
+      ] as const,
   },
   tasks: {
     all: (scope: ProjectScope | null) =>

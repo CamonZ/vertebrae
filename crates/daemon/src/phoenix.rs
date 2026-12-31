@@ -8,6 +8,8 @@ pub use vertebrae_sacrum_realtime::phoenix::{
     is_terminal_daemon_reason,
 };
 
+use crate::workspace_reads::{CANCEL_EVENT, READ_EVENT};
+
 #[derive(Debug, PartialEq)]
 pub enum ChannelAction {
     DaemonJoinConfirmed(String),
@@ -16,6 +18,8 @@ pub enum ChannelAction {
     DaemonChannelInterrupted,
     NonProjectTopic,
     RouteDaemonToProject(String),
+    BeginWorkspaceRead,
+    CancelWorkspaceRead,
     RejectedDaemonMessage(String),
     UnknownProject(String),
 }
@@ -64,6 +68,8 @@ pub(crate) fn classify_channel_message_with_join_ref<V>(
             "cancel_step",
             known_projects,
         ),
+        READ_EVENT => ChannelAction::BeginWorkspaceRead,
+        CANCEL_EVENT => ChannelAction::CancelWorkspaceRead,
         _ => ChannelAction::NonProjectTopic,
     }
 }
