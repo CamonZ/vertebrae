@@ -1,8 +1,10 @@
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::execution_service::{
-    StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage, TaskRunHistoryQuery,
+    RunArtifact, StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage, TaskRunHistoryQuery,
     TaskSubtreeExecutionSummary,
 };
 use vertebrae_core::models::{
@@ -10,14 +12,33 @@ use vertebrae_core::models::{
 };
 
 use crate::client::{GraphqlClient, IdOnly, with_fragments};
+use crate::daemon_service::lacks_field;
+use crate::error::SacrumClientResult;
+use crate::queries::artifacts::{ARTIFACT_FIELDS, GET_ARTIFACT_BY_LOGICAL_NAME};
 use crate::queries::executions::{
     ACTIVE_RUN, CREATE_LOG, EXECUTION_FIELDS, GET_EXECUTION, HUMAN_INPUT_DRAFT, LIST_EXECUTIONS,
-    LIST_LOGS, ORCHESTRATE_TASK, RUN_WORKFLOW, SESSION_LOG_FIELDS, SET_HUMAN_INPUT_DRAFT,
-    STOP_ORCHESTRATOR, STOP_RUN, SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN, TASK_RUN_FIELDS,
-    TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS,
+    LIST_LOGS, ORCHESTRATE_TASK, RUN_ARTIFACT_LINKS, RUN_WORKFLOW, SESSION_LOG_FIELDS,
+    SET_HUMAN_INPUT_DRAFT, STOP_ORCHESTRATOR, STOP_RUN, SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN,
+    TASK_RUN_FIELDS, TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS,
     TASK_SUBTREE_EXECUTION_SUMMARY, UPDATE_EXECUTION,
 };
-use vertebrae_core::{SessionLogId, StepExecutionId, TaskId, TaskRunId};
+use vertebrae_core::{
+    Artifact, ArtifactId, ProjectId, SessionLogId, StepExecutionId, TaskId, TaskRunId,
+};
+
+#[derive(Deserialize)]
+struct RunArtifactLinks {
+    project_id: ProjectId,
+    artifact_links: Vec<RunArtifactLink>,
+}
+
+#[derive(Deserialize)]
+struct RunArtifactLink {
+    artifact_id: ArtifactId,
+    logical_name: Option<String>,
+    subject_type: String,
+    subject_id: String,
+}
 
 impl GraphqlClient {
     pub async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>> {
@@ -248,12 +269,31 @@ impl GraphqlClient {
         }
 
         Ok(self
-            .execute(
+            .execute_with_run_owner(
                 TASK_RUN_HISTORY,
                 serde_json::Value::Object(variables),
                 "project_run_history",
             )
             .await?)
+    }
+
+    /// Read runs with their owner, or without it from a Sacrum that predates
+    /// placement, whose runs have none.
+    async fn execute_with_run_owner<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+        field: &str,
+    ) -> SacrumClientResult<T> {
+        match self.execute(query, variables.clone(), field).await {
+            Err(error) if lacks_field(&error, "actual_location_id") => {
+                let query = query
+                    .replace("actual_location_id", "")
+                    .replace("actual_daemon_id", "");
+                self.execute(&query, variables, field).await
+            }
+            result => result,
+        }
     }
 
     pub async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
@@ -270,7 +310,7 @@ impl GraphqlClient {
         before: Option<String>,
     ) -> ServiceResult<vertebrae_core::execution_service::RunLogPage> {
         let mut page: vertebrae_core::execution_service::RunLogPage = self
-            .execute(
+            .execute_with_run_owner(
                 crate::queries::executions::RUN_LOG_PAGE,
                 json!({ "run": run, "before": before }),
                 "task_run_log_history",
@@ -323,6 +363,122 @@ impl GraphqlClient {
             }
         }
         Ok(page)
+    }
+
+    /// Artifacts attached to a run or its steps, newest first. An artifact
+    /// attached to both is listed once.
+    pub async fn run_artifacts(&self, run: TaskRunId) -> ServiceResult<Vec<RunArtifact>> {
+        #[derive(Deserialize)]
+        struct File {
+            filename: String,
+        }
+
+        let Some(run) = self.run_artifact_links(run).await? else {
+            return Ok(Vec::new());
+        };
+
+        let mut links: Vec<RunArtifactLink> = Vec::new();
+        for link in run.artifact_links {
+            match links.iter_mut().find(|l| l.artifact_id == link.artifact_id) {
+                Some(listed) => {
+                    listed.logical_name = listed.logical_name.take().or(link.logical_name)
+                }
+                None => links.push(link),
+            }
+        }
+        if links.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Links do not carry filenames. Bodies stay out of this read.
+        let mut params = Vec::new();
+        let mut selections = Vec::new();
+        let mut variables = json!({});
+        for (index, link) in links.iter().enumerate() {
+            let key = format!("a{index}");
+            params.push(format!("${key}: Uuid4!"));
+            selections.push(format!("{key}: artifact(id: ${key}) {{ filename }}"));
+            variables[&key] = json!(link.artifact_id);
+        }
+        let query = format!(
+            "query RunArtifactFiles({}) {{ {} }}",
+            params.join(", "),
+            selections.join(" ")
+        );
+        let mut files: HashMap<String, Option<File>> =
+            self.execute_compound(&query, variables).await?;
+
+        Ok(links
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, link)| {
+                let file = files.remove(&format!("a{index}"))??;
+                Some(RunArtifact {
+                    artifact_id: link.artifact_id,
+                    filename: file.filename,
+                    logical_name: link.logical_name,
+                })
+            })
+            .collect())
+    }
+
+    /// Read an artifact through the run it is attached to. Project lookups cover
+    /// only project and task attachments. `None` when the run has no such link.
+    pub async fn run_artifact(
+        &self,
+        run: TaskRunId,
+        artifact: ArtifactId,
+    ) -> ServiceResult<Option<Artifact>> {
+        let Some(run) = self.run_artifact_links(run).await? else {
+            return Ok(None);
+        };
+        let Some(link) = run
+            .artifact_links
+            .into_iter()
+            .filter(|link| link.artifact_id == artifact)
+            .max_by_key(|link| link.logical_name.is_some())
+        else {
+            return Ok(None);
+        };
+
+        // Only a read by logical name returns the attachment's metadata.
+        let named: Option<Artifact> = match &link.logical_name {
+            Some(logical_name) => {
+                let query = with_fragments(GET_ARTIFACT_BY_LOGICAL_NAME, &[ARTIFACT_FIELDS]);
+                let variables = json!({
+                    "project_id": run.project_id,
+                    "subject_type": link.subject_type,
+                    "subject_id": link.subject_id,
+                    "logical_name": logical_name,
+                });
+                Some(
+                    self.execute(&query, variables, "artifactByLogicalName")
+                        .await?,
+                )
+            }
+            None => None,
+        };
+        let artifact = match named {
+            Some(named) if named.id == artifact => named,
+            _ => self.get_artifact(artifact).await?,
+        };
+
+        Ok(Some(Artifact {
+            project_id: Some(run.project_id),
+            ..artifact
+        }))
+    }
+
+    /// None from a Sacrum that predates listing a run's attachments.
+    async fn run_artifact_links(&self, run: TaskRunId) -> ServiceResult<Option<RunArtifactLinks>> {
+        match self
+            .execute(RUN_ARTIFACT_LINKS, json!({ "run": run }), "task_run")
+            .await
+        {
+            Ok(links) => Ok(Some(links)),
+            Err(error) if lacks_field(&error, "artifact_links") => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace> {
@@ -946,11 +1102,196 @@ mod tests {
             .unwrap();
         assert_eq!(page.next_cursor.as_deref(), Some("older"));
         assert!(page.entries[0].session_log.oversized);
+        assert_eq!(page.task_run.actual_location_id, None);
+        assert_eq!(page.task_run.actual_daemon_id, None);
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1);
         let body: serde_json::Value = requests[0].body_json().unwrap();
         assert_eq!(body["variables"]["before"], "opaque");
         assert!(body["query"].as_str().unwrap().contains("limit: 50"));
+    }
+
+    #[tokio::test]
+    async fn run_artifacts_name_each_attachment_once() {
+        let server = MockServer::start().await;
+        let link = |artifact: &str, name: Option<&str>| {
+            json!({
+                "artifact_id": fid(artifact), "logical_name": name,
+                "subject_type": "task_run", "subject_id": fid("run")
+            })
+        };
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains("RunArtifactLinks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"task_run": {"project_id": fid("proj"), "artifact_links": [
+                    link("report", None), link("gone", None),
+                    link("report", Some("report/final")), link("notes", None)
+                ]}}
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains("RunArtifactFiles"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "a0": {"filename": "report.md"}, "a1": null, "a2": {"filename": "notes.md"}
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let artifacts = create_wiremock_service(&server.uri())
+            .run_artifacts(Id::fixture("run"))
+            .await
+            .unwrap();
+
+        let listed = |artifact: &str, filename: &str, name: Option<&str>| RunArtifact {
+            artifact_id: Id::fixture(artifact),
+            filename: filename.into(),
+            logical_name: name.map(Into::into),
+        };
+        assert_eq!(
+            artifacts,
+            [
+                listed("report", "report.md", Some("report/final")),
+                listed("notes", "notes.md", None)
+            ]
+        );
+
+        let requests = server.received_requests().await.unwrap();
+        let files: serde_json::Value = requests[1].body_json().unwrap();
+        assert_eq!(
+            files["variables"],
+            json!({"a0": fid("report"), "a1": fid("gone"), "a2": fid("notes")})
+        );
+        assert!(!files["query"].as_str().unwrap().contains("body"));
+    }
+
+    #[tokio::test]
+    async fn an_artifact_opens_only_through_a_run_that_links_it() {
+        let server = MockServer::start().await;
+        let metadata = json!({
+            "version": 1, "content_kind": "document", "format": "markdown",
+            "presentation": "rendered", "origin": "agent", "extensions": {}
+        });
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains("RunArtifactLinks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"task_run": {"project_id": fid("proj"), "artifact_links": [
+                    {
+                        "artifact_id": fid("report"), "logical_name": "report/final",
+                        "subject_type": "step_execution", "subject_id": fid("step")
+                    },
+                    {
+                        "artifact_id": fid("notes"), "logical_name": null,
+                        "subject_type": "task_run", "subject_id": fid("run")
+                    }
+                ]}}
+            })))
+            .mount(&server)
+            .await;
+        let stored = |id: &str| {
+            json!({
+                "id": fid(id), "filename": format!("{id}.md"), "body": "# Text",
+                "inserted_at": "2026-11-15T06:00:00Z", "updated_at": "2026-11-15T06:00:00Z"
+            })
+        };
+        let mut report = stored("report");
+        report["metadata"] = metadata.clone();
+        for (query, field, artifact) in [
+            ("GetArtifactByLogicalName(", "artifactByLogicalName", report),
+            ("GetArtifact(", "artifact", stored("notes")),
+        ] {
+            Mock::given(method("POST"))
+                .and(wiremock::matchers::body_string_contains(query))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({ "data": { field: artifact } })),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let service = create_wiremock_service(&server.uri());
+
+        let linked = service
+            .run_artifact(Id::fixture("run"), Id::fixture("report"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(linked.filename, "report.md");
+        assert_eq!(linked.project_id, Some(Id::fixture("proj")));
+        assert_eq!(serde_json::to_value(linked.metadata).unwrap(), metadata);
+
+        let unnamed = service
+            .run_artifact(Id::fixture("run"), Id::fixture("notes"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(unnamed.filename, "notes.md");
+
+        let unrelated = service
+            .run_artifact(Id::fixture("run"), Id::fixture("secret"))
+            .await
+            .unwrap();
+        assert!(unrelated.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_run_without_attachments_reads_no_files() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"task_run": {"project_id": fid("proj"), "artifact_links": []}}
+            })))
+            .mount(&server)
+            .await;
+
+        let artifacts = create_wiremock_service(&server.uri())
+            .run_artifacts(Id::fixture("run"))
+            .await
+            .unwrap();
+
+        assert!(artifacts.is_empty());
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    async fn server_refusing_artifact_links(error: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "errors": [{ "message": error }]
+            })))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn a_sacrum_without_run_artifact_links_lists_none() {
+        let error = r#"Cannot query field "artifact_links" on type "TaskRun"."#;
+        let server = server_refusing_artifact_links(error).await;
+        let service = create_wiremock_service(&server.uri());
+
+        let listed = service.run_artifacts(Id::fixture("run")).await.unwrap();
+        let opened = service
+            .run_artifact(Id::fixture("run"), Id::fixture("report"))
+            .await
+            .unwrap();
+
+        assert!(listed.is_empty());
+        assert!(opened.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_artifact_links_read_is_reported() {
+        let server = server_refusing_artifact_links("internal error").await;
+
+        let listed = create_wiremock_service(&server.uri())
+            .run_artifacts(Id::fixture("run"))
+            .await;
+
+        assert!(listed.is_err());
     }
 
     #[tokio::test]
@@ -966,6 +1307,8 @@ mod tests {
                         "task_run": {
                             "id": fid("run-1"), "task_id": fid("task-1"), "project_id": fid("proj-1"),
                             "status": "executing",
+                            "actual_location_id": fid("location"),
+                            "actual_daemon_id": fid("daemon"),
                             "updated_at": "2026-11-15T06:00:00.123456Z"
                         },
                         "task": {
@@ -1005,6 +1348,14 @@ mod tests {
         assert_eq!(page.hidden_completed_count, 4);
         assert_eq!(page.entries[0].task_run.status, TaskRunStatus::Executing);
         assert_eq!(page.entries[0].task_run.user_id, None);
+        assert_eq!(
+            page.entries[0].task_run.actual_location_id,
+            Some(Id::<()>::fixture("location").into())
+        );
+        assert_eq!(
+            page.entries[0].task_run.actual_daemon_id,
+            Some(Id::<()>::fixture("daemon").into())
+        );
         assert_eq!(page.entries[0].task.level, Level::Ticket);
         assert_eq!(page.entries[0].task.parent_id, Some(Id::fixture("epic-1")));
         assert_eq!(
@@ -1030,6 +1381,94 @@ mod tests {
         assert!(!body["query"].as_str().unwrap().contains("max_concurrency"));
         // TaskRunHistoryRun does not expose user_id, unlike TaskRun.
         assert!(!body["query"].as_str().unwrap().contains("user_id"));
+        for owner in ["actual_location_id", "actual_daemon_id"] {
+            assert!(body["query"].as_str().unwrap().contains(owner));
+        }
+    }
+
+    /// Refuses queries for a run's owner with `error` and answers the others.
+    async fn server_refusing_run_owner(error: &str, data: serde_json::Value) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::body_string_contains("actual_"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "errors": [{ "message": error }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    const NO_RUN_OWNER: &str =
+        r#"Cannot query field "actual_location_id" on type "TaskRunHistoryRun"."#;
+
+    #[tokio::test]
+    async fn run_history_is_read_from_a_sacrum_without_run_owners() {
+        let page = json!({"project_run_history": {
+            "has_more": false, "hidden_completed_count": 0, "entries": [{
+                "task_run": {
+                    "id": fid("run"), "task_id": fid("task"), "project_id": fid("proj"),
+                    "status": "executing"
+                },
+                "task": { "id": fid("task"), "title": "Ship", "level": "ticket" }
+            }]
+        }});
+        let server = server_refusing_run_owner(NO_RUN_OWNER, page).await;
+
+        let page = create_wiremock_service(&server.uri())
+            .task_run_history(TaskRunHistoryQuery {
+                search: Some("ship".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(page.entries[0].task_run.id, Id::fixture("run"));
+        assert_eq!(page.entries[0].task_run.actual_daemon_id, None);
+        let requests = server.received_requests().await.unwrap();
+        let [refused, answered] = &requests[..] else {
+            panic!("expected one retry, got {} requests", requests.len());
+        };
+        let variables = |request: &wiremock::Request| {
+            request.body_json::<serde_json::Value>().unwrap()["variables"].clone()
+        };
+        assert_eq!(variables(refused), variables(answered));
+    }
+
+    #[tokio::test]
+    async fn run_logs_are_read_from_a_sacrum_without_run_owners() {
+        let page = json!({"task_run_log_history": {
+            "task_run": {
+                "id": fid("run"), "task_id": fid("task"), "project_id": fid("proj"),
+                "status": "completed"
+            },
+            "entries": [], "has_more": false, "next_cursor": null
+        }});
+        let server = server_refusing_run_owner(NO_RUN_OWNER, page).await;
+
+        let page = create_wiremock_service(&server.uri())
+            .run_log_page(Id::fixture("run"), None)
+            .await
+            .unwrap();
+
+        assert_eq!(page.task_run.status, TaskRunStatus::Completed);
+        assert_eq!(page.task_run.actual_location_id, None);
+    }
+
+    #[tokio::test]
+    async fn other_errors_are_not_taken_for_a_sacrum_without_run_owners() {
+        let server = server_refusing_run_owner("internal error", json!({})).await;
+
+        let page = create_wiremock_service(&server.uri())
+            .run_log_page(Id::fixture("run"), None)
+            .await;
+
+        assert!(page.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

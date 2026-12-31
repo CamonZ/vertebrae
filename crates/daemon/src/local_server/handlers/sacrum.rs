@@ -1131,6 +1131,31 @@ pub(super) async fn get_task_run_history(
     Ok(LocalServerResult::TaskRunHistory(page))
 }
 
+pub(super) async fn get_run_artifacts(
+    state: &LocalServerState,
+    run_id: &str,
+) -> Result<LocalServerResult, ApiError> {
+    let client = state.require_sacrum().await?;
+    let artifacts = client
+        .run_artifacts(parse_id(run_id)?)
+        .await
+        .map_err(sacrum_err)?;
+    Ok(LocalServerResult::RunArtifacts(artifacts))
+}
+
+pub(super) async fn get_run_artifact(
+    state: &LocalServerState,
+    run_id: &str,
+    artifact_id: &str,
+) -> Result<LocalServerResult, ApiError> {
+    let client = state.require_sacrum().await?;
+    let artifact = client
+        .run_artifact(parse_id(run_id)?, parse_id(artifact_id)?)
+        .await
+        .map_err(sacrum_err)?;
+    Ok(LocalServerResult::OptionalArtifact(artifact))
+}
+
 pub(super) async fn get_run_log_page(
     state: &LocalServerState,
     run_id: &str,

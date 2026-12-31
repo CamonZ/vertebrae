@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import type { RunLocation } from "../../hooks/useRunLocations";
+import { useSelectedProjectScope } from "../../stores/projectSelection";
 import { useChatStore } from "../../stores/chatStore";
 import { useSessionCatalogLoad } from "../../query/localChatSessionQueries";
 import { useLocalChatProjectHistory } from "../../hooks/useLocalChatProjectHistory";
@@ -20,6 +22,20 @@ export interface HistoryLoadState {
   isError: boolean;
   isFetching: boolean;
   retry: () => void;
+}
+
+/** Locations belong to one account, so another connection starts unfiltered. */
+function useRunLocationFilter() {
+  const connectionId = useSelectedProjectScope()?.connection_id ?? null;
+  const [filter, setFilter] = useState<{ connectionId: string | null; location: RunLocation | null } | null>(null);
+
+  const setLocation = useCallback(
+    (location: RunLocation | null) => { setFilter({ connectionId, location }); },
+    [connectionId]
+  );
+
+  const location = filter?.connectionId === connectionId ? filter.location : null;
+  return [location, setLocation] as const;
 }
 
 /**
@@ -47,6 +63,7 @@ export function useHistorySidebarModel({
   // Sidebar-only, mount-scoped preference. Filtering never closes a pane or
   // stops runtime work.
   const [showCompletedHistory, setShowCompletedHistory] = useState(false);
+  const [runLocation, setRunLocation] = useRunLocationFilter();
   const historyProjects = useMemo(
     () =>
       projects.flatMap(({ projectId, projectPath }) =>
@@ -209,6 +226,8 @@ export function useHistorySidebarModel({
     hiddenCompletedCount: showCompletedHistory ? 0 : hiddenCompletedCount,
     showCompletedHistory,
     setShowCompletedHistory,
+    runLocation,
+    setRunLocation,
     historyLoad,
   };
 }

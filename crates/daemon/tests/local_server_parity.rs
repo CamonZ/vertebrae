@@ -10,7 +10,8 @@
 //! - Artifact RPCs (save_statechart_artifact, save_flow_artifact,
 //!   list_artifact_presentations, find_artifact_presentation)
 //! - Execution & run RPCs (get_execution_logs, get_task_subtree_execution_summary,
-//!   get_task_run_history, get_run_log_page, get_human_input_draft,
+//!   get_task_run_history, get_run_log_page, get_run_artifacts,
+//!   get_run_artifact, get_human_input_draft,
 //!   set_human_input_draft, submit_human_input_draft)
 //! - Daemon-fleet RPCs (get_sacrum_connection_identity, list_daemon_fleet,
 //!   get_daemon_enrollment_metadata, create_daemon, set_daemon_max_concurrency,
@@ -1688,6 +1689,82 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
     server.shutdown().await;
 }
 
+#[tokio::test]
+async fn run_artifacts_are_read_from_sacrum() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let mock = MockServer::start().await;
+    let artifact = vertebrae_core::ArtifactId::fixture("report");
+    for (query, data) in [
+        (
+            "RunArtifactLinks",
+            serde_json::json!({"task_run": {"project_id": artifact, "artifact_links": [
+                {
+                    "artifact_id": artifact, "logical_name": null,
+                    "subject_type": "task_run", "subject_id": artifact
+                }
+            ]}}),
+        ),
+        (
+            "RunArtifactFiles",
+            serde_json::json!({"a0": {"filename": "report.md"}}),
+        ),
+        (
+            "GetArtifact",
+            serde_json::json!({"artifact": {
+                "id": artifact, "filename": "report.md", "body": "# Report",
+                "inserted_at": "2026-11-15T06:00:00Z", "updated_at": "2026-11-15T06:00:00Z"
+            }}),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(body_string_contains(query))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": data })),
+            )
+            .mount(&mock)
+            .await;
+    }
+
+    let client = Arc::new(GraphqlClient::new(SacrumConfig::new(
+        mock.uri(),
+        "secret-token".to_string(),
+        "proj-1".to_string(),
+    )));
+    let (server, _state) = spawn_with_client(data_dir.path(), workspace.path(), Some(client)).await;
+
+    let request = LocalServerRequest::GetRunArtifacts {
+        run_id: vertebrae_core::TaskRunId::fixture("run").to_string(),
+    };
+    let response = post_rpc(&reqwest::Client::new(), &server, &request).await;
+
+    let LocalServerResponse::Ok { data } = response else {
+        panic!("expected Ok, got {response:?}");
+    };
+    let LocalServerResult::RunArtifacts(artifacts) = *data else {
+        panic!("expected RunArtifacts, got {data:?}");
+    };
+    assert_eq!(artifacts.len(), 1);
+    assert_eq!(artifacts[0].artifact_id, artifact);
+    assert_eq!(artifacts[0].filename, "report.md");
+
+    let request = LocalServerRequest::GetRunArtifact {
+        run_id: vertebrae_core::TaskRunId::fixture("run").to_string(),
+        artifact_id: artifact.to_string(),
+    };
+    let response = post_rpc(&reqwest::Client::new(), &server, &request).await;
+
+    let LocalServerResponse::Ok { data } = response else {
+        panic!("expected Ok, got {response:?}");
+    };
+    let LocalServerResult::OptionalArtifact(Some(opened)) = *data else {
+        panic!("expected OptionalArtifact, got {data:?}");
+    };
+    assert_eq!(opened.body, "# Report");
+
+    server.shutdown().await;
+}
+
 #[test]
 fn exports_concrete_typescript_bindings_for_all_parity_types() {
     let ts = export_typescript_bindings().expect("specta TypeScript export");
@@ -1720,6 +1797,7 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type Obstacle",
         "export type GateDraft",
         "export type RunLogPage",
+        "export type RunArtifact",
         "export type TaskRunHistoryPage",
         "export type TaskSubtreeExecutionSummary",
         "export type SessionLog",

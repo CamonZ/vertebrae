@@ -91,6 +91,8 @@ function Sidebar({ projects }: { projects: LocalChatSessionGroup[] }) {
       hiddenCompletedCount={sidebar.hiddenCompletedCount}
       showCompleted={sidebar.showCompletedHistory}
       onShowCompletedChange={sidebar.setShowCompletedHistory}
+      runLocation={sidebar.runLocation}
+      onRunLocationChange={sidebar.setRunLocation}
       spawnOutlineBySessionId={sidebar.spawnOutlineBySessionId}
       onSelect={vi.fn()}
       onDelete={vi.fn()}

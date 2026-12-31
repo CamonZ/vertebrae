@@ -29,7 +29,13 @@ export function isWorkflowEntity(selection: EntityPanelSelection | null): select
 }
 
 export type EntityArtifactSelection =
-  | { kind: "file"; id: string; target: ProjectTarget }
+  | {
+      kind: "file";
+      id: string;
+      target: ProjectTarget;
+      /** The run that links it; project lookups omit run attachments. */
+      runId?: string;
+    }
   | { kind: "draft"; taskId: string | null; target: ProjectTarget };
 
 export interface ArtifactLeave {
@@ -56,7 +62,7 @@ export function sameArtifactSelection(
   if (!sameProjectTarget(left.target, right.target)) return false;
 
   return left.kind === "file"
-    ? right.kind === "file" && left.id === right.id
+    ? right.kind === "file" && left.id === right.id && left.runId === right.runId
     : right.kind === "draft" && left.taskId === right.taskId;
 }
 

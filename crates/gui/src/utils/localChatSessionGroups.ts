@@ -1,4 +1,5 @@
 import type { ProjectScope, SavedProject, Task, TaskRun } from "../bindings";
+import type { RunLocation } from "../hooks/useRunLocations";
 import type { LocalChatSessionSummary } from "./localChatPersistence";
 import { compareLocalChatSessionRecency, normalizeProjectPath } from "./localChatPersistence";
 
@@ -22,6 +23,8 @@ export interface LocalChatRunRow {
   id: string;
   taskId: string;
   run: TaskRun;
+  /** Where the run executes; null until it is placed. */
+  location?: RunLocation | null;
   label: string;
   updatedAt: string;
   completed: boolean;

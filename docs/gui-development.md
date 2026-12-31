@@ -860,6 +860,37 @@ archival and project scoping apply to both sources. History loading and errors
 are announced inline, with an explicit read-only retry on failure; existing
 rows remain available during recovery.
 
+#### Runs on other computers
+
+Run history, status, logs and artifacts come from Sacrum, so a run is readable
+from any computer signed in to the account, with or without a checkout of its
+project. Each row and run pane names the location that executes the run, using
+the owning daemon's name from the account's fleet, or a short location ID when
+the fleet does not list that daemon. A run without a recorded owner shows no
+location. The task's requested location is never used in its place.
+
+Sacrum records the owner once per attempt. History and log pages include it as
+`actual_location_id` and `actual_daemon_id`, but realtime rows and task
+projections do not. `withKnownOwner` keeps a known owner when such a row
+arrives, and an executing run whose owner is still unknown reloads its history
+list. A Sacrum release without these fields still serves history and logs: the
+client repeats the read without them, and runs show no location. Likewise, runs
+list no artifacts when Sacrum does not offer a run's artifact links.
+
+**Chat list filters** lists the locations of the loaded runs once there are at
+least two. Choosing one hides chats, which belong to this computer, and runs
+elsewhere. The filter covers loaded pages, so **Load older runs** stays
+available while it is on. It lasts for the mounted sidebar and does not carry
+over to another Sacrum connection.
+
+A run pane lists the artifacts attached to the run and its steps through
+`getRunArtifacts`, cached under `queryKeys.artifacts.run`. Artifact and
+artifact-link events of the same project reload that list. Opening one reads it
+with `getRunArtifact`, which requires the run to link it, because project
+lookups cover only project and task attachments. Reopening a run
+reads its newest log page from Sacrum and merges live log events by ID, so
+progress made while the GUI was closed appears once.
+
 ### Completed conversations in local chat history
 
 The maximized chat sidebar hides conversations associated with a ticket or task

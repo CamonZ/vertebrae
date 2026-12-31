@@ -207,6 +207,8 @@ export const useUIStore = create(
         { chrome({ chatPanelPresentation: "expanded", sideColumnExpandedFor }); },
       openArtifact: (id: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { project(artifactReplaced(get().project, { kind: "file", id, target })); },
+      openRunArtifact: (runId: string, id: string, target: ProjectTarget) =>
+        { project(artifactReplaced(get().project, { kind: "file", id, target, runId })); },
       openArtifactDraft: (taskId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { project(artifactReplaced(get().project, { kind: "draft", taskId, target })); },
       closeArtifact: () => { project(artifactReplaced(get().project, null)); },

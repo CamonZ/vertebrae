@@ -626,6 +626,16 @@ async getTaskRunHistory(includeCompleted: boolean, search: string | null, after:
 async getRunLogPage(run: string, before: string | null, _scope: ProjectScope | null) : Promise<Result<RunLogPage, CommandError>> {
     return await localServerRpcResult("get_run_log_page", { run_id: run, before }) as Result<RunLogPage, CommandError>;
 },
+async getRunArtifacts(run: string) : Promise<Result<RunArtifact[], CommandError>> {
+    return await localServerRpcResult("get_run_artifacts", { run_id: run }) as Result<RunArtifact[], CommandError>;
+},
+/**
+ * Resolve an artifact attached to a run or its steps.
+ * Returns no artifact when the run does not link it.
+ */
+async getRunArtifact(run: string, artifactId: string) : Promise<Result<Artifact | null, CommandError>> {
+    return await localServerRpcResult("get_run_artifact", { run_id: run, artifact_id: artifactId }) as Result<Artifact | null, CommandError>;
+},
 /**
  * Get the trace for a single TaskRun.
  *
@@ -4156,6 +4166,10 @@ export type RouteConfig = { version?: number;
  * Opaque deterministic route configuration owned by Sacrum
  */
 route_config?: JsonValue | null }
+/**
+ * An artifact attached to a run or to one of its step executions.
+ */
+export type RunArtifact = { artifact_id: string; filename: string; logical_name: string | null }
 export type RunHistoryLog = { id: string; step_execution_id: string; content: string | null; content_bytes: number; oversized: boolean; format: string; logical_key: string | null; item_started_at: string | null; inserted_at: string; updated_at: string }
 export type RunLogEntry = { step_execution: StepExecution; session_log: RunHistoryLog }
 export type RunLogPage = { task_run: TaskRun; entries: RunLogEntry[]; has_more: boolean; next_cursor: string | null }
@@ -4826,6 +4840,15 @@ root_task_run_id?: string | null;
  * Step execution that triggered this child run.
  */
 triggered_by_step_execution_id?: string | null;
+/**
+ * Location that executes this attempt. Set once when the run is placed;
+ * absent before placement and from responses that do not request it.
+ */
+actual_location_id?: string | null;
+/**
+ * Daemon that executes this attempt, recorded with `actual_location_id`.
+ */
+actual_daemon_id?: string | null;
 /**
  * Creation timestamp from Sacrum.
  */

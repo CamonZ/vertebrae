@@ -24,6 +24,7 @@ import { ArtifactInspectorPanel } from "./ArtifactInspectorPanel";
 
 interface ResolvedArtifactPanelProps {
   artifactId: string;
+  runId: string | undefined;
   target: ProjectTarget;
   closing: boolean;
   onExitAnimationEnd: ReturnType<
@@ -104,6 +105,7 @@ function shouldCloseDetachedTask(
 
 function ResolvedArtifactPanel({
   artifactId,
+  runId,
   target: rawTarget,
   closing,
   onExitAnimationEnd,
@@ -119,7 +121,7 @@ function ResolvedArtifactPanel({
     taskSelection != null && sameProjectTarget(taskSelection.target, rawTarget);
   const taskId = sameTaskTarget ? taskSelection.taskId : null;
 
-  const presentation = useArtifactPresentation(artifactId, target);
+  const presentation = useArtifactPresentation(artifactId, target, runId);
   const resolvedArtifact =
     target.kind !== "unavailable" &&
     target.kind !== "loading" &&
@@ -232,7 +234,7 @@ function DraftArtifactPanel({
 function selectionKey(selection: EntityArtifactSelection): string {
   const subject =
     selection.kind === "file"
-      ? selection.id
+      ? `${selection.id}:${selection.runId ?? "project"}`
       : `draft:${selection.taskId ?? "project"}`;
 
   return `${projectTargetKey(selection.target)}:${subject}`;
@@ -280,6 +282,7 @@ function ArtifactPanelPresence() {
     <ResolvedArtifactPanel
       key={selectionKey(active)}
       artifactId={active.id}
+      runId={active.runId}
       target={active.target}
       closing={closing}
       onExitAnimationEnd={onAnimationEnd}

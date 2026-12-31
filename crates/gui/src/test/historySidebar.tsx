@@ -39,6 +39,8 @@ export function HistorySidebar({
       hiddenCompletedCount={sidebar.hiddenCompletedCount}
       showCompleted={sidebar.showCompletedHistory}
       onShowCompletedChange={sidebar.setShowCompletedHistory}
+      runLocation={sidebar.runLocation}
+      onRunLocationChange={sidebar.setRunLocation}
       historyLoad={sidebar.historyLoad}
       spawnOutlineBySessionId={sidebar.spawnOutlineBySessionId}
       onSelect={onSelect}

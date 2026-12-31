@@ -87,12 +87,11 @@ export function cachedArtifactsForId(
   scope: ProjectScope | null,
   artifactId: string
 ): Artifact[] {
-  const found: Artifact[] = [];
-  const inspector = client.getQueryData<Artifact | null>(
-    queryKeys.artifacts.inspector(scope, artifactId)
-  );
-
-  if (inspector) found.push(inspector);
+  const found = client
+    .getQueriesData<Artifact | null>({
+      queryKey: queryKeys.artifacts.inspector(scope, artifactId),
+    })
+    .flatMap(([, inspector]) => inspector ?? []);
 
   for (const key of artifactListKeys(client, scope)) {
     const source = client.getQueryState<Artifact[]>(key);
@@ -343,6 +342,8 @@ export function applyArtifactChanges(
       queryKeys.artifacts.inspector(scope, change.artifactId),
       false
     );
+
+    invalidateKeyOnce(invalidatedKeys, queryKeys.artifacts.runs(scope), false);
 
     if (change.changeType === "Deleted") {
       applyDeletion({ ...change, scope });

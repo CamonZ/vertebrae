@@ -51,7 +51,8 @@ use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
     Priority, ProjectId, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution,
     StepHarness, StepId, StepType, Task, TaskId, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage,
-    TaskRunTrace, TaskSubtreeExecutionSummary, Workflow, WorkflowId, execution_service::RunLogPage,
+    TaskRunTrace, TaskSubtreeExecutionSummary, Workflow, WorkflowId,
+    execution_service::{RunArtifact, RunLogPage},
     service::TaskLevel,
 };
 use vertebrae_review_engine::github::{
@@ -1041,6 +1042,13 @@ pub enum LocalServerRequest {
         run_id: String,
         before: Option<String>,
     },
+    GetRunArtifacts {
+        run_id: String,
+    },
+    GetRunArtifact {
+        run_id: String,
+        artifact_id: String,
+    },
     GetTaskRunTrace {
         run_id: String,
     },
@@ -1639,6 +1647,7 @@ pub enum LocalServerResult {
     TaskSubtreeExecutionSummary(TaskSubtreeExecutionSummary),
     TaskRunHistory(TaskRunHistoryPage),
     RunLogPage(RunLogPage),
+    RunArtifacts(Vec<RunArtifact>),
     TaskRunTrace(TaskRunTrace),
     OptionalGateDraft(Option<GateDraft>),
     GateDraft(GateDraft),

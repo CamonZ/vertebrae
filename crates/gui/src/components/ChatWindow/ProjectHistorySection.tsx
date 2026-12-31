@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo } from "react";
 import type { ProjectScope } from "../../bindings";
 import { useHistoryRuns, type HistoryRuns } from "../../hooks/useHistoryRuns";
+import { uniqueLocations, useRunLocations, type RunLocation } from "../../hooks/useRunLocations";
+import { useSelectedProjectScope } from "../../stores/projectSelection";
 import type { LocalChatSessionSummary } from "../../utils/localChatPersistence";
 import {
   flattenLocalChatTicketGroups,
@@ -21,6 +23,9 @@ export interface ProjectHistoryStatus {
   hiddenCompletedCount: number;
   isLoading: boolean;
   isError: boolean;
+  hasMore: boolean;
+  /** Where the loaded runs execute, including runs the filter hides. */
+  locations: readonly RunLocation[];
 }
 
 interface ProjectHistorySectionProps extends SessionHistoryRowContext {
@@ -32,6 +37,7 @@ interface ProjectHistorySectionProps extends SessionHistoryRowContext {
   activeRunId?: string | null | undefined;
   searchQuery: string;
   showCompleted: boolean;
+  runLocation: RunLocation | null;
   revealSession?: RevealedSession | null | undefined;
   expandedTickets: ReadonlySet<string>;
   onToggleTicket: (key: string) => void;
@@ -69,13 +75,37 @@ function LoadOlderRuns({ runs }: { runs: HistoryRuns }) {
   );
 }
 
-function useStatusReport(projectId: string, runs: HistoryRuns, onStatusChange: ProjectHistorySectionProps["onStatusChange"]) {
+/** Locates the loaded runs and keeps those at the chosen location. */
+function useLocatedRuns(options: Parameters<typeof useHistoryRuns>[0], chosen: RunLocation | null) {
+  const connectionId = useSelectedProjectScope()?.connection_id ?? null;
+  const locate = useRunLocations(connectionId);
+  const runs = useHistoryRuns(options);
+
+  const located = useMemo(() => runs.rows.map((row) => ({ ...row, location: locate(row.run) })), [runs.rows, locate]);
+  const rows = useMemo(
+    () => (chosen ? located.filter((row) => row.location?.id === chosen.id) : located),
+    [located, chosen]
+  );
+
+  return { ...runs, rows, locations: uniqueLocations(located.map((row) => row.location)) };
+}
+
+type LocatedRuns = ReturnType<typeof useLocatedRuns>;
+
+/** A filtered list stays reachable while older pages may still hold matches. */
+function hasRunContent(runs: LocatedRuns, chosen: RunLocation | null) {
+  return runs.rows.length > 0 || runs.isError || (chosen !== null && runs.hasMore);
+}
+
+function useStatusReport(projectId: string, runs: LocatedRuns, onStatusChange: ProjectHistorySectionProps["onStatusChange"]) {
   const runCount = runs.rows.length;
-  const { hiddenCompletedCount, isLoading, isError } = runs;
+  const { hiddenCompletedCount, isLoading, isError, hasMore } = runs;
+  const locationsKey = JSON.stringify(runs.locations);
 
   useLayoutEffect(() => {
-    onStatusChange(projectId, { runCount, hiddenCompletedCount, isLoading, isError });
-  }, [hiddenCompletedCount, isError, isLoading, onStatusChange, projectId, runCount]);
+    const locations = JSON.parse(locationsKey) as RunLocation[];
+    onStatusChange(projectId, { runCount, hiddenCompletedCount, isLoading, isError, hasMore, locations });
+  }, [hasMore, hiddenCompletedCount, isError, isLoading, locationsKey, onStatusChange, projectId, runCount]);
 
   useLayoutEffect(() => () => { onStatusChange(projectId, null); }, [onStatusChange, projectId]);
 }
@@ -89,6 +119,7 @@ export function ProjectHistorySection({
   activeRunId,
   searchQuery,
   showCompleted,
+  runLocation,
   revealSession,
   expandedTickets,
   onToggleTicket,
@@ -97,7 +128,7 @@ export function ProjectHistorySection({
   onSelectRun,
   ...rowContext
 }: ProjectHistorySectionProps) {
-  const runs = useHistoryRuns({ enabled: !!onSelectRun && scope !== null, showCompleted, searchQuery, scope });
+  const runs = useLocatedRuns({ enabled: !!onSelectRun && scope !== null, showCompleted, searchQuery, scope }, runLocation);
   const ticketGroups = useMemo(
     () => groupLocalChatSessionsByHierarchy(sessions, runs.tasksById, runs.rows),
     [sessions, runs.rows, runs.tasksById]
@@ -110,11 +141,9 @@ export function ProjectHistorySection({
   useRevealedTickets({ projectId: project.id, ticketGroups, revealSession, activeRunId, onExpandTickets });
   const sectionRef = useRevealedRow(revealSession, ticketGroups, expandedTickets);
 
-  const runCount = runs.rows.length;
-  const { isError } = runs;
   useStatusReport(project.id, runs, onStatusChange);
 
-  if (!sessions.length && !runCount && !isError) return null;
+  if (!sessions.length && !hasRunContent(runs, runLocation)) return null;
 
   const searching = normalizeLocalChatSessionQuery(searchQuery) !== "";
 
@@ -122,7 +151,7 @@ export function ProjectHistorySection({
     <section ref={sectionRef} className="hc-mini-history-project" aria-label={projectLabel ?? undefined} data-testid="local-chat-history-project">
       {projectLabel && <ProjectTitle label={projectLabel} path={project.projectPath} />}
 
-      {isError && <RunHistoryError projectLabel={projectLabel} runs={runs} />}
+      {runs.isError && <RunHistoryError projectLabel={projectLabel} runs={runs} />}
 
       <SessionGroupList
         sessionGroups={ticketGroups}

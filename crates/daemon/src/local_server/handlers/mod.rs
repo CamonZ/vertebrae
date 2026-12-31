@@ -778,6 +778,13 @@ async fn dispatch_inner(
         LocalServerRequest::GetRunLogPage { run_id, before } => {
             sacrum::get_run_log_page(state, &run_id, before).await
         }
+        LocalServerRequest::GetRunArtifacts { run_id } => {
+            sacrum::get_run_artifacts(state, &run_id).await
+        }
+        LocalServerRequest::GetRunArtifact {
+            run_id,
+            artifact_id,
+        } => sacrum::get_run_artifact(state, &run_id, &artifact_id).await,
         LocalServerRequest::GetTaskRunTrace { run_id } => {
             sacrum::get_task_run_trace(state, &run_id).await
         }

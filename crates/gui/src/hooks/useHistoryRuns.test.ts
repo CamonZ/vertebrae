@@ -158,7 +158,7 @@ describe("useHistoryRuns", () => {
     const scope = getSelectedProjectScope();
     queryClient.setQueryData(queryKeys.tasks.list(scope, null), mocks.tasks);
 
-    act(() => { upsertTaskRunInHistoryCache(createMockTaskRun({ id: "run-new", task_id: "task-a", updated_at: at(9) }), scope); });
+    act(() => { upsertTaskRunInHistoryCache(createMockTaskRun({ id: "run-new", task_id: "task-a", updated_at: at(9), actual_daemon_id: "daemon-a" }), scope); });
     await waitFor(() => { expect(result.current.rows.map((r) => r.id)).toContain("run-new"); });
 
     const doneRun = { ...firstRun(), status: "completed" as const, updated_at: at(10) };
