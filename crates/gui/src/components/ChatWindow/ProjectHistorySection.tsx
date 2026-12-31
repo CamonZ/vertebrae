@@ -77,8 +77,8 @@ function LoadOlderRuns({ runs }: { runs: HistoryRuns }) {
 
 /** Locates the loaded runs and keeps those at the chosen location. */
 function useLocatedRuns(options: Parameters<typeof useHistoryRuns>[0], chosen: RunLocation | null) {
-  const connectionId = useSelectedProjectScope()?.connection_id ?? null;
-  const locate = useRunLocations(connectionId);
+  const selectedConnectionId = useSelectedProjectScope()?.connection_id;
+  const locate = useRunLocations(options.scope?.connection_id ?? selectedConnectionId ?? null);
   const runs = useHistoryRuns(options);
 
   const located = useMemo(() => runs.rows.map((row) => ({ ...row, location: locate(row.run) })), [runs.rows, locate]);
