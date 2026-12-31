@@ -11,6 +11,7 @@ use vertebrae_sacrum_client::{
     DaemonBootstrap, DaemonLocation, DaemonServiceError, GraphqlClient, SacrumConfig,
 };
 
+use crate::enrollment::REQUEST_TIMEOUT;
 use crate::{DaemonEnrollmentClient, DaemonEnrollmentStorage, DaemonIdentity, EnrolledDaemon};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -73,8 +74,7 @@ async fn register_installation(
     let location_id = LocalChatStore::ensure_installation_id(data_dir)?;
 
     let client = GraphqlClient::new(config.clone());
-    let account = client
-        .list_daemon_locations()
+    let account = answer_in_time(client.list_daemon_locations())
         .await
         .map_err(|error| format!("The backend could not list this account's daemons: {error}"))?;
     let existing = daemon_of_location(
@@ -87,13 +87,12 @@ async fn register_installation(
     let bound_location = account.supports_locations.then_some(location_id);
 
     let bootstrap = match existing {
-        Some(daemon) => client
-            .rotate_credentials(&daemon.id.to_string())
+        Some(daemon) => answer_in_time(client.rotate_credentials(&daemon.id.to_string()))
             .await
             .map_err(|error| {
                 format!("The backend could not renew this computer's registration: {error}")
             })?,
-        None => create_named_daemon(&client, computer)
+        None => answer_in_time(create_named_daemon(&client, computer))
             .await
             .map_err(|error| format!("The backend could not register this computer: {error}"))?,
     };
@@ -109,7 +108,7 @@ async fn register_installation(
     .await;
     if let Err(error) = enrolled {
         if existing.is_none()
-            && let Err(cleanup) = client.unregister_daemon(&daemon_id).await
+            && let Err(cleanup) = answer_in_time(client.unregister_daemon(&daemon_id)).await
         {
             tracing::warn!(
                 daemon_id = %daemon_id,
@@ -126,6 +125,20 @@ async fn register_installation(
         display_name: bootstrap.daemon.display_name,
         location_id: bound_location,
     })
+}
+
+/// Give up on a backend that stalls, because the caller may hold the enrollment
+/// lock. The backend may still apply a request that was given up on.
+async fn answer_in_time<T>(
+    operation: impl Future<Output = Result<T, DaemonServiceError>>,
+) -> Result<T, String> {
+    match tokio::time::timeout(REQUEST_TIMEOUT, operation).await {
+        Ok(answer) => answer.map_err(|error| error.to_string()),
+        Err(_) => Err(format!(
+            "no answer within {} seconds; the backend may still be processing the request",
+            REQUEST_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 /// Exchange a one-time credential and store the resulting identity.
@@ -213,10 +226,13 @@ mod fake_sacrum;
 
 #[cfg(test)]
 mod tests {
-    use super::fake_sacrum::{FakeSacrum, Fault};
+    use super::fake_sacrum::{FakeSacrum, Fault, Operation, Stall};
     use super::*;
     use hegel::{HealthCheck, TestCase, generators as gs};
     use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
     use wiremock::matchers::{body_string_contains, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -299,6 +315,23 @@ mod tests {
                 .map_err(|error| error.to_string())
         }
 
+        fn saved(&self) -> Option<Vec<u8>> {
+            std::fs::read(self.config_file()).ok()
+        }
+
+        /// Register while the backend withholds one answer. The deadline must
+        /// release the enrollment lock and leave the saved credentials alone.
+        async fn register_stalled(&self, sacrum: &FakeSacrum, stall: Stall) {
+            let before = self.saved();
+            let stalled = sacrum.stall_next(stall);
+
+            give_up_after_deadline(self.register(sacrum), stalled).await;
+
+            assert_eq!(self.saved(), before, "{stall:?}");
+            DaemonEnrollmentStorage::begin_at(&self.config_file(), true)
+                .unwrap_or_else(|error| panic!("{stall:?} kept the lock: {error}"));
+        }
+
         /// Enroll like releases before locations, leaving the daemon unbound.
         async fn enroll_without_location(&self, sacrum: &FakeSacrum) -> Uuid {
             let (id, token) = sacrum.issue(ACCOUNTS[self.signed_in], "Before locations");
@@ -323,6 +356,30 @@ mod tests {
             .unwrap()
     }
 
+    /// Run `operation` until the peer reports a stall, then move the clock to
+    /// the deadline. Only the clock is simulated: sockets and timeouts are real.
+    async fn give_up_after_deadline<T: std::fmt::Debug, E>(
+        operation: impl Future<Output = Result<T, E>>,
+        stalled: oneshot::Receiver<()>,
+    ) {
+        const WATCHDOG: Duration = Duration::from_secs(5);
+        tokio::pin!(operation);
+
+        tokio::select! {
+            result = &mut operation => panic!("finished before the stall: {:?}", result.ok()),
+            reached = tokio::time::timeout(WATCHDOG, stalled) => reached.unwrap().unwrap(),
+        }
+
+        tokio::time::pause();
+        tokio::time::advance(REQUEST_TIMEOUT).await;
+        tokio::time::resume();
+
+        let result = tokio::time::timeout(WATCHDOG, operation)
+            .await
+            .expect("still waiting after the deadline");
+        assert!(result.is_err());
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Action {
         Register,
@@ -330,13 +387,16 @@ mod tests {
         LoseCredentials,
         Unregister,
         FailedExchange(Fault),
+        Stalled(Stall),
     }
 
-    /// Whatever happens to its credentials, an installation keeps one location
-    /// and each account reuses the daemon it already has for it.
+    /// Whatever happens to its credentials or to the backend's answers, an
+    /// installation keeps one location and each account reuses the daemon it
+    /// already has for it. Only a create or cleanup without an answer can leave
+    /// a daemon behind, which never has the location.
     #[hegel::test(test_cases = 40, suppress_health_check = [HealthCheck::TooSlow])]
     fn an_account_never_gets_a_second_daemon_for_a_location(tc: TestCase) {
-        let actions = [
+        let mut actions = vec![
             Action::Register,
             Action::SwitchAccount,
             Action::LoseCredentials,
@@ -344,11 +404,17 @@ mod tests {
             Action::FailedExchange(Fault::Unavailable),
             Action::FailedExchange(Fault::ReplyLost),
         ];
-        let history = tc.draw(gs::vecs(gs::sampled_from(actions.to_vec())).max_size(12));
+        for operation in Operation::ALL {
+            for applied in [false, true] {
+                actions.push(Action::Stalled(Stall { operation, applied }));
+            }
+        }
+        let history = tc.draw(gs::vecs(gs::sampled_from(actions)).max_size(12));
 
         runtime().block_on(async {
             let sacrum = FakeSacrum::start().await;
             let mut computer = Computer::new();
+            let mut abandoned = [0; 2];
 
             for action in history {
                 let account = computer.signed_in;
@@ -360,10 +426,29 @@ mod tests {
                     Action::Unregister => {
                         sacrum.unregister_all(ACCOUNTS[account]);
                         computer.daemons[account] = None;
+                        abandoned[account] = 0;
                     }
                     Action::FailedExchange(fault) => {
                         sacrum.fail_next_exchange(fault);
                         assert!(computer.register(&sacrum).await.is_err());
+                    }
+                    Action::Stalled(stall) => {
+                        let is_new = computer.daemons[account].is_none();
+                        match stall.operation {
+                            Operation::Rotate if is_new => continue,
+                            Operation::Create | Operation::Unregister if !is_new => continue,
+                            Operation::Unregister => sacrum.fail_next_exchange(Fault::Unavailable),
+                            _ => {}
+                        }
+                        computer.register_stalled(&sacrum, stall).await;
+
+                        let left_behind = match stall.operation {
+                            // The backend refuses a name that a daemon left behind has.
+                            Operation::Create => stall.applied && abandoned[account] == 0,
+                            Operation::Unregister => !stall.applied,
+                            _ => false,
+                        };
+                        abandoned[account] += usize::from(left_behind);
                     }
                     Action::Register => {
                         let registered = computer.register(&sacrum).await.unwrap();
@@ -376,7 +461,8 @@ mod tests {
                         let identity =
                             crate::config::load_daemon_identity_for_test(&computer.config_file());
                         let owned = sacrum.daemons(ACCOUNTS[account]);
-                        assert_eq!(owned[0].access, Some(identity.access_token));
+                        let daemon = owned.iter().find(|daemon| daemon.id == id).unwrap();
+                        assert_eq!(daemon.access, Some(identity.access_token));
                         assert!(matches!(
                             computer.check(&sacrum).await,
                             EnrollmentCheck::Verified { .. }
@@ -384,16 +470,129 @@ mod tests {
                     }
                 }
 
-                for (account, expected) in ACCOUNTS.iter().zip(computer.daemons) {
-                    let owned: Vec<_> = sacrum.daemons(account).iter().map(|d| d.id).collect();
+                for (index, account) in ACCOUNTS.iter().enumerate() {
+                    let (bound, unbound): (Vec<_>, Vec<_>) = sacrum
+                        .daemons(account)
+                        .into_iter()
+                        .partition(|daemon| daemon.location.is_some());
+                    let bound: Vec<_> = bound.iter().map(|daemon| daemon.id).collect();
+                    let expected = Vec::from_iter(computer.daemons[index]);
+                    assert_eq!(bound, expected, "{account} after {action:?}");
                     assert_eq!(
-                        owned,
-                        Vec::from_iter(expected),
+                        unbound.len(),
+                        abandoned[index],
                         "{account} after {action:?}"
                     );
                 }
             }
         });
+    }
+
+    /// Every operation, with its request ignored or applied, on a new and on an
+    /// enrolled computer where the operation occurs.
+    #[tokio::test]
+    async fn a_stalled_operation_releases_the_lock_for_the_next_registration() {
+        for operation in Operation::ALL {
+            for applied in [false, true] {
+                for enrolled in [false, true] {
+                    let unreachable = match operation {
+                        Operation::Rotate => !enrolled,
+                        Operation::Create | Operation::Unregister => enrolled,
+                        Operation::List | Operation::Exchange => false,
+                    };
+                    if unreachable {
+                        continue;
+                    }
+
+                    let sacrum = FakeSacrum::start().await;
+                    let computer = Computer::new();
+                    if enrolled {
+                        computer.register(&sacrum).await.unwrap();
+                    }
+                    if operation == Operation::Unregister {
+                        sacrum.fail_next_exchange(Fault::Unavailable);
+                    }
+                    let stall = Stall { operation, applied };
+                    computer.register_stalled(&sacrum, stall).await;
+
+                    computer.register(&sacrum).await.unwrap();
+                    assert!(matches!(
+                        computer.check(&sacrum).await,
+                        EnrollmentCheck::Verified { .. }
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Answer one request with everything but the last byte of `body`, which
+    /// follows once the returned sender is used.
+    async fn withhold_last_byte(
+        body: String,
+    ) -> (
+        String,
+        oneshot::Receiver<()>,
+        oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (stalled, reached) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+
+        let peer = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 8192]).await.unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            let (partial, last) = body.split_at(body.len() - 1);
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(partial.as_bytes()).await.unwrap();
+            stalled.send(()).unwrap();
+
+            released.await.unwrap();
+            // The client has hung up, so the write may fail.
+            let _ = socket.write_all(last.as_bytes()).await;
+        });
+        (url, reached, release, peer)
+    }
+
+    #[tokio::test]
+    async fn an_answer_completed_after_the_deadline_changes_nothing() {
+        let sacrum = FakeSacrum::start().await;
+        let computer = Computer::new();
+        let first = computer.register(&sacrum).await.unwrap();
+        let before = computer.saved();
+
+        let list = json!({ "data": { "daemons": [] } }).to_string();
+        let (url, stalled, release, peer) = withhold_last_byte(list).await;
+        let storage = DaemonEnrollmentStorage::begin_at(&computer.config_file(), true).unwrap();
+        let config = SacrumConfig::new(url, ACCOUNTS[0].into(), String::new());
+        let listing = register_installation(config, storage, computer.dir.path(), COMPUTER);
+        give_up_after_deadline(listing, stalled).await;
+        release.send(()).unwrap();
+        peer.await.unwrap();
+        assert_eq!(computer.saved(), before);
+
+        let tokens = json!({
+            "daemon_id": first.daemon_id,
+            "access_token": "late-access",
+            "access_token_expires_at": "2099-01-01T00:00:00Z",
+            "refresh_token": "late-refresh",
+            "refresh_token_expires_at": "2099-01-01T00:00:00Z",
+        });
+        let (url, stalled, release, peer) = withhold_last_byte(tokens.to_string()).await;
+        let storage = DaemonEnrollmentStorage::begin_at(&computer.config_file(), true).unwrap();
+        let exchange = complete_enrollment(storage, &url, &first.daemon_id, "one-time", None);
+        give_up_after_deadline(exchange, stalled).await;
+        release.send(()).unwrap();
+        peer.await.unwrap();
+        assert_eq!(computer.saved(), before);
+
+        let again = computer.register(&sacrum).await.unwrap();
+        assert_eq!(again, first);
     }
 
     #[tokio::test]
