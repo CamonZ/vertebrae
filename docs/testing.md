@@ -1418,6 +1418,12 @@ Run `scripts/check-gui-chat-tla.sh` for the
 It records traces from the production store and hooks, checks that they conform,
 and checks that recorded faulty traces do not. It needs the GUI dependencies.
 
+The [registration retry model](../crates/gui/src/machineSetup/model/README.md)
+checks that each token saved for a backend starts at most one automatic
+registration while saves, checks and registrations overlap.
+`scripts/check-registration-retry-tla.sh`, part of the tla profile, checks the
+model, its negative controls and traces recorded from the machine setup hook.
+
 The [catalog outbox model](../verification/catalog-outbox/README.md) checks
 offline delivery of chats and review threads: lost replies, refusals, deletions,
 cache loss and a background pass that a newer edit overtakes. Run
