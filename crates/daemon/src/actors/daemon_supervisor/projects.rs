@@ -12,6 +12,7 @@ use std::sync::Arc;
 use ractor::{Actor, ActorCell, ActorRef};
 use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
+use super::freshness::{self, CheckoutFreshness};
 use super::{ConnectionPhase, DaemonEvent, DaemonMessage, DaemonState};
 use crate::actors::project_supervisor::{ProjectConfig, ProjectMessage, ProjectSupervisor};
 use crate::checkouts::{
@@ -24,7 +25,8 @@ pub(super) struct LocalProject {
     pub actor: ActorRef<ProjectMessage>,
     /// Where new steps start; `None` while the actor finishes the steps of a
     /// project that is no longer configured.
-    root: Option<PathBuf>,
+    pub root: Option<PathBuf>,
+    pub freshness: CheckoutFreshness,
 }
 
 /// The request for this location's memberships on the current connection.
@@ -54,6 +56,7 @@ pub(super) async fn reconcile_projects(
     state: &mut DaemonState,
 ) -> Option<DaemonEvent> {
     sync_projects(myself, state).await;
+    freshness::observe_all(myself, state);
     if state.memberships == MembershipFetch::Unsupported {
         return None;
     }
@@ -100,6 +103,7 @@ pub(super) async fn sync_projects(myself: &ActorRef<DaemonMessage>, state: &mut 
             tracing::warn!(project_id, %error, "Project is stopping; not reconfigured");
         }
         project.root = root;
+        project.freshness.forget();
     }
 
     for (project_id, root) in configured {
@@ -110,9 +114,12 @@ pub(super) async fn sync_projects(myself: &ActorRef<DaemonMessage>, state: &mut 
                     "Registered daemon project mapping {project_id}"
                 );
                 let root = Some(root);
-                state
-                    .projects
-                    .insert(project_id, LocalProject { actor, root });
+                let project = LocalProject {
+                    actor,
+                    root,
+                    freshness: CheckoutFreshness::default(),
+                };
+                state.projects.insert(project_id, project);
             }
             Err(error) => tracing::error!(project_id, error, "Project not started; will retry"),
         }

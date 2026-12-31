@@ -15,7 +15,8 @@ use vertebrae_worktree_changes::sync::{self, BranchSync, Standing};
 
 use super::branches::FETCHING;
 use super::error::{ReviewError, blocking};
-use super::{BranchReviewChange, EDIT_RUNS, PATHS_NAMED, ReviewService, checkout, git, to_the_end};
+use super::{BranchReviewChange, EDIT_RUNS, PATHS_NAMED, ReviewService, checkout, to_the_end};
+use crate::git;
 
 /// A branch to compare: with its pull request's head, or without one with
 /// the same branch on its remote.

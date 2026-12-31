@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use vertebrae_worktree_changes::checkouts::{self, BranchSources, Checkout, Checkouts};
 
+use super::Project;
 use super::error::{ReviewError, blocking};
-use super::{Project, git};
+use crate::git;
 
 const FETCH_LIMIT: Duration = Duration::from_secs(120);
 /// Covers the user's own `post-checkout` hook.

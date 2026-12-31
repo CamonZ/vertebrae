@@ -795,3 +795,43 @@ async fn a_sacrum_without_project_locations_keeps_dispatching() {
         assert_eq!(state.connections[CORES[0]].0, 1);
     });
 }
+
+/// The daemon compares a checkout with its remote's default branch, asks again
+/// when new work arrives, and runs that work also when the remote is gone.
+#[tokio::test]
+async fn new_work_asks_the_remote_again_and_runs_without_it() {
+    let sacrum = Sacrum::start().await;
+    let core = Core::boot(CORES[0], &sacrum).await;
+    let remote = core.checkout("remote");
+    git(&remote, &["checkout", "-q", "-b", "develop"]);
+    git(core.home.path(), &["clone", "-q", "remote", "app"]);
+    let commit = |message| {
+        git(&remote, &["commit", "-q", "--allow-empty", "-m", message]);
+        git(&remote, &["rev-parse", "HEAD"])
+    };
+    let logged = async |text: &str| {
+        let found = async {
+            while !core.log().contains(text) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let waited = tokio::time::timeout(WAIT, found).await;
+        assert!(waited.is_ok(), "{text} is not in\n{}", core.log());
+    };
+
+    let first = commit("first");
+    core.configure(PROJECTS[0], Some(core.checkout("app")));
+    sacrum.reconnect().await;
+    logged(&first).await;
+
+    // The next periodic fetch is minutes away.
+    let second = commit("second");
+    let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
+    sacrum.status(&step, "completed").await;
+    logged(&second).await;
+
+    std::fs::rename(&remote, core.home.path().join("away")).unwrap();
+    let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
+    sacrum.status(&step, "completed").await;
+    logged("Checkout freshness is unknown").await;
+}

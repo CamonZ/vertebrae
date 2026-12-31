@@ -209,7 +209,7 @@ impl World {
 
 fn git(directory: &Path, args: &[&str]) -> String {
     let mut command = std::process::Command::new("git");
-    for variable in super::git::REPOSITORY_VARIABLES {
+    for variable in crate::git::REPOSITORY_VARIABLES {
         command.env_remove(variable);
     }
     let output = command

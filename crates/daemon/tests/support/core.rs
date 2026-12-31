@@ -11,6 +11,11 @@ mod installed_daemon;
 
 use installed_daemon::installed_daemon;
 
+#[path = "git.rs"]
+mod fixture_git;
+
+pub use fixture_git::git;
+
 /// Start the daemon in `home`, enrolled as `daemon_id`. It logs to `daemon.log`.
 pub fn spawn_core(home: &Path, daemon_id: &str, sacrum_url: &str) -> Child {
     let config = config_dir(home);
@@ -60,23 +65,4 @@ pub fn data_dir(home: &Path) -> PathBuf {
 /// The projects registered with the daemon in `home`.
 pub fn project_registry(home: &Path) -> ProjectRegistry {
     ProjectRegistry::in_data_dir(&data_dir(home)).with_config(&config_dir(home).join("config.toml"))
-}
-
-pub fn git(directory: &Path, args: &[&str]) -> String {
-    let mut command = std::process::Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .current_dir(directory)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {output:?}");
-
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
