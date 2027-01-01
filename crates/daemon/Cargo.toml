@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
+fs2 = "0.4"
 futures = "0.3"
 http = "1"
 http-body-util = "0.1"
@@ -63,7 +64,6 @@ vertebrae-core = { path = "../core", features = ["specta", "test-support"] }
 vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["specta", "test-support"] }
 hegeltest = "0.50.3"
-fs2 = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["full", "test-util"] }

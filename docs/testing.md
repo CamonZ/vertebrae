@@ -282,9 +282,37 @@ compares generated spellings with a list of what the machine offers. Run both wi
 
 Reported names are assumed to be trimmed and lowercase already, as daemons send
 them and Sacrum stores them. Sacrum's resource requests, such as `memory_mib:8192`,
-are not capabilities and count as unknown prefixes here. Matching has no state or
+are not capabilities and count as unknown prefixes here. `PlacementRequest::parse`
+takes them out first. Matching has no state or
 concurrency, so there is no TLA+ model. Sacrum proves the handling of colliding
 names in `formal/CapabilityKeys.lean`.
+
+### Resource admission
+
+A step starts only when its request, added to the reservations of all steps that
+run or are about to, fits a sample no older than five seconds. A reservation ends
+with the step's processes, and a step starts at most once.
+
+`scripts/check-resource-admission-tla.sh` checks
+`crates/daemon/model/ResourceAdmission.tla` with three steps of size 2, a capacity
+of 5, two changes of other use, repeated attempts, cancellation and restarts in any
+order (19652 states). It covers one resource. Assumed: other programs do not
+take memory within the life of a sample, a step stays within its request, and its
+processes end with the daemon. How long a step waits is not modelled.
+
+| Constant | Implementation | `FALSE` violates | Production check |
+| --- | --- | --- | --- |
+| Fresh | `ResourceMonitor::sample` drops an expired sample | NeverOvercommitted | `steps_start_only_within_a_fresh_sample` |
+| Atomic | `ResourceMonitor::reserve` checks and adds under one lock | NeverOvercommitted | `competing_dispatches_share_the_machine_and_its_sample` |
+| Held | `StepExecutorConfig::reservation` lives as long as the executor | NeverOvercommitted | `projects_share_one_machine` |
+| Once | `Receipts::begin` | StartsOnce | `a_step_short_of_memory_starts_once_when_it_fits`, `a_waiting_step_survives_a_restart` |
+
+`steps_start_only_within_a_fresh_sample` runs generated requests, endings,
+pressure, failed probes and passing time against a model that sums up the live
+steps. It also counts the probes. Parsing requests and applying limits are pure
+rules, so they have tests but no model. Run
+`forge test -p vertebrae-daemon --lib -- resources prerequisites` and
+`forge test -p vertebrae-sacrum-client resources`.
 
 ### Dictation
 

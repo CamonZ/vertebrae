@@ -93,6 +93,9 @@ pub(super) async fn sync_projects(myself: &ActorRef<DaemonMessage>, state: &mut 
         }
     };
 
+    let checkouts = configured.values().cloned().collect();
+    state.config.resources.watch(checkouts);
+
     for (project_id, project) in &mut state.projects {
         let root = configured.remove(project_id);
         if project.root == root {
@@ -172,6 +175,7 @@ async fn start_project(
         capabilities: state.config.capabilities.clone(),
         script_worker: Arc::clone(&state.script_worker),
         harness_startups: Arc::clone(&state.harness_startups),
+        resources: Arc::clone(&state.config.resources),
     };
     let name = Some(format!("project-{project_id}"));
     Actor::spawn_linked(name, ProjectSupervisor, config, myself.get_cell())

@@ -26,6 +26,7 @@ use crate::harness_sinks::{
     settle_harness_outcome, structured_inference_request,
 };
 use crate::output_validator::{CompiledSchema, SchemaError, SchemaValidationError};
+use crate::resources::Reservation;
 use crate::script_worker::{ScriptAttempt, ScriptCompletion, ScriptScope, ScriptWorker};
 use crate::session_log_event_sink::SessionLogEventSink;
 use crate::settings_synthesis::SyntheticSettings;
@@ -140,6 +141,8 @@ pub struct StepExecutorConfig {
     pub harness_startups: Arc<HarnessStartups>,
     pub script_scope: ScriptScope,
     pub script_completion: Option<Arc<ScriptCompletion>>,
+    /// Held until this actor has stopped, and its processes with it.
+    pub reservation: Reservation,
 }
 
 impl StepExecutorConfig {

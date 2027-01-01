@@ -630,6 +630,7 @@ mod tests {
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         }

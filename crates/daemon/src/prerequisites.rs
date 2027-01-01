@@ -5,9 +5,12 @@
 
 use std::path::Path;
 
+use vertebrae_sacrum_client::PlacementRequest;
+
 use crate::actors::step_executor::StepConfig;
 use crate::capabilities::DaemonCapabilities;
 use crate::provider::resolve_provider_from_agent_config;
+use crate::resources::{PATIENCE, Shortage};
 use crate::telemetry::capability_report;
 
 /// Shown to the user as the reason the step failed. Local checkout paths stay
@@ -27,16 +30,21 @@ pub(crate) enum UnmetPrerequisite {
     ProjectCheckout,
     #[error("The worktree assigned to this task does not exist on this location.")]
     Worktree,
+    #[error(
+        "This location could not start the step for {minutes} minutes with no other step running: {0}. Free or allow more, or run the task on another location.",
+        minutes = PATIENCE.as_secs() / 60
+    )]
+    Resources(Shortage),
 }
 
 pub(crate) fn check(
     step: &StepConfig,
     project_root: &Path,
     worktree: Option<&Path>,
-    requirements: &[String],
+    request: &PlacementRequest,
     capabilities: &DaemonCapabilities,
 ) -> Result<(), UnmetPrerequisite> {
-    check_requirements(requirements, capabilities)?;
+    check_requirements(request, capabilities)?;
 
     // Scripts pick their own directory per command, and may be the step that
     // creates or removes the worktree.
@@ -62,19 +70,19 @@ pub(crate) fn check(
 }
 
 fn check_requirements(
-    requirements: &[String],
+    request: &PlacementRequest,
     capabilities: &DaemonCapabilities,
 ) -> Result<(), UnmetPrerequisite> {
-    if requirements.is_empty() {
-        return Ok(());
+    let mut unmet = request.invalid.clone();
+    if !request.capabilities.is_empty() {
+        let report = capability_report(capabilities);
+        let os = capabilities.platform.os();
+        let missing = request
+            .capabilities
+            .iter()
+            .filter(|requirement| !report.satisfies(requirement, os));
+        unmet.extend(missing.cloned());
     }
-
-    let report = capability_report(capabilities);
-    let unmet: Vec<_> = requirements
-        .iter()
-        .filter(|requirement| !report.satisfies(requirement, capabilities.platform.os()))
-        .cloned()
-        .collect();
 
     if unmet.is_empty() {
         Ok(())
