@@ -354,8 +354,7 @@ export function Sidebar() {
       aria-label="Sidebar navigation"
       className={[
         // Uniform 4px gap (`gap-1`) mirrors the design rail's `.app-rail { gap: 4px }`.
-        "relative flex w-12 shrink-0 flex-col items-center gap-1 py-1.5",
-        "bg-[var(--surface-chrome)]",
+        "app-rail relative flex w-12 shrink-0 flex-col items-center gap-1 py-1.5",
       ].join(" ")}
     >
       <nav aria-label="Main navigation" className="flex-1">

@@ -190,7 +190,7 @@ export function DaemonsPage() {
   const inspector = usePanelExitTransition(selectedDaemonId !== null, 180);
 
   return (
-    <div className="daemons-page flex min-h-0 flex-1 bg-[var(--surface-content)]" data-testid="daemons-page">
+    <div className="daemons-page flex min-h-0 flex-1" data-testid="daemons-page">
       <main className="flex min-w-0 flex-1 flex-col" aria-label="Daemon fleet">
         <h1 className="sr-only">Daemons</h1>
         <div className="daemons-toolbar">

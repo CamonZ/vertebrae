@@ -34,7 +34,9 @@
   background: var(--surface-content);
   border-radius: var(--radius-lg);
   animation: panel-drill-right var(--t-slow) var(--ease);
-  transition: border-color var(--t-fast) var(--ease);
+  transition:
+    var(--pane-fade),
+    border-color var(--t-fast) var(--ease);
 }
 
 /* Notifications are deliberately independent of the side-panel stack: keep

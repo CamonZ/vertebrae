@@ -246,6 +246,33 @@ Panes inside it share `--surface-content` and are split by 1px lines, never by
 a different tint, a gap or a shadow. `bg-2`/`bg-3` are for raised elements
 only.
 
+### Window glass
+
+On macOS the window is glass: `.app-window` paints a tinted
+`--window-surface` over the native blur of the desktop. The title bar, the rail
+and every resting panel are clear and show it. Only the title bar and the rail
+add the frosted `--rail-grain`; panels stay smooth. The panel that has the keyboard
+is solid (`--pane-active-surface`), so it is the only opaque surface in the
+frame. Resting content stays at `--pane-rest-opacity` (90%).
+
+- Tune the glass with `--window-transparency` and `--rail-grain`. Run
+  `bun run test:cascade` afterwards: it checks text contrast over any desktop.
+- Panel edges use `--panel-edge` and `--panel-rim`: a translucent hairline that
+  takes on the colour behind it, with a thin dark line outside. Do not put an
+  opaque `--line` around a glass panel.
+- A resting panel over other content blurs it (`--pane-backdrop`) until it
+  cannot be read. Sticky bars inside a panel use the same token.
+- The expanded chat and its list are one frame split by a hairline. While another
+  pane of the chat has the keyboard, the list sits on `--history-rest-surface`,
+  about 80% opaque. When another panel has it, the list and the chat are equally
+  clear.
+- A panel fades between solid and clear with `--pane-fade` (`--t-slow`), in step
+  with its text. Only the panel paints `--surface-content`; a fill repeated
+  inside it would cut the fade short. Anything that sets its own `transition` on
+  a panel must list `--pane-fade` too. Reduce Motion switches it off.
+- Increase Contrast, Reduce Transparency, forced colours and other platforms get
+  the opaque tiers above. `useWindowGlass` decides.
+
 ### Hover and selection
 
 - `--color-bg-hover` is the hover for list rows on chrome or content surfaces.

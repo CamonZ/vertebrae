@@ -4,7 +4,6 @@
 .tasks-v2 {
   --row-inset: 6px;
   min-width: 0;
-  background: var(--surface-content);
 }
 
 .tasks-v2 .list-col {

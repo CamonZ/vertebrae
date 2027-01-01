@@ -1,9 +1,13 @@
 import { usePreferencesStore, type PreferencesStore } from "../stores/preferencesStore";
+import { isTauri } from "@tauri-apps/api/core";
 import { act, renderHook } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { afterEach, expect, test, vi } from "vitest";
 import { useTheme } from "./useTheme";
+
+const setWindowTheme = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ setTheme: setWindowTheme }) }));
 
 const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
 
@@ -48,7 +52,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("the root follows the Theme setting and the system colour scheme", () => {
+test("the root and the native window follow the Theme setting and the system colour scheme", () => {
   hegel.test((tc) => {
     const model: { theme: PreferencesStore["theme"]; prefersDark: boolean } = {
       theme: "system",
@@ -56,6 +60,7 @@ test("the root follows the Theme setting and the system colour scheme", () => {
     };
     const system = fakeSystem(model.prefersDark);
     usePreferencesStore.setState({ theme: model.theme });
+    vi.mocked(isTauri).mockReturnValue(true);
 
     const view = renderHook(() => {
       useTheme();
@@ -82,6 +87,7 @@ test("the root follows the Theme setting and the system colour scheme", () => {
           model.theme === "light" || (model.theme === "system" && !model.prefersDark);
         expect(root.classList.contains("light")).toBe(light);
         expect(root.classList.contains("dark")).toBe(!light);
+        expect(setWindowTheme).toHaveBeenLastCalledWith(model.theme === "system" ? null : model.theme);
       }
     } finally {
       view.unmount();

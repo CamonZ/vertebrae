@@ -260,7 +260,6 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  background: var(--surface-content);
 }
 .task-work-head {
   display: flex;

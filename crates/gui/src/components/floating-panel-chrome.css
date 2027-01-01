@@ -6,7 +6,24 @@
     var(--fg) var(--panel-border-opacity),
     transparent
   );
-  border: 1px solid var(--line);
+  border: 1px solid var(--panel-edge);
+  box-shadow: var(--panel-rim);
+}
+
+.hc-panel::before,
+.detail.detail-float::before,
+.rc::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-backdrop-filter: var(--pane-backdrop);
+  backdrop-filter: var(--pane-backdrop);
+  transition:
+    -webkit-backdrop-filter 0s var(--pane-backdrop-hold, 0s),
+    backdrop-filter 0s var(--pane-backdrop-hold, 0s);
 }
 
 .light .hc-panel,

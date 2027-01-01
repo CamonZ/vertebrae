@@ -24,15 +24,31 @@
   --pane-head-height: 5rem;
 }
 
+.app-window {
+  background: var(--window-surface);
+}
+
+.titlebar,
+.app-rail {
+  background: var(--rail-grain);
+}
+
 .pane-head {
   min-height: var(--pane-head-height);
 }
 
 .app-sheet {
   margin: 0 var(--frame-inset) var(--frame-inset) 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--panel-edge);
   border-radius: var(--radius-lg);
   background: var(--surface-content);
+  box-shadow: var(--panel-rim);
+  transition: var(--pane-fade);
+}
+
+:root[data-window-glass]:has(.hc-panel[data-maximized]) .app-sheet {
+  opacity: 0;
+  transition: opacity 0s var(--t-slow);
 }
 
 .app-sheet[data-beside-panel] {
@@ -47,11 +63,15 @@
 }
 
 .app-sheet[data-panel-motion="arriving"] {
-  transition: margin-right var(--t-slow) var(--ease);
+  transition:
+    var(--pane-fade),
+    margin-right var(--t-slow) var(--ease);
 }
 
 .app-sheet[data-panel-motion="leaving"] {
-  transition: margin-right var(--t-base) var(--ease);
+  transition:
+    var(--pane-fade),
+    margin-right var(--t-base) var(--ease);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,6 @@
-import { useLayoutEffect } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useLayoutEffect } from "react";
 import { textSizePercent, TYPEFACE_ROLES } from "../utils/readingAppearance";
 import { useAppearancePreview } from "../stores/appearancePreview";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -23,6 +25,7 @@ export function useTheme() {
   const customTypefaces = usePreferencesStore((state) => state.customTypefaces);
   const chosenAccent = usePreferencesStore((state) => state.accent);
   const accent = useAppearancePreview((state) => state.accent) ?? chosenAccent;
+  const theme = useShownTheme();
   const isLight = useIsLightTheme();
 
   useLayoutEffect(() => {
@@ -60,6 +63,22 @@ export function useTheme() {
     root.classList.toggle("light", isLight);
     root.classList.toggle("dark", !isLight);
   }, [isLight]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+
+    getCurrentWindow()
+      .setTheme(theme === "system" ? null : theme)
+      .catch((error: unknown) => {
+        console.warn("Could not match the window to the theme", error);
+      });
+  }, [theme]);
+}
+
+function useShownTheme() {
+  const chosenTheme = usePreferencesStore((state) => state.theme);
+
+  return useAppearancePreview((state) => state.theme) ?? chosenTheme;
 }
 
 /**
@@ -68,8 +87,7 @@ export function useTheme() {
  * system preference so inline renderer styles update without DOM observers.
  */
 export function useIsLightTheme() {
-  const chosenTheme = usePreferencesStore((state) => state.theme);
-  const theme = useAppearancePreview((state) => state.theme) ?? chosenTheme;
+  const theme = useShownTheme();
   const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
 
   return theme === "light" || (theme === "system" && !prefersDark);

@@ -27,8 +27,10 @@
    The pane that receives the keyboard is marked here too, by [data-pane-active]
    (src/panes sets it). It draws no edge: its panel is lit in
    --pane-active-surface, and every other panel looks switched off, with its
-   content at --pane-rest-opacity on --pane-rest-surface. That surface is the
-   chrome colour, not transparency, so a panel over the page stays opaque. The
+   content at --pane-rest-opacity on --pane-rest-surface. With window glass
+   (useWindowGlass) that surface is clear, and the --window-surface under every
+   panel shows the blurred desktop; a resting panel over other content
+   blurs it through --pane-backdrop. Without glass it is the chrome colour. The
    chat is one panel; inside it the transcript stays lit while the composer has
    the keyboard, because they are read together. A panel drawn inside the page
    (the daemon inspector, the run console) is still a panel of its own.
@@ -114,17 +116,26 @@
     background: var(--focus-field-tint);
   }
 
-  :root:has([data-pane-active]) :is([data-pane-surface], [data-pane]:not([data-pane-surface] *)) {
+  :root:has([data-pane-active])
+    :is([data-pane-surface], [data-pane]:not([data-pane-surface] *)):not(
+      [data-pane-active],
+      [data-pane-surface]:has([data-pane-active])
+    ) {
+    --surface-chrome: var(--pane-rest-surface);
     --surface-content: var(--pane-rest-surface);
+    --pane-backdrop: var(--pane-rest-backdrop);
+    --pane-backdrop-hold: 0s;
   }
   :root:has([data-pane-active])
     :is([data-pane-active]:not([data-pane-surface] *), [data-pane-surface]:has([data-pane-active])) {
     --surface-content: var(--pane-active-surface);
+    --pane-backdrop: none;
+    --pane-backdrop-hold: var(--t-slow);
   }
 
   :root [data-pane] > *,
   :root [data-pane-surface] > * {
-    transition: opacity var(--t-base) var(--ease);
+    transition: opacity var(--t-slow) var(--ease);
   }
   :root:has([data-pane-active])
     :is([data-pane-surface], [data-pane]:not([data-pane-surface] *, [data-pane] *)):not(
@@ -142,6 +153,12 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    :root {
+      --pane-fade: background-color 0s;
+    }
+    :root :is([data-pane], [data-pane-surface]) {
+      --pane-backdrop-hold: 0s;
+    }
     :root :is([data-pane], [data-pane-surface]) > * {
       transition: none;
     }
