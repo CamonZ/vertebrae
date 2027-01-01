@@ -393,6 +393,9 @@ fn is_executable_file(path: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// Only ends a test that hangs.
+    const WATCHDOG: Duration = Duration::from_secs(30);
+
     #[tokio::test]
     async fn system_runner_bounds_captured_output() {
         let request = CommandRequest::new(
@@ -402,7 +405,7 @@ mod tests {
                 "-c",
                 "i=0; while [ \"$i\" -lt 20000 ]; do printf x; i=$((i + 1)); done; printf FINAL",
             ],
-            Duration::from_secs(2),
+            WATCHDOG,
         );
 
         let output = SystemProcessRunner.run(request).await.expect("run command");
@@ -434,29 +437,50 @@ mod tests {
         ));
     }
 
+    /// The runner reads the output to its end, and the descendant holds it open.
+    /// So the runner returns only once the descendant is gone too.
     #[cfg(unix)]
     #[tokio::test]
     async fn timeout_terminates_descendant_processes() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let marker = temp.path().join("survived");
+        let started = temp.path().join("started");
         let script = format!(
-            "(/bin/sleep 0.2; printf survived > '{}') & while :; do :; done",
-            marker.display()
+            "(echo $$ > '{}'; exec /bin/sleep 120) & wait",
+            started.display()
         );
+        let limit = 2 * WATCHDOG;
         let request = CommandRequest::new(
             "spawn descendant",
             "/bin/sh",
             [OsString::from("-c"), OsString::from(script)],
-            Duration::from_millis(20),
+            limit,
         );
 
-        SystemProcessRunner
-            .run(request)
-            .await
-            .expect_err("command should time out");
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let running = tokio::spawn(async move { SystemProcessRunner.run(request).await });
+        let group = tokio::time::timeout(WATCHDOG, async {
+            loop {
+                match fs::read_to_string(&started) {
+                    Ok(pid) if pid.ends_with('\n') => break pid.trim().parse::<u32>().unwrap(),
+                    _ => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        })
+        .await
+        .expect("the descendant never started");
 
-        assert!(!marker.exists());
+        // Ends the limit without waiting for it.
+        tokio::time::pause();
+        tokio::time::sleep(limit).await;
+        tokio::time::resume();
+
+        let Ok(ended) = tokio::time::timeout(WATCHDOG, running).await else {
+            vertebrae_harness::runtime::signal_process_group(Some(group), true);
+            panic!("a descendant outlived the timeout");
+        };
+        assert!(matches!(
+            ended.expect("join the runner"),
+            Err(LocalBackendError::CommandTimedOut { .. })
+        ));
     }
 
     #[cfg(unix)]

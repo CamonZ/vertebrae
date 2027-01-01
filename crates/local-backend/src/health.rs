@@ -143,7 +143,8 @@ mod tests {
     use super::*;
     use crate::command::CommandOutput;
     use crate::state::StackKind;
-    #[tokio::test]
+
+    #[tokio::test(start_paused = true)]
     async fn health_timeout_returns_bounded_service_logs() {
         let (_temp, paths, state) = stack_fixture(StackKind::Managed);
         let runner = MockRunner::with_outputs([
@@ -174,7 +175,7 @@ mod tests {
         assert!(!logs.contains("secret-key-base"), "{logs}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn health_polling_stops_after_success() {
         let (_temp, paths, state) = stack_fixture(StackKind::Managed);
         let controller = controller(

@@ -4,7 +4,10 @@
 //! (`cargo test --release -p vertebrae-syntax --test semantic_budget`);
 //! in every build, the deadline itself is checked to stop the work promptly.
 
+mod support;
+
 use std::time::{Duration, Instant};
+use support::cpu_time;
 use vertebrae_syntax::semantic::{self, Budget, FactChange, FactKind, SemanticOutcome};
 
 /// About 2,000 lines of Rust: 200 ten-line functions in one impl.
@@ -139,15 +142,14 @@ fn two_thousand_line_elixir_file_fits_the_budget() {
 /// Every phase (parsing, tree building, matching, the edit script) checks
 /// the deadline as it goes, so a diff stops soon after its budget runs out
 /// in any build, rather than only after matching finishes.
+///
+/// The budget is wall time but the work is measured in CPU time, which cannot
+/// exceed it: waiting for a CPU spends the budget without doing work.
 #[test]
 fn the_deadline_stops_every_phase_promptly() {
     // The longest stretch between deadline checks is about a millisecond;
-    // the rest is room for a loaded CI machine.
-    let slack = if cfg!(debug_assertions) {
-        Duration::from_millis(100)
-    } else {
-        Duration::from_millis(25)
-    };
+    // the rest is room for a slow CPU.
+    let slack = Duration::from_millis(25);
     let inputs = [
         ("ledger.rs", rust_file(false), rust_file(true)),
         ("entries.ts", typescript_file(false), typescript_file(true)),
@@ -162,9 +164,9 @@ fn the_deadline_stops_every_phase_promptly() {
                 time: Duration::from_millis(millis),
                 ..Budget::default()
             };
-            let started = Instant::now();
+            let started = cpu_time();
             let outcome = semantic::diff(path, old, new, &budget);
-            let elapsed = started.elapsed();
+            let elapsed = cpu_time() - started;
             assert!(
                 elapsed < budget.time + slack,
                 "{path} with {millis} ms: {elapsed:?} ({outcome:?})"

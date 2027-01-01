@@ -17,11 +17,16 @@ use vertebrae_syntax::semantic::LineSpan;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
+/// Three times the fake scorer's idle timeout. The scorer must survive it, so
+/// a longer wait under load cannot fail the test.
+const PAST_IDLE: Duration = Duration::from_millis(1200);
+
 fn client(data_dir: &Path, priority: Priority) -> Client {
     Client::new(data_dir, env!("CARGO_BIN_EXE_fake-scorer"), priority)
 }
 
-/// A hunk job; a title holding `sleep:<ms>;` keeps the fake model busy.
+/// A hunk job; a title with `fake-hold:<name>;` keeps the fake model busy from
+/// [`running`] until [`release`].
 fn job(title: &str) -> Job {
     Source::new("README.md", "text\n").hunk(
         title.into(),
@@ -32,6 +37,15 @@ fn job(title: &str) -> Job {
         },
         "+text\n",
     )
+}
+
+async fn running(data_dir: &Path, name: &str) {
+    let marker = data_dir.join(format!("{name}.running"));
+    wait_until(&format!("{name} runs"), || marker.exists()).await;
+}
+
+fn release(data_dir: &Path, name: &str) {
+    std::fs::write(data_dir.join(format!("{name}.release")), "").unwrap();
 }
 
 /// Process ids, in serving order.
@@ -72,19 +86,32 @@ fn scored_with_key(outcome: &Outcome, job: &Job) -> bool {
 async fn racing_clients_share_one_scorer_that_exits_when_idle() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path();
-    let jobs: Vec<Job> = (0..6).map(|i| job(&format!("title {i}"))).collect();
+    let jobs: Vec<Job> = (0..6)
+        .map(|i| job(&format!("fake-hold:racing; title {i}")))
+        .collect();
 
-    let racing = jobs.iter().enumerate().map(|(i, job)| {
-        let priority = if i % 2 == 0 {
-            Priority::Interactive
-        } else {
-            Priority::Background
-        };
+    let racing: Vec<_> = jobs
+        .iter()
+        .enumerate()
+        .map(|(i, job)| {
+            let priority = if i % 2 == 0 {
+                Priority::Interactive
+            } else {
+                Priority::Background
+            };
 
-        let (client, job) = (client(data_dir, priority), job.clone());
-        tokio::spawn(async move { client.score(job).await })
-    });
-    let outcomes = timeout(LIMIT, join_all(racing.collect())).await.unwrap();
+            let (client, job) = (client(data_dir, priority), job.clone());
+            tokio::spawn(async move { client.score(job).await })
+        })
+        .collect();
+
+    // Connects while a unit runs, so the scorer cannot go idle first.
+    let socket = scorer::socket_path(data_dir);
+    running(data_dir, "racing").await;
+    let held = UnixStream::connect(&socket).await.unwrap();
+    release(data_dir, "racing");
+
+    let outcomes = timeout(LIMIT, join_all(racing)).await.unwrap();
 
     for (outcome, job) in outcomes.iter().zip(&jobs) {
         assert!(scored_with_key(outcome, job), "{outcome:?}");
@@ -98,9 +125,7 @@ async fn racing_clients_share_one_scorer_that_exits_when_idle() {
     assert_eq!(lock.trim(), pid.to_string());
 
     // A connected client, even an idle one, keeps it up past the timeout.
-    let socket = scorer::socket_path(data_dir);
-    let held = UnixStream::connect(&socket).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    tokio::time::sleep(PAST_IDLE).await;
     assert!(alive(pid), "exited with a client connected");
 
     // So does a running unit whose client has gone.
@@ -108,21 +133,22 @@ async fn racing_clients_share_one_scorer_that_exits_when_idle() {
         job: "slow".into(),
         priority: Priority::Background,
         model: ModelVersion::pinned(),
-        units: Units::one(job("sleep:2500;")),
+        units: Units::one(job("fake-hold:slow;")),
     })
     .unwrap();
-    let probe = wire::encode_request(&Request::Cancel { job: "none".into() }).unwrap();
 
     let mut stream = UnixStream::connect(&socket).await.unwrap();
     stream.write_all(&submit).await.unwrap();
-    // The cancel acknowledgement says the submit was handled before the hang-up.
-    stream.write_all(&probe).await.unwrap();
-    wire::read_frame(&mut stream).await.unwrap().unwrap();
+    // A hang-up cancels a unit that is still queued.
+    running(data_dir, "slow").await;
 
     drop(stream);
     drop(held);
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    tokio::time::sleep(PAST_IDLE).await;
+    // A scorer that gives up waits for its model, so its process alone says little.
+    assert!(socket.exists(), "stopped serving with a unit running");
     assert!(alive(pid), "exited with a unit running");
+    release(data_dir, "slow");
 
     wait_until("the idle scorer exits", || !alive(pid)).await;
     assert!(!socket.exists(), "an exited scorer leaves no socket");

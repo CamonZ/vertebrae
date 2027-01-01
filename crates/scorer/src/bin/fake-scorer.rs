@@ -1,14 +1,21 @@
 //! The scorer with a fake model, for lifecycle tests. Each scored unit
-//! answers with its key as the model digest. A prompt containing
-//! `sleep:<ms>;` keeps the model busy that long. The instance that serves
-//! appends its process id to `<data dir>/served`; it exits after a short
-//! idle timeout.
+//! answers with its key as the model digest. A prompt containing `fake-hold:<name>;`
+//! creates `<data dir>/<name>.running` and keeps the model busy until
+//! `<data dir>/<name>.release` exists. The instance that serves appends its
+//! process id to `<data dir>/served`; it exits after a short idle timeout.
 
-use std::{io::Write, path::Path, time::Duration};
+use std::{
+    io::Write,
+    path::Path,
+    time::{Duration, Instant},
+};
 use vertebrae_code_scoring::{
     wire::{self, ModelVersion, Priority, Request, Units},
     Job, Outcome, Scores,
 };
+
+/// Ends a held unit whose test was killed before it could release it.
+const HOLD_LIMIT: Duration = Duration::from_secs(120);
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,8 +33,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         for job in units {
-            if let Some(busy) = sleep_marker(&job) {
-                std::thread::sleep(busy);
+            if let Some(name) = hold_marker(&job) {
+                if let Err(error) = hold(&data_dir, &name) {
+                    eprintln!("fake-scorer: failed to hold {name}: {error}");
+                    return;
+                }
             }
 
             done(Outcome::Scored(Scores {
@@ -51,9 +61,23 @@ fn record_serving(served: &Path) -> std::io::Result<()> {
     writeln!(log, "{}", std::process::id())
 }
 
+/// Reports that the unit runs and waits for its release. A failed test removes
+/// the data directory, which ends the wait too.
+fn hold(data_dir: &Path, name: &str) -> std::io::Result<()> {
+    std::fs::write(data_dir.join(format!("{name}.running")), "")?;
+
+    let release = data_dir.join(format!("{name}.release"));
+    let start = Instant::now();
+    while !release.exists() && data_dir.exists() && start.elapsed() < HOLD_LIMIT {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    Ok(())
+}
+
 /// Searches the job as the wire carries it, so the marker is found in any
 /// of its prompts.
-fn sleep_marker(job: &Job) -> Option<Duration> {
+fn hold_marker(job: &Job) -> Option<String> {
     let submit = Request::Submit {
         job: "fake".into(),
         priority: Priority::Background,
@@ -63,7 +87,7 @@ fn sleep_marker(job: &Job) -> Option<Duration> {
     let encoded = wire::encode_request(&submit).ok()?;
     let text = String::from_utf8_lossy(&encoded);
 
-    let ms = text.split("sleep:").nth(1)?.split(';').next()?;
+    let name = text.split("fake-hold:").nth(1)?.split(';').next()?;
 
-    Some(Duration::from_millis(ms.parse().ok()?))
+    Some(name.to_owned())
 }

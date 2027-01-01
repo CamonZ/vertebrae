@@ -89,6 +89,37 @@ running. Each of three rounds ran four suites at once:
 `a_process_that_stops_reading_…` the other. On Linux 6.8 with 6 CPUs, two suites at once
 passed at 6, 8 and 16 threads.
 
+### Result for the other crates (VTB-2805)
+
+The 236 rows of VTB-2805 are now 13 `migrated`, 15 `real-time-boundary`, 107 `already-safe`
+and 101 `false-positive`. Three rows, all in `crates/local-backend`, were wrong in the
+snapshot:
+
+- `system_runner_bounds_captured_output` gave a real shell 2 s to finish.
+- `health_polling_stops_after_success` needed its second probe to come within 1 s.
+- `health_timeout_returns_bounded_service_logs` fakes all its I/O, so it needs no real time.
+
+Two migrated tests could not fail for what they claim to check, and now can:
+
+- `the_deadline_stops_every_phase_promptly` allowed 100 ms beyond the budget in debug
+  builds, about as long as a whole diff takes. CPU time overshoots by less than 2 ms, so
+  25 ms is enough.
+- `racing_clients_share_one_scorer_…` checked only the process while a unit ran. A scorer
+  that stops too early still waits for its model, so the test now checks the socket too.
+
+First attempts without retries, on macOS with 18 CPUs and other builds running. In three
+rounds for each thread count, up to four of the eight suites with migrated tests ran at once:
+
+| | Before | After |
+|---|---|---|
+| Time of the 10 `migrate` tests, added up, median of 3 runs | 7.9 s | 5.8 s |
+| Suites passed, 8 threads each | 96 of 96 | 96 of 96 |
+| Suites passed, 16 threads each | 96 of 96 | 96 of 96 |
+| Suites passed, 18 threads each | 94 of 96 | 96 of 96 |
+| Each of the 10 tests 20 times, beside 54 busy loops | 185 of 200 | 200 of 200 |
+
+`the_deadline_stops_every_phase_promptly` caused all 17 failures.
+
 ### Related tickets
 
 | Ticket | Relation |

@@ -1,9 +1,12 @@
+mod support;
+
 use hegel::generators as gs;
 use hegel::TestCase;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use support::cpu_time;
 use vertebrae_syntax::{analyze_activity, ActivityAnalysis, ActivityInput};
 
 fn input(name: &str, value: Value) -> ActivityInput {
@@ -329,9 +332,9 @@ fn parses_a_200_call_group_in_under_50ms() {
     for call in &calls {
         std::hint::black_box(analyze_activity(call));
     }
-    let start = Instant::now();
+    let start = cpu_time();
     let rows: Vec<_> = calls.iter().map(analyze_activity).collect();
-    let elapsed = start.elapsed();
+    let elapsed = cpu_time() - start;
     assert_eq!(rows.len(), 200);
     eprintln!("200-call parser: {elapsed:?}");
     assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
@@ -340,9 +343,9 @@ fn parses_a_200_call_group_in_under_50ms() {
 #[test]
 fn long_flat_shell_sequence_honors_the_deadline() {
     let code = "true;".repeat(20_000);
-    let start = Instant::now();
+    let start = cpu_time();
     let row = shell(&code);
-    let duration = start.elapsed();
+    let duration = cpu_time() - start;
     assert!(duration < Duration::from_millis(500), "{duration:?}");
     assert_eq!(row.operations.len(), 1);
     assert_eq!(
