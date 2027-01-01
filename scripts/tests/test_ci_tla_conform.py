@@ -62,7 +62,9 @@ class CiTlaConformContractTests(unittest.TestCase):
     def test_tla_conform_job_has_no_coverage_dependency_and_uses_forge(self):
         conform_block = self.jobs["rust-tla-conform"]
         self.assertEqual(parse_needs(conform_block), [])
-        self.assertIn("scripts/install-forge.sh", conform_block)
+        self.assertIn("uses: ./.github/actions/setup-cached-forge", conform_block)
+        setup = REPO_ROOT / ".github/actions/setup-cached-forge/action.yml"
+        self.assertIn("scripts/install-forge.sh", setup.read_text(encoding="utf-8"))
         self.assertIn("scripts/validate.sh tla-conform", conform_block)
         self.assertNotRegex(conform_block, r"\bcargo\s+(test|build|check|clippy)\b")
 

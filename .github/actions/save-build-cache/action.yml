@@ -1,0 +1,38 @@
+name: Save build cache
+description: Save a CI build cache to Garage, or to GitHub when Garage does not store it. Does nothing outside pushes to master.
+inputs:
+  suite:
+    description: The suite passed to restore-build-cache
+    required: true
+  restored:
+    description: Outputs of the restore-build-cache step as JSON
+    required: true
+  s3-access-key-id:
+    description: Garage access key
+  s3-secret-access-key:
+    description: Garage secret key
+runs:
+  using: composite
+  steps:
+    - name: Save to Garage
+      id: garage
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master' && fromJSON(inputs.restored).save == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        CI_S3_ACCESS_KEY_ID: ${{ inputs.s3-access-key-id }}
+        CI_S3_SECRET_ACCESS_KEY: ${{ inputs.s3-secret-access-key }}
+        SUITE: ${{ inputs.suite }}
+        KEY: ${{ fromJSON(inputs.restored).key }}
+        CORRUPT_ENTRY: ${{ fromJSON(inputs.restored).corrupt-entry }}
+        DIRECTORY: ${{ fromJSON(inputs.restored).directory }}
+      # Composite steps have no timeout-minutes.
+      run: timeout 6m python3 scripts/acceptance_cache.py save "$SUITE" --key "$KEY" --cache-dir "$DIRECTORY" --corrupt-entry "$CORRUPT_ENTRY"
+
+    - name: Save to GitHub
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master' && fromJSON(inputs.restored).save == 'true' && steps.garage.outputs.stored != 'true' && fromJSON(inputs.restored).github-exact != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ fromJSON(inputs.restored).paths }}
+        key: ${{ fromJSON(inputs.restored).key }}

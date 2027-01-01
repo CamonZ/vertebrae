@@ -1493,7 +1493,7 @@ requests to the `ci-vertebrae` bucket. The infrastructure contract is
   entry is deleted and replaced by the next save.
 - **Retention:** each suite keeps its two newest entries within its own budget: 2 GiB for
   CLI, 2 GiB for daemon and 4 GiB for GUI. Separate budgets keep concurrent saves
-  inside the 9 GiB bucket quota.
+  inside the 18 GiB bucket quota, which the [CI build caches](#ci-build-caches-on-homelab) share.
 - **Credentials:** `CI_S3_ACCESS_KEY_ID` and `CI_S3_SECRET_ACCESS_KEY` are repository
   Actions secrets, set by an operator as the infrastructure document describes. Only the
   restore and save steps receive them, and fork pull requests never do. The key can
@@ -1504,6 +1504,84 @@ The job summary records the source, restored key, archive size, download, extrac
 build, packaging and save durations. Take end-to-end times from the jobs API. For
 comparison, GitHub cache restores in run 52413036263 took 90s for CLI (689 MB), 79s for
 daemon (700 MB) and 170s for GUI (1.56 GB).
+
+#### CI build caches on homelab
+
+Rust coverage, TLA+ trace conformance, the Lean dependency build, every Lean proof and
+the history window model run on `homelab`. Fork pull requests run them on
+`ubuntu-24.04`. Each job installs the packages that the homelab runner image lacks.
+
+These jobs cache through `.github/actions/restore-build-cache` and
+`.github/actions/save-build-cache`, which use the same script, bucket and credentials as
+the acceptance builds. `CI_CACHES` in `scripts/acceptance_cache.py` lists what each cache
+holds. Restores try Garage, then GitHub, then start from an empty directory. Saves run only
+on pushes to `master`, and go to GitHub only when Garage did not store the entry.
+
+| Suite | Jobs | Cached paths | Budget |
+|---|---|---|---|
+| `coverage` | Rust coverage | `cargo/registry`, `cargo/git`, `forge/store` and `ccache` in `$RUNNER_TEMP/build-cache` | 2 GiB |
+| `conform` | TLA+ trace conformance | The same paths as `coverage` | 3 GiB |
+| `lean` | Lean dependency build (saves), Lean proofs (restore only) | `bin`, `cache/hax`, `cache/charon`, `elan/bin`, `elan/settings.toml`, `elan/toolchains` and `lean/.lake/packages` in `target/verification` | 3 GiB |
+| `bun` | History window model | `~/.bun/install/cache` | 1 GiB |
+
+Each suite keeps at most its two newest entries within its budget. All budgets add up to
+17 GiB of the 18 GiB quota.
+
+One run needs at most seven `homelab` runners for these jobs: four at the start, then the
+five proofs beside any Rust job still running. With the nine that an acceptance run needs,
+one push uses the whole pool of 16, so overlapping runs queue.
+
+`python3 scripts/acceptance_cache.py describe <suite>` computes the key. Keys other than
+`bun` start with `ci-<suite>-<hash of the path list>-<OS and version>-<architecture>-`.
+
+- **`coverage` and `conform`** add a hash of `rust-toolchain.toml`, `.cargo/config*`,
+  `scripts/install-forge.sh`, the Cargo profiles, and the `CARGO_PROFILE_*`,
+  `CARGO_INCREMENTAL` and `RUSTFLAGS` variables. Only entries that match up to here are
+  restored. The rest of the key is a hash of `Cargo.lock` and the commit, so each `master`
+  push saves an entry and the next commit starts from the newest one. Forge and ccache
+  check their inputs on every hit and recompile what changed. `.github/actions/setup-cached-forge`
+  installs Forge in `/var/lib/forge`, because Forge refuses a plugin below a world-writable
+  directory such as `/home/runner` on `homelab`, and keeps only its store in the cache. It also
+  turns off Forge's native caching, which identifies the compiler per machine and so
+  never hit on a new runner, and puts ccache in front of the compilers with
+  `CCACHE_COMPILERCHECK=content` instead.
+- **`lean`** adds `python3 scripts/check-lean.py --deps-key` and is only restored exactly.
+- **`bun`** reuses the GitHub key of the GUI jobs, so its GitHub fallback stays current.
+
+The caches hold compiled inputs only. Tests, trace checks, extraction, proofs and axiom
+checks run every time. The Lean project archive passes between jobs of one run as a
+GitHub artifact and is never stored in Garage.
+
+A pull request that changes the Lean pins does not save its dependencies. Each of its
+Lean proof jobs then builds them again.
+
+**Debug information.** The two Rust jobs set `CARGO_PROFILE_TEST_DEBUG=0`, and coverage
+also sets `CARGO_PROFILE_DEV_DEBUG=0` like `scripts/validate.sh rust-coverage`. No job
+needs DWARF: coverage reads LLVM's own source mappings, panics keep their file and line, and
+Charon takes source positions from the compiler. Local profiles keep `line-tables-only`.
+To debug a conformance test with symbols, run `scripts/validate.sh tla-conform` locally.
+
+The figures below come from 2027-01-01, with the workflow run by `act` in the public Actions
+runner image with Garage v2.6.0, 6 CPUs and 8 GB of memory on ARM64. They are **not homelab
+timings**. Every run used a new container.
+
+| Job step | Cold | Warm | Warm reuse |
+|---|---|---|---|
+| Conformance build and checks | 197s | 71s | 718 of 718 native objects, 807 Rust units; 36 compiled |
+| Coverage build, tests and report | 412s | 326s | 857 of 857 native objects, 331 Rust units; 238 compiled |
+| Lean extraction and dependency build | 315s | 65s | Dependency download skipped (91s to 0s) |
+| GUI dependencies for the history window model | 140s | 1s | All packages |
+
+| Conformance, same revision | `line-tables-only` | `CARGO_PROFILE_TEST_DEBUG=0` | Change |
+|---|---|---|---|
+| `target/debug` | 5.90 GB | 3.78 GB | -36% |
+| Test executables | 1.72 GB | 0.56 GB | -67% |
+| Garage archive | 1,215 MB | 941 MB | -23% |
+
+Coverage already compiled without debug information, so its size did not change: 9.50 GB
+of output and a 380 MB archive. Its totals stayed at 239,101 regions, 18,412 functions and
+158,986 lines, with 86.8% of lines covered here and on the previous hosted run. The Lean
+archive is 1.57 GB, including the Lean toolchain, and the Bun archive is 159 MB.
 
 #### Runtime artifact delivery
 
@@ -1597,22 +1675,17 @@ stamp and manifest-resolved package build directories match, it skips package
 hydration and reuses the compiled `.lake/packages` outputs directly while still
 regenerating every Rust extraction and rebuilding project modules.
 
-In CI on Ubuntu 24.04 x64, `lean-build` and `formal-lean` share a keyed
-`actions/cache` entry (`lean-deps-v1-ubuntu24.04-<arch>-<deps-key>`) computed by
+In CI, `lean-build` and `formal-lean` share the `lean`
+[build cache](#ci-build-caches-on-homelab), keyed by
 `python3 scripts/check-lean.py --deps-key` from `scripts/install-lean.sh`, each
-project's `hax.toml`, `lake-manifest.json`, and proof Mathlib imports. The
-workflow caches `target/verification/bin`, `elan/bin`, `elan/settings.toml`, and
-`target/verification/lean/.lake/packages` (~570 MB zstd-compressed vs. ~2.24 GB
-for an unpruned workspace), and hands off a project-only `lean-project.tar.zst`
-archive (~3.3 MB, excluding `lean/.lake/packages`) between `lean-build` and each
-`formal-lean` matrix job. A keyed dependency cache was chosen over a custom
-Lean/Mathlib Docker image to avoid separate image-publish/maintenance workflows,
-and `elan/toolchains` is intentionally left uncached to stay well within GitHub
-Actions' 10 GB repository cache limit (`lean` downloads from the release CDN in
-~10-20s). If the dependency cache misses in `formal-lean`, `--prepared` falls
-back to cold hydration and rebuilds dependencies before verifying the proof and
-its `Check.lean` axiom check. All matrix jobs must pass, and a failure leaves
-the other jobs running.
+project's `hax.toml`, `lake-manifest.json`, and proof Mathlib imports. It holds
+the extraction tools, the Lean toolchain and `target/verification/lean/.lake/packages`.
+Charon's nightly Rust toolchain is installed by rustup on each run. `lean-build` hands a
+project-only `lean-project.tar.zst` archive (a few megabytes, excluding
+`lean/.lake/packages`) to each `formal-lean` matrix job. If the dependency cache
+misses in `formal-lean`, `--prepared` falls back to cold hydration and rebuilds
+dependencies before verifying the proof and its `Check.lean` axiom check. All
+matrix jobs must pass, and a failure leaves the other jobs running.
 
 Use `python3 scripts/check-lean.py --list` to see the proof names and
 `python3 scripts/check-lean.py --deps-key` to inspect the dependency cache key.

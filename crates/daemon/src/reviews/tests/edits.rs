@@ -234,16 +234,21 @@ async fn the_story_takes_in_an_edit_and_its_undo() {
 
 #[tokio::test]
 async fn an_edit_made_while_the_story_is_written_is_in_it() {
-    let (world, path, review, discussion) = World::discussed().await;
+    let (mut world, path, review, discussion) = World::discussed().await;
     *world.model.hangs.lock().unwrap() = true;
     let update = world
         .service
         .update_story(review.id.clone(), StoryMode::Rewrite, None);
     update.await.unwrap();
     world.edit(&discussion, &path, "added.txt", "added\n").await;
+    // Discard the edit notifications while the writer is still paused.
+    world.announced();
     *world.model.hangs.lock().unwrap() = false;
 
-    let detail = world.written(&review.id).await;
+    // The writer announces completion after carrying the edit into the new story.
+    assert_eq!(world.change().await, BranchReviewChange::Updated);
+    let detail = world.service.get(review.id.clone()).await.unwrap();
+    assert_eq!(detail.story.status, crate::reviews::StoryStatus::Ready);
 
     assert_ne!(detail.story.title.as_deref(), Some("Story 1"), "a new one");
     assert_eq!(detail.story.stale, None);
