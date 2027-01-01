@@ -128,6 +128,8 @@ function RunContent({
     [visits]
   );
 
+  const isVisitGone = visitId !== null && visits !== null && !visitIds.includes(visitId);
+
   const names = useMemo(
     () => visits && visitNames(visits.map(({ execution }) => execution)),
     [visits]
@@ -408,7 +410,7 @@ function RunContent({
                 on {location.label}
               </span>
             )}
-            <TaskWorkLink locationId={run?.actual_location_id} projectId={scope?.project_id} taskId={taskId} />
+            <TaskWorkLink locationId={run?.actual_location_id} projectId={scope?.project_id} taskId={taskId} reading={reading} />
             <RunArtifactsMenu runId={runId} scope={scope} />
             {rollups.totalWallTimeMs > 0 && (
               <span>{formatDurationMs(rollups.totalWallTimeMs)}</span>
@@ -433,6 +435,11 @@ function RunContent({
             )}
           </div>
         </div>
+        {isVisitGone && (
+          <p role="status" className="px-4 py-2 text-secondary text-[var(--color-warn)]">
+            The step you were viewing is no longer part of this run.
+          </p>
+        )}
         {find.bar}
         <div className="run-steps-host" data-steps-open={shownSteps ? "" : undefined}>
           <div

@@ -112,6 +112,8 @@ interface ChatStoreActions {
     target: Omit<RunPaneTarget, "kind" | "scrollRequest" | "navigation" | "sessionId">,
     options?: OpenRunPaneOptions
   ) => string;
+  /** Show a run pane as it was when the user left it, in its tab or a new one. */
+  reopenRunPane: (pane: RunChatPane) => void;
   /** Show another run or step in a run pane, whose reader is at `reading`. */
   goToRunPlace: (paneId: string, place: RunPlace, reading: ReadingPosition) => void;
   /** Return a run pane to the place it showed before. */

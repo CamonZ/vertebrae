@@ -3,7 +3,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   DaemonCommandError,
@@ -15,11 +15,27 @@ import type {
   WorkspaceReadTarget,
   WorktreeChanges,
 } from "../../bindings";
+import { TaskWorkLink } from "../../components/Daemons/TaskWorkLink";
+import { GlobalEntityPanelHost } from "../../components/GlobalEntityPanelHost";
+import { useReturnFromWork } from "../../hooks/useReturnFromWork";
 import { queryClient } from "../../query";
+import { initializeProjectScope } from "../../stores/projectSelection";
+import { useUIStore } from "../../stores/uiStore";
 import { deferred } from "../../test/deferred";
 import { required } from "../../test/required";
+import { testProjectScope } from "../../test/test-utils";
 import { TASK_WORK_ROUTE, taskWorkPath } from "../../taskWorkRoute";
 import { TaskWorkPage } from "./TaskWorkPage";
+
+vi.mock("../../components/Artifacts/ArtifactPanelHost", () => ({ ArtifactPanelHost: () => null }));
+vi.mock("../../components/TaskDetail", () => ({
+  TaskDetailPanel: ({ taskId, closing }: { taskId: string; closing: boolean }) =>
+    closing ? null : (
+      <section aria-label={`Details of ${taskId}`}>
+        <TaskWorkLink locationId="studio" projectId="project-1" taskId={taskId} />
+      </section>
+    ),
+}));
 
 type Answer = Result<RemoteWorkspaceSnapshot, DaemonCommandError>;
 
@@ -289,6 +305,35 @@ describe("TaskWorkPage", () => {
 
     await userEvent.click(screen.getByText("Older"));
     expect(await screen.findByText("Its location could not read this transcript.")).toBeInTheDocument();
+  });
+
+  it("goes back to the task its work was opened from, after another view too", async () => {
+    function Shell() {
+      useReturnFromWork();
+      return <><Outlet /><GlobalEntityPanelHost /></>;
+    }
+    initializeProjectScope(testProjectScope);
+    const router = createMemoryRouter(
+      [{ element: <Shell />, children: [
+        { path: "/tasks", element: <p>All tasks</p> },
+        { path: TASK_WORK_ROUTE, element: <TaskWorkPage /> },
+      ] }],
+      { initialEntries: ["/tasks"] }
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+    act(() => { useUIStore.getState().openTask("task-1"); });
+
+    await userEvent.click(screen.getByRole("link", { name: "View work" }));
+    expect(screen.queryByRole("region", { name: "Details of task-1" })).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: "Conversations" }));
+    await userEvent.click(screen.getByRole("button", { name: "← Back" }));
+
+    expect(screen.getByText("All tasks")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Details of task-1" })).toBeInTheDocument();
   });
 
   it("goes to the daemons when nothing was open before", async () => {
