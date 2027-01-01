@@ -118,7 +118,7 @@ where
 
 /// A step execution status. Sacrum's status is a free string that includes
 /// states the core model does not distinguish; those read as in progress.
-pub(super) fn execution_status<'de, D>(deserializer: D) -> Result<ExecutionStatus, D::Error>
+pub(crate) fn execution_status<'de, D>(deserializer: D) -> Result<ExecutionStatus, D::Error>
 where
     D: Deserializer<'de>,
 {

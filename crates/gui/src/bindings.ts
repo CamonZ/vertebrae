@@ -626,6 +626,21 @@ async getTaskRunHistory(includeCompleted: boolean, search: string | null, after:
 async getRunLogPage(run: string, before: string | null, _scope: ProjectScope | null) : Promise<Result<RunLogPage, CommandError>> {
     return await localServerRpcResult("get_run_log_page", { run_id: run, before }) as Result<RunLogPage, CommandError>;
 },
+/**
+ * One page of a root run and its descendants, in every status.
+ */
+async getRunTreePage(rootRun: string, before: string | null, scope: ProjectScope) : Promise<Result<RunTreePage, CommandError>> {
+    return await localServerRpcResult("get_run_tree_page", { project_id: scope.project_id, root_run_id: rootRun, before }) as Result<RunTreePage, CommandError>;
+},
+async getRunExecutionsPage(run: string, before: string | null) : Promise<Result<RunExecutionsPage, CommandError>> {
+    return await localServerRpcResult("get_run_executions_page", { run_id: run, before }) as Result<RunExecutionsPage, CommandError>;
+},
+/**
+ * What one step execution originally ran with and produced.
+ */
+async getStepEvidence(run: string, execution: string) : Promise<Result<StepEvidence, CommandError>> {
+    return await localServerRpcResult("get_step_evidence", { run_id: run, execution_id: execution }) as Result<StepEvidence, CommandError>;
+},
 async getRunArtifacts(run: string) : Promise<Result<RunArtifact[], CommandError>> {
     return await localServerRpcResult("get_run_artifacts", { run_id: run }) as Result<RunArtifact[], CommandError>;
 },
@@ -4224,6 +4239,101 @@ export type RunArtifact = { artifact_id: string; filename: string; logical_name:
 export type RunHistoryLog = { id: string; step_execution_id: string; content: string | null; content_bytes: number; oversized: boolean; format: string; logical_key: string | null; item_started_at: string | null; inserted_at: string; updated_at: string }
 export type RunLogEntry = { step_execution: StepExecution; session_log: RunHistoryLog }
 export type RunLogPage = { task_run: TaskRun; entries: RunLogEntry[]; has_more: boolean; next_cursor: string | null }
+/**
+ * Runs of one tree, newest first by creation. Later updates never move a run.
+ */
+export type RunTreePage = { runs: TaskRun[];
+/**
+ * Where older runs continue; absent on the last page.
+ */
+next_cursor: string | null }
+/**
+ * Step executions of one run, newest first by creation.
+ */
+export type RunExecutionsPage = { run: TaskRun; executions: RunExecution[];
+/**
+ * Where older executions continue; absent on the last page.
+ */
+next_cursor: string | null }
+/**
+ * One visit to a step. Returning to the step later is another execution.
+ */
+export type RunExecution = { id: string; task_id: string; task_run_id: string;
+/**
+ * Absent once the workflow was deleted.
+ */
+workflow_id: string | null;
+/**
+ * Absent once the step was deleted.
+ */
+step_id: string | null; step_name: string; step_type: StepType; status: ExecutionStatus;
+/**
+ * 1 for a new visit to the step, increasing with each retry of a failure.
+ */
+attempt: number;
+/**
+ * The failed execution this one retries.
+ */
+retry_of_execution_id: string | null; model: string | null; model_provider: string | null; harness: string | null; duration_ms: number | null; inserted_at: string; updated_at: string }
+/**
+ * A value captured when a step ran, or why there is none.
+ */
+export type Evidence<T> = { state: "recorded"; value: T } |
+/**
+ * This type of step never has the value.
+ */
+{ state: "not_applicable" } |
+/**
+ * Nothing was captured, or not yet.
+ */
+{ state: "not_recorded" }
+/**
+ * What one step execution ran with and produced, with credentials masked.
+ */
+export type StepEvidence = { execution: RunExecution;
+/**
+ * True when a credential was masked in the config, prompt or routing.
+ */
+redacted: boolean;
+/**
+ * The step config the execution used, with its templates rendered.
+ */
+config: Evidence<JsonValue>;
+/**
+ * The instructions within that config: a prompt, question or script.
+ */
+prompt: Evidence<string>; session: Evidence<SessionEvidence>; native_session_id: Evidence<string>; routing: Evidence<RoutingEvidence>;
+/**
+ * The commit the location's checkout last reported before dispatch. It is
+ * not the HEAD of the task's worktree.
+ */
+source_revision: Evidence<string>;
+/**
+ * Artifact versions the execution wrote.
+ */
+artifacts: Evidence<ArtifactVersion[]> }
+/**
+ * How an execution entered its provider conversation.
+ */
+export type SessionEvidence = {
+/**
+ * The provider conversation resumed or forked; absent for a new one.
+ */
+resume_session_id: string | null;
+/**
+ * The execution that started the conversation.
+ */
+conversation_root_execution_id: string; forked_from_execution_id: string | null }
+/**
+ * The decision of a route step.
+ */
+export type RoutingEvidence = { mode: string; config_version: number | null; matched_rule_id: string | null; used_default: boolean | null; source_execution_id: string; destination: RouteDestination | null;
+/**
+ * The input values the rules read.
+ */
+context: JsonValue | null; session: JsonValue | null; handoff: JsonValue | null }
+export type RouteDestination = { kind: "step"; step_id: string } | { kind: "workflow"; workflow_id: string }
+export type ArtifactVersion = { artifact_id: string; revision: number; filename: string; written_at: string }
 /**
  * What the user can do now. The license is a separate condition.
  */

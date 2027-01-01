@@ -8,35 +8,13 @@ import { discardRetainedNotificationHistory } from "../stores/notificationStore"
 import { retainedProjectScopes } from "../query/retainedProject";
 import { useEffect, useRef } from "react";
 import { queryClient, queryKeys } from "../query";
+import { renewPendingReads } from "../query/renewPendingReads";
 import { reconcileActiveTaskRuns } from "../query/taskRunQueries";
 import { loadNotificationHistory } from "./useNotificationChangeListener";
 import { matchQuery, type Query } from "@tanstack/react-query";
 import { useWebSocketStatus } from "./useWebSocketStatus";
 
 let recovery = 0;
-
-/**
- * Invalidating a query that has never loaded joins the read already in flight,
- * as does refetching an unwatched one. That read may predate changes missed
- * during the outage, so replace every read the recovery did not renew.
- */
-function renewPendingReads(
-  matches: (query: Query) => boolean,
-  recover: () => void
-) {
-  const pending = queryClient
-    .getQueryCache()
-    .findAll({ fetchStatus: "fetching", predicate: matches })
-    .map((query) => ({ query, read: query.promise }));
-  recover();
-  for (const { query, read } of pending) {
-    if (query.promise !== read) continue;
-    // Silent cancellation hands callers of the old read the new answer.
-    void query.cancel({ silent: true });
-    // A failed read is reported through the query's own error state.
-    void query.fetch().catch(() => undefined);
-  }
-}
 
 /** Reads already in flight are kept if the socket was never seen down. */
 export function recoverAccountConnection(afterOutage = true) {

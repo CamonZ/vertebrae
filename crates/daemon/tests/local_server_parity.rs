@@ -10,7 +10,8 @@
 //! - Artifact RPCs (save_statechart_artifact, save_flow_artifact,
 //!   list_artifact_presentations, find_artifact_presentation)
 //! - Execution & run RPCs (get_execution_logs, get_task_subtree_execution_summary,
-//!   get_task_run_history, get_run_log_page, get_run_artifacts,
+//!   get_task_run_history, get_run_log_page, get_run_tree_page,
+//!   get_run_executions_page, get_step_evidence, get_run_artifacts,
 //!   get_run_artifact, get_human_input_draft,
 //!   set_human_input_draft, submit_human_input_draft)
 //! - Daemon-fleet RPCs (get_sacrum_connection_identity, list_daemon_fleet,
@@ -24,6 +25,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use vertebrae_chat_runtime::{LocalChatSessionManager, PathAuthorizer};
+use vertebrae_core::run_history::Evidence;
 use vertebrae_core::{
     ArtifactLinkMetadata, CodeRef, NotificationSeverity, Priority, SectionType, StepHarness,
     StepType, service::TaskLevel,
@@ -1765,6 +1767,114 @@ async fn run_artifacts_are_read_from_sacrum() {
     server.shutdown().await;
 }
 
+#[tokio::test]
+async fn run_history_rpcs_read_another_project_of_the_account() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let mock = MockServer::start().await;
+    let id = |name: &str| vertebrae_core::TaskRunId::fixture(name).to_string();
+    let at = "2027-01-01T06:00:00Z";
+
+    let run = json!({
+        "id": id("run"), "task_id": id("task"), "project_id": id("other-project"),
+        "status": "stopped", "inserted_at": at, "updated_at": at,
+    });
+    let execution = json!({
+        "id": id("execution"), "task_id": id("task"), "task_run_id": id("run"),
+        "workflow_id": null, "step_id": null, "step_name": "finish", "step_type": "finish",
+        "status": "completed", "attempt": 1, "retry_of_execution_id": null,
+        "inserted_at": at, "updated_at": at,
+    });
+    let missing: Vec<_> = [
+        "RENDERED_CONFIG",
+        "SESSION",
+        "NATIVE_SESSION_ID",
+        "ROUTING",
+        "SOURCE_REVISION",
+        "ARTIFACTS",
+    ]
+    .map(|field| json!({ "field": field, "reason": "NOT_APPLICABLE" }))
+    .into();
+    for (query, data) in [
+        (
+            id("other-project"),
+            json!({ "task_run_timeline": {
+                "entries": [run], "has_more": true, "next_cursor": "older",
+            }}),
+        ),
+        (
+            "task_run_executions".into(),
+            json!({ "task_run_executions": {
+                "task_run": run, "entries": [execution], "has_more": false, "next_cursor": null,
+            }}),
+        ),
+        (
+            "step_execution_evidence".into(),
+            json!({ "step_execution_evidence": {
+                "step_execution": execution, "redacted": false, "unavailable": missing,
+            }}),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(body_string_contains(query))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .mount(&mock)
+            .await;
+    }
+
+    let client = Arc::new(GraphqlClient::new(SacrumConfig::new(
+        mock.uri(),
+        "secret-token".to_string(),
+        "selected-project".to_string(),
+    )));
+    let (server, _state) = spawn_with_client(data_dir.path(), workspace.path(), Some(client)).await;
+    let http = reqwest::Client::new();
+
+    let tree = LocalServerRequest::GetRunTreePage {
+        project_id: id("other-project"),
+        root_run_id: id("run"),
+        before: None,
+    };
+    let LocalServerResult::RunTreePage(page) = rpc_result(&http, &server, &tree).await else {
+        panic!("expected RunTreePage");
+    };
+    assert_eq!(page.runs[0].id.to_string(), id("run"));
+    assert_eq!(page.next_cursor.as_deref(), Some("older"));
+
+    let executions = LocalServerRequest::GetRunExecutionsPage {
+        run_id: id("run"),
+        before: None,
+    };
+    let LocalServerResult::RunExecutionsPage(page) = rpc_result(&http, &server, &executions).await
+    else {
+        panic!("expected RunExecutionsPage");
+    };
+    assert_eq!(page.executions[0].step_name, "finish");
+
+    let evidence = LocalServerRequest::GetStepEvidence {
+        run_id: id("run"),
+        execution_id: id("execution"),
+    };
+    let LocalServerResult::StepEvidence(read) = rpc_result(&http, &server, &evidence).await else {
+        panic!("expected StepEvidence");
+    };
+    assert_eq!(read.config, Evidence::NotApplicable);
+    assert_eq!(read.prompt, Evidence::NotApplicable);
+
+    server.shutdown().await;
+}
+
+async fn rpc_result(
+    http: &reqwest::Client,
+    server: &LocalServer,
+    request: &LocalServerRequest,
+) -> LocalServerResult {
+    match post_rpc(http, server, request).await {
+        LocalServerResponse::Ok { data } => *data,
+        response => panic!("expected Ok, got {response:?}"),
+    }
+}
+
 #[test]
 fn exports_concrete_typescript_bindings_for_all_parity_types() {
     let ts = export_typescript_bindings().expect("specta TypeScript export");
@@ -1798,6 +1908,9 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type Obstacle",
         "export type GateDraft",
         "export type RunLogPage",
+        "export type RunTreePage",
+        "export type RunExecutionsPage",
+        "export type StepEvidence",
         "export type RunArtifact",
         "export type TaskRunHistoryPage",
         "export type TaskSubtreeExecutionSummary",

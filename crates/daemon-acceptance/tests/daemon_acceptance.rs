@@ -91,6 +91,8 @@ pub struct DaemonWorld {
     /// Entities changed by the realtime scenarios.
     pub realtime: steps::realtime_changes::RealtimeState,
 
+    /// The run tree read by the run history scenario.
+    pub run_history: Option<steps::run_history::History>,
     /// Records observed by the run log scenarios.
     pub run_logs: steps::run_logs::RunLogState,
     /// Projects, daemons and discussions of the review sync scenarios.
@@ -185,6 +187,7 @@ impl DaemonWorld {
             daemon_sacrum_url: None,
             realtime: Default::default(),
 
+            run_history: None,
             run_logs: Default::default(),
             review_sync: None,
 

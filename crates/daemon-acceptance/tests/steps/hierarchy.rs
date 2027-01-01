@@ -285,7 +285,7 @@ fn status_eq(exec: &serde_json::Value, expected: &str) -> bool {
     str_field(exec, "status").eq_ignore_ascii_case(expected)
 }
 
-fn mock_claude_envelope(world: &DaemonWorld, label: &str) -> String {
+pub(crate) fn mock_claude_envelope(world: &DaemonWorld, label: &str) -> String {
     let init_line = format!(r#"{{"type":"system","subtype":"init","session_id":"sess-{label}"}}"#);
     let result_line = format!(
         r#"{{"type":"result","subtype":"success","cost_usd":0.001,"duration_ms":5.0,"is_error":false,"result":"{label}-ok","session_id":"sess-{label}","usage":{{"input_tokens":1,"output_tokens":1}} }}"#

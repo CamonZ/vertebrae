@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check the project cache, pipeline count and run owner models, their negative controls,
+# Check the project cache, pipeline count, run owner and run history models, their negative controls,
 # and the traces that the GUI tests record from production TypeScript.
 set -euo pipefail
 
@@ -52,6 +52,7 @@ expect "ProjectCache" 0 "" check_model ProjectCache ProjectCache.cfg
 expect "ProjectCache with event-created rows" 0 "" check_model ProjectCache "$seeded"
 expect "PipelineCount" 0 "" check_model PipelineCount PipelineCount.cfg
 expect "RunOwner" 0 "" check_model RunOwner RunOwner.cfg
+expect "RunHistory" 0 "" check_model RunHistory RunHistory.cfg
 
 while read -r model change invariant; do
   config=$(configure "$model" "$change")
@@ -69,6 +70,9 @@ RunOwner AnyStatus=FALSE Owed
 RunOwner CarryOver=FALSE Owed
 RunOwner RestartHidden=FALSE Owed
 RunOwner AskOnce=FALSE Bounded
+RunHistory Restart=FALSE Converged
+RunHistory Recover=FALSE Converged
+RunHistory Atomic=FALSE Whole
 CONTROLS
 
 for trace in traces/list/*.jsonl; do
@@ -83,6 +87,9 @@ done
 for trace in traces/owner/*.jsonl; do
   expect "$trace" 0 "" check_trace RunOwner RunOwner.cfg "$trace"
 done
+for trace in traces/history/*.jsonl; do
+  expect "$trace" 0 "" check_trace RunHistory RunHistory.cfg "$trace"
+done
 
 # Recorded from production before the fixes, so the check must reject them.
 expect "list counterexample" 20 "" check_trace ProjectCache ProjectCache.cfg \
@@ -93,6 +100,8 @@ done
 for name in owner-missed-executing owner-hidden-list-keeps-its-refetch owner-hidden-list-restarts-its-read; do
   expect "$name counterexample" 20 "" check_trace RunOwner RunOwner.cfg "counterexamples/$name.jsonl"
 done
+expect "history-change-during-first-read counterexample" 20 "" check_trace RunHistory RunHistory.cfg \
+  counterexamples/history-change-during-first-read.jsonl
 # Production still does this. Without the Ordered assumption it is a violation.
 expect "pipeline gap" 20 "" check_trace PipelineCount PipelineCount.cfg \
   counterexamples/pipeline-event-after-summary.jsonl

@@ -4,6 +4,7 @@ import { getConnectionGeneration } from "../stores/projectSelection";
 import { commands } from "../bindings";
 import {
   invalidateSubtreeExecutionSummaries,
+  reloadExecutionHistory,
   upsertStepExecutionInQueryCache,
 } from "../query";
 
@@ -12,6 +13,9 @@ export function useStepExecutionChangeListener({ enabled = true }: { enabled?: b
     "stepExecutionChangedEvent",
     ({ scope, execution_id, task_id, task_run_id, status, change_type, execution }) => {
       console.debug(`[StepExecutionChangeListener] Execution ${execution_id.slice(0, 6)} ${change_type}: ${status}`);
+
+      const runId = task_run_id || execution?.task_run_id;
+      if (runId) reloadExecutionHistory(scope, runId, execution_id);
 
       if (change_type === "Created" || !execution) {
         invalidateSubtreeExecutionSummaries(scope);

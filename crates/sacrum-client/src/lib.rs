@@ -23,6 +23,7 @@ pub mod project;
 pub mod project_locations;
 pub mod queries;
 pub mod resources;
+pub mod run_history;
 pub mod step_service;
 pub mod task_placement;
 pub mod task_service;

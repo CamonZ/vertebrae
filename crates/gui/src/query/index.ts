@@ -16,6 +16,13 @@ export {
   taskRunHistoryQueryOptions,
   upsertTaskRunInHistoryCache,
 } from "./taskRunHistoryQueries";
+export {
+  reloadExecutionHistory,
+  reloadRunHistory,
+  runExecutionsQueryOptions,
+  runTreeQueryOptions,
+  stepEvidenceQueryOptions,
+} from "./runHistoryQueries";
 export type { TaskRunHistoryData } from "./taskRunHistoryQueries";
 export {
   CommandResultError,
