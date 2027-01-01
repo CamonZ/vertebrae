@@ -92,6 +92,7 @@ use crate::reviews::{
     ReviewReport, ReviewTicket, SyncBranch, WorktreeRemoval,
 };
 pub use crate::story_run::DiscussionModelDto;
+use crate::updates::UpdateStatus;
 use crate::workspace_reads::{WorkspaceReadAnswer, WorkspaceReadOperation, WorkspaceReadTarget};
 
 /// Current local-server wire protocol version.
@@ -1145,6 +1146,17 @@ pub enum LocalServerRequest {
     CompareRevisions {
         projects: Vec<ProjectRevisions>,
     },
+    /// What release this installation has, what is newer, and how its last
+    /// update went.
+    UpdateStatus,
+    /// Look for a newer release now.
+    CheckForUpdate,
+    /// Install an offered release once nothing would be interrupted. Only send
+    /// it when the user approved exactly this release.
+    InstallUpdate {
+        version: String,
+        build: String,
+    },
     SetProjectLocation {
         connection_id: String,
         project_id: ProjectId,
@@ -1706,6 +1718,7 @@ pub enum LocalServerResult {
     DaemonBootstrap(DaemonBootstrapResultDto),
     ProjectLocations(ProjectLocationsSnapshotDto),
     ProjectFreshness(Vec<ProjectFreshness>),
+    UpdateStatus(UpdateStatus),
     ProjectLocationMutation(ProjectLocationMutationResultDto),
     TaskPlacements(TaskPlacementsSnapshotDto),
     TaskPlacementResults(TaskPlacementResultsDto),
@@ -2029,6 +2042,7 @@ pub fn export_typescript_bindings() -> Result<String, specta_typescript::ExportE
     register_workflow_and_daemon_types(&mut types);
     register_chat_event_types(&mut types);
     register_chat_rpc_types(&mut types);
+    types.register::<UpdateStatus>();
     types.register::<WorkspaceEntry>();
     types.register::<WorkspaceFileContent>();
     types.register::<Notification>();

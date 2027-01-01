@@ -17,6 +17,7 @@
 
 pub mod account_catalog;
 pub mod acp_transcript;
+mod activity;
 pub mod actor;
 pub mod annotations;
 pub mod binaries;
@@ -117,6 +118,7 @@ fn chat_developer_instructions_for(docs_root: &std::path::Path) -> String {
     )
 }
 
+pub use activity::ChatPause;
 pub use actor::{
     conversation_step, ConversationEffect, ConversationEvent, ConversationPhase,
     ConversationSnapshot, ConversationState,

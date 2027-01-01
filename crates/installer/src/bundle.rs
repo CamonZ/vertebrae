@@ -21,7 +21,7 @@ use crate::update_machine::{
 
 /// The tools of every release package. The daemon goes last, so an earlier
 /// failure never exposes a new one.
-const TOOLS: [&str; 4] = [CLI_BIN, GATE_BIN, SCORER_BIN, DAEMON_BIN];
+pub(crate) const TOOLS: [&str; 4] = [CLI_BIN, GATE_BIN, SCORER_BIN, DAEMON_BIN];
 
 /// Long enough for the first start of a downloaded tool, which macOS scans.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -83,6 +83,7 @@ pub fn install_bundle(
         &plan,
         &mut service_callbacks(registration)?,
     )?;
+    crate::bundle_update::replaced_by_installation(&journal)?;
 
     Ok(InstalledBundle {
         bin_dir: crate::bin_dir()?,
@@ -99,7 +100,7 @@ fn refused(reason: impl std::fmt::Display) -> InstallerError {
 
 /// Check that the tool runs here, which a package for another platform or an
 /// unsupported system fails, and that it belongs to the release.
-fn check_tool(name: &str, path: &Path, version: &str) -> Result<(), String> {
+pub(crate) fn check_tool(name: &str, path: &Path, version: &str) -> Result<(), String> {
     let unusable = |reason: String| {
         format!(
             "{} does not run on this computer ({} {}): {reason}",
@@ -130,7 +131,7 @@ fn check_tool(name: &str, path: &Path, version: &str) -> Result<(), String> {
 }
 
 /// Whether the service is registered, refusing when it could not be started.
-fn inspect_service() -> Result<StartupDaemonRegistration, InstallerError> {
+pub(crate) fn inspect_service() -> Result<StartupDaemonRegistration, InstallerError> {
     #[cfg(target_os = "macos")]
     if crate::macos::service_disabled().map_err(refused)? {
         return Err(refused(format!(
@@ -155,7 +156,7 @@ fn inspect_service() -> Result<StartupDaemonRegistration, InstallerError> {
     })
 }
 
-fn service_callbacks(
+pub(crate) fn service_callbacks(
     registration: StartupDaemonRegistration,
 ) -> Result<DaemonCallbacks<'static>, InstallerError> {
     let binary = crate::data_bin_dir()?.join(DAEMON_BIN);

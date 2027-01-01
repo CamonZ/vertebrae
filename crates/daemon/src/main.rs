@@ -20,6 +20,7 @@ use vertebrae_chat_runtime::store::LocalChatStore;
 use vertebrae_daemon::helpers::{
     resolve_all_provider_binaries_with_diagnostics, resolve_shell_path,
 };
+use vertebrae_daemon::updates::Updates;
 use vertebrae_daemon::{
     DaemonCapabilities, DaemonEnrollmentStorage, DaemonHost, LocalHost, ProjectEntry,
     WorkflowHostHooks, run_workflow_host,
@@ -49,6 +50,10 @@ enum DaemonCommand {
     /// Install the tools in this release package for the current user, and run this
     /// daemon as a service. Run it again to repair or replace the installation.
     Install,
+    /// Finish the update that this installation's daemon recorded. The daemon runs
+    /// this outside its own service, which the update restarts.
+    #[command(hide = true, name = vertebrae_daemon::updates::APPLY_COMMAND)]
+    ApplyUpdate,
     /// Print this machine's enrollment as JSON, without credentials.
     EnrollmentStatus,
     /// Enroll this machine with the configured account, reusing its daemon if it has one.
@@ -188,6 +193,9 @@ async fn handle_cli_command(
     match command {
         DaemonCommand::Enroll(args) => enroll(args, data_dir).await,
         DaemonCommand::Install => install(data_dir),
+        DaemonCommand::ApplyUpdate => {
+            Ok(vertebrae_installer::bundle_update::apply_pending_update()?)
+        }
         DaemonCommand::ReleaseInfo => {
             println!(
                 "{}",
@@ -301,9 +309,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     let uds_server = bind_local_uds(&data_dir, daemon_host.local_host())?;
 
-    let (local_server, mut realtime_bridge) = bind_local_server(&data_dir, &daemon_host).await?;
+    let updates = Arc::new(Updates::new(
+        Arc::clone(daemon_host.local_host()),
+        DaemonRelease::current(release_identity!()),
+    ));
+    let (local_server, mut realtime_bridge) =
+        bind_local_server(&data_dir, &daemon_host, &updates).await?;
 
     daemon_host.local_host().mark_ready(release_identity!());
+    let update_service = updates.start(data_dir.clone());
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let workflow_host_handle = {
@@ -320,6 +334,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Shutdown signal received; stopping WorkflowHost and LocalHost");
     let _ = shutdown_tx.send(true);
 
+    // An update holds back chats and steps, which would keep them from ending.
+    update_service.shutdown().await;
     local_server.shutdown().await;
     if let Some((mut rt_client, rt_task)) = realtime_bridge.take() {
         rt_client.shutdown().await;
@@ -330,14 +346,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     uds_server.shutdown().await;
 
     let _ = tokio::time::timeout(Duration::from_secs(15), workflow_host_handle).await;
+    shut_down(daemon_host).await;
+    tracing::info!("vtb-daemon stopped");
+    Ok(())
+}
+
+async fn shut_down(daemon_host: Arc<DaemonHost>) {
     match Arc::try_unwrap(daemon_host) {
         Ok(host) => host.shutdown().await,
         Err(shared) => {
             shared.local_host().shutdown().await;
         }
     }
-    tracing::info!("vtb-daemon stopped");
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -407,6 +427,7 @@ fn start_realtime_bridge(
 async fn bind_local_server(
     data_dir: &std::path::Path,
     daemon_host: &DaemonHost,
+    updates: &Arc<Updates>,
 ) -> Result<
     (
         vertebrae_daemon::local_server::LocalServer,
@@ -425,12 +446,13 @@ async fn bind_local_server(
     let authorizer = registered_project_authorizer(ProjectRegistry::in_data_dir(data_dir));
     #[cfg(not(unix))]
     let authorizer = vertebrae_chat_runtime::PathAuthorizer::default();
-    let state = Arc::new(vertebrae_daemon::local_server::LocalServerState::new(
+    let state = vertebrae_daemon::local_server::LocalServerState::new(
         config,
         Arc::clone(daemon_host.local_host()),
         daemon_host.subscribe_workflow_state(),
         authorizer,
-    ));
+    );
+    let state = Arc::new(state.with_updates(Arc::clone(updates)));
     let _ = state.reload_sacrum_client(None).await;
     let realtime_bridge = start_realtime_bridge(state.clone());
     let server = vertebrae_daemon::local_server::LocalServer::bind(state).await?;

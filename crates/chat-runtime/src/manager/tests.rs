@@ -1266,6 +1266,37 @@ fn registered_runs_follow_their_model(tc: hegel::TestCase) {
 }
 
 #[tokio::test]
+async fn an_idle_manager_can_hold_back_new_work() {
+    let manager = Arc::new(LocalChatSessionManager::with_harnesses_for_tests(vec![
+        Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),
+    ]));
+    let run = running(&manager, "story-1").await;
+    assert!(manager.pause_if_idle().await.is_none());
+    manager.close_all_sessions().await;
+    let _ = run.await.unwrap();
+
+    manager
+        .create_session_with_runtime(
+            create_input(LocalChatHarnessKind::Claude, "chat"),
+            LocalChatRuntime::inert_for_tests(),
+        )
+        .await
+        .unwrap();
+    let handle = manager.conversation_handle("chat").unwrap();
+    handle.notify_permission_requested("allow?".into());
+    assert!(manager.pause_if_idle().await.is_none());
+    handle.notify_permission_resolved("allow?".into());
+
+    let pause = manager.pause_if_idle().await.unwrap();
+    let settings = LocalChatTurnSettings::default;
+    let mut sent = std::pin::pin!(manager.send_message("chat", "go on", settings()));
+    let waited = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(waited, &mut sent).await.is_err());
+    drop(pause);
+    sent.await.unwrap();
+}
+
+#[tokio::test]
 async fn closing_every_session_stops_structured_runs() {
     let manager = Arc::new(LocalChatSessionManager::with_harnesses_for_tests(vec![
         Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),

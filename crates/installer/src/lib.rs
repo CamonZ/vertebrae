@@ -6,6 +6,9 @@
 
 mod binary;
 mod bundle;
+mod bundle_files;
+pub mod bundle_manifest;
+pub mod bundle_update;
 pub mod chat_store;
 mod checkout;
 mod claude_plugin_dir;

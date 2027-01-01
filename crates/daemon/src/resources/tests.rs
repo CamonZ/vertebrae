@@ -308,3 +308,20 @@ async fn only_time_without_other_steps_counts_against_patience() {
     waiting.forget("step");
     assert!(!waiting.wait("step", &shortage(false)));
 }
+
+#[tokio::test]
+async fn a_pause_needs_every_step_to_end_and_steps_wait_it_out() {
+    let monitor = Arc::new(Machine::default()).monitor();
+    let reserve = || monitor.reserve(ResourceAmounts::new(), Path::new("."), None);
+
+    let step = reserve().await.ok().unwrap();
+    assert!(monitor.pause_if_idle().is_none());
+    drop(step);
+
+    let pause = monitor.pause_if_idle().unwrap();
+    assert!(monitor.pause_if_idle().is_none());
+    let shortage = reserve().await.err().unwrap();
+    assert!(shortage.contended, "a pause must never make a step give up");
+    drop(pause);
+    assert!(reserve().await.is_ok());
+}

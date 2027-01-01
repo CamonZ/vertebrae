@@ -29,6 +29,7 @@ pub mod startup_gate;
 pub mod step_dispatch;
 mod story_run;
 pub mod telemetry;
+pub mod updates;
 pub mod workflow_host;
 pub mod workspace_reads;
 pub mod workspaces;
