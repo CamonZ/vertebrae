@@ -31,6 +31,15 @@ pub fn target(root: &Path) -> Result<Target, GitError> {
     })
 }
 
+/// The URL of the remote the repository at `root` is integrated through. It can
+/// hold credentials.
+pub fn remote_url(root: &Path) -> Result<String, GitError> {
+    let repo = git::repository(root)?;
+    let remote = repo.find_remote(&remote(&repo)?)?;
+
+    Ok(remote.url()?.to_owned())
+}
+
 fn remote(repo: &git2::Repository) -> Result<String, GitError> {
     let names = repo.remotes()?;
     let remotes: Vec<&str> = names.iter().flatten().flatten().collect();

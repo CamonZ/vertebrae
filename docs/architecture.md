@@ -444,6 +444,17 @@ the next round fetches the memberships and observes again. A project without a
 membership is still served, and a Sacrum without project locations receives no
 reports.
 
+After every join the daemon opens a checkout inventory (`inventory_open`). Each round,
+on opening and then at most once a minute, it asks for the account's projects and their
+authorized origins, looks through the configured roots, updates the discovered
+checkouts in the registry, and sends a `checkout_inventory`. That lists the IDs of the
+projects with a directory here, registered or discovered, and never a path or remote. It
+is partial after an incomplete scan or with more than 500 projects. A snapshot is only
+sent under the generation its round started in, so what was seen before a reconnect is
+looked at again. `crates/daemon/src/discovery.rs` scans and builds the snapshots, and
+`daemon_supervisor/discovery.rs` runs the rounds. A Sacrum without inventories gets none,
+and then nothing is discovered. Discovery never changes which projects are enabled.
+
 The daemon also compares each checkout's commit with its integration branch, on
 every heartbeat. The result is fresh, ahead, behind, diverged or unknown.
 Uncommitted work does not count. It is logged when it changes, and not yet sent to
@@ -643,6 +654,14 @@ to change or delete it.
 project. Its table `project_checkouts` in `local-chat.db` maps a slug to a project ID,
 a path and the connection (backend and API token) it was registered with. The
 catalog's `accounts` document names the account behind a connection.
+
+`crates/project-registry` also decides which discovered checkout belongs to which
+project: `RepositoryOrigin` reduces a remote to `host[:port]/path`, and `associate` matches
+it to the account's projects in the transaction that saves the result, so that a
+registration, removal or root change made during a scan counts. Discovered checkouts are
+rows of `project_checkouts` marked `discovered`, so everything that reads projects finds
+them. `checkout_roots` and `removed_projects` hold the user's choices (schema 14).
+[CheckoutDiscovery.tla](../crates/daemon/model/CheckoutDiscovery.tla) models the races.
 
 The daemon creates the tables with the store's other migrations (schema 13). The CLI,
 GUI and daemon then read and change them directly, so the daemon need not run. Until

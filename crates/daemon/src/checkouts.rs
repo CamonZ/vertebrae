@@ -53,8 +53,7 @@ pub(crate) fn observe(checkout: &Path) -> Observation {
         return Err(NotReady::Missing);
     }
 
-    git::repository(checkout)
-        .and_then(|repository| git::head_id(&repository))
+    git::head_at(checkout)
         .map_err(|error| NotReady::Unreadable(error.to_string()))?
         .ok_or(NotReady::NoCommit)
 }
@@ -215,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_repository_root_with_a_commit_is_ready() {
+    fn only_a_repository_root_or_a_committed_directory_is_ready() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("app");
         assert_eq!(observe(&root), Err(NotReady::Missing));
@@ -234,5 +233,16 @@ mod tests {
             observe(&root.join("nested")),
             Err(NotReady::Unreadable(_))
         ));
+
+        // A project in a monorepo is part of its commit.
+        std::fs::write(root.join("nested/file"), "").unwrap();
+        git(&["add", "nested"]);
+        assert!(observe(&root.join("nested")).is_err());
+        git(&["commit", "-q", "-m", "two"]);
+        assert_eq!(
+            observe(&root.join("nested")),
+            Ok(git(&["rev-parse", "HEAD"]))
+        );
+        assert!(observe(&root.join("nested/file")).is_err());
     }
 }

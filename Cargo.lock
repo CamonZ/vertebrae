@@ -8494,6 +8494,7 @@ dependencies = [
  "rand 0.9.5",
  "reqwest",
  "rquickjs",
+ "rusqlite",
  "serde",
  "serde_json",
  "serial_test",

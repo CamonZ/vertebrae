@@ -12,7 +12,7 @@ use hegel::{HealthCheck, TestCase, generators as gs};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use vertebrae_project_registry::{ProjectRegistry, SCHEMA};
+use vertebrae_project_registry::{DISCOVERY_SCHEMA, ProjectRegistry, SCHEMA};
 use vertebrae_sacrum_client::client::connection_identity;
 use vertebrae_sacrum_client::config::{ConfigWriteGuard, load_config_file_at};
 use vertebrae_sacrum_client::{ProjectSection, Projects};
@@ -75,13 +75,16 @@ struct Installation {
 }
 
 impl Installation {
-    /// What the daemon's migration does.
+    /// What the daemon's migrations do, which run once.
     fn create_tables(&self) {
+        if self.has_tables() {
+            return;
+        }
         let database = Connection::open(&self.database).unwrap();
         database.busy_timeout(Duration::from_secs(5)).unwrap();
         database
             .execute_batch(&format!(
-                "PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; {SCHEMA} COMMIT;"
+                "PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; {SCHEMA} {DISCOVERY_SCHEMA} COMMIT;"
             ))
             .unwrap();
     }
@@ -435,7 +438,7 @@ fn an_import_that_waited_for_another_leaves_its_projects_alone() {
     other
         .execute_batch(
             "BEGIN IMMEDIATE;
-             INSERT INTO project_checkouts VALUES ('app', 'shared-id', '/moved', 'c');
+             INSERT INTO project_checkouts VALUES ('app', 'shared-id', '/moved', 'c', 0);
              INSERT INTO project_checkouts_import VALUES (1);",
         )
         .unwrap();

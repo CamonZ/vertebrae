@@ -3,6 +3,7 @@ pub mod capabilities;
 mod checkouts;
 pub mod config;
 mod connection;
+mod discovery;
 pub mod enrollment;
 mod git;
 mod harness_sinks;

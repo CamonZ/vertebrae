@@ -12,6 +12,10 @@ vtb location list
 vtb location enable vertebrae studio
 vtb location disable vertebrae studio
 
+# Let every location recognize a project's checkouts by their Git remote
+vtb location origin vertebrae git@github.com:CamonZ/vertebrae.git
+vtb location origin vertebrae --clear
+
 # Machine-readable output
 vtb location list --json
 ```
@@ -33,7 +37,11 @@ With `--json`, `list` returns `locations` (`id`, `daemon_id`, `name`) and
 `projects` (`id`, `name`, `slug`, `locations`). A project's `locations` has a
 `location_id` and `state` for each place it is enabled; anywhere else it is
 disabled. `enable` and `disable` return `project_id`, `location_id` and
-`enabled`.
+`enabled`, and `origin` returns `project_id` and `origin`.
+
+An origin is sent and kept as `host[:port]/path`, without credentials. See
+[Discovering checkouts](../SACRUM_CONFIG.md#discovering-checkouts). A discovered
+checkout does not enable the project, and one you disabled stays disabled.
 
 Disabling never deletes files, and enabling never creates a checkout. Projects
 that do not require locations in Sacrum can still run at one where they are

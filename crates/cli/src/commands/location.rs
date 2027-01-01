@@ -8,6 +8,7 @@ use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use vertebrae_core::ServiceError;
+use vertebrae_project_registry::RepositoryOrigin;
 use vertebrae_sacrum_client::{
     Availability, DaemonServiceError, EnrolledLocation, GraphqlClient, LocatedProject,
     ProjectLocations,
@@ -21,6 +22,22 @@ pub enum LocationCommand {
     Enable(PairArgs),
     /// Stop sending a project's work to a location; its files stay there
     Disable(PairArgs),
+    /// Authorize the Git remote that checkouts of a project are recognized by
+    Origin(OriginArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct OriginArgs {
+    /// Project slug, name or ID (full UUID or 8-character short ID)
+    pub project: String,
+
+    /// The URL of the remote; credentials in it are not sent
+    #[arg(required_unless_present = "clear")]
+    pub remote: Option<String>,
+
+    /// Recognize no checkouts of the project any more
+    #[arg(long, conflicts_with = "remote")]
+    pub clear: bool,
 }
 
 #[derive(Debug, Args)]
@@ -32,10 +49,16 @@ pub struct PairArgs {
     pub location: String,
 }
 
-struct Change {
-    project: LocatedProject,
-    location: EnrolledLocation,
-    enabled: bool,
+enum Change {
+    Membership {
+        project: LocatedProject,
+        location: EnrolledLocation,
+        enabled: bool,
+    },
+    Origin {
+        project: LocatedProject,
+        origin: Option<String>,
+    },
 }
 
 impl LocationCommand {
@@ -44,12 +67,34 @@ impl LocationCommand {
             return Ok(format_locations(&list(services).await?));
         };
 
-        let project = &change.project.name;
-        let location = &change.location.name;
-        Ok(if change.enabled {
-            format!("Enabled {project} at {location}. See its state with `vtb location list`.")
-        } else {
-            format!("Disabled {project} at {location}. Its files there are unchanged.")
+        Ok(match change {
+            Change::Membership {
+                project,
+                location,
+                enabled: true,
+            } => format!(
+                "Enabled {} at {}. See its state with `vtb location list`.",
+                project.name, location.name
+            ),
+            Change::Membership {
+                project,
+                location,
+                enabled: false,
+            } => format!(
+                "Disabled {} at {}. Its files there are unchanged.",
+                project.name, location.name
+            ),
+            Change::Origin {
+                project,
+                origin: Some(origin),
+            } => format!(
+                "Checkouts of {origin} are now recognized as {}.",
+                project.name
+            ),
+            Change::Origin {
+                project,
+                origin: None,
+            } => format!("Checkouts of {} are no longer recognized.", project.name),
         })
     }
 
@@ -58,11 +103,21 @@ impl LocationCommand {
             return super::json_value(list(services).await?);
         };
 
-        Ok(json!({
-            "project_id": change.project.id,
-            "location_id": change.location.id,
-            "enabled": change.enabled,
-        }))
+        Ok(match change {
+            Change::Membership {
+                project,
+                location,
+                enabled,
+            } => json!({
+                "project_id": project.id,
+                "location_id": location.id,
+                "enabled": enabled,
+            }),
+            Change::Origin { project, origin } => json!({
+                "project_id": project.id,
+                "origin": origin,
+            }),
+        })
     }
 
     /// Apply the change this command asks for, if it asks for one.
@@ -71,26 +126,52 @@ impl LocationCommand {
             Self::List => return Ok(None),
             Self::Enable(pair) => (pair, true),
             Self::Disable(pair) => (pair, false),
+            Self::Origin(args) => return args.apply(services).await.map(Some),
         };
 
         let known = list(services).await?;
-        let project = choose("project", &pair.project, &known.projects, |project| {
-            Candidate {
-                ids: vec![*project.id.as_uuid()],
-                names: vec![&project.slug, &project.name],
-            }
-        })?;
+        let project = choose_project(&pair.project, &known.projects)?;
         let location = choose_location(&pair.location, &known.locations)?;
 
         services
             .set_project_location(project.id, location.id, enabled)
             .await
             .map_err(service_error)?;
-        Ok(Some(Change {
+        Ok(Some(Change::Membership {
             project: project.clone(),
             location: location.clone(),
             enabled,
         }))
+    }
+}
+
+impl OriginArgs {
+    async fn apply(&self, services: &GraphqlClient) -> Result<Change, ServiceError> {
+        let origin = self
+            .remote
+            .as_deref()
+            .map(|remote| {
+                // The value may hold credentials, so it is not repeated.
+                RepositoryOrigin::from_remote(remote).ok_or_else(|| {
+                    ServiceError::validation_failed(
+                        "the remote must be an HTTP(S), SSH or Git URL, or user@host:path",
+                    )
+                })
+            })
+            .transpose()?;
+        let known = list(services).await?;
+        let project = choose_project(&self.project, &known.projects)?;
+
+        let authorized = services
+            .set_project_origin(
+                &project.id.to_string(),
+                origin.as_ref().map(RepositoryOrigin::as_str),
+            )
+            .await?;
+        Ok(Change::Origin {
+            project: project.clone(),
+            origin: authorized.origin,
+        })
     }
 }
 
@@ -101,6 +182,16 @@ pub(super) async fn find_location(
 ) -> Result<EnrolledLocation, ServiceError> {
     let known = list(services).await?;
     choose_location(query, &known.locations).cloned()
+}
+
+fn choose_project<'a>(
+    query: &str,
+    projects: &'a [LocatedProject],
+) -> Result<&'a LocatedProject, ServiceError> {
+    choose("project", query, projects, |project| Candidate {
+        ids: vec![*project.id.as_uuid()],
+        names: vec![&project.slug, &project.name],
+    })
 }
 
 fn choose_location<'a>(

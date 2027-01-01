@@ -162,6 +162,18 @@ the last tip after a failed fetch. It leaves out callers that give up, and other
 that use the same repository. `integration_branch.rs` in the daemon tests checks the same
 on real repositories, and that fetching changes nothing of the developer's.
 
+[CheckoutDiscovery.tla](../crates/daemon/model/CheckoutDiscovery.tla) models one project
+with two checkouts under one root, while the user registers and removes it and the root,
+the checkouts come and go, and the connection is replaced twice.
+`scripts/check-checkout-discovery-tla.sh`, part of the tla profile, checks that a
+checkout is only discovered under a configured root, as the only one found, and for a
+project the user neither registered nor removed, and that Sacrum takes no snapshot from
+before its generation. Its negative controls drop one of these checks each. It leaves out
+several projects, incomplete scans and daemon crashes. `tests/discovery.rs` of the
+project registry checks the association of four projects against a rule written pair by
+pair, `discovery/tests.rs` in the daemon the scan, and `project_locations.rs` two real
+daemons over generated changes to checkouts, origins, registrations and policies.
+
 Remaining risks:
 
 - Production code still launches files it wrote, such as staged binaries. Only

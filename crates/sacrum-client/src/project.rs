@@ -23,6 +23,15 @@ pub struct ProjectResponse {
     pub key_prefix_locked: bool,
 }
 
+/// The Git remote that the owner authorized for a project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProjectOrigin {
+    pub id: String,
+    pub slug: String,
+    /// `host[:port]/path`, as Sacrum normalizes it.
+    pub origin: Option<String>,
+}
+
 /// Request to create a new project
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +74,27 @@ impl GraphqlClient {
     pub async fn list_projects(&self) -> SacrumClientResult<Vec<ProjectResponse>> {
         self.execute(projects::LIST_PROJECTS, json!({}), "projects")
             .await
+    }
+
+    /// The authorized origins of all projects of the account.
+    pub async fn list_project_origins(&self) -> SacrumClientResult<Vec<ProjectOrigin>> {
+        self.execute(projects::LIST_PROJECT_ORIGINS, json!({}), "projects")
+            .await
+    }
+
+    /// Authorize `origin` for a project, or none.
+    pub async fn set_project_origin(
+        &self,
+        id: &str,
+        origin: Option<&str>,
+    ) -> ServiceResult<ProjectOrigin> {
+        self.execute(
+            projects::SET_PROJECT_ORIGIN,
+            json!({ "id": id, "origin": origin }),
+            "updateProject",
+        )
+        .await
+        .map_err(ServiceError::from)
     }
 
     pub async fn project_by_slug(&self, slug: &str) -> SacrumClientResult<Option<ProjectResponse>> {

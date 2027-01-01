@@ -181,3 +181,49 @@ async fn a_refused_change_fails_the_command() {
     };
     assert!(error.to_string().contains(refusal), "{error}");
 }
+
+#[tokio::test]
+async fn an_origin_is_authorized_without_its_credentials() {
+    for (args, sent, said) in [
+        (
+            vec!["origin", "alpha", "https://me:SECRET@Git.Test/team/app.git"],
+            json!("git.test/team/app"),
+            "Checkouts of git.test/team/app are now recognized as Alpha.",
+        ),
+        (
+            vec!["origin", "alpha", "--clear"],
+            Value::Null,
+            "Checkouts of Alpha are no longer recognized.",
+        ),
+    ] {
+        let server = accepting().await;
+        Mock::given(body_string_contains("SetProjectOrigin"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+                "updateProject": { "id": ALPHA, "slug": "alpha", "origin": sent }
+            }})))
+            .mount(&server)
+            .await;
+
+        let done = run(&server, &args).await.unwrap();
+        assert_eq!(done.to_string(), said);
+        assert_eq!(
+            changes(&server).await,
+            [json!({ "id": ALPHA, "origin": sent })]
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unusable_origin_is_neither_sent_nor_repeated() {
+    let server = accepting().await;
+    for remote in [
+        "/srv/app",
+        "https://git.test/app?token=SECRET",
+        "file:///SECRET",
+    ] {
+        let refused = run(&server, &["origin", "alpha", remote]).await;
+        let error = refused.err().expect("no origin");
+        assert!(!error.to_string().contains("SECRET"), "{error}");
+    }
+    assert!(changes(&server).await.is_empty());
+}

@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
 use tokio_tungstenite::tungstenite::Message;
+use vertebrae_project_registry::ProjectRegistry;
 use vertebrae_sacrum_client::SharedBearerToken;
 
 use crate::actors::project_supervisor::ProjectMessage;
@@ -36,10 +37,12 @@ use crate::reviews::ReviewService;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
 use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, WorkspaceReader};
 
+mod discovery;
 mod freshness;
 mod projects;
 mod reads;
 
+use discovery::CheckoutDiscovery;
 use freshness::FreshnessObservations;
 use projects::{
     CheckoutObservations, LocalProject, MembershipFetch, forget_project, handle_reply,
@@ -274,6 +277,8 @@ pub struct DaemonConfig {
     pub workspace_reader: Option<Arc<WorkspaceReader>>,
     pub load_projects: ProjectLoader,
     pub resources: Arc<ResourceMonitor>,
+    /// Where discovered checkouts are kept; without it none are looked for.
+    pub registry: Option<ProjectRegistry>,
 }
 
 /// Reads the projects mapped to a checkout on this machine.
@@ -297,6 +302,7 @@ impl DaemonConfig {
             workspace_reader: None,
             load_projects: Arc::new(|| Ok(Vec::new())),
             resources: Arc::default(),
+            registry: None,
         }
     }
 
@@ -356,6 +362,7 @@ pub enum DaemonMessage {
         membership: Membership,
         observation: Observation,
     },
+    CheckoutsDiscovered(discovery::Round),
     FreshnessObserved {
         project_id: String,
         root: PathBuf,
@@ -452,6 +459,7 @@ pub struct DaemonState {
     projects: HashMap<String, LocalProject>,
     memberships: MembershipFetch,
     checkouts: CheckoutObservations,
+    discovery: CheckoutDiscovery,
     freshness: FreshnessObservations,
     reads: PendingReads,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
@@ -508,13 +516,12 @@ impl Actor for DaemonSupervisor {
         });
         let harness_startups = Arc::<crate::startup_gate::HarnessStartups>::default();
         let codex_prewarm_handle = harness_startups.prewarm_codex_app_server(&args.capabilities);
-        let model = DaemonModel::new(
-            args.identity.daemon_id.clone(),
-            args.identity.access_token.clone(),
-            join_ref,
-        );
         Ok(DaemonState {
-            model,
+            model: DaemonModel::new(
+                args.identity.daemon_id.clone(),
+                args.identity.access_token.clone(),
+                join_ref,
+            ),
             script_worker: Arc::new(crate::script_worker::ScriptWorker::with_reviews(
                 args.reviews.clone(),
             )),
@@ -524,6 +531,7 @@ impl Actor for DaemonSupervisor {
             projects: HashMap::new(),
             memberships: MembershipFetch::default(),
             checkouts: CheckoutObservations::default(),
+            discovery: CheckoutDiscovery::default(),
             freshness: FreshnessObservations::default(),
             reads: PendingReads::default(),
             reader_handle: Some(reader_handle),
@@ -559,6 +567,9 @@ impl Actor for DaemonSupervisor {
                 membership,
                 observation,
             } => report_checkout(&membership, observation, state).await,
+            DaemonMessage::CheckoutsDiscovered(round) => {
+                discovery::finish_round(round, &myself, state).await
+            }
             DaemonMessage::FreshnessObserved {
                 project_id,
                 root,
@@ -693,6 +704,7 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         DaemonMessage::PublishHeartbeat => Some(DaemonEvent::PublishHeartbeat),
         DaemonMessage::Shutdown => Some(DaemonEvent::Shutdown),
         DaemonMessage::CheckoutObserved { .. }
+        | DaemonMessage::CheckoutsDiscovered(_)
         | DaemonMessage::FreshnessObserved { .. }
         | DaemonMessage::WorkspaceRead { .. }
         | DaemonMessage::ChannelMessage(_)
@@ -745,6 +757,7 @@ impl DaemonSupervisor {
                     endpoint: state.config.base_url.clone(),
                 });
                 state.memberships = MembershipFetch::default();
+                discovery::reset(state);
                 self.start_daemon_telemetry(myself, state).await
             }
             DaemonEffect::StopTelemetry => {
@@ -846,7 +859,9 @@ impl DaemonSupervisor {
                 if let Some(event) = confirm_read(&msg, myself, state).await {
                     return event;
                 }
-                handle_reply(&msg, myself, state);
+                if !discovery::handle_reply(&msg, myself, state) {
+                    handle_reply(&msg, myself, state);
+                }
                 None
             }
             ChannelAction::UnexpectedDaemonReply => {
@@ -945,7 +960,10 @@ impl DaemonSupervisor {
             tracing::warn!(%error, "Daemon telemetry heartbeat send failed");
             return Some(DaemonEvent::ConnectionLost);
         }
-        reconcile_projects(myself, state).await
+        if let Some(lost) = reconcile_projects(myself, state).await {
+            return Some(lost);
+        }
+        discovery::advance(myself, state).await
     }
 
     async fn start_daemon_telemetry(
@@ -982,7 +1000,10 @@ impl DaemonSupervisor {
                 }
             }
         }));
-        reconcile_projects(myself, state).await
+        if let Some(lost) = reconcile_projects(myself, state).await {
+            return Some(lost);
+        }
+        discovery::advance(myself, state).await
     }
 
     async fn current_report(&self, state: &mut DaemonState) -> DaemonReport {

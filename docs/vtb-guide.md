@@ -19,7 +19,7 @@ This entrypoint is intentionally short. The maintained command guide is split by
 | [Code References](vtb-guide/references.md) | `ref`, `refs`, `unref`, and `criterion-ref` |
 | [Workflows](vtb-guide/workflows.md) | workflow CRUD, assignment, transitions, and task movement rules |
 | [Steps](vtb-guide/steps.md) | step CRUD, step types, output schemas, agents, skills, and provider selection |
-| [Locations](vtb-guide/locations.md) | `location list`, `location enable`, `location disable`, and `place` |
+| [Locations](vtb-guide/locations.md) | `location list`, `location enable`, `location disable`, `location origin`, and `place` |
 | [Tickets on Two Installations](vtb-guide/distributed-tickets.md) | set up a desktop and a headless machine, split an epic's tickets between them, and troubleshoot |
 | [Runs and TaskRuns](vtb-guide/execution.md) | `run`, `start-taskrun`, `stop-taskrun`, and answering gates with `gate` |
 

@@ -129,7 +129,7 @@ pub(super) async fn sync_projects(myself: &ActorRef<DaemonMessage>, state: &mut 
     }
 }
 
-fn checkouts_by_project(projects: Vec<ProjectEntry>) -> BTreeMap<String, PathBuf> {
+pub(super) fn checkouts_by_project(projects: Vec<ProjectEntry>) -> BTreeMap<String, PathBuf> {
     let mut checkouts = BTreeMap::new();
     for ProjectEntry {
         slug,

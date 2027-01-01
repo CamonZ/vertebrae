@@ -478,8 +478,44 @@ vtb checkout remove vertebrae                             # leaves the files alo
 ```
 
 A running daemon picks up added, moved and removed projects without a restart. The
-path must be the root of an existing checkout; the daemon reports to Sacrum whether
-it is ready, but never its path, and does not create it.
+path must be an existing directory, which the daemon does not create. The daemon tells
+Sacrum which projects have one and whether it is ready, but never its path. Ready are the
+root of a repository and a directory committed in one, as a project in a monorepo is. A
+directory without Git can be registered and takes work, but Sacrum cannot mark it ready,
+so it gets none in a project with `requireLocations`.
+
+### Discovering checkouts
+
+The daemon can also find checkouts itself, under directories you choose:
+
+```bash
+vtb location origin vertebrae git@github.com:CamonZ/vertebrae.git  # once per account
+vtb checkout root add ~/Code                                       # on each machine
+vtb checkout root list
+vtb checkout root remove ~/Code
+```
+
+The first command authorizes a Git remote for a project and needs Sacrum. A checkout
+whose remote is the same repository is then used for the project, whether its URL is
+SSH or HTTPS and whatever credentials it has. Its remote is the only one, or `origin` if
+there are several, so a clone of a fork is not taken for the original.
+
+Discovery never guesses. Register the checkout yourself with `vtb checkout add` when
+
+- several projects have the same origin, as in a monorepo;
+- an origin has several checkouts under the roots;
+- another project is registered with the project's slug; or
+- the directory has no Git remote on a server.
+
+The daemon logs why it left a checkout out. What you register always wins over what is
+found, and a project you removed is not discovered again until you add it. Linked
+worktrees, hidden directories, symbolic links and repositories inside others are skipped.
+
+The daemon looks again when it connects and about once a minute. A checkout that moved
+under the roots is followed. If a directory cannot be read, or the roots hold more than
+20,000 directories, nothing new is associated; choose narrower roots then. Discovery needs
+a Sacrum with checkout inventories. It does not let a location run anything: that is still
+[your decision](vtb-guide/locations.md).
 
 For a daemon started with `--data-dir <dir>`, run `vtb` with
 `VTB_WORKTREE_DAEMON_DIR=<dir>`. Otherwise it changes the default database.
