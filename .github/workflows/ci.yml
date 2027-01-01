@@ -171,6 +171,9 @@ jobs:
 
       - name: Run instrumented tests and require 75% line coverage
         id: rust-coverage
+        # Bound test concurrency on shared runners without limiting compilation.
+        env:
+          RUST_TEST_THREADS: "8"
         shell: bash
         run: |
           ccache --zero-stats
