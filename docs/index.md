@@ -12,6 +12,7 @@ This index is the source of truth for project documentation entrypoints.
 | [vtb Guide](vtb-guide.md) | CLI guide entrypoint with maintained pages for tasks, dependencies, sections, workflows, steps, and runs |
 | [Sacrum Config](SACRUM_CONFIG.md) | Global config file, project matching, and environment overrides |
 | [GUI Development](gui-development.md) | Tauri + React development, scripts, frontend state, real-time sync |
+| [Releases](releases.md) | Desktop and Headless packages, the signed bundle manifest, how a release is made |
 | [Update recovery](update-recovery.md) | Readiness probe, signed daemon metadata, when an update may go back, older clients |
 | [Testing](testing.md) | Local test commands, coverage, linting, and acceptance-test constraints |
 | [Timing in Rust Tests](rust-test-timing.md) | Patterns for waits, cancellation, Tokio time and process cleanup |
@@ -38,5 +39,5 @@ This index is the source of truth for project documentation entrypoints.
   (keep docs short, add sub-indexes instead of growing a doc); `crates/agent-context`
   embeds it and its tests enforce links, reachability, size, and index hints.
 - Need packaging/update behavior: read [Project Overview](project-overview.md),
-  [Update recovery](update-recovery.md) and
+  [Releases](releases.md), [Update recovery](update-recovery.md) and
   [Signed updates and release runners](vtb://artifact/70fb1fe1-a189-4ba3-b8d5-41bbe0686282).

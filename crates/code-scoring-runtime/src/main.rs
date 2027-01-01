@@ -19,6 +19,14 @@ const LOG_LIMIT: u64 = 1024 * 1024;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("vtb-scorer {}", vertebrae_installer::release_version!());
+        return ExitCode::SUCCESS;
+    }
+
     let data_dir = match data_dir() {
         Ok(data_dir) => data_dir,
         Err(code) => return code,

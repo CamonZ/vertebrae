@@ -910,6 +910,30 @@ mod tests {
     }
 
     #[test]
+    fn unknown_components_and_unsigned_fields_are_ignored_but_signed_urls_are_not() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let trusted_key = encoded_key(&key);
+        let trusted_keys = [trusted_key.as_str()];
+        let expected = fixture_release(&trusted_keys);
+
+        let mut manifest = fixture_manifest(&key);
+        let future = manifest.components["cli"].clone();
+        manifest
+            .components
+            .insert("a-future-component".to_string(), future);
+        sign_manifest(&mut manifest, &key);
+
+        let mut json = serde_json::to_value(&manifest).unwrap();
+        json["notes"] = serde_json::Value::Null;
+        json["components"]["cli"]["description"] = serde_json::json!("Optional metadata");
+        validate_manifest(&expected, &serde_json::from_value(json.clone()).unwrap()).unwrap();
+
+        json["components"]["a-future-component"]["url"] =
+            serde_json::json!("https://example.test/tampered");
+        assert!(validate_manifest(&expected, &serde_json::from_value(json).unwrap()).is_err());
+    }
+
+    #[test]
     #[serial_test::serial]
     fn signed_fixture_validates_without_release_notes() {
         let signing_key = SigningKey::from_bytes(&[7; 32]);

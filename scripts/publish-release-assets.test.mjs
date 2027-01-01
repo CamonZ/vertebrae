@@ -1,171 +1,236 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile, cp } from "node:fs/promises";
 import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const scriptsDirectory = fileURLToPath(new URL(".", import.meta.url));
 
-test("publishes only macOS assets and prunes Linux assets from the rolling master channel", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-assets-"));
-  const binDirectory = join(directory, "bin");
-  const releaseInput = join(directory, "release-input");
-  const logPath = join(directory, "gh.log");
-  const signingKeys = testSigningKeys();
+const MACOS = "aarch64-apple-darwin";
+const LINUX = "x86_64-unknown-linux-gnu";
+const MANIFEST = "bundles-v1.json";
+const BUILD = "build";
+const DOWNLOADS = "https://github.com/CamonZ/vertebrae/releases/download";
+
+const packages = (version) => [
+  `vertebrae-desktop-${version}-${BUILD}-${MACOS}.dmg`,
+  `vertebrae-headless-${version}-${BUILD}-${MACOS}.tar.gz`,
+  `vertebrae-headless-${version}-${BUILD}-${LINUX}.tar.gz`,
+];
+
+// The last release that installed Desktop updaters can read.
+const V3_POINTERS = ["gui-latest-v3.json", `latest-v3-${MACOS}.json`];
+const V3_GUI = "vertebrae-gui-darwin-aarch64-1.0.0-old.app.tar.gz";
+const V3_FILES = [
+  V3_GUI,
+  ...["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"].map((name) => `${name}-1.0.0-old-${MACOS}`),
+  `daemon-release-1.0.0-old-${MACOS}.json`,
+];
+const OBSOLETE = ["latest-x86_64-unknown-linux-gnu.json", `vtb-0.9.0-older-${MACOS}`, ...packages("1.1.0")];
+
+const sorted = (...names) => names.flat().sort();
+const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+// What a reader of the manifest checks, written from docs/releases.md instead
+// of the publisher's code.
+async function assertServesRelease({ store, publicKey }, { channel, tag }, version) {
+  const manifest = await readJson(join(store, `channel-${channel}`, MANIFEST));
+  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), type: "spki", format: "der" });
+  const signed = (payload, signature) => verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64"));
+
+  const { daemon, bundles } = manifest;
+  assert.equal(manifest.version, version);
+  assert.ok(signed(
+    JSON.stringify([
+      "vertebrae-bundles-v1", 1, channel, version, BUILD, manifest.generated_at, publicKey,
+      [daemon.readiness_probe, daemon.chat_protocol, daemon.storage_schema],
+      bundles.map((bundle) => [bundle.distribution, bundle.target, bundle.url, bundle.sha256, bundle.size, bundle.signature]),
+    ]),
+    manifest.signature,
+  ));
+
+  assert.deepEqual(
+    bundles.map(({ distribution, target }) => [distribution, target]),
+    [["desktop", MACOS], ["headless", MACOS], ["headless", LINUX]],
+  );
+  assert.deepEqual(bundles.map(({ url }) => url), packages(version).map((name) => `${DOWNLOADS}/${tag}/${name}`));
+
+  for (const { distribution, target, url, sha256, size, signature } of bundles) {
+    const bytes = await readFile(join(store, url.slice(DOWNLOADS.length)));
+    assert.equal(size, bytes.length);
+    assert.equal(sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.ok(signed(
+      `vertebrae-artifact-v1\ncomponent=${distribution}\nversion=${version}\nbuild=${BUILD}\ntarget=${target}\nurl=${url}\nsha256=${sha256}\nsize=${size}\n`,
+      signature,
+    ));
+  }
+  return manifest;
+}
+
+const MASTER = { channel: "master", tag: "channel-master" };
+
+async function seedV3Release(store, extra = []) {
+  const directory = join(store, MASTER.tag);
+  await mkdir(directory, { recursive: true });
+  for (const name of [...V3_FILES, ...extra]) await writeFile(join(directory, name), `old ${name}`);
+
+  const url = (name) => `${DOWNLOADS}/${MASTER.tag}/${name}`;
+  const components = Object.fromEntries(V3_FILES.map((name, index) => [`component-${index}`, { url: url(name) }]));
+  await writeFile(join(directory, V3_POINTERS[0]), JSON.stringify({ platforms: { "darwin-aarch64": { url: url(V3_GUI) } } }));
+  await writeFile(join(directory, V3_POINTERS[1]), JSON.stringify({ components }));
+
+  const names = [...V3_FILES, ...V3_POINTERS];
+  const read = () => Promise.all(names.map((name) => readFile(join(directory, name), "utf8")));
+  const before = await read();
+  return async () => assert.deepEqual(await read(), before);
+}
+
+async function withReleases(run) {
+  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-"));
+  const store = join(directory, "store");
+  const calls = join(directory, "gh.calls");
+  const keys = signingKeys();
+
+  const publish = async (version, { release = MASTER, daemon = {}, without, failAt = 0, env = {}, fails } = {}) => {
+    await writeReleaseBundles(join(directory, "release-bundles"), version, daemon);
+    if (without) await rm(join(directory, "release-bundles", without));
+    await rm(calls, { force: true });
+
+    const child = spawn("bash", ["scripts/publish-release-assets.sh"], {
+      cwd: directory,
+      env: {
+        ...process.env,
+        ...keys,
+        GH_STORE: store,
+        GH_CALLS: calls,
+        GH_FAIL_AT: String(failAt),
+        GH_TOKEN: "test-token",
+        ARTIFACT_TAG: release.tag,
+        CHANNEL_TAG: `channel-${release.channel}`,
+        UPDATE_CHANNEL: release.channel,
+        UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
+        UPDATE_VERSION: version,
+        UPDATE_BUILD: BUILD,
+        GITHUB_REPOSITORY: "CamonZ/vertebrae",
+        PATH: `${join(directory, "bin")}:${process.env.PATH}`,
+        ...env,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const exitCode = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+
+    if (fails) {
+      assert.notEqual(exitCode, 0);
+      assert.match(stderr, fails);
+    } else {
+      assert.equal(exitCode, 0, stderr);
+    }
+    return (await readFile(calls, "utf8").catch(() => "")).split("\n").length - 1;
+  };
+  const assets = async (tag) => (await readdir(join(store, tag))).sort();
 
   try {
-    await mkdir(binDirectory, { recursive: true });
-    await mkdir(join(directory, "scripts"), { recursive: true });
-    await writeFakeGh(binDirectory);
-    await writeReleaseInputs(releaseInput);
-
-    await runPublisher({
-      cwd: directory,
-      env: {
-        GH_LOG: logPath,
-        GH_ASSETS:
-          "stale-master-asset\ngui-latest-v3.json\nlatest-v3-aarch64-apple-darwin.json\nvtb-1.2.3-build-aarch64-apple-darwin\nlatest-x86_64-unknown-linux-gnu.json",
-        GH_TOKEN: "test-token",
-        ...signingKeys,
-        ARTIFACT_TAG: "channel-master",
-        UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
-        UPDATE_CHANNEL: "master",
-        CHANNEL_TAG: "channel-master",
-        UPDATE_VERSION: "1.2.3",
-        UPDATE_BUILD: "build",
-        GITHUB_REPOSITORY: "CamonZ/vertebrae",
-        PATH: `${binDirectory}:${process.env.PATH}`,
-      },
-    });
-
-    assert.equal(
-      await readFile(join(directory, "gui-assets/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz"), "utf8"),
-      "mac app",
-    );
-    assert.equal(
-      await readFile(join(directory, "gui-assets/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz.sig"), "utf8"),
-      "mac signature\n",
-    );
-
-    const manifest = JSON.parse(await readFile(join(directory, "gui-assets/gui-latest-v3.json"), "utf8"));
-    assert.deepEqual(manifest.platforms, {
-      "darwin-aarch64": {
-        url: "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz",
-        signature: "mac signature",
-      },
-    });
-    assert.deepEqual(await readdir(join(directory, "manifests")), ["latest-v3-aarch64-apple-darwin.json"]);
-    const componentManifest = JSON.parse(
-      await readFile(
-        join(directory, "manifests/latest-v3-aarch64-apple-darwin.json"),
-        "utf8",
-      ),
-    );
-    assert.equal(
-      componentManifest.components.cli.url,
-      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-1.2.3-build-aarch64-apple-darwin",
-    );
-    assert.equal(
-      componentManifest.components.scorer.url,
-      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-scorer-1.2.3-build-aarch64-apple-darwin",
-    );
-
-    const masterGhLog = await readFile(logPath, "utf8");
-    assert.match(masterGhLog, /release create channel-master/);
-    assert.match(masterGhLog, /release delete-asset channel-master stale-master-asset --yes/);
-    assert.match(masterGhLog, /release delete-asset channel-master latest-x86_64-unknown-linux-gnu\.json --yes/);
-    assertUploadsOnlyMacos(masterGhLog);
-    assert.doesNotMatch(
-      masterGhLog,
-      /release delete-asset channel-master vtb-1\.2\.3-build-aarch64-apple-darwin --yes/,
-    );
-    assert.doesNotMatch(masterGhLog, /release delete-asset channel-master gui-latest-v3\.json --yes/);
-    assert.doesNotMatch(
-      masterGhLog,
-      /release delete-asset channel-master latest-v3-aarch64-apple-darwin\.json --yes/,
-    );
-
-    await runPublisher({
-      cwd: directory,
-      env: {
-        GH_LOG: logPath,
-        GH_TOKEN: "test-token",
-        ...signingKeys,
-        ARTIFACT_TAG: "v1.2.3",
-        UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
-        UPDATE_CHANNEL: "release",
-        CHANNEL_TAG: "channel-release",
-        UPDATE_VERSION: "1.2.3",
-        UPDATE_BUILD: "build",
-        GITHUB_REPOSITORY: "CamonZ/vertebrae",
-        PATH: `${binDirectory}:${process.env.PATH}`,
-      },
-    });
-
-    const stableManifest = JSON.parse(
-      await readFile(join(directory, "gui-assets/gui-latest-v3.json"), "utf8"),
-    );
-    assert.equal(
-      stableManifest.platforms["darwin-aarch64"].url,
-      "https://github.com/CamonZ/vertebrae/releases/download/v1.2.3/vertebrae-gui-darwin-aarch64-1.2.3-build.app.tar.gz",
-    );
-    assert.deepEqual(Object.keys(stableManifest.platforms), ["darwin-aarch64"]);
-    const stableGhLog = await readFile(logPath, "utf8");
-    assertUploadsOnlyMacos(stableGhLog);
-    assert.match(stableGhLog, /release create v1.2.3/);
-    assert.match(stableGhLog, /release create channel-release/);
-    assert.doesNotMatch(stableGhLog.slice(masterGhLog.length), /release delete-asset/);
+    await mkdir(store);
+    await mkdir(join(directory, "scripts"));
+    for (const name of ["publish-release-assets.sh", "create-bundle-manifest.mjs"]) {
+      await cp(join(scriptsDirectory, name), join(directory, "scripts", name));
+    }
+    await writeFakeGh(join(directory, "bin"));
+    return await run({ store, publicKey: keys.VTB_UPDATE_PUBLIC_KEY, publish, assets });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+test("a stable release holds the three packages and its channel points to them", async () => {
+  await withReleases(async (releases) => {
+    const release = { channel: "release", tag: "v1.2.3" };
+    await releases.publish("1.2.3", { release });
+
+    const manifest = await assertServesRelease(releases, release, "1.2.3");
+    assert.deepEqual(manifest.daemon, { readiness_probe: 1, chat_protocol: 3, storage_schema: 11 });
+    assert.deepEqual(await releases.assets("v1.2.3"), sorted(MANIFEST, packages("1.2.3")));
+    assert.deepEqual(await releases.assets("channel-release"), [MANIFEST]);
+
+    // A published version never changes.
+    await releases.publish("1.2.3", { release, fails: /already exists/ });
+    await assertServesRelease(releases, release, "1.2.3");
+
+    const next = { channel: "release", tag: "v1.3.0" };
+    await releases.publish("1.3.0", { release: next });
+    await assertServesRelease(releases, next, "1.3.0");
+    assert.deepEqual(await releases.assets("v1.2.3"), sorted(MANIFEST, packages("1.2.3")));
+  });
 });
 
-test("publishes when the channel release already exists", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-assets-"));
-  const binDirectory = join(directory, "bin");
-  const releaseInput = join(directory, "release-input");
-  const logPath = join(directory, "gh.log");
-  const signingKeys = testSigningKeys();
-
-  try {
-    await mkdir(binDirectory, { recursive: true });
-    await mkdir(join(directory, "scripts"), { recursive: true });
-    await writeFakeGh(binDirectory);
-    await writeReleaseInputs(releaseInput);
-    const strayInput = join(releaseInput, "binaries-x86_64-unknown-linux-gnu");
-    await mkdir(strayInput);
-    await writeFile(join(strayInput, "vtb-1.2.3-build-x86_64-unknown-linux-gnu"), "stray");
-
-    await runPublisher({
-      cwd: directory,
-      env: {
-        GH_LOG: logPath,
-        GH_EXISTING_RELEASE: "channel-master",
-        GH_TOKEN: "test-token",
-        ...signingKeys,
-        ARTIFACT_TAG: "channel-master",
-        UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
-        UPDATE_CHANNEL: "master",
-        CHANNEL_TAG: "channel-master",
-        UPDATE_VERSION: "1.2.3",
-        UPDATE_BUILD: "build",
-        GITHUB_REPOSITORY: "CamonZ/vertebrae",
-        PATH: `${binDirectory}:${process.env.PATH}`,
-      },
-    });
-
-    const ghLog = await readFile(logPath, "utf8");
-    assert.equal(ghLog.split("\n")[0], "release view channel-master");
-    assertUploadsOnlyMacos(ghLog);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+test("the first master release creates the channel and the next one replaces its packages", async () => {
+  await withReleases(async (releases) => {
+    for (const version of ["1.2.0", "1.3.0"]) {
+      await releases.publish(version);
+      await assertServesRelease(releases, MASTER, version);
+      assert.deepEqual(await releases.assets(MASTER.tag), sorted(MANIFEST, packages(version)));
+    }
+  });
 });
 
-function testSigningKeys() {
+test("a publish stopped at any step leaves a complete release and the v3 release, and a retry finishes it", async () => {
+  const current = sorted(MANIFEST, packages("1.3.0"), V3_FILES, V3_POINTERS);
+  const interrupt = (failAt) => withReleases(async (releases) => {
+    await seedV3Release(releases.store);
+    await releases.publish("1.2.0");
+    const assertV3Unchanged = await seedV3Release(releases.store, OBSOLETE);
+
+    const steps = await releases.publish("1.3.0", failAt ? { failAt, fails: /injected failure/ } : {});
+    const { version } = await readJson(join(releases.store, MASTER.tag, MANIFEST));
+    assert.ok(["1.2.0", "1.3.0"].includes(version));
+    await assertServesRelease(releases, MASTER, version);
+    await assertV3Unchanged();
+
+    if (failAt) await releases.publish("1.3.0");
+    await assertServesRelease(releases, MASTER, "1.3.0");
+    await assertV3Unchanged();
+    assert.deepEqual(await releases.assets(MASTER.tag), current);
+    return steps;
+  });
+
+  const steps = await interrupt(0);
+  assert.ok(steps > packages("").length + OBSOLETE.length);
+  await Promise.all(Array.from({ length: steps }, (_, step) => interrupt(step + 1)));
+});
+
+test("an incomplete, inconsistent or wrongly signed release never reaches GitHub", async () => {
+  await withReleases(async (releases) => {
+    await releases.publish("1.2.0");
+    const before = await releases.assets(MASTER.tag);
+    const refused = async (options) => assert.equal(await releases.publish("1.3.0", options), 0);
+
+    for (const without of packages("1.3.0")) await refused({ without, fails: /ENOENT/ });
+    for (const target of [MACOS, LINUX]) {
+      await refused({ without: `daemon-release-${target}.json`, fails: /ENOENT/ });
+      await refused({ daemon: { [target]: { version: "1.2.9" } }, fails: /daemon release is 1\.2\.9/ });
+      await refused({ daemon: { [target]: { build: "other" } }, fails: /daemon release is 1\.3\.0 \(other\)/ });
+      await refused({ daemon: { [target]: { document: 2 } }, fails: /unsupported daemon release document/ });
+      await refused({ daemon: { [target]: { storage_schema: 0 } }, fails: /no valid storage_schema/ });
+      await refused({ daemon: { [target]: { chat_protocol: 4 } }, fails: /differ between targets/ });
+    }
+    const { VTB_UPDATE_PUBLIC_KEY } = signingKeys();
+    await refused({ env: { VTB_UPDATE_PUBLIC_KEY }, fails: /matching Ed25519 key pair/ });
+
+    assert.deepEqual(await releases.assets(MASTER.tag), before);
+    await assertServesRelease(releases, MASTER, "1.2.0");
+  });
+});
+
+function signingKeys() {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   return {
     VTB_UPDATE_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
@@ -173,241 +238,67 @@ function testSigningKeys() {
   };
 }
 
-const target = "aarch64-apple-darwin";
-const componentPointer = `latest-v3-${target}.json`;
-const guiPointer = "gui-latest-v3.json";
-const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
-
-function releaseAssets(version, build = "build") {
-  const gui = `vertebrae-gui-darwin-aarch64-${version}-${build}.app.tar.gz`;
-  return [
-    ...["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"].map((name) => `${name}-${version}-${build}-${target}`),
-    `daemon-release-${version}-${build}-${target}.json`,
-    gui,
-    `${gui}.sig`,
-  ];
-}
-
-// What a shipped v3 updater checks, written from its contract instead of the
-// publisher's code: the signed list, then every download against its entry.
-async function assertServesRelease(channel, version, publicKey) {
-  const manifest = await readJson(join(channel, componentPointer));
-  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), type: "spki", format: "der" });
-  const signed = (payload, signature) => verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64"));
-  const names = ["cli", "daemon", "daemon-release", "gate", "gui", "scorer"];
-  const entries = names.map((name) => {
-    const entry = manifest.components[name];
-    return [name, entry.version, entry.build, entry.target, entry.url, entry.sha256, entry.size, entry.signature, entry.public_key];
-  });
-
-  assert.equal(manifest.schema, 2);
-  assert.equal(manifest.public_key, publicKey);
-  assert.deepEqual(Object.keys(manifest.components).sort(), names);
-  assert.ok(signed(
-    JSON.stringify(["vertebrae-manifest-v2", 2, "master", manifest.generated_at, publicKey, entries]),
-    manifest.signature,
-  ));
-
-  for (const [name, entry] of Object.entries(manifest.components)) {
-    const bytes = await readFile(join(channel, entry.url.split("/").at(-1)));
-    assert.equal(entry.version, version);
-    assert.equal(entry.size, bytes.length);
-    assert.equal(entry.sha256, createHash("sha256").update(bytes).digest("hex"));
-    assert.ok(signed(
-      `vertebrae-artifact-v1\ncomponent=${name}\nversion=${version}\nbuild=${entry.build}\ntarget=${target}\nurl=${entry.url}\nsha256=${entry.sha256}\nsize=${entry.size}\n`,
-      entry.signature,
-    ));
-  }
-
-  const gui = await readJson(join(channel, guiPointer));
-  const { url, signature } = gui.platforms["darwin-aarch64"];
-  assert.equal(gui.version, version);
-  assert.equal(url, manifest.components.gui.url);
-  assert.equal(signature, (await readFile(join(channel, `${url.split("/").at(-1)}.sig`), "utf8")).trim());
-}
-
-async function withMasterChannel(run) {
-  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-channel-"));
-  const binDirectory = join(directory, "bin");
-  const releaseInput = join(directory, "release-input");
-  const store = join(directory, "store");
-  const env = {
-    ...testSigningKeys(),
-    GH_LOG: join(directory, "gh.log"),
-    GH_STORE: store,
-    GH_TOKEN: "test-token",
-    ARTIFACT_TAG: "channel-master",
-    UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
-    UPDATE_CHANNEL: "master",
-    CHANNEL_TAG: "channel-master",
-    UPDATE_BUILD: "build",
-    GITHUB_REPOSITORY: "CamonZ/vertebrae",
-    PATH: `${binDirectory}:${process.env.PATH}`,
-  };
-  const publish = async (version, { compatibility, fails, failDelete = "" } = {}) => {
-    await rm(releaseInput, { recursive: true, force: true });
-    await writeReleaseInputs(releaseInput, version, compatibility);
-    await runPublisher({
-      cwd: directory,
-      env: { ...env, UPDATE_VERSION: version, GH_FAIL_DELETE: failDelete },
-      fails,
-    });
-  };
-
-  try {
-    await mkdir(binDirectory);
-    await mkdir(join(directory, "scripts"));
-    await writeFakeGh(binDirectory);
-    await run({ channel: join(store, "channel-master"), publicKey: env.VTB_UPDATE_PUBLIC_KEY, publish });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+async function writeReleaseBundles(directory, version, daemon) {
+  await rm(directory, { recursive: true, force: true });
+  await mkdir(directory);
+  for (const name of packages(version)) await writeFile(join(directory, name), `contents of ${name}`);
+  for (const target of [MACOS, LINUX]) {
+    await writeFile(join(directory, `daemon-release-${target}.json`), JSON.stringify({
+      document: 1,
+      version,
+      build: BUILD,
+      readiness_probe: 1,
+      chat_protocol: 3,
+      storage_schema: 11,
+      ...daemon[target],
+    }));
   }
 }
 
-test("a mixed channel converges on the current release, also after an interrupted cleanup", async () => {
-  const bridge = releaseAssets("0.1.0-build.589", "7e87cdfe");
-  const previous = releaseAssets("0.1.0-build.599", "cc097cd0");
-  const olderPointers = ["gui-latest.json", "gui-latest-v2.json", `latest-${target}.json`, `latest-v2-${target}.json`];
-  const mixed = [...bridge, ...previous, ...olderPointers, guiPointer, componentPointer];
-  const version = "0.1.0-build.600";
-  const current = [...releaseAssets(version), guiPointer, componentPointer].sort();
+// Releases are folders below GH_STORE. Every download and change of a single
+// asset or release is one step, and step GH_FAIL_AT fails before it happens.
+async function writeFakeGh(directory) {
+  await mkdir(directory);
+  await writeFile(join(directory, "gh"), `#!/usr/bin/env bash
+set -euo pipefail
+command=$2
+release="$GH_STORE/$3"
+shift 3
 
-  // Stopping at each obsolete asset covers every partial cleanup.
-  await Promise.all(["", ...bridge, ...previous, ...olderPointers].map((failDelete) =>
-    withMasterChannel(async ({ channel, publicKey, publish }) => {
-      await mkdir(channel, { recursive: true });
-      for (const name of mixed) await writeFile(join(channel, name), `old ${name}`);
-
-      if (failDelete) {
-        await publish(version, { failDelete, fails: /could not delete/ });
-        assert.ok((await readdir(channel)).includes(failDelete));
-        await assertServesRelease(channel, version, publicKey);
-      }
-
-      for (let repeat = 0; repeat < 2; repeat += 1) {
-        await publish(version);
-        assert.deepEqual((await readdir(channel)).sort(), current);
-        await assertServesRelease(channel, version, publicKey);
-      }
-    }),
-  ));
-});
-
-test("every release moves the channel whatever daemon it ships, and bad daemon metadata does not", async () => {
-  await withMasterChannel(async ({ channel, publicKey, publish }) => {
-    for (const [version, compatibility] of [
-      ["1.0.0", { chat_protocol: 3, storage_schema: 11 }],
-      ["1.1.0", { chat_protocol: 3, storage_schema: 12 }],
-      ["1.2.0", { chat_protocol: 4, storage_schema: 13 }],
-    ]) {
-      await publish(version, { compatibility });
-      await assertServesRelease(channel, version, publicKey);
-      assert.deepEqual((await readdir(channel)).sort(), [...releaseAssets(version), guiPointer, componentPointer].sort());
-
-      const document = await readJson(join(channel, `daemon-release-${version}-build-${target}.json`));
-      assert.deepEqual([document.chat_protocol, document.storage_schema], Object.values(compatibility));
-    }
-
-    // Metadata of another build never reaches the channel.
-    await publish("1.4.0", { compatibility: { version: "1.3.0" }, fails: /daemon release is 1\.3\.0/ });
-    await publish("1.4.0", { compatibility: { storage_schema: 0 }, fails: /no valid storage_schema/ });
-    await publish("1.4.0", { compatibility: { document: 2 }, fails: /unsupported daemon release document/ });
-    await assertServesRelease(channel, "1.2.0", publicKey);
-  });
-});
-
-function assertUploadsOnlyMacos(ghLog) {
-  const uploads = ghLog.split("\n").filter((command) => command.startsWith("release upload "));
-  assert.ok(uploads.length > 0);
-  assert.doesNotMatch(uploads.join("\n"), /linux|appimage/i);
+step() {
+  echo "$command $*" >> "$GH_CALLS"
+  if [[ "$(wc -l < "$GH_CALLS")" -eq "$GH_FAIL_AT" ]]; then
+    echo "injected failure" >&2
+    exit 1
+  fi
 }
 
-async function writeFakeGh(binDirectory) {
-  await writeFile(
-    join(binDirectory, "gh"),
-    [
-      "#!/usr/bin/env bash",
-      "printf '%s\\n' \"$*\" >> \"$GH_LOG\"",
-      'if [[ -n "${GH_STORE:-}" ]]; then',
-      '  release="$GH_STORE/$3"',
-      '  case "$2" in',
-      '    create) mkdir -p "$release" ;;',
-      '    view) [[ -d "$release" ]] || exit 1',
-      '      if [[ "$*" == *"--json assets"* ]]; then ls -1 "$release"; fi ;;',
-      '    upload) shift 3',
-      '      for upload in "$@"; do',
-      '        [[ "$upload" == --* ]] && continue',
-      '        file="${upload%%#*}"',
-      '        name="${upload#*#}"',
-      '        cp "$file" "$release/$(basename "$name")"',
-      '      done ;;',
-      '    delete-asset)',
-      '      if [[ "$4" == "${GH_FAIL_DELETE:-}" ]]; then echo "could not delete $4" >&2; exit 1; fi',
-      '      rm "$release/$4" ;;',
-      '    *) exit 1 ;;',
-      '  esac',
-      '  exit 0',
-      'fi',
-      'if [[ "$1" == "release" && "$2" == "view" && "$*" == *"--json assets"* ]]; then',
-      '  printf "%s\\n" "${GH_ASSETS:-}"',
-      "fi",
-      'if [[ "$1" == "release" && "$2" == "view" && "$*" != *"--json assets"* ]]; then',
-      '  [[ "${GH_EXISTING_RELEASE:-}" == "$3" ]] || exit 1',
-      "fi",
-      "",
-    ].join("\n"),
-  );
-  await chmod(join(binDirectory, "gh"), 0o755);
-}
-
-async function writeReleaseInputs(releaseInput, version = "1.2.3", compatibility = {}) {
-  await mkdir(join(releaseInput, "gui-aarch64-apple-darwin"), { recursive: true });
-
-  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz`), "mac app");
-  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz.sig`), "mac signature\n");
-
-  const targetDirectory = join(releaseInput, `binaries-${target}`);
-  await mkdir(targetDirectory, { recursive: true });
-  await writeFile(join(targetDirectory, `vtb-${version}-build-${target}`), "cli");
-  await writeFile(join(targetDirectory, `vtb-daemon-${version}-build-${target}`), "daemon");
-  await writeFile(join(targetDirectory, `vtb-gate-${version}-build-${target}`), "gate");
-  await writeFile(join(targetDirectory, `vtb-scorer-${version}-build-${target}`), "scorer");
-  const daemonRelease = {
-    document: 1,
-    version,
-    build: "build",
-    readiness_probe: 1,
-    chat_protocol: 3,
-    storage_schema: 11,
-    ...compatibility,
-  };
-  await writeFile(join(targetDirectory, `daemon-release-${version}-build-${target}.json`), JSON.stringify(daemonRelease));
-}
-
-async function runPublisher({ cwd, env, fails }) {
-  await Promise.all([
-    cp(join(scriptsDirectory, "publish-release-assets.sh"), join(cwd, "scripts/publish-release-assets.sh"), { recursive: false }),
-    cp(join(scriptsDirectory, "create-gui-update-manifest.mjs"), join(cwd, "scripts/create-gui-update-manifest.mjs"), { recursive: false }),
-    cp(join(scriptsDirectory, "create-release-manifest.mjs"), join(cwd, "scripts/create-release-manifest.mjs"), { recursive: false }),
-  ]);
-  await chmod(join(cwd, "scripts/publish-release-assets.sh"), 0o755);
-
-  const child = spawn("bash", ["scripts/publish-release-assets.sh"], {
-    cwd,
-    env: { ...process.env, ...env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stderr = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const exitCode = await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", resolve);
-  });
-  if (fails) {
-    assert.notEqual(exitCode, 0);
-    assert.match(stderr, fails);
-  } else {
-    assert.equal(exitCode, 0, stderr);
-  }
+case "$command" in
+  create)
+    step
+    [[ ! -d "$release" ]] || { echo "release already exists" >&2; exit 1; }
+    mkdir "$release" ;;
+  view)
+    [[ -d "$release" ]] || exit 1
+    if [[ "$*" == *"--json assets"* ]]; then ls -1 "$release"; fi ;;
+  download)
+    step
+    [[ "$1 $3" == "--pattern --dir" ]]
+    cp "$release/$2" "$4/" ;;
+  upload)
+    for file in "$@"; do
+      [[ "$file" != --* ]] || continue
+      step "$file"
+      if [[ " $* " != *" --clobber "* && -e "$release/$(basename "$file")" ]]; then
+        echo "asset already exists" >&2
+        exit 1
+      fi
+      cp "$file" "$release/"
+    done ;;
+  delete-asset)
+    step "$1"
+    rm "$release/$1" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
 }

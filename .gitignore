@@ -41,3 +41,6 @@ __pycache__/
 
 # Hegel property-test state
 .hegel/
+
+# Installation packages from scripts/package-release-bundles.sh
+/release-bundles/

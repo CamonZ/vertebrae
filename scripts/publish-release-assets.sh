@@ -35,154 +35,66 @@ ensure_release() {
   gh release create "$release_tag" "$@"
 }
 
-if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  # The preview channel is both the moving pointer and the artifact store.
-  # Asset names include the build identity, so uploads are collision-free while
-  # stale assets are pruned after the publish completes.
-  ensure_release "$ARTIFACT_TAG" \
-    --target "$UPDATE_SHA" \
-    --title "$UPDATE_CHANNEL channel" \
-    --notes "Signed preview component artifacts"
-else
+# Sign first: an incomplete or inconsistent release must not reach GitHub.
+bundles_dir=release-bundles
+manifest="bundles-v1.json"
+bun scripts/create-bundle-manifest.mjs \
+  --channel "$UPDATE_CHANNEL" \
+  --version "$UPDATE_VERSION" \
+  --build "$UPDATE_BUILD" \
+  --input "$bundles_dir" \
+  --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
+  --output "$manifest"
+
+bundle_names="$(jq -er '.bundles[].url | split("/") | last' "$manifest")"
+kept_assets="$manifest"$'\n'"$bundle_names"
+bundles=()
+while IFS= read -r name; do
+  bundles+=("$bundles_dir/$name")
+done <<<"$bundle_names"
+
+if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
+  # A version is published once. Its channel release only holds the manifest.
   gh release create "$ARTIFACT_TAG" \
     --target "$UPDATE_SHA" \
     --title "Vertebrae [$release_label] $UPDATE_VERSION ($UPDATE_BUILD)" \
-    --notes "Signed immutable component artifacts for the $release_label channel."
-fi
+    --notes "Desktop and Headless installation packages for the $release_label channel."
+  gh release upload "$ARTIFACT_TAG" "${bundles[@]}" "$manifest" --clobber=false
 
-existing_assets=""
-if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  existing_assets="$(gh release view "$ARTIFACT_TAG" --json assets --jq '.assets[].name')"
-fi
-
-keep_assets=()
-record_kept_asset() {
-  local asset_name="$1"
-  keep_assets+=("$asset_name")
-}
-
-upload_unique_asset() {
-  local artifact="$1"
-  local asset_name="${2:-$(basename "$artifact")}"
-
-  # Re-running a master build for the same SHA should not replace an existing
-  # signed asset. Stable releases intentionally fail if an asset already exists.
-  if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]] \
-    && grep -Fxq "$asset_name" <<<"$existing_assets"; then
-    record_kept_asset "$asset_name"
-    return
-  fi
-  gh release upload "$ARTIFACT_TAG" "$artifact#$asset_name" --clobber=false
-  record_kept_asset "$asset_name"
-  if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-    existing_assets+=$'\n'"$asset_name"
-  fi
-}
-
-# Releases are macOS-only. Name the target explicitly so no other downloaded
-# artifact can be published.
-target=aarch64-apple-darwin
-binaries_dir="release-input/binaries-$target"
-for artifact in "$binaries_dir"/*; do
-  upload_unique_asset "$artifact"
-done
-
-daemon_release="$(find "$binaries_dir" -name 'daemon-release-*.json' -type f | head -1)"
-if [[ -z "$daemon_release" ]]; then
-  echo "Missing daemon release metadata" >&2
-  exit 1
-fi
-
-mkdir -p gui-assets
-copy_gui_asset() {
-  local platform="$1"
-  local input_dir="$2"
-  local pattern="$3"
-  local key="${platform//-/_}"
-  local artifact
-  artifact="$(find "release-input/$input_dir" -type f -name "$pattern" ! -name '*.sig' | head -1)"
-  if [[ -z "$artifact" || ! -f "$artifact.sig" ]]; then
-    echo "Missing signed GUI artifact for $platform" >&2
-    exit 1
-  fi
-
-  local suffix
-  case "$(basename "$artifact")" in
-    *.app.tar.gz) suffix='.app.tar.gz' ;;
-    *)
-      echo "Unsupported GUI artifact format for $platform: $(basename "$artifact")" >&2
-      exit 1
-      ;;
-  esac
-  local asset="vertebrae-gui-$platform-$UPDATE_VERSION-$UPDATE_BUILD$suffix"
-  cp "$artifact" "gui-assets/$asset"
-  cp "$artifact.sig" "gui-assets/$asset.sig"
-  printf '%s_artifact=gui-assets/%s\n' "$key" "$asset" >> gui-assets/paths.env
-  printf '%s_signature=gui-assets/%s.sig\n' "$key" "$asset" >> gui-assets/paths.env
-  upload_unique_asset "gui-assets/$asset"
-  upload_unique_asset "gui-assets/$asset.sig"
-}
-
-: > gui-assets/paths.env
-copy_gui_asset darwin-aarch64 "gui-$target" '*.app.tar.gz'
-source gui-assets/paths.env
-
-gui_pointer=gui-assets/gui-latest-v3.json
-bun scripts/create-gui-update-manifest.mjs \
-  --version "$UPDATE_VERSION" \
-  --build "$UPDATE_BUILD" \
-  --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
-  --darwin-aarch64-artifact "$darwin_aarch64_artifact" \
-  --darwin-aarch64-signature "$darwin_aarch64_signature" \
-  --output "$gui_pointer"
-
-# The channel release is a mutable pointer to signed metadata. For master it
-# is also the artifact release; for stable it remains a separate pointer.
-if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
   ensure_release "$CHANNEL_TAG" \
     --target "$UPDATE_SHA" \
     --title "$UPDATE_CHANNEL channel" \
     --notes "Signed channel metadata"
-fi
-mkdir -p manifests
-component_pointer="manifests/latest-v3-$target.json"
-bun scripts/create-release-manifest.mjs \
-  --channel "$UPDATE_CHANNEL" \
-  --version "$UPDATE_VERSION" \
-  --build "$UPDATE_BUILD" \
-  --target "$target" \
-  --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
-  --gui "$darwin_aarch64_artifact" \
-  --cli "$(find "$binaries_dir" -name "vtb-$UPDATE_VERSION-*" -type f | head -1)" \
-  --daemon "$(find "$binaries_dir" -name 'vtb-daemon-*' -type f | head -1)" \
-  --gate "$(find "$binaries_dir" -name 'vtb-gate-*' -type f | head -1)" \
-  --daemon-release "$daemon_release" \
-  --scorer "$(find "$binaries_dir" -name 'vtb-scorer-*' -type f | head -1)" \
-  --output "$component_pointer"
-
-if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
-  gh release upload "$ARTIFACT_TAG" "$component_pointer" --clobber=false
-fi
-gh release upload "$CHANNEL_TAG" "$component_pointer" --clobber
-gh release upload "$CHANNEL_TAG" "$gui_pointer" --clobber
-if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  record_kept_asset "$(basename "$component_pointer")"
-  record_kept_asset "$(basename "$gui_pointer")"
+  gh release upload "$CHANNEL_TAG" "$manifest" --clobber
+  exit 0
 fi
 
-if [[ "$UPDATE_CHANNEL" == "master" && "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  current_assets="$(gh release view "$ARTIFACT_TAG" --json assets --jq '.assets[].name')"
-  while IFS= read -r asset_name; do
-    [ -n "$asset_name" ] || continue
-    keep=0
-    for kept_asset in "${keep_assets[@]}"; do
-      if [[ "$asset_name" == "$kept_asset" ]]; then
-        keep=1
-        break
-      fi
-    done
-    if [ "$keep" -eq 0 ]; then
-      gh release delete-asset "$ARTIFACT_TAG" "$asset_name" --yes
-    fi
-  done <<< "$current_assets"
-fi
+# The rolling channel stores its own packages and replaces them on every publish.
+ensure_release "$CHANNEL_TAG" \
+  --target "$UPDATE_SHA" \
+  --title "$UPDATE_CHANNEL channel" \
+  --notes "Desktop and Headless installation packages"
+
+# Installed Desktop updaters read the v3 pointers and cannot install a bundle.
+# Leave their last release as it is, with every file the pointers name.
+previous_assets="$(gh release view "$CHANNEL_TAG" --json assets --jq '.assets[].name')"
+legacy_dir="$(mktemp -d)"
+trap 'rm -rf "$legacy_dir"' EXIT
+for pointer in gui-latest-v3.json latest-v3-aarch64-apple-darwin.json; do
+  if grep -Fxq "$pointer" <<<"$previous_assets"; then
+    gh release download "$CHANNEL_TAG" --pattern "$pointer" --dir "$legacy_dir"
+    legacy_assets="$(jq -er '(.components // .platforms)[].url | split("/") | last' "$legacy_dir/$pointer")"
+    kept_assets+=$'\n'"$pointer"$'\n'"$legacy_assets"
+  fi
+done
+
+# A retry replaces packages that an interrupted publish of this version left.
+gh release upload "$CHANNEL_TAG" "${bundles[@]}" --clobber
+gh release upload "$CHANNEL_TAG" "$manifest" --clobber
+
+current_assets="$(gh release view "$CHANNEL_TAG" --json assets --jq '.assets[].name')"
+while IFS= read -r asset_name; do
+  if [[ -n "$asset_name" ]] && ! grep -Fxq -- "$asset_name" <<<"$kept_assets"; then
+    gh release delete-asset "$CHANNEL_TAG" "$asset_name" --yes
+  fi
+done <<<"$current_assets"

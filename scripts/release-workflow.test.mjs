@@ -1,20 +1,23 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 
 const execFileAsync = promisify(execFile);
 const workflowPath = new URL("../.github/workflows/release.yml", import.meta.url);
+const V3_POINTER = "latest-v3-aarch64-apple-darwin.json";
 
-test("reads the master version from its v3 pointer, and stops when it cannot", async () => {
+test("continues the master version from the published manifest, and stops when it cannot", async () => {
   const script = extractMasterVersionScript(await readFile(workflowPath, "utf8"));
-  const run = async (versions, status) => {
+  const run = async (manifests, status) => {
     const directory = await mkdtemp(join(tmpdir(), "release-version-"));
-    const { server, url } = await startReleaseServer(versions, status);
+    const { server, url } = await startReleaseServer(manifests, status);
     try {
       const output = join(directory, "output");
       const local = script.replace("https://github.com/${{ github.repository }}/releases/download/channel-master", url);
@@ -29,39 +32,50 @@ test("reads the master version from its v3 pointer, and stops when it cannot", a
     }
   };
 
-  assert.equal(await run({ "latest-v3": "0.1.0-build.599" }), "version=0.1.0-build.599\n");
+  const v3 = { [V3_POINTER]: { components: { gui: { version: "0.1.0-build.599" } } } };
+  const bundles = { "bundles-v1.json": { version: "0.1.0-build.601" } };
+  assert.equal(await run({ ...v3, ...bundles }), "version=0.1.0-build.601\n");
+  assert.equal(await run(v3), "version=0.1.0-build.599\n");
   assert.equal(await run({}), "version=\n");
 
-  // An unknown version must not look like a first release.
-  await assert.rejects(run({ "latest-v3": undefined }));
-  await assert.rejects(run({ "latest-v3": "0.1.0-build.599" }, 403), { stdout: /HTTP 403/ });
+  // An unknown version must not look like a first release or fall back to v3.
+  await assert.rejects(run({ ...v3, "bundles-v1.json": {} }));
+  await assert.rejects(run({ [V3_POINTER]: {} }));
+  await assert.rejects(run({ ...v3, ...bundles }, 403), { stdout: /HTTP 403/ });
 });
 
-test("release workflow builds and publishes only macOS from target-scoped artifacts", async () => {
+test("release workflow builds macOS ARM64 and Linux AMD64 and publishes only their bundles", async () => {
   const caller = await readFile(workflowPath, "utf8");
   const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
   const jobs = [...caller.split("\njobs:\n")[1].matchAll(/^  ([\w-]+):$/gm)].map((match) => match[1]);
-  assert.deepEqual(jobs, ["metadata", "macos-build", "check-macos-scorer", "publish"]);
-  assert.deepEqual([...caller.matchAll(/^      target: (.+)$/gm)].map((match) => match[1]), ["aarch64-apple-darwin"]);
-  assert.match(caller, /macos-build:\n    needs: metadata\n/);
-  assert.match(caller, /publish:\n    needs: \[metadata, macos-build\]\n/);
-  assert.match(workflow, /name: gui-\$\{\{ inputs\.target \}\}/);
+  assert.deepEqual(jobs, ["metadata", "macos-build", "linux-build", "publish"]);
+  assert.deepEqual(
+    [...caller.matchAll(/^      target: (.+)$/gm)].map((match) => match[1]),
+    ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"],
+  );
+  assert.match(caller, /linux-build:\n    needs: metadata\n[\s\S]*?      os: ubuntu-24\.04\n      target: x86_64/);
+  assert.match(caller, /publish:\n    needs: \[metadata, macos-build, linux-build\]\n/);
+  assert.match(caller, /pattern: bundles-\*\n          path: release-bundles\n          merge-multiple: true\n/);
+
+  // Only checked bundles leave the build runner.
+  assert.deepEqual([...workflow.matchAll(/^          name: (.+)$/gm)].map((match) => match[1]), ["bundles-${{ inputs.target }}"]);
+  const order = ["scripts/package-release-bundles.sh", "scripts/check-release-bundle.sh", "actions/upload-artifact"];
+  const positions = order.map((text) => workflow.indexOf(text));
+  assert.ok(positions[0] > workflow.indexOf("tauri:build"));
+  assert.deepEqual(positions, [...positions].sort((left, right) => left - right));
+
   assert.match(workflow, /FORGE_NATIVE_CACHE: '1'/);
   assert.match(workflow, /\.forge\/store/);
   assert.match(workflow, /\.forge\/native-cache/);
   assert.match(workflow, /store gc --older-than 7d/);
 });
 
-test("release workflows keep no Linux image, target, packaging, metadata or build dependency", async () => {
-  for (const name of ["release.yml", "release-build.yml"]) {
-    const workflow = await readFile(new URL(name, workflowPath), "utf8");
-    assert.doesNotMatch(
-      workflow,
-      /linux|homelab|appimage|docker|ghcr\.io|container:|packages: |\/root\/|apt-get|\.deb\b|\brpm\b/i,
-      name,
-    );
-  }
-  await assert.rejects(access(new URL("../docker/release.Dockerfile", import.meta.url)), { code: "ENOENT" });
+test("the Linux release build runs no step that belongs to the GUI", async () => {
+  const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  const steps = workflow.split(/\n      - /).slice(1);
+  const gui = steps.filter((step) => /crates\/gui|setup-bun|bun install|sherpa|APPLE_/.test(step));
+  assert.equal(gui.length, 6);
+  for (const step of gui) assert.match(step, /\n        if: runner\.os == 'macOS'\n/, step);
 });
 
 test("the release target launches Tauri through the checked-out Bun package script", async () => {
@@ -72,30 +86,59 @@ test("the release target launches Tauri through the checked-out Bun package scri
   const start = workflow.indexOf("      - name: Build GUI bundle (macOS)");
   assert.notEqual(start, -1);
   const step = workflow.slice(start, workflow.indexOf("\n      - ", start + 1));
-  assert.match(step, /bun run --bun tauri:build --target "\$TARGET"/);
-  for (const secret of ["TAURI_SIGNING_PRIVATE_KEY", "APPLE_CERTIFICATE", "APPLE_SIGNING_IDENTITY", "APPLE_KEY_P8"]) {
+  assert.match(step, /bun run --bun tauri:build --target "\$TARGET" --bundles app,dmg /);
+  for (const secret of ["APPLE_CERTIFICATE", "APPLE_SIGNING_IDENTITY", "APPLE_KEY_P8"]) {
     assert.ok(step.includes(secret + ": ${{ secrets." + secret + " }}"), secret);
   }
 });
 
-test("release binaries ship what the built daemon says about itself", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "release-binaries-"));
-  try {
-    const built = join(directory, "target/test-target/release");
-    await mkdir(built, { recursive: true });
-    for (const name of ["vtb", "vtb-gate", "vtb-scorer"]) await writeFile(join(built, name), name);
-    await writeFile(join(built, "vtb-daemon"), '#!/bin/sh\n[ "$*" = release-info ] && echo described\n', { mode: 0o755 });
-    await execFileAsync("bash", [new URL("./build-release-binaries.sh", import.meta.url).pathname], {
-      cwd: directory,
-      env: { ...process.env, VTB_RUST_DRIVER: "true", TARGET: "test-target", UPDATE_VERSION: "1.2.3", UPDATE_BUILD: "build" },
-    });
-    const assets = join(directory, "release-assets");
-    assert.equal(await readFile(join(assets, "daemon-release-1.2.3-build-test-target.json"), "utf8"), "described\n");
-    await access(join(assets, "vtb-daemon-1.2.3-build-test-target"));
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+for (const target of ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]) {
+  test(`packages the ${target} bundles from one build`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "release-bundles-"));
+    const macos = target === "aarch64-apple-darwin";
+    const built = join(directory, `target/${target}/release`);
+    const tools = macos ? join(built, "bundle/macos/Vertebrae.app/Contents/MacOS") : built;
+    const names = ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"];
+    try {
+      await mkdir(tools, { recursive: true });
+      for (const name of names) {
+        // The unsigned build output must not replace the copies in the signed app.
+        if (macos) await writeFile(join(built, name), "unsigned");
+        await writeFile(join(tools, name), `#!/bin/sh\n[ "$*" = release-info ] && echo described by ${name}\n`, { mode: 0o755 });
+      }
+      await mkdir(join(built, "bundle/dmg"), { recursive: true });
+      await writeFile(join(built, "bundle/dmg/Vertebrae_1.2.2_aarch64.dmg"), "stale image");
+      await writeFile(join(built, "bundle/dmg/Vertebrae_1.2.3_aarch64.dmg"), "image");
+
+      const env = { ...process.env, TARGET: target, UPDATE_VERSION: "1.2.3", UPDATE_BUILD: "build" };
+      const script = fileURLToPath(new URL("package-release-bundles.sh", import.meta.url));
+      await execFileAsync("bash", [script], { cwd: directory, env });
+
+      const output = join(directory, "release-bundles");
+      const headless = `vertebrae-headless-1.2.3-build-${target}`;
+      const desktop = `vertebrae-desktop-1.2.3-build-${target}.dmg`;
+      const expected = [`daemon-release-${target}.json`, `${headless}.tar.gz`, ...(macos ? [desktop] : [])];
+      assert.deepEqual((await readdir(output)).sort(), expected.sort());
+      assert.equal(await readFile(join(output, `daemon-release-${target}.json`), "utf8"), "described by vtb-daemon\n");
+      if (macos) assert.equal(await readFile(join(output, desktop), "utf8"), "image");
+
+      await execFileAsync("tar", ["-xzf", join(output, `${headless}.tar.gz`), "-C", directory]);
+      const unpacked = join(directory, headless);
+      assert.deepEqual((await readdir(unpacked)).sort(), ["LICENSE", "licenses", ...names]);
+      for (const name of names) {
+        assert.equal(await readFile(join(unpacked, name), "utf8"), await readFile(join(tools, name), "utf8"));
+        await access(join(unpacked, name), constants.X_OK);
+      }
+
+      await assert.rejects(execFileAsync("bash", [script], {
+        cwd: directory,
+        env: { ...env, TARGET: "aarch64-unknown-linux-gnu" },
+      }), /No release bundle supports/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
 
 test("the release links the checked speech runtime of the locked version", async () => {
   const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
@@ -118,10 +161,10 @@ function extractMasterVersionScript(workflow) {
   return script;
 }
 
-function startReleaseServer(versions, status = 200) {
+function startReleaseServer(manifests, status = 200) {
   const server = createServer((request, response) => {
-    const pointer = request.url.match(/^\/(?:stored\/)?(.+)-aarch64-apple-darwin\.json$/)?.[1];
-    if (!Object.hasOwn(versions, pointer)) {
+    const name = request.url.split("/").at(-1);
+    if (!Object.hasOwn(manifests, name)) {
       response.writeHead(404);
       response.end();
     } else if (!request.url.startsWith("/stored/")) {
@@ -129,7 +172,7 @@ function startReleaseServer(versions, status = 200) {
       response.end();
     } else {
       response.writeHead(status);
-      response.end(JSON.stringify({ components: { gui: { version: versions[pointer] } } }));
+      response.end(JSON.stringify(manifests[name]));
     }
   });
 
