@@ -5,6 +5,7 @@
 //! signed update transaction and daemon handover state machine.
 
 mod binary;
+mod bundle;
 pub mod chat_store;
 mod checkout;
 mod claude_plugin_dir;
@@ -29,6 +30,7 @@ pub mod linux;
 pub mod macos;
 
 pub use binary::{BinaryTransaction, install_binary, uninstall_binary};
+pub use bundle::{InstalledBundle, install_bundle};
 pub use claude_plugin_dir::{ClaudePluginDirResolution, resolve_claude_plugin_dir};
 pub use components::{
     CLI_BIN, COMPONENTS_ADDED_ON_UPGRADE, ComponentStatus, DAEMON_BIN, GATE_BIN, InstallSelection,

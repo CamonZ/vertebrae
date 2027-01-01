@@ -243,34 +243,35 @@ Sacrum.
 
 ### Install without the GUI
 
-1. Build the tools from this repository and put them on the `PATH`:
+Unpack the [Headless package](releases.md) for the machine and run its installer as
+the user who will use the daemon:
 
-   ```bash
-   cargo build --release --bin vtb --bin vtb-daemon --bin vtb-gate
-   install -d ~/.local/bin
-   install -m 755 target/release/{vtb,vtb-daemon,vtb-gate} ~/.local/bin/
-   ```
+```bash
+tar -xzf vertebrae-headless-<version>-<build>-<target>.tar.gz
+./vertebrae-headless-<version>-<build>-<target>/vtb-daemon install
+```
 
-2. Enroll the machine in one of the two ways below.
-3. Run `vtb-daemon` in the foreground, or let a service manager start it. On Linux,
-   save this as `~/.config/systemd/user/vertebrae-daemon.service`, the unit the GUI
-   also manages, then run `systemctl --user enable --now vertebrae-daemon`:
+It asks nothing. It puts all four tools in `~/.local/bin` and starts the daemon as a
+service: the systemd user unit `vertebrae-daemon` on Linux, the LaunchAgent
+`com.vertebrae.daemon` on macOS. It succeeds only after that daemon has answered.
+Then enroll the machine in one of the two ways below and restart the service.
 
-   ```ini
-   [Unit]
-   Description=Vertebrae daemon
-   After=network.target
-
-   [Service]
-   ExecStart=%h/.local/bin/vtb-daemon
-   Restart=on-failure
-   RestartSec=5
-
-   [Install]
-   WantedBy=default.target
-   ```
-
-   Run `loginctl enable-linger` to keep it running after you log out.
+- **Running it again**, also from another package, replaces the tools and restarts the
+  same service, which ends work that is running. Configuration, enrollment, chats and
+  your changes to the service definition are kept.
+- **Nothing changes** when a tool does not run on the machine, for example from the
+  package of another platform, or when the service cannot be managed. If the new daemon
+  does not start, the previous tools come back under the rules in
+  [Going back](update-recovery.md#going-back). Otherwise fix the reported cause and
+  install again.
+- **A daemon you started yourself** has to be stopped first.
+- **Tools you copied** to `~/.local/bin` are not replaced. Remove the file that the
+  error names.
+- **Linux** needs a systemd user session, so log in as the user instead of using `su`.
+  The installer runs `loginctl enable-linger`, which keeps the daemon running after you
+  log out, and warns when that is not permitted.
+- **macOS** runs the service only while the user is logged in on the Mac. Turn on
+  automatic login for a Mac without a display. The installer itself also works over SSH.
 
 Run every command as the user that runs the daemon. If the daemon runs with
 `--data-dir`, pass the same one before the subcommand:

@@ -28,9 +28,10 @@ impl ReleasePlan {
     /// Why the previous daemon must not come back, given the committed schema
     /// of the chat store.
     fn check(&self, stored: Result<Option<u32>, InstallerError>) -> Result<&DaemonRelease, String> {
-        let previous = self.previous.as_ref().ok_or(
-            "the previous daemon does not say which storage schemas it supports".to_string(),
-        )?;
+        let previous = self
+            .previous
+            .as_ref()
+            .ok_or("no previous daemon says which storage schemas it supports".to_string())?;
         // An earlier attempt already replaced the daemon that fits this app.
         if previous.is_same_build(&self.target) && !previous.is_same_build(&self.app) {
             return Err("only the new daemon is installed".to_string());
@@ -514,7 +515,7 @@ mod tests {
             ..same.clone()
         };
         for (plan, expected) in [
-            (&unknown, "does not say which storage schemas"),
+            (&unknown, "no previous daemon says which storage schemas"),
             (&mismatched, "cannot serve this app's chats"),
         ] {
             for exposure in [TargetExposure::NeverStarted, TargetExposure::MayHaveRun] {
