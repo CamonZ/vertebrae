@@ -371,6 +371,8 @@ pub enum DaemonMessage {
     ChannelMessage(PhoenixMessage),
     CheckoutObserved {
         membership: Membership,
+        /// Where it was observed; `None` without a configured checkout.
+        root: Option<PathBuf>,
         observation: Observation,
     },
     CheckoutsDiscovered(discovery::Round),
@@ -575,8 +577,9 @@ impl Actor for DaemonSupervisor {
         let event = match message {
             DaemonMessage::CheckoutObserved {
                 membership,
+                root,
                 observation,
-            } => report_checkout(&membership, observation, state).await,
+            } => report_checkout(membership, root, observation, &myself, state).await,
             DaemonMessage::CheckoutsDiscovered(round) => {
                 discovery::finish_round(round, &myself, state).await
             }

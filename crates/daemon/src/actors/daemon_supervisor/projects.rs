@@ -248,42 +248,66 @@ fn observe_checkouts(
     state: &mut DaemonState,
 ) {
     for membership in memberships {
-        if !state
-            .checkouts
-            .running
-            .insert(membership.project_id.clone())
-        {
-            tracing::warn!(
-                project_id = membership.project_id,
-                "Checkout is still being read"
-            );
-            continue;
-        }
-
-        let root = state
-            .projects
-            .get(&membership.project_id)
-            .and_then(|project| project.root.clone());
-        let supervisor = myself.clone();
-        tokio::task::spawn_blocking(move || {
-            let observation = root.map_or(Err(NotReady::NotConfigured), |root| observe(&root));
-            let _ = supervisor.cast(DaemonMessage::CheckoutObserved {
-                membership,
-                observation,
-            });
-        });
+        observe_checkout(membership, myself, state);
     }
 }
 
+fn observe_checkout(
+    membership: Membership,
+    myself: &ActorRef<DaemonMessage>,
+    state: &mut DaemonState,
+) {
+    if !state
+        .checkouts
+        .running
+        .insert(membership.project_id.clone())
+    {
+        tracing::warn!(
+            project_id = membership.project_id,
+            "Checkout is still being read"
+        );
+        return;
+    }
+
+    let root = current_root(&membership.project_id, state);
+    let supervisor = myself.clone();
+    tokio::task::spawn_blocking(move || {
+        let observation = root
+            .as_deref()
+            .map_or(Err(NotReady::NotConfigured), observe);
+        let _ = supervisor.cast(DaemonMessage::CheckoutObserved {
+            membership,
+            root,
+            observation,
+        });
+    });
+}
+
+fn current_root(project_id: &str, state: &DaemonState) -> Option<PathBuf> {
+    state.projects.get(project_id)?.root.clone()
+}
+
+/// Report what was observed at `root`, unless a newer observation has to take
+/// its place.
 pub(super) async fn report_checkout(
-    membership: &Membership,
+    membership: Membership,
+    root: Option<PathBuf>,
     observation: Observation,
+    myself: &ActorRef<DaemonMessage>,
     state: &mut DaemonState,
 ) -> Option<DaemonEvent> {
     let project_id = &membership.project_id;
     state.checkouts.running.remove(project_id);
     // Reconnecting asks for the memberships and observes again.
     if state.model.phase != ConnectionPhase::Connected {
+        return None;
+    }
+    // So does the answer on its way, which cannot know a sequence used now.
+    if matches!(state.memberships, MembershipFetch::Requested { .. }) {
+        return None;
+    }
+    if root != current_root(project_id, state) {
+        observe_checkout(membership, myself, state);
         return None;
     }
 
@@ -312,3 +336,6 @@ pub(super) async fn report_checkout(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

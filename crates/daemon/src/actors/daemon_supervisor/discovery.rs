@@ -192,11 +192,12 @@ pub(super) async fn finish_round(
         }
     };
 
+    let has_changed = found.as_ref().is_some_and(|found| found.changed);
     if let Some(found) = &found {
         log_unmatched(&found.unmatched, state);
-        if found.changed {
-            sync_projects(myself, state).await;
-        }
+    }
+    if has_changed {
+        sync_projects(myself, state).await;
     }
 
     // Joining again starts over.
@@ -210,15 +211,15 @@ pub(super) async fn finish_round(
     );
     if !is_current {
         start_round(myself, state);
-        return None;
-    }
-
-    let found = found?;
-    if let Some(lost) = advertise(&found.inventory, state).await {
+    } else if let Some(found) = &found
+        && let Some(lost) = advertise(&found.inventory, state).await
+    {
         return Some(lost);
     }
-    if found.changed {
-        // Report the new checkouts without waiting for the next heartbeat.
+
+    // Report the new checkouts without waiting for the next heartbeat. The next
+    // round finds nothing new, so this also counts for one that is repeated.
+    if has_changed {
         return reconcile_projects(myself, state).await;
     }
     None

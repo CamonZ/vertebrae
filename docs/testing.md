@@ -197,6 +197,17 @@ project registry checks the association of four projects against a rule written 
 pair, `discovery/tests.rs` in the daemon the scan, and `project_locations.rs` two real
 daemons over generated changes to checkouts, origins, registrations and policies.
 
+[CheckoutReports.tla](../crates/daemon/model/CheckoutReports.tla) models what Sacrum is
+told about one project on one connection, while up to three rounds change its checkout
+and memberships, observations and reports overlap. `scripts/check-checkout-reports-tla.sh`,
+part of the tla profile, checks that the last report names the checkout served once
+nothing is under way, and that no report is refused. Its negative controls ask for no
+memberships after a round of an earlier connection, report a checkout that is no longer
+served, and report while newer memberships are on their way. It leaves out heartbeats,
+memberships enabled again, refused requests and commits made meanwhile.
+`project_locations/delivery_order.rs` in the daemon tests holds answers back to force each
+order on a real daemon, and `daemon_supervisor/projects/tests.rs` the overlaps.
+
 What a discovery means for new work is a pure rule with 144 inputs, so no model is
 needed. `project_locations/tests.rs` in the Sacrum client checks each of them against
 Sacrum's admission rule, and that a rule which treats finding as allowing fails. The same
