@@ -512,6 +512,7 @@ fn build_executor_config(
             .insert(req.execution_id.clone(), Arc::clone(completion));
     }
     let working_dir = req.working_dir().to_path_buf();
+    let project_root = req.project_root.clone();
     Ok(StepExecutorConfig {
         execution_id: req.execution_id.clone(),
         task_id: req.task_id.clone(),
@@ -527,6 +528,7 @@ fn build_executor_config(
             execution_id: req.execution_id.parse()?,
             task_id: req.task_id.parse()?,
             services: Arc::clone(&state.services),
+            project_root,
             working_dir,
             search_path: state.capabilities.shell_path.clone(),
         },

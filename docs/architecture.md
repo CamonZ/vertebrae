@@ -370,7 +370,8 @@ scope, never the script, and each call creates a new notification.
 the daemon's own `ReviewService`, the one the local server serves the GUI from;
 `WorkflowHost` hands it to the script worker. Another project's review is
 `not_found`, and a change it has begun runs to its end when the step is
-cancelled. `vtb::cmd::run` spawns an
+cancelled. `vtb::workspaces` (`prepare`, `remove`) gives the executing task a
+[worktree of its own](#task-workspaces), only when a script asks. `vtb::cmd::run` spawns an
 argv command (no implicit shell) as the daemon user, unsandboxed, in its own
 process group, defaulting to the step's working directory (task worktree, else
 project root) carried on `ScriptScope`, with the login-shell `PATH` that
@@ -475,6 +476,31 @@ machine without a checkout of the project cannot tell. An answer waits eight sec
 for a fetch and is `pending` after that. What is unknown is sent as a code; the
 cause, which can name local paths, stays in the daemon's log. Readiness is listed
 without waiting for any of this.
+#### Task workspaces
+
+`crates/daemon/src/workspaces.rs` makes a worktree beside the main checkout for a task, on a
+branch of its own, both named `<main checkout's directory>-<task short ID>`. Everything it
+knows is in Git, so a retry, another step, a restarted daemon or a second one on the same
+repository finds the same workspace:
+
+- `refs/vertebrae/workspaces/<task ID>/<branch>` is the commit the branch started from. The
+  first request fetches the integration branch with the `IntegrationBranches` the freshness
+  checks use, and writes this ref and the branch in one transaction. Later requests only
+  read it: nothing is fetched or rebased. A branch without that ref belongs to someone else
+  and is refused.
+- The worktree is added with a Git lock that is released once Git and the `post-checkout`
+  hook are done. One that is still locked was given to nobody, and is made again.
+- Fetches of one remote wait for each other through a file lock in `vertebrae/integration` of
+  the shared Git directory, also between daemons, because Git fails one of two fetches that
+  move the same ref. Git does not inherit this one: a fetch left hanging by a killed daemon
+  does not block later ones, but can make one of them fail, and that can be retried.
+- A file lock per task, in `vertebrae/workspaces` of the shared Git directory, lets one
+  request at a time work on it. Git inherits it, so it also holds while Git still runs after
+  its daemon was killed.
+
+Removing refuses uncommitted or untracked files, and commits that are neither in the base,
+nor in a remote-tracking branch, nor in a fetched integration tip. The branch is only deleted
+if it is still at the commit that was checked. Files Git ignores are deleted.
 
 The owner enables and disables projects per location with `vtb location` or on
 the GUI's Daemons page. See [Locations](vtb-guide/locations.md) for the states.

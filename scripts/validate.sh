@@ -189,6 +189,7 @@ run_formal() {
   bash scripts/check-project-checkout-tla.sh
   bash scripts/check-daemon-replies-tla.sh
   bash scripts/check-integration-fetch-tla.sh
+  bash scripts/check-workspaces-tla.sh
   bash scripts/check-resource-admission-tla.sh
   bash scripts/check-checkout-discovery-tla.sh
   bash scripts/check-local-server-tla.sh
@@ -229,6 +230,7 @@ case "$mode" in
     bash scripts/check-project-checkout-tla.sh
     bash scripts/check-daemon-replies-tla.sh
     bash scripts/check-integration-fetch-tla.sh
+    bash scripts/check-workspaces-tla.sh
     bash scripts/check-resource-admission-tla.sh
     bash scripts/check-checkout-discovery-tla.sh
     bash scripts/check-local-server-tla.sh

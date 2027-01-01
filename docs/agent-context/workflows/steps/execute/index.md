@@ -29,6 +29,8 @@ and persists its validated JSON result. Execute has no provider harness.
   Load when: a script opens a review of a branch, starts or updates its story, or `vtb::reviews` raises an error.
 - [Review findings](host-review-findings.md): `vtb::reviews::report`, `findings` and `resolve`, finding fields, keys that last, and repeated or complete reports.
   Load when: a script reports, reads or closes findings on a review.
+- [Preparing a workspace](host-workspaces.md): `vtb::workspaces::prepare` and `remove`, a worktree and branch per task from the integration branch's current tip, retries, subtasks that share one, and refusals.
+  Load when: tasks of a workflow must not share files, a step needs a fresh worktree or its base commit, or a worktree is cleaned up.
 - [Regex and time helpers](regex-time.md): bounded regex matching, capture/replacement, supported ISO 8601 timestamps, and millisecond arithmetic.
   Load when: scripts need regex matching, timestamp parsing, formatting, comparison or arithmetic.
 - [JSON and text helpers](json-text.md): `vtb::json::validate` against a JSON Schema, `vtb::json::extract` from raw or fenced JSON, and `vtb::text::truncate_bytes`.

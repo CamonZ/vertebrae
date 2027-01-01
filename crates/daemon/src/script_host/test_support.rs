@@ -37,6 +37,7 @@ pub(super) fn scope_for(server: &MockServer, task_id: &str) -> ScriptScope {
             "token".into(),
             PROJECT.into(),
         ))),
+        project_root: std::env::temp_dir(),
         working_dir: std::env::temp_dir(),
         search_path: std::env::var("PATH").unwrap_or_default(),
     }

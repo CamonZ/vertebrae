@@ -106,9 +106,10 @@ vtb start-taskrun <epic>
 The epic needs a workflow with a `wait_children` step, and each ticket a workflow of
 its own. Tickets over a machine's limit wait and start when a step there ends.
 
-Sacrum creates no worktrees. For tickets that must not share files, let the first
-step of their workflow add a worktree to the checkout and record it with
-`vtb::tasks::update(task.id, #{ worktree: path })`. Later steps run in it.
+No ticket gets a worktree unless its workflow asks for one. For tickets that must not
+share files, let an `execute` step at the start of their workflow call
+`vtb::workspaces::prepare(#{})`. Later steps run in the new worktree. See
+[Preparing a workspace](../agent-context/workflows/steps/execute/host-workspaces.md).
 
 ## 6. Observe remote work
 

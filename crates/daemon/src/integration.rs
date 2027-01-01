@@ -9,6 +9,7 @@
 //! `model/IntegrationFetch.tla` models who may use which fetch.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -61,7 +62,7 @@ pub type Freshness = Result<Position, Unknown>;
 pub type Compared = (String, Result<Option<Relation>, Unknown>);
 
 /// Fetches the integration branches of this machine's checkouts, one at a
-/// time for each repository and target.
+/// time for each repository and remote, also among several daemons.
 #[derive(Default)]
 pub struct IntegrationBranches {
     fetches: Mutex<HashMap<Target, Arc<Fetches>>>,
@@ -143,6 +144,11 @@ impl IntegrationBranches {
             return fetch.outcome.clone();
         }
 
+        // Git fails one of two fetches that move the same ref. The mutex only
+        // knows this process, and not that two targets can be one branch.
+        // Git does not inherit this lock: a fetch that hangs after its daemon
+        // was killed must not hold up every later one.
+        let _lock = lock(&target).await.map_err(Unknown::NotFetched)?;
         let started = Instant::now();
         let outcome = fetch(checkout, &target).await.map_err(Unknown::NotFetched);
         *last = Some(Fetch {
@@ -152,6 +158,14 @@ impl IntegrationBranches {
 
         outcome
     }
+}
+
+async fn lock(target: &Target) -> Result<File, String> {
+    let directory = target.repository.join("vertebrae/integration");
+
+    git::lock(&directory, &target.remote.replace('/', "%2F"))
+        .await
+        .map_err(|error| format!("the fetch cannot be locked: {error}"))
 }
 
 async fn fetch(checkout: &Path, target: &Target) -> Result<Tip, String> {
@@ -217,7 +231,7 @@ fn listed_tip<'a>(listed: &'a str, name: &'a str) -> Option<(&'a str, &'a str)> 
     is_branch_name(branch).then_some((branch, commit))
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     read: impl FnOnce() -> Result<T, vertebrae_worktree_changes::git::GitError> + Send + 'static,
 ) -> Result<T, String> {
     match tokio::task::spawn_blocking(read).await {

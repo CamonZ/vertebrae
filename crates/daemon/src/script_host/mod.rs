@@ -22,6 +22,7 @@ mod tasks;
 mod test_support;
 mod text;
 mod time;
+mod workspaces;
 
 use std::sync::Arc;
 
@@ -31,11 +32,13 @@ use vertebrae_sacrum_client::GraphqlClient;
 
 use crate::reviews::ReviewService;
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
+use crate::workspaces::Workspaces;
 
 pub(crate) fn register(
     engine: &mut Engine,
     host: &HostContext,
     reviews: Option<&Arc<ReviewService>>,
+    workspaces: &Workspaces,
 ) {
     engine.register_static_module("vtb::tasks", tasks::module(host).into());
     engine.register_static_module("vtb::artifacts", artifacts::module(host).into());
@@ -45,6 +48,10 @@ pub(crate) fn register(
         code::module(host, code::Installation::current()).into(),
     );
     engine.register_static_module(reviews::NAMESPACE, reviews::module(host, reviews).into());
+    engine.register_static_module(
+        workspaces::NAMESPACE,
+        workspaces::module(host, workspaces).into(),
+    );
     engine.register_static_module(log::NAMESPACE, log::module(host).into());
     engine.register_static_module("vtb::notifications", notifications::module(host).into());
     engine.register_static_module(regex::NAMESPACE, regex::module().into());

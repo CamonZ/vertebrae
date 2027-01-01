@@ -2,6 +2,7 @@
 //! filters: asking and fetching remotes, and adding and removing worktrees.
 
 use std::ffi::OsStr;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -15,6 +16,8 @@ use vertebrae_chat_runtime::shell_environment::user_shell_environment;
 const MESSAGE_LIMIT: u64 = 64 * 1024;
 /// How long a failed command's message may take to arrive.
 const MESSAGE_WAIT: Duration = Duration::from_secs(1);
+
+const LOCK_POLL: Duration = Duration::from_millis(50);
 
 /// Variables that would point a command at another repository, such as those
 /// a Git hook runs with.
@@ -43,7 +46,45 @@ pub(crate) async fn run<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
     limit: Duration,
     args: I,
 ) -> Result<(), String> {
-    execute(directory, limit, args, Stdio::null())
+    execute(directory, limit, args, Stdio::null(), Stdio::null())
+        .await
+        .map(drop)
+}
+
+/// Wait for the lock `name` in `directory`, which other daemons on the same
+/// repository take too. It is free again once the file is dropped.
+pub(crate) async fn lock(directory: &Path, name: &str) -> std::io::Result<File> {
+    std::fs::create_dir_all(directory)?;
+    // Never deleted: whoever waits has to wait for the same file.
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(directory.join(format!("{name}.lock")))?;
+
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) => tokio::time::sleep(LOCK_POLL).await,
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
+/// Like `run`, with `lock` as git's input. What git starts inherits it, so the
+/// lock stays taken until they are all done, also when this process is gone.
+/// Hooks do not get git's input.
+pub(crate) async fn run_locked<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
+    directory: &Path,
+    limit: Duration,
+    args: I,
+    lock: &File,
+) -> Result<(), String> {
+    let lock = lock
+        .try_clone()
+        .map_err(|error| format!("could not share the lock with git: {error}"))?;
+
+    execute(directory, limit, args, lock.into(), Stdio::null())
         .await
         .map(drop)
 }
@@ -55,7 +96,7 @@ pub(crate) async fn output<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
     limit: Duration,
     args: I,
 ) -> Result<String, String> {
-    let printed = execute(directory, limit, args, Stdio::piped()).await?;
+    let printed = execute(directory, limit, args, Stdio::null(), Stdio::piped()).await?;
 
     tokio::time::timeout(MESSAGE_WAIT, printed)
         .await
@@ -69,6 +110,7 @@ async fn execute<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
     directory: &Path,
     limit: Duration,
     args: I,
+    stdin: Stdio,
     stdout: Stdio,
 ) -> Result<JoinHandle<String>, String> {
     let path = tokio::task::spawn_blocking(|| user_shell_environment().path)
@@ -88,7 +130,7 @@ async fn execute<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(stdout)
         .stderr(Stdio::piped())
         .kill_on_drop(true)

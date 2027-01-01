@@ -28,6 +28,7 @@ pub mod sync;
 pub mod undo;
 pub mod units;
 pub mod walk;
+pub mod workspaces;
 
 /// `git` for test fixtures, free of the repository a hook runs in: a
 /// pre-commit hook exports `GIT_DIR`/`GIT_INDEX_FILE`, which would point

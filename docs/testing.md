@@ -159,11 +159,24 @@ tips and can fail at any time. `scripts/check-integration-fetch-tla.sh`, part of
 profile, checks that no caller gets a tip the remote had already left when it asked. Its
 negative controls share a fetch with callers who asked after it started, and answer with
 the last tip after a failed fetch. It leaves out callers that give up, and other programs
-that use the same repository. `integration_branch.rs` in the daemon tests checks the same
+that use the same repository. Other daemons take turns through a file lock, which
+`daemons_that_fetch_a_moved_tip_at_once_all_get_it` in `workspaces.rs` checks. `integration_branch.rs` in the daemon tests checks the same
 on real repositories, and that fetching changes nothing of the developer's.
 `revision_freshness.rs` asks a local server about commits that other clones of one
 remote are at, and compares every answer with Git's own count. It also checks that no
 answer names a local path.
+
+[Workspaces.tla](../crates/daemon/model/Workspaces.tla) models two requests that prepare
+or remove the workspaces of two tickets, whose short IDs may be the same, while the remote
+moves from one tip to a second, agents change, commit and publish, and a request can be
+killed before each step. `scripts/check-workspaces-tla.sh`, part of the tla profile, checks
+that everyone is told one base per workspace, which is no older than its first request, that
+tickets never share a branch, that no unfinished worktree is handed out, and that no change
+or unpublished commit is lost. Each of its seven negative controls drops one guard. It
+assumes that Git's check for changes and its removal are one step, that a killed request
+writes nothing more, which the lock Git inherits stands for, and that what was published
+once stays so. `workspaces.rs` in the daemon tests follows generated histories on real
+repositories and kills daemons during the fetch, the checkout and the user's hook.
 
 [CheckoutDiscovery.tla](../crates/daemon/model/CheckoutDiscovery.tla) models one project
 with two checkouts under one root, while the user registers and removes it and the root,
