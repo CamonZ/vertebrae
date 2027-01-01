@@ -8,7 +8,7 @@ use super::{
     SaveTrigger, ThreadId, TEST_DOCUMENT,
 };
 use crate::{store::LocalChatStore, CatalogSyncEngine};
-use hegel::{generators as gs, TestCase};
+use hegel::{generators as gs, HealthCheck, TestCase};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -807,7 +807,7 @@ fn a_lost_cache_recovers_deletions_and_accepts_new_edits() {
     check("lost-cache.jsonl", &schedule);
 }
 
-#[hegel::test]
+#[hegel::test(suppress_health_check = [HealthCheck::TooSlow])]
 fn random_schedules_lose_no_edit_and_settle(tc: TestCase) {
     static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));

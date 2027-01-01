@@ -155,6 +155,41 @@ Each thread count ran eight suites twice, four at a time. Load alone reproduced 
 here, so the numbers show speed, and that nothing broke. The evidence for reliability is the
 forced order above and the signals named in each row.
 
+### Chat runtime result (VTB-2804)
+
+The 73 chat runtime rows are now 36 `migrated`, 3 `real-time-boundary`, 28 `already-safe`
+and 6 `false-positive`.
+
+- macOS can merge file notifications, or send them late or never. The tests of the recorder
+  and the watch now report changes themselves. Only
+  `native_writes_rename_and_delete_invalidate_but_ignored_paths_do_not` and
+  `an_idle_edit_on_disk_reaches_the_recorder` need the system to report one, and repeat the
+  edit until it does.
+- The recorder tells tests what it is doing (`Phase` in
+  [recorder.rs](../crates/chat-runtime/src/worktree_delta/recorder.rs)). Tests start the
+  next tool, stop the recorder or fill its queue at each of these moments.
+
+Failures under load that were not in the audit:
+
+- `write_reduction_model_…` and `applying_the_recorded_patch_…` failed Hegel's check that ten
+  cases take less than 30 s. Twelve properties that use the disk or Git take 6 to 11 s
+  under load, and all others less than 1.5 s. None of the twelve has that check any more.
+  They still run every case.
+- `local_file_resolution_requires_a_canonical_file_under_the_project_root` used one file name
+  in the shared temporary directory, so two suites at once removed each other's file.
+
+First attempts without retries, on macOS with 18 CPUs and other builds running. Four suites ran at once:
+
+| | Before | After |
+|---|---|---|
+| Time of the 36 `migrate` tests, added up, median of 3 runs | 35.5 s | 19.4 s |
+| Library suites passed, 8 threads each | 0 of 12 | 4 of 4 |
+| Library suites passed, 16 threads each | 0 of 12 | 4 of 4 |
+| Library suites passed, 18 threads each | 0 of 12 | 8 of 8 |
+| Only the migrated library tests and their modules, 8, 16 and 18 threads | 3 of 36 | 36 of 36 |
+
+The two integration suites with migrated tests passed every time, before and after.
+
 ### Related tickets
 
 | Ticket | Relation |

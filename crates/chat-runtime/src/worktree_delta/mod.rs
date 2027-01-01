@@ -84,6 +84,11 @@ impl RecordingTap {
                 return;
             }
         }
+        #[cfg(test)]
+        if !recorder.sender.is_closed() {
+            recorder.gate.enter(recorder::Phase::Working);
+        }
+
         let start = matches!(event, RecorderEvent::Started { .. });
         if start {
             recorder.gate.start_queued();
@@ -106,13 +111,26 @@ impl RecordingTap {
     pub(crate) fn start(
         &self,
         chat_session_id: String,
-        (worktree, intended_branch): (PathBuf, Option<String>),
+        target: (PathBuf, Option<String>),
         store: LocalChatAnnotationStore,
         config: RecorderConfig,
     ) {
+        if let Some((recorder, events)) = self.activate(chat_session_id, target, store, config) {
+            tokio::spawn(recorder.run(events));
+        }
+    }
+
+    /// Put a recorder that is yet to run in the place of the current one.
+    fn activate(
+        &self,
+        chat_session_id: String,
+        (worktree, intended_branch): (PathBuf, Option<String>),
+        store: LocalChatAnnotationStore,
+        config: RecorderConfig,
+    ) -> Option<(Recorder, mpsc::Receiver<RecorderEvent>)> {
         let Some(intended_branch) = intended_branch else {
             self.stop();
-            return;
+            return None;
         };
         let (sender, receiver) = mpsc::channel(config.channel_capacity.max(1));
         let gate = Arc::new(RecorderGate::new());
@@ -133,7 +151,7 @@ impl RecordingTap {
         if let Some(previous) = previous {
             previous.gate.deactivate();
         }
-        tokio::spawn(recorder.run(receiver));
+        Some((recorder, receiver))
     }
 
     /// Stop recording. Open windows are dropped and results that are still
@@ -350,11 +368,11 @@ mod local_file_tests {
             .expect("contained source file");
         assert_eq!(resolved, fs::canonicalize(inside).unwrap());
 
-        let outside = root.path().parent().unwrap().join("outside.rs");
+        let elsewhere = tempdir().expect("another directory");
+        let outside = elsewhere.path().join("outside.rs");
         fs::write(&outside, "fn outside() {}\n").expect("outside file");
         let error = resolve_local_file(root.path().to_str().unwrap(), outside.to_str().unwrap())
             .expect_err("outside file must be rejected");
         assert!(error.contains("outside the captured project"));
-        let _ = fs::remove_file(outside);
     }
 }

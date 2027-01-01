@@ -123,9 +123,9 @@ fn apply_move(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hegel::{generators as gs, TestCase};
+    use hegel::{generators as gs, HealthCheck, TestCase};
 
-    #[hegel::test]
+    #[hegel::test(suppress_health_check = [HealthCheck::TooSlow])]
     fn move_reply_and_realtime_echo_converge(tc: TestCase) {
         let dir = tempfile::tempdir().unwrap();
         let mut store =

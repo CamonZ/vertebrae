@@ -170,9 +170,13 @@ async fn closing_a_chat_as_it_takes_its_standby_starts_no_other_session() {
             .await
         }
     });
-    while manager.conversation_snapshot("chat-1-0").await.is_none() {
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while manager.conversation_snapshot("chat-1-0").await.is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the chat never took its standby");
     let _ = manager.close_session("chat-1-0").await;
     let_on.send(()).unwrap();
     early.await.unwrap().unwrap();

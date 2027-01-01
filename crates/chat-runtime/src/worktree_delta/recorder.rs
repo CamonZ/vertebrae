@@ -3,6 +3,7 @@
 //! that changed the worktree.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -77,6 +78,36 @@ impl Default for RecorderConfig {
     }
 }
 
+/// What a recorder is doing, so that tests can act at a known moment.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// It is starting, or has events left to handle.
+    #[default]
+    Working,
+    /// A tool finished and its first end snapshot is taken.
+    Settling,
+    /// It is about to check whether that snapshot still holds.
+    Confirming,
+    /// It is about to read the worktree after a change between tools.
+    Refreshing,
+    /// Every event so far is handled.
+    Waiting {
+        watching: bool,
+    },
+    Stopped,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Progress {
+    pub(crate) phase: Phase,
+    /// How many idle baselines and turn checkpoints were read.
+    pub(crate) checkpoints: usize,
+    /// The baseline last read between tools.
+    pub(crate) idle: Option<Arc<Snapshot>>,
+}
+
 /// Shared between a recorder task and its tap. Deactivation waits for an
 /// append in progress, so nothing is appended after a recorder is torn down.
 #[derive(Debug)]
@@ -88,9 +119,7 @@ pub(crate) struct RecorderGate {
     pending_starts: AtomicUsize,
     start_signal: Notify,
     #[cfg(test)]
-    pub(crate) checkpoints: AtomicUsize,
-    #[cfg(test)]
-    pub(crate) idle_snapshot: Mutex<Option<Arc<Snapshot>>>,
+    pub(crate) progress: tokio::sync::watch::Sender<Progress>,
 }
 
 impl RecorderGate {
@@ -102,10 +131,13 @@ impl RecorderGate {
             pending_starts: AtomicUsize::new(0),
             start_signal: Notify::new(),
             #[cfg(test)]
-            checkpoints: AtomicUsize::new(0),
-            #[cfg(test)]
-            idle_snapshot: Mutex::new(None),
+            progress: Default::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn enter(&self, phase: Phase) {
+        self.progress.send_modify(|progress| progress.phase = phase);
     }
 
     pub(super) fn accept_terminal(&self, turn: &str) -> bool {
@@ -155,6 +187,11 @@ impl RecorderGate {
     /// reset, so the caller warns once per lost segment.
     pub(crate) fn mark_overflow(&self) -> bool {
         !self.overflowed.swap(true, Ordering::AcqRel)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overflowed(&self) -> bool {
+        self.overflowed.load(Ordering::Acquire)
     }
 
     fn take_overflow(&self) -> bool {
@@ -320,9 +357,7 @@ impl Recorder {
         .ok()
     }
 
-    pub(crate) async fn run(self, mut events: mpsc::Receiver<RecorderEvent>) {
-        let idle = self.snapshot().await.map(Arc::new).ok();
-        let history = self.start_history(idle.clone()).await;
+    pub(crate) async fn run(self, events: mpsc::Receiver<RecorderEvent>) {
         let changed = Arc::new(Notify::new());
         let signal = changed.clone();
         let registration = crate::worktree_watch::subscribe(
@@ -330,6 +365,27 @@ impl Recorder {
             Duration::from_millis(25),
             move || signal.notify_one(),
         );
+
+        let subscription = self.run_watching(events, &changed, registration).await;
+        if let Some(subscription) = subscription {
+            subscription.stop().await;
+        }
+
+        #[cfg(test)]
+        self.gate.enter(Phase::Stopped);
+    }
+
+    /// Record until the events end or recording stops. `changed` is notified
+    /// of visible changes once `registration` is done. Returns what it
+    /// registered, for the caller to end.
+    pub(super) async fn run_watching<W>(
+        &self,
+        mut events: mpsc::Receiver<RecorderEvent>,
+        changed: &Notify,
+        registration: impl Future<Output = Result<W, String>>,
+    ) -> Option<W> {
+        let idle = self.snapshot().await.map(Arc::new).ok();
+        let history = self.start_history(idle.clone()).await;
         tokio::pin!(registration);
         let mut subscription = None;
         let mut state = RunState {
@@ -341,6 +397,12 @@ impl Recorder {
         };
 
         loop {
+            #[cfg(test)]
+            if events.is_empty() {
+                let watching = subscription.is_some();
+                self.gate.enter(Phase::Waiting { watching });
+            }
+
             let event = tokio::select! {
                 biased;
                 event = events.recv() => event,
@@ -362,13 +424,18 @@ impl Recorder {
                 break;
             }
         }
-        self.finish_run(subscription, &mut state.windows).await;
+
+        let dropped = state.windows.drop_all();
+        if !dropped.is_empty() {
+            log::debug!("[WORKTREE_DELTA] recorder stopped with open windows {dropped:?}");
+        }
+        subscription
     }
 
-    async fn on_watch_registered(
+    async fn on_watch_registered<W>(
         &self,
-        registered: Result<crate::worktree_watch::Subscription, String>,
-        subscription: &mut Option<crate::worktree_watch::Subscription>,
+        registered: Result<W, String>,
+        subscription: &mut Option<W>,
         state: &mut RunState,
     ) -> bool {
         match registered {
@@ -404,20 +471,6 @@ impl Recorder {
         }
         self.handle_event(state, event).await;
         true
-    }
-
-    async fn finish_run(
-        &self,
-        subscription: Option<crate::worktree_watch::Subscription>,
-        windows: &mut Windows,
-    ) {
-        if let Some(subscription) = subscription {
-            subscription.stop().await;
-        }
-        let dropped = windows.drop_all();
-        if !dropped.is_empty() {
-            log::debug!("[WORKTREE_DELTA] recorder stopped with open windows {dropped:?}");
-        }
     }
 
     fn handle_overflow(&self, state: &mut RunState, events: &mut mpsc::Receiver<RecorderEvent>) {
@@ -638,15 +691,18 @@ impl Recorder {
         if self.gate.start_pending() || !self.gate.is_active() {
             return;
         }
+        #[cfg(test)]
+        self.gate.enter(Phase::Refreshing);
+
         let fresh = self.snapshot().await.map(Arc::new).ok();
         // A start queued meanwhile may already have changed the worktree:
         // preserve the earlier baseline rather than absorb that tool's edits.
         if !self.gate.start_pending() && self.gate.is_active() {
             *idle = fresh;
             #[cfg(test)]
-            {
-                *self.gate.idle_snapshot.lock().unwrap() = idle.clone();
-            }
+            self.gate
+                .progress
+                .send_modify(|progress| progress.idle = idle.clone());
         }
     }
 
@@ -670,9 +726,10 @@ impl Recorder {
         .await
         .unwrap_or_else(|error| Err(GitError::Task(error.to_string())));
         #[cfg(test)]
-        {
-            self.gate.checkpoints.fetch_add(1, Ordering::AcqRel);
-        }
+        self.gate
+            .progress
+            .send_modify(|progress| progress.checkpoints += 1);
+
         if let Err(error) = &result {
             log::warn!(
                 "[WORKTREE_DELTA] could not checkpoint {}: {error}",
@@ -714,6 +771,9 @@ impl Recorder {
             Some(snapshot) => snapshot,
             None => self.end_snapshot(start.clone()).await?,
         };
+        #[cfg(test)]
+        self.gate.enter(Phase::Settling);
+
         if !self.wait_unless_started(self.config.settle_delay).await {
             return Ok((last, true));
         }
@@ -721,6 +781,9 @@ impl Recorder {
             if !self.wait_unless_started(self.config.settle_interval).await {
                 return Ok((last, true));
             }
+            #[cfg(test)]
+            self.gate.enter(Phase::Confirming);
+
             let next = self.end_snapshot(start.clone()).await?;
             if self.gate.start_pending() {
                 return Ok((last, true));

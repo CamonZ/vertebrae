@@ -1151,6 +1151,18 @@ async fn create_rejects_an_invalid_chat_session_id() {
     assert!(!manager.has_session("backend-invalid").await);
 }
 
+/// Wait until `reached`. The limit only ends a test that hangs.
+async fn until(what: &str, reached: impl Fn() -> bool) {
+    let polled = async {
+        while !reached() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), polled)
+        .await
+        .unwrap_or_else(|_| panic!("timed out: {what}"));
+}
+
 fn structured_input() -> StructuredRunInput {
     StructuredRunInput {
         working_dir: "/tmp/project".into(),
@@ -1184,14 +1196,11 @@ async fn running(
                 .await
         }
     });
-    while !manager
-        .structured_runs
-        .lock()
-        .unwrap()
-        .contains_key(request_id)
-    {
-        tokio::task::yield_now().await;
-    }
+    until("the run is registered", || {
+        let runs = manager.structured_runs.lock().unwrap();
+        runs.contains_key(request_id)
+    })
+    .await;
     run
 }
 
@@ -1661,7 +1670,10 @@ async fn an_edit_that_cannot_be_starts_no_agent_and_one_that_did_not_start_has_f
 
     let edits = Arc::new(Edits::default());
     assert!(run(Some(edits.clone())).await.contains("no codex"));
-    tokio::task::yield_now().await;
+    until("the edit has ended", || {
+        edits.told.lock().unwrap().len() > 1
+    })
+    .await;
     let told = edits.told.lock().unwrap().clone();
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[1].starts_with("Failed("), "{told:?}");

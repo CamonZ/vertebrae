@@ -235,6 +235,32 @@ fn create_session_input(session_id: &str, working_dir: &Path) -> CreateLocalChat
     }
 }
 
+/// Ends a test that hangs; nothing else depends on it.
+const WATCHDOG: Duration = Duration::from_secs(20);
+
+async fn until(what: &str, count: impl Fn() -> usize, expected: usize) {
+    let reached = async {
+        while count() != expected {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    if tokio::time::timeout(WATCHDOG, reached).await.is_err() {
+        panic!("{what}: {} instead of {expected}", count());
+    }
+}
+
+/// Wait until the server serves `expected` streams. Only then does it forward
+/// what is published.
+async fn streams(server: &UdsChatRuntimeServer, expected: usize) {
+    let count = || server.active_stream_subscription_count();
+    until("server stream subscriptions", count, expected).await;
+}
+
+async fn connections(server: &UdsChatRuntimeServer, expected: usize) {
+    let count = || server.active_connection_count();
+    until("server connections", count, expected).await;
+}
+
 #[tokio::test]
 async fn uds_chat_runtime_client_contract_and_stream_conformance() {
     let tmp = short_tempdir();
@@ -302,8 +328,7 @@ async fn uds_chat_runtime_client_contract_and_stream_conformance() {
     assert!(matches!(snapshot_frame, StreamFrame::Snapshot { .. }));
     reconciler.handle_frame(snapshot_frame);
 
-    // Allow the server to register the subscription before sending.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    streams(&server, 1).await;
 
     // Send message and verify ordered deltas arrive over UDS.
     client
@@ -336,7 +361,7 @@ async fn uds_chat_runtime_client_contract_and_stream_conformance() {
 
     // Verify buffer overflow surfaces ResnapshotRequired over UDS.
     let mut tiny_sub = client.subscribe_conversation_stream("uds-conv-1", Some(1));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    streams(&server, 2).await;
     for i in 0..8 {
         in_process.stream_hub().publish(
             "uds-conv-1",
@@ -354,21 +379,17 @@ async fn uds_chat_runtime_client_contract_and_stream_conformance() {
             })),
         );
     }
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let mut saw_resnapshot = false;
-    for _ in 0..4 {
-        if let Ok(Some(StreamFrame::ResnapshotRequired {
+    // All were published before the server could forward one, so the overflow
+    // is all that is left to tell.
+    let frame = tokio::time::timeout(WATCHDOG, tiny_sub.recv())
+        .await
+        .expect("a stalled subscriber is told that it missed frames");
+    assert!(matches!(
+        frame,
+        Some(StreamFrame::ResnapshotRequired {
             reason: ResnapshotReason::BufferOverflow,
-        })) = tokio::time::timeout(Duration::from_millis(300), tiny_sub.recv()).await
-        {
-            saw_resnapshot = true;
-            break;
-        }
-    }
-    assert!(
-        saw_resnapshot,
-        "expected ResnapshotRequired(BufferOverflow) on stalled UDS subscriber"
-    );
+        })
+    ));
 
     // Close session over UDS.
     client
@@ -928,52 +949,17 @@ async fn uds_client_drop_closes_server_connection_and_sub_drop_aborts_server_tas
         .await
         .expect("connect");
 
-    // Wait until server registers the connection.
-    for _ in 0..40 {
-        if server.active_connection_count() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(server.active_connection_count(), 1);
-
-    // Subscribe to a conversation stream and verify server tracks it.
+    connections(&server, 1).await;
     let sub = client.subscribe_conversation_stream("leak-test-conv", Some(8));
-    for _ in 0..40 {
-        if server.active_stream_subscription_count() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(server.active_stream_subscription_count(), 1);
+    streams(&server, 1).await;
 
     // Dropping the StreamSubscription must send UnsubscribeConversationStream and abort the server task.
     drop(sub);
-    for _ in 0..40 {
-        if server.active_stream_subscription_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(
-        server.active_stream_subscription_count(),
-        0,
-        "server stream subscription task leaked after StreamSubscription drop"
-    );
+    streams(&server, 0).await;
 
     // Dropping the last UdsChatRuntimeClient handle must close the socket and terminate handle_connection.
     drop(client);
-    for _ in 0..40 {
-        if server.active_connection_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(
-        server.active_connection_count(),
-        0,
-        "server connection task leaked after UdsChatRuntimeClient drop"
-    );
+    connections(&server, 0).await;
 
     server.shutdown().await;
 }
@@ -1271,7 +1257,7 @@ async fn uds_stream_cursor_everystate_conform_trace() {
     push_state(&mut trace, hub, &reconciler, false, false);
 
     let mut sub = client.subscribe_conversation_stream("conform-conv", Some(1));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    streams(&server, 1).await;
 
     // 2. Snapshot over UDS
     let snap = client
@@ -1301,19 +1287,14 @@ async fn uds_stream_cursor_everystate_conform_trace() {
     hub.publish("conform-conv", mk_event("m3"));
     push_state(&mut trace, hub, &reconciler, false, false);
 
-    let mut saw_overflow = false;
-    for _ in 0..4 {
-        if let Ok(Some(f)) = tokio::time::timeout(Duration::from_millis(300), sub.recv()).await {
-            if matches!(
-                reconciler.handle_frame(f),
-                ReconcilerAction::ResnapshotRequired(ResnapshotReason::BufferOverflow)
-            ) {
-                saw_overflow = true;
-                break;
-            }
-        }
-    }
-    assert!(saw_overflow, "expected BufferOverflow over UDS");
+    let frame = tokio::time::timeout(WATCHDOG, sub.recv())
+        .await
+        .expect("receive the overflow before the timeout")
+        .expect("stream open");
+    assert!(matches!(
+        reconciler.handle_frame(frame),
+        ReconcilerAction::ResnapshotRequired(ResnapshotReason::BufferOverflow)
+    ));
     push_state(&mut trace, hub, &reconciler, true, true);
 
     // 5. Resnapshot over UDS

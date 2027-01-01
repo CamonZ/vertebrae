@@ -9,7 +9,7 @@ use super::{
     SaveTrigger, SyncRequest,
 };
 use super::{CatalogMetadata, LocalChatActivityStatus, LocalChatSessionIndexEntry};
-use hegel::{generators as gs, TestCase};
+use hegel::{generators as gs, HealthCheck, TestCase};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -163,7 +163,7 @@ fn independent_diagnostic_oracle(root: &Path, catalog_path: &Path) -> Value {
     })
 }
 
-#[hegel::test]
+#[hegel::test(suppress_health_check = [HealthCheck::TooSlow])]
 fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
     let dir = tempfile::tempdir().unwrap();
     provision(dir.path());
@@ -444,7 +444,7 @@ impl FakeBackend {
     }
 }
 
-#[hegel::test]
+#[hegel::test(suppress_health_check = [HealthCheck::TooSlow])]
 fn batched_delivery_bounds_writes_and_recovers_from_lost_ack_crash(tc: TestCase) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -788,7 +788,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
     assert!(after_bytes * 10 < before_bytes);
 }
 
-#[hegel::test]
+#[hegel::test(suppress_health_check = [HealthCheck::TooSlow])]
 fn latest_chat_revision_owns_the_session_across_restarts(tc: TestCase) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(crate::account_catalog::TEST_DOCUMENT);

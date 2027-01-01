@@ -442,8 +442,13 @@ async fn headless_multi_turn_gate_chat_refresh_title_worktree_deltas_and_catalog
             parent_tool_use_id: None,
         }));
 
-    // Give the background subscriber loop a moment to process the FileChange event.
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while worktree_sync.recorded_deltas(conv_id).is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the subscriber records the delta");
     let deltas = worktree_sync.recorded_deltas(conv_id);
     assert_eq!(deltas.len(), 1);
     assert_eq!(deltas[0].changed_files, vec!["deploy/rollback.md"]);

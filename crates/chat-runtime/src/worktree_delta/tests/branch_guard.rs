@@ -44,12 +44,12 @@ async fn switching_branch_inside_overlapping_tools_drops_all_open_windows() {
     session.sentinel(&worktree, "before").await;
     session.root(tool_call("crossing-a", "Bash")).await;
     session.root(tool_call("crossing-b", "Bash")).await;
-    tool_starts().await;
+    session.caught_up().await;
     write(&worktree, "crossing.txt", "unattributed\n");
     git(&worktree, &["checkout", "-q", "other"]);
     session.root(tool_output("crossing-a")).await;
     // Let the mismatched end checkpoint retire both windows before returning.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    session.caught_up().await;
     git(&worktree, &["checkout", "-q", "main"]);
     session.root(tool_output("crossing-b")).await;
     session.sentinel(&worktree, "after").await;

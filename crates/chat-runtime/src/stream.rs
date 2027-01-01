@@ -512,7 +512,7 @@ impl<S, E> ClientStreamReconciler<S, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[test]
     fn snapshot_subscribe_buffers_and_deduplicates_deltas() {
@@ -614,7 +614,7 @@ mod tests {
     /// triggers resnapshot recovery without blocking or slowing provider streaming.
     #[tokio::test]
     async fn slow_consumer_triggers_resnapshot_without_blocking_publisher() {
-        let hub: ConversationStreamHub<u64> = ConversationStreamHub::new(1);
+        let hub = Arc::new(ConversationStreamHub::<u64>::new(1));
 
         // Stalled client with a tiny buffer of 4 frames.
         let mut slow_sub = hub.subscribe("conv-1", 4);
@@ -622,16 +622,21 @@ mod tests {
         let mut fast_sub = hub.subscribe("conv-1", 2048);
 
         let total_events = 1000_u64;
-        let start = Instant::now();
-        for i in 1..=total_events {
-            let cursor = hub.publish("conv-1", i);
-            assert_eq!(cursor, StreamCursor { epoch: 1, seq: i });
-        }
-        let elapsed = start.elapsed();
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "publishing 1000 events with a stalled subscriber must not block (took {elapsed:?})"
-        );
+        let (published, all_published) = std::sync::mpsc::channel();
+        let publisher = Arc::clone(&hub);
+        std::thread::spawn(move || {
+            let cursors: Vec<_> = (1..=total_events)
+                .map(|event| publisher.publish("conv-1", event))
+                .collect();
+            published.send(cursors).unwrap();
+        });
+        // Nobody reads until this returns, so a publisher that waits for a
+        // subscriber never gets here.
+        let cursors = all_published
+            .recv_timeout(Duration::from_secs(20))
+            .expect("publishing must not wait for the stalled subscriber");
+        let expected = (1..=total_events).map(|seq| StreamCursor { epoch: 1, seq });
+        assert!(cursors.into_iter().eq(expected));
 
         // Fast subscriber received all 1000 events in exact order.
         for expected in 1..=total_events {
