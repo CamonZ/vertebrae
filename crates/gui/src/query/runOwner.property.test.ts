@@ -11,7 +11,14 @@ import { upsertTaskRunInHistoryCache, type TaskRunHistoryData } from "./taskRunH
 
 const OWNER = { actual_location_id: "location-a", actual_daemon_id: "daemon-a" };
 const OTHER_ACCOUNT = { ...testProjectScope, connection_id: "other-connection" };
-const STATUSES = ["executing", "waiting", "completed", "failed"] as const;
+/** What one delivery may say of the owner, which never changes once recorded. */
+const KNOWN = [
+  {},
+  OWNER,
+  { actual_location_id: OWNER.actual_location_id },
+  { actual_daemon_id: OWNER.actual_daemon_id },
+];
+const STATUSES = ["executing", "waiting", "stopping", "stopped", "completed", "failed"] as const;
 const historyKey = queryKeys.taskRunHistory.list(testProjectScope, true, "");
 
 const task = createMockTask({ id: "task-1", title: "Ship it", workflow_id: "workflow" });
@@ -44,35 +51,37 @@ test("any delivery order converges on the newest state and the recorded owner", 
     const deliveries = tc.draw(gs.arrays(
       gs.record({
         revision: gs.integers({ minValue: 1, maxValue: statuses.length }),
-        withOwner: gs.booleans(),
+        owner: gs.sampledFrom(KNOWN),
         foreign: gs.booleans(),
       }),
       { minSize: 1, maxSize: 15 }
     ));
 
-    for (const { revision, withOwner, foreign } of deliveries) {
+    for (const { revision, owner, foreign } of deliveries) {
       const run = createMockTaskRun({
         id: "run-1", task_id: task.id, status: required(statuses[revision - 1]), updated_at: at(revision),
-        ...(withOwner && OWNER),
+        ...owner,
         ...(foreign && { status: "stopped", updated_at: at(59), actual_daemon_id: "foreign", actual_location_id: "foreign" }),
       });
       upsertTaskRunInHistoryCache(run, foreign ? OTHER_ACCOUNT : testProjectScope);
     }
 
     const own = deliveries.filter((delivery) => !delivery.foreign);
-    const placed = own.some((delivery) => delivery.withOwner);
+    const owner = Object.assign({}, ...own.map((delivery) => delivery.owner)) as Partial<typeof OWNER>;
+    const placed = Object.keys(owner).length > 0;
     const newest = Math.max(0, ...own.map((delivery) => delivery.revision));
     const status = ["queued", ...statuses][newest];
 
     expect(cachedRuns()).toEqual([
-      expect.objectContaining({ status, updated_at: at(newest), ...(placed && OWNER) }),
+      expect.objectContaining({ status, updated_at: at(newest), ...owner }),
     ]);
     if (!placed) expect(cachedRuns()[0]).not.toHaveProperty("actual_daemon_id");
 
-    // Realtime rows never carry the owner, so an unplaced executing run must
-    // leave the list due for a refetch.
-    if (status === "executing" && !placed)
+    // A list showing a placed run without its owner is due for a refetch.
+    if (status !== "queued" && !placed)
       expect(queryClient.getQueryState(historyKey)?.isInvalidated).toBe(true);
+    if (own.length === 0)
+      expect(queryClient.getQueryState(historyKey)?.isInvalidated).toBe(false);
     return Promise.resolve();
   }, { testCases: 200 });
 });
