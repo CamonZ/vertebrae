@@ -199,6 +199,12 @@ impl ResourceMonitor {
         amounts
     }
 
+    /// Makes the next dispatch measure again, whatever the time.
+    #[cfg(test)]
+    pub(crate) async fn expire_sample(&self) {
+        self.sampling.lock().await.last = None;
+    }
+
     async fn probe(&self, sampling: &mut Sampling) -> io::Result<ResourceAmounts> {
         if sampling
             .running

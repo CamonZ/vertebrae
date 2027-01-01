@@ -216,3 +216,27 @@ pub(super) fn assert_rejected_as_busy(second: &[serde_json::Value]) {
         "{second:?}"
     );
 }
+
+/// Stops Tokio's clock until dropped, while sockets and processes go on.
+///
+/// A paused clock skips ahead whenever the runtime is idle, except during
+/// blocking work. So blocking work is kept running, but not forever: if a test
+/// hangs, the clock skips ahead after all and the test's timeouts expire.
+pub(super) struct FrozenClock {
+    _hold: std::sync::mpsc::Sender<()>,
+}
+
+impl FrozenClock {
+    pub(super) fn start() -> Self {
+        let (hold, released) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || released.recv_timeout(Duration::from_secs(30)));
+        tokio::time::pause();
+        Self { _hold: hold }
+    }
+}
+
+impl Drop for FrozenClock {
+    fn drop(&mut self) {
+        tokio::time::resume();
+    }
+}
