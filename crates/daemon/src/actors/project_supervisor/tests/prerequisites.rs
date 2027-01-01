@@ -13,6 +13,7 @@ struct Location {
     server: MockServer,
     project: ActorRef<ProjectMessage>,
     handle: tokio::task::JoinHandle<()>,
+    resources: Arc<ResourceMonitor>,
 }
 
 impl Location {
@@ -55,6 +56,7 @@ impl Location {
         config.capabilities = Arc::new(capabilities);
         config.project_root = root.path().join("checkout");
         configure(&mut config);
+        let resources = Arc::clone(&config.resources);
         let (project, handle) = Actor::spawn(None, ProjectSupervisor, config).await.unwrap();
 
         Self {
@@ -62,6 +64,7 @@ impl Location {
             server,
             project,
             handle,
+            resources,
         }
     }
 
@@ -73,6 +76,11 @@ impl Location {
         self.path("started").exists()
     }
 
+    fn launches(&self) -> usize {
+        let started = std::fs::read_to_string(self.path("started")).unwrap_or_default();
+        started.lines().count()
+    }
+
     fn dispatch(&self, payload: Value) {
         self.project
             .cast(ProjectMessage::ChannelEvent(msg(
@@ -81,6 +89,23 @@ impl Location {
                 payload,
             )))
             .unwrap();
+    }
+
+    /// Waits until the project has handled everything sent to it so far.
+    async fn handled(&self) {
+        // A dispatch is two messages: the project sends itself the second one
+        // while it handles the first.
+        for _ in 0..2 {
+            let answer = self.project.call(ProjectMessage::Barrier, None);
+            let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
+            answer.unwrap().unwrap().unwrap();
+        }
+    }
+
+    /// Runs a complete recovery now, without waiting for the timer.
+    async fn recover(&self) {
+        self.project.cast(ProjectMessage::RecoverReceipts).unwrap();
+        self.handled().await;
     }
 
     async fn settled(&self) -> Vec<Value> {
@@ -143,13 +168,10 @@ async fn assert_refused(location: Location, payload: Value, reason: &str) {
     );
 
     location.dispatch(payload);
-    location
-        .project
-        .stop_and_wait(Some("drain".into()), None)
-        .await
-        .unwrap();
+    location.handled().await;
     assert_eq!(execution_requests(&location.server, 1).await.len(), 1);
     assert!(!location.started());
+    location.stop().await;
 }
 
 #[tokio::test]
@@ -215,13 +237,8 @@ async fn compatible_or_unenforced_work_still_starts() {
 async fn unreachable_requirements_defer_the_step_until_sacrum_answers() {
     let outage = Location::start(ResponseTemplate::new(503)).await;
     outage.dispatch(script_step(&outage));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while requirements_reads(&outage.server).await == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    outage.handled().await;
+    assert!(requirements_reads(&outage.server).await > 0);
     assert!(!outage.started());
 
     outage.server.reset().await;
@@ -233,10 +250,7 @@ async fn unreachable_requirements_defer_the_step_until_sacrum_answers() {
         .respond_with(acknowledge_execution)
         .mount(&outage.server)
         .await;
-    outage
-        .project
-        .cast(ProjectMessage::RecoverReceipts)
-        .unwrap();
+    outage.recover().await;
 
     let updates = outage.settled().await;
 
@@ -262,15 +276,17 @@ async fn requirements_reads(server: &MockServer) -> usize {
         .count()
 }
 
-/// Waits until the project has checked the step `count` times.
-async fn checked(location: &Location, count: usize) {
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while requirements_reads(&location.server).await < count {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+/// Changes the free memory, and has it measured at the next check.
+async fn set_memory(location: &Location, memory: &AtomicU64, mib: u64) {
+    memory.store(mib, Ordering::SeqCst);
+    location.resources.expire_sample().await;
+}
+
+fn statuses(updates: &[Value]) -> Vec<&str> {
+    updates
+        .iter()
+        .map(|update| update["status"].as_str().unwrap())
+        .collect()
 }
 
 #[tokio::test]
@@ -295,26 +311,78 @@ async fn a_step_short_of_memory_starts_once_when_it_fits() {
     .await;
     let step = script_step(&location);
 
-    for dispatches in 1..=3 {
+    for _ in 0..3 {
         location.dispatch(step.clone());
-        checked(&location, dispatches).await;
+        location.handled().await;
+        location.recover().await;
     }
     assert!(execution_requests(&location.server, 0).await.is_empty());
     assert!(!location.started());
 
-    memory.store(100, Ordering::SeqCst);
-    let updates = location.settled().await;
-    location.dispatch(step);
-    location
-        .project
-        .stop_and_wait(Some("drain".into()), None)
-        .await
-        .unwrap();
+    set_memory(&location, &memory, 100).await;
+    location.recover().await;
+    let updates = execution_requests(&location.server, 0).await;
+    assert_eq!(updates[0]["status"], "in_progress", "{updates:?}");
+    location.settled().await;
 
-    let statuses: Vec<_> = updates.iter().map(|update| &update["status"]).collect();
-    assert_eq!(statuses, ["in_progress", "completed"]);
-    let launches = std::fs::read_to_string(location.path("started")).unwrap();
-    assert_eq!(launches.lines().count(), 1);
+    location.dispatch(step);
+    location.handled().await;
+    location.recover().await;
+    let updates = execution_requests(&location.server, 0).await;
+    assert_eq!(statuses(&updates), ["in_progress", "completed"]);
+    assert_eq!(location.launches(), 1);
+    location.stop().await;
+}
+
+/// Without any new dispatch, one timer retries a waiting step after each
+/// interval, no matter how many recoveries ran in between.
+#[tokio::test]
+async fn a_waiting_step_is_retried_once_per_interval() {
+    let margin = Duration::from_millis(10);
+    let memory = Arc::new(AtomicU64::new(99));
+    let (measured, mut measurements) = tokio::sync::mpsc::unbounded_channel();
+    let location = Location::start_with(task(&["memory_mib:100"], true), |config| {
+        let memory = Arc::clone(&memory);
+        config.resources = Arc::new(ResourceMonitor::new(move |_| {
+            let amount = memory.load(Ordering::SeqCst);
+            let _ = measured.send(amount);
+            Ok([("memory_mib".to_owned(), amount)].into())
+        }));
+    })
+    .await;
+    location.dispatch(script_step(&location));
+    location.handled().await;
+    assert_eq!(measurements.recv().await, Some(99));
+
+    let clock = FrozenClock::start();
+    for _ in 0..3 {
+        location.recover().await;
+    }
+    // A slow machine may have measured again before the clock stopped.
+    while measurements.try_recv().is_ok() {}
+    let checks = requirements_reads(&location.server).await;
+
+    tokio::time::advance(RECOVERY_INTERVAL - margin).await;
+    location.handled().await;
+    assert_eq!(requirements_reads(&location.server).await, checks);
+
+    tokio::time::advance(2 * margin).await;
+    let retried = tokio::time::timeout(Duration::from_secs(10), measurements.recv()).await;
+    assert_eq!(retried.unwrap(), Some(99));
+    location.handled().await;
+    assert_eq!(requirements_reads(&location.server).await, checks + 1);
+    assert!(!location.started());
+
+    memory.store(100, Ordering::SeqCst);
+    tokio::time::advance(RECOVERY_INTERVAL + margin).await;
+    let retried = tokio::time::timeout(Duration::from_secs(10), measurements.recv()).await;
+    assert_eq!(retried.unwrap(), Some(100));
+    drop(clock);
+
+    let updates = location.settled().await;
+    assert_eq!(statuses(&updates), ["in_progress", "completed"]);
+    assert_eq!(location.launches(), 1);
+    location.stop().await;
 }
 
 #[tokio::test]
@@ -326,23 +394,47 @@ async fn a_waiting_step_can_be_cancelled_and_never_starts() {
     .await;
     let step = script_step(&location);
     location.dispatch(step.clone());
-    checked(&location, 1).await;
+    location.handled().await;
 
     let cancel = ProjectMessage::CancelStep {
         step_execution_id: step["id"].as_str().unwrap().into(),
         task_id: step["task_id"].as_str().unwrap().into(),
     };
     location.project.cast(cancel).unwrap();
-    memory.store(100, Ordering::SeqCst);
+    location.handled().await;
+    let checks = requirements_reads(&location.server).await;
+
+    set_memory(&location, &memory, 100).await;
     location.dispatch(step);
-    location
-        .project
-        .stop_and_wait(Some("drain".into()), None)
+    location.handled().await;
+    location.recover().await;
+
+    assert_eq!(requirements_reads(&location.server).await, checks);
+    assert!(execution_requests(&location.server, 0).await.is_empty());
+    assert!(!location.started());
+    location.stop().await;
+}
+
+/// Waits until no running step reserves the memory anymore. A step's result can
+/// arrive before its reservation ends.
+async fn wait_until_free(location: &Location, mib: u64) {
+    let limits = Default::default();
+    let freed = async {
+        loop {
+            let request = [("memory_mib".to_owned(), mib)].into();
+            let reserved = location
+                .resources
+                .reserve(request, location.root.path(), Some(&limits))
+                .await;
+            if reserved.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), freed)
         .await
         .unwrap();
-
-    assert_eq!(requirements_reads(&location.server).await, 1);
-    assert!(!location.started());
 }
 
 /// Two projects compete for memory that fits one step. The second starts when
@@ -372,11 +464,14 @@ async fn projects_share_one_machine() {
     wait_for_file(&first.path("started")).await;
 
     second.dispatch(script_step(&second));
-    checked(&second, 2).await;
+    second.handled().await;
+    second.recover().await;
     assert!(!second.started());
 
     std::fs::write(first.path("finish"), "").unwrap();
     assert_eq!(first.settled().await.last().unwrap()["status"], "completed");
+    wait_until_free(&second, 60).await;
+    second.recover().await;
     assert_eq!(
         second.settled().await.last().unwrap()["status"],
         "completed"
@@ -406,7 +501,7 @@ async fn a_waiting_step_survives_a_restart() {
     })
     .await;
     location.dispatch(script_step(&location));
-    checked(&location, 1).await;
+    location.handled().await;
     location
         .project
         .stop_and_wait(Some("restart".into()), None)
@@ -421,8 +516,7 @@ async fn a_waiting_step_survives_a_restart() {
     let updates = location.settled().await;
 
     assert_eq!(updates.last().unwrap()["status"], "completed");
-    let launches = std::fs::read_to_string(location.path("started")).unwrap();
-    assert_eq!(launches.lines().count(), 1);
+    assert_eq!(location.launches(), 1);
     project.stop(None);
     handle.await.unwrap();
 }

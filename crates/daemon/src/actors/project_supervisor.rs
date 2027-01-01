@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::join_all;
-use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
+use ractor::{Actor, ActorProcessingErr, ActorRef, MessagingErr, SupervisionEvent};
+use tokio::task::JoinHandle;
 use vertebrae_core::error::ServiceError;
 use vertebrae_core::execution_service::UpdateExecutionStatusParams;
 use vertebrae_core::models::ExecutionStatus;
@@ -39,6 +40,9 @@ pub(crate) use crate::step_dispatch::{
 };
 
 const STEP_EXECUTOR_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long after one recovery of unfinished receipts the next one starts.
+const RECOVERY_INTERVAL: Duration = Duration::from_secs(5);
 
 pub const VERBOSE_LOG_TARGET: &str = "daemon::verbose";
 pub const CHECKPOINT_RUN_STEP_PAYLOAD: &str = "run_step_payload";
@@ -102,6 +106,9 @@ pub enum ProjectMessage {
         native_session_id: String,
     },
     Shutdown,
+    /// Answers when every message sent before it has been handled.
+    #[cfg(test)]
+    Barrier(ractor::RpcReplyPort<()>),
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +260,8 @@ pub struct ProjectState {
     waiting: WaitingSteps,
     running_executors: HashMap<String, ActorRef<StepExecutorMessage>>,
     script_completions: HashMap<String, Arc<ScriptCompletion>>,
+    /// The only pending timer, however often recovery is requested.
+    next_recovery: Option<JoinHandle<Result<(), MessagingErr<ProjectMessage>>>>,
 }
 
 pub struct ProjectSupervisor;
@@ -287,6 +296,7 @@ impl Actor for ProjectSupervisor {
             waiting: WaitingSteps::default(),
             running_executors: HashMap::new(),
             script_completions: HashMap::new(),
+            next_recovery: None,
         })
     }
 
@@ -340,6 +350,8 @@ impl Actor for ProjectSupervisor {
                 apply_metadata_or_session_update(state, message);
             }
             ProjectMessage::Shutdown => myself.stop(Some("shutdown requested".to_string())),
+            #[cfg(test)]
+            ProjectMessage::Barrier(reply) => reply.send(())?,
         }
 
         if state.checkout.is_none()
@@ -464,6 +476,8 @@ fn apply_metadata_or_session_update(state: &mut ProjectState, msg: ProjectMessag
         | ProjectMessage::CancelStep { .. }
         | ProjectMessage::StepFinished { .. }
         | ProjectMessage::Shutdown => return,
+        #[cfg(test)]
+        ProjectMessage::Barrier(_) => return,
     };
     project_step(&mut state.model, event);
 }
@@ -546,7 +560,11 @@ impl ProjectSupervisor {
         for id in state.receipts.recovery.clone() {
             self.recover_receipt(myself, &id, state).await?;
         }
-        myself.send_after(Duration::from_secs(5), || ProjectMessage::RecoverReceipts);
+
+        let next = myself.send_after(RECOVERY_INTERVAL, || ProjectMessage::RecoverReceipts);
+        if let Some(previous) = state.next_recovery.replace(next) {
+            previous.abort();
+        }
         Ok(())
     }
     async fn handle_channel_event(
