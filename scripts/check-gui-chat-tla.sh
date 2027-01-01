@@ -30,7 +30,7 @@ conform() {
   everystate conform -json -config "$models/$model.cfg" -trace "$trace" "$models/$model.tla"
 }
 
-for model in GateResolve GateSync StreamFinal; do
+for model in GateResolve GateSync StreamFinal RunNavigation; do
   everystate -json -config "$models/$model.cfg" "$models/$model.tla"
 done
 
@@ -38,14 +38,17 @@ expect_violation GateResolve JoinPending ResolveReusesChat
 expect_violation GateResolve FenceEvents ClosedStaysClosed
 expect_violation GateSync LatestWins SettlesOnRun
 expect_violation StreamFinal KeepFirstFinal OneMessagePerItem
+expect_violation RunNavigation Replace Landed
+expect_violation RunNavigation Exact Selected
 
 rm -rf "$traces"
 (cd "$repo_root/crates/gui" && VTB_GUI_TRACES="$traces" bun run --bun test \
   src/hooks/gateResolve.conformance.test.ts \
   src/hooks/gateSync.conformance.test.ts \
-  src/chat/streamFinal.conformance.test.tsx)
+  src/chat/streamFinal.conformance.test.tsx \
+  src/components/ChatWindow/run/runNavigation.conformance.test.tsx)
 
-for model in GateResolve GateSync StreamFinal; do
+for model in GateResolve GateSync StreamFinal RunNavigation; do
   for trace in "$traces/$model"/*.jsonl; do
     echo "$model: $(basename "$trace")"
     conform "$model" "$trace"

@@ -1,4 +1,5 @@
 import type { ProjectScope } from "../bindings";
+import type { ReadingPosition, RunNavigation } from "./runNavigation";
 /**
  * The chat workspace: one ordered list of open chats (local chats and run
  * panes) shown as tabs, with the active chat at full width. Decision record
@@ -17,11 +18,11 @@ interface LocalChatPaneTarget {
   sessionId: string;
 }
 
-/** Request to scroll a run pane to a thread; `nonce` makes repeats distinct. */
-interface RunPaneScrollRequest {
-  threadId: string;
-  nonce: number;
-}
+/** Request to scroll a run pane to a thread, or back to where it was; `nonce` makes repeats distinct. */
+export type RunPaneScrollRequest = { nonce: number } & (
+  | { threadId: string; reading?: never }
+  | { reading: ReadingPosition; threadId?: never }
+);
 
 /**
  * A durable TaskRun rendered read-only in a workspace entry. Run entries own
@@ -35,6 +36,8 @@ export interface RunPaneTarget {
   /** Render only this subagent thread of the run instead of the whole run. */
   focusThreadId?: string | null;
   scrollRequest?: RunPaneScrollRequest | null;
+  /** Not saved with the workspace. */
+  navigation?: RunNavigation;
   sessionId?: never;
 }
 
@@ -107,6 +110,7 @@ export function paneTarget(pane: ChatPane): ChatPaneTarget {
         runId: pane.runId,
         focusThreadId: pane.focusThreadId ?? null,
         scrollRequest: pane.scrollRequest ?? null,
+        ...(pane.navigation ? { navigation: pane.navigation } : {}),
       }
     : { sessionId: pane.sessionId };
 }
@@ -211,6 +215,18 @@ export function retargetEntry(
   if (!entry) return layout;
   const retargeted = retargetPane(entry, target);
   return { order: layout.order.map((pane) => (pane.id === id ? retargeted : pane)), activeId: id };
+}
+
+/** Change what run entry `id` shows, in place. */
+export function updateRunEntry(
+  layout: ChatWorkspaceLayout,
+  id: string,
+  update: (pane: RunChatPane) => RunChatPane
+): ChatWorkspaceLayout {
+  return {
+    ...layout,
+    order: layout.order.map((pane) => (pane.id === id && isRunPane(pane) ? update(pane) : pane)),
+  };
 }
 
 /**

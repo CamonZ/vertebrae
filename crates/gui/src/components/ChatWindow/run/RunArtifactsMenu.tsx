@@ -24,7 +24,7 @@ export function RunArtifactsMenu({ runId, scope }: { runId: string; scope: Proje
     <OverflowMenu
       label={`Run artifacts, ${count}`}
       triggerTitle="Open a run artifact"
-      triggerClassName="run-artifacts-trigger"
+      triggerClassName="run-meta-trigger"
       trigger={
         <>
           {count}

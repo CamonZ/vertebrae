@@ -909,14 +909,38 @@ progress made while the GUI was closed appears once.
 `useRunHistory` reads a run's step executions and the child runs each one
 started, and `useStepEvidence` reads what one execution ran with: its rendered
 config and prompt, provider session, routing and artifact versions. Both take an
-`AutomatedConversation`, one of the two variants in `chat/conversation.ts`. No
-view uses them yet.
+`AutomatedConversation`, one of the two variants in `chat/conversation.ts`. The
+run pane's **Runs and steps** panel shows both.
 
 Sacrum records this when the step runs, so never fill a gap from the current
 workflow. Each evidence field is `recorded`, `not_applicable` to the step type
 or `not_recorded`. Every read covers all pages and replaces the previous one as
 a whole. Events and reconnects only start the next read, as the
 [RunHistory model](../crates/gui/src/query/model/README.md#runhistory) checks.
+
+##### Moving between runs and steps
+
+**Runs and steps** in a run pane floats over the transcript, which makes room for
+it in a wide pane. In a narrow one the panel covers the lower half. Opening a run
+from a ticket or a deep link opens the panel too. It lists the runs of the task,
+every visit to a step, the run that started this one and its child runs. Closing
+it, with Escape for instance, puts focus in the transcript.
+
+Choosing one moves the pane there. **Back** (⌘[) returns to the place before,
+with the same step selected, the row that was used focused and the transcript at
+the same message and offset. `chat/runNavigation.ts` holds the selected visit and
+this trail in the pane. They are not saved with the workspace.
+
+- Identify a visit by its execution ID. Step names repeat when a workflow loops.
+- A `ReadingPosition` names a visit and a message, never pixels from the top,
+  because older logs load above it and another run unmounts the transcript.
+- A jump loads older logs until the whole step is there. A new choice, or
+  scrolling by hand, drops a jump that is still loading.
+- A step without logs, such as a route, is selected without moving the
+  transcript.
+
+The [RunNavigation model](../crates/gui/src/chat/model/README.md#gate-chats-streamed-text-and-run-navigation)
+checks this against runs of the real pane.
 
 #### Work at other locations
 

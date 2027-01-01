@@ -20,6 +20,8 @@ export interface StepVisit {
 
 export interface RunHistory {
   run: TaskRun;
+  /** The run that started this one. */
+  parentRun: TaskRun | null;
   /** Every visit in order, including repeats, retries and steps without logs. */
   visits: StepVisit[];
   /** Child runs that name no visit of this run as their origin. */
@@ -45,6 +47,8 @@ export function projectRunHistory(
 
   return {
     run: tree.find((candidate) => candidate.id === run.id) ?? run,
+    parentRun:
+      tree.find((candidate) => candidate.id === run.parent_task_run_id) ?? null,
     visits: executions.map((execution) => ({
       execution,
       childRuns: children.filter(
@@ -70,20 +74,27 @@ function historyRead<T>(
     : { status: "failed", message, retry };
 }
 
-/** What a run did, kept current by realtime events and reloaded on reconnect. */
-export function useRunHistory({
-  scope,
-  runId,
-}: AutomatedConversation): HistoryRead<RunHistory> {
+/**
+ * What a run did, kept current by realtime events and reloaded on reconnect.
+ * Nothing is read while there is no conversation.
+ */
+export function useRunHistory(
+  conversation: AutomatedConversation | null
+): HistoryRead<RunHistory> {
   const executions = useQuery(
-    runExecutionsQueryOptions(scope, runId),
+    conversation
+      ? runExecutionsQueryOptions(conversation.scope, conversation.runId)
+      : { queryKey: queryKeys.runHistory.executions(null, ""), queryFn: skipToken },
     queryClient
   );
   const rootId = executions.data && rootRunId(executions.data.run);
   const tree = useQuery(
-    rootId
-      ? runTreeQueryOptions(scope, rootId)
-      : { queryKey: queryKeys.runHistory.tree(scope, ""), queryFn: skipToken },
+    conversation && rootId
+      ? runTreeQueryOptions(conversation.scope, rootId)
+      : {
+          queryKey: queryKeys.runHistory.tree(conversation?.scope ?? null, ""),
+          queryFn: skipToken,
+        },
     queryClient
   );
 
