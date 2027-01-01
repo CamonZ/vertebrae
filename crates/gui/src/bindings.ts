@@ -822,12 +822,6 @@ async getLocalFileRoots(projectRoot: string) : Promise<Result<string[], CommandE
     return await localServerRpcResult("get_local_file_roots", { project_root: projectRoot }) as Promise<Result<string[], CommandError>>;
 },
 /**
- * Read a recorded turn's file without applying anything to the working directory.
- */
-async readChatHistoryFile(sessionId: string, turnId: string, path: string) : Promise<Result<HistoryRead, CommandError>> {
-    return await localServerRpcResult("read_chat_history_file", { session_id: sessionId, turn_id: turnId, path: path }) as Promise<Result<HistoryRead, CommandError>>;
-},
-/**
  * A metadata-only availability check for editor actions.
  */
 async worktreeFileExists(worktreePath: string, path: string) : Promise<Result<boolean, CommandError>> {
@@ -1950,10 +1944,6 @@ nth: number;
  * How far down the chunk the line is.
  */
 offset: number }
-/**
- * A durable annotation can describe a tool, an association, or a turn.
- */
-export type AnnotationSubject = { kind: "association"; id: string } | { kind: "turn"; id: string }
 /**
  * An answer: its items, the provider and, when incomplete, why.
  */
@@ -3240,9 +3230,6 @@ export type GithubUnplaceableReason =
  * The file is not readable text (binary, too large, or a Git failure).
  */
 "unreadable"
-export type HistoryFailure = { kind: HistoryFailureKind; message: string; retryable: boolean }
-export type HistoryFailureKind = "not_captured" | "capture_unavailable" | "unsupported" | "invalid_path" | "storage"
-export type HistoryRead = FileBody | { error: HistoryFailure }
 /**
  * Config of a `human_input` step. On a waiting execution `question` is
  * already rendered (`role` is never rendered); attaching an artifact named
@@ -3445,7 +3432,7 @@ export type LocalBackendUpdateRelease = { channel: string; version: string; buil
 export type LocalBackendUpdateResult = { channel: string; version: string; build: string; image_ref: string; generated_at: string | null }
 export type LocalBackendUpdateStatus = { management: string; configured: boolean; channel: string | null; current_version: string | null; current_build: string | null; current_image_ref: string | null; current_generated_at: string | null; latest: LocalBackendUpdateRelease | null; available: boolean; adoption_message: string | null; diagnostic: LocalBackendUpdateDiagnostic | null }
 export type LocalChatActivityStatus = "idle" | "working"
-export type LocalChatAnnotation = { session_id: string; tool_id: string; subject?: AnnotationSubject | null; kind: string; payload: JsonValue;
+export type LocalChatAnnotation = { session_id: string; tool_id: string; kind: string; payload: JsonValue;
 /**
  * RFC 3339 timestamp of when Vertebrae recorded the entry.
  */
@@ -4051,7 +4038,11 @@ export type ReviewAnchorRequest = { worktree: string; threadId: string; location
  * selection box's "Include thread" chips).
  */
 links?: ReviewThreadLink[] }
-export type ReviewAnchorSource = { kind: "worktree"; commit: string | null } | { kind: "full_file"; turn: ReviewAnchorTurn | null } | { kind: "tool_call"; chatId: string; toolUseId: string }
+export type ReviewAnchorSource = { kind: "worktree"; commit: string | null } |
+/**
+ * The whole file as it is in the worktree now.
+ */
+{ kind: "full_file" } | { kind: "tool_call"; chatId: string; toolUseId: string }
 /**
  * What a discussion is about: code the user selected (checked against what
  * is captured), a scored code entity anchored on the lines of it the diff
@@ -4060,7 +4051,6 @@ export type ReviewAnchorSource = { kind: "worktree"; commit: string | null } | {
  * sent.
  */
 export type ReviewAnchorSubject = { kind: "selection"; selectedText: string } | { kind: "code_entity"; selectedText: string; entity: ReviewCodeEntity } | { kind: "github_thread"; githubThreadId: string }
-export type ReviewAnchorTurn = { sessionId: string; turnId: string }
 export type ReviewBranch = { name: string;
 /**
  * The remote it is on; none for a local branch.

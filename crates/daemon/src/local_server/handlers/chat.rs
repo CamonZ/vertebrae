@@ -14,7 +14,6 @@ use vertebrae_chat_runtime::account_catalog::{
 };
 use vertebrae_chat_runtime::acp_transcript;
 use vertebrae_chat_runtime::annotations::{LocalChatAnnotation, validate_session_id};
-use vertebrae_chat_runtime::file_history;
 use vertebrae_chat_runtime::gate::LocalChatGateBinding;
 use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
 use vertebrae_chat_runtime::replay::{self, LoadLocalChatSessionReplayInput};
@@ -416,21 +415,6 @@ pub(super) async fn infer_title(
     Ok(LocalServerResult::InferredSessionTitle(output))
 }
 
-pub(super) async fn read_history_file(
-    state: &LocalServerState,
-    session_id: String,
-    turn_id: String,
-    path: String,
-) -> Result<LocalServerResult, ApiError> {
-    let store = require_annotation_store(state)?;
-    let result = tokio::task::spawn_blocking(move || {
-        file_history::read_for_view(&store, &session_id, &turn_id, &path)
-    })
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(LocalServerResult::HistoryRead(result))
-}
-
 #[derive(Default)]
 struct LocalChatSessionIndex {
     sessions: Vec<LocalChatSessionIndexEntry>,
@@ -784,13 +768,9 @@ pub(super) async fn discover_child_sessions(
 }
 
 pub(super) async fn load_session_replay(
-    state: &LocalServerState,
     input: LoadLocalChatSessionReplayInput,
 ) -> Result<LocalServerResult, ApiError> {
-    let store = require_annotation_store(state)?;
-    let output = replay::load(&store, input)
-        .await
-        .map_err(ApiError::internal)?;
+    let output = replay::load(input).await.map_err(ApiError::internal)?;
     Ok(LocalServerResult::LocalChatSessionReplay(output))
 }
 

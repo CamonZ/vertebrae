@@ -43,17 +43,9 @@ pub(crate) enum RecorderEvent {
         parent_tool_id: Option<String>,
     },
     TurnStarted,
-    TurnIdentity {
-        turn_id: String,
-    },
-    Reply {
-        turn_id: String,
-        key: String,
-    },
-    TurnEnded,
-    TurnCheckpoint {
-        turn_id: String,
-        completion: Option<tokio::sync::oneshot::Sender<()>>,
+    /// A turn's ID admits only the first of its terminal events.
+    TurnEnded {
+        turn_id: Option<String>,
     },
 }
 
@@ -102,7 +94,7 @@ pub(crate) enum Phase {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Progress {
     pub(crate) phase: Phase,
-    /// How many idle baselines and turn checkpoints were read.
+    /// How many idle baselines were read.
     pub(crate) checkpoints: usize,
     /// The baseline last read between tools.
     pub(crate) idle: Option<Arc<Snapshot>>,
@@ -163,10 +155,6 @@ impl RecorderGate {
 
     pub(super) fn start_pending(&self) -> bool {
         self.pending_starts.load(Ordering::Acquire) > 0
-    }
-
-    pub(crate) fn can_publish_history(&self) -> bool {
-        self.is_active() && !self.start_pending()
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -330,33 +318,9 @@ struct RunState {
     checkpoint: Option<Arc<Snapshot>>,
     windows: Windows,
     in_turn: bool,
-    history: Option<crate::file_history::HistoryRecorder>,
 }
 
 impl Recorder {
-    async fn start_history(
-        &self,
-        snapshot: Option<Arc<Snapshot>>,
-    ) -> Option<crate::file_history::HistoryRecorder> {
-        let session = self.chat_session_id.clone();
-        let worktree = self.worktree.clone();
-        let store = self.store.clone();
-        let limits = self.config.limits;
-        let gate = self.gate.clone();
-        tokio::task::spawn_blocking(move || {
-            crate::file_history::HistoryRecorder::start_active(crate::file_history::HistoryStart {
-                session: &session,
-                worktree: &worktree,
-                store: &store,
-                snapshot: snapshot.as_deref(),
-                limits: &limits,
-                gate: Some(&gate),
-            })
-        })
-        .await
-        .ok()
-    }
-
     pub(crate) async fn run(self, events: mpsc::Receiver<RecorderEvent>) {
         let changed = Arc::new(Notify::new());
         let signal = changed.clone();
@@ -385,7 +349,6 @@ impl Recorder {
         registration: impl Future<Output = Result<W, String>>,
     ) -> Option<W> {
         let idle = self.snapshot().await.map(Arc::new).ok();
-        let history = self.start_history(idle.clone()).await;
         tokio::pin!(registration);
         let mut subscription = None;
         let mut state = RunState {
@@ -393,7 +356,6 @@ impl Recorder {
             checkpoint: None,
             windows: Windows::default(),
             in_turn: true,
-            history,
         };
 
         loop {
@@ -496,23 +458,8 @@ impl Recorder {
             RecorderEvent::Child { parent_tool_id } => {
                 state.windows.child(parent_tool_id.as_deref());
             }
-            RecorderEvent::Reply { turn_id, key } => {
-                if let Some(history) = &state.history {
-                    history.record_reply(&turn_id, key);
-                }
-            }
-            RecorderEvent::TurnStarted => self.handle_turn_started(state, None).await,
-            RecorderEvent::TurnIdentity { turn_id } => {
-                self.handle_turn_started(state, Some(turn_id)).await;
-            }
-            RecorderEvent::TurnEnded => self.handle_turn_ended(state, None, None).await,
-            RecorderEvent::TurnCheckpoint {
-                turn_id,
-                completion,
-            } => {
-                self.handle_turn_ended(state, Some(turn_id), completion)
-                    .await;
-            }
+            RecorderEvent::TurnStarted => self.handle_turn_started(state).await,
+            RecorderEvent::TurnEnded { .. } => self.handle_turn_ended(state).await,
         }
     }
 
@@ -603,88 +550,19 @@ impl Recorder {
         }
     }
 
-    async fn handle_turn_started(&self, state: &mut RunState, turn_id: Option<String>) {
-        if let (Some(turn_id), Some(history)) = (turn_id, state.history.as_ref()) {
-            let history = history.clone();
-            let store = self.store.clone();
-            let gate = self.gate.clone();
-            if let Err(error) = tokio::task::spawn_blocking(move || {
-                history.record_origin_checked(&turn_id, &store, || gate.is_active())
-            })
-            .await
-            {
-                log::warn!("[CHAT_HISTORY] origin task failed: {error}");
-            }
-        }
+    async fn handle_turn_started(&self, state: &mut RunState) {
         state.in_turn = true;
         if state.windows.is_empty() {
             state.idle = self.snapshot().await.map(Arc::new).ok();
         }
     }
 
-    async fn handle_turn_ended(
-        &self,
-        state: &mut RunState,
-        history_turn: Option<String>,
-        completion: Option<tokio::sync::oneshot::Sender<()>>,
-    ) {
-        if let (Some(turn), Some(history)) = (history_turn.as_ref(), state.history.as_ref()) {
-            if history.contains_turn(turn, &self.store) {
-                let _ = completion.map(|tx| tx.send(()));
-                return;
-            }
-        }
+    async fn handle_turn_ended(&self, state: &mut RunState) {
         let dropped = state.windows.end_turn();
         log::info!("[WORKTREE_DELTA] turn ended; dropped open windows {dropped:?}");
         state.checkpoint = None;
         state.in_turn = false;
         state.idle = self.snapshot().await.map(Arc::new).ok();
-        let mut historical = state.idle.clone();
-        if history_turn.is_some() && !self.gate.start_pending() {
-            let verified = self.snapshot().await.map(Arc::new).ok();
-            if !state
-                .idle
-                .as_ref()
-                .zip(verified.as_ref())
-                .is_some_and(|(a, b)| a.agrees_with(b))
-            {
-                historical = None;
-            }
-        }
-        if let (Some(turn_id), Some(history)) = (history_turn, state.history.as_ref()) {
-            self.capture_turn_history(history, turn_id, historical, completion)
-                .await;
-        }
-        if !dropped.is_empty() {
-            log::debug!("[WORKTREE_DELTA] dropped windows {dropped:?} still open at turn end");
-        }
-    }
-
-    async fn capture_turn_history(
-        &self,
-        history: &crate::file_history::HistoryRecorder,
-        turn_id: String,
-        historical: Option<Arc<Snapshot>>,
-        completion: Option<tokio::sync::oneshot::Sender<()>>,
-    ) {
-        let closed = |tx: &Option<tokio::sync::oneshot::Sender<()>>| {
-            tx.as_ref()
-                .is_some_and(tokio::sync::oneshot::Sender::is_closed)
-        };
-        let snapshot = (!self.gate.start_pending() && !closed(&completion))
-            .then_some(historical)
-            .flatten();
-        let (history, store, gate) = (history.clone(), self.store.clone(), self.gate.clone());
-        if let Err(error) = tokio::task::spawn_blocking(move || {
-            history.capture_checked(&turn_id, &store, snapshot.as_deref(), || {
-                gate.can_publish_history() && !closed(&completion)
-            });
-            let _ = completion.map(|tx| tx.send(()));
-        })
-        .await
-        {
-            log::warn!("[CHAT_HISTORY] capture task failed: {error}");
-        }
     }
 
     async fn refresh_idle(&self, idle: &mut Option<Arc<Snapshot>>) {

@@ -25,7 +25,6 @@ use vertebrae_chat_runtime::events::{
     LocalChatToolResultEvent, LocalChatTurnStartedEvent, PermissionDismissedEvent,
     PermissionRequestEvent,
 };
-use vertebrae_chat_runtime::file_history::HistoryRead;
 use vertebrae_chat_runtime::gate::{GateDraft, LocalChatGateBinding};
 use vertebrae_chat_runtime::harnesses::acp::RecoveredAcpMessage;
 use vertebrae_chat_runtime::permissions::LocalPermissionDecision;
@@ -1265,11 +1264,6 @@ pub enum LocalServerRequest {
     InferLocalChatSessionTitle {
         input: InferLocalChatSessionTitleInput,
     },
-    ReadChatHistoryFile {
-        session_id: String,
-        turn_id: String,
-        path: String,
-    },
     LoadLocalChatSessionIndex,
     RecoverLocalChatSessionIndex,
     SaveLocalChatSessionIndex {
@@ -1736,7 +1730,6 @@ pub enum LocalServerResult {
     QueueView(QueueView),
     TurnAccepted(Accepted),
     InferredSessionTitle(InferLocalChatSessionTitleOutput),
-    HistoryRead(HistoryRead),
     LocalChatSessionIndex(Vec<LocalChatSessionIndexEntry>),
     ChatWorkspaceSnapshot(Option<PersistedChatWorkspaceSnapshot>),
     ChatWorkspaceSaveOutcome(ChatWorkspaceSaveOutcome),
@@ -1999,7 +1992,6 @@ fn register_chat_rpc_types(types: &mut specta::TypeCollection) {
     types.register::<Accepted>();
     types.register::<InferLocalChatSessionTitleInput>();
     types.register::<InferLocalChatSessionTitleOutput>();
-    types.register::<HistoryRead>();
     types.register::<LocalChatSessionIndexEntry>();
     types.register::<SaveLocalChatSessionIndexInput>();
     types.register::<PersistedProjectScope>();

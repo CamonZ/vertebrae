@@ -514,9 +514,6 @@ async function styleCheck() {
         codeInEntityLink: pane.querySelector(
           '.evprose [data-testid="vtb-entity-link"] code'
         ),
-        fileReference: pane.querySelector(
-          '[data-testid="local-file-reference-link"]'
-        ),
       };
       const plainLink = [
         ...pane.querySelectorAll('.evprose [data-testid="external-url-link"]'),

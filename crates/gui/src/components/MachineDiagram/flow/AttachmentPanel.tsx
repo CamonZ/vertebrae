@@ -1,6 +1,5 @@
 import { useContext } from "react";
 import { EvidenceNavigationContext } from "../../shared/EvidenceNavigationContext";
-import { ReferenceContext } from "../../shared/markdownReferenceContext";
 import { useAttachmentRenderers } from "./attachmentRenderers";
 import type { AttachmentSpec } from "./spec";
 
@@ -13,20 +12,7 @@ export function AttachmentPanel({
   label?: string;
 }) {
   const attachmentRenderers = useAttachmentRenderers();
-  const navigate = useContext(EvidenceNavigationContext);
-  const { sessionId, turnId, assignedRoot } = useContext(ReferenceContext);
-  const openSource: typeof navigate =
-    navigate &&
-    ((location) => {
-      if (sessionId && turnId) {
-        navigate(location, {
-          root: assignedRoot,
-          history: { sessionId, turnId },
-        });
-      } else {
-        navigate(location);
-      }
-    });
+  const openSource = useContext(EvidenceNavigationContext);
   if (!attachments.length) return null;
   return (
     <ul

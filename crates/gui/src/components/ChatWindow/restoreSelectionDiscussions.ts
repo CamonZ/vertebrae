@@ -83,30 +83,10 @@ export async function readSavedDiscussion(
   const { threadId, payload } = thread;
   if (payload.parentChatId !== scope.parentChatId) return null;
   let fullFile: FullFileSource | undefined;
-  const prefix = "full-file:";
-  if (
-    payload.homeKind === "worktree" &&
-    payload.originRef?.startsWith(prefix)
-  ) {
-    if (!thread.checkoutPath) return null;
-    const identity: unknown = JSON.parse(
-      payload.originRef.slice(prefix.length)
-    );
-    if (identity === null) {
-      fullFile = { checkout: thread.checkoutPath, turn: null };
-    } else if (
-      Array.isArray(identity) &&
-      identity.length === 2 &&
-      identity[0] === scope.parentChatId &&
-      typeof identity[1] === "string"
-    ) {
-      fullFile = {
-        checkout: thread.checkoutPath,
-        turn: { sessionId: scope.parentChatId, turnId: identity[1] },
-      };
-    } else {
-      return null;
-    }
+  if (payload.homeKind === "worktree" && payload.originRef?.startsWith("full-file:")) {
+    // Any other origin is a retired discussion on a turn's recorded text.
+    if (payload.originRef !== "full-file:null" || !thread.checkoutPath) return null;
+    fullFile = { checkout: thread.checkoutPath };
     scope = { ...scope, worktreePath: fullFile.checkout };
   }
   if (

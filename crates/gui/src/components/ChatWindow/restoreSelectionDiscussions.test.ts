@@ -60,10 +60,26 @@ it("restores a linked discussion at its own lines, with its links", () => {
     const status = tc.draw(gs.sampledFrom(["open", "outdated"] as const));
     const row = thread("saved", "RIGHT");
     const [restored] = placeDiscussions(
-      [{ thread: { ...row, checkoutPath: "/checkout", payload: { ...row.payload, originRef, status, links } }, home: { kind: "worktree" } as const, ...(originRef && { fullFile: { checkout: "/checkout", turn: null } }), sessionId: null, code: "after" }]
+      [{ thread: { ...row, checkoutPath: "/checkout", payload: { ...row.payload, originRef, status, links } }, home: { kind: "worktree" } as const, ...(originRef && { fullFile: { checkout: "/checkout" } }), sessionId: null, code: "after" }]
     );
     expect(required(restored).links).toEqual((links ?? []).map((l) => ({ commentId: null, ...l })));
     expect(savedLinks({ links })).toEqual(required(restored).links);
     expect(required(restored).status.kind).toBe(status === "outdated" ? "outdated" : originRef ? "inline" : "detached");
   }, { testCases: 100 });
+});
+
+it("restores a discussion on a current file, and none on a turn's recorded text", async () => {
+  const read = vi.spyOn(commands, "readReviewAnchor").mockReset().mockResolvedValue({ status: "ok", data: "code\n" });
+  const saved = (originRef: string) => {
+    const row = thread("saved", "RIGHT");
+    const scope = { worktreePath: "/checkout", parentChatId: "main" };
+    return readSavedDiscussion({ ...row, checkoutPath: "/main", payload: { ...row.payload, originRef } }, scope, [], new Map());
+  };
+
+  for (const retired of ['full-file:["main","turn-1"]', 'full-file:["other","turn-1"]', "full-file:{broken"]) {
+    expect(await saved(retired)).toBeNull();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(await saved("full-file:null")).toMatchObject({ fullFile: { checkout: "/main" }, code: "code" });
+  read.mockRestore();
 });

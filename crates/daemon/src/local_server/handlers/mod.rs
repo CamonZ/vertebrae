@@ -422,11 +422,6 @@ async fn dispatch_inner(
         LocalServerRequest::InferLocalChatSessionTitle { input } => {
             chat::infer_title(state, input).await
         }
-        LocalServerRequest::ReadChatHistoryFile {
-            session_id,
-            turn_id,
-            path,
-        } => chat::read_history_file(state, session_id, turn_id, path).await,
         LocalServerRequest::LoadLocalChatSessionIndex => chat::load_session_index(state).await,
         LocalServerRequest::RecoverLocalChatSessionIndex => {
             chat::recover_session_index(state).await
@@ -462,7 +457,7 @@ async fn dispatch_inner(
             chat::discover_child_sessions(input).await
         }
         LocalServerRequest::LoadLocalChatSessionReplay { input } => {
-            chat::load_session_replay(state, input).await
+            chat::load_session_replay(input).await
         }
         LocalServerRequest::ResolvePermissionRequest {
             request_id,

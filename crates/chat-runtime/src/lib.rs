@@ -25,7 +25,6 @@ pub mod catalog_sync;
 pub mod catalog_sync_core;
 pub mod client;
 pub mod events;
-pub mod file_history;
 pub mod gate;
 pub mod harness;
 pub mod harnesses;
@@ -54,7 +53,7 @@ pub mod worktree_watch;
 /// native additive developer/system instruction mechanism.
 pub const CHAT_REFERENCE_INSTRUCTIONS: &str = r#"When referring to Vertebrae entities—tasks, tickets, epics, workflows, steps, or artifacts—use Markdown links with typed vtb:// URIs: [label](vtb://epic/<id>), [label](vtb://ticket/<id>), [label](vtb://task/<id>), [label](vtb://step/<id>), [label](vtb://workflow/<id>), [label](vtb://artifact/<id>). For statechart artifacts, use the XState v5 JSON machine configuration documented in the agent-context Statechart artifacts guide, including its presentation metadata and save/attach commands. Use the exact entity IDs available in context and do not invent IDs.
 
-When referring to local files, use Markdown links: [readable label](exact file path). For the conversation's associated worktree use the complete repository-relative destination; for the project's main checkout use an absolute destination including its exact root. Other worktrees are outside the navigable file-reference scope. Links belong to the completed turn's recorded state; viewing the latest file is a separate user action. An incidental branch mention must not change a relative destination's checkout. Labels may be shortened, but destinations must not be shortened to a basename unless the file is at the repository root. Use only paths verified in context or tools; do not invent destinations or worktree roots. Wrap destinations containing spaces in angle brackets. Preserve supported line/column anchors such as :12:3 or #L12C3. Legacy inline-code references remain supported."#;
+When you discuss a function, type, property or other code that you have located, link it to its source with a Markdown link whose label is a short description or the symbol: [parses the header](src/http/parse.rs:42), [`Parser::next`](src/http/parse.rs:88). Link files the same way. Only these explicit links open; inline code such as `src/http/parse.rs` stays plain text. Use the complete path relative to the repository root, or an absolute path inside the conversation's worktree or the project's main checkout; never only the file name, unless the file is at the root. A relative path opens the current file in the conversation's worktree, or in the main checkout when the worktree does not have it. Other worktrees cannot be opened. Link only files that you have verified in context or with tools, at a line that you have checked; do not invent paths, lines or worktree roots. Write the location as :12, :12:3, :12-20 or #L12C3, and wrap a destination that contains spaces in angle brackets."#;
 
 /// Developer instructions every new local chat session starts with: the
 /// shared rendering contract plus the agent-context root index, whose links

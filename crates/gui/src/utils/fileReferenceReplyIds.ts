@@ -12,18 +12,3 @@ export function withFileReferenceReplyIds(messages: readonly ChatMessage[]): Cha
       : { ...message, referenceReplyId: message.itemId ?? `legacy:${identity}:${String(ordinal)}` };
   });
 }
-
-const turnIndexes = new WeakMap<readonly ChatMessage[], ReadonlyMap<string, string>>();
-
-export function fileReferenceReplyTurns(messages: readonly ChatMessage[]): ReadonlyMap<string, string> {
-  const previous = turnIndexes.get(messages);
-  if (previous) return previous;
-  const index = new Map<string, string>();
-  for (const message of withFileReferenceReplyIds(messages)) {
-    if (message.kind !== "assistant" || !message.turnId) continue;
-    if (message.itemId) index.set(message.itemId, message.turnId);
-    if (message.referenceReplyId) index.set(message.referenceReplyId, message.turnId);
-  }
-  turnIndexes.set(messages, index);
-  return index;
-}

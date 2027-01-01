@@ -232,6 +232,7 @@ impl LocalHost {
             Ok(data_dir.join("local-chat-annotations")),
             annotation_sink,
         );
+        retire_turn_history(annotation_store.clone(), store.clone());
         let manager = LocalChatSessionManager::new()
             .with_annotation_store(annotation_store)
             .with_store(store.clone());
@@ -320,8 +321,7 @@ impl LocalHost {
     /// Reads for other machines, if booted with a local SQLite store.
     pub fn workspace_reader(&self) -> Option<Arc<WorkspaceReader>> {
         let store = self.store.clone()?;
-        let annotations = self.manager.annotation_store()?.clone();
-        Some(Arc::new(WorkspaceReader::new(store, annotations)))
+        Some(Arc::new(WorkspaceReader::new(store)))
     }
 
     /// The integration branches that all of this daemon fetches through.
@@ -494,6 +494,18 @@ impl DaemonHost {
     }
 }
 
+/// Remove what the retired per-turn file history left, without delaying the start.
+fn retire_turn_history(annotations: LocalChatAnnotationStore, store: LocalChatStore) {
+    std::thread::spawn(move || {
+        if let Err(error) = annotations.retire_turn_history() {
+            tracing::warn!(%error, "Could not remove the retired turn history");
+        }
+        if let Err(error) = store.delete_retired_annotations() {
+            tracing::warn!(%error, "Could not remove the imported turn history");
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,104 +592,57 @@ mod tests {
     }
 
     #[test]
-    fn local_host_in_data_dir_isolates_stores_and_reads_worktree_history() {
+    fn local_host_in_data_dir_isolates_stores_and_removes_retired_turn_history() {
         let temp_dir = tempfile::tempdir().expect("tempdir");
+        let annotations_dir = temp_dir.path().join("local-chat-annotations");
+        std::fs::create_dir_all(&annotations_dir).expect("annotations dir");
+        let log = annotations_dir.join("chat-1.jsonl");
+        let entry = |kind: &str| {
+            serde_json::json!({
+                "session_id": "chat-1",
+                "tool_id": "tool-1",
+                "kind": kind,
+                "payload": {},
+                "recorded_at": "2026-12-23T00:00:00Z",
+            })
+        };
+        std::fs::write(
+            &log,
+            format!(
+                "{}\n{}\n",
+                entry("worktree_delta"),
+                entry("worktree_history")
+            ),
+        )
+        .expect("legacy log");
+
         let host = LocalHost::in_data_dir(temp_dir.path()).expect("boot");
-        assert!(
-            host.manager().has_annotation_store(),
-            "LocalHost::in_data_dir() must attach LocalChatAnnotationStore so worktree_delta and file-history recording stay active"
-        );
-        assert!(
-            host.manager().has_store(),
-            "LocalHost::in_data_dir() must attach LocalChatStore so daemon-hosted sessions persist state"
-        );
-        assert!(
-            host.intelligence().is_some(),
-            "LocalHost::in_data_dir() must attach ChatIntelligenceSubscriber onto the daemon event stream"
-        );
-        assert!(
-            temp_dir.path().join(LOCAL_CHAT_DB_FILENAME).exists(),
-            "local-chat.db must be created inside data_dir"
-        );
 
-        let repo_dir = tempfile::tempdir().expect("repo tempdir");
-        let mut git_cmd = std::process::Command::new("git");
-        for var in [
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_COMMON_DIR",
-            "GIT_CONFIG",
-            "GIT_CONFIG_COUNT",
-            "GIT_CONFIG_PARAMETERS",
-            "GIT_DIR",
-            "GIT_GRAFT_FILE",
-            "GIT_IMPLICIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_NO_REPLACE_OBJECTS",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_PREFIX",
-            "GIT_REPLACE_REF_BASE",
-            "GIT_SHALLOW_FILE",
-            "GIT_WORK_TREE",
-        ] {
-            git_cmd.env_remove(var);
-        }
-        let git_status = git_cmd
-            .args(["init", "-q"])
-            .current_dir(repo_dir.path())
-            .status()
-            .expect("git init");
-        assert!(git_status.success(), "git init must succeed");
-
+        assert!(host.manager().has_store());
+        assert!(host.intelligence().is_some());
+        assert!(temp_dir.path().join(LOCAL_CHAT_DB_FILENAME).exists());
         let store = host
             .manager()
             .annotation_store()
-            .expect("annotation store attached");
-        let annotation = vertebrae_chat_runtime::LocalChatAnnotation {
-            session_id: "sess-history-1".to_string(),
-            tool_id: String::new(),
-            subject: Some(
-                vertebrae_chat_runtime::annotations::AnnotationSubject::Turn("turn-1".to_string()),
-            ),
-            kind: "worktree_history".to_string(),
-            payload: serde_json::json!({
-                "version": 1,
-                "epoch": "epoch-1",
-                "repository": repo_dir.path(),
-                "worktree": repo_dir.path(),
-                "base_head": null,
-                "state": "ready",
-                "patch": "diff --git a/src/lib.rs b/src/lib.rs\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/src/lib.rs\n@@ -0,0 +1 @@\n+fn hello() {}\n",
-                "files": [{
-                    "path": "src/lib.rs",
-                    "status": "added"
-                }]
-            }),
-            recorded_at: "2026-12-23T00:00:00Z".to_string(),
-        };
-        store
-            .append(annotation)
-            .expect("append worktree_history annotation");
+            .expect("LocalHost::in_data_dir() must record tool changes");
+        let kinds: Vec<_> = store
+            .load("chat-1")
+            .expect("load annotations")
+            .into_iter()
+            .map(|annotation| annotation.kind)
+            .collect();
+        assert_eq!(kinds, ["worktree_delta"]);
 
-        let annotations_dir = temp_dir.path().join("local-chat-annotations");
-        assert!(
-            annotations_dir.exists(),
-            "local-chat-annotations must be rooted inside data_dir"
-        );
-
-        match vertebrae_chat_runtime::file_history::read_for_view(
-            store,
-            "sess-history-1",
-            "turn-1",
-            "src/lib.rs",
-        ) {
-            vertebrae_chat_runtime::file_history::HistoryRead::File(
-                vertebrae_worktree_changes::files::FileBody::Text { contents, .. },
-            ) => {
-                assert_eq!(contents, "fn hello() {}\n");
-            }
-            other => {
-                panic!("expected readable worktree_history text file, got: {other:?}");
-            }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::fs::read_to_string(&log)
+            .expect("session log")
+            .contains("worktree_history")
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the retired history was not removed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 
@@ -718,7 +683,6 @@ mod tests {
             .append(LocalChatAnnotation {
                 session_id: "sess-live-1".to_string(),
                 tool_id: "tool-1".to_string(),
-                subject: None,
                 kind: "worktree_delta".to_string(),
                 payload: serde_json::json!({ "files": ["src/main.rs"] }),
                 recorded_at: "2026-12-23T00:00:00Z".to_string(),

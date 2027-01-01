@@ -89,7 +89,7 @@ function isGithubThread(comment: SentDiffComment): boolean {
 }
 
 function DiffCommentCard({ comment }: { comment: SentDiffComment }) {
-  const navigate = useContext(FileReferenceNavigationContext);
+  const files = useContext(FileReferenceNavigationContext);
   const location = `${comment.path}${lineRangeSuffix(comment)}`;
   const github = isGithubThread(comment);
   return (
@@ -100,11 +100,11 @@ function DiffCommentCard({ comment }: { comment: SentDiffComment }) {
       <button
         type="button"
         className="vtb-comment-meta sent-comment-anchor"
-        disabled={!navigate}
+        disabled={!files}
         aria-label={`Comment ${String(comment.number)}: ${github ? `${comment.home}, ` : ""}open ${location} (${comment.side})`}
         title={`Open ${location}`}
         onClick={() =>
-          navigate?.({
+          files?.open({
             root: null,
             path: comment.path,
             line: comment.startLine,

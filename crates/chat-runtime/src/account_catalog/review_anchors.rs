@@ -7,10 +7,7 @@ use vertebrae_review_engine::review_anchors::{
 };
 use vertebrae_worktree_changes::files as worktree_files;
 
-use crate::{
-    annotations::{LocalChatAnnotation, LocalChatAnnotationStore},
-    file_history::{self, HistoryRead},
-};
+use crate::annotations::{LocalChatAnnotation, LocalChatAnnotationStore};
 
 pub use vertebrae_review_engine::review_anchors::ReviewLineRange;
 pub use vertebrae_review_engine::review_threads::{
@@ -54,21 +51,6 @@ fn content(
     location: &ReviewAnchorLocation,
     annotations: &LocalChatAnnotationStore,
 ) -> Result<Option<Vec<u8>>, ReviewAnchorError> {
-    if let ReviewAnchorSource::FullFile { turn: Some(turn) } = &location.source {
-        let checkout = repo.workdir().ok_or(ReviewAnchorError::NotRepository)?;
-        return if let HistoryRead::File(worktree_files::FileBody::Text { contents, .. }) =
-            file_history::read_for_checkout(
-                annotations,
-                &turn.session_id,
-                &turn.turn_id,
-                &location.path,
-                Some(checkout),
-            ) {
-            Ok(Some(contents.into_bytes()))
-        } else {
-            Err(ReviewAnchorError::ContentUnavailable)
-        };
-    }
     let ReviewAnchorSource::ToolCall {
         chat_id,
         tool_use_id,
@@ -97,7 +79,7 @@ fn worktree_content(
     head: Oid,
     location: &ReviewAnchorLocation,
 ) -> Result<Option<Vec<u8>>, ReviewAnchorError> {
-    if matches!(location.source, ReviewAnchorSource::FullFile { turn: None }) {
+    if matches!(location.source, ReviewAnchorSource::FullFile {}) {
         let root = repo.workdir().ok_or(ReviewAnchorError::NotRepository)?;
         return match worktree_files::read_file(root, &location.path)
             .map_err(|_| ReviewAnchorError::ContentUnavailable)?
@@ -114,7 +96,7 @@ fn worktree_content(
     let relative =
         worktree_files::relative(&location.path).map_err(|_| ReviewAnchorError::InvalidPath)?;
     match &location.source {
-        ReviewAnchorSource::ToolCall { .. } | ReviewAnchorSource::FullFile { .. } => {
+        ReviewAnchorSource::ToolCall { .. } | ReviewAnchorSource::FullFile {} => {
             Err(ReviewAnchorError::ContentUnavailable)
         }
         ReviewAnchorSource::Worktree { commit: None }
@@ -230,14 +212,10 @@ pub async fn capture_review_anchor(
 ) -> Result<(CapturedReviewAnchor, CatalogSideEffects), ReviewAnchorError> {
     let parent = request.parent.ok_or(ReviewAnchorError::ParentUnavailable)?;
     let home = catalog_home(&request.location.source, &request.subject, request.links)?;
-    if let ReviewAnchorSource::FullFile { turn } = &request.location.source {
-        if request.location.side != ReviewThreadSide::Right
-            || turn
-                .as_ref()
-                .is_some_and(|turn| turn.session_id != parent.chat_id)
-        {
-            return Err(ReviewAnchorError::ContentUnavailable);
-        }
+    if matches!(request.location.source, ReviewAnchorSource::FullFile {})
+        && request.location.side != ReviewThreadSide::Right
+    {
+        return Err(ReviewAnchorError::ContentUnavailable);
     }
     let project_path = parent
         .project_path

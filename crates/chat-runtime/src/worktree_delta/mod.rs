@@ -1,8 +1,7 @@
 //! Records, per root tool call of a live local chat runtime, the change it
 //! made to the session's associated Git worktree as a Git-format patch in the
 //! annotation sidecar. Recording is read-only toward the worktree and never
-//! blocks tool event delivery. Terminal events briefly await a durable turn
-//! capture before the UI can dispatch the next turn.
+//! blocks event delivery.
 
 pub(crate) mod delta;
 pub(super) mod recorder;
@@ -15,7 +14,7 @@ use tokio::sync::mpsc;
 use vertebrae_core::session::{HarnessEventPayloadV1, ToolStatus, UpdateSemantics};
 use vertebrae_worktree_changes::git;
 
-use crate::{file_history::reply_key, LocalChatAnnotationStore};
+use crate::LocalChatAnnotationStore;
 pub(crate) use recorder::RecorderConfig;
 use recorder::{Boundary, Recorder, RecorderEvent, RecorderGate};
 
@@ -39,7 +38,6 @@ pub(crate) struct ForwardedEvent<'a> {
     pub(crate) is_root_stream: bool,
     pub(crate) parent_tool_id: Option<&'a str>,
     pub(crate) turn_id: Option<&'a str>,
-    pub(crate) reply: Option<(&'a str, &'a str)>,
 }
 
 impl RecordingTap {
@@ -49,23 +47,10 @@ impl RecordingTap {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Forward the recording-relevant part of a projected harness event.
-    /// Tools never wait. A terminal event waits at most five seconds for its
-    /// capture before the UI may submit another turn.
-    pub(crate) async fn forward(&self, event: ForwardedEvent<'_>) {
-        let checkpoint = event.is_root_stream
-            && event.parent_tool_id.is_none()
-            && event.turn_id.is_some()
-            && matches!(
-                event.payload,
-                HarnessEventPayloadV1::TurnFinished(_) | HarnessEventPayloadV1::RunFinished(_)
-            );
-        let (completion, mut completed) = tokio::sync::oneshot::channel();
-        let recorder_event = resolve_recorder_event(&event, completion);
-        self.enqueue(recorder_event);
-        if checkpoint {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut completed).await;
-        }
+    /// Forward the recording-relevant part of a projected harness event,
+    /// without waiting for the recorder.
+    pub(crate) fn forward(&self, event: ForwardedEvent<'_>) {
+        self.enqueue(resolve_recorder_event(&event));
     }
 
     fn enqueue(&self, event: Option<RecorderEvent>) {
@@ -79,7 +64,10 @@ impl RecordingTap {
         let Some(event) = event else {
             return;
         };
-        if let RecorderEvent::TurnCheckpoint { turn_id, .. } = &event {
+        if let RecorderEvent::TurnEnded {
+            turn_id: Some(turn_id),
+        } = &event
+        {
             if !recorder.gate.accept_terminal(turn_id) {
                 return;
             }
@@ -180,10 +168,7 @@ impl RecordingTap {
 
 /// Root-stream tool boundaries open and close windows; any other tool or
 /// turn activity on a child stream marks the spawning window as aggregate.
-fn resolve_recorder_event(
-    event: &ForwardedEvent<'_>,
-    completion: tokio::sync::oneshot::Sender<()>,
-) -> Option<RecorderEvent> {
+fn resolve_recorder_event(event: &ForwardedEvent<'_>) -> Option<RecorderEvent> {
     if !event.is_root_stream || event.parent_tool_id.is_some() {
         let child_activity = matches!(
             event.payload,
@@ -197,7 +182,7 @@ fn resolve_recorder_event(
             parent_tool_id: event.parent_tool_id.map(str::to_owned),
         });
     }
-    root_recorder_event(event, completion)
+    root_recorder_event(event)
 }
 
 fn file_change_event(change: &vertebrae_core::session::FileChangeEvent) -> Option<RecorderEvent> {
@@ -212,19 +197,8 @@ fn file_change_event(change: &vertebrae_core::session::FileChangeEvent) -> Optio
     })
 }
 
-fn root_recorder_event(
-    event: &ForwardedEvent<'_>,
-    completion: tokio::sync::oneshot::Sender<()>,
-) -> Option<RecorderEvent> {
+fn root_recorder_event(event: &ForwardedEvent<'_>) -> Option<RecorderEvent> {
     match event.payload {
-        HarnessEventPayloadV1::Text(_) if event.semantics == UpdateSemantics::Snapshot => {
-            let turn_id = event.turn_id?;
-            let (thread, item) = event.reply?;
-            Some(RecorderEvent::Reply {
-                turn_id: turn_id.into(),
-                key: reply_key(thread, item),
-            })
-        }
         HarnessEventPayloadV1::ToolCall(call) => Some(RecorderEvent::Started {
             tool_id: call.tool_call_id.to_string(),
             boundary: Boundary::ToolCall,
@@ -234,17 +208,10 @@ fn root_recorder_event(
             boundary: Boundary::ToolCall,
         }),
         HarnessEventPayloadV1::FileChange(change) => file_change_event(change),
-        HarnessEventPayloadV1::TurnStarted(_) => Some(match event.turn_id {
-            Some(id) => RecorderEvent::TurnIdentity { turn_id: id.into() },
-            None => RecorderEvent::TurnStarted,
-        }),
+        HarnessEventPayloadV1::TurnStarted(_) => Some(RecorderEvent::TurnStarted),
         HarnessEventPayloadV1::TurnFinished(_) | HarnessEventPayloadV1::RunFinished(_) => {
-            Some(match event.turn_id {
-                Some(id) => RecorderEvent::TurnCheckpoint {
-                    turn_id: id.to_owned(),
-                    completion: Some(completion),
-                },
-                None => RecorderEvent::TurnEnded,
+            Some(RecorderEvent::TurnEnded {
+                turn_id: event.turn_id.map(str::to_owned),
             })
         }
         HarnessEventPayloadV1::SessionStarted(_)

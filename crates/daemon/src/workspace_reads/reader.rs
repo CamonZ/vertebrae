@@ -9,7 +9,7 @@ use vertebrae_chat_runtime::account_catalog::{
 };
 use vertebrae_chat_runtime::replay::{self, LoadLocalChatSessionReplayInput};
 use vertebrae_chat_runtime::store::LocalChatStore;
-use vertebrae_chat_runtime::{LocalChatAnnotationStore, LocalChatHarnessKind, acp_transcript};
+use vertebrae_chat_runtime::{LocalChatHarnessKind, acp_transcript};
 use vertebrae_sacrum_client::GraphqlClient;
 use vertebrae_worktree_changes::comparison::{
     self, ComparisonEndpoint, ComparisonRequest, WorktreeChanges,
@@ -31,7 +31,6 @@ const MAX_TRANSCRIPT_BYTES: usize = 2 * 1024 * 1024;
 /// Answers reads from this installation's checkouts and chat store.
 pub struct WorkspaceReader {
     store: LocalChatStore,
-    annotations: LocalChatAnnotationStore,
     permits: Arc<Semaphore>,
 }
 
@@ -42,10 +41,9 @@ pub(crate) struct ReadContext {
 }
 
 impl WorkspaceReader {
-    pub fn new(store: LocalChatStore, annotations: LocalChatAnnotationStore) -> Self {
+    pub fn new(store: LocalChatStore) -> Self {
         Self {
             store,
-            annotations,
             permits: Arc::new(Semaphore::new(CONCURRENT_READS)),
         }
     }
@@ -201,18 +199,15 @@ impl WorkspaceReader {
             return Ok((RemoteTranscript::ChatMessages(messages), limited));
         }
 
-        let page = replay::load(
-            &self.annotations,
-            LoadLocalChatSessionReplayInput {
-                session_id: chat.id.clone(),
-                harness: chat.metadata.harness,
-                provider_resume_id: chat.metadata.provider_resume_id.clone(),
-                project_path: chat.project_path.clone(),
-                created_at: Some(chat.metadata.created_at.clone()),
-                cursor: None,
-                limit: Some(EVENTS_PER_CONVERSATION),
-            },
-        )
+        let page = replay::load(LoadLocalChatSessionReplayInput {
+            session_id: chat.id.clone(),
+            harness: chat.metadata.harness,
+            provider_resume_id: chat.metadata.provider_resume_id.clone(),
+            project_path: chat.project_path.clone(),
+            created_at: Some(chat.metadata.created_at.clone()),
+            cursor: None,
+            limit: Some(EVENTS_PER_CONVERSATION),
+        })
         .await?;
         if page.cache_key.is_none() {
             return Ok((RemoteTranscript::Unavailable, false));

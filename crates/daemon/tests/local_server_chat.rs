@@ -318,7 +318,6 @@ async fn typed_chat_index_queue_annotation_and_runtime_rpcs_round_trip() {
         .append(LocalChatAnnotation {
             session_id: "sess-ann-1".to_string(),
             tool_id: "tool-1".to_string(),
-            subject: None,
             kind: "worktree_delta".to_string(),
             payload: serde_json::json!({ "files": ["src/lib.rs"] }),
             recorded_at: "2026-12-26T12:00:00Z".to_string(),
@@ -616,7 +615,6 @@ async fn websocket_delivers_typed_chat_realtime_and_review_events() {
         .append(LocalChatAnnotation {
             session_id: "sess-ws-typed".to_string(),
             tool_id: "tool-ws-typed".to_string(),
-            subject: None,
             kind: "worktree_delta".to_string(),
             payload: serde_json::json!({ "files": ["a.rs"] }),
             recorded_at: "2026-12-26T12:00:00Z".to_string(),
@@ -690,7 +688,6 @@ fn exports_concrete_chat_and_realtime_typescript_bindings() {
         "export type TurnAttentionInput",
         "export type ActivityInput",
         "export type ActivityAnalysis",
-        "export type HistoryRead",
         "export type RecoveredAcpMessage",
     ] {
         assert!(

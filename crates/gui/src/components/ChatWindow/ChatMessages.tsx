@@ -23,7 +23,6 @@ import { UserQuestionTurn } from "./UserQuestionTurn";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { VtbEntityCopyProvider } from "../shared/VtbEntityLink";
 import { ConversationVtbEntityScopeProvider } from "../shared/vtbEntityScope";
-import { MarkdownProjectRootProvider } from "../shared/MarkdownContent";
 import { CHAT_HELP_SHORTCUT, presentChatShortcut, type ChatShortcutDefinition } from "./chatShortcuts";
 import {
   TRANSCRIPT_COMMENTS_ATTRIBUTE,
@@ -31,7 +30,6 @@ import {
   type TextSelectionAnchor,
 } from "./assistantTextComments";
 import { TranscriptCommentMarks } from "./TranscriptCommentMarks";
-import { useProjectRoots } from "./useProjectRoots";
 import { useScrollFollow } from "./useScrollFollow";
 import { useTranscriptWindow } from "./useTranscriptWindow";
 import { restoreChatScroll, saveChatScroll, savedChatRow } from "../../stores/uiSelectors";
@@ -400,7 +398,6 @@ export function ChatMessages({
     onScroll: trackScroll,
   } = useScrollFollow(messagesContainerRef, isVisible, { blocked: blockBottomFollow });
 
-  const projectRoots = useProjectRoots(projectPath);
   useEffect(preloadDiffRenderer, []);
 
   const registerMessageRef = useCallback((id: string, element: HTMLElement | null) => {
@@ -574,121 +571,119 @@ export function ChatMessages({
   return (
     <VtbEntityCopyProvider>
       <ConversationVtbEntityScopeProvider projectPath={projectPath}>
-        <MarkdownProjectRootProvider projectPath={projectPath} projectRoots={projectRoots}>
-          <div
-            {...paneAttributes("chat-transcript", sessionId)}
-            {...paneEntry}
-            ref={messagesContainerRef}
-            className="min-h-0 flex-1 overflow-y-auto p-4"
-            data-testid="chat-messages-scroll"
-            data-transcript-viewport
-            {...{ [TRANSCRIPT_COMMENTS_ATTRIBUTE]: "" }}
-            role="region"
-            aria-label="Conversation transcript"
-            data-transcript-cursor={cursor.state}
-            data-owns-escape={cursor.state === "active" ? "" : undefined}
-            onFocus={cursor.onFocus}
-            onBlur={cursor.onBlur}
-            onWheel={(e) => {
-              if (e.deltaY > 0 && newer && nearBottom(e.currentTarget)) loadPage("newer");
-              if (e.deltaY < 0) {
-                beginUserScroll();
-                if (e.currentTarget.scrollTop <= HISTORY_LOAD_THRESHOLD_PX) loadPage();
-              }
-            }}
-            onTouchStart={beginGesture}
-            onPointerDown={(e) => {
-              cursor.onPointerDown();
-              if (e.target === e.currentTarget) beginGesture();
-            }}
-            onKeyDown={(e) => {
-              if (partial && (e.key === "Home" || (e.key === "a" && (e.metaKey || e.ctrlKey)))) mountAll();
-              onScrollKeyDown(e.nativeEvent);
-              cursor.onKeyDown(e);
-            }}
-            onMouseUp={trackSelection}
-            onKeyUp={trackSelection}
-            onScroll={(e) => {
-              const container = e.currentTarget;
-              if (hasInlineScrollFollow(container)) {
-                keepAtBottomRef.current = false;
-                lastScrollTopRef.current = container.scrollTop;
-                return;
-              }
-              const previous = lastScrollTopRef.current;
-              const { top, movedUp } = trackMounted(container);
-              if (newer && previous !== null && top > previous && nearBottom(container)) loadPage("newer");
-              if (top <= HISTORY_LOAD_THRESHOLD_PX && movedUp) loadPage();
-              const anchor = prependAnchorRef.current;
-              if (anchor && anchor.scrollTop !== container.scrollTop) {
-                anchor.scrollHeight = historyHeight(container);
-                anchor.scrollTop = container.scrollTop;
-                anchor.row = visibleRow(container);
-              }
-            }}
-          >
-            <div ref={cursorOverlayRef} className="transcript-cursor" aria-hidden="true" data-testid="transcript-cursor">
-              <span className="transcript-cursor-caret" />
-            </div>
-            <TranscriptCommentMarks viewportRef={messagesContainerRef} comments={textComments} activeId={activeCommentId} numbers={commentNumbers} revision={highlightRevision} onOpen={onOpenComment} />
-            {isEmpty && !isActive && !loading && !replayError && !olderRequest && !newer && <ChatEmptyState notice={notice} />}
-            {olderRequest && !replayError && (
-              <button type="button" className="block mx-auto mb-2 min-h-6 text-secondary underline" disabled={loading} onClick={() => { loadPage(); }}>
-                Load older messages
-              </button>
-            )}
-            {loadingStatus && (
-              <div ref={loadingStatusRef} className="pb-4 text-center text-secondary text-[var(--color-fg-mute)]" role="status">
-                {loadingStatus}
-              </div>
-            )}
-            <div ref={contentRef} className="chat-measure min-w-0 flex flex-col gap-4">
-              {replayError && (
-                <div className="text-center text-secondary text-[var(--color-warn)]" role="status">
-                  <span>{replayError}</span>
-                  <button
-                    type="button"
-                    className="block mx-auto mt-1 min-h-6 underline"
-                    onClick={() => {
-                      if (olderRequest || newerRequest) loadPage(direction, true);
-                      else retryHistory(sessionId);
-                    }}
-                  >
-                    Retry history
-                  </button>
-                </div>
-              )}
-              <TranscriptItems items={shown} sessionId={sessionId} messages={messages} assistantLabel={assistantLabel} isActive={isActive} turnLive={isWaiting || streamingAssistant !== null} streamingAssistant={streamingAssistant} registerRef={registerMessageRef} />
-              {isWaiting && !awaitsAnswer(messages) && <ThinkingIndicator label={activityLabel ?? undefined} style={thinkingIndicatorStyle} />}
-              {!isWaiting && compactionSummary && (
-                <div className="flex justify-start" data-testid="chat-compaction-summary" role="status" aria-live="polite">
-                  <span className="text-secondary text-[var(--color-fg-mute)]">
-                    Conversation compacted{compactionSummary.trigger ? ` (${compactionSummary.trigger})` : ""}
-                    {compactionSummary.preTokens !== null ? ` · ${compactionSummary.preTokens.toLocaleString()} tokens before compaction` : ""}
-                  </span>
-                </div>
-              )}
-              {footer}
-            </div>
-            {commentOverlays}
+        <div
+          {...paneAttributes("chat-transcript", sessionId)}
+          {...paneEntry}
+          ref={messagesContainerRef}
+          className="min-h-0 flex-1 overflow-y-auto p-4"
+          data-testid="chat-messages-scroll"
+          data-transcript-viewport
+          {...{ [TRANSCRIPT_COMMENTS_ATTRIBUTE]: "" }}
+          role="region"
+          aria-label="Conversation transcript"
+          data-transcript-cursor={cursor.state}
+          data-owns-escape={cursor.state === "active" ? "" : undefined}
+          onFocus={cursor.onFocus}
+          onBlur={cursor.onBlur}
+          onWheel={(e) => {
+            if (e.deltaY > 0 && newer && nearBottom(e.currentTarget)) loadPage("newer");
+            if (e.deltaY < 0) {
+              beginUserScroll();
+              if (e.currentTarget.scrollTop <= HISTORY_LOAD_THRESHOLD_PX) loadPage();
+            }
+          }}
+          onTouchStart={beginGesture}
+          onPointerDown={(e) => {
+            cursor.onPointerDown();
+            if (e.target === e.currentTarget) beginGesture();
+          }}
+          onKeyDown={(e) => {
+            if (partial && (e.key === "Home" || (e.key === "a" && (e.metaKey || e.ctrlKey)))) mountAll();
+            onScrollKeyDown(e.nativeEvent);
+            cursor.onKeyDown(e);
+          }}
+          onMouseUp={trackSelection}
+          onKeyUp={trackSelection}
+          onScroll={(e) => {
+            const container = e.currentTarget;
+            if (hasInlineScrollFollow(container)) {
+              keepAtBottomRef.current = false;
+              lastScrollTopRef.current = container.scrollTop;
+              return;
+            }
+            const previous = lastScrollTopRef.current;
+            const { top, movedUp } = trackMounted(container);
+            if (newer && previous !== null && top > previous && nearBottom(container)) loadPage("newer");
+            if (top <= HISTORY_LOAD_THRESHOLD_PX && movedUp) loadPage();
+            const anchor = prependAnchorRef.current;
+            if (anchor && anchor.scrollTop !== container.scrollTop) {
+              anchor.scrollHeight = historyHeight(container);
+              anchor.scrollTop = container.scrollTop;
+              anchor.row = visibleRow(container);
+            }
+          }}
+        >
+          <div ref={cursorOverlayRef} className="transcript-cursor" aria-hidden="true" data-testid="transcript-cursor">
+            <span className="transcript-cursor-caret" />
           </div>
-          {newer && (
-            <div className="flex flex-wrap items-center justify-center gap-x-4 py-1 text-secondary">
-              <button type="button" className="min-h-6 underline" disabled={loading} onClick={() => { loadPage("newer", true); }}>
-                Load newer messages
-              </button>
-              <button type="button" className="min-h-6 underline" onClick={() => {
-                prependAnchorRef.current = null;
-                resetBottomFollow();
-                mountAll();
-                jumpToLatest(sessionId);
-                scheduleBottomFollow();
-              }}>
-                Jump to latest
-              </button>
+          <TranscriptCommentMarks viewportRef={messagesContainerRef} comments={textComments} activeId={activeCommentId} numbers={commentNumbers} revision={highlightRevision} onOpen={onOpenComment} />
+          {isEmpty && !isActive && !loading && !replayError && !olderRequest && !newer && <ChatEmptyState notice={notice} />}
+          {olderRequest && !replayError && (
+            <button type="button" className="block mx-auto mb-2 min-h-6 text-secondary underline" disabled={loading} onClick={() => { loadPage(); }}>
+              Load older messages
+            </button>
+          )}
+          {loadingStatus && (
+            <div ref={loadingStatusRef} className="pb-4 text-center text-secondary text-[var(--color-fg-mute)]" role="status">
+              {loadingStatus}
             </div>
           )}
-        </MarkdownProjectRootProvider>
+          <div ref={contentRef} className="chat-measure min-w-0 flex flex-col gap-4">
+            {replayError && (
+              <div className="text-center text-secondary text-[var(--color-warn)]" role="status">
+                <span>{replayError}</span>
+                <button
+                  type="button"
+                  className="block mx-auto mt-1 min-h-6 underline"
+                  onClick={() => {
+                    if (olderRequest || newerRequest) loadPage(direction, true);
+                    else retryHistory(sessionId);
+                  }}
+                >
+                  Retry history
+                </button>
+              </div>
+            )}
+            <TranscriptItems items={shown} sessionId={sessionId} messages={messages} assistantLabel={assistantLabel} isActive={isActive} turnLive={isWaiting || streamingAssistant !== null} streamingAssistant={streamingAssistant} registerRef={registerMessageRef} />
+            {isWaiting && !awaitsAnswer(messages) && <ThinkingIndicator label={activityLabel ?? undefined} style={thinkingIndicatorStyle} />}
+            {!isWaiting && compactionSummary && (
+              <div className="flex justify-start" data-testid="chat-compaction-summary" role="status" aria-live="polite">
+                <span className="text-secondary text-[var(--color-fg-mute)]">
+                  Conversation compacted{compactionSummary.trigger ? ` (${compactionSummary.trigger})` : ""}
+                  {compactionSummary.preTokens !== null ? ` · ${compactionSummary.preTokens.toLocaleString()} tokens before compaction` : ""}
+                </span>
+              </div>
+            )}
+            {footer}
+          </div>
+          {commentOverlays}
+        </div>
+        {newer && (
+          <div className="flex flex-wrap items-center justify-center gap-x-4 py-1 text-secondary">
+            <button type="button" className="min-h-6 underline" disabled={loading} onClick={() => { loadPage("newer", true); }}>
+              Load newer messages
+            </button>
+            <button type="button" className="min-h-6 underline" onClick={() => {
+              prependAnchorRef.current = null;
+              resetBottomFollow();
+              mountAll();
+              jumpToLatest(sessionId);
+              scheduleBottomFollow();
+            }}>
+              Jump to latest
+            </button>
+          </div>
+        )}
       </ConversationVtbEntityScopeProvider>
     </VtbEntityCopyProvider>
   );

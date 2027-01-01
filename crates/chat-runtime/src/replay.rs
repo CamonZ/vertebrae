@@ -1,4 +1,4 @@
-use super::{LocalChatAnnotationStore, LocalChatHarnessKind};
+use super::LocalChatHarnessKind;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use vertebrae_core::session::{
@@ -89,7 +89,6 @@ pub async fn discover(
 }
 
 pub async fn load(
-    annotation_store: &LocalChatAnnotationStore,
     input: LoadLocalChatSessionReplayInput,
 ) -> Result<LoadLocalChatSessionReplayOutput, String> {
     let Some((harness, request)) = input.replay_request() else {
@@ -100,10 +99,9 @@ pub async fn load(
         cursor: input.cursor,
         limit: input.limit.map(|limit| limit as usize),
     };
-    let store = annotation_store.clone();
 
     let replay = tokio::task::spawn_blocking(move || {
-        let page = replay_page(harness, &request, &page_request, &store, &session_id)?;
+        let page = replay_page(harness, &request, &page_request)?;
         if let Some(page) = page.as_ref().filter(|_| harness == StepHarness::Claude) {
             record_replay_inputs(page, &session_id);
         }
@@ -160,53 +158,21 @@ fn replay_page(
     harness: StepHarness,
     request: &TranscriptReplayRequest,
     page_request: &TranscriptReplayPageRequest,
-    store: &LocalChatAnnotationStore,
-    capture_session: &str,
 ) -> Result<Option<TranscriptReplayPage>, HarnessError> {
-    use crate::file_history::{LegacyReplayCache, ReplayCaptureIndex};
-    static LEGACY_REPLAY: std::sync::LazyLock<LegacyReplayCache> =
-        std::sync::LazyLock::new(LegacyReplayCache::default);
-
     let factory = HarnessRuntimeFactory::new(HarnessFactoryConfig::default());
     let Some(mut page) = factory.replay_transcript_page(harness, request, page_request)? else {
         return Ok(None);
     };
-    if page.events.is_empty() {
-        return Ok(Some(page));
-    }
     for event in &mut page.events {
         if let HarnessEventPayloadV1::TurnInput(input) = &mut event.payload {
             input.content = crate::review::as_written(&input.content).to_owned();
         }
     }
 
-    let captures = match store.load(capture_session) {
-        Ok(entries) => entries,
-        Err(error) => {
-            log::warn!("[CHAT_HISTORY] could not load replay captures: {error}");
-            Vec::new()
-        }
-    };
-    let captures = ReplayCaptureIndex::new(&captures);
-
-    let legacy = LEGACY_REPLAY.get_or_build(&page.cache_key, &captures, || {
-        match factory.replay_transcript(harness, request) {
-            Ok(Some(transcript)) if transcript.cache_key() == page.cache_key => {
-                Some(captures.legacy_replies(request, &transcript.events))
-            }
-            Ok(_) => None,
-            Err(error) => {
-                log::warn!("[CHAT_HISTORY] legacy replay context unavailable: {error}");
-                None
-            }
-        }
-    });
-    captures.attach(request, &mut page.events, legacy.as_deref());
     Ok(Some(page))
 }
 
-/// Only original provider correlation is evidence. In particular, do not use
-/// replay_page's legacy timestamp-based file-history associations here.
+/// Only original provider correlation is evidence.
 pub(crate) async fn completed_turn(
     conversation: crate::store::ConversationRecord,
     turn_id: String,

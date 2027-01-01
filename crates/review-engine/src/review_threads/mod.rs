@@ -164,23 +164,14 @@ pub enum ReviewAnchorSource {
     Worktree {
         commit: Option<String>,
     },
-    FullFile {
-        turn: Option<ReviewAnchorTurn>,
-    },
+    /// The whole file as it is in the worktree now.
+    FullFile {},
     ToolCall {
         #[serde(rename = "chatId")]
         chat_id: String,
         #[serde(rename = "toolUseId")]
         tool_use_id: String,
     },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewAnchorTurn {
-    pub session_id: String,
-    pub turn_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,6 +249,9 @@ pub enum ReviewCodeEntity {
 }
 
 const ENTITY_ORIGIN: &str = "entity:";
+/// Saved with every full-file discussion. The retired discussions on a turn's
+/// recorded text have `full-file:[session, turn]` instead.
+const FULL_FILE_ORIGIN: &str = "full-file:null";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -308,17 +302,11 @@ pub fn catalog_home(
         ReviewAnchorSource::Worktree { .. } => home(ReviewThreadHome::Worktree, None, None),
         // The catalog's worktree home supports local origin references. Keep
         // the full-file identity alongside its retained blob and checkout.
-        ReviewAnchorSource::FullFile { turn } => {
-            let identity = match turn {
-                Some(turn) => serde_json::json!([turn.session_id, turn.turn_id]).to_string(),
-                None => "null".into(),
-            };
-            home(
-                ReviewThreadHome::Worktree,
-                None,
-                Some(format!("full-file:{identity}")),
-            )
-        }
+        ReviewAnchorSource::FullFile {} => home(
+            ReviewThreadHome::Worktree,
+            None,
+            Some(FULL_FILE_ORIGIN.into()),
+        ),
     };
     let worktree = matches!(source, ReviewAnchorSource::Worktree { .. });
     let own = match subject {

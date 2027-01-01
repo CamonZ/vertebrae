@@ -142,6 +142,15 @@ export async function loadDocument(
   );
 }
 
+/** Open a document as the disk has it now, unless it has unsaved edits. */
+export function openCurrentDocument(worktree: string, path: string): void {
+  const reread = workspaceOf(worktree).order.includes(path) && !isDirty(documentOf(worktree, path));
+  openDocument(worktree, path);
+  if (!reread) return;
+  updateDocument(worktree, path, () => ({ disk: { kind: "loading" } }));
+  void loadDocument(worktree, path);
+}
+
 /** Open (or focus) a document; it stays open until explicitly closed. */
 export function openDocument(
   worktree: string,

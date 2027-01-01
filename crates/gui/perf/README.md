@@ -85,7 +85,7 @@ back up over the same range (`scrollBack`) and at 400 px per frame (`fling`);
 idle typing probes (`typing`); streaming 60 keyed deltas through `messages`
 (`stream`, including history reparses and snippet renders); and switching the
 dark code theme (`theme`). Before the benchmarks it checks inline code, code
-inside links and entity links, file references and plain links against probes
+inside links and entity links, and plain links against probes
 colored with the inline-code and link tokens in light and dark mode
 (`styles`). Frame gaps stand in for long tasks, which WebKit does not report.
 

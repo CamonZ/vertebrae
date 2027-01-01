@@ -6,6 +6,7 @@ import {
   discardDraft,
   documentOf,
   isDirty,
+  openCurrentDocument,
   openDocument,
   releaseCleanDocuments,
   saveDocument,
@@ -53,12 +54,7 @@ function useFileCursorRequest() {
 }
 
 /** The documents of a checkout, its tree's marks, and what opens and closes them. */
-export function useWorktreeFiles(
-  worktreePath: string,
-  source: WorkingSource | null,
-  turnShown: boolean,
-  dismissTurn: () => void
-) {
+export function useWorktreeFiles(worktreePath: string, source: WorkingSource | null) {
   const { order, active, dirty } = useOpenDocuments(worktreePath);
   const cursor = useFileCursorRequest();
   const [refreshToken, setRefreshToken] = useState(0);
@@ -69,24 +65,20 @@ export function useWorktreeFiles(
   useEffect(() => { filesChanged?.(); }, [filesChanged, refreshToken]);
 
   // References open beside a collapsed tree.
-  const [treeOpen, setTreeOpen] = useState(source === null && !turnShown);
+  const [treeOpen, setTreeOpen] = useState(source === null);
   const [reveal, setReveal] = useState<(FileReveal & { scrolled: boolean }) | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const [closeBusy, setCloseBusy] = useState(false);
 
   useEffect(() => {
-    if (turnShown) setTreeOpen(false);
-  }, [turnShown]);
-  useEffect(() => {
     if (!source) return;
     const lines = revealOf(source);
     setTreeOpen(false);
-    openDocument(worktreePath, source.path);
+    openCurrentDocument(worktreePath, source.path);
     setReveal(lines && { ...lines, scrolled: false });
   }, [source, worktreePath]);
 
   const open = (path: string) => {
-    dismissTurn();
     setReveal(null);
     cursor.ask(path);
     openDocument(worktreePath, path);

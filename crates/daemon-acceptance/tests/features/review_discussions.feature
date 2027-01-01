@@ -60,16 +60,17 @@ Feature: Review discussions through the local API
     Then the question starts a new provider session
     And Sacrum records the discussion under its parent and thread
 
-  Scenario: Discussions on recorded files belong to the turn that supplied the text
+  Scenario: Retired turn history is removed without its discussions and tool patches
     Given a daemon for a project with a changed line
     When I open the project over the local API
-    And two main turns record different versions of the file
-    And I anchor a discussion on each recorded version
-    Then another conversation cannot anchor on those turns
-    When the live file is deleted
+    And the main conversation records a tool patch
+    Then the completed turn recorded no file history
+    When I anchor a discussion on an unchanged line of the full file
+    And an older release left turn history in the conversation
     And I restart the daemon
     And I open the project over the local API
-    Then each discussion keeps its own turn and recorded text
+    Then the turn history is gone and the tool patch is kept
+    And the discussion is saved at line 1
 
   Scenario: A discussion reads files with the main tools but its own model
     Given a daemon for a project with a changed line

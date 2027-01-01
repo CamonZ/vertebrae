@@ -48,7 +48,7 @@ fn source_of(tc: &hegel::TestCase) -> ReviewAnchorSource {
         1 => ReviewAnchorSource::Worktree {
             commit: Some("b".repeat(40)),
         },
-        2 => ReviewAnchorSource::FullFile { turn: None },
+        2 => ReviewAnchorSource::FullFile {},
         _ => ReviewAnchorSource::ToolCall {
             chat_id: "chat".into(),
             tool_use_id: tc.draw(gs::text().min_size(1).max_size(8)),
@@ -74,7 +74,7 @@ fn subject_decides_the_catalog_home_and_links(tc: hegel::TestCase) {
             (ReviewThreadHome::ToolCall, Some(tool_use_id.clone()), None)
         }
         ReviewAnchorSource::Worktree { .. } => (ReviewThreadHome::Worktree, None, None),
-        ReviewAnchorSource::FullFile { .. } => (
+        ReviewAnchorSource::FullFile {} => (
             ReviewThreadHome::Worktree,
             None,
             Some("full-file:null".to_string()),
@@ -231,7 +231,7 @@ fn full_file_anchor_maps_lines_in_a_clean_file_without_diff_hunks() {
         ],
     );
     let mut location = working_location("a");
-    location.source = ReviewAnchorSource::FullFile { turn: None };
+    location.source = ReviewAnchorSource::FullFile {};
     let head = repo.blob(b"").unwrap();
     let bytes = worktree_content(&repo, head, &location).unwrap().unwrap();
     let range = ReviewLineRange {

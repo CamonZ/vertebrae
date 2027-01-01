@@ -769,6 +769,16 @@ impl LocalChatStore {
         })
     }
 
+    /// Delete the annotations that imports took over from the retired turn history.
+    pub fn delete_retired_annotations(&self) -> Result<(), StoreError> {
+        self.with_conn(|conn| {
+            for kind in crate::annotations::RETIRED_KINDS {
+                conn.execute("DELETE FROM annotations WHERE kind = ?1", [kind])?;
+            }
+            Ok(())
+        })
+    }
+
     /// Compute aggregate validation counts across all tables.
     pub fn validation_summary(&self) -> Result<ValidationSummary, StoreError> {
         self.with_conn(|conn| {
@@ -780,10 +790,6 @@ impl LocalChatStore {
                     "SELECT COUNT(*) FROM acp_transcript_entries",
                 )?,
                 annotation_count: count_query(conn, "SELECT COUNT(*) FROM annotations")?,
-                worktree_history_count: count_query(
-                    conn,
-                    "SELECT COUNT(*) FROM annotations WHERE kind = 'worktree_history'",
-                )?,
                 task_association_count: count_query(
                     conn,
                     "SELECT COUNT(*) FROM conversations WHERE association_json IS NOT NULL",

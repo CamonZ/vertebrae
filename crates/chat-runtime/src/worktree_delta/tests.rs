@@ -898,8 +898,7 @@ fn tree_state(root: &Path) -> BTreeMap<PathBuf, (Vec<u8>, u32)> {
 }
 
 #[tokio::test]
-async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_baseline_retention()
-{
+async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree() {
     let (_repo, root) = repo();
     let linked_dir = TempDir::new().unwrap();
     let linked = linked_dir.path().canonicalize().unwrap().join("linked");
@@ -920,14 +919,10 @@ async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_
             .unwrap();
 
         let (_annotations, store) = store();
-        let session = Session::native(worktree, store);
-        // Association setup intentionally retains a base commit with an
-        // app-owned ref. Tool recording and Changes remain read-only after it.
-        session.caught_up().await;
-        let saved = session.store.load(CHAT).unwrap();
-        assert!(saved.iter().any(|entry| entry.kind == "worktree_history"));
         let mut expected_root = tree_state(&root);
         let mut expected_linked = tree_state(&linked);
+        let session = Session::native(worktree, store);
+        session.caught_up().await;
 
         session
             .tool("toolu_1", || {
@@ -1519,111 +1514,50 @@ mod branch_guard;
 
 mod library_git;
 
-async fn emit_history_replies(session: &Session) -> [HarnessEventV1; 2] {
-    let mut replayed = [
-        (Some("message"), "live-block", "replayed-block"),
-        (None, "stable-item", "stable-item"),
-    ]
-    .map(|(message_id, live_item, replayed_item)| {
-        let mut reply = event(
-            "backend-1",
-            1,
-            false,
-            None,
-            HarnessEventPayloadV1::Text(TextEvent {
-                text: "[edit.txt](edit.txt:1)".into(),
-                completion_status: Some(CompletionStatus::Completed),
-            }),
-        );
-        reply.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-        reply.correlation.thread_id = Some(vertebrae_core::session::ThreadId::new("thread"));
-        reply.correlation.message_id = message_id.map(vertebrae_core::session::ItemId::new);
-        reply.correlation.item_id = Some(vertebrae_core::session::ItemId::new(live_item));
-        (reply, replayed_item)
-    });
-
-    for (reply, replayed_item) in &mut replayed {
-        session
-            .interactive
-            .events
-            .emit(reply.clone())
-            .await
-            .unwrap();
-
-        reply.stream_id = StreamId::new("replay");
-        reply.correlation.turn_id = None;
-        reply.correlation.item_id = Some(vertebrae_core::session::ItemId::new(*replayed_item));
-    }
-
-    replayed.map(|(event, _)| event)
-}
-
-/// The clock is paused because the wait for a capture is limited to five
-/// seconds. It stands still while a blocking thread reads or writes, so only a
-/// recorder that waits for something else could run into the limit.
-#[tokio::test(start_paused = true)]
-async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
+/// A turn that changed files without a tool call leaves nothing behind, and a
+/// repeated terminal event cannot drop the windows of the next turn.
+#[tokio::test]
+async fn completed_turns_record_nothing_and_their_late_terminals_are_ignored() {
     let (_dir, worktree) = repo();
     let (_annotations, store) = store();
-    let session = Session::recording(&worktree, store.clone(), fast_config());
+    let session = Session::recording(&worktree, store, fast_config());
     session.caught_up().await;
+    let refs = git(&worktree, &["for-each-ref"]);
 
-    let mut started = event(
-        "backend-1",
-        0,
-        false,
-        None,
+    let in_turn = |turn: &str, payload| {
+        let mut event = event("backend-1", 0, false, None, payload);
+        event.correlation.turn_id = Some(vertebrae_core::session::TurnId::new(turn));
+        event
+    };
+    let started = || {
         HarnessEventPayloadV1::TurnStarted(vertebrae_core::session::TurnStarted {
             input_summary: None,
-        }),
-    );
-    started.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-    session.interactive.events.emit(started).await.unwrap();
-
-    write(&worktree, "edit.txt", "edited externally during turn\n");
-    let mut replies = emit_history_replies(&session).await;
-
-    let mut terminal = event("backend-1", 1, false, None, turn_finished());
-    terminal.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-    session.interactive.events.emit(terminal).await.unwrap();
-
-    let body = crate::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
-    assert!(
-        matches!(body, vertebrae_worktree_changes::files::FileBody::Text { contents, .. }
-        if contents == "edited externally during turn\n")
-    );
-
-    let entries = store.load(CHAT).unwrap();
-    let captures = crate::file_history::ReplayCaptureIndex::new(&entries);
-    let request = vertebrae_core::session::TranscriptReplayRequest {
-        provider_resume_id: vertebrae_core::session::ProviderResumeId::new("thread"),
-        stream_id: StreamId::new("replay"),
-        project_path: None,
-        created_at: None,
+        })
     };
+    let events = &session.interactive.events;
 
-    captures.attach(&request, &mut replies, None);
-    assert!(replies.iter().all(|reply| reply
-        .correlation
-        .turn_id
-        .as_ref()
-        .is_some_and(|id| id.as_str() == "history-turn")));
+    events.emit(in_turn("one", started())).await.unwrap();
+    write(&worktree, "edit.txt", "edited outside any tool\n");
+    events.emit(in_turn("one", turn_finished())).await.unwrap();
+    session.caught_up().await;
 
-    // A duplicate terminal after further edits must not rewrite that turn.
-    write(&worktree, "edit.txt", "later edit\n");
-    let mut duplicate = event("backend-1", 2, false, None, turn_finished());
-    duplicate.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-    session.interactive.events.emit(duplicate).await.unwrap();
+    assert!(session.annotations().is_empty());
+    assert_eq!(git(&worktree, &["for-each-ref"]), refs);
 
-    let body = crate::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
-    assert!(
-        matches!(body, vertebrae_worktree_changes::files::FileBody::Text { contents, .. }
-        if contents == "edited externally during turn\n")
-    );
+    events.emit(in_turn("two", started())).await.unwrap();
+    session.caught_up().await;
+    session.root(tool_call("toolu_1", "Bash")).await;
+    session.caught_up().await;
+    events.emit(in_turn("one", turn_finished())).await.unwrap();
+    write(&worktree, "next.txt", "next\n");
+    session.root(tool_output("toolu_1")).await;
+
+    assert_eq!(paths(&session.annotation("toolu_1").await), ["next.txt"]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn terminal_wait_is_bounded_and_duplicates_do_not_wait_for_a_busy_recorder() {
+/// The recorder is held and its queue is full, and still no event waits.
+#[tokio::test]
+async fn a_busy_recorder_never_delays_events_and_a_turn_ends_once() {
     let tap = RecordingTap::default();
     let (sender, mut receiver) = tokio::sync::mpsc::channel(4);
     *tap.lock() = Some(ActiveRecorder {
@@ -1632,41 +1566,27 @@ async fn terminal_wait_is_bounded_and_duplicates_do_not_wait_for_a_busy_recorder
         sender,
         gate: Arc::new(RecorderGate::new()),
     });
-    let first = tap.clone();
-    let task = tokio::spawn(async move {
-        first
-            .forward(ForwardedEvent {
-                payload: &turn_finished(),
-                semantics: UpdateSemantics::Snapshot,
-                is_root_stream: true,
-                parent_tool_id: None,
-                turn_id: Some("one"),
-                reply: None,
-            })
-            .await;
-    });
-    let Some(RecorderEvent::TurnCheckpoint {
-        completion: Some(receipt),
-        ..
-    }) = receiver.recv().await
-    else {
-        panic!("missing capture receipt")
+    let end = |turn_id| {
+        tap.forward(ForwardedEvent {
+            payload: &turn_finished(),
+            semantics: UpdateSemantics::Snapshot,
+            is_root_stream: true,
+            parent_tool_id: None,
+            turn_id,
+        });
     };
-    // The recorder is deliberately held: another terminal must be filtered at
-    // admission, rather than queue behind the first and incur a second wait.
-    tap.forward(ForwardedEvent {
-        payload: &turn_finished(),
-        semantics: UpdateSemantics::Snapshot,
-        is_root_stream: true,
-        parent_tool_id: None,
-        turn_id: Some("one"),
-        reply: None,
-    })
-    .await;
-    assert!(receiver.try_recv().is_err());
-    tokio::time::advance(Duration::from_millis(4999)).await;
-    assert!(!task.is_finished());
-    tokio::time::advance(Duration::from_millis(1)).await;
-    task.await.unwrap();
-    assert!(receipt.is_closed());
+
+    end(Some("one"));
+    end(Some("one"));
+    end(Some("two"));
+    end(None);
+    end(None);
+
+    let ended: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok())
+        .map(|event| match event {
+            RecorderEvent::TurnEnded { turn_id } => turn_id,
+            other => panic!("unexpected event {other:?}"),
+        })
+        .collect();
+    assert_eq!(ended, [Some("one".into()), Some("two".into()), None, None]);
 }

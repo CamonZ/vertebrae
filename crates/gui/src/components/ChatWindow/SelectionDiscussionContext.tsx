@@ -312,7 +312,7 @@ export function SelectionDiscussionProvider({
   );
 
   const unreadable = state.threads.find(
-    ({ status, anchor }) => status.kind === "unreadable" && !anchor.fullFile?.turn
+    ({ status }) => status.kind === "unreadable"
   )?.status;
   const readError = unreadable?.kind === "unreadable" ? unreadable.message : null;
   const value = useMemo<DiscussionValue>(

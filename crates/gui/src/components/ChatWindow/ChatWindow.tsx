@@ -141,7 +141,6 @@ export function ChatWindow({
   );
 
   const ownWorktreePath = association.record?.worktreePath;
-  const evidenceCheckout = ownWorktreePath ?? chat.session?.projectPath ?? undefined;
   const scopeId = `${sessionId}:${ownWorktreePath ?? ""}`;
   const comments = useChatWindowComments(sessionId, scopeId);
   const discussionKey = JSON.stringify([
@@ -153,7 +152,8 @@ export function ChatWindow({
   const nav = useChatWindowNavigation({
     sessionId,
     ownWorktreePath,
-    evidenceCheckout,
+    projectPath: chat.session?.projectPath,
+    busy: chat.isGenerating,
     pendingComments: comments.pendingComments,
     discussionsController: discussions.controller,
     focusComment: comments.focusComment,
@@ -223,16 +223,8 @@ export function ChatWindow({
     active: isForegroundPane,
     evidenceShown: !!nav.shownEvidence,
     onDirty: nav.setLeaving,
-    // A working-tree reference stays for the next time Files opens.
-    onClose: () => {
-      nav.setSourceRequest((current) =>
-        current?.kind === "working" ? current : null
-      );
-    },
-    onSelect: (section) => {
-      nav.setEvidence(null);
-      if (section !== "files") nav.setSourceRequest(null);
-    },
+    onClose: nav.sideColumnClosed,
+    onSelect: nav.sectionSelected,
   });
   const { shownSection, panelSection } = side;
 
@@ -362,22 +354,8 @@ export function ChatWindow({
                 <WorktreeFiles
                   key={`${sessionId}:${nav.worktreePath}`}
                   worktreePath={nav.worktreePath}
-                  source={
-                    nav.source?.kind === "working" &&
-                    nav.source.worktreePath === nav.worktreePath
-                      ? nav.source.target
-                      : null
-                  }
-                  turnDocument={
-                    nav.source?.kind === "turn"
-                      ? {
-                          ...nav.source,
-                          target: { ...nav.source.target, root: nav.turnRoot },
-                        }
-                      : null
-                  }
-                  onTurnDismiss={nav.onTurnDismiss}
-                  onTurnVersionChange={nav.onTurnVersionChange}
+                  source={nav.source?.target ?? null}
+                  onShowOwnWorktree={nav.showOwnWorktree}
                 />
               ) : panelSection === "discussions" ? (
                 <SideDiscussions />
@@ -538,7 +516,7 @@ export function ChatWindow({
 
   return (
     <EvidenceNavigationContext.Provider
-      value={evidenceCheckout ? nav.openSource : undefined}
+      value={nav.evidenceCheckout ? nav.openSource : undefined}
     >
       <DraftOwnerContext.Provider value={draftOwner}>
         <DiffReviewContext.Provider value={comments.diffReview}>
@@ -561,7 +539,7 @@ export function ChatWindow({
                 onAttachGithub={comments.attachGithubThread}
                 githubThreads={worktreePr.reviewThreads.data?.threads}
               >
-                <FileReferenceNavigationContext.Provider value={nav.openFileReference}>
+                <FileReferenceNavigationContext.Provider value={nav.fileReferences}>
                   {content}
                 </FileReferenceNavigationContext.Provider>
               </SelectionDiscussionProvider>

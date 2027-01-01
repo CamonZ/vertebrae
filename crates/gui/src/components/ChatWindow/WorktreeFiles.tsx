@@ -11,7 +11,6 @@ import { FilesTree } from "./workspace/FilesTree";
 import { FilesTreeHeader } from "./workspace/FilesTreeHeader";
 import { OpenDocumentTabs } from "./workspace/OpenDocumentTabs";
 import type { WorkingSource } from "./workspace/sourceRoute";
-import { TurnDocument, type TurnDocumentTarget, type TurnDocumentVersion } from "./workspace/TurnDocument";
 import { UnsavedChangesDialog } from "./workspace/UnsavedChangesDialog";
 import { useSidebarResize } from "./workspace/useSidebarResize";
 import "./workspaceTabs.css";
@@ -21,14 +20,8 @@ interface WorktreeFilesProps {
   worktreePath: string;
   /** A working-copy reference to open. */
   source: WorkingSource | null;
-  /** A file as it was at a turn, shown over the open documents. */
-  turnDocument: {
-    nonce: number;
-    target: TurnDocumentTarget;
-    version: TurnDocumentVersion;
-  } | null;
-  onTurnDismiss: (nonce: number) => void;
-  onTurnVersionChange: (nonce: number, version: TurnDocumentVersion) => void;
+  /** Given while these are not the files of the chat's own worktree. */
+  onShowOwnWorktree?: (() => void) | undefined;
 }
 
 function filesItems(files: ReturnType<typeof useWorktreeFiles>): PaletteItem[] {
@@ -54,13 +47,10 @@ function filesItems(files: ReturnType<typeof useWorktreeFiles>): PaletteItem[] {
 export function WorktreeFiles({
   worktreePath,
   source,
-  turnDocument: turn,
-  onTurnDismiss,
-  onTurnVersionChange,
+  onShowOwnWorktree,
 }: WorktreeFilesProps) {
   const treeId = useId();
-  const dismissTurn = () => { if (turn) onTurnDismiss(turn.nonce); };
-  const files = useWorktreeFiles(worktreePath, source, turn !== null, dismissTurn);
+  const files = useWorktreeFiles(worktreePath, source);
   const resize = useSidebarResize({ initial: 200 });
   const { active, closing, treeOpen } = files;
 
@@ -71,7 +61,7 @@ export function WorktreeFiles({
     const isSave = (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s";
     if (!isSave || closing.path !== null) return;
     event.preventDefault();
-    if (!turn && active !== null) files.save(active);
+    if (active !== null) files.save(active);
   };
 
   return (
@@ -85,6 +75,14 @@ export function WorktreeFiles({
       className="changes-keyboard-region flex min-h-0 flex-1 flex-col gap-2 p-3 text-content"
       onKeyDownCapture={onKeyDownCapture}
     >
+      {onShowOwnWorktree && (
+        <p role="status" className="changes-notice">
+          These are the files of the project’s main checkout.{" "}
+          <button type="button" className="evidence-action" onClick={onShowOwnWorktree}>
+            Show this chat’s worktree
+          </button>
+        </p>
+      )}
       {files.watchError && (
         <p role="alert" className="changes-notice">Files are not updating by themselves: {files.watchError}</p>
       )}
@@ -108,20 +106,12 @@ export function WorktreeFiles({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           <OpenDocumentTabs
             documents={files.order}
-            currentDocument={turn ? null : active}
+            currentDocument={active}
             dirty={files.dirty}
             onActivate={files.open}
             onClose={files.requestClose}
           />
-          {turn ? (
-            <TurnDocument
-              key={turn.nonce}
-              target={turn.target}
-              version={turn.version}
-              onVersionChange={(version) => { onTurnVersionChange(turn.nonce, version); }}
-              onClose={dismissTurn}
-            />
-          ) : active !== null ? (
+          {active !== null ? (
             <DocumentPane
               key={active}
               worktreePath={worktreePath}

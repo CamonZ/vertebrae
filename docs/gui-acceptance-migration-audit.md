@@ -313,7 +313,7 @@ owned it. Names of parameterized tests are shown with their values filled in.
 | 89 | `selection_discussions_inline` L49 | Kept | - | Theme layout |
 | 90 | `selection_discussions_restore` L3 | Kept, trimmed | VTB-2478 | Catalog checks moved to daemon `review_discussions` |
 | 91 | `selection_discussions_restore` L13 | **Removed** | VTB-2509 | daemon `review_discussions` "A tool-patch thread without a conversation accepts its first question after a restart"; Vitest `ChatWindow.diffReview` "restores a discussion that was never asked"; Vitest `toolAnnotations`. **Partial**, see [gaps](#gaps) |
-| 92 | `selection_discussions_restore` L20 | Kept | VTB-2509 | Link opens its own turn's text |
+| 92 | `selection_discussions_restore` L20 | Kept, rewritten | VTB-2853 | Links in old replies open the current file and its discussions |
 | 93 | `selection_discussions_sync` L3 | **Removed** | VTB-2477 | daemon `review_sync` "Thread changes reach the peer and a lost cache recovers from Sacrum"; Vitest `localServerWs` "delivers review thread saves, deletions and catalog recovery" |
 | 94 | `selection_discussions_sync` L6 | Kept, renamed | `e6ecb293` | Two windows; now an open file instead of Changes |
 | 95 | `selection_discussions_sync` L13 | **Removed** | VTB-2477 | daemon `review_sync` "Reconnect delivers queued discussions in order and isolates rejections"; Vitest `useLocalChatHistory`; conformance traces in `verification/catalog-outbox` |

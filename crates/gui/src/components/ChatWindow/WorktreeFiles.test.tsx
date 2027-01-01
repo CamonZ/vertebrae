@@ -32,8 +32,8 @@ vi.mock("./workspace/DocumentEditor", () => ({
   ),
 }));
 
-function Files({ source = null }: { source?: WorkingSource | null }) {
-  return <WorktreeFiles worktreePath="/w" source={source} turnDocument={null} onTurnDismiss={vi.fn()} onTurnVersionChange={vi.fn()} />;
+function Files({ source = null, onShowOwnWorktree }: { source?: WorkingSource | null; onShowOwnWorktree?: () => void }) {
+  return <WorktreeFiles worktreePath="/w" source={source} onShowOwnWorktree={onShowOwnWorktree} />;
 }
 
 const text = (contents: string, revision: string): FileBody => ({ kind: "text", contents, revision });
@@ -93,6 +93,33 @@ describe("WorktreeFiles", () => {
     expect(screen.getByRole("button", { name: "Show files" })).toHaveAttribute("aria-expanded", "false");
     view.rerender(<Files source={{ path: "same.ts", nonce: 2 }} />);
     expect(await editor("same.ts")).not.toHaveAttribute("data-reveal");
+  });
+
+  it("reads an open file again for a reference, and keeps unsaved edits", async () => {
+    const source = { path: "app.ts", line: 1, column: 7 };
+    const view = render(<Files source={{ ...source, nonce: 1 }} />);
+    await editor();
+    disk["app.ts"] = text("rewritten\n", "r2");
+    view.rerender(<Files source={{ ...source, nonce: 2 }} />);
+    await waitFor(() => { expect(screen.getByRole("textbox")).toHaveValue("rewritten\n"); });
+    fireEvent.click(screen.getByRole("button", { name: "Open in external editor" }));
+    await waitFor(() => { expect(commands.openLocalFile).toHaveBeenCalledWith({ projectRoot: "/w", path: "app.ts", line: 1, column: 7, editor: null }); });
+
+    fireEvent.change(await editor(), { target: { value: "mine\n" } });
+    disk["app.ts"] = text("theirs\n", "r3");
+    view.rerender(<Files source={{ ...source, nonce: 3 }} />);
+    expect(await editor()).toHaveValue("mine\n");
+    expect(screen.getByText("Unsaved")).toBeInTheDocument();
+  });
+
+  it("says when the files are not the chat's own, and leads back", () => {
+    const back = vi.fn();
+    const view = render(<Files />);
+    expect(screen.queryByText(/main checkout/)).toBeNull();
+    view.rerender(<Files onShowOwnWorktree={back} />);
+    expect(screen.getByText(/project’s main checkout/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show this chat’s worktree" }));
+    expect(back).toHaveBeenCalledOnce();
   });
 
   it("saves with Cmd+S against the revision read, and overwrites a conflict only when asked", async () => {
