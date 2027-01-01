@@ -53,6 +53,7 @@ use vertebrae_core::{
     StepHarness, StepId, StepType, Task, TaskId, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage,
     TaskRunTrace, TaskSubtreeExecutionSummary, Workflow, WorkflowId,
     execution_service::{RunArtifact, RunLogPage},
+    run_history::{RunExecutionsPage, RunTreePage, StepEvidence},
     service::TaskLevel,
 };
 use vertebrae_review_engine::github::{
@@ -1050,6 +1051,21 @@ pub enum LocalServerRequest {
         run_id: String,
         before: Option<String>,
     },
+    /// One page of a root run and its descendants, in every status.
+    GetRunTreePage {
+        project_id: String,
+        root_run_id: String,
+        before: Option<String>,
+    },
+    GetRunExecutionsPage {
+        run_id: String,
+        before: Option<String>,
+    },
+    /// What one step execution originally ran with and produced.
+    GetStepEvidence {
+        run_id: String,
+        execution_id: String,
+    },
     GetRunArtifacts {
         run_id: String,
     },
@@ -1662,6 +1678,9 @@ pub enum LocalServerResult {
     TaskSubtreeExecutionSummary(TaskSubtreeExecutionSummary),
     TaskRunHistory(TaskRunHistoryPage),
     RunLogPage(RunLogPage),
+    RunTreePage(RunTreePage),
+    RunExecutionsPage(RunExecutionsPage),
+    StepEvidence(StepEvidence),
     RunArtifacts(Vec<RunArtifact>),
     TaskRunTrace(TaskRunTrace),
     OptionalGateDraft(Option<GateDraft>),

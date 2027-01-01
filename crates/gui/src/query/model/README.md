@@ -1,13 +1,13 @@
 # Project cache ordering
 
-Three models describe how cached project data stays current while replies, realtime events, project switches and reconnects interleave. From the repository root:
+Four models describe how cached project data stays current while replies, realtime events, project switches and reconnects interleave. From the repository root:
 
 ```sh
 scripts/check-project-cache-tla.sh
-cd crates/gui && bun run test src/query/projectCache.model.test.ts src/query/runOwner.model.test.ts src/hooks/pipelineCount.model.test.ts
+cd crates/gui && bun run test src/query/projectCache.model.test.ts src/query/runOwner.model.test.ts src/query/runHistory.model.test.ts src/hooks/pipelineCount.model.test.ts
 ```
 
-The script needs Node with npm, and Python 3. It checks the models, twelve negative controls and every trace in [traces](traces) with everystate. The tests run the production queries, listeners, scope store and reconnect handler, with only daemon commands and events replaced. They fail if production stops matching a committed trace, so the traces the script checks are the ones production produces. Run them with `-u` to record an intended change, then run the script.
+The script needs Node with npm, and Python 3. It checks the models, fifteen negative controls and every trace in [traces](traces) with everystate. The tests run the production queries, listeners, scope store and reconnect handler, with only daemon commands and events replaced. They fail if production stops matching a committed trace, so the traces the script checks are the ones production produces. Run them with `-u` to record an intended change, then run the script.
 
 ## ProjectCache
 
@@ -45,6 +45,22 @@ Two runs in one cached history list, each queued, then executing, then waiting. 
 
 It assumes that the server records the owner no later than the change out of queued, and that every change moves `updated_at`. After a failed read the list waits for the next change, a remount or a reconnect. Pages after the first, a page loaded while a refetch is owed, and filtered lists are outside the model. The generated test also draws the other statuses and owners with only one of the two IDs. `runOwner.property.test.ts` covers events of another account.
 
+## RunHistory
+
+One cached tree of three runs at versions 1 and 2, read one run per page from the newest to the oldest. Runs are created and change while a read is under way. Events only cause a new read, so an event that is late, repeated or out of order cannot change what is shown.
+
+| Action | Production |
+| --- | --- |
+| Mutate, Serve | The server creates or changes a run, or answers a page from what it has committed |
+| Deliver | `reloadRunHistory` starts the read again from the newest page |
+| Reply, Fail | `readAllPages` asks for the next page or shows the complete tree, or the read fails |
+| Disconnect, Reconnect | Undelivered events are lost, then `recoverAccountConnection` reads again |
+| Hide, Show | The view unmounts and abandons its read, or mounts again |
+
+`Whole`: a shown tree never lacks a run older than one it contains. `Converged`: a visible tree with nothing in flight, whose last read succeeded, matches the server.
+
+It assumes that pages are ordered by creation, which later changes do not move. Changes that keep arriving keep restarting the read, so the new tree appears once they pause and the previous one stays until then. After a failed read the tree waits for the next change, a remount or a reconnect. Execution lists and evidence use the same reads but are not modelled. `useRunHistory.property.test.ts` covers them, along with repeated steps, every run status and events of another account.
+
 ## Ordering assumptions and bounds
 
 - Events for one project arrive in commit order. Any event may be lost when the socket drops, and none is lost without a drop.
@@ -58,7 +74,7 @@ It assumes that the server records the owner no later than the change out of que
 
 ## Counterexamples
 
-The script requires these traces to be rejected. All but the last were recorded from production before the fixes made with these models. The same schedules now pass as `reconnect-during-first-read`, `overtaken-read` and the owner traces.
+The script requires these traces to be rejected. All but the last were recorded from production before the fixes made with these models. The same schedules now pass as `reconnect-during-first-read`, `overtaken-read`, `change-during-first-read` and the owner traces.
 
 | Trace | What went wrong |
 | --- | --- |
@@ -67,4 +83,5 @@ The script requires these traces to be rejected. All but the last were recorded 
 | owner-missed-executing | A run that went from queued to waiting in one event never asked for its owner |
 | owner-hidden-list-keeps-its-refetch | An event for another run cleared the refetch that a hidden list still owed |
 | owner-hidden-list-restarts-its-read | A hidden list kept a read sent before the run was placed, whose answer settles the refetch |
+| history-change-during-first-read | A change joined a first read sent before it and kept its stale answer |
 | pipeline-event-after-summary | The double count described above, which production still does |

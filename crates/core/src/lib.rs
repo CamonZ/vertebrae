@@ -13,6 +13,7 @@ pub mod provider;
 pub use decision_model::DecisionModelConfig;
 pub mod service;
 
+pub mod run_history;
 pub mod session;
 pub mod step_constraints;
 pub mod step_harness;

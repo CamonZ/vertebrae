@@ -3,6 +3,7 @@ import {
   invalidateSubtreeExecutionSummaries,
   queryClient,
   queryKeys,
+  reloadRunHistory,
   replaceTaskRunControlsInQueryCache,
   upsertTaskRunInHistoryCache,
   upsertTaskRunInQueryCache,
@@ -26,7 +27,8 @@ export function useTaskRunChangeListener(
 
   useRetainedEventListener(
     "taskRunChangedEvent",
-    ({ scope, task_id, task_run, run_controls }) => {
+    ({ scope, task_id, task_run_id, task_run, run_controls }) => {
+      reloadRunHistory(scope, task_run_id, task_run);
       if (task_run) {
         upsertTaskRunInQueryCache(task_run, scope);
         upsertTaskRunInHistoryCache(task_run, scope);

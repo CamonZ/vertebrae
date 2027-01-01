@@ -29,6 +29,7 @@ import {
 } from "../stores/projectSelection";
 import { queryClient } from "./queryClient";
 import { queryKeys } from "./queryKeys";
+import { reloadRunTrees } from "./runHistoryQueries";
 import { removeTaskFromHistoryCache } from "./taskRunHistoryQueries";
 
 type TaskListKey = ReturnType<typeof queryKeys.tasks.list>;
@@ -572,6 +573,7 @@ export function removeTaskFromQueryCache(
   );
 
   removeTaskFromHistoryCache(taskId, scope);
+  reloadRunTrees(scope);
 }
 
 export function replaceTaskRunControlsInQueryCache(

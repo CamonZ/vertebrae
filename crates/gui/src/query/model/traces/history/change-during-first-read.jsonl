@@ -1,0 +1,6 @@
+{"state":{"server":[1,0,0],"cache":[0,0,0],"pending":[],"connected":true,"mounted":true,"read":"asked","next":0,"page":0,"owed":true}}
+{"action":"Serve","state":{"server":[1,0,0],"cache":[0,0,0],"pending":[],"connected":true,"mounted":true,"read":"served","next":0,"page":1,"owed":true}}
+{"action":"Mutate","params":[1],"state":{"server":[2,0,0],"cache":[0,0,0],"pending":[1],"connected":true,"mounted":true,"read":"served","next":0,"page":1,"owed":true}}
+{"action":"Deliver","params":[1],"state":{"server":[2,0,0],"cache":[0,0,0],"pending":[],"connected":true,"mounted":true,"read":"asked","next":0,"page":0,"owed":true}}
+{"action":"Serve","state":{"server":[2,0,0],"cache":[0,0,0],"pending":[],"connected":true,"mounted":true,"read":"served","next":0,"page":1,"owed":true}}
+{"action":"Reply","state":{"server":[2,0,0],"cache":[2,0,0],"pending":[],"connected":true,"mounted":true,"read":"idle","next":0,"page":0,"owed":false}}

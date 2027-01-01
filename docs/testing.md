@@ -589,6 +589,9 @@ the delivered JSON from the failure message into the fixture. In GUI acceptance
 `execute_session_logs.feature` and `run_pane_streaming_text.feature` keep one
 live and reloaded run each. `StreamingMock` scripts the streamed message for
 both suites.
+`run_history.feature` reads a finished parent run, its child runs and the
+evidence of each step execution over the local API. It then edits a step's
+prompt and expects a new connection to read the same history.
 `review_sync.feature` uses that driver with two daemons that share an account,
 an installation ID and two projects, but not their homes or caches. It covers
 review thread events, chat deletion, cache loss, and delivery of discussions
@@ -1626,4 +1629,4 @@ through random schedules and compares fixed ones with committed traces.
 `scripts/check-project-cache-tla.sh`, part of the tla profile, checks the
 models, their negative controls and those traces. It also requires traces
 recorded before a fix to be rejected. After an intended change in ordering,
-run the three model tests with `-u`, then run the script.
+run the four model tests with `-u`, then run the script.

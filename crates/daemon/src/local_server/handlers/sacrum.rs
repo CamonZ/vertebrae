@@ -1172,6 +1172,46 @@ pub(super) async fn get_run_log_page(
     Ok(LocalServerResult::RunLogPage(page))
 }
 
+pub(super) async fn get_run_tree_page(
+    state: &LocalServerState,
+    project_id: &str,
+    root_run_id: &str,
+    before: Option<String>,
+) -> Result<LocalServerResult, ApiError> {
+    let client = state.require_sacrum().await?;
+    let page = client
+        .run_tree_page(parse_id(project_id)?, parse_id(root_run_id)?, before)
+        .await
+        .map_err(sacrum_err)?;
+    Ok(LocalServerResult::RunTreePage(page))
+}
+
+pub(super) async fn get_run_executions_page(
+    state: &LocalServerState,
+    run_id: &str,
+    before: Option<String>,
+) -> Result<LocalServerResult, ApiError> {
+    let client = state.require_sacrum().await?;
+    let page = client
+        .run_executions_page(parse_id(run_id)?, before)
+        .await
+        .map_err(sacrum_err)?;
+    Ok(LocalServerResult::RunExecutionsPage(page))
+}
+
+pub(super) async fn get_step_evidence(
+    state: &LocalServerState,
+    run_id: &str,
+    execution_id: &str,
+) -> Result<LocalServerResult, ApiError> {
+    let client = state.require_sacrum().await?;
+    let evidence = client
+        .step_evidence(parse_id(run_id)?, parse_id(execution_id)?)
+        .await
+        .map_err(sacrum_err)?;
+    Ok(LocalServerResult::StepEvidence(evidence))
+}
+
 pub(super) async fn get_human_input_draft(
     state: &LocalServerState,
     execution_id: &str,

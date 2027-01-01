@@ -783,6 +783,18 @@ async fn dispatch_inner(
         LocalServerRequest::GetRunLogPage { run_id, before } => {
             sacrum::get_run_log_page(state, &run_id, before).await
         }
+        LocalServerRequest::GetRunTreePage {
+            project_id,
+            root_run_id,
+            before,
+        } => sacrum::get_run_tree_page(state, &project_id, &root_run_id, before).await,
+        LocalServerRequest::GetRunExecutionsPage { run_id, before } => {
+            sacrum::get_run_executions_page(state, &run_id, before).await
+        }
+        LocalServerRequest::GetStepEvidence {
+            run_id,
+            execution_id,
+        } => sacrum::get_step_evidence(state, &run_id, &execution_id).await,
         LocalServerRequest::GetRunArtifacts { run_id } => {
             sacrum::get_run_artifacts(state, &run_id).await
         }

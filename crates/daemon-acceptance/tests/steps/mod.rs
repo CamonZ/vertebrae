@@ -25,6 +25,7 @@ pub mod realtime_changes;
 pub mod review_anchors;
 pub mod review_discussions;
 pub mod review_sync;
+pub mod run_history;
 pub mod run_logs;
 pub mod sessions;
 pub mod setup;

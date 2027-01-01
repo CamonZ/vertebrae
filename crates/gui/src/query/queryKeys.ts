@@ -269,6 +269,19 @@ export const queryKeys = {
     byTask: (scope: ProjectScope | null, taskId: string) =>
       [...queryKeys.taskRuns.all(scope), "byTask", taskId] as const,
   },
+  /** What runs originally did. Nothing edited afterwards invalidates these. */
+  runHistory: {
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "runHistory"] as const,
+    trees: (scope: ProjectScope | null) =>
+      [...queryKeys.runHistory.all(scope), "tree"] as const,
+    tree: (scope: ProjectScope | null, rootRunId: string) =>
+      [...queryKeys.runHistory.trees(scope), rootRunId] as const,
+    executions: (scope: ProjectScope | null, runId: string) =>
+      [...queryKeys.runHistory.all(scope), "executions", runId] as const,
+    evidence: (scope: ProjectScope | null, runId: string, executionId: string) =>
+      [...queryKeys.runHistory.all(scope), "evidence", runId, executionId] as const,
+  },
   /** Project-scoped, paginated run history; separate from per-task caches. */
   taskRunHistory: {
     all: (scope: ProjectScope | null) =>

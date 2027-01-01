@@ -904,6 +904,20 @@ lookups cover only project and task attachments. Reopening a run
 reads its newest log page from Sacrum and merges live log events by ID, so
 progress made while the GUI was closed appears once.
 
+#### What a run did
+
+`useRunHistory` reads a run's step executions and the child runs each one
+started, and `useStepEvidence` reads what one execution ran with: its rendered
+config and prompt, provider session, routing and artifact versions. Both take an
+`AutomatedConversation`, one of the two variants in `chat/conversation.ts`. No
+view uses them yet.
+
+Sacrum records this when the step runs, so never fill a gap from the current
+workflow. Each evidence field is `recorded`, `not_applicable` to the step type
+or `not_recorded`. Every read covers all pages and replaces the previous one as
+a whole. Events and reconnects only start the next read, as the
+[RunHistory model](../crates/gui/src/query/model/README.md#runhistory) checks.
+
 #### Work at other locations
 
 **View work** in a task's properties and in a run pane opens

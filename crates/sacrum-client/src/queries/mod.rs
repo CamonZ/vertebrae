@@ -5,6 +5,7 @@ pub mod notifications;
 pub mod pipeline;
 pub mod project_locations;
 pub mod projects;
+pub mod run_history;
 pub mod steps;
 pub mod task_placement;
 pub mod tasks;
