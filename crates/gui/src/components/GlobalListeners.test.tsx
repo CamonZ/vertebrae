@@ -18,6 +18,7 @@ const mockUseLocalChatEventRouter = vi.fn();
 const mockUseGateChatSync = vi.fn();
 const mockUseChatCatalogSync = vi.fn();
 const mockUseChatWorkspacePersistence = vi.fn();
+const mockUseUpdateNotices = vi.fn();
 
 vi.mock("../hooks/useCatalogProjection", () => ({
   useCatalogProjection: () => mockUseChatCatalogSync(),
@@ -26,6 +27,12 @@ vi.mock("../hooks/useCatalogProjection", () => ({
 vi.mock("../hooks/useChatWorkspacePersistence", () => ({
   useChatWorkspacePersistence: () => {
     mockUseChatWorkspacePersistence();
+  },
+}));
+
+vi.mock("../hooks/useAppUpdate", () => ({
+  useUpdateNotices: () => {
+    mockUseUpdateNotices();
   },
 }));
 
@@ -95,6 +102,7 @@ describe("GlobalListeners", () => {
     expect(mockUseLocalChatEventRouter).toHaveBeenCalled();
     expect(mockUseGateChatSync).toHaveBeenCalled();
     expect(mockUseChatCatalogSync).toHaveBeenCalled();
+    expect(mockUseUpdateNotices).toHaveBeenCalled();
   });
 
   it("calls each listener hook with no arguments (base store-level subscription)", () => {

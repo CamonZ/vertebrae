@@ -1,11 +1,11 @@
 import { Button } from "../../components/atoms/Button";
 import type {
   BackendManagement,
-  GuiUpdateState,
   LocalBackendAdoptionState,
   LocalBackendUpdateApplyState,
   LocalBackendUpdateInfo,
-} from "../../stores/guiUpdateStore";
+  LocalBackendUpdateState,
+} from "../../stores/localBackendUpdateStore";
 import { KeyValueGrid, UpdateStateMessage } from "./SettingsPrimitives";
 import { backendImageTimestamp, channelLabel, imageDigest, NOT_PROVIDED } from "./updateHelpers";
 
@@ -65,8 +65,7 @@ function LocalBackendAdoptionSection({ message, adoption, onAdopt }: {
   );
 }
 
-function BackendCurrentDetails({ state }: { state: GuiUpdateState }) {
-  const b = state.localBackend;
+function BackendCurrentDetails({ state: b }: { state: LocalBackendUpdateState }) {
   return (
     <KeyValueGrid
       testId="settings-backend-current"
@@ -105,17 +104,16 @@ function LocalBackendUpdateCard({ update, onReview }: { update: LocalBackendUpda
   );
 }
 
-function ManagedLocalBackendContent({ state, onReview }: { state: GuiUpdateState; onReview: () => void }) {
-  const b = state.localBackend;
+function ManagedLocalBackendContent({ state, onReview }: { state: LocalBackendUpdateState; onReview: () => void }) {
   return (
     <>
       <BackendCurrentDetails state={state} />
-      <LocalBackendAdoptionStatus adoption={b.adoption} />
-      {b.apply.status !== "idle" && <LocalBackendUpdateApplyStatus apply={b.apply} />}
-      {b.error && <UpdateStateMessage intent="alert" testId="settings-local-backend-updates-failed">The local backend update check failed: {b.error}</UpdateStateMessage>}
-      {b.update ? (
-        <LocalBackendUpdateCard update={b.update} onReview={onReview} />
-      ) : b.apply.status === "idle" && !b.error ? (
+      <LocalBackendAdoptionStatus adoption={state.adoption} />
+      {state.apply.status !== "idle" && <LocalBackendUpdateApplyStatus apply={state.apply} />}
+      {state.error && <UpdateStateMessage intent="alert" testId="settings-local-backend-updates-failed">The local backend update check failed: {state.error}</UpdateStateMessage>}
+      {state.update ? (
+        <LocalBackendUpdateCard update={state.update} onReview={onReview} />
+      ) : state.apply.status === "idle" && !state.error ? (
         <UpdateStateMessage intent="status" testId="settings-backend-current-status">The local backend is up to date.</UpdateStateMessage>
       ) : null}
     </>
@@ -123,9 +121,8 @@ function ManagedLocalBackendContent({ state, onReview }: { state: GuiUpdateState
 }
 
 function BackendBody({ management, state, onReview, onAdopt, onCheckAgain }: {
-  management: BackendManagement; state: GuiUpdateState; onReview: () => void; onAdopt: () => void; onCheckAgain: () => void;
+  management: BackendManagement; state: LocalBackendUpdateState; onReview: () => void; onAdopt: () => void; onCheckAgain: () => void;
 }) {
-  const b = state.localBackend;
   switch (management) {
     case "external":
       return (
@@ -137,16 +134,16 @@ function BackendBody({ management, state, onReview, onAdopt, onCheckAgain }: {
         </>
       );
     case "adoptable_legacy":
-      return <LocalBackendAdoptionSection message={b.adoptionMessage} adoption={b.adoption} onAdopt={onAdopt} />;
+      return <LocalBackendAdoptionSection message={state.adoptionMessage} adoption={state.adoption} onAdopt={onAdopt} />;
     case "adoption_recovery_required":
       return (
         <UpdateStateMessage intent="alert" testId="settings-local-backend-adoption-recovery">
           <p className="font-medium">Local backend adoption needs recovery.</p>
           <p className="mt-2 leading-6">
-            {b.diagnostic?.message ?? "The existing backend could not be adopted safely. Resolve the reported condition and check again."}
+            {state.diagnostic?.message ?? "The existing backend could not be adopted safely. Resolve the reported condition and check again."}
           </p>
-          <Button className="mt-4" variant="secondary" onClick={onCheckAgain} disabled={b.checking} data-testid="settings-local-backend-check-again">
-            {b.checking ? "Checking…" : "Check again"}
+          <Button className="mt-4" variant="secondary" onClick={onCheckAgain} disabled={state.checking} data-testid="settings-local-backend-check-again">
+            {state.checking ? "Checking…" : "Check again"}
           </Button>
         </UpdateStateMessage>
       );
@@ -156,10 +153,9 @@ function BackendBody({ management, state, onReview, onAdopt, onCheckAgain }: {
 }
 
 export function BackendUpdatesSection({ state, onReview, onAdopt, onCheckAgain }: {
-  state: GuiUpdateState; onReview: () => void; onAdopt: () => void; onCheckAgain: () => void;
+  state: LocalBackendUpdateState; onReview: () => void; onAdopt: () => void; onCheckAgain: () => void;
 }) {
-  const b = state.localBackend;
-  const management: BackendManagement = b.management === "not_configured" && b.configured ? "managed_local" : b.management;
+  const management: BackendManagement = state.management === "not_configured" && state.configured ? "managed_local" : state.management;
   return (
     <section className="border-t border-[var(--color-line)] pt-8" data-testid="settings-backend-updates" aria-labelledby="settings-backend-updates-heading">
       <h2 id="settings-backend-updates-heading" data-settings-anchor className="font-serif text-2xl text-[var(--color-fg)]">Backend</h2>

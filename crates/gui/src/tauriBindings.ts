@@ -188,60 +188,12 @@ async startLocalDaemonService() : Promise<Result<null, CommandError>> {
 }
 },
 /**
- * The approval gate runs before any network or filesystem work.
- */
-async applyApprovedComponentUpdate(approved: boolean, channel: string, version: string, build: string | null) : Promise<Result<UpdateTransactionResult, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("apply_approved_component_update", { approved, channel, version, build }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Check the signed GUI release metadata for every supported channel.
- */
-async checkGuiUpdateChannels() : Promise<GuiUpdateChannelStatus[]> {
-    return await TAURI_INVOKE("check_gui_update_channels");
-},
-/**
- * Record native diagnostics after the updater plugin reports a failed check.
- */
-async diagnoseGuiUpdateCheck(reason: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("diagnose_gui_update_check", { reason }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Reconcile the durable update journal on startup without triggering any
- * automatic relaunch.
+ * Finish what an updater from before daemon-managed updates left behind,
+ * without relaunching the app.
  */
 async reconcileUpdateAfterRestart(expectedVersion: string | null, workspaceRestored: boolean, ipcConnected: boolean) : Promise<Result<UpdateRecoveryNotice | null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reconcile_update_after_restart", { expectedVersion, workspaceRestored, ipcConnected }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async relaunchApplication() : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("relaunch_application") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Atomically consume the durable restart reservation for `transaction_id` and
- * relaunch the GUI at most once per update attempt.
- */
-async relaunchForUpdate(transactionId: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("relaunch_for_update", { transactionId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -483,8 +435,6 @@ export type EnrollmentCheck =
  * The account's daemon, bound to this installation.
  */
 { result: "verified"; registered_name: string }
-export type GuiUpdateChannelRelease = { currentVersion: string; version: string; date: string | null; body: string | null; rawJson: JsonValue; isUpdate: boolean }
-export type GuiUpdateChannelStatus = { channel: string; endpoint: string; available: boolean; release: GuiUpdateChannelRelease | null; error: string | null }
 /**
  * Which bundled components to install; the machine setup checklist's consent
  * checkboxes.
@@ -499,7 +449,6 @@ export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus
  * The local scorer, which other tools start on demand; optional.
  */
 scorer: ComponentStatus; service: ServiceState }
-export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type LocalBackendAdoptionResult = { status: LocalBackendAdoptionStatus; backend_url: string | null; adoption_message: string | null }
 export type LocalBackendAdoptionStatus = "ready" | "adoption_required"
 /**
@@ -577,15 +526,11 @@ export type ServiceState =
  * Service is not registered with the OS service manager.
  */
 { kind: "not_loaded" } | { kind: "worktree_stopped" }
-export type UpdateComponentResult = { component: string; state: UpdateComponentState; message: string }
-export type UpdateComponentState = "pending" | "downloaded" | "verified" | "staged" | "activated" | "health_checked" | "pending_relaunch" | "rolled_back" | "failed"
 /**
  * Actionable recovery notice surfaced when an update transaction was
  * interrupted or failed post-restart verification.
  */
 export type UpdateRecoveryNotice = { transaction_id: string; phase: string; message: string; recovery_steps: string[] }
-export type UpdateTransactionResult = { transaction_id: string | null; state: UpdateTransactionState; channel: string; version: string; build: string; progress: UpdateComponentResult[]; compatibility: string; signature: string; hash: string; disk: string; component_readiness: string; daemon_service: string; recovery_action: string | null; restart_forced: boolean }
-export type UpdateTransactionState = "preflight" | "downloading" | "verifying" | "activating" | "health_checked" | "deferred_relaunch" | "success" | "partial_failure" | "retryable_failure"
 /**
  * What the user can do now.
  */

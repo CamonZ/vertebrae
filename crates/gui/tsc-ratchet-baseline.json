@@ -807,9 +807,6 @@
     },
     "src/types/conversation.ts": {
       "tsc": 4
-    },
-    "src/update.test.ts": {
-      "tsc": 1
     }
   }
 }

@@ -6,67 +6,19 @@ import test from "node:test";
 
 import { configureGuiRelease } from "./configure-gui-release.mjs";
 
-const PUBLIC_KEY =
-  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhDQTU0NTA5RjQyRUExRTgKUldUb29TNzBDVVdsakovVlVLUFBDR1dCejRrMVdHTG5DSm1nS0lQdDU1K2dFd1BnK0RSbmRaZDgK";
-
-test("writes the GUI version and channel updater endpoint", async () => {
+test("writes the GUI version and keeps the rest of the configuration", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vertebrae-gui-release-"));
   const configPath = join(directory, "tauri.conf.json");
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      version: "0.1.0",
-      plugins: {
-        updater: { endpoints: ["old-endpoint"], pubkey: "old-public-key" },
-      },
-    }),
-  );
+  const config = { version: "0.1.0", bundle: { active: true } };
+  await writeFile(configPath, JSON.stringify(config));
 
   try {
-    configureGuiRelease({
-      configPath,
-      version: "1.2.3",
-      channelTag: "channel-release",
-      repository: "CamonZ/vertebrae",
-      publicKey: PUBLIC_KEY,
-    });
+    configureGuiRelease({ configPath, version: "1.2.3" });
 
     assert.deepEqual(JSON.parse(await readFile(configPath, "utf8")), {
+      ...config,
       version: "1.2.3",
-      plugins: {
-        updater: {
-          endpoints: [
-            "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest-v3.json",
-          ],
-          pubkey: PUBLIC_KEY,
-        },
-      },
     });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("rejects a public key that is not a Tauri .pub file", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vertebrae-gui-release-"));
-  const configPath = join(directory, "tauri.conf.json");
-  await writeFile(
-    configPath,
-    JSON.stringify({ plugins: { updater: {} } }),
-  );
-
-  try {
-    assert.throws(
-      () =>
-        configureGuiRelease({
-          configPath,
-          version: "1.2.3",
-          channelTag: "channel-release",
-          repository: "CamonZ/vertebrae",
-          publicKey: "KNJ74Hpuj6F8E2sh/JTsLP1Pgc4PXlo8yaIcdsI8onc=",
-        }),
-      /TAURI_UPDATE_PUBLIC_KEY must decode to a UTF-8 minisign public key/,
-    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

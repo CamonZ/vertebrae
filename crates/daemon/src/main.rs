@@ -193,9 +193,7 @@ async fn handle_cli_command(
     match command {
         DaemonCommand::Enroll(args) => enroll(args, data_dir).await,
         DaemonCommand::Install => install(data_dir),
-        DaemonCommand::ApplyUpdate => {
-            Ok(vertebrae_installer::bundle_update::apply_pending_update()?)
-        }
+        DaemonCommand::ApplyUpdate => Ok(vertebrae_daemon::updates::apply_update().await?),
         DaemonCommand::ReleaseInfo => {
             println!(
                 "{}",

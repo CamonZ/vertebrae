@@ -44,6 +44,8 @@ enum Health {
     Exits,
     /// Migrates the chats and never becomes ready.
     Hangs,
+    /// Exits, and so does the previous daemon when it is started again.
+    BreaksBoth,
 }
 
 /// The chats, and the one service that can open them.
@@ -61,6 +63,14 @@ struct Computer {
     installation: Installation,
     new: DaemonRelease,
     service: Rc<RefCell<Service>>,
+    /// What the user saw after the app closed.
+    seen: Rc<RefCell<Vec<Seen>>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    App,
+    Alert(String),
 }
 
 impl Computer {
@@ -106,6 +116,7 @@ impl Computer {
                 starts: 0,
                 running: Some(OLD.to_string()),
             })),
+            seen: Rc::default(),
         }
     }
 
@@ -177,6 +188,7 @@ impl Computer {
             previous: release(OLD, 3, 14),
             app: release(OLD, 3, 14),
             failure: None,
+            reopen_app: false,
         });
         self.journal().persist(&record).unwrap();
     }
@@ -193,7 +205,30 @@ impl Computer {
         if record.journal.is_terminal() {
             return Ok(());
         }
-        Replacement::new(store, record, self.callbacks())?.finish()
+        Replacement::new(store, record, self.callbacks(), self.desktop())?.finish()
+    }
+
+    /// The app opens only when the daemon that fits it serves clients.
+    fn desktop(&self) -> Desktop<'_> {
+        Desktop {
+            open: Box::new(|_| {
+                let running = self.service.borrow().running.clone();
+                assert_eq!(running, Some(self.installed_version()));
+                self.seen.borrow_mut().push(Seen::App);
+                Ok(())
+            }),
+            report: Box::new(|reason| {
+                self.seen.borrow_mut().push(Seen::Alert(reason.to_string()));
+            }),
+        }
+    }
+
+    /// What a daemon that finds an ended update does when it starts.
+    fn finish_in_daemon(&self) {
+        remove_leftovers().unwrap();
+        if self.service.borrow().running.is_some() {
+            reopen_closed_app_on(&mut self.desktop()).unwrap();
+        }
     }
 
     /// Apply the update, ending the process at the given point. Returns
@@ -305,6 +340,36 @@ impl Computer {
         }
         phase
     }
+
+    /// The app that closed was opened once by a daemon that serves it. Without
+    /// such a daemon, the user was told once instead, unless the process that
+    /// would have told them was `interrupted`.
+    fn assert_app_is_back(&self, closed: bool, interrupted: bool) {
+        let serves = self.service.borrow().running.is_some();
+        {
+            let seen = self.seen.borrow();
+            match seen.as_slice() {
+                [] if closed => {
+                    assert!(interrupted && !serves);
+                    return;
+                }
+                [] => {}
+                [Seen::App] => assert!(closed && serves),
+                [Seen::Alert(reason)] => {
+                    assert!(closed && !serves);
+                    let failure = self.outcome().1.unwrap();
+                    assert!(reason.contains(&failure), "{reason}");
+                }
+                more => panic!("the user saw {more:?}"),
+            }
+        }
+
+        // Neither another start of the daemon nor another look opens it again.
+        let seen = self.seen.borrow().len();
+        self.apply().unwrap();
+        reopen_closed_app_on(&mut self.desktop()).unwrap();
+        assert_eq!(self.seen.borrow().len(), seen);
+    }
 }
 
 impl Drop for Computer {
@@ -327,6 +392,7 @@ impl Service {
         self.running = None;
         self.starts += 1;
         let fails = match self.health {
+            Health::BreaksBoth => return Err(failed("start", "it exited")),
             _ if release.version == OLD => false,
             Health::Ready => false,
             Health::ReadyOnSecondStart => self.starts == 1,
@@ -499,6 +565,9 @@ fn an_update_interrupted_anywhere_ends_with_one_whole_release() {
                 point += 1;
                 let computer = Computer::new(desktop, schema, health);
                 computer.claim();
+                if desktop {
+                    expect_app_to_close().unwrap();
+                }
                 interrupted = computer.apply_until(point);
 
                 if interrupted {
@@ -508,9 +577,10 @@ fn an_update_interrupted_anywhere_ends_with_one_whole_release() {
                         computer.restart();
                     }
                     computer.apply().unwrap();
-                    remove_leftovers().unwrap();
+                    computer.finish_in_daemon();
                 }
                 assert_eq!(computer.assert_whole(), expected, "{health:?} at {point}");
+                computer.assert_app_is_back(desktop, interrupted);
             }
             assert!(point > 10, "{health:?} had only {point} steps");
         }
@@ -633,4 +703,55 @@ fn an_open_app_is_not_replaced() {
 #[ignore = "only another test runs it"]
 fn stays_open() {
     std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[serial]
+fn an_app_without_a_daemon_stays_closed_and_the_user_is_told() {
+    let computer = Computer::new(true, 15, Health::BreaksBoth);
+    computer.claim();
+    expect_app_to_close().unwrap();
+    computer.apply().unwrap();
+
+    let (phase, failure) = computer.outcome();
+    assert_eq!(phase, UpdatePhase::Rolled);
+    assert_eq!(computer.installed_version(), OLD);
+    let failure = failure.unwrap();
+    assert!(failure.contains("previous daemon did not start again"));
+    computer.assert_app_is_back(true, false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[serial]
+fn an_app_that_closed_in_vain_opens_again_and_its_update_keeps_waiting() {
+    let computer = Computer::new(true, 15, Health::Ready);
+    assert!(expect_app_to_close().is_err(), "no update waits");
+    computer.claim();
+    expect_app_to_close().unwrap();
+
+    // Files are being replaced, so only the end of that may open it.
+    let mut replacing = computer.journal().load().unwrap().unwrap();
+    replacing.journal = UpdatePhase::Installed;
+    computer.journal().persist(&replacing).unwrap();
+    assert!(reopen_closed_app_on(&mut computer.desktop()).is_err());
+    replacing.journal = UpdatePhase::Claimed;
+    computer.journal().persist(&replacing).unwrap();
+
+    reopen_closed_app_on(&mut computer.desktop()).unwrap();
+    assert_eq!(*computer.seen.borrow(), [Seen::App]);
+    assert_eq!(computer.outcome().0, UpdatePhase::Claimed);
+
+    computer.apply().unwrap();
+    assert_eq!(computer.assert_whole(), UpdatePhase::Done);
+    assert_eq!(computer.seen.borrow().len(), 1, "nobody asked for the app");
+}
+
+#[test]
+#[serial]
+fn a_headless_update_has_no_app_to_close() {
+    let computer = Computer::new(false, 15, Health::Ready);
+    computer.claim();
+    assert!(expect_app_to_close().is_err());
 }

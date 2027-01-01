@@ -4,7 +4,7 @@ use std::process;
 use tracing_subscriber::EnvFilter;
 
 use vertebrae_cli::CliArgs;
-use vertebrae_cli::commands::{Command, CommandResult};
+use vertebrae_cli::commands::{Command, CommandResult, UpgradeCommand};
 use vertebrae_core::ServiceError;
 use vertebrae_project_registry::ProjectRegistry;
 use vertebrae_sacrum_client::{Projects, SacrumClientError, SacrumClientResult, SacrumConfig};
@@ -88,6 +88,10 @@ async fn run_with_args(args: CliArgs) -> Result<(), ServiceError> {
         return Ok(());
     }
 
+    if let Some(Command::Upgrade(ref cmd)) = args.command {
+        return upgrade(cmd, args.json).await;
+    }
+
     let config = SacrumConfig::load(registered_projects).map_err(|e| {
         ServiceError::config_error(format!("Failed to load Sacrum configuration: {}", e))
     })?;
@@ -112,6 +116,17 @@ async fn run_with_args(args: CliArgs) -> Result<(), ServiceError> {
         }
     }
 
+    Ok(())
+}
+
+/// Updates concern this computer, so they need no project or Sacrum connection.
+async fn upgrade(command: &UpgradeCommand, json: bool) -> Result<(), ServiceError> {
+    let result = if json {
+        command.execute_json().await?
+    } else {
+        command.execute().await?
+    };
+    print_command_result(result);
     Ok(())
 }
 

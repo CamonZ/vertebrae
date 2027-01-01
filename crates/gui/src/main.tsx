@@ -10,12 +10,8 @@ import { initializeProjectScope } from "./stores/projectSelection";
 import { commands } from "./bindings";
 import { useTheme, useInlineCodeStyle } from "./hooks";
 import { queryClient } from "./query/queryClient";
-import {
-  checkGuiUpdateChannels,
-  checkLocalBackendUpdate,
-  createGuiUpdateScheduler,
-  reconcileUpdateAfterRestart,
-} from "./update";
+import { reconcileUpdateAfterRestart } from "./appUpdate";
+import { startLocalBackendUpdateChecks } from "./localBackendUpdate";
 import { installActionableReferenceClickRecovery } from "./utils/actionableReferenceClickRecovery";
 
 void preloadTaskDetailFontAfterStyles();
@@ -33,19 +29,10 @@ function App() {
   useInlineCodeStyle();
   const [booting, setBooting] = useState(true);
   const [status, setStatus] = useState("Loading configuration...");
-  const [updateScheduler] = useState(() =>
-    createGuiUpdateScheduler({
-      checkChannels: checkGuiUpdateChannels,
-      checkLocalBackend: checkLocalBackendUpdate,
-    })
-  );
 
   useEffect(() => installActionableReferenceClickRecovery(), []);
 
-  useEffect(() => {
-    updateScheduler.start();
-    return () => updateScheduler.stop();
-  }, [updateScheduler]);
+  useEffect(() => startLocalBackendUpdateChecks(), []);
 
   useEffect(() => {
     async function bootstrap() {

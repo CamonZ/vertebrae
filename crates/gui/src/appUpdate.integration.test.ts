@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
 import type {
   ChatWorkspaceScope,
   PersistedChatDraft,
@@ -13,28 +12,22 @@ import {
   restoreChatDrafts,
   restoreChatWorkspaceLayout,
 } from "./chat/chatWorkspacePersistence";
-import { resetGuiUpdateState } from "./stores/guiUpdateStore";
-import { applyApprovedGuiUpdate } from "./update";
+import { restartForUpdate } from "./appUpdate";
 
 const sqliteState: {
   workspace: PersistedChatWorkspaceSnapshot | null;
   drafts: Map<string, PersistedChatDraft>;
   callLog: string[];
   daemonAlive: boolean;
+  /** Why the daemon cannot install now. */
+  refusal: string | null;
 } = {
   workspace: null,
   drafts: new Map(),
   callLog: [],
   daemonAlive: true,
+  refusal: null,
 };
-
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(),
-}));
-
-vi.mock("@tauri-apps/plugin-updater", () => ({
-  check: vi.fn(),
-}));
 
 vi.mock("./bindings", () => ({
   commands: {
@@ -100,10 +93,20 @@ vi.mock("./bindings", () => ({
       }
       return Promise.resolve({ status: "ok", data: null });
     },
+    closeAppForUpdate: () => {
+      sqliteState.callLog.push("closeAppForUpdate");
+      return Promise.resolve(
+        sqliteState.refusal
+          ? { status: "error", error: { message: sqliteState.refusal } }
+          : { status: "ok", data: null }
+      );
+    },
+    quitApplication: () => {
+      sqliteState.callLog.push("quitApplication");
+      return Promise.resolve({ status: "ok", data: null });
+    },
   },
 }));
-
-const invokeMock = vi.mocked(invoke);
 
 const scope: ChatWorkspaceScope = {
   account_id: "acct-1",
@@ -118,15 +121,14 @@ const activeLayout: ChatWorkspaceLayout = {
   ],
 };
 
-describe("updater + real chatWorkspacePersistence integration", () => {
+describe("restarting the app for an update", () => {
   beforeEach(() => {
-    invokeMock.mockReset();
-    resetGuiUpdateState();
     chatWorkspacePersistence.resetForTests();
     sqliteState.workspace = null;
     sqliteState.drafts.clear();
     sqliteState.callLog = [];
     sqliteState.daemonAlive = true;
+    sqliteState.refusal = null;
 
     const gen = chatWorkspacePersistence.activateScope(scope);
     chatWorkspacePersistence.markHydrated(scope, gen, EMPTY_WORKSPACE, false, {}, {});
@@ -138,98 +140,49 @@ describe("updater + real chatWorkspacePersistence integration", () => {
     );
   });
 
-  it("flushes dirty tabs and drafts before daemon replacement and restores them afterwards", async () => {
-    invokeMock.mockImplementation((cmd: string) => {
-      sqliteState.callLog.push(cmd);
-      if (cmd === "apply_approved_component_update") {
-        // Simulate daemon replacement invalidating the old loopback port.
-        sqliteState.daemonAlive = false;
-        return Promise.resolve({
-          transaction_id: "tx-int-1",
-          state: "deferred_relaunch",
-          channel: "release",
-          version: "0.2.0",
-          build: "abc1234",
-          progress: [],
-          compatibility: "compatible",
-          signature: "verified",
-          hash: "verified",
-          disk: "sufficient",
-          component_readiness: "ready",
-          daemon_service: "healthy",
-          recovery_action: null,
-          restart_forced: false,
-        });
-      }
-      return Promise.resolve(null);
-    });
-
-    await applyApprovedGuiUpdate({
-      channel: "release",
-      currentVersion: "0.1.0",
-      version: "0.2.0",
-      build: "abc1234",
-    });
-
-    const applyIdx = sqliteState.callLog.indexOf("apply_approved_component_update");
-    expect(sqliteState.callLog.indexOf("saveChatWorkspace")).toBeLessThan(applyIdx);
-    expect(sqliteState.callLog.indexOf("saveChatDraft")).toBeLessThan(applyIdx);
-    expect(sqliteState.callLog.indexOf("flushChatPersistence")).toBeLessThan(applyIdx);
-
-    expect(sqliteState.workspace).not.toBeNull();
-    const restoredLayout = restoreChatWorkspaceLayout(
+  function expectSavedWork() {
+    const workspace = restoreChatWorkspaceLayout(
       sqliteState.workspace,
       () => true,
       true
     );
-    expect(restoredLayout.layout.order.map((p) => p.id)).toEqual([
+    expect(workspace.layout.order.map((pane) => pane.id)).toEqual([
       "session-1",
       "session-2",
     ]);
-    expect(restoredLayout.layout.activeId).toBe("session-2");
-    expect(restoredLayout.panelOpen).toBe(true);
+    expect(workspace.layout.activeId).toBe("session-2");
+    expect(workspace.panelOpen).toBe(true);
 
-    const restoredDrafts = restoreChatDrafts(
-      Array.from(sqliteState.drafts.values())
-    );
-    expect(restoredDrafts.drafts["session-2"]).toBe("Unsent reply before update");
+    const { drafts } = restoreChatDrafts([...sqliteState.drafts.values()]);
+    expect(drafts["session-2"]).toBe("Unsent reply before update");
+  }
+
+  it("saves tabs and drafts before the app quits", async () => {
+    await restartForUpdate();
+
+    expect(sqliteState.callLog.slice(-2)).toEqual(["closeAppForUpdate", "quitApplication"]);
+    expect(sqliteState.callLog).toHaveLength(5);
+    expectSavedWork();
   });
 
-  it("preserves flushed tabs and drafts when update installation fails", async () => {
-    invokeMock.mockImplementation((cmd: string) => {
-      sqliteState.callLog.push(cmd);
-      return Promise.resolve({
-        transaction_id: "tx-fail-1",
-        state: "retryable_failure",
-        channel: "release",
-        version: "0.2.0",
-        build: "abc1234",
-        progress: [],
-        compatibility: "compatible",
-        signature: "verified",
-        hash: "verified",
-        disk: "sufficient",
-        component_readiness: "pending",
-        daemon_service: "unchanged",
-        recovery_action: "Previous components preserved",
-        restart_forced: false,
-      });
-    });
-
-    await applyApprovedGuiUpdate({
-      channel: "release",
-      currentVersion: "0.1.0",
-      version: "0.2.0",
-      build: "abc1234",
-    });
-
-    expect(sqliteState.workspace?.active_id).toBe("session-2");
-    expect(sqliteState.drafts.get("session-2")?.text).toBe(
-      "Unsent reply before update"
+  it("stays open while work cannot be saved, and saves it on the next try", async () => {
+    sqliteState.daemonAlive = false;
+    await expect(restartForUpdate()).rejects.toThrow(
+      "Your open tabs and drafts could not be saved: Local server unavailable"
     );
-    expect(invokeMock).not.toHaveBeenCalledWith(
-      "relaunch_for_update",
-      expect.anything()
-    );
+    expect(sqliteState.callLog).not.toContain("closeAppForUpdate");
+    expect(sqliteState.callLog).not.toContain("quitApplication");
+
+    sqliteState.daemonAlive = true;
+    await restartForUpdate();
+    expect(sqliteState.callLog.at(-1)).toBe("quitApplication");
+    expectSavedWork();
+  });
+
+  it("stays open when the daemon cannot install now", async () => {
+    sqliteState.refusal = "The update cannot start while a chat is running";
+    await expect(restartForUpdate()).rejects.toThrow("while a chat is running");
+    expect(sqliteState.callLog).not.toContain("quitApplication");
+    expectSavedWork();
   });
 });

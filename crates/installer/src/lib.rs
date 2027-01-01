@@ -23,8 +23,8 @@ mod paths;
 pub mod release;
 pub mod rollback;
 mod service;
-pub mod update_channels;
 pub mod update_machine;
+pub mod update_status;
 pub mod worktree_watch;
 
 #[cfg(any(target_os = "linux", test))]

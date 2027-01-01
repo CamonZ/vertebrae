@@ -31,7 +31,6 @@ tauri-build = { version = "2.5.3", features = [] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 whoami = "2.1"
 serde = { version = "1.0", features = ["derive"] }
-semver = "1"
 log = "0.4"
 thiserror = "2"
 tauri = { version = "2.11.5", features = ["macos-private-api", "specta"] }
@@ -39,8 +38,6 @@ tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
-tauri-plugin-updater = { version = "2.10.1", default-features = false, features = ["native-tls", "zip"] }
-reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 dirs = "6"
 
 # Type generation for frontend bindings
@@ -59,14 +56,13 @@ vertebrae-local-backend = { path = "../../local-backend", features = ["specta"] 
 vertebrae-core = { path = "../../core", features = ["specta"] }
 vertebrae-dictation = { path = "../../dictation", features = ["specta"] }
 vertebrae-sacrum-realtime = { path = "../../sacrum-realtime", features = ["specta"] }
-vertebrae-installer = { path = "../../installer", features = ["specta", "http", "chat-store"] }
+vertebrae-installer = { path = "../../installer", features = ["specta", "chat-store"] }
 vertebrae-skills-assets = { path = "../../skills-assets" }
 vertebrae-agent-context = { path = "../../agent-context" }
 
 # Date/time handling
 chrono = { version = "0.4", features = ["serde"] }
 
-url = "2.5"
 uuid = { version = "1.0", features = ["v4", "serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

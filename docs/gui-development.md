@@ -1460,11 +1460,8 @@ defaults to debug sidecars. On a cold checkout, you can stage them before
 launching Tauri with `SIDECAR_PROFILE=debug bun run tauri:prepare-sidecars`.
 Direct npm invocations use the base Tauri configuration and Cargo.
 
-The wrapper's local bundle build uses `src-tauri/tauri.local.conf.json` to skip
-updater artifact generation and, on macOS, passes Tauri's `--no-sign` option.
-This keeps local packaging independent of release signing credentials. The
-release workflow runs the Bun launcher with the production configuration to
-create signed updater artifacts.
+On macOS the wrapper's local bundle build passes Tauri's `--no-sign` option.
+This keeps local packaging independent of release signing credentials.
 
 `prepare-sidecars.mjs` (run via `bun run tauri:prepare-sidecars`):
 
@@ -1555,17 +1552,21 @@ If the manifest cannot be fetched or validated, setup reports the error rather
 than using a bundled older image. Reopening an existing installation uses its
 saved image; backend updates remain available through Settings.
 
-### GUI update availability
+### Updates in the GUI
 
-The GUI checks its signed Tauri updater manifest immediately after startup and
-then every 15 minutes while the GUI is running. Checks are single-flight and
-read-only; a transient failure leaves the last successful availability result
-and Settings badge intact. A newer GUI version adds one application-panel
-notification per channel/release identity. Cleanup stops the timer and ignores
-callbacks from an in-flight request. The check does not download, install,
-relaunch, or restart anything. Component installation remains the explicit
-machine setup flow described above; the CLI, daemon, and gate do not update
-themselves.
+The GUI neither looks for releases nor installs them. The
+[daemon does both](update-recovery.md#updates-by-the-daemon), and the GUI shows
+what it says, like `vtb upgrade` does. `hooks/useAppUpdate.ts` asks for the
+status every 15 seconds, and every second while an update is unfinished.
+
+Settings > Updates offers **Install update**. Once only the open app is in the
+way, it offers **Restart to update**, which saves open tabs and unsent drafts
+before the app quits. When something cannot be saved, the app stays open and
+says why. An available release and a wanted restart each add one notification,
+and a badge in the sidebar.
+
+Images of the local backend are not part of a release. The GUI checks for them
+at the start and every 15 minutes (`localBackendUpdate.ts`).
 
 ### Install Locations
 

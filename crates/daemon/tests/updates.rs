@@ -2,7 +2,7 @@
 //! that runs as the service.
 //!
 //! The installed release 0.0.9 is a stand-in that answers the readiness probe
-//! and hands `apply-update` to the real `vtb-daemon`. The release it is updated
+//! and the question for its release on the local server, and hands `apply-update` to the real `vtb-daemon`. The release it is updated
 //! to contains the real one, so the real installer, journal, readiness probe
 //! and recovery run. The update service runs in the test, because a daemon only
 //! trusts the release key and GitHub.
@@ -32,7 +32,7 @@ const OLD: &str = "0.0.9";
 static ENVIRONMENT: Mutex<()> = Mutex::const_new(());
 
 const OLD_DAEMON: &str = r#"#!/usr/bin/env python3
-import fcntl, json, os, signal, socket, struct, sys
+import fcntl, http.server, json, os, signal, socket, struct, sys, threading
 
 release = json.loads('''RELEASE''')
 arguments = sys.argv[1:]
@@ -50,6 +50,24 @@ host_lock = open("DATA/vtb-daemon.lock", "a")
 fcntl.flock(host_lock, fcntl.LOCK_EX)
 if os.path.exists("SOCKET"):
     os.remove("SOCKET")
+class LocalServer(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["content-length"]))
+        answer = json.dumps({"status": "ok", "data": {"value": release}}).encode()
+        self.send_response(200 if self.headers["authorization"] == "Bearer old" else 401)
+        self.send_header("content-length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+local = http.server.HTTPServer(("127.0.0.1", 0), LocalServer)
+with open("DATA/ipc/local-server.json", "w") as descriptor:
+    json.dump({
+        "protocol_version": 1, "host": "127.0.0.1", "port": local.server_port,
+        "http_url": f"http://127.0.0.1:{local.server_port}", "ws_url": "",
+        "boot_epoch": 1, "pid": os.getpid(), "bearer_token": "old",
+    }, descriptor)
+threading.Thread(target=local.serve_forever, daemon=True).start()
+
 server = socket.socket(socket.AF_UNIX)
 server.bind("SOCKET")
 server.listen()
@@ -153,6 +171,10 @@ impl Lab {
     /// Serve a signed release with a package for each distribution. The one
     /// for this machine is `package`, after it was signed as `signed`.
     async fn publish(&self, signed: &[u8], package: &[u8]) {
+        self.publish_for(signed, b"app", "headless", package).await;
+    }
+
+    async fn publish_for(&self, headless: &[u8], desktop: &[u8], served: &str, package: &[u8]) {
         let target = BUNDLE_TARGET.unwrap();
         let base = "https://github.com/downloads";
         let manifest = self.signer.manifest(
@@ -163,9 +185,9 @@ impl Lab {
                     "desktop",
                     "aarch64-apple-darwin",
                     &format!("{base}/desktop"),
-                    b"app",
+                    desktop,
                 ),
-                ("headless", target, &format!("{base}/headless"), signed),
+                ("headless", target, &format!("{base}/headless"), headless),
                 (
                     "headless",
                     "other-target",
@@ -176,10 +198,13 @@ impl Lab {
         );
         let manifest_path = "/CamonZ/vertebrae/releases/download/channel-release/bundles-v1.json";
         for (address, body) in [
-            (manifest_path, manifest.to_string().into_bytes()),
-            ("/downloads/headless", package.to_vec()),
+            (
+                &manifest_path.to_string(),
+                manifest.to_string().into_bytes(),
+            ),
+            (&format!("/downloads/{served}"), package.to_vec()),
         ] {
-            Mock::given(path(address))
+            Mock::given(path(address.as_str()))
                 .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
                 .mount(&self.server)
                 .await;
@@ -361,4 +386,295 @@ async fn a_daemon_that_does_not_start_is_replaced_by_the_previous_one() {
     assert_eq!(lab.files(), before);
     assert!(is_alive(&lab.machine.pid().unwrap()));
     lab.assert_user_data_is_kept();
+}
+
+/// Updates that the app asks for, with a stand-in for the app and for what
+/// macOS opens and shows.
+#[cfg(target_os = "macos")]
+mod desktop {
+    use std::io::Read;
+    use std::process::{Child, Stdio};
+
+    use super::*;
+
+    /// Opens nothing. It notes what the app would find at that moment.
+    const OPEN: &str = r#"#!/usr/bin/env python3
+import json, os, sys, urllib.request
+
+def release():
+    with open(os.environ["HOME"] + "/DATA/ipc/local-server.json") as file:
+        server = json.load(file)
+    request = urllib.request.Request(
+        server["http_url"] + "/api/v1/rpc",
+        json.dumps({"op": "update_status"}).encode(),
+        {"authorization": "Bearer " + server["bearer_token"], "content-type": "application/json"},
+    )
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return json.load(direct.open(request, timeout=10))["data"]["value"]["version"]
+
+try:
+    found = release()
+except Exception as error:
+    found = f"no daemon: {error}"
+with open(os.environ["manager"] + "/opened", "a") as log:
+    print(os.path.basename(sys.argv[1]), found, file=log)
+"#;
+
+    const OSASCRIPT: &str = r#"#!/bin/sh
+for message; do :; done
+echo "$message" >> "$manager/alerts"
+"#;
+
+    /// Starts the built daemon, once the test allows it.
+    const NEW_DAEMON: &str = r#"#!/bin/sh
+if [ $# -eq 0 ]; then while [ -e "$manager/hold" ]; do sleep 0.05; done; fi
+exec "REAL" "$@"
+"#;
+
+    struct Closing {
+        lab: Lab,
+        running: Running,
+        app: Child,
+    }
+
+    impl Drop for Closing {
+        fn drop(&mut self) {
+            let _ = self.app.kill();
+            let _ = self.app.wait();
+        }
+    }
+
+    impl Closing {
+        /// An open app whose update is downloaded and waits for it.
+        async fn new() -> Option<Self> {
+            let lab = Lab::new().await?;
+            let bin = lab.machine.root.path().join("bin");
+            write_executable(&bin.join("open"), &OPEN.replace("DATA", DATA));
+            write_executable(&bin.join("osascript"), OSASCRIPT);
+
+            let tools = lab.machine.home().join(DATA).join("bin");
+            let app = installed_app(&lab);
+            write_app(&app, &tools, OLD);
+            let program = app.join("Contents/MacOS/Vertebrae");
+            fs::copy(env::current_exe().unwrap(), &program).unwrap();
+            vertebrae_installer::bundle_update::record_desktop_app(&program).unwrap();
+            let app = Command::new(&program)
+                .args(["--ignored", "--exact", "desktop::stays_open"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+
+            let image = disk_image(&lab);
+            lab.publish_for(b"headless", &image, "desktop", &image)
+                .await;
+            let running = lab.start();
+            running.approve(&lab.offered).await;
+            let closing = Self { lab, running, app };
+            closing.waits_for(ActiveWork::OpenApp).await;
+            Some(closing)
+        }
+
+        async fn waits_for(&self, reason: ActiveWork) {
+            let version = self.lab.offered.version.clone();
+            let waiting = UpdateProgress::Waiting { version, reason };
+            self.running.until(|progress| *progress == waiting).await;
+        }
+
+        /// What the app does for "Restart to update".
+        async fn close_app(&mut self) {
+            let status = self.running.updates.close_app().await.unwrap();
+            let version = self.lab.offered.version.clone();
+            assert_eq!(status.progress, UpdateProgress::Installing { version });
+            assert_eq!(self.lab.machine.calls(), "", "the app is still open");
+            self.app.kill().unwrap();
+            self.app.wait().unwrap();
+        }
+
+        fn noted(&self, file: &str) -> String {
+            fs::read_to_string(self.lab.machine.manager(file)).unwrap_or_default()
+        }
+
+        /// What was noted, once something was.
+        async fn until_noted(&self, file: &str) -> String {
+            for _ in 0..1200 {
+                let noted = self.noted(file);
+                if noted.ends_with('\n') {
+                    return noted;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("nothing in {file}: {:?}", self.running.updates.status());
+        }
+
+        /// The app was opened once, and found the daemon of `version`.
+        async fn assert_opened_once(&self, version: &str) {
+            let expected = format!("Vertebrae.app {version}\n");
+            assert_eq!(self.until_noted("opened").await, expected);
+
+            // A daemon that starts later finds nothing left to do.
+            let later = self.lab.start();
+            later.updates.check().await;
+            vertebrae_installer::bundle_update::reopen_closed_app().unwrap();
+            assert_eq!(self.noted("opened"), expected);
+            assert_eq!(self.noted("alerts"), "");
+        }
+    }
+
+    fn installed_app(lab: &Lab) -> PathBuf {
+        lab.machine.home().join("Applications/Vertebrae.app")
+    }
+
+    fn write_app(app: &Path, tools: &Path, version: &str) {
+        let programs = app.join("Contents/MacOS");
+        fs::create_dir_all(&programs).unwrap();
+        for tool in TOOLS {
+            fs::copy(tools.join(tool), programs.join(tool)).unwrap();
+        }
+        let plist = format!(
+            "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key>\
+             <string>com.vertebrae.app</string><key>CFBundleShortVersionString</key>\
+             <string>{version}</string></dict></plist>"
+        );
+        fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+    }
+
+    fn new_tools(lab: &Lab) -> PathBuf {
+        lab.machine.root.path().join("new")
+    }
+
+    fn disk_image(lab: &Lab) -> Vec<u8> {
+        let root = lab.machine.root.path();
+        let tools = lab.machine.package("new");
+        let real = root.join("helper/vtb-daemon");
+        let daemon = NEW_DAEMON.replace("REAL", real.to_str().unwrap());
+        fs::remove_file(tools.join("vtb-daemon")).unwrap();
+        write_executable(&tools.join("vtb-daemon"), &daemon);
+
+        let version = &lab.offered.version;
+        write_app(&root.join("image/Vertebrae.app"), &tools, version);
+        let image = root.join("image.dmg");
+        let created = Command::new("/usr/bin/hdiutil")
+            .args(["create", "-quiet", "-format", "UDZO", "-srcfolder"])
+            .arg(root.join("image"))
+            .arg(&image)
+            .status()
+            .unwrap();
+        assert!(created.success());
+        fs::read(image).unwrap()
+    }
+
+    /// Run as the open app, until the test kills it or ends.
+    #[test]
+    #[ignore = "only other tests run it"]
+    fn stays_open() {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_closed_app_opens_once_the_new_daemon_serves_it() {
+        let Some(mut closing) = Closing::new().await else {
+            return;
+        };
+        fs::write(closing.lab.machine.manager("hold"), "").unwrap();
+
+        // The app stays open while closing it would be in vain.
+        let step = closing.running.resources.reserve_for_tests().await;
+        let refused = closing.running.updates.close_app().await.unwrap_err();
+        assert!(refused.contains("a workflow step is running"), "{refused}");
+        closing.waits_for(ActiveWork::WorkflowStep).await;
+        drop(step);
+        closing.close_app().await;
+        closing.running.updates.close_app().await.unwrap();
+
+        // The new daemon runs and is not ready. The app would find nothing.
+        for _ in 0..1200 {
+            if closing.lab.machine.pid().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(is_alive(&closing.lab.machine.pid().unwrap()));
+        let progress = closing.running.updates.status().progress;
+        assert!(progress.is_unfinished(), "{progress:?}");
+        assert_eq!(closing.noted("opened"), "");
+
+        fs::remove_file(closing.lab.machine.manager("hold")).unwrap();
+        let status = closing.running.until(ended).await;
+        let version = closing.lab.offered.version.clone();
+        assert_eq!(status.progress, UpdateProgress::Installed { version });
+        let version = &closing.lab.offered.version;
+        closing.assert_opened_once(version).await;
+        closing.lab.assert_user_data_is_kept();
+
+        // The app makes sure of its daemon when it starts, and must not
+        // disconnect itself by that.
+        let machine = &closing.lab.machine;
+        let before = (machine.pid(), machine.calls().matches("bootstrap").count());
+        vertebrae_installer::daemon_control::ensure_daemon_running(
+            Path::new("no-script"),
+            "no-target",
+            &std::sync::Mutex::new(()),
+        )
+        .unwrap();
+        let after = (machine.pid(), machine.calls().matches("bootstrap").count());
+        assert_eq!(after, before);
+        assert_eq!(machine.ask_daemon().await["status"], "ok");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_closed_app_opens_with_the_previous_daemon_after_a_rollback() {
+        let Some(mut closing) = Closing::new().await else {
+            return;
+        };
+        let new = new_tools(&closing.lab).join("vtb-daemon");
+        let refused = closing.lab.machine.manager("refused");
+        fs::write(refused, new.to_str().unwrap()).unwrap();
+
+        closing.close_app().await;
+        let status = closing.running.until(ended).await;
+        let UpdateProgress::RolledBack { reason, .. } = status.progress else {
+            panic!("{status:?}");
+        };
+        assert!(reason.contains("start refused"), "{reason}");
+        closing.assert_opened_once(OLD).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_closed_app_stays_closed_and_the_user_is_told_when_no_daemon_starts() {
+        let Some(mut closing) = Closing::new().await else {
+            return;
+        };
+        fs::write(closing.lab.machine.manager("refuse-all"), "").unwrap();
+
+        closing.close_app().await;
+        closing.running.until(ended).await;
+        let alerts = closing.until_noted("alerts").await;
+        assert_eq!(alerts.lines().count(), 1, "{alerts}");
+        assert!(
+            alerts.contains("previous daemon did not start again"),
+            "{alerts}"
+        );
+
+        vertebrae_installer::bundle_update::reopen_closed_app().unwrap();
+        assert_eq!(closing.noted("opened"), "");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_closed_app_opens_again_when_nothing_could_be_installed() {
+        let Some(mut closing) = Closing::new().await else {
+            return;
+        };
+        let before = closing.lab.files();
+        fs::write(closing.lab.machine.manager("disabled"), "").unwrap();
+
+        closing.close_app().await;
+        let status = closing.running.until(ended).await;
+        let UpdateProgress::RolledBack { .. } = status.progress else {
+            panic!("{status:?}");
+        };
+        let opened = closing.until_noted("opened").await;
+        assert_eq!(opened.lines().count(), 1, "{opened}");
+        assert_eq!(closing.lab.files(), before);
+    }
 }

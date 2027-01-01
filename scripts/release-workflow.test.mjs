@@ -86,7 +86,7 @@ test("the release target launches Tauri through the checked-out Bun package scri
   const start = workflow.indexOf("      - name: Build GUI bundle (macOS)");
   assert.notEqual(start, -1);
   const step = workflow.slice(start, workflow.indexOf("\n      - ", start + 1));
-  assert.match(step, /bun run --bun tauri:build --target "\$TARGET" --bundles app,dmg /);
+  assert.match(step, /bun run --bun tauri:build --target "\$TARGET" --bundles app,dmg$/m);
   for (const secret of ["APPLE_CERTIFICATE", "APPLE_SIGNING_IDENTITY", "APPLE_KEY_P8"]) {
     assert.ok(step.includes(secret + ": ${{ secrets." + secret + " }}"), secret);
   }

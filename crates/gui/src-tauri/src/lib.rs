@@ -172,12 +172,7 @@ fn registered_commands() -> tauri_specta::Commands<tauri::Wry> {
         local_daemon::local_daemon_status,
         local_daemon::register_local_daemon,
         local_daemon::start_local_daemon_service,
-        update::apply_approved_component_update,
-        update::check_gui_update_channels,
-        update::diagnose_gui_update_check,
         update::reconcile_update_after_restart,
-        update::relaunch_application,
-        update::relaunch_for_update,
         vertebrae_model::get_vertebrae_model,
         vertebrae_model::download_vertebrae_model,
         vertebrae_model::cancel_vertebrae_model_download,
@@ -248,7 +243,6 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(
             tauri_plugin_log::Builder::default()

@@ -35,6 +35,7 @@ pub mod undepend;
 pub mod unref;
 pub mod unsection;
 pub mod update;
+pub mod upgrade;
 pub mod workflow;
 
 pub use add::AddCommand;
@@ -68,6 +69,7 @@ pub use undepend::UndependCommand;
 pub use unref::UnrefCommand;
 pub use unsection::UnsectionCommand;
 pub use update::UpdateCommand;
+pub use upgrade::UpgradeCommand;
 pub use workflow::WorkflowCommand;
 
 use crate::output::{format_task_table, format_task_tree};
@@ -281,6 +283,9 @@ pub enum Command {
     Unsection(UnsectionCommand),
     /// Update an existing task
     Update(UpdateCommand),
+    /// Check for and install new Vertebrae releases on this computer
+    #[command(subcommand)]
+    Upgrade(UpgradeCommand),
     /// Workflow management commands
     #[command(subcommand)]
     Workflow(WorkflowCommand),
@@ -605,6 +610,7 @@ impl Command {
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
+            | Command::Upgrade(_)
             | Command::Location(_)
             | Command::List(_)
             | Command::Path(_)
@@ -644,6 +650,7 @@ impl Command {
             | Command::Flow(_)
             | Command::Gate(_)
             | Command::Init(_)
+            | Command::Upgrade(_)
             | Command::Location(_)
             | Command::Ready(_)
             | Command::Archive(_)
@@ -670,6 +677,7 @@ impl Command {
         match self {
             Command::List(cmd) => execute_list_text(cmd, services).await,
             Command::Place(cmd) => cmd.execute(services).await,
+            Command::Upgrade(cmd) => cmd.execute().await,
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
                 match cmd.execute(services).await? {
                     Some(bytes) => Ok(CommandResult::Raw(bytes)),
@@ -722,6 +730,7 @@ impl Command {
                 }
             }
             Command::Place(cmd) => cmd.execute_json(services).await,
+            Command::Upgrade(cmd) => cmd.execute_json().await,
             Command::Step(cmd) => Ok(CommandResult::Json(execute_step_json(cmd, services).await?)),
             Command::Workflow(cmd) => Ok(CommandResult::Json(
                 execute_workflow_json(cmd, services).await?,
@@ -968,6 +977,7 @@ async fn execute_task_crud(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Upgrade(_)
         | Command::Location(_)
         | Command::List(_)
         | Command::Ref(_)
@@ -1011,6 +1021,7 @@ async fn execute_task_meta(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Upgrade(_)
         | Command::Location(_)
         | Command::List(_)
         | Command::Path(_)
@@ -1069,6 +1080,7 @@ async fn execute_orchestration_command(
         | Command::Unref(_)
         | Command::Unsection(_)
         | Command::Place(_)
+        | Command::Upgrade(_)
         | Command::Update(_) => unreachable!("dispatched by execute"),
     };
     Ok(CommandResult::Message(msg))
@@ -1125,6 +1137,7 @@ async fn execute_task_crud_json(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Upgrade(_)
         | Command::Location(_)
         | Command::Ref(_)
         | Command::Refs(_)
@@ -1180,6 +1193,7 @@ async fn execute_task_meta_json(
         | Command::Flow(_)
         | Command::Gate(_)
         | Command::Init(_)
+        | Command::Upgrade(_)
         | Command::Location(_)
         | Command::List(_)
         | Command::Path(_)
@@ -1218,6 +1232,7 @@ async fn execute_orchestration_json(
         Command::TransitionTo(c) => json_value(c.execute(services).await?),
         Command::Add(_)
         | Command::Place(_)
+        | Command::Upgrade(_)
         | Command::Archive(_)
         | Command::Blockers(_)
         | Command::CheckItem(_)

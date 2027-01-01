@@ -10,6 +10,7 @@ import {
   type PersistedChatWorkspaceSnapshot,
 } from "../bindings";
 import type { PendingComment } from "../components/ChatWindow/assistantTextComments";
+import { errorMessage } from "../query/commandResult";
 import type { ChatWorkspaceLayout } from "./chatWorkspace";
 import {
   collectConversationDraftSnapshots,
@@ -223,7 +224,11 @@ class ChatWorkspacePersistenceCoordinator {
     const key = workspaceScopeKey(scope);
     return this.enqueue(async () => {
       const result = await commands.saveChatWorkspace(input);
-      if (result.status !== "ok") { this.lastError = result.error; return; }
+      if (result.status !== "ok") {
+        this.lastError = result.error;
+        if (this.activeKey === key) this.pendingWorkspace ??= pending;
+        return;
+      }
       if (this.activeKey !== key) return;
       this.workspaceRevision = Math.max(this.workspaceRevision, result.data.revision);
       if (result.data.applied) this.lastSavedWorkspaceSig = sig;
@@ -240,7 +245,11 @@ class ChatWorkspacePersistenceCoordinator {
   ): Promise<void> {
     const base = { account_id: scope.account_id, workspace_id: scope.workspace_id, conversation_id: conversationId, revision: nextRev, updated_at: now };
     const result = snap === null ? await commands.clearChatDraft(base) : await commands.saveChatDraft({ ...base, text: snap.text, attachments: snap.attachments });
-    if (result.status !== "ok") { this.lastError = result.error; return; }
+    if (result.status !== "ok") {
+      this.lastError = result.error;
+      if (this.activeKey === key && !this.pendingDrafts.has(conversationId)) this.pendingDrafts.set(conversationId, snap);
+      return;
+    }
     if (this.activeKey !== key) return;
     this.draftRevisions.set(conversationId, Math.max(this.draftRevisions.get(conversationId) ?? 0, result.data.revision));
     if (!result.data.applied) return;
@@ -265,8 +274,10 @@ class ChatWorkspacePersistenceCoordinator {
     });
   }
 
+  /** Save what is pending, including what an earlier save failed to store. */
   public async flush(): Promise<void> {
     this.clearTimers();
+    this.lastError = null;
     if (this.activeScope && this.hydratedKey === this.activeKey) {
       void this.dispatchPendingWorkspace(this.activeScope);
       void this.dispatchPendingDrafts(this.activeScope);
@@ -299,6 +310,9 @@ class ChatWorkspacePersistenceCoordinator {
 
 export const chatWorkspacePersistence = new ChatWorkspacePersistenceCoordinator();
 
+/** Save the open tabs and unsent drafts, or reject when some were not saved. */
 export async function flushChatWorkspacePersistence(): Promise<void> {
   await chatWorkspacePersistence.flush();
+  const error = chatWorkspacePersistence.getLastError();
+  if (error !== null) throw new Error(errorMessage(error));
 }

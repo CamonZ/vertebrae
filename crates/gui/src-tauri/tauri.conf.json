@@ -26,18 +26,8 @@
       "csp": null
     }
   },
-  "plugins": {
-    "updater": {
-      "active": true,
-      "endpoints": [
-        "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest-v3.json"
-      ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhDQTU0NTA5RjQyRUExRTgKUldUb29TNzBDVVdsakovVlVLUFBDR1dCejRrMVdHTG5DSm1nS0lQdDU1K2dFd1BnK0RSbmRaZDgK"
-    }
-  },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
     "resources": ["licenses/llama.cpp-LICENSE", "licenses/sherpa-onnx-LICENSE", "licenses/onnxruntime-LICENSE", "licenses/onnxruntime-ThirdPartyNotices.txt"],
     "targets": "all",
     "macOS": {
