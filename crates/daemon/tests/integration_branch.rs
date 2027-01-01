@@ -8,9 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hegel::{HealthCheck, TestCase, generators as gs};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
 use vertebrae_daemon::integration::{
     Freshness, IntegrationBranches, PR_TARGET, Relation, Tip, Unknown,
 };
+use vertebrae_test_executables::fake_executable;
 
 #[path = "support/git.rs"]
 mod support;
@@ -20,6 +23,7 @@ use support::git;
 const BRANCHES: [&str; 2] = ["main", "develop"];
 const LONG: Duration = Duration::from_secs(3600);
 const WAIT: Duration = Duration::from_secs(20);
+const PUSHES: usize = 12;
 
 struct Lab {
     dir: tempfile::TempDir,
@@ -36,7 +40,13 @@ impl Lab {
         };
         let remote = lab.remote();
         std::fs::create_dir(&remote).unwrap();
-        git(&remote, &["init", "-q", "--bare", "-b", BRANCHES[0]]);
+        // Git lists loose refs by reading a directory. On btrfs that can miss a
+        // ref that is replaced meanwhile, so the remote would lack its branch.
+        let format = "--ref-format=reftable";
+        git(
+            &remote,
+            &["init", "-q", "--bare", format, "-b", BRANCHES[0]],
+        );
         for branch in BRANCHES {
             lab.push(branch, "first", false);
         }
@@ -314,42 +324,94 @@ fn a_dirty_checkout_goes_through_every_state() {
 /// asked. Nobody relies on a fetch that was under way already.
 #[hegel::test(test_cases = 8, suppress_health_check = [HealthCheck::TooSlow])]
 fn a_tip_is_never_older_than_its_request(tc: TestCase) {
-    let delays = gs::vecs(gs::integers::<u64>().max_value(60))
+    // How many pushes each caller sees land before it asks.
+    let starts = gs::vecs(gs::integers::<usize>().max_value(PUSHES))
         .min_size(2)
         .max_size(8);
-    let delays: Vec<u64> = tc.draw(delays);
+    let starts: Vec<usize> = tc.draw(starts);
 
     block_on(async move {
         let lab = Arc::new(Lab::new());
-        let pushed = Arc::new(std::sync::Mutex::new(vec![lab.remote_tip("main")]));
+        let (landed, tips) = watch::channel(vec![lab.remote_tip("main")]);
 
-        let (pushing, tips) = (Arc::clone(&lab), Arc::clone(&pushed));
+        let mut callers = JoinSet::new();
+        for start in starts {
+            let (lab, mut tips) = (Arc::clone(&lab), tips.clone());
+            callers.spawn(async move {
+                tips.wait_for(|tips| tips.len() > start).await.unwrap();
+                let least = tips.borrow().len() - 1;
+                (least, lab.fetch().await.unwrap().revision)
+            });
+        }
         let pusher = tokio::task::spawn_blocking(move || {
-            for number in 0..12 {
+            for number in 0..PUSHES {
                 // Noted only once the remote has it.
-                let tip = pushing.push("main", &format!("push {number}"), false);
-                tips.lock().unwrap().push(tip);
+                let tip = lab.push("main", &format!("push {number}"), false);
+                landed.send_modify(|tips| tips.push(tip));
             }
         });
-        let callers: Vec<_> = delays
-            .into_iter()
-            .map(|delay| {
-                let (lab, pushed) = (Arc::clone(&lab), Arc::clone(&pushed));
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(delay)).await;
-                    let least = pushed.lock().unwrap().len() - 1;
-                    (least, lab.fetch().await.unwrap().revision)
-                })
-            })
-            .collect();
 
+        let answers = tokio::time::timeout(WAIT * 3, callers.join_all())
+            .await
+            .expect("every caller is answered");
         pusher.await.unwrap();
-        for caller in callers {
-            let (least, tip) = caller.await.unwrap();
-            let at = pushed.lock().unwrap().iter().position(|had| *had == tip);
+
+        let tips = tips.borrow();
+        for (least, tip) in answers {
+            let at = tips.iter().position(|had| *had == tip);
             assert!(at.unwrap() >= least, "got {at:?}, asked after {least}");
         }
     });
+}
+
+/// One fetch has read the old tip when a push lands. Those who asked since then
+/// do not get that tip, whether the push had landed when they asked or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_during_a_fetch_reaches_everyone_who_asked_later() {
+    let lab = Arc::new(Lab::new());
+    let old = lab.remote_tip("main");
+
+    // The first ask reads the tip, the second gets its commits.
+    let fetching = hold_from(&lab, 2);
+    let caller = Arc::clone(&lab);
+    let before = tokio::spawn(async move { caller.fetch().await });
+    until("the first fetch has read the tip", || {
+        times_asked(&lab) == 2
+    })
+    .await;
+
+    let (landing, push) = push_until_it_lands(&lab).await;
+    // Polled once, it has asked.
+    let mut during = pin!(lab.fetch());
+    assert!(futures::poll!(&mut during).is_pending());
+
+    drop(landing);
+    let new = push.await.unwrap();
+    let mut after = pin!(lab.fetch());
+    assert!(futures::poll!(&mut after).is_pending());
+
+    drop(fetching);
+    let answers = async { tokio::join!(before, during, after) };
+    let (before, during, after) = tokio::time::timeout(WAIT, answers).await.unwrap();
+    assert_eq!(before.unwrap().unwrap().revision, old);
+    assert_eq!(during.unwrap().revision, new);
+    assert_eq!(after.unwrap().revision, new);
+}
+
+/// The remote has the old tip until the push lands, and never none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_that_has_not_landed_hides_no_tip() {
+    let lab = Arc::new(Lab::new());
+    let old = lab.remote_tip("main");
+
+    let (landing, push) = push_until_it_lands(&lab).await;
+    let during = tokio::time::timeout(WAIT, lab.fetch()).await.unwrap();
+    assert_eq!(during.unwrap().revision, old);
+
+    drop(landing);
+    let new = push.await.unwrap();
+    let after = tokio::time::timeout(WAIT, lab.fetch()).await.unwrap();
+    assert_eq!(after.unwrap().revision, new);
 }
 
 #[tokio::test]
@@ -364,13 +426,55 @@ async fn a_fetch_is_repeated_once_it_is_too_old() {
     assert_eq!(lab.freshness(age).await.unwrap().tip.revision, second);
 }
 
-/// Holds up every `git ls-remote` and `git fetch` while `gate` exists, after
-/// noting it in `asked`.
-fn hold(lab: &Lab) -> PathBuf {
+/// A file that holds up Git while it exists, also when a test fails: a runtime
+/// waits for its blocking threads before it ends.
+struct Gate(PathBuf);
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn until(what: &str, reached: impl Fn() -> bool) {
+    let polling = async {
+        while !reached() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let waited = tokio::time::timeout(WAIT, polling).await;
+    assert!(waited.is_ok(), "never happened: {what}");
+}
+
+/// Pushes to `main`, up to where only the ref has yet to move.
+async fn push_until_it_lands(lab: &Arc<Lab>) -> (Gate, tokio::task::JoinHandle<String>) {
+    let gate = Gate(lab.dir.path().join("landing"));
+    let ready = lab.dir.path().join("ready");
+    std::fs::write(&gate.0, "").unwrap();
+    let hook = format!(
+        "if [ \"$1\" = prepared ]; then echo > '{}'; while [ -e '{}' ]; do sleep 0.02; done; fi",
+        ready.display(),
+        gate.0.display()
+    );
+    let hooks = lab.remote().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    fake_executable(&hooks, "reference-transaction", &hook).unwrap();
+
+    let pusher = Arc::clone(lab);
+    let push = tokio::task::spawn_blocking(move || pusher.push("main", "held", false));
+    until("the push is about to land", || ready.exists()).await;
+
+    (gate, push)
+}
+
+/// Holds up every `git ls-remote` and `git fetch` from the `first` one on while
+/// the gate exists, after noting it in `asked`.
+fn hold_from(lab: &Lab, first: usize) -> Gate {
     let (gate, asked) = (lab.dir.path().join("gate"), lab.dir.path().join("asked"));
     std::fs::write(&gate, "").unwrap();
     let pack = format!(
-        "echo >> '{}'; while [ -e '{}' ]; do sleep 0.02; done; git-upload-pack",
+        "echo >> '{0}'; while [ -e '{1}' ] && [ $(wc -l < '{0}') -ge {first} ]; \
+         do sleep 0.02; done; git-upload-pack",
         asked.display(),
         gate.display()
     );
@@ -378,7 +482,7 @@ fn hold(lab: &Lab) -> PathBuf {
         &lab.checkout(),
         &["config", "remote.origin.uploadpack", &pack],
     );
-    gate
+    Gate(gate)
 }
 
 fn times_asked(lab: &Lab) -> usize {
@@ -388,7 +492,7 @@ fn times_asked(lab: &Lab) -> usize {
 #[tokio::test(flavor = "multi_thread")]
 async fn those_who_wait_share_the_next_fetch_and_its_failure() {
     let lab = Lab::new();
-    let gate = hold(&lab);
+    let gate = hold_from(&lab, 1);
 
     let mut first = pin!(lab.fetch());
     tokio::time::timeout(WAIT, async {
@@ -405,7 +509,7 @@ async fn those_who_wait_share_the_next_fetch_and_its_failure() {
     for waiter in &mut waiting {
         assert!(futures::poll!(waiter).is_pending());
     }
-    std::fs::remove_file(&gate).unwrap();
+    drop(gate);
 
     first.await.unwrap();
     for shared in futures::future::join_all(waiting).await {
@@ -448,11 +552,11 @@ async fn a_tip_that_did_not_arrive_is_no_tip() {
 #[tokio::test(flavor = "multi_thread")]
 async fn giving_up_does_not_block_the_next_caller() {
     let lab = Lab::new();
-    let gate = hold(&lab);
+    let gate = hold_from(&lab, 1);
     let given_up = tokio::time::timeout(Duration::from_millis(300), lab.fetch()).await;
     assert!(given_up.is_err());
 
-    std::fs::remove_file(gate).unwrap();
+    drop(gate);
     let tip = tokio::time::timeout(WAIT, lab.fetch()).await.unwrap();
     assert_eq!(tip.unwrap().revision, lab.remote_tip("main"));
 }
