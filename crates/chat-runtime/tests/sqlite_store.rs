@@ -697,6 +697,9 @@ fn upgrade_completed_v1_import_restores_preferences_without_replaying_queue(
             DELETE FROM migration_state WHERE stage='backfill_catalog_metadata';
             UPDATE conversations SET provider_resume_id='newer';
             DELETE FROM queued_messages;
+            DROP TABLE project_checkouts;
+            DROP TABLE checkout_roots;
+            DROP TABLE removed_projects;
             PRAGMA user_version=1;",
         )?;
     }

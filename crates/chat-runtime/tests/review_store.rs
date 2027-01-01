@@ -235,6 +235,9 @@ fn a_version_3_database_opens_with_its_conversations() {
          DROP TABLE review_chunks;
          DROP TABLE review_revisions;
          DROP TABLE reviews;
+         DROP TABLE project_checkouts;
+         DROP TABLE checkout_roots;
+         DROP TABLE removed_projects;
          PRAGMA user_version = 3;",
     )
     .unwrap();
@@ -266,6 +269,9 @@ fn a_version_4_database_opens_with_its_reviews() {
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
          DROP TABLE review_marks;
+         DROP TABLE project_checkouts;
+         DROP TABLE checkout_roots;
+         DROP TABLE removed_projects;
          PRAGMA user_version = 4;",
     )
     .unwrap();
@@ -294,6 +300,9 @@ fn a_version_5_database_opens_with_its_marks_and_takes_a_story() {
          DROP TABLE review_story_writes;
          DROP TABLE review_stories;
          DROP TABLE review_discussions;
+         DROP TABLE project_checkouts;
+         DROP TABLE checkout_roots;
+         DROP TABLE removed_projects;
          PRAGMA user_version = 5;",
     )
     .unwrap();
@@ -549,6 +558,9 @@ fn a_version_6_database_opens_with_its_discussions_and_takes_a_story() {
          DROP TABLE review_findings;
          DROP TABLE review_story_writes;
          DROP TABLE review_stories;
+         DROP TABLE project_checkouts;
+         DROP TABLE checkout_roots;
+         DROP TABLE removed_projects;
          PRAGMA user_version = 6;",
     )
     .unwrap();
@@ -591,6 +603,9 @@ fn a_version_7_database_opens_with_its_story_and_takes_a_report() {
         "DROP TABLE review_edits;
          ALTER TABLE review_discussions DROP COLUMN finding_id;
          DROP TABLE review_findings;
+         DROP TABLE project_checkouts;
+         DROP TABLE checkout_roots;
+         DROP TABLE removed_projects;
          PRAGMA user_version = 7;",
     )
     .unwrap();

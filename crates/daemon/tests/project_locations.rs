@@ -2,8 +2,8 @@
 //! with a Sacrum that applies the rules of `docs/daemon-lifecycle.md` there.
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Child;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use uuid::Uuid;
@@ -48,8 +48,27 @@ struct Membership {
 /// `None` for a checkout reported as not ready, else its revision.
 type Observed = Option<String>;
 
+/// What one location says it has, as Sacrum keeps it.
+#[derive(Clone, Debug, Default)]
+struct Inventory {
+    generation: String,
+    sequence: u64,
+    projects: BTreeSet<String>,
+    /// The connection the last snapshot came in on.
+    connection: usize,
+    /// What every accepted snapshot of this connection left.
+    history: Vec<BTreeSet<String>>,
+}
+
 #[derive(Default)]
 struct State {
+    /// The authorized origins of the account's projects.
+    origins: BTreeMap<String, Option<String>>,
+    inventories: BTreeMap<String, Inventory>,
+    /// The reason to refuse the next snapshot for.
+    refuse_inventory: Option<&'static str>,
+    /// Keep back the next answer with the authorized origins until notified.
+    hold_origins: Option<Arc<Notify>>,
     memberships: BTreeMap<(String, String), Membership>,
     connections: BTreeMap<String, (usize, mpsc::UnboundedSender<Push>)>,
     joined: BTreeMap<String, usize>,
@@ -143,6 +162,32 @@ impl Sacrum {
                 .all(|(core, connection)| state.reconciled(core, *connection))
         })
         .await;
+    }
+
+    /// Connect again and wait for the daemons to look for checkouts once more.
+    async fn rediscover(&self) {
+        let before = self.change(|state| state.joined.clone());
+        self.reconnect().await;
+        self.until("the inventories", |state| {
+            before.iter().all(|(core, connection)| {
+                state
+                    .inventories
+                    .get(core)
+                    .is_some_and(|inventory| inventory.connection > *connection)
+            })
+        })
+        .await;
+    }
+
+    fn inventory(&self, core: &str) -> Vec<String> {
+        self.change(|state| {
+            let projects = &state.inventories[core].projects;
+            projects.iter().cloned().collect()
+        })
+    }
+
+    fn authorize(&self, project: &str, origin: Option<&str>) {
+        self.change(|state| state.origins.insert(project.into(), origin.map(Into::into)));
     }
 
     /// Dispatch a step that runs `sh -c <command>` in the project's checkout.
@@ -274,6 +319,52 @@ impl State {
         Ok(json!({"sequence": sequence}))
     }
 
+    fn open_inventory(&mut self, core: &str) -> Value {
+        let inventory = self.inventories.entry(core.into()).or_default();
+        inventory.generation = Uuid::new_v4().to_string();
+        inventory.sequence = 0;
+        inventory.history.clear();
+        json!({"version": 1, "generation": inventory.generation, "sequence": 0})
+    }
+
+    fn take_inventory(&mut self, core: &str, report: &Value) -> Result<Value, &'static str> {
+        let mut fields: Vec<_> = report.as_object().unwrap().keys().collect();
+        fields.sort();
+        let expected = ["checkouts", "complete", "generation", "sequence", "version"];
+        assert_eq!(fields, expected);
+        if let Some(reason) = self.refuse_inventory.take() {
+            return Err(reason);
+        }
+
+        let connection = self.connections[core].0;
+        let inventory = self.inventories.get_mut(core).unwrap();
+        let sequence = report["sequence"].as_u64().unwrap();
+        if report["generation"] != inventory.generation || sequence <= inventory.sequence {
+            return Err("stale_report");
+        }
+        let listed: BTreeSet<String> = report["checkouts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|checkout| {
+                assert_eq!(checkout.as_object().unwrap().len(), 1, "nothing local");
+                checkout["project_id"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        if !listed.iter().all(|id| self.origins.contains_key(id)) {
+            return Err("unknown_project");
+        }
+
+        if report["complete"] == true {
+            inventory.projects.clear();
+        }
+        inventory.projects.extend(listed);
+        inventory.sequence = sequence;
+        inventory.connection = connection;
+        inventory.history.push(inventory.projects.clone());
+        Ok(json!({"sequence": sequence, "project_ids": inventory.projects}))
+    }
+
     /// The answer to `request`, behind the replies forged for it.
     fn replies(&mut self, core: &str, request: &Value) -> Vec<Value> {
         let mut replies = Vec::new();
@@ -325,11 +416,15 @@ impl State {
                 self.joined.insert(core.into(), self.connections[core].0);
                 Ok(json!({}))
             }
-            "project_locations" | "checkout_report" if self.without_locations => {
+            "project_locations" | "checkout_report" | "inventory_open"
+                if self.without_locations =>
+            {
                 Err("unsupported_operation")
             }
             "project_locations" => Ok(self.list(core)),
             "checkout_report" => self.report(core, payload),
+            "inventory_open" => Ok(self.open_inventory(core)),
+            "checkout_inventory" => self.take_inventory(core, payload),
             _ => Ok(json!({"accepted": true})),
         };
         match answer {
@@ -428,6 +523,23 @@ async fn serve_graphql(mut stream: TcpStream, state: watch::Sender<Arc<Mutex<Sta
         });
         data = json!({"update_step_execution": {"id": id, "status": status}});
     }
+    if body["query"]
+        .as_str()
+        .unwrap()
+        .contains("ListProjectOrigins")
+    {
+        let (projects, held) = change_state(&state, |state| {
+            let described = state
+                .origins
+                .iter()
+                .map(|(id, origin)| json!({"id": id, "slug": format!("s{id}"), "origin": origin}));
+            (described.collect::<Vec<_>>(), state.hold_origins.take())
+        });
+        if let Some(held) = held {
+            held.notified().await;
+        }
+        data = json!({ "projects": projects });
+    }
     let answer = json!({ "data": data }).to_string();
     let _ = stream
         .write_all(
@@ -453,7 +565,7 @@ impl Core {
         let daemon = spawn_core(home.path(), id, &sacrum.url);
         sacrum
             .until("the daemon to connect", |state| {
-                state.reconciled(id, 0) || state.refused.len() == 1
+                state.reconciled(id, 0) || state.refused.len() == 2
             })
             .await;
         Self {
@@ -912,8 +1024,345 @@ async fn a_sacrum_without_project_locations_keeps_dispatching() {
     let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
     sacrum.status(&step, "completed").await;
     sacrum.change(|state| {
-        assert_eq!(state.refused, ["unsupported_operation"]);
+        assert_eq!(state.refused, ["unsupported_operation"; 2]);
         assert_eq!(state.connections[CORES[0]].0, 1);
+    });
+}
+
+const ORIGINS: [&str; 2] = ["git.test/team/app", "git.test/fork/app"];
+
+impl Core {
+    fn code(&self) -> PathBuf {
+        let code = self.home.path().canonicalize().unwrap().join("code");
+        std::fs::create_dir_all(&code).unwrap();
+        code
+    }
+
+    fn discover_under(&self, root: &Path) {
+        self.write_config("");
+        let registry = project_registry(self.home.path());
+        registry.add_root(root.to_str().unwrap()).unwrap();
+    }
+
+    /// A checkout in the root, whose remote is a spelling of `origin`.
+    fn clone_of(&self, origin: &str, name: &str) -> PathBuf {
+        let path = self.code().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        git(&path, &["init", "-q"]);
+        git(&path, &["commit", "-q", "--allow-empty", "-m", name]);
+
+        let (host, repository) = origin.split_once('/').unwrap();
+        let url = match name.len() % 3 {
+            0 => format!("https://user:SECRET@{host}/{repository}.git"),
+            1 => format!("git@{host}:{repository}.git"),
+            _ => format!("ssh://git@{host}:22/{repository}/"),
+        };
+        git(&path, &["remote", "add", "origin", &url]);
+        path
+    }
+
+    fn remove(&self, project: &str) -> bool {
+        let registry = project_registry(self.home.path());
+        let checkouts = registry.projects().unwrap();
+        let slug = checkouts
+            .iter()
+            .find(|(_, checkout)| checkout.id == project);
+        slug.is_some_and(|(slug, _)| registry.remove(slug).unwrap())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    /// Put a clone of an origin at one of three places, or nothing.
+    Place(usize, Option<usize>),
+    Swap(usize, usize),
+    Authorize(usize, Option<usize>),
+    Register(usize, usize),
+    Remove(usize),
+    Policy(usize, bool),
+}
+
+/// What one machine holds, kept apart from its daemon.
+#[derive(Default)]
+struct Machine {
+    places: [Option<usize>; 3],
+    registered: BTreeMap<usize, usize>,
+    removed: BTreeSet<usize>,
+    discovered: BTreeSet<usize>,
+}
+
+impl Machine {
+    fn discover(&mut self, origins: &[Option<usize>; 2]) {
+        self.discovered = (0..2)
+            .filter(|project| {
+                let Some(origin) = origins[*project] else {
+                    return false;
+                };
+                let clones: Vec<usize> = (0..3)
+                    .filter(|place| self.places[*place] == Some(origin))
+                    .collect();
+                origins[1 - project] != Some(origin)
+                    && clones.len() == 1
+                    && !self.registered.contains_key(project)
+                    && !self.registered.values().any(|place| *place == clones[0])
+                    && !self.removed.contains(project)
+            })
+            .collect();
+    }
+
+    fn has(&self, project: usize) -> bool {
+        self.discovered.contains(&project)
+            || self
+                .registered
+                .get(&project)
+                .is_some_and(|place| self.places[*place].is_some())
+    }
+}
+
+/// Two machines share an account. Each advertises exactly the projects that it
+/// has a registered or an unmistakable checkout of, and no more.
+#[hegel::test(test_cases = 5, suppress_health_check = [HealthCheck::TooSlow])]
+fn inventories_follow_the_checkouts_of_each_machine(tc: TestCase) {
+    let below = |end: usize| tc.draw(gs::integers::<usize>().max_value(end - 1));
+    let origin = || tc.draw(gs::optional(gs::integers::<usize>().max_value(1)));
+    let history = (0..tc.draw(gs::integers::<usize>().min_value(6).max_value(14)))
+        .map(|_| {
+            let change = match below(9) {
+                0..=2 => Change::Place(below(3), origin()),
+                3 => Change::Swap(below(3), below(3)),
+                4 | 5 => Change::Authorize(below(2), origin()),
+                6 => Change::Register(below(2), below(3)),
+                7 => Change::Remove(below(2)),
+                _ => Change::Policy(below(2), tc.draw(gs::booleans())),
+            };
+            (below(2), change)
+        })
+        .collect();
+
+    runtime().block_on(follow(history));
+}
+
+/// The ticket's cases, whatever the generator draws: a shared project, one
+/// machine with both, a moved checkout, a second clone, and projects that share
+/// an origin.
+#[test]
+fn shared_moved_and_ambiguous_checkouts_are_followed() {
+    runtime().block_on(follow(vec![
+        (0, Change::Authorize(0, Some(0))),
+        (0, Change::Place(0, Some(0))),
+        (1, Change::Place(1, Some(0))),
+        (0, Change::Authorize(1, Some(1))),
+        (0, Change::Place(1, Some(1))),
+        (0, Change::Swap(0, 2)),
+        (1, Change::Policy(0, false)),
+        (1, Change::Place(0, Some(0))),
+        (1, Change::Register(0, 0)),
+        (0, Change::Remove(0)),
+        (0, Change::Authorize(1, Some(0))),
+        (0, Change::Register(0, 2)),
+    ]));
+}
+
+async fn follow(history: Vec<(usize, Change)>) {
+    let sacrum = Sacrum::start().await;
+    for project in PROJECTS {
+        sacrum.authorize(project, None);
+    }
+    let (first, second) =
+        tokio::join!(Core::boot(CORES[0], &sacrum), Core::boot(CORES[1], &sacrum));
+    let cores = [first, second];
+    for core in &cores {
+        core.discover_under(&core.code());
+        // A project of another account, which Sacrum would refuse.
+        core.configure(TASK, Some(core.checkout("foreign")));
+    }
+    let mut origins = [None; 2];
+    let mut machines = [Machine::default(), Machine::default()];
+    let mut policies = BTreeMap::new();
+
+    for (step, (at, change)) in history.into_iter().enumerate() {
+        let (core, machine) = (&cores[at], &mut machines[at]);
+        let place = |place: usize| core.code().join("x".repeat(place + 1));
+        match change {
+            Change::Place(n, origin) => {
+                let _ = std::fs::remove_dir_all(place(n));
+                if let Some(origin) = origin {
+                    core.clone_of(ORIGINS[origin], &"x".repeat(n + 1));
+                }
+                machine.places[n] = origin;
+            }
+            Change::Swap(one, other) => {
+                let aside = core.home.path().join("aside");
+                for (from, to) in [
+                    (place(one), aside.clone()),
+                    (place(other), place(one)),
+                    (aside, place(other)),
+                ] {
+                    if from.exists() {
+                        std::fs::rename(from, to).unwrap();
+                    }
+                }
+                machine.places.swap(one, other);
+            }
+            Change::Authorize(project, origin) => {
+                sacrum.authorize(PROJECTS[project], origin.map(|origin| ORIGINS[origin]));
+                origins[project] = origin;
+            }
+            Change::Register(project, n) => {
+                core.configure(PROJECTS[project], Some(place(n)));
+                machine.registered.insert(project, n);
+                machine.removed.remove(&project);
+            }
+            Change::Remove(project) => {
+                let known = machine.registered.remove(&project).is_some()
+                    | machine.discovered.contains(&project);
+                assert_eq!(core.remove(PROJECTS[project]), known);
+                if known {
+                    machine.removed.insert(project);
+                }
+            }
+            Change::Policy(project, enabled) => {
+                sacrum.set(core.id, PROJECTS[project], enabled);
+                policies.insert((at, project), enabled);
+            }
+        }
+        sacrum.rediscover().await;
+
+        for (at, (core, machine)) in cores.iter().zip(&mut machines).enumerate() {
+            machine.discover(&origins);
+            let expected: Vec<_> = (0..2)
+                .filter(|project| machine.has(*project))
+                .map(|project| PROJECTS[project])
+                .collect();
+            assert_eq!(
+                sacrum.inventory(core.id),
+                expected,
+                "core {at} after step {step} {change:?}\n{}",
+                core.log()
+            );
+            for project in 0..2 {
+                let enabled = policies.get(&(at, project)).copied().unwrap_or_default();
+                assert_eq!(
+                    sacrum.membership(core.id, PROJECTS[project]).enabled,
+                    enabled
+                );
+            }
+            assert!(!core.log().contains("SECRET"));
+        }
+    }
+    sacrum.change(|state| assert!(state.refused.is_empty(), "{:?}", state.refused));
+}
+
+/// A found checkout takes work without being registered, also after it moved,
+/// and no longer once its project was removed.
+#[tokio::test]
+async fn work_runs_in_discovered_checkouts() {
+    let sacrum = Sacrum::start().await;
+    let [project, other] = PROJECTS;
+    sacrum.authorize(project, Some(ORIGINS[0]));
+    sacrum.authorize(other, None);
+    let core = Core::boot(CORES[0], &sacrum).await;
+    sacrum.set(core.id, project, true);
+    let checkout = core.clone_of(ORIGINS[0], "team/app");
+    let revision = git(&checkout, &["rev-parse", "HEAD"]);
+    core.discover_under(&core.code());
+
+    // Ready on the same connection, before any heartbeat.
+    sacrum.rediscover().await;
+    sacrum
+        .until("the discovered checkout to be ready", |state| {
+            state.memberships[&key(CORES[0], project)].observed == Some(Some(revision.clone()))
+        })
+        .await;
+    let step = sacrum.run(core.id, project, "pwd -P");
+    let output = sacrum.status(&step, "completed").await;
+    assert!(output.contains(checkout.to_str().unwrap()), "{output}");
+
+    let moved = core.code().join("moved");
+    std::fs::rename(&checkout, &moved).unwrap();
+    sacrum.rediscover().await;
+    let step = sacrum.run(core.id, project, "pwd -P");
+    let output = sacrum.status(&step, "completed").await;
+    assert!(output.contains(moved.to_str().unwrap()), "{output}");
+
+    // A directory without Git is only ever registered.
+    let plain = core.home.path().canonicalize().unwrap().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    core.configure(other, Some(plain.clone()));
+    assert!(core.remove(project));
+    sacrum.rediscover().await;
+    assert_eq!(sacrum.inventory(core.id), [other]);
+    let ignored = sacrum.run(core.id, project, "pwd -P");
+    let step = sacrum.run(core.id, other, "pwd -P");
+    let output = sacrum.status(&step, "completed").await;
+    assert!(output.contains(plain.to_str().unwrap()), "{output}");
+    sacrum.change(|state| assert!(state.executions.iter().all(|(id, ..)| *id != ignored)));
+}
+
+#[tokio::test]
+async fn a_refused_inventory_neither_reconnects_nor_stops_the_work() {
+    for reason in ["stale_report", "unknown_project", "invalid_report"] {
+        let sacrum = Sacrum::start().await;
+        sacrum.authorize(PROJECTS[0], None);
+        let core = Core::boot(CORES[0], &sacrum).await;
+        core.configure(PROJECTS[0], Some(core.checkout("app")));
+        sacrum.change(|state| state.refuse_inventory = Some(reason));
+        sacrum.push(core.id, Push::Disconnect);
+
+        sacrum
+            .until("the refusal", |state| state.refused == [reason])
+            .await;
+        let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
+        sacrum.status(&step, "completed").await;
+        sacrum.change(|state| assert_eq!(state.connections[CORES[0]].0, 2));
+
+        sacrum.rediscover().await;
+        assert_eq!(sacrum.inventory(core.id), [PROJECTS[0]]);
+    }
+}
+
+/// The `KeepGeneration` control of `CheckoutDiscovery.tla`: what a round of an
+/// earlier connection found is looked at again, not passed off as new.
+#[tokio::test]
+async fn a_round_that_outlives_its_connection_is_repeated() {
+    let sacrum = Sacrum::start().await;
+    let project = PROJECTS[0];
+    sacrum.authorize(project, Some(ORIGINS[0]));
+    let core = Core::boot(CORES[0], &sacrum).await;
+    sacrum
+        .until("the first round", |state| {
+            let inventory = state.inventories.get(CORES[0]);
+            inventory.is_some_and(|inventory| inventory.connection == 1)
+        })
+        .await;
+    core.clone_of(ORIGINS[0], "app");
+    core.discover_under(&core.code());
+
+    let held = Arc::new(Notify::new());
+    sacrum.change(|state| state.hold_origins = Some(Arc::clone(&held)));
+    sacrum.push(core.id, Push::Disconnect);
+    sacrum
+        .until("the round to start", |state| state.hold_origins.is_none())
+        .await;
+
+    sacrum.authorize(project, None);
+    let opened = sacrum.change(|state| state.inventories[CORES[0]].generation.clone());
+    sacrum.push(core.id, Push::Disconnect);
+    sacrum
+        .until("the next inventory to open", |state| {
+            state.inventories[CORES[0]].generation != opened
+        })
+        .await;
+    held.notify_one();
+
+    sacrum
+        .until("its first snapshot", |state| {
+            state.inventories[CORES[0]].connection == 3
+        })
+        .await;
+    sacrum.change(|state| {
+        assert_eq!(state.inventories[CORES[0]].history, [BTreeSet::new()]);
+        assert!(state.refused.is_empty(), "{:?}", state.refused);
     });
 }
 

@@ -3,14 +3,14 @@
 //! Implements the `vtb checkout` command group. It works without Sacrum and
 //! without a running daemon.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use uuid::Uuid;
 use vertebrae_core::ServiceError;
 use vertebrae_project_registry::{ProjectRegistry, RegistryError};
-use vertebrae_sacrum_client::ProjectSection;
+use vertebrae_sacrum_client::{ProjectSection, Projects};
 
 #[derive(Debug, Subcommand)]
 pub enum CheckoutCommand {
@@ -18,11 +18,25 @@ pub enum CheckoutCommand {
     List,
     /// Register a checkout, or move a registered project to it
     Add(AddCheckoutArgs),
-    /// Forget a project's checkout; its files stay where they are
+    /// Forget a project's checkout, and do not discover another until it is
+    /// added again; its files stay where they are
     Remove {
         /// The slug it is registered as
         slug: String,
     },
+    /// Choose the directories under which the daemon discovers checkouts
+    #[command(subcommand)]
+    Root(RootCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RootCommand {
+    /// List the directories
+    List,
+    /// Discover checkouts of projects with an authorized origin under a directory
+    Add { path: PathBuf },
+    /// Stop looking under a directory, and forget what was discovered there
+    Remove { path: PathBuf },
 }
 
 #[derive(Debug, Args)]
@@ -44,6 +58,8 @@ pub struct Checkout {
     slug: String,
     project_id: String,
     path: String,
+    /// Found by the daemon, not registered by the user.
+    discovered: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -52,6 +68,9 @@ pub enum CheckoutReport {
     Checkouts(Vec<Checkout>),
     Added(Checkout),
     Removed(String),
+    Roots(Vec<String>),
+    RootAdded(String),
+    RootRemoved(String),
 }
 
 impl CheckoutCommand {
@@ -69,40 +88,78 @@ impl CheckoutCommand {
                 }
                 Ok(CheckoutReport::Removed(slug.clone()))
             }
+            Self::Root(command) => command.apply(registry),
+        }
+    }
+}
+
+impl RootCommand {
+    fn apply(&self, registry: &ProjectRegistry) -> Result<CheckoutReport, ServiceError> {
+        match self {
+            Self::List => {
+                let roots = registry.roots().map_err(registry_error)?;
+                let roots = roots.iter().map(|root| root.display().to_string());
+                Ok(CheckoutReport::Roots(roots.collect()))
+            }
+            Self::Add { path } => {
+                let root = directory(path)?;
+                registry.add_root(&root).map_err(registry_error)?;
+                Ok(CheckoutReport::RootAdded(root))
+            }
+            Self::Remove { path } => {
+                // One that is gone can only be named as it is listed.
+                let root = directory(path).unwrap_or_else(|_| path.display().to_string());
+                if !registry.remove_root(&root).map_err(registry_error)? {
+                    return Err(ServiceError::validation_failed(format!(
+                        "{root} is not a root; see `vtb checkout root list`"
+                    )));
+                }
+                Ok(CheckoutReport::RootRemoved(root))
+            }
         }
     }
 }
 
 fn list(registry: &ProjectRegistry) -> Result<Vec<Checkout>, ServiceError> {
-    let projects = registry.projects().map_err(registry_error)?;
-    Ok(projects
-        .into_iter()
-        .map(|(slug, project)| Checkout {
+    let checkouts = registry.checkouts().map_err(registry_error)?;
+    let listed = |projects: Projects, discovered| {
+        projects.into_iter().map(move |(slug, project)| Checkout {
             slug,
             project_id: project.id,
             path: project.path,
+            discovered,
         })
-        .collect())
+    };
+
+    let mut all: Vec<Checkout> = listed(checkouts.registered, false)
+        .chain(listed(checkouts.discovered, true))
+        .collect();
+    all.sort_by(|one, other| one.slug.cmp(&other.slug));
+    Ok(all)
 }
 
-fn add(args: &AddCheckoutArgs, registry: &ProjectRegistry) -> Result<Checkout, ServiceError> {
+/// The absolute path of an existing directory, without symbolic links.
+fn directory(path: &Path) -> Result<String, ServiceError> {
     let unusable = |reason: String| {
-        ServiceError::validation_failed(format!("cannot use {}: {reason}", args.path.display()))
+        ServiceError::validation_failed(format!("cannot use {}: {reason}", path.display()))
     };
-    let path = args
-        .path
+    let absolute = path
         .canonicalize()
         .map_err(|error| unusable(error.to_string()))?;
-    if !path.is_dir() {
+    if !absolute.is_dir() {
         return Err(unusable("not a directory".into()));
     }
 
+    absolute
+        .into_os_string()
+        .into_string()
+        .map_err(|_| unusable("its name is not valid UTF-8".into()))
+}
+
+fn add(args: &AddCheckoutArgs, registry: &ProjectRegistry) -> Result<Checkout, ServiceError> {
     let project = ProjectSection {
         id: args.project_id.to_string(),
-        path: path
-            .to_str()
-            .ok_or_else(|| unusable("its name is not valid UTF-8".into()))?
-            .to_owned(),
+        path: directory(&args.path)?,
     };
     registry
         .register(&args.slug, &project)
@@ -112,6 +169,7 @@ fn add(args: &AddCheckoutArgs, registry: &ProjectRegistry) -> Result<Checkout, S
         slug: args.slug.clone(),
         project_id: project.id,
         path: project.path,
+        discovered: false,
     })
 }
 
@@ -136,8 +194,13 @@ impl std::fmt::Display for CheckoutReport {
                 let lines: Vec<String> = checkouts
                     .iter()
                     .map(|checkout| {
+                        let source = if checkout.discovered {
+                            "  (discovered)"
+                        } else {
+                            ""
+                        };
                         format!(
-                            "{}  {}  {}",
+                            "{}  {}  {}{source}",
                             checkout.slug, checkout.project_id, checkout.path
                         )
                     })
@@ -148,6 +211,20 @@ impl std::fmt::Display for CheckoutReport {
                 write!(f, "Registered {} at {}.", checkout.slug, checkout.path)
             }
             Self::Removed(slug) => write!(f, "Forgot {slug}. Its files are unchanged."),
+            Self::Roots(roots) if roots.is_empty() => {
+                write!(f, "No roots. The daemon discovers no checkouts.")
+            }
+            Self::Roots(roots) => write!(f, "{}", roots.join("\n")),
+            Self::RootAdded(root) => write!(
+                f,
+                "The daemon now discovers checkouts under {root}. See them with `vtb checkout list`."
+            ),
+            Self::RootRemoved(root) => {
+                write!(
+                    f,
+                    "No longer looking under {root}. Its files are unchanged."
+                )
+            }
         }
     }
 }
@@ -156,6 +233,7 @@ impl std::fmt::Display for CheckoutReport {
 mod tests {
     use super::*;
     use clap::Parser;
+    use vertebrae_project_registry::{DISCOVERY_SCHEMA, SCHEMA};
 
     #[derive(Parser)]
     struct Cli {
@@ -193,6 +271,35 @@ mod tests {
         assert_eq!(
             run(&["list"]).unwrap(),
             CheckoutReport::Checkouts(Vec::new())
+        );
+    }
+
+    #[test]
+    fn roots_are_added_listed_and_removed() {
+        let home = tempfile::tempdir().unwrap();
+        let registry =
+            ProjectRegistry::in_data_dir(home.path()).with_config(&home.path().join("config.toml"));
+        let run = |args: &[&str]| parse(args).unwrap().apply(&registry);
+        let code = home.path().canonicalize().unwrap().join("code");
+        std::fs::create_dir(&code).unwrap();
+        let code = code.to_str().unwrap();
+        assert!(run(&["root", "add", code]).is_err(), "no daemon yet");
+
+        rusqlite::Connection::open(home.path().join("local-chat.db"))
+            .unwrap()
+            .execute_batch(&[SCHEMA, DISCOVERY_SCHEMA].concat())
+            .unwrap();
+        std::fs::write(home.path().join("config.toml"), "").unwrap();
+        run(&["root", "add", &format!("{code}/../code")]).unwrap();
+        assert!(run(&["root", "add", &format!("{code}/missing")]).is_err());
+        assert_eq!(run(&["root", "list"]).unwrap().to_string(), code);
+
+        std::fs::remove_dir(code).unwrap();
+        run(&["root", "remove", code]).unwrap();
+        assert!(run(&["root", "remove", code]).is_err());
+        assert_eq!(
+            run(&["root", "list"]).unwrap(),
+            CheckoutReport::Roots(Vec::new())
         );
     }
 

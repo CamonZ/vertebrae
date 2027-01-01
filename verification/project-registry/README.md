@@ -23,7 +23,7 @@ python3 verification/project-registry/check.py --conform  # record production ru
 | LockImport | `lock_config_snapshot_at` locks the file and reads it |
 | Import | The transaction of `import`, which looks for the mark again |
 | ChangeRow, Return | The transaction of `change`, or the result of `projects` |
-| CreateTables | The daemon's migration to schema 13 |
+| CreateTables | The daemon's migration to schema 13; that to 14 changes no row |
 | Kill, PowerLoss | One process or all of them stop, in any step |
 | BackUp, Restore | The user copies the database and puts it back while nothing uses it |
 | MarkFirst, CopyLater | Never happen. The `MarksAtomic` control uses them |
@@ -49,7 +49,8 @@ initial file and one backup. Assumed:
 - Every process that writes `config.toml` takes its lock. An editor does not. What it
   saves during the copy may be missed, and what it saves later is not read.
 
-Not modelled: locks held longer than the busy timeout, which end in an error, older
+Not modelled: discovered checkouts, which [CheckoutDiscovery.tla](../../crates/daemon/model/CheckoutDiscovery.tla)
+covers, locks held longer than the busy timeout, which end in an error, older
 releases that write the file after the copy, and the accounts behind connections.
 No check cuts the power of a real machine. The tests kill processes instead.
 

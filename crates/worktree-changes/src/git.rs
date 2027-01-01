@@ -295,6 +295,35 @@ pub fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     }
 }
 
+/// The commit checked out at `directory`, which is a worktree or a directory
+/// that is part of that commit, as a project in a monorepo is.
+pub fn head_at(directory: &Path) -> Result<Option<String>, GitError> {
+    let not_a_root = match repository(directory) {
+        Ok(repo) => return head_id(&repo),
+        Err(error) => error,
+    };
+
+    let directory = directory
+        .canonicalize()
+        .map_err(|error| GitError::Failed(error.to_string()))?;
+    let Ok(repo) = git2::Repository::discover(&directory) else {
+        return Err(not_a_root);
+    };
+    let inside = repo
+        .workdir()
+        .and_then(|root| root.canonicalize().ok())
+        .and_then(|root| directory.strip_prefix(root).ok().map(Path::to_path_buf));
+    let Some(inside) = inside else {
+        return Err(not_a_root);
+    };
+
+    let tree = repo.head()?.peel_to_tree()?;
+    match tree.get_path(&inside) {
+        Ok(entry) if entry.kind() == Some(git2::ObjectType::Tree) => head_id(&repo),
+        Ok(_) | Err(_) => Err(not_a_root),
+    }
+}
+
 pub fn branch(worktree: &Path) -> Result<Option<String>, GitError> {
     branch_in(&repository(worktree)?)
 }

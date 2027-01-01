@@ -43,7 +43,7 @@ pub use daemon_service::{
 pub use error::{SacrumClientError, SacrumClientResult};
 
 pub use project::{
-    CreateProjectRequest, ProjectListResponse, ProjectResponse, UpdateProjectRequest,
+    CreateProjectRequest, ProjectListResponse, ProjectOrigin, ProjectResponse, UpdateProjectRequest,
 };
 
 pub use project_locations::{

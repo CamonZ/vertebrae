@@ -12,6 +12,28 @@ pub const LIST_PROJECTS: &str = r#"
     }
 "#;
 
+/// What tells a location which checkouts are whose
+pub const LIST_PROJECT_ORIGINS: &str = r#"
+    query ListProjectOrigins {
+        projects {
+            id
+            slug
+            origin
+        }
+    }
+"#;
+
+/// A null origin clears it
+pub const SET_PROJECT_ORIGIN: &str = r#"
+    mutation SetProjectOrigin($id: Uuid4!, $origin: String) {
+        updateProject(id: $id, origin: $origin) {
+            id
+            slug
+            origin
+        }
+    }
+"#;
+
 /// Create a new project
 pub const CREATE_PROJECT: &str = r#"
     mutation CreateProject(

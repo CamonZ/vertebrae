@@ -171,6 +171,9 @@ fn an_upgraded_database_keeps_its_exclusions_and_a_lost_document_drops_them() {
          DROP TABLE catalog_chat_views;
          DROP TABLE catalog_chats;
          DROP TABLE catalog_deliverable_projects;
+         DROP TABLE project_checkouts;
+         DROP TABLE checkout_roots;
+         DROP TABLE removed_projects;
          PRAGMA user_version = 10;",
     )
     .unwrap();

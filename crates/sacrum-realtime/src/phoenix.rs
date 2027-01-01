@@ -254,6 +254,8 @@ impl PhoenixSocket {
                 | "heartbeat"
                 | "project_locations"
                 | "checkout_report"
+                | "inventory_open"
+                | "checkout_inventory"
                 | "workspace_read_result"
         ) {
             return Err(PhoenixError::Protocol(format!(

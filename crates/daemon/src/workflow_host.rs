@@ -46,10 +46,13 @@ impl WorkflowHostHooks {
                 Ok(EnrollmentStatus::Retired { daemon_id, .. }) => daemon_id,
                 _ => "unknown".to_string(),
             }),
+            customize_config: Some({
+                let registry = projects.clone();
+                Arc::new(move |config| config.registry = Some(registry.clone()))
+            }),
             load_projects: Arc::new(move || crate::load_projects(&projects)),
             capabilities,
             poll_interval: REENROLLMENT_POLL_INTERVAL,
-            customize_config: None,
         }
     }
 }

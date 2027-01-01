@@ -13,7 +13,7 @@ use crate::release::DaemonRelease;
 pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Current storage schema version (must match `vertebrae_chat_runtime::store::CURRENT_SCHEMA_VERSION`).
-pub const STORAGE_SCHEMA_VERSION: u32 = 13;
+pub const STORAGE_SCHEMA_VERSION: u32 = 14;
 
 /// Version of the readiness probe this build sends.
 ///
