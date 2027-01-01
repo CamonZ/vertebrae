@@ -84,20 +84,17 @@ needs a new file name.
    checks its contents, the architecture, and the version that every tool reports.
 4. `scripts/publish-release-assets.sh` signs the manifest, uploads the packages
    and then moves the channel. Nothing is uploaded when a package is missing or
-   the daemons disagree. A publish that stops halfway leaves the channel on a
-   complete release, and running it again finishes it.
+   the daemons disagree. On `channel-master` it then removes every file that is
+   not part of this release. A publish that stops halfway leaves the channel on
+   a complete release, and running it again finishes it.
 
 ## Installed Desktop apps
 
-Desktop apps from before the daemon installed updates update themselves from `gui-latest-v3.json` and
-`latest-v3-aarch64-apple-darwin.json`. They download each tool on its own, so
-they cannot read a bundle, and a v3 manifest cannot name one.
-
-The publisher therefore never moves or removes the v3 pointers on
-`channel-master`, nor the files they name. They stay on the last component
-release. An installed app keeps working, can still install that release, and
-reports no newer one. To get a bundle release, install the Desktop DMG by hand.
-
 The Desktop app in a bundle has no updater of its own. Its daemon
-[installs bundles on request](update-recovery.md#updates-by-the-daemon). Remove
-the v3 pointers and files only when no supported app reads them.
+[installs bundles on request](update-recovery.md#updates-by-the-daemon).
+
+Desktop apps up to `0.1.0-build.641` update themselves from
+`gui-latest-v3.json` and `latest-v3-aarch64-apple-darwin.json`. These are no
+longer published, and the app cannot read a bundle. It keeps working but shows
+the channel as unavailable. To update it, [install the current Desktop DMG by
+hand](update-recovery.md#older-desktop-apps).

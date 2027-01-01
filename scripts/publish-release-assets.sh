@@ -75,19 +75,6 @@ ensure_release "$CHANNEL_TAG" \
   --title "$UPDATE_CHANNEL channel" \
   --notes "Desktop and Headless installation packages"
 
-# Installed Desktop updaters read the v3 pointers and cannot install a bundle.
-# Leave their last release as it is, with every file the pointers name.
-previous_assets="$(gh release view "$CHANNEL_TAG" --json assets --jq '.assets[].name')"
-legacy_dir="$(mktemp -d)"
-trap 'rm -rf "$legacy_dir"' EXIT
-for pointer in gui-latest-v3.json latest-v3-aarch64-apple-darwin.json; do
-  if grep -Fxq "$pointer" <<<"$previous_assets"; then
-    gh release download "$CHANNEL_TAG" --pattern "$pointer" --dir "$legacy_dir"
-    legacy_assets="$(jq -er '(.components // .platforms)[].url | split("/") | last' "$legacy_dir/$pointer")"
-    kept_assets+=$'\n'"$pointer"$'\n'"$legacy_assets"
-  fi
-done
-
 # A retry replaces packages that an interrupted publish of this version left.
 gh release upload "$CHANNEL_TAG" "${bundles[@]}" --clobber
 gh release upload "$CHANNEL_TAG" "$manifest" --clobber

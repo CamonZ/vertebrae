@@ -21,15 +21,20 @@ const packages = (version) => [
   `vertebrae-headless-${version}-${BUILD}-${LINUX}.tar.gz`,
 ];
 
-// The last release that installed Desktop updaters can read.
-const V3_POINTERS = ["gui-latest-v3.json", `latest-v3-${MACOS}.json`];
-const V3_GUI = "vertebrae-gui-darwin-aarch64-1.0.0-old.app.tar.gz";
-const V3_FILES = [
-  V3_GUI,
+// What earlier publishers left on the rolling channel.
+const COMPONENT_RELEASE = [
+  "gui-latest-v3.json",
+  `latest-v3-${MACOS}.json`,
+  "vertebrae-gui-darwin-aarch64-1.0.0-old.app.tar.gz",
   ...["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"].map((name) => `${name}-1.0.0-old-${MACOS}`),
   `daemon-release-1.0.0-old-${MACOS}.json`,
 ];
-const OBSOLETE = ["latest-x86_64-unknown-linux-gnu.json", `vtb-0.9.0-older-${MACOS}`, ...packages("1.1.0")];
+const OBSOLETE = [
+  ...COMPONENT_RELEASE,
+  "latest-x86_64-unknown-linux-gnu.json",
+  `vtb-0.9.0-older-${MACOS}`,
+  ...packages("1.1.0"),
+];
 
 const sorted = (...names) => names.flat().sort();
 const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
@@ -72,20 +77,10 @@ async function assertServesRelease({ store, publicKey }, { channel, tag }, versi
 
 const MASTER = { channel: "master", tag: "channel-master" };
 
-async function seedV3Release(store, extra = []) {
+async function seedObsoleteAssets(store) {
   const directory = join(store, MASTER.tag);
   await mkdir(directory, { recursive: true });
-  for (const name of [...V3_FILES, ...extra]) await writeFile(join(directory, name), `old ${name}`);
-
-  const url = (name) => `${DOWNLOADS}/${MASTER.tag}/${name}`;
-  const components = Object.fromEntries(V3_FILES.map((name, index) => [`component-${index}`, { url: url(name) }]));
-  await writeFile(join(directory, V3_POINTERS[0]), JSON.stringify({ platforms: { "darwin-aarch64": { url: url(V3_GUI) } } }));
-  await writeFile(join(directory, V3_POINTERS[1]), JSON.stringify({ components }));
-
-  const names = [...V3_FILES, ...V3_POINTERS];
-  const read = () => Promise.all(names.map((name) => readFile(join(directory, name), "utf8")));
-  const before = await read();
-  return async () => assert.deepEqual(await read(), before);
+  for (const name of OBSOLETE) await writeFile(join(directory, name), `old ${name}`);
 }
 
 async function withReleases(run) {
@@ -172,33 +167,39 @@ test("a stable release holds the three packages and its channel points to them",
   });
 });
 
-test("the first master release creates the channel and the next one replaces its packages", async () => {
-  await withReleases(async (releases) => {
-    for (const version of ["1.2.0", "1.3.0"]) {
-      await releases.publish(version);
-      await assertServesRelease(releases, MASTER, version);
-      assert.deepEqual(await releases.assets(MASTER.tag), sorted(MANIFEST, packages(version)));
-    }
-  });
-});
+for (const [channel, prepare] of [["a new", () => {}], ["a mixed", seedObsoleteAssets]]) {
+  test(`successive master releases on ${channel} channel keep only the current packages`, async () => {
+    await withReleases(async (releases) => {
+      await prepare(releases.store);
 
-test("a publish stopped at any step leaves a complete release and the v3 release, and a retry finishes it", async () => {
-  const current = sorted(MANIFEST, packages("1.3.0"), V3_FILES, V3_POINTERS);
+      for (const version of ["1.2.0", "1.3.0"]) {
+        await releases.publish(version);
+        await assertServesRelease(releases, MASTER, version);
+        assert.deepEqual(await releases.assets(MASTER.tag), sorted(MANIFEST, packages(version)));
+      }
+    });
+  });
+}
+
+test("a publish stopped at any step leaves a complete release, and a retry finishes it", async () => {
   const interrupt = (failAt) => withReleases(async (releases) => {
-    await seedV3Release(releases.store);
     await releases.publish("1.2.0");
-    const assertV3Unchanged = await seedV3Release(releases.store, OBSOLETE);
+    await seedObsoleteAssets(releases.store);
+    const before = await releases.assets(MASTER.tag);
 
     const steps = await releases.publish("1.3.0", failAt ? { failAt, fails: /injected failure/ } : {});
-    const { version } = await readJson(join(releases.store, MASTER.tag, MANIFEST));
-    assert.ok(["1.2.0", "1.3.0"].includes(version));
-    await assertServesRelease(releases, MASTER, version);
-    await assertV3Unchanged();
+    const uploads = packages("1.3.0").length + 1;
+    const uploadFailed = failAt > 0 && failAt <= uploads;
+    await assertServesRelease(releases, MASTER, uploadFailed ? "1.2.0" : "1.3.0");
+
+    if (uploadFailed) {
+      const after = new Set(await releases.assets(MASTER.tag));
+      assert.deepEqual(before.filter((name) => !after.has(name)), []);
+    }
 
     if (failAt) await releases.publish("1.3.0");
     await assertServesRelease(releases, MASTER, "1.3.0");
-    await assertV3Unchanged();
-    assert.deepEqual(await releases.assets(MASTER.tag), current);
+    assert.deepEqual(await releases.assets(MASTER.tag), sorted(MANIFEST, packages("1.3.0")));
     return steps;
   });
 
@@ -255,8 +256,8 @@ async function writeReleaseBundles(directory, version, daemon) {
   }
 }
 
-// Releases are folders below GH_STORE. Every download and change of a single
-// asset or release is one step, and step GH_FAIL_AT fails before it happens.
+// Releases are folders below GH_STORE. Every change of a single asset or
+// release is one step, and step GH_FAIL_AT fails before it happens.
 async function writeFakeGh(directory) {
   await mkdir(directory);
   await writeFile(join(directory, "gh"), `#!/usr/bin/env bash
@@ -281,10 +282,6 @@ case "$command" in
   view)
     [[ -d "$release" ]] || exit 1
     if [[ "$*" == *"--json assets"* ]]; then ls -1 "$release"; fi ;;
-  download)
-    step
-    [[ "$1 $3" == "--pattern --dir" ]]
-    cp "$release/$2" "$4/" ;;
   upload)
     for file in "$@"; do
       [[ "$file" != --* ]] || continue

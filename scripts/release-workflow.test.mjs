@@ -11,7 +11,6 @@ import test from "node:test";
 
 const execFileAsync = promisify(execFile);
 const workflowPath = new URL("../.github/workflows/release.yml", import.meta.url);
-const V3_POINTER = "latest-v3-aarch64-apple-darwin.json";
 
 test("continues the master version from the published manifest, and stops when it cannot", async () => {
   const script = extractMasterVersionScript(await readFile(workflowPath, "utf8"));
@@ -32,16 +31,13 @@ test("continues the master version from the published manifest, and stops when i
     }
   };
 
-  const v3 = { [V3_POINTER]: { components: { gui: { version: "0.1.0-build.599" } } } };
   const bundles = { "bundles-v1.json": { version: "0.1.0-build.601" } };
-  assert.equal(await run({ ...v3, ...bundles }), "version=0.1.0-build.601\n");
-  assert.equal(await run(v3), "version=0.1.0-build.599\n");
+  assert.equal(await run(bundles), "version=0.1.0-build.601\n");
   assert.equal(await run({}), "version=\n");
 
-  // An unknown version must not look like a first release or fall back to v3.
-  await assert.rejects(run({ ...v3, "bundles-v1.json": {} }));
-  await assert.rejects(run({ [V3_POINTER]: {} }));
-  await assert.rejects(run({ ...v3, ...bundles }, 403), { stdout: /HTTP 403/ });
+  // An unknown version must not look like a first release.
+  await assert.rejects(run({ "bundles-v1.json": {} }));
+  await assert.rejects(run(bundles, 403), { stdout: /HTTP 403/ });
 });
 
 test("release workflow builds macOS ARM64 and Linux AMD64 and publishes only their bundles", async () => {
