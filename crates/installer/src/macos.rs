@@ -79,8 +79,65 @@ pub fn generate_plist(binary_path: &str) -> String {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn install_service(binary_path: &Path) -> Result<ServiceInstallReport, InstallerError> {
-    use std::fs;
     use std::process::Command;
+
+    // Best-effort unload so a subsequent `launchctl load` doesn't fail with
+    // "service already loaded".
+    let plist = plist_path()?;
+    if plist.exists() {
+        let _ = Command::new("launchctl")
+            .args(["unload", &plist.display().to_string()])
+            .output();
+    }
+
+    let report = write_plist(binary_path)?;
+    let output = Command::new("launchctl")
+        .args(["load", &plist.display().to_string()])
+        .output()
+        .map_err(|e| InstallerError::Launchctl {
+            action: "load".to_string(),
+            reason: e.to_string(),
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InstallerError::Launchctl {
+            action: "load".to_string(),
+            reason: stderr,
+        });
+    }
+
+    Ok(report)
+}
+
+/// Write the plist, without loading it, when it does not already run the
+/// binary at `binary_path`.
+#[cfg(target_os = "macos")]
+pub(crate) fn register_service(binary_path: &Path) -> Result<(), InstallerError> {
+    let link = crate::paths::symlink_path(crate::DAEMON_BIN)?;
+    let keeps_plist = plist_program(&plist_path()?)
+        .is_some_and(|program| program == binary_path || program == link);
+    if !keeps_plist {
+        write_plist(binary_path)?;
+    }
+    Ok(())
+}
+
+/// The program that the plist at `path` starts, or `None` without a valid one.
+#[cfg(target_os = "macos")]
+fn plist_program(path: &Path) -> Option<PathBuf> {
+    let output = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "ProgramArguments.0", "raw", "-o", "-"])
+        .arg(path)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let program = String::from_utf8(output.stdout).ok()?;
+    Some(PathBuf::from(program.trim_end_matches('\n')))
+}
+
+#[cfg(target_os = "macos")]
+fn write_plist(binary_path: &Path) -> Result<ServiceInstallReport, InstallerError> {
+    use std::fs;
 
     let plist = plist_path()?;
     let logs = log_dir()?;
@@ -96,35 +153,11 @@ pub(crate) fn install_service(binary_path: &Path) -> Result<ServiceInstallReport
         reason: e.to_string(),
     })?;
 
-    // Best-effort unload so a subsequent `launchctl load` doesn't fail with
-    // "service already loaded".
-    if plist.exists() {
-        let _ = Command::new("launchctl")
-            .args(["unload", &plist.display().to_string()])
-            .output();
-    }
-
-    let plist_str = binary_path.display().to_string();
-    let content = generate_plist(&plist_str);
+    let content = generate_plist(&binary_path.display().to_string());
     fs::write(&plist, &content).map_err(|e| InstallerError::WriteServiceFile {
         path: plist.clone(),
         reason: e.to_string(),
     })?;
-
-    let output = Command::new("launchctl")
-        .args(["load", &plist.display().to_string()])
-        .output()
-        .map_err(|e| InstallerError::Launchctl {
-            action: "load".to_string(),
-            reason: e.to_string(),
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(InstallerError::Launchctl {
-            action: "load".to_string(),
-            reason: stderr,
-        });
-    }
 
     Ok(ServiceInstallReport {
         label: LAUNCHD_LABEL.to_string(),

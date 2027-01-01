@@ -108,6 +108,39 @@ pub fn install_service(binary_path: &Path) -> Result<ServiceInstallReport, Insta
     }
 }
 
+/// Register the daemon binary at `binary_path` without starting it.
+///
+/// A service definition that already runs this binary is kept, because the user
+/// may have changed it.
+pub(crate) fn register_service(binary_path: &Path) -> Result<(), InstallerError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::register_service(binary_path)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::register_service(binary_path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = binary_path;
+        Err(InstallerError::UnsupportedPlatform)
+    }
+}
+
+/// Keep the user's services running after the last logout where the service
+/// manager supports it. A LaunchAgent always ends with its login session.
+pub(crate) fn keep_running_after_logout() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::enable_linger()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(())
+    }
+}
+
 /// Unregister the daemon service from the OS service manager and remove the
 /// service definition file. Idempotent — missing file is not an error.
 pub fn uninstall_service() -> Result<(), InstallerError> {

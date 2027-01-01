@@ -46,6 +46,9 @@ struct DaemonCli {
 #[derive(Debug, Subcommand)]
 enum DaemonCommand {
     Enroll(EnrollArgs),
+    /// Install the tools in this release package for the current user, and run this
+    /// daemon as a service. Run it again to repair or replace the installation.
+    Install,
     /// Print this machine's enrollment as JSON, without credentials.
     EnrollmentStatus,
     /// Enroll this machine with the configured account, reusing its daemon if it has one.
@@ -184,6 +187,7 @@ async fn handle_cli_command(
 ) -> Result<(), Box<dyn std::error::Error>> {
     match command {
         DaemonCommand::Enroll(args) => enroll(args, data_dir).await,
+        DaemonCommand::Install => install(data_dir),
         DaemonCommand::ReleaseInfo => {
             println!(
                 "{}",
@@ -214,6 +218,49 @@ async fn handle_cli_command(
             Ok(())
         }
     }
+}
+
+fn install(data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let installed_data_dir = vertebrae_installer::data_dir()?;
+    if data_dir != installed_data_dir {
+        return Err(format!(
+            "nothing was installed: the service keeps its data in {}, not {}",
+            installed_data_dir.display(),
+            data_dir.display()
+        )
+        .into());
+    }
+
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let package = executable
+        .parent()
+        .ok_or("the release package was not found")?;
+    let release = DaemonRelease::current(release_identity!());
+    let installed = vertebrae_installer::install_bundle(package, &release)?;
+
+    println!(
+        "Installed Vertebrae {} ({}) in {}.",
+        release.version,
+        release.build,
+        installed.bin_dir.display()
+    );
+    println!(
+        "The daemon runs as a service. Its logs are in {}.",
+        installed.log_dir.display()
+    );
+    if let Some(reason) = installed.stops_at_logout {
+        eprintln!(
+            "warning: the daemon stops when you log out, until an administrator runs \
+             'loginctl enable-linger <user>' ({reason})"
+        );
+    }
+    if !vertebrae_installer::is_on_path(vertebrae_installer::CLI_BIN) {
+        eprintln!(
+            "warning: add {} to your PATH to use vtb",
+            installed.bin_dir.display()
+        );
+    }
+    Ok(())
 }
 
 async fn check_registered_daemon(daemon_id: &str, data_dir: &Path) -> EnrollmentCheck {

@@ -14,6 +14,11 @@ There are no Linux ARM, Linux Desktop or Intel macOS releases. The Linux tools
 are built on Ubuntu 24.04. They need glibc 2.39 or newer, OpenSSL 3 and libstdc++,
 and no display libraries.
 
+Open the Desktop image and copy the app. Headless installs itself with one command,
+`vtb-daemon install` in the unpacked folder; see
+[Install without the GUI](SACRUM_CONFIG.md#install-without-the-gui). It always installs
+all four tools. The code is in `crates/installer/src/bundle.rs`.
+
 ## Where they are
 
 | Channel | Packages | Current manifest |

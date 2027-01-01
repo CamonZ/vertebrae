@@ -56,6 +56,81 @@ pub fn generate_unit(binary_path: &str, log_dir: &str) -> String {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn install_service(binary_path: &Path) -> Result<ServiceInstallReport, InstallerError> {
+    let report = write_unit(binary_path)?;
+    run_systemctl(["daemon-reload"])?;
+    run_systemctl(["enable", "--now", SYSTEMD_UNIT_NAME])?;
+
+    Ok(report)
+}
+
+/// Enable the unit without starting it, writing it only when it does not
+/// already run the binary at `binary_path`.
+#[cfg(target_os = "linux")]
+pub(crate) fn register_service(binary_path: &Path) -> Result<(), InstallerError> {
+    let link = crate::paths::symlink_path(crate::DAEMON_BIN)?;
+    let home = dirs::home_dir().ok_or(InstallerError::HomeDir)?;
+    let keeps_unit = std::fs::read_to_string(unit_path()?)
+        .is_ok_and(|unit| unit_runs(&unit, &home, &[binary_path, &link]));
+    if !keeps_unit {
+        write_unit(binary_path)?;
+    }
+
+    run_systemctl(["daemon-reload"])?;
+    run_systemctl(["enable", SYSTEMD_UNIT_NAME])
+}
+
+/// Whether the unit starts one of `binaries`, with or without arguments.
+#[cfg(any(target_os = "linux", test))]
+fn unit_runs(unit: &str, home: &std::path::Path, binaries: &[&std::path::Path]) -> bool {
+    unit.lines()
+        .filter_map(|line| line.trim().strip_prefix("ExecStart="))
+        .map(|command| command.replace("%h", &home.display().to_string()))
+        .any(|command| {
+            binaries.iter().any(|binary| {
+                command
+                    .strip_prefix(&binary.display().to_string())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+        })
+}
+
+/// Let the user's services run without a login session.
+#[cfg(target_os = "linux")]
+pub(crate) fn enable_linger() -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
+    let user = std::fs::metadata("/proc/self")
+        .map_err(|error| format!("could not read the user ID: {error}"))?
+        .uid()
+        .to_string();
+
+    // An administrator may have enabled it for a user who is not allowed to.
+    if loginctl(&["show-user", &user, "--property=Linger"])
+        .is_ok_and(|properties| properties.trim() == "Linger=yes")
+    {
+        return Ok(());
+    }
+    loginctl(&["enable-linger", &user]).map(drop)
+}
+
+#[cfg(target_os = "linux")]
+fn loginctl(arguments: &[&str]) -> Result<String, String> {
+    let action = arguments.join(" ");
+    let output = std::process::Command::new("loginctl")
+        .args(arguments)
+        .output()
+        .map_err(|error| format!("loginctl {action} failed: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "loginctl {action} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn write_unit(binary_path: &Path) -> Result<ServiceInstallReport, InstallerError> {
     use std::fs;
 
     let unit = unit_path()?;
@@ -80,9 +155,6 @@ pub(crate) fn install_service(binary_path: &Path) -> Result<ServiceInstallReport
         path: unit.clone(),
         reason: e.to_string(),
     })?;
-
-    run_systemctl(["daemon-reload"])?;
-    run_systemctl(["enable", "--now", SYSTEMD_UNIT_NAME])?;
 
     Ok(ServiceInstallReport {
         label: SYSTEMD_UNIT_NAME.to_string(),
@@ -294,6 +366,24 @@ mod tests {
             unit.contains(&format!("ExecStart={SAMPLE_BINARY}")),
             "ExecStart must reference the binary at {SAMPLE_BINARY}"
         );
+    }
+
+    #[test]
+    fn only_a_unit_that_runs_the_installed_daemon_is_kept() {
+        let home = std::path::Path::new("/home/me");
+        let installed = std::path::Path::new(SAMPLE_BINARY);
+        let runs = |unit: &str| unit_runs(unit, home, &[installed]);
+
+        assert!(runs(&generate_unit(SAMPLE_BINARY, SAMPLE_LOGS)));
+        assert!(runs("[Service]\nExecStart=%h/.local/bin/vtb-daemon\n"));
+        assert!(runs(
+            "ExecStart=/home/me/.local/bin/vtb-daemon --data-dir x\n"
+        ));
+
+        assert!(!runs("ExecStart=/opt/vtb-daemon\n"));
+        assert!(!runs("ExecStart=/home/me/.local/bin/vtb-daemon-old\n"));
+        assert!(!runs("# ExecStart=/home/me/.local/bin/vtb-daemon\n"));
+        assert!(!runs(""));
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ pub const MAX_RELEASE_DOCUMENT_BYTES: usize = 16 * 1024;
 pub const RELEASE_INFO_COMMAND: &str = "release-info";
 
 const RELEASE_INFO_TIMEOUT: Duration = Duration::from_secs(10);
-const RELEASE_INFO_POLL: Duration = Duration::from_millis(20);
+const ANSWER_POLL: Duration = Duration::from_millis(20);
 
 /// Version and build a binary was released as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,48 +155,58 @@ fn inspect_with_timeout(path: &Path, timeout: Duration) -> Result<BinaryRelease,
     let failure = |reason: String| InstallerError::Update {
         reason: format!("Could not inspect {}: {reason}", path.display()),
     };
-    let mut child = match Command::new(path)
-        .arg(RELEASE_INFO_COMMAND)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    let child = match spawn_query(path, RELEASE_INFO_COMMAND, Stdio::null()) {
         Ok(child) => child,
         Err(error) => return Ok(BinaryRelease::Unrunnable(error.to_string())),
     };
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(RELEASE_INFO_POLL),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(failure(
-                    "it did not answer release-info in time".to_string(),
-                ));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(failure(error.to_string()));
-            }
-        }
-    };
+    let (status, output) = wait_for_answer(child, timeout).map_err(failure)?;
     match status.code() {
         Some(0) => {}
         Some(crate::daemon_control::USAGE_ERROR) => return Ok(BinaryRelease::Legacy),
         _ => return Ok(BinaryRelease::Unrunnable(status.to_string())),
     }
-    let mut output = Vec::new();
+    DaemonRelease::parse(&output).map(BinaryRelease::Known)
+}
+
+/// Ask the tool at `path` the question `argument`.
+pub(crate) fn spawn_query(path: &Path, argument: &str, stderr: Stdio) -> std::io::Result<Child> {
+    Command::new(path)
+        .arg(argument)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .spawn()
+}
+
+/// Wait for the short answer of [`spawn_query`], killing a tool that is stuck.
+pub(crate) fn wait_for_answer(
+    mut child: Child,
+    timeout: Duration,
+) -> Result<(ExitStatus, Vec<u8>), String> {
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        let failure = match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(ANSWER_POLL);
+                continue;
+            }
+            Ok(None) => "it did not answer in time".to_string(),
+            Err(error) => error.to_string(),
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(failure);
+    };
+
+    let mut answer = Vec::new();
     if let Some(stdout) = child.stdout.take() {
         stdout
             .take(MAX_RELEASE_DOCUMENT_BYTES as u64 + 1)
-            .read_to_end(&mut output)
-            .map_err(|error| failure(error.to_string()))?;
+            .read_to_end(&mut answer)
+            .map_err(|error| error.to_string())?;
     }
-    DaemonRelease::parse(&output).map(BinaryRelease::Known)
+    Ok((status, answer))
 }
 
 #[cfg(test)]

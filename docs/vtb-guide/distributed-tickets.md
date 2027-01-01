@@ -57,7 +57,7 @@ If the machine has the account token, `vtb init` in the clone does the same. It
 finds the project by the folder's name, so the folder must be named like the
 project's slug; otherwise it creates a new project.
 
-Start `vtb-daemon` there, then enable the project at both locations from the
+Restart the `vtb-daemon` service there, then enable the project at both locations from the
 desktop, and wait until both are `ready`:
 
 ```bash
