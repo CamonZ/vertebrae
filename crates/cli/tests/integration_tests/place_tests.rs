@@ -55,7 +55,23 @@ fn task(id: &Value) -> Value {
             "require_locations": true, "require_capabilities": true,
             "locations": [membership(STUDIO), membership(ATTIC)],
         },
+        "checkouts": { "availability": [] },
     })
+}
+
+/// Only the studio has Xcode, and a task with a worktree stays where it is.
+fn decisions(id: &Value) -> Value {
+    let attic = json!({
+        "daemon_id": ATTIC_DAEMON, "location_id": ATTIC,
+        "reason": "missing_capability", "unmet": ["tool:xcode"],
+    });
+    if *id == json!(PLACED) {
+        return json!([attic]);
+    }
+    json!([
+        { "daemon_id": STUDIO_DAEMON, "location_id": STUDIO, "reason": null, "unmet": [] },
+        attic,
+    ])
 }
 
 async fn sacrum() -> MockServer {
@@ -73,6 +89,7 @@ async fn sacrum() -> MockServer {
             let mut data = Map::from_iter([("daemons".to_string(), hosts())]);
             for (name, id) in body["variables"].as_object().unwrap() {
                 data.insert(name.replace("id", "task"), task(id));
+                data.insert(name.replace("id", "decisions"), decisions(id));
             }
             ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
         })

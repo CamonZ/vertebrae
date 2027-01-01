@@ -43,6 +43,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support"] }
 serial_test = "3"
 async-trait = "0.1"
+hegeltest = "0.50.3"
 wiremock = "0.6"
 tempfile = "3"
 vertebrae-core = { path = "../core", features = ["test-support"] }

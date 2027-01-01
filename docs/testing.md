@@ -299,6 +299,19 @@ takes them out first. Matching has no state or
 concurrency, so there is no TLA+ model. Sacrum proves the handling of colliding
 names in `formal/CapabilityKeys.lean`.
 
+### Placement explanations
+
+`vtb place` shows Sacrum's decisions and adds none of its own. So the first eligible
+location it names is the one that admission picks, every location the task may use is
+named exactly once as eligible, blocked or excluded, and reading changes nothing.
+
+`crates/cli/tests/integration_tests/placement_explanation_tests.rs` checks this for
+generated fleets of up to four machines, pins, owners and project settings. The
+expected location comes from a search that ranks and explains nothing. Run it with
+`forge test -p vertebrae-cli --test integration_tests explanation`. Sacrum's side is
+a copy of its rules; its own `resource_admission_test.exs` compares the real
+decisions with admission. Reading has no state, so there is no TLA+ model.
+
 ### Resource admission
 
 A step starts only when its request, added to the reservations of all steps that

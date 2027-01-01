@@ -215,5 +215,12 @@ impl GraphqlClient {
     }
 }
 
+mod availability;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use availability::CheckoutRow;
+pub use availability::{
+    CheckoutDiscovery, CheckoutFacts, CheckoutPolicy, CheckoutReadiness, LocationAvailability,
+    ProjectAvailability,
+};

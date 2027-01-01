@@ -2,7 +2,8 @@
 //!
 //! Sacrum decides where a run goes. [`TaskPlacement`] applies the same rules to
 //! what the locations last reported, so that a task which cannot start is seen
-//! before it is run. Free capacity is only known to Sacrum, when a run starts.
+//! before it is run. Free capacity is only known to Sacrum, so a
+//! [`PlacementExplanation`] adds Sacrum's own decision about each location.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -430,35 +431,11 @@ impl GraphqlClient {
             return Ok(Vec::new());
         }
 
-        let mut parameters = String::new();
-        let mut roots = String::new();
-        let mut variables = Map::new();
-        for (index, id) in ids.iter().enumerate() {
-            let _ = write!(parameters, "$id{index}: Uuid4! ");
-            let _ = write!(
-                roots,
-                "task{index}: task(id: $id{index}) {{ ...TaskPlacementFields }} "
-            );
-            variables.insert(format!("id{index}"), json!(id));
-        }
-        let query = with_fragments(
-            &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
-            &[TASK_PLACEMENT_FIELDS],
-        );
-
-        let mut response: HashMap<String, Value> = self
-            .execute_compound(&query, Value::Object(variables))
-            .await
-            .map_err(|error| {
-                let predates_placement = ["location_id", "pinned_location_id", "locations"]
-                    .into_iter()
-                    .any(|field| lacks_field(&error, field));
-                if predates_placement {
-                    DaemonServiceError::LocationsUnsupported
-                } else {
-                    map_client_error(error, DaemonTransport::Read)
-                }
-            })?;
+        let mut response = self
+            .read_tasks(ids, &[TASK_PLACEMENT_FIELDS], |index| {
+                format!("task{index}: task(id: $id{index}) {{ ...TaskPlacementFields }}")
+            })
+            .await?;
 
         let hosts: Vec<HostRow> = take(&mut response, "daemons")?;
         (0..ids.len())
@@ -467,6 +444,48 @@ impl GraphqlClient {
                 Ok(task.placement(&hosts))
             })
             .collect()
+    }
+
+    /// The hosts and the root fields that `roots_of` asks for about each task, in
+    /// one response. `$id<index>` is the ID of a task.
+    async fn read_tasks(
+        &self,
+        ids: &[TaskId],
+        fragments: &[&str],
+        roots_of: impl Fn(usize) -> String,
+    ) -> Result<HashMap<String, Value>, DaemonServiceError> {
+        let mut parameters = String::new();
+        let mut roots = String::new();
+        let mut variables = Map::new();
+        for (index, id) in ids.iter().enumerate() {
+            let _ = write!(parameters, "$id{index}: Uuid4! ");
+            roots.push_str(&roots_of(index));
+            roots.push(' ');
+            variables.insert(format!("id{index}"), json!(id));
+        }
+        let query = with_fragments(
+            &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
+            fragments,
+        );
+
+        self.execute_compound(&query, Value::Object(variables))
+            .await
+            .map_err(|error| {
+                let predates_placement = [
+                    "location_id",
+                    "pinned_location_id",
+                    "locations",
+                    "placement_decisions",
+                    "availability",
+                ]
+                .into_iter()
+                .any(|field| lacks_field(&error, field));
+                if predates_placement {
+                    DaemonServiceError::LocationsUnsupported
+                } else {
+                    map_client_error(error, DaemonTransport::Read)
+                }
+            })
     }
 
     /// Apply one change to each task on its own, so that a refusal for one
@@ -538,5 +557,8 @@ fn take<T: serde::de::DeserializeOwned>(
         .map_err(|error| DaemonServiceError::MalformedResponse(format!("{root}: {error}")))
 }
 
+mod explanation;
 #[cfg(test)]
 mod tests;
+
+pub use explanation::{ExcludedLocation, PlacementDecision, PlacementExplanation, PlacementReason};

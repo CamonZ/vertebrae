@@ -8,18 +8,19 @@ use clap::Args;
 use serde_json::json;
 use vertebrae_core::{ServiceError, TaskId};
 use vertebrae_sacrum_client::{
-    GraphqlClient, Obstacle, PlacementChange, PlacementOutcome, PlacementRefusal, PlacementResult,
-    RequestedPlacement, TaskPlacement,
+    GraphqlClient, PlacementChange, PlacementDecision, PlacementExplanation, PlacementOutcome,
+    PlacementReason, PlacementRefusal, PlacementResult, RequestedPlacement,
 };
 
 use super::CommandResult;
-use super::location::{find_location, service_error};
+use super::location::{explain_checkout, find_location, service_error};
 
 /// Choose where tasks run, or show where they can
 ///
-/// Without options, shows where each task was asked to run, where it is, and
-/// what keeps it from starting at each location. Each task is changed on its
-/// own: if some are refused, the others are still saved and the exit code is 1.
+/// Without options, changes nothing and shows where each task was asked to run,
+/// where it is, and what Sacrum says keeps it from starting at each location.
+/// Each task is changed on its own: if some are refused, the others are still
+/// saved and the exit code is 1.
 #[derive(Debug, Args)]
 pub struct PlaceCommand {
     /// Tasks (full UUID, 8-character short ID, or task key like VTB-12)
@@ -54,7 +55,7 @@ pub struct PlaceCommand {
 /// What the command changed, and where the tasks stand after it.
 struct Report {
     results: Vec<PlacementResult>,
-    placements: Vec<TaskPlacement>,
+    placements: Vec<PlacementExplanation>,
 }
 
 impl PlaceCommand {
@@ -101,7 +102,7 @@ impl PlaceCommand {
         };
 
         // The results must reach the user even if the tasks cannot be read back.
-        let placements = match services.task_placements(&ids).await {
+        let placements = match services.explain_placements(&ids).await {
             Err(_) if !results.is_empty() => Vec::new(),
             read => read.map_err(service_error)?,
         };
@@ -144,9 +145,9 @@ impl Report {
     fn to_text(&self) -> String {
         let mut text = String::new();
 
-        for placement in &self.placements {
-            describe_placement(&mut text, placement);
-            if let Some(result) = self.result_of(placement.task_id) {
+        for explanation in &self.placements {
+            describe_placement(&mut text, explanation);
+            if let Some(result) = self.result_of(explanation.placement.task_id) {
                 let _ = writeln!(
                     text,
                     "  {:10} {}",
@@ -185,7 +186,8 @@ impl Report {
     }
 }
 
-fn describe_placement(text: &mut String, placement: &TaskPlacement) {
+fn describe_placement(text: &mut String, explanation: &PlacementExplanation) {
+    let placement = &explanation.placement;
     let name = match &placement.key {
         Some(key) => key.to_string(),
         None => placement.task_id.to_string(),
@@ -227,42 +229,77 @@ fn describe_placement(text: &mut String, placement: &TaskPlacement) {
         let _ = writeln!(text, "  {:10} {requirements}{note}", "requires");
     }
 
-    let eligible: Vec<&str> = placement
-        .eligible()
-        .map(|candidate| candidate.name.as_str())
+    if placement.has_active_run {
+        let _ = writeln!(
+            text,
+            "  {:10} active; what it uses counts as taken below",
+            "run"
+        );
+    }
+
+    describe_decisions(text, &explanation.decisions);
+    for location in &explanation.excluded {
+        let reason = explain_checkout(location.checkout.as_ref());
+        let _ = writeln!(text, "  {:10} {}: {reason}", "excluded", location.name);
+    }
+}
+
+fn describe_decisions(text: &mut String, decisions: &[PlacementDecision]) {
+    let name_of = |decision: &PlacementDecision| {
+        decision
+            .name
+            .clone()
+            .unwrap_or_else(|| decision.daemon_id.to_string())
+    };
+
+    let eligible: Vec<String> = decisions
+        .iter()
+        .filter(|decision| decision.reason.is_none())
+        .map(|decision| {
+            let note = if decision.online {
+                ""
+            } else {
+                " (not connected now)"
+            };
+            format!("{}{note}", name_of(decision))
+        })
         .collect();
     let eligible = if eligible.is_empty() {
         "nowhere".to_string()
     } else {
-        eligible.join(", ")
+        eligible.join(", then ")
     };
     let _ = writeln!(text, "  {:10} {eligible}", "eligible");
 
-    for candidate in placement.candidates.iter().filter(|each| each.considered) {
-        if candidate.obstacles.is_empty() {
-            continue;
+    for decision in decisions {
+        if let Some(reason) = &decision.reason {
+            let reason = explain_reason(reason, decision);
+            let _ = writeln!(text, "  {:10} {}: {reason}", "blocked", name_of(decision));
         }
-        let obstacles: Vec<String> = candidate.obstacles.iter().map(explain_obstacle).collect();
-        let _ = writeln!(
-            text,
-            "  {:10} {}: {}",
-            "blocked",
-            candidate.name,
-            obstacles.join("; ")
-        );
     }
 }
 
-fn explain_obstacle(obstacle: &Obstacle) -> String {
-    match obstacle {
-        Obstacle::Offline => "offline".into(),
-        Obstacle::ProjectDisabled => {
-            "the project is not enabled there; see `vtb location enable`".into()
+fn explain_reason(reason: &PlacementReason, decision: &PlacementDecision) -> String {
+    let unmet = decision.unmet.join(", ");
+    match reason {
+        PlacementReason::DaemonUnavailable => "offline".into(),
+        PlacementReason::CheckoutNotReady => explain_checkout(decision.checkout.as_ref()).into(),
+        PlacementReason::LocationOffline => "its last report is too old".into(),
+        PlacementReason::LocationDraining => "takes no new work".into(),
+        PlacementReason::MissingCapability if unmet.is_empty() => {
+            "has not reported what it offers".into()
         }
-        Obstacle::CheckoutNotReady => "no usable checkout reported lately".into(),
-        Obstacle::Draining => "takes no new work".into(),
-        Obstacle::MissingCapability { requirement } => format!("does not have {requirement}"),
-        Obstacle::Degraded => "reports that something it offers is not working".into(),
+        PlacementReason::MissingCapability => format!("does not have {unmet}"),
+        PlacementReason::LocationDegraded => {
+            "reports that something it offers is not working".into()
+        }
+        PlacementReason::LocationSaturated => "runs as many steps as its limit allows".into(),
+        PlacementReason::ResourcesUnknown => {
+            format!("has not reported lately how much {unmet} it has")
+        }
+        PlacementReason::InsufficientResources => format!("does not have enough {unmet} left"),
+        PlacementReason::Other(code) if unmet.is_empty() => code.clone(),
+        PlacementReason::Other(code) => format!("{code} ({unmet})"),
     }
 }
 
