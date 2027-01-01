@@ -1,7 +1,7 @@
 //! The part of Sacrum that brokers workspace reads, with the rules of its
 //! `WorkspaceReads` and `WorkspaceReadChannel`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -47,13 +47,25 @@ pub struct State {
     connections: BTreeMap<String, Connection>,
     connected: usize,
     pub workspace: Workspace,
-    pub timeout: Duration,
+    /// Account event streams daemons joined.
+    pub account_joins: usize,
     /// Leave sockets connecting for as long as the client waits.
     pub holds_handshakes: bool,
     pub handshakes_held: usize,
+    /// Held handshakes whose client hung up.
+    pub handshakes_abandoned: usize,
+    /// Keep daemons waiting for the task they look up.
+    pub holds_tasks: bool,
+    pub lookups_held: usize,
+    /// Held lookups whose daemon hung up.
+    pub lookups_abandoned: usize,
     /// Reads pushed for a user, and those later cancelled.
     pub pushed: Vec<String>,
     pub cancelled: Vec<String>,
+    /// Reads Sacrum no longer waits for. Tests expire them; no clock does.
+    pub expired: BTreeSet<String>,
+    /// Record cancellations without telling the owner.
+    pub withholds_cancellations: bool,
     /// Every answer a daemon sent, by request.
     pub results: BTreeMap<String, Vec<Value>>,
 }
@@ -72,6 +84,11 @@ impl State {
         self.connections
             .get(core)
             .is_some_and(|connection| connection.offers_reads)
+    }
+
+    fn cancel(&self, core: &str, id: &str) {
+        let cancel = json!({"version": 1, "request_id": id});
+        self.push(core, "workspace_read_cancel", cancel);
     }
 
     fn push(&self, core: &str, event: &str, payload: Value) {
@@ -135,20 +152,14 @@ impl State {
 pub struct Broker {
     pub url: String,
     state: watch::Sender<Arc<Mutex<State>>>,
-    held: watch::Sender<bool>,
 }
 
 impl Broker {
     pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let state = State {
-            timeout: Duration::from_secs(10),
-            ..State::default()
-        };
         let broker = Self {
             url: format!("http://{}", listener.local_addr().unwrap()),
-            state: watch::Sender::new(Arc::new(Mutex::new(state))),
-            held: watch::Sender::new(false),
+            state: watch::Sender::new(Arc::default()),
         };
         let serving = broker.clone();
         tokio::spawn(async move {
@@ -184,7 +195,7 @@ impl Broker {
 
     /// Keep daemons waiting for the task they look up.
     pub fn hold_tasks(&self, held: bool) {
-        self.held.send_replace(held);
+        self.change(|state| state.holds_tasks = held);
     }
 
     pub fn request(&self, core: &str, location: Uuid, operation: &str) -> Value {
@@ -202,6 +213,27 @@ impl Broker {
         self.until("an answer", |state| state.results.contains_key(&id))
             .await;
         self.change(|state| state.results[&id][0].clone())
+    }
+
+    pub fn cancel(&self, core: &str, id: &str) {
+        self.change(|state| state.cancel(core, id));
+    }
+
+    /// Wait until the daemon handled everything pushed to it so far.
+    ///
+    /// It handles its messages in order and refuses a read meant for another
+    /// daemon on the spot, so that refusal follows all earlier messages.
+    pub async fn settle(&self, core: &str) {
+        let mut probe = self.change(|state| {
+            let location = state.memberships[core].location;
+            state.request(core, location, "changes")
+        });
+        probe["daemon_id"] = json!(Uuid::nil());
+        let id = probe["request_id"].as_str().unwrap().to_owned();
+
+        let answer = self.ask(core, probe).await;
+        assert_eq!(answer["outcome"]["value"], "out_of_scope", "{answer}");
+        self.change(|state| state.results.remove(&id));
     }
 
     pub async fn reconnect(&self, core: &str) {
@@ -230,13 +262,15 @@ impl Broker {
         clippy::result_large_err,
         reason = "tungstenite fixes the handshake callback's error type"
     )]
-    async fn serve_socket(self, stream: TcpStream) {
+    async fn serve_socket(self, mut stream: TcpStream) {
         let is_held = self.change(|state| {
             state.handshakes_held += usize::from(state.holds_handshakes);
             state.holds_handshakes
         });
         if is_held {
-            return std::future::pending().await;
+            hung_up(&mut stream).await;
+            self.change(|state| state.handshakes_abandoned += 1);
+            return;
         }
 
         let mut core = None;
@@ -284,7 +318,12 @@ impl Broker {
                             Some(core) => self.change(|state| {
                                 state.answer_daemon(core, &event, &message[4])
                             }),
-                            None => json!({"status": "ok", "response": {}}),
+                            None => self.change(|state| {
+                                let is_account_join =
+                                    event == "phx_join" && message[2] == "accounts:me";
+                                state.account_joins += usize::from(is_account_join);
+                                json!({"status": "ok", "response": {}})
+                            }),
                         };
                         Some(json!([message[0], message[1], message[2], "phx_reply", reply]))
                     }
@@ -317,10 +356,9 @@ impl Broker {
         };
 
         let id = request["request_id"].as_str().unwrap().to_owned();
-        let timeout = self.change(|state| {
+        self.change(|state| {
             state.push(&core, "workspace_read", request);
             state.pushed.push(id.clone());
-            state.timeout
         });
         let mut pending = Pending {
             broker: &self,
@@ -329,16 +367,42 @@ impl Broker {
             answered: false,
         };
         let mut changes = self.state.subscribe();
-        let answered = changes.wait_for(|state| state.lock().unwrap().results.contains_key(&id));
-        let is_answered = tokio::time::timeout(timeout, answered).await.is_ok();
-        let frame = if is_answered {
+        let _ = changes
+            .wait_for(|state| {
+                let state = state.lock().unwrap();
+                state.expired.contains(&id) || state.results.contains_key(&id)
+            })
+            .await;
+
+        let is_expired = self.change(|state| state.expired.contains(&id));
+        let frame = if is_expired {
+            refusal("timeout")
+        } else {
             pending.answered = true;
             let data = self.change(|state| state.results[&id][0].clone());
             reply(json!({"status": "ok", "response": {"data": data}}))
-        } else {
-            refusal("timeout")
         };
         let _ = frames.send(Some(frame));
+    }
+
+    /// Wait while lookups are held. False once the daemon gave this one up.
+    async fn may_look_up(&self, stream: &mut TcpStream) -> bool {
+        let is_held = self.change(|state| {
+            state.lookups_held += usize::from(state.holds_tasks);
+            state.holds_tasks
+        });
+        if !is_held {
+            return true;
+        }
+
+        let mut changes = self.state.subscribe();
+        tokio::select! {
+            _ = changes.wait_for(|state| !state.lock().unwrap().holds_tasks) => true,
+            () = hung_up(stream) => {
+                self.change(|state| state.lookups_abandoned += 1);
+                false
+            }
+        }
     }
 
     async fn serve_graphql(self, mut stream: TcpStream) {
@@ -358,8 +422,9 @@ impl Broker {
 
         let query = body["query"].as_str().unwrap();
         let answer = if query.contains("query GetTaskWorkspace") {
-            let mut held = self.held.subscribe();
-            let _ = held.wait_for(|held| !held).await;
+            if !self.may_look_up(&mut stream).await {
+                return;
+            }
             self.change(|state| {
                 json!({"data": {"task": {
                     "project_id": PROJECT,
@@ -381,6 +446,12 @@ impl Broker {
     }
 }
 
+/// Wait until the other side closes `stream`, ignoring what it still sends.
+async fn hung_up(stream: &mut TcpStream) {
+    let mut ignored = [0; 1024];
+    while stream.read(&mut ignored).await.unwrap_or(0) > 0 {}
+}
+
 /// A read a user waits for. Ending without an answer cancels it at the owner.
 struct Pending<'a> {
     broker: &'a Broker,
@@ -396,9 +467,8 @@ impl Drop for Pending<'_> {
         }
         self.broker.change(|state| {
             state.cancelled.push(self.id.to_owned());
-            if state.connections.contains_key(self.core) {
-                let cancel = json!({"version": 1, "request_id": self.id});
-                state.push(self.core, "workspace_read_cancel", cancel);
+            if state.connections.contains_key(self.core) && !state.withholds_cancellations {
+                state.cancel(self.core, self.id);
             }
         });
     }
