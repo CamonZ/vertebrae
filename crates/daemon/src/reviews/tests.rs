@@ -17,6 +17,7 @@ mod remote;
 mod scripts;
 mod stories;
 mod tickets;
+mod watching;
 
 const PROJECT: &str = "p1";
 /// Not what the main checkout's directory is called.
@@ -748,38 +749,6 @@ async fn a_rebase_under_way_makes_no_revision() {
             reason: RemovalRefusal::Rebasing
         }
     );
-}
-
-#[tokio::test]
-async fn the_watcher_follows_commits_edits_and_worktrees() {
-    let mut world = World::new();
-    let opened = world.open("feature").await.unwrap();
-    assert_eq!(world.change().await, BranchReviewChange::Opened);
-    let (id, path) = (opened.review.id.clone(), path_of(&opened));
-    let watcher = tokio::spawn(watcher::watch(
-        Arc::clone(&world.service),
-        Duration::from_millis(100),
-        Duration::from_millis(100),
-    ));
-    let current = || world.service.store.review(&id).unwrap().unwrap().revision;
-
-    write(&path, "new.txt", "new\n");
-    commit(&path, "new");
-    let head = git(&path, &["rev-parse", "HEAD"]);
-    settle(|| current().capture.head == head).await;
-
-    write(&path, "new.txt", "newer\n");
-    settle(|| current().capture.snapshot.is_some()).await;
-    git(&path, &["checkout", "-q", "new.txt"]);
-    settle(|| current().capture.snapshot.is_none()).await;
-
-    world.announced();
-    git(
-        &world.app(),
-        &["worktree", "remove", path.to_str().unwrap()],
-    );
-    assert_eq!(world.change().await, BranchReviewChange::Updated);
-    watcher.abort();
 }
 
 async fn settle(done: impl Fn() -> bool) {
