@@ -143,13 +143,15 @@ pub async fn subscribe_on(
     })
 }
 
-struct WorkerConfig {
-    root: PathBuf,
-    overflow: Arc<AtomicBool>,
-    debounce: Duration,
+pub(crate) struct WorkerConfig {
+    pub(crate) root: PathBuf,
+    pub(crate) overflow: Arc<AtomicBool>,
+    pub(crate) debounce: Duration,
 }
 
-fn spawn_worker_on(
+/// Call `changed` once per window in which a visible path was reported. Ends
+/// when `receive` closes, after the reports it still held.
+pub(crate) fn spawn_worker_on(
     handle: &tokio::runtime::Handle,
     config: WorkerConfig,
     mut receive: mpsc::Receiver<notify::Result<notify::Event>>,
@@ -244,8 +246,10 @@ mod tests {
         command
     }
 
-    #[tokio::test]
-    async fn native_writes_rename_and_delete_invalidate_but_ignored_paths_do_not() {
+    /// Ends a test that hangs; nothing else depends on it.
+    const WATCHDOG: Duration = Duration::from_secs(20);
+
+    fn repository() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         assert!(isolated_git()
@@ -255,99 +259,154 @@ mod tests {
             .unwrap()
             .success());
         std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+        (dir, root)
+    }
+
+    fn reported(root: &Path, path: &str) -> notify::Result<notify::Event> {
+        Ok(notify::Event::new(EventKind::Any).add_path(root.join(path)))
+    }
+
+    /// How often a worker announces a change for `events`, which all arrive in
+    /// one window. Closing the channel ends the window, then the worker.
+    async fn announced(root: &Path, events: Vec<notify::Result<notify::Event>>) -> usize {
         let (send, receive) = mpsc::channel(256);
+        let (changed, mut changes) = mpsc::unbounded_channel();
+        let worker = spawn_worker_on(
+            &tokio::runtime::Handle::current(),
+            WorkerConfig {
+                root: root.to_owned(),
+                overflow: Default::default(),
+                debounce: 10 * WATCHDOG,
+            },
+            receive,
+            move || changed.send(()).unwrap(),
+        );
+        for event in events {
+            send.send(event).await.unwrap();
+        }
+        drop(send);
+
+        tokio::time::timeout(WATCHDOG, worker)
+            .await
+            .expect("the worker did not end")
+            .unwrap();
+        std::iter::from_fn(|| changes.try_recv().ok()).count()
+    }
+
+    /// The system can merge reports, and send them late or never. So each
+    /// operation is repeated until it is reported, and what its report leads to
+    /// is checked on its own.
+    #[tokio::test]
+    async fn native_writes_rename_and_delete_invalidate_but_ignored_paths_do_not() {
+        let (_dir, root) = repository();
+        let (send, mut events) = mpsc::unbounded_channel();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
-                    return;
-                }
-                let _ = send.try_send(event);
+                let _ = send.send(event.unwrap());
             })
             .unwrap();
         watcher.watch(&root, RecursiveMode::Recursive).unwrap();
+
+        let at = |path: &str| root.join(path);
+        let write = |path: &str, count: usize| std::fs::write(at(path), count.to_string()).unwrap();
+        let rename = |count: usize| {
+            write("before.rs", count);
+            std::fs::rename(at("before.rs"), at("renamed.rs")).unwrap();
+        };
+        let delete = |count: usize| {
+            write("deleted.rs", count);
+            std::fs::remove_file(at("deleted.rs")).unwrap();
+        };
+        type Operation<'a> = &'a dyn Fn(usize);
+        let operations: [(&str, usize, Operation); 5] = [
+            ("source.rs", 1, &|count| write("source.rs", count)),
+            ("renamed.rs", 1, &rename),
+            ("deleted.rs", 1, &delete),
+            ("ignored.log", 0, &|count| write("ignored.log", count)),
+            (".git/internal", 0, &|count| write(".git/internal", count)),
+        ];
+
+        for (path, changes, operation) in operations {
+            let report = async {
+                let mut repeat = tokio::time::interval(Duration::from_millis(250));
+                let mut count = 0;
+                loop {
+                    tokio::select! {
+                        event = events.recv() => {
+                            let mut event = event.unwrap();
+                            event.paths.retain(|reported| *reported == at(path));
+                            if !event.paths.is_empty() && !event.kind.is_access() {
+                                return event;
+                            }
+                        }
+                        _ = repeat.tick() => {
+                            operation(count);
+                            count += 1;
+                        }
+                    }
+                }
+            };
+            let report = tokio::time::timeout(WATCHDOG, report)
+                .await
+                .unwrap_or_else(|_| panic!("{path} was never reported"));
+            assert_eq!(announced(&root, vec![Ok(report)]).await, changes, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_window_announces_once_if_any_path_is_visible_or_a_report_failed() {
+        let (_dir, root) = repository();
+        let ignored = || reported(&root, "ignored.log");
+        let visible = || reported(&root, "source.rs");
+        let failed = || Err(notify::Error::generic("lost"));
+
+        assert_eq!(announced(&root, vec![]).await, 0);
+        assert_eq!(announced(&root, vec![ignored(), ignored()]).await, 0);
+        assert_eq!(announced(&root, vec![ignored(), visible()]).await, 1);
+        assert_eq!(announced(&root, vec![visible(), ignored()]).await, 1);
+        assert_eq!(announced(&root, vec![ignored(), failed()]).await, 1);
+    }
+
+    /// On a paused clock, sending takes no time, and the clock stands still
+    /// while Git decides what is ignored.
+    #[tokio::test(start_paused = true)]
+    async fn bursts_coalesce_and_closed_channel_terminates_worker() {
+        let (_dir, root) = repository();
+        let debounce = Duration::from_millis(150);
+        let (send, receive) = mpsc::channel(256);
         let (changed, mut changes) = mpsc::channel(32);
         let worker = spawn_worker_on(
             &tokio::runtime::Handle::current(),
             WorkerConfig {
                 root: root.clone(),
                 overflow: Default::default(),
-                debounce: Duration::from_millis(150),
+                debounce,
             },
             receive,
-            move || {
-                let _ = changed.try_send(());
-            },
+            move || changed.try_send(()).unwrap(),
         );
-        for operation in 0..3 {
-            match operation {
-                0 => std::fs::write(root.join("source.rs"), "new").unwrap(),
-                1 => std::fs::rename(root.join("source.rs"), root.join("renamed.rs")).unwrap(),
-                _ => std::fs::remove_file(root.join("renamed.rs")).unwrap(),
+
+        for _ in 0..2 {
+            let start = tokio::time::Instant::now();
+            for _ in 0..50 {
+                send.send(reported(&root, "source.rs")).await.unwrap();
             }
-            tokio::time::timeout(Duration::from_secs(5), changes.recv())
+            tokio::time::timeout(WATCHDOG, changes.recv())
                 .await
                 .unwrap()
                 .unwrap();
-        }
-        // Drain delayed native batches before checking ignored-only activity.
-        while matches!(
-            tokio::time::timeout(Duration::from_millis(400), changes.recv()).await,
-            Ok(Some(()))
-        ) {}
-        std::fs::write(root.join("ignored.log"), "ignored").unwrap();
-        std::fs::write(root.join(".git/test-internal"), "internal").unwrap();
-        assert!(
-            tokio::time::timeout(Duration::from_millis(500), changes.recv())
-                .await
-                .is_err()
-        );
-        drop(watcher);
-        tokio::time::timeout(Duration::from_secs(2), worker)
-            .await
-            .unwrap()
-            .unwrap();
-    }
+            assert!(start.elapsed() >= debounce);
 
-    #[tokio::test]
-    async fn bursts_coalesce_and_closed_channel_terminates_worker() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(isolated_git()
-            .args(["init", "-q"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success());
-        let (send, receive) = mpsc::channel(256);
-        let (changed, mut changes) = mpsc::channel(32);
-        let worker = spawn_worker_on(
-            &tokio::runtime::Handle::current(),
-            WorkerConfig {
-                root: dir.path().to_owned(),
-                overflow: Default::default(),
-                debounce: Duration::from_millis(150),
-            },
-            receive,
-            move || {
-                let _ = changed.try_send(());
-            },
-        );
-        for _ in 0..50 {
-            send.send(Ok(
-                notify::Event::new(EventKind::Any).add_path(dir.path().join("source.rs"))
-            ))
-            .await
-            .unwrap();
+            tokio::time::sleep(100 * debounce).await;
+            assert!(changes.try_recv().is_err());
         }
-        tokio::time::timeout(Duration::from_secs(3), changes.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(changes.try_recv().is_err());
+
         drop(send);
-        tokio::time::timeout(Duration::from_secs(2), worker)
+        tokio::time::timeout(WATCHDOG, worker)
             .await
             .unwrap()
             .unwrap();
+        assert!(changes.recv().await.is_none());
     }
 
     #[tokio::test]

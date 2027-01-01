@@ -43,6 +43,13 @@ either. `stopping_a_request_…` in
 [parts/tests.rs](../crates/review-engine/src/review_story/parts/tests.rs) stops a run
 once the expected number of requests is in flight.
 
+## React to file changes
+
+The system can merge file notifications, or send them late or never. Tell the code under
+test which files changed, as `Reports` in
+[worktree_delta/tests.rs](../crates/chat-runtime/src/worktree_delta/tests.rs) does. Give
+the real notifications a test of their own that repeats the edit until one arrives.
+
 ## Control time
 
 Use `#[tokio::test(start_paused = true)]` when the rule under test is about time. Tokio
@@ -101,6 +108,12 @@ find remote ref". Create a remote that changes during a fetch with
 `git init --bare --ref-format=reftable`, as
 [integration_branch.rs](../crates/daemon/tests/integration_branch.rs) does. Do not retry
 the fetch.
+
+## Properties that use the disk
+
+Hegel fails a property whose first ten cases take more than 30 s. For cases that write files
+or run Git, that measures the machine. Give those
+`suppress_health_check = [HealthCheck::TooSlow]`, and keep the number of cases low enough.
 
 ## When a test is slow or flaky
 

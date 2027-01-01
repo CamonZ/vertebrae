@@ -3,58 +3,97 @@
 //! tool's annotation holds exactly the file that tool wrote.
 
 use hegel::generators as gs;
-use hegel::TestCase;
+use hegel::{HealthCheck, TestCase};
 
 use super::*;
 
-/// Pauses between tools are several idle-checkpoint intervals long
-/// (`fast_config` refreshes every 20 ms), so hand edits are never in play and
-/// the oracle is exact.
-const MIN_GAP_MS: u64 = 100;
+/// When a tool writes its file, relative to its announcement.
+#[derive(Debug, Clone, Copy)]
+enum Write {
+    /// Before the recorder handled the announcement, and done at once.
+    Racing,
+    AfterBaseline,
+}
 
-#[hegel::test(test_cases = 15)]
+/// What the recorder is doing when the next tool is announced.
+#[derive(Debug, Clone, Copy)]
+enum Meanwhile {
+    Settling,
+    Confirming,
+    Nothing,
+    /// A late report of the last tool's file makes it read the worktree.
+    Refreshing,
+    /// It has read an edit that no tool made.
+    AfterHandEdit,
+}
+
+#[hegel::test(test_cases = 30, suppress_health_check = [HealthCheck::TooSlow])]
 fn each_tool_is_attributed_exactly_the_file_it_wrote(tc: TestCase) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let tools = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-    let plan: Vec<(u64, u64)> = (0..tools)
-        .map(|_| {
-            // Time from announcement to the write; 0 is the Edit/Write case
-            // that finishes before any snapshot started at the announcement.
-            let write_after = tc.draw(gs::integers::<u64>().max_value(40));
-            let gap = tc.draw(gs::integers::<u64>().min_value(MIN_GAP_MS).max_value(160));
-            (write_after, gap)
-        })
-        .collect();
-    tc.note(&format!("(write_after_ms, gap_ms) per tool: {plan:?}"));
+    let writes = gs::sampled_from(vec![Write::Racing, Write::AfterBaseline]);
+    let pauses = gs::sampled_from(vec![
+        Meanwhile::Settling,
+        Meanwhile::Confirming,
+        Meanwhile::Nothing,
+        Meanwhile::Refreshing,
+        Meanwhile::AfterHandEdit,
+    ]);
+    let plan = tc.draw(
+        gs::vecs(gs::tuples!(writes, pauses))
+            .min_size(1)
+            .max_size(5),
+    );
 
     runtime.block_on(async {
         let (_repo, worktree) = repo();
         let (_annotations, store) = store();
-        let session = Session::recording(&worktree, store, fast_config());
-        for (index, (write_after, gap)) in plan.iter().enumerate() {
-            tokio::time::sleep(Duration::from_millis(*gap)).await;
-            let id = format!("toolu_{index}");
+        let (session, reports) = Session::reported(&worktree, store, fast_config());
+        let gate = session.tap.gate();
+        gate.watching().await;
+
+        for (index, (when, meanwhile)) in plan.iter().enumerate() {
+            let (id, file) = (format!("toolu_{index}"), format!("f{index}.txt"));
             session.root(tool_call(&id, "Edit")).await;
-            tokio::time::sleep(Duration::from_millis(*write_after)).await;
-            write(
-                &worktree,
-                &format!("f{index}.txt"),
-                format!("content {index}\n"),
-            );
-            tokio::time::sleep(Duration::from_millis(40)).await;
+            if let Write::AfterBaseline = when {
+                gate.caught_up().await;
+            }
+            write(&worktree, &file, format!("content {index}\n"));
             session.root(tool_output(&id)).await;
+
+            match meanwhile {
+                Meanwhile::Settling => gate.reached(Phase::Settling).await,
+                Meanwhile::Confirming => gate.reached(Phase::Confirming).await,
+                Meanwhile::Nothing => gate.caught_up().await,
+                Meanwhile::Refreshing => {
+                    gate.caught_up().await;
+                    reports.changed(&file).await;
+                    gate.until("refreshing", |now| now.phase == Phase::Refreshing)
+                        .await;
+                }
+                Meanwhile::AfterHandEdit => {
+                    gate.caught_up().await;
+                    let edit = format!("by-hand-{index}.txt");
+                    write(&worktree, &edit, "no tool wrote this\n");
+                    reports.changed(&edit).await;
+                    gate.idle("aware of the edit", |idle| idle.files.contains_key(&edit))
+                        .await;
+                }
+            }
         }
-        for index in 0..plan.len() {
-            let annotation = session.annotation(&format!("toolu_{index}")).await;
-            assert_eq!(
-                paths(&annotation),
-                [format!("f{index}.txt")],
-                "tool {index} was attributed the wrong files"
-            );
-        }
+
+        gate.caught_up().await;
+        let attributed: Vec<_> = session
+            .annotations()
+            .into_iter()
+            .map(|(id, annotation)| (id, paths(&annotation.payload)))
+            .collect();
+        let written: Vec<_> = (0..plan.len())
+            .map(|index| (format!("toolu_{index}"), vec![format!("f{index}.txt")]))
+            .collect();
+        assert_eq!(attributed, written);
     });
 }
 

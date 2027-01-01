@@ -39,7 +39,7 @@ fn crlf_selection_comparison_accepts_rendered_text_and_rejects_edits() {
 }
 
 use super::super::review_threads::draw_link;
-use hegel::generators as gs;
+use hegel::{generators as gs, HealthCheck};
 
 /// A generated anchor source of each kind.
 fn source_of(tc: &hegel::TestCase) -> ReviewAnchorSource {
@@ -545,7 +545,7 @@ fn numbered(lines: impl Iterator<Item = i64>, name: &str) -> String {
 /// otherwise moves onto every line the edit left in their place. Edits it
 /// did not record (the main chat's) never move it; one made after its own
 /// edit decides only whether the moved anchor is still open there.
-#[hegel::test(test_cases = 40)]
+#[hegel::test(test_cases = 40, suppress_health_check = [HealthCheck::TooSlow])]
 fn a_discussion_follows_only_its_own_edit_of_its_lines(tc: hegel::TestCase) {
     use crate::annotations::LocalChatAnnotation;
     use serde_json::json;

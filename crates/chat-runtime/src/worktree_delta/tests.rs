@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use vertebrae_core::session::{
     CompletionStatus, EventCorrelation, EventId, EventSink, FileChangeEvent, HarnessEventPayloadV1,
     HarnessEventV1, StreamId, TextEvent, ToolCallEvent, ToolCallId, ToolOutputEvent, ToolStatus,
@@ -30,25 +32,136 @@ fn uncommitted(root: &Path) -> Result<WorktreeChanges, git::GitError> {
         },
     )
 }
+use super::recorder::{Phase, Progress};
 use super::*;
 use crate::annotations::MAX_ANNOTATION_LINE_BYTES;
 use crate::harnesses::InteractiveSession;
+use crate::worktree_watch::{spawn_worker_on, WorkerConfig};
 use crate::{
     CreateLocalChatSessionInput, HarnessCreateSessionInput, LocalChatAnnotation,
     LocalChatEventSink, LocalChatHarness, LocalChatHarnessInfo, LocalChatHarnessKind,
     LocalChatRuntime, LocalChatSessionError, LocalChatSessionManager,
 };
-use vertebrae_worktree_changes::git::{self, Limits};
+use vertebrae_worktree_changes::git::{self, Limits, Snapshot};
 use vertebrae_worktree_changes::patch::FileStatus;
 
 const CHAT: &str = "chat-1";
-const WAIT: Duration = Duration::from_secs(10);
-/// Time for the recorder to take a baseline before the tool body runs, as a
-/// provider's tool starts executing only after its start event.
-const TOOL_STARTUP: Duration = Duration::from_millis(100);
+/// Ends a test that hangs; nothing else depends on it.
+const WAIT: Duration = Duration::from_secs(20);
+/// Longer than any timer of a recorder, on a paused clock.
+const AGES: Duration = Duration::from_secs(60 * 60);
 
-async fn tool_starts() {
-    tokio::time::sleep(TOOL_STARTUP).await;
+impl RecorderGate {
+    /// Wait until the recorder's progress is as `reached` wants it.
+    async fn until(&self, what: &str, reached: impl Fn(&Progress) -> bool) {
+        let mut progress = self.progress.subscribe();
+        let waited = tokio::time::timeout(WAIT, progress.wait_for(|now| reached(now))).await;
+        assert!(
+            waited.is_ok_and(|seen| seen.is_ok()),
+            "not {what}: {:?}",
+            self.progress.borrow().phase
+        );
+    }
+
+    /// Wait until every event so far is handled, so that an open window has
+    /// its baseline and a finished one its annotation.
+    async fn caught_up(&self) {
+        self.until("caught up", |now| {
+            matches!(now.phase, Phase::Waiting { .. } | Phase::Stopped)
+        })
+        .await;
+    }
+
+    /// As `caught_up`, with the watch registered and the read after it done.
+    async fn watching(&self) {
+        self.until("watching", |now| {
+            now.phase == Phase::Waiting { watching: true }
+        })
+        .await;
+    }
+
+    /// Wait for a phase that a tool which changed something goes through. A
+    /// recorder that is done or gives up instead has missed it.
+    async fn reached(&self, phase: Phase) {
+        self.until("in the awaited phase", |now| {
+            now.phase == phase || matches!(now.phase, Phase::Waiting { .. } | Phase::Stopped)
+        })
+        .await;
+    }
+
+    /// Nothing is recorded after this.
+    async fn stopped(&self) {
+        self.until("stopped", |now| now.phase == Phase::Stopped)
+            .await;
+    }
+
+    async fn idle(&self, what: &str, holds: impl Fn(&Snapshot) -> bool) {
+        self.until(what, |now| now.idle.as_deref().is_some_and(&holds))
+            .await;
+    }
+}
+
+/// Stands in for the system's file notifications, which can be late, merged
+/// or missing. What is reported takes the same way to the recorder.
+struct Reports {
+    root: PathBuf,
+    sender: mpsc::Sender<notify::Result<notify::Event>>,
+}
+
+impl Reports {
+    async fn changed(&self, path: &str) {
+        let event = notify::Event::new(notify::EventKind::Any).add_path(self.root.join(path));
+        self.sender.send(Ok(event)).await.unwrap();
+    }
+}
+
+impl RecordingTap {
+    fn gate(&self) -> Arc<RecorderGate> {
+        self.lock().as_ref().expect("a recorder").gate.clone()
+    }
+
+    /// Like `start` on the branch `main`, but told of changes by the test,
+    /// once `registered` is done.
+    fn start_reported(
+        &self,
+        worktree: &Path,
+        store: LocalChatAnnotationStore,
+        config: RecorderConfig,
+        registered: impl Future<Output = ()> + Send + 'static,
+    ) -> Reports {
+        let target = (worktree.to_path_buf(), Some("main".into()));
+        let (recorder, events) = self
+            .activate(CHAT.into(), target, store, config)
+            .expect("a branch");
+
+        let (sender, receiver) = mpsc::channel(256);
+        let changed = Arc::new(Notify::new());
+        let signal = changed.clone();
+        let watching = WorkerConfig {
+            root: worktree.to_path_buf(),
+            overflow: Default::default(),
+            debounce: Duration::from_millis(25),
+        };
+        spawn_worker_on(
+            &tokio::runtime::Handle::current(),
+            watching,
+            receiver,
+            move || signal.notify_one(),
+        );
+        tokio::spawn(async move {
+            let registration = async {
+                registered.await;
+                Ok(())
+            };
+            recorder.run_watching(events, &changed, registration).await;
+            recorder.gate.enter(Phase::Stopped);
+        });
+
+        Reports {
+            root: worktree.to_path_buf(),
+            sender,
+        }
+    }
 }
 
 fn isolated_git() -> Command {
@@ -209,12 +322,13 @@ struct Session {
     sequence: AtomicU64,
     store: LocalChatAnnotationStore,
     chat: String,
+    tap: RecordingTap,
 }
 
 impl Session {
     fn new(backend: &str, chat: &str, tap: RecordingTap, store: LocalChatAnnotationStore) -> Self {
         let (event_sink, captured) = LocalChatEventSink::capturing_for_tests();
-        let runtime = LocalChatRuntime::for_tests(event_sink, tap);
+        let runtime = LocalChatRuntime::for_tests(event_sink, tap.clone());
         Self {
             backend: backend.into(),
             interactive: InteractiveSession::for_tests(&runtime, backend),
@@ -222,17 +336,31 @@ impl Session {
             sequence: AtomicU64::new(0),
             store,
             chat: chat.into(),
+            tap,
         }
     }
 
-    fn recording(worktree: &Path, store: LocalChatAnnotationStore, config: RecorderConfig) -> Self {
+    /// A chat whose recorder is told of changes by the test.
+    fn reported(
+        worktree: &Path,
+        store: LocalChatAnnotationStore,
+        config: RecorderConfig,
+    ) -> (Self, Reports) {
         let tap = RecordingTap::default();
-        tap.start(
-            CHAT.into(),
-            (worktree.to_path_buf(), Some("main".into())),
-            store.clone(),
-            config,
-        );
+        let reports = tap.start_reported(worktree, store.clone(), config, async {});
+        (Self::new("backend-1", CHAT, tap, store), reports)
+    }
+
+    fn recording(worktree: &Path, store: LocalChatAnnotationStore, config: RecorderConfig) -> Self {
+        let (session, _) = Self::reported(worktree, store, config);
+        session
+    }
+
+    /// A chat whose recorder is told of changes by the system.
+    fn native(worktree: &Path, store: LocalChatAnnotationStore) -> Self {
+        let tap = RecordingTap::default();
+        let target = (worktree.to_path_buf(), git::branch(worktree).unwrap());
+        tap.start(CHAT.into(), target, store.clone(), fast_config());
         Self::new("backend-1", CHAT, tap, store)
     }
 
@@ -253,10 +381,18 @@ impl Session {
             .expect("chat events keep flowing");
     }
 
+    /// Wait until the recorder, if there is one, handled every event so far.
+    async fn caught_up(&self) {
+        let gate = self.tap.lock().as_ref().map(|active| active.gate.clone());
+        if let Some(gate) = gate {
+            gate.caught_up().await;
+        }
+    }
+
     /// A root tool call that runs `work` between its call and its output.
     async fn tool(&self, id: &str, work: impl FnOnce()) {
         self.root(tool_call(id, "Bash")).await;
-        tool_starts().await;
+        self.caught_up().await;
         work();
         self.root(tool_output(id)).await;
     }
@@ -266,7 +402,7 @@ impl Session {
     async fn racing_tool(&self, id: &str, work: impl FnOnce()) {
         self.root(tool_call(id, "Edit")).await;
         work();
-        tool_starts().await;
+        self.caught_up().await;
         self.root(tool_output(id)).await;
     }
 
@@ -410,52 +546,108 @@ async fn later_tools_record_only_their_increment_reverts_and_no_ops() {
     session.assert_none("toolu_4");
 }
 
-#[tokio::test]
+/// On a paused clock any timer of the recorder would have fired during
+/// [`AGES`], and the clock stands still while Git reads.
+#[tokio::test(start_paused = true)]
 async fn idle_checkpoints_follow_filesystem_events_without_periodic_git_reads() {
     let (_repo, worktree) = repo();
     let (_annotations, store) = store();
-    let tap = RecordingTap::default();
-    tap.start(
-        CHAT.into(),
-        (worktree.clone(), Some("main".into())),
-        store,
-        fast_config(),
-    );
-    let gate = tap.lock().as_ref().unwrap().gate.clone();
-    let count = || gate.checkpoints.load(Ordering::Acquire);
-    let wait_for_checkpoint = |previous| {
-        let gate = gate.clone();
-        async move {
-            tokio::time::timeout(WAIT, async {
-                while gate.checkpoints.load(Ordering::Acquire) <= previous {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .unwrap();
+    let (session, reports) = Session::reported(&worktree, store, fast_config());
+    let gate = session.tap.gate();
+    let count = || gate.progress.borrow().checkpoints;
+
+    gate.watching().await;
+    // The initial baseline, and the read once the watch is registered.
+    assert_eq!(count(), 2);
+    tokio::time::sleep(AGES).await;
+    assert_eq!(count(), 2);
+
+    for ignored in ["ignored/cache.bin", "noise.log"] {
+        write(&worktree, ignored, "ignored");
+        reports.changed(ignored).await;
+    }
+    tokio::time::sleep(AGES).await;
+    assert_eq!(count(), 2);
+
+    write(&worktree, "external.txt", "outside a tool");
+    reports.changed("external.txt").await;
+    gate.idle("aware of the edit", |idle| {
+        idle.files.contains_key("external.txt")
+    })
+    .await;
+    tokio::time::sleep(AGES).await;
+    assert_eq!(count(), 3);
+
+    session.tap.stop();
+    gate.stopped().await;
+    write(&worktree, "after-stop.txt", "outside the retired runtime");
+    reports.changed("after-stop.txt").await;
+    tokio::time::sleep(AGES).await;
+    assert_eq!(count(), 3);
+}
+
+/// The system can report an edit late or never, so the file is edited until
+/// the recorder notices.
+#[tokio::test]
+async fn an_idle_edit_on_disk_reaches_the_recorder() {
+    let (_repo, worktree) = repo();
+    let (_annotations, store) = store();
+    let session = Session::native(&worktree, store);
+    let gate = session.tap.gate();
+    gate.watching().await;
+
+    let editing = async {
+        let mut edits = tokio::time::interval(Duration::from_millis(250));
+        let mut count = 0;
+        loop {
+            edits.tick().await;
+            write(&worktree, "edit.txt", format!("edit {count}\n"));
+            count += 1;
         }
     };
-    // Initial baseline plus the read closing watcher-registration startup.
-    wait_for_checkpoint(1).await;
-    // Longer than the removed 200 ms idle timer: a quiet worktree must not
-    // launch any further Git snapshots, even with no view mounted.
-    let baseline = count();
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    assert_eq!(count(), baseline);
-    write(&worktree, "ignored/cache.bin", "ignored");
-    write(&worktree, "noise.log", "ignored");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(count(), baseline);
-    write(&worktree, "external.txt", "outside a tool");
-    wait_for_checkpoint(baseline).await;
-    // Drain the write burst, then stop the runtime subscription.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    tap.stop();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let stopped = count();
-    write(&worktree, "after-stop.txt", "outside the retired runtime");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(count(), stopped);
+    let noticed = gate.idle("aware of an edit on disk", |idle| {
+        matches!(idle.files.get("edit.txt"),
+            Some(git::Side::Content { bytes, .. }) if bytes.starts_with(b"edit "))
+    });
+    tokio::select! {
+        () = noticed => {}
+        () = editing => {}
+    }
+
+    session.tap.stop();
+    gate.stopped().await;
+}
+
+/// Registering the watch can take longer than a tool. Edits made before it is
+/// done are seen once it is.
+#[tokio::test]
+async fn tools_that_run_while_the_watch_is_registered_are_attributed() {
+    let (_repo, worktree) = repo();
+    let (_annotations, store) = store();
+    let tap = RecordingTap::default();
+    let (registered, registration) = tokio::sync::oneshot::channel::<()>();
+    let _reports = tap.start_reported(&worktree, store.clone(), fast_config(), async {
+        registration.await.unwrap();
+    });
+    let gate = tap.gate();
+    let session = Session::new("backend-1", CHAT, tap, store);
+
+    let unwatched = |now: &Progress| now.phase == Phase::Waiting { watching: false };
+    gate.until("waiting for the watch", unwatched).await;
+    session.root(tool_call("early", "Edit")).await;
+    write(&worktree, "early.txt", "early\n");
+    gate.until("waiting for the watch", unwatched).await;
+    session.root(tool_output("early")).await;
+    assert_eq!(paths(&session.annotation("early").await), ["early.txt"]);
+
+    gate.until("waiting for the watch", unwatched).await;
+    write(&worktree, "by-hand.txt", "unreported\n");
+    registered.send(()).unwrap();
+    gate.watching().await;
+    session
+        .tool("later", || write(&worktree, "later.txt", "later\n"))
+        .await;
+    assert_eq!(paths(&session.annotation("later").await), ["later.txt"]);
 }
 
 #[tokio::test]
@@ -464,15 +656,7 @@ async fn existing_changes_idle_edits_and_ignored_files_are_never_attributed() {
     write(&worktree, "edit.txt", "dirty before recording\n");
     write(&worktree, "untracked.txt", "already here\n");
     let (_annotations, store) = store();
-    let tap = RecordingTap::default();
-    tap.start(
-        CHAT.into(),
-        (worktree.clone(), Some("main".into())),
-        store.clone(),
-        fast_config(),
-    );
-    let gate = tap.lock().as_ref().unwrap().gate.clone();
-    let session = Session::new("backend-1", CHAT, tap, store);
+    let (session, reports) = Session::reported(&worktree, store, fast_config());
 
     session
         .tool("toolu_1", || {
@@ -482,21 +666,19 @@ async fn existing_changes_idle_edits_and_ignored_files_are_never_attributed() {
         })
         .await;
     let first = session.annotation("toolu_1").await;
+
     // Between tool windows nothing is attributed.
     write(&worktree, "idle.txt", "idle edit\n");
     write(&worktree, "edit.txt", "edited while idle\n");
-    // Wait for the native signal's checkpoint rather than assuming a
-    // notification and Git read complete within a fixed wall-clock sleep.
-    tokio::time::timeout(WAIT, async {
-        loop {
-            let observed = gate.idle_snapshot.lock().unwrap().as_ref().is_some_and(|snapshot| {
-                snapshot.files.contains_key("idle.txt") && matches!(snapshot.files.get("edit.txt"),
-                    Some(git::Side::Content { bytes, .. }) if bytes.as_ref() == b"edited while idle\n")
-            });
-            if observed { break; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }).await.unwrap();
+    reports.changed("idle.txt").await;
+    reports.changed("edit.txt").await;
+    let gate = session.tap.gate();
+    gate.idle("aware of both edits", |idle| {
+        idle.files.contains_key("idle.txt")
+            && matches!(idle.files.get("edit.txt"),
+                Some(git::Side::Content { bytes, .. }) if bytes.as_ref() == b"edited while idle\n")
+    })
+    .await;
     session
         .tool("toolu_2", || write(&worktree, "b.txt", "b\n"))
         .await;
@@ -583,7 +765,7 @@ async fn claude_message_with_two_tool_calls_attributes_each_change_with_overlap(
 
     session.root(tool_call("toolu_a", "Bash")).await;
     session.root(tool_call("toolu_b", "Edit")).await;
-    tool_starts().await;
+    session.caught_up().await;
     write(&worktree, "a.txt", "a\n");
     session.root(tool_output("toolu_a")).await;
     session.annotation("toolu_a").await;
@@ -608,7 +790,7 @@ async fn spawn_tool_aggregates_subagent_changes_and_child_tools_get_nothing() {
     session
         .child(Some("toolu_agent"), tool_call("toolu_child", "Write"))
         .await;
-    tool_starts().await;
+    session.caught_up().await;
     write(&worktree, "from-subagent.txt", "child\n");
     session
         .child(Some("toolu_agent"), tool_output("toolu_child"))
@@ -644,7 +826,7 @@ async fn codex_command_and_file_change_items_record_under_their_item_ids() {
         .tool(command, || write(&worktree, "command.txt", "ran\n"))
         .await;
     session.root(file_change(edit, ToolStatus::Started)).await;
-    tool_starts().await;
+    session.caught_up().await;
     write(&worktree, "patched.txt", "applied\n");
     session.root(file_change(edit, ToolStatus::Completed)).await;
 
@@ -659,7 +841,7 @@ async fn windows_open_at_turn_end_are_dropped() {
     let session = Session::recording(&worktree, store, fast_config());
 
     session.root(tool_call("toolu_open", "Bash")).await;
-    tool_starts().await;
+    session.caught_up().await;
     write(&worktree, "interrupted.txt", "partial\n");
     session.root(turn_finished()).await;
     session.root(tool_output("toolu_open")).await;
@@ -726,36 +908,24 @@ async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_
         &["worktree", "add", "-b", "linked", linked.to_str().unwrap()],
     );
 
-    // Make index stat data stale so a refreshing status would rewrite it.
-    std::thread::sleep(Duration::from_millis(1100));
+    let long_ago = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
 
     for worktree in [&root, &linked] {
-        write(worktree, "edit.txt", numbered(10));
+        // Make index stat data stale so a refreshing status would rewrite it.
+        std::fs::File::options()
+            .write(true)
+            .open(worktree.join("edit.txt"))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+
         let (_annotations, store) = store();
-        let tap = RecordingTap::default();
-        tap.start(
-            CHAT.into(),
-            (worktree.clone(), git::branch(worktree).unwrap()),
-            store.clone(),
-            fast_config(),
-        );
-        let session = Session::new("backend-1", CHAT, tap, store);
+        let session = Session::native(worktree, store);
         // Association setup intentionally retains a base commit with an
         // app-owned ref. Tool recording and Changes remain read-only after it.
-        let deadline = tokio::time::Instant::now() + WAIT;
-        while !session
-            .store
-            .load(CHAT)
-            .unwrap()
-            .iter()
-            .any(|entry| entry.kind == "worktree_history")
-        {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "association baseline was not saved"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        session.caught_up().await;
+        let saved = session.store.load(CHAT).unwrap();
+        assert!(saved.iter().any(|entry| entry.kind == "worktree_history"));
         let mut expected_root = tree_state(&root);
         let mut expected_linked = tree_state(&linked);
 
@@ -788,6 +958,13 @@ async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_
 
         assert_eq!(tree_state(&root), expected_root);
         assert_eq!(tree_state(&linked), expected_linked);
+
+        // A status that refreshes the index would have been noticed.
+        git(worktree, &["status"]);
+        assert_ne!(
+            (tree_state(&root), tree_state(&linked)),
+            (expected_root, expected_linked)
+        );
     }
 }
 
@@ -803,14 +980,15 @@ async fn missing_non_git_or_removed_worktrees_yield_nothing_and_chat_continues()
     let (repo_dir, worktree) = repo();
     let removed = Session::recording(&worktree, store.clone(), fast_config());
     removed.root(tool_call("toolu_removed", "Bash")).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    removed.caught_up().await;
     drop(repo_dir);
     removed.root(tool_output("toolu_removed")).await;
 
     let (_other, live) = repo();
     let healthy = Session::recording(&live, store, fast_config());
     healthy.sentinel(&live, "sentinel").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    session.caught_up().await;
+    removed.caught_up().await;
 
     session.assert_none("toolu_plain");
     removed.assert_none("toolu_removed");
@@ -824,15 +1002,7 @@ async fn unreadable_files_are_marked_and_later_tools_record_normally() {
     use std::os::unix::fs::PermissionsExt;
     let (_repo, worktree) = repo();
     let (_annotations, store) = store();
-    let tap = RecordingTap::default();
-    tap.start(
-        CHAT.into(),
-        (worktree.clone(), Some("main".into())),
-        store.clone(),
-        fast_config(),
-    );
-    let gate = tap.lock().as_ref().unwrap().gate.clone();
-    let session = Session::new("backend-1", CHAT, tap, store);
+    let (session, reports) = Session::reported(&worktree, store, fast_config());
 
     session
         .tool("toolu_1", || {
@@ -850,27 +1020,15 @@ async fn unreadable_files_are_marked_and_later_tools_record_normally() {
         std::fs::Permissions::from_mode(0o644),
     )
     .unwrap();
-    tokio::time::timeout(WAIT, async {
-        loop {
-            let readable = gate
-                .idle_snapshot
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|snapshot| {
-                    matches!(
-                        snapshot.files.get("secret.txt"),
-                        Some(git::Side::Content { .. })
-                    )
-                });
-            if readable {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    reports.changed("secret.txt").await;
+    let gate = session.tap.gate();
+    gate.idle("aware of the permission change", |idle| {
+        matches!(
+            idle.files.get("secret.txt"),
+            Some(git::Side::Content { .. })
+        )
     })
-    .await
-    .expect("watcher absorbed the permission change");
+    .await;
     session
         .tool("toolu_2", || write(&worktree, "later.txt", "ok\n"))
         .await;
@@ -888,37 +1046,25 @@ async fn a_full_channel_drops_the_backlog_and_later_tools_record() {
     let (_annotations, store) = store();
     let mut config = fast_config();
     config.channel_capacity = 1;
-    config.settle_delay = Duration::from_millis(200);
-    let tap = RecordingTap::default();
-    tap.start(
-        CHAT.into(),
-        (worktree.clone(), Some("main".into())),
-        store.clone(),
-        config,
-    );
-    let gate = tap.lock().as_ref().unwrap().gate.clone();
-    let session = Session::new("backend-1", CHAT, tap, store);
+    let session = Session::recording(&worktree, store, config);
+    let gate = session.tap.gate();
 
     session.root(tool_call("toolu_1", "Bash")).await;
-    // Ensure the first start was consumed before filling this one-slot
-    // channel; a fixed startup sleep races watcher setup under load.
-    tokio::time::timeout(WAIT, async {
-        while gate.start_pending() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    gate.caught_up().await;
     write(&worktree, "one.txt", "1\n");
     session.root(tool_output("toolu_1")).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    // The recorder is settling toolu_1, so these overflow the channel.
-    session
-        .tool("toolu_2", || write(&worktree, "two.txt", "2\n"))
-        .await;
+    gate.reached(Phase::Settling).await;
+
+    // The recorder shares this thread, so it cannot make room meanwhile.
+    session.root(tool_call("toolu_2", "Bash")).await;
+    write(&worktree, "two.txt", "2\n");
+    session.root(tool_output("toolu_2")).await;
     session.root(tool_call("toolu_3", "Bash")).await;
-    session.annotation("toolu_1").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(gate.overflowed(), "the channel was never full");
+
+    assert_eq!(paths(&session.annotation("toolu_1").await), ["one.txt"]);
+    gate.caught_up().await;
+    assert!(!gate.overflowed());
     session
         .tool("toolu_4", || write(&worktree, "four.txt", "4\n"))
         .await;
@@ -941,7 +1087,7 @@ async fn append_failures_are_logged_and_recording_continues() {
     session
         .tool("toolu_1", || write(&worktree, "one.txt", "1\n"))
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    session.caught_up().await;
     std::fs::remove_file(&blocked).unwrap();
     session
         .tool("toolu_2", || write(&worktree, "two.txt", "2\n"))
@@ -955,28 +1101,58 @@ async fn append_failures_are_logged_and_recording_continues() {
 async fn stopping_discards_open_windows_and_late_results() {
     let (_repo, worktree) = repo();
     let (_annotations, store) = store();
-    let mut config = fast_config();
-    config.settle_delay = Duration::from_millis(200);
-    let tap = RecordingTap::default();
-    tap.start(
-        CHAT.into(),
-        (worktree.clone(), Some("main".into())),
-        store.clone(),
-        config,
-    );
-    let session = Session::new("backend-1", CHAT, tap.clone(), store);
+    let session = Session::recording(&worktree, store, fast_config());
+    let gate = session.tap.gate();
 
     session
         .tool("toolu_late", || write(&worktree, "late.txt", "late\n"))
         .await;
-    tap.stop();
+    gate.reached(Phase::Settling).await;
+    session.tap.stop();
     session
         .tool("toolu_after", || write(&worktree, "after.txt", "after\n"))
         .await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    gate.stopped().await;
 
     assert!(session.annotations().is_empty());
-    assert_eq!(tap.worktree(), None);
+    assert_eq!(session.tap.worktree(), None);
+}
+
+/// Whether its tool is open, settling or done, a replaced recorder adds
+/// nothing once it is replaced.
+#[tokio::test]
+async fn a_replaced_recorder_ends_wherever_it_was() {
+    for moment in ["open", "settling", "recorded"] {
+        let (_repo, worktree) = repo();
+        let (_annotations, store) = store();
+        let session = Session::recording(&worktree, store.clone(), fast_config());
+        let replaced = session.tap.gate();
+
+        session.root(tool_call("toolu_1", "Bash")).await;
+        replaced.caught_up().await;
+        write(&worktree, "one.txt", "1\n");
+        if moment != "open" {
+            session.root(tool_output("toolu_1")).await;
+            replaced.reached(Phase::Settling).await;
+        }
+        if moment == "recorded" {
+            session.annotation("toolu_1").await;
+        }
+
+        let target = (worktree.clone(), Some("main".into()));
+        session.tap.start(CHAT.into(), target, store, fast_config());
+        session.root(tool_output("toolu_1")).await;
+        replaced.stopped().await;
+        session.sentinel(&worktree, "sentinel").await;
+
+        let recorded = session.annotations().contains_key("toolu_1");
+        assert_eq!(recorded, moment == "recorded", "{moment}");
+        assert_eq!(
+            paths(&session.annotation("sentinel").await),
+            ["sentinel.sentinel"],
+            "{moment}"
+        );
+    }
 }
 
 struct IdleHarness;
@@ -1197,8 +1373,9 @@ async fn recording_target_contract_validates_switches_and_clears() {
 
     // Changing the target drops the open window.
     session.root(tool_call("toolu_switched", "Bash")).await;
-    tool_starts().await;
+    session.caught_up().await;
     write(&project, "switched.txt", "switched\n");
+    let switched = session.tap.gate();
     let linked_dir = TempDir::new().unwrap();
     let linked = linked_dir.path().canonicalize().unwrap().join("linked");
     git(
@@ -1224,6 +1401,7 @@ async fn recording_target_contract_validates_switches_and_clears() {
     session.sentinel(&linked, "sentinel").await;
 
     // Clearing stops recording.
+    let cleared = session.tap.gate();
     manager
         .set_recording_worktree("backend-1", None, None)
         .await
@@ -1231,7 +1409,8 @@ async fn recording_target_contract_validates_switches_and_clears() {
     session
         .tool("toolu_cleared", || write(&linked, "cleared.txt", "x\n"))
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    switched.stopped().await;
+    cleared.stopped().await;
 
     assert!(matches!(
         foreign_error,
@@ -1259,6 +1438,7 @@ async fn close_close_all_and_shutdown_stop_recording() {
         input("b-closed", "chat-closed", &project, Some(&project)),
     )
     .await;
+    let closed_recorder = closed.tap.gate();
     manager.close_session("b-closed").await.unwrap();
     closed
         .tool("toolu_closed", || write(&project, "closed.txt", "x\n"))
@@ -1271,7 +1451,8 @@ async fn close_close_all_and_shutdown_stop_recording() {
     )
     .await;
     switched.root(tool_call("toolu_switch", "Bash")).await;
-    tool_starts().await;
+    switched.caught_up().await;
+    let switched_recorder = switched.tap.gate();
     manager.close_all_sessions().await;
     write(&project, "switch.txt", "x\n");
     switched.root(tool_output("toolu_switch")).await;
@@ -1282,10 +1463,13 @@ async fn close_close_all_and_shutdown_stop_recording() {
         input("b-shut", "chat-shut", &project, Some(&project)),
     )
     .await;
+    let shut_recorder = shut.tap.gate();
     manager.shutdown().await;
     shut.tool("toolu_shut", || write(&project, "shut.txt", "x\n"))
         .await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    for recorder in [closed_recorder, switched_recorder, shut_recorder] {
+        recorder.stopped().await;
+    }
 
     assert!(closed.annotations().is_empty());
     assert!(switched.annotations().is_empty());
@@ -1308,8 +1492,8 @@ async fn an_invalid_create_target_leaves_recording_off_but_starts_the_chat() {
     session
         .tool("toolu_1", || write(&foreign, "a.txt", "a\n"))
         .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
 
+    assert_eq!(session.tap.worktree(), None);
     assert!(manager.has_session("backend-1").await);
     assert!(session.annotations().is_empty());
 }
@@ -1319,7 +1503,7 @@ async fn a_tool_that_finishes_before_its_snapshot_is_still_attributed() {
     let (_repo, worktree) = repo();
     let (_annotations, store) = store();
     let session = Session::recording(&worktree, store, fast_config());
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    session.caught_up().await;
 
     session
         .racing_tool("toolu_1", || write(&worktree, "quick.txt", "quick\n"))
@@ -1374,12 +1558,15 @@ async fn emit_history_replies(session: &Session) -> [HarnessEventV1; 2] {
     replayed.map(|(event, _)| event)
 }
 
-#[tokio::test]
+/// The clock is paused because the wait for a capture is limited to five
+/// seconds. It stands still while a blocking thread reads or writes, so only a
+/// recorder that waits for something else could run into the limit.
+#[tokio::test(start_paused = true)]
 async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
     let (_dir, worktree) = repo();
     let (_annotations, store) = store();
     let session = Session::recording(&worktree, store.clone(), fast_config());
-    tool_starts().await;
+    session.caught_up().await;
 
     let mut started = event(
         "backend-1",

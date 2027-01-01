@@ -250,7 +250,7 @@ fn unsupported_contents_and_unknown_turns_fail_explicitly() {
         .contains("No historical capture"));
 }
 
-#[hegel::test(test_cases = 40)]
+#[hegel::test(test_cases = 40, suppress_health_check = [hegel::HealthCheck::TooSlow])]
 fn completed_turns_match_the_filesystem_model_even_after_later_edits(tc: hegel::TestCase) {
     use hegel::generators as gs;
     let dir = TempDir::new().unwrap();
@@ -573,7 +573,7 @@ fn direct_reads_do_not_parse_the_session_log() {
     );
 }
 
-#[hegel::test(test_cases = 40)]
+#[hegel::test(test_cases = 40, suppress_health_check = [hegel::HealthCheck::TooSlow])]
 fn history_lifecycle_matches_first_publication_model(tc: hegel::TestCase) {
     use hegel::generators as gs;
     let dir = TempDir::new().unwrap();

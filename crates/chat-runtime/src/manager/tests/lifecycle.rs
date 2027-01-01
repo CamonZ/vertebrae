@@ -164,7 +164,7 @@ async fn lifecycle_conformance() {
     }
 }
 
-#[hegel::test(test_cases = 40)]
+#[hegel::test(test_cases = 40, suppress_health_check = [hegel::HealthCheck::TooSlow])]
 fn generated_lifecycle(tc: hegel::TestCase) {
     use crate::events::{LocalChatSessionErrorEvent, LocalChatTurnStartedEvent};
     use hegel::generators as gs;

@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 
 use hegel::generators as gs;
-use hegel::TestCase;
+use hegel::{HealthCheck, TestCase};
 
 use super::*;
 
@@ -176,7 +176,7 @@ fn git_apply(root: &Path, patch: &str) -> Result<(), String> {
     }
 }
 
-#[hegel::test(test_cases = 40)]
+#[hegel::test(test_cases = 40, suppress_health_check = [HealthCheck::TooSlow])]
 fn applying_the_recorded_patch_to_the_start_state_reproduces_the_end_state(tc: TestCase) {
     let (_repo, worktree) = repo();
     run_ops(&tc, &worktree, 6, "before");
