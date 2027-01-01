@@ -82,6 +82,15 @@ Linux before 6.13 stamps files from a clock that ticks every few milliseconds. T
 writes of equal length then look like one to code that compares size and time. Set the time
 yourself, as `rewrite` in `test_support.rs` does.
 
+## Move a Git ref while it is read
+
+Git lists loose refs by reading a directory. On btrfs, a listing can miss a ref that
+`git update-ref` or a push replaces at that moment, and a fetch then fails with "couldn't
+find remote ref". Create a remote that changes during a fetch with
+`git init --bare --ref-format=reftable`, as
+[integration_branch.rs](../crates/daemon/tests/integration_branch.rs) does. Do not retry
+the fetch.
+
 ## When a test is slow or flaky
 
 Do not add a sleep, a retry, a longer limit, a skip or serial execution. Find which
