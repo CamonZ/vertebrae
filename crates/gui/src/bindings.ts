@@ -1536,6 +1536,13 @@ async rotateDaemonCredentials(connectionId: string, daemonId: string) : Promise<
 async listProjectLocations(connectionId: string) : Promise<Result<ProjectLocationsSnapshot, DaemonCommandError>> {
     return await localServerRpcResult("list_project_locations", { connection_id: connectionId }) as Promise<Result<ProjectLocationsSnapshot, DaemonCommandError>>;
 },
+/**
+ * Compare commits that locations reported with the integration branch, as this
+ * machine's checkouts of the projects know it.
+ */
+async compareRevisions(projects: ProjectRevisions[]) : Promise<Result<ProjectFreshness[], CommandError>> {
+    return await localServerRpcResult("compare_revisions", { projects }) as Promise<Result<ProjectFreshness[], CommandError>>;
+},
 async listTaskPlacements(connectionId: string, taskIds: string[]) : Promise<Result<TaskPlacementsSnapshot, DaemonCommandError>> {
     return await localServerRpcResult("list_task_placements", { connection_id: connectionId, task_ids: taskIds }) as Promise<Result<TaskPlacementsSnapshot, DaemonCommandError>>;
 },
@@ -2384,7 +2391,29 @@ export type Availability = "requested" | "provisioning" | "ready" | "offline" | 
  * An enrolled installation that projects can be enabled at.
  */
 export type EnrolledLocation = { id: string; daemon_id: string; name: string }
-export type ProjectAtLocation = { location_id: string; state: Availability }
+export type ProjectAtLocation = { location_id: string; state: Availability; reported: ReportedRevision | null }
+/**
+ * The commit that a location's last checkout report named, whatever became of
+ * the location since, and when Sacrum received it. It says nothing about the
+ * location's `state`.
+ */
+export type ReportedRevision = { revision: string; at: string }
+/**
+ * The commits of one project to compare.
+ */
+export type ProjectRevisions = { project_id: string; revisions: string[] }
+export type ProjectFreshness = { project_id: string; target: TargetObservation }
+/**
+ * What is known of a project's integration branch. The remote had `revision`
+ * at `fetched_at` or later.
+ */
+export type TargetObservation = { state: "fetched"; branch: string; revision: string; fetched_at: string; compared: ComparedRevision[] } | { state: "unknown"; reason: TargetUnknown }
+export type TargetUnknown = "no_checkout" | "no_target" | "fetch_failed" | "pending" | "daemon_unavailable"
+export type ComparedRevision = { revision: string; relation: RevisionRelation }
+/**
+ * How a commit relates to the fetched target, in numbers of commits.
+ */
+export type RevisionRelation = { kind: "equal" } | { kind: "ahead"; ahead: number } | { kind: "behind"; behind: number } | { kind: "diverged"; ahead: number; behind: number } | { kind: "not_found" } | { kind: "unknown" }
 /**
  * `locations` lists where the project is enabled. It is disabled everywhere else.
  */

@@ -8,6 +8,7 @@
 mod agent;
 mod artifact;
 mod execution;
+mod freshness;
 mod run;
 mod step;
 mod step_config;
@@ -21,6 +22,10 @@ pub use artifact::{
     UpdateArtifactInput,
 };
 pub use execution::{ExecutionStatus, ExecutionUsage, SessionLog, StepExecution};
+pub use freshness::{
+    ComparedRevision, ProjectFreshness, ProjectRevisions, RevisionRelation, TargetObservation,
+    TargetUnknown,
+};
 pub use run::{RunState, TaskRun, TaskRunControls, TaskRunStatus, TaskRunSummary, TaskRunTrace};
 pub use step::{SessionDirective, SessionMode, Step, StepKind, StepType, StepUpdate};
 pub use step_config::{

@@ -167,6 +167,7 @@ async fn run_supervisor_cycle(
     .with_projects(Arc::clone(&hooks.load_projects))
     .with_reviews(daemon_host.local_host().reviews().cloned())
     .with_workspace_reader(daemon_host.local_host().workspace_reader())
+    .with_integration(Arc::clone(daemon_host.local_host().integration()))
     .with_workflow_observer(Arc::new(move |event| {
         observer_host.transition_workflow(event);
     }));

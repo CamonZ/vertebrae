@@ -161,6 +161,9 @@ negative controls share a fetch with callers who asked after it started, and ans
 the last tip after a failed fetch. It leaves out callers that give up, and other programs
 that use the same repository. `integration_branch.rs` in the daemon tests checks the same
 on real repositories, and that fetching changes nothing of the developer's.
+`revision_freshness.rs` asks a local server about commits that other clones of one
+remote are at, and compares every answer with Git's own count. It also checks that no
+answer names a local path.
 
 [CheckoutDiscovery.tla](../crates/daemon/model/CheckoutDiscovery.tla) models one project
 with two checkouts under one root, while the user registers and removes it and the root,

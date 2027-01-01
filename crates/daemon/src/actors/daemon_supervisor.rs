@@ -22,7 +22,7 @@ use crate::checkouts::{Membership, Observation};
 use crate::config::{ConfigError, DaemonIdentity, ProjectEntry};
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
 use crate::host::WorkflowHostEvent;
-use crate::integration::Freshness;
+use crate::integration::{Freshness, IntegrationBranches};
 pub use crate::phoenix::ChannelAction;
 use crate::phoenix::{
     ChannelRecovery, PhoenixError, PhoenixMessage, PhoenixSocket, classify_channel_message,
@@ -277,6 +277,9 @@ pub struct DaemonConfig {
     pub workspace_reader: Option<Arc<WorkspaceReader>>,
     pub load_projects: ProjectLoader,
     pub resources: Arc<ResourceMonitor>,
+    /// Shared with the local server, so that the two never fetch the same
+    /// branch at once.
+    pub integration: Arc<IntegrationBranches>,
     /// Where discovered checkouts are kept; without it none are looked for.
     pub registry: Option<ProjectRegistry>,
 }
@@ -302,6 +305,7 @@ impl DaemonConfig {
             workspace_reader: None,
             load_projects: Arc::new(|| Ok(Vec::new())),
             resources: Arc::default(),
+            integration: Arc::default(),
             registry: None,
         }
     }
@@ -318,6 +322,11 @@ impl DaemonConfig {
 
     pub fn with_workspace_reader(mut self, reader: Option<Arc<WorkspaceReader>>) -> Self {
         self.workspace_reader = reader;
+        self
+    }
+
+    pub fn with_integration(mut self, integration: Arc<IntegrationBranches>) -> Self {
+        self.integration = integration;
         self
     }
 
@@ -527,12 +536,12 @@ impl Actor for DaemonSupervisor {
             )),
             harness_startups,
             socket,
+            freshness: FreshnessObservations::new(Arc::clone(&args.integration)),
             config: args,
             projects: HashMap::new(),
             memberships: MembershipFetch::default(),
             checkouts: CheckoutObservations::default(),
             discovery: CheckoutDiscovery::default(),
-            freshness: FreshnessObservations::default(),
             reads: PendingReads::default(),
             reader_handle: Some(reader_handle),
             reconnect_handle: None,

@@ -1637,6 +1637,13 @@ error stays on its own row. The states are derived in one place,
 `crates/sacrum-client/src/project_locations.rs`, for the CLI and the GUI; see
 [Locations](vtb-guide/locations.md).
 
+Below the switch, a location that reported a commit shows how that commit stands
+against the integration branch, with the age of the report and of the fetch.
+`useRevisionFreshness` asks the local daemon for it in a query of its own, so the
+switches and states never wait for a remote, and `describeFreshness` in
+`daemons/revisionFreshness.ts` words it. An unknown comparison names its cause and
+is never shown as up to date.
+
 Where tasks may run is read the same way by `useTaskPlacements`. The task detail
 shows it under the properties and opens `AssignLocationsDialog`, which changes
 any number of tasks at once. `usePlaceTasks` succeeds with one outcome per task:

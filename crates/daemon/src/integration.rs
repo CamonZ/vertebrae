@@ -17,9 +17,12 @@ use chrono::{DateTime, Utc};
 use tokio::time::Instant;
 use vertebrae_worktree_changes::checkouts::is_branch_name;
 pub use vertebrae_worktree_changes::integration::{PR_TARGET, Relation};
-use vertebrae_worktree_changes::integration::{Target, has_commit, relation, target};
+use vertebrae_worktree_changes::integration::{Target, has_commit, relation, relation_of, target};
 
 use crate::git;
+
+/// How old a fetch may be before the remote is asked again.
+pub(crate) const FETCH_INTERVAL: Duration = Duration::from_secs(300);
 
 const ASK_LIMIT: Duration = Duration::from_secs(30);
 const FETCH_LIMIT: Duration = Duration::from_secs(120);
@@ -53,6 +56,9 @@ pub enum Unknown {
 }
 
 pub type Freshness = Result<Position, Unknown>;
+
+/// A commit, and how it relates to the tip if the repository has it.
+pub type Compared = (String, Result<Option<Relation>, Unknown>);
 
 /// Fetches the integration branches of this machine's checkouts, one at a
 /// time for each repository and target.
@@ -91,6 +97,32 @@ impl IntegrationBranches {
             head,
             relation,
         })
+    }
+
+    /// Where `commits`, which other checkouts are at, stand against a tip
+    /// fetched at most `max_age` ago. Each is compared on its own: `None` is a
+    /// commit this repository does not have.
+    pub async fn compare(
+        &self,
+        checkout: &Path,
+        commits: Vec<String>,
+        max_age: Duration,
+    ) -> Result<(Tip, Vec<Compared>), Unknown> {
+        let tip = self.tip(checkout, max_age).await?;
+
+        let (root, revision) = (checkout.to_owned(), tip.revision.clone());
+        let compared = blocking(move || {
+            let compared = commits.into_iter().map(|commit| {
+                let relation = relation_of(&root, &commit, &revision)
+                    .map_err(|error| Unknown::NotCompared(error.to_string()));
+                (commit, relation)
+            });
+            Ok(compared.collect())
+        })
+        .await
+        .map_err(Unknown::NotCompared)?;
+
+        Ok((tip, compared))
     }
 
     async fn tip(&self, checkout: &Path, max_age: Duration) -> Result<Tip, Unknown> {

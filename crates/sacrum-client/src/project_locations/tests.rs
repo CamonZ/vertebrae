@@ -10,6 +10,7 @@ use super::*;
 use crate::SacrumConfig;
 use crate::daemon_service::DaemonRefusal;
 
+const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const REFUSED: &str = "Project or location unavailable";
 
 /// A location and a project, by index.
@@ -109,6 +110,7 @@ impl Sacrum {
     fn report(&mut self, pair: Pair, ready: bool, reported_at: &str) {
         let row = self.rows.get_mut(&pair).unwrap();
         row["ready"] = json!(ready);
+        row["revision"] = json!(ready.then_some(REVISION));
         row["reported_at"] = json!(reported_at);
     }
 }
@@ -248,11 +250,22 @@ async fn states_tell_what_was_asked_from_what_the_location_answered() {
         }
 
         let (server, _) = serve(sacrum).await;
+        let client = client(&server);
         assert_eq!(
-            states(&client(&server)).await,
+            states(&client).await,
             BTreeMap::from([((0, 0), expected)]),
             "{connection} {ready:?} {reported_at:?}"
         );
+
+        // The commit stays known when the location is no longer ready.
+        let listed = client.list_project_locations().await.unwrap();
+        let reported = reported_at
+            .filter(|_| ready == Some(true))
+            .map(|at| ReportedRevision {
+                revision: REVISION.into(),
+                at: at.parse().unwrap(),
+            });
+        assert_eq!(listed.projects[0].locations[0].reported, reported);
     }
 }
 

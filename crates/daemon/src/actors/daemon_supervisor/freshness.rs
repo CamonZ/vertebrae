@@ -8,17 +8,22 @@ use ractor::ActorRef;
 use tokio::task::JoinSet;
 
 use super::{DaemonMessage, DaemonState};
-use crate::integration::{Freshness, IntegrationBranches};
-
-/// How old a fetch may be before the remote is asked again.
-const FETCH_INTERVAL: Duration = Duration::from_secs(300);
+use crate::integration::{FETCH_INTERVAL, Freshness, IntegrationBranches};
 
 /// The observations under way, of all projects.
-#[derive(Default)]
 pub(super) struct FreshnessObservations {
     branches: Arc<IntegrationBranches>,
     /// Dropped with the supervisor, which also stops git.
     tasks: JoinSet<()>,
+}
+
+impl FreshnessObservations {
+    pub(super) fn new(branches: Arc<IntegrationBranches>) -> Self {
+        Self {
+            branches,
+            tasks: JoinSet::new(),
+        }
+    }
 }
 
 /// What is known of one project's checkout. Only one observation of it runs

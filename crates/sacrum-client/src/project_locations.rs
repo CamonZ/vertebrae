@@ -48,6 +48,17 @@ pub struct EnrolledLocation {
 pub struct ProjectAtLocation {
     pub location_id: Uuid,
     pub state: Availability,
+    pub reported: Option<ReportedRevision>,
+}
+
+/// The commit that a location's last checkout report named, whatever became of
+/// the location since, and when Sacrum received it. It says nothing about the
+/// location's `state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReportedRevision {
+    pub revision: String,
+    pub at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,7 +108,16 @@ pub(crate) struct MembershipRow {
     pub(crate) location_id: Uuid,
     pub(crate) enabled: bool,
     ready: Option<bool>,
+    #[serde(default)]
+    revision: Option<String>,
     reported_at: Option<DateTime<Utc>>,
+}
+
+impl MembershipRow {
+    fn reported(&self) -> Option<ReportedRevision> {
+        let (revision, at) = self.revision.clone().zip(self.reported_at)?;
+        Some(ReportedRevision { revision, at })
+    }
 }
 
 impl DaemonRow {
@@ -152,6 +172,7 @@ impl From<Snapshot> for ProjectLocations {
                         Some(ProjectAtLocation {
                             location_id: *location_id,
                             state: daemon.availability(membership),
+                            reported: membership.reported(),
                         })
                     })
                     .collect(),

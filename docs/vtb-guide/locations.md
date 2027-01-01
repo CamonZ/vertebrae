@@ -36,6 +36,32 @@ can be run again.
 | `offline` | The location reported before, but is not connected now |
 | `failed` | The location has no usable checkout; run `vtb init` in one on that machine |
 
+### How current a location is
+
+A location that reported a commit has two more lines, whatever its state is:
+
+```text
+alpha  ready
+       revision  3f2a9c1d04  reported 2m ago
+       target    8be01f22aa  main, fetched 1m ago; 3 commits behind
+```
+
+`revision` is the commit the location's checkout was at in its last report. An
+offline location keeps its last one. `target` is the project's integration branch,
+which the daemon on the machine where you run the command fetches into its own
+checkout of the project. It compares both there, so every location is measured
+against the same tip. The result is up to date, ahead, behind, diverged or unknown.
+A location can be ready and behind, or current and offline.
+
+| Unknown because | What to do |
+|---|---|
+| this machine has no checkout of the project | Run the command on a machine that has one |
+| the checkout does not tell its integration branch | See [Project checkouts](../SACRUM_CONFIG.md#project-checkouts) |
+| the branch could not be fetched | Check the network and the remote. The daemon tries again after five minutes |
+| the branch is still being fetched | Try again |
+| the daemon did not answer | Start the current version of the daemon |
+| this machine does not have the reported commit | The commit was not pushed, or not fetched here |
+
 ### Why a project is not available
 
 `vtb location explain <project>` changes nothing and shows what Sacrum knows about
@@ -62,10 +88,13 @@ each is null or has Sacrum's `discovery` (`unknown`, `present`, `absent`), `poli
 
 ### Output and effects
 
-With `--json`, `list` returns `locations` (`id`, `daemon_id`, `name`) and
-`projects` (`id`, `name`, `slug`, `locations`). A project's `locations` has a
-`location_id` and `state` for each place it is enabled; anywhere else it is
-disabled. `enable` and `disable` return `project_id`, `location_id` and
+With `--json`, `list` returns `locations` (`id`, `daemon_id`, `name`),
+`projects` (`id`, `name`, `slug`, `locations`) and `freshness`. A project's
+`locations` has a `location_id`, `state` and `reported` (`revision`, `at`, or null)
+for each place it is enabled; anywhere else it is disabled. `freshness` has the
+`project_id` and `target` of each project with a reported commit. A `target` with
+the `state` `fetched` has `branch`, `revision`, `fetched_at` and, for each reported
+commit, `compared` (`revision`, `relation`); one that is `unknown` has a `reason`. `enable` and `disable` return `project_id`, `location_id` and
 `enabled`, and `origin` returns `project_id` and `origin`.
 
 An origin is sent and kept as `host[:port]/path`, without credentials. See
@@ -76,7 +105,7 @@ Disabling never deletes files, and enabling never creates a checkout. Projects
 that do not require locations in Sacrum can still run at one where they are
 disabled. A Sacrum without project locations is reported as such.
 
-The GUI has the same switches in the inspector of each daemon on the
+The GUI has the same switches and comparisons in the inspector of each daemon on the
 [Daemons page](../gui-development.md#real-time-sync).
 
 For a whole setup with two machines, see

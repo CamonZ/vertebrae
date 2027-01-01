@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use hegel::{TestCase, generators as gs};
 use tokio::time::Instant;
-use vertebrae_sacrum_client::{EnrolledLocation, LocatedProject};
+use vertebrae_sacrum_client::{EnrolledLocation, LocatedProject, ProjectAtLocation};
 
 use super::*;
 
@@ -52,6 +52,7 @@ fn listed(states: &States, peers: &[usize]) -> ProjectLocations {
                         Some(ProjectAtLocation {
                             location_id: location(peer),
                             state,
+                            reported: None,
                         })
                     })
                     .collect(),

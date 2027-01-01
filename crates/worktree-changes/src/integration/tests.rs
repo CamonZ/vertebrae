@@ -67,6 +67,13 @@ fn a_relation_is_the_difference_of_two_histories(tc: TestCase) {
         relation(fixture.root(), &ids[tip].to_string()).unwrap(),
         (ids[head].to_string(), expected)
     );
+
+    // The same commit, as reported by another checkout.
+    repo.set_head_detached(ids[0]).unwrap();
+    let of = |commit: &str| relation_of(fixture.root(), commit, &ids[tip].to_string());
+    assert_eq!(of(&ids[head].to_string()), Ok(Some(expected)));
+    assert_eq!(of(&"ab".repeat(20)), Ok(None));
+    assert!(of("no commit").is_err());
 }
 
 /// A shallow checkout whose commits are really ahead of the tip looks as if it
@@ -97,6 +104,7 @@ fn an_incomplete_history_is_not_called_diverged() {
     ]);
     assert!(has_commit(&shallow, &first).unwrap());
     assert!(relation(&shallow, &first).is_err());
+    assert!(relation_of(&shallow, &head, &first).is_err());
 }
 
 #[test]

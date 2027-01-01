@@ -2,22 +2,39 @@
 //!
 //! Implements the `vtb location` command group.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
+use chrono::{DateTime, Utc};
 use clap::{Args, Subcommand};
+use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
-use vertebrae_core::ServiceError;
+use vertebrae_core::{
+    ProjectFreshness, ProjectId, ProjectRevisions, RevisionRelation, ServiceError,
+    TargetObservation, TargetUnknown,
+};
 use vertebrae_project_registry::RepositoryOrigin;
 use vertebrae_sacrum_client::{
     Availability, DaemonServiceError, EnrolledLocation, GraphqlClient, LocatedProject,
-    ProjectLocations,
+    ProjectAtLocation, ProjectLocations, ReportedRevision,
 };
+
+use crate::local_daemon;
 
 mod explain;
 
 pub use explain::ExplainArgs;
 pub(super) use explain::explain_checkout;
+
+/// What is available where, and apart from that how current each is.
+#[derive(Debug, Serialize)]
+struct Listing {
+    #[serde(flatten)]
+    known: ProjectLocations,
+    /// Of every project for which a location reported a commit.
+    freshness: Vec<ProjectFreshness>,
+}
 
 #[derive(Debug, Subcommand)]
 pub enum LocationCommand {
@@ -71,7 +88,7 @@ enum Change {
 impl LocationCommand {
     pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let change = match self {
-            Self::List => return Ok(format_locations(&list(services).await?)),
+            Self::List => return Ok(format_locations(&listing(services).await?, Utc::now())),
             Self::Explain(args) => {
                 return Ok(explain::format_availability(&args.read(services).await?));
             }
@@ -113,7 +130,7 @@ impl LocationCommand {
 
     pub async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         let change = match self {
-            Self::List => return super::json_value(list(services).await?),
+            Self::List => return super::json_value(listing(services).await?),
             Self::Explain(args) => return super::json_value(args.read(services).await?),
             Self::Enable(pair) => pair.apply(services, true).await?,
             Self::Disable(pair) => pair.apply(services, false).await?,
@@ -222,6 +239,32 @@ async fn list(services: &GraphqlClient) -> Result<ProjectLocations, ServiceError
         .map_err(service_error)
 }
 
+async fn listing(services: &GraphqlClient) -> Result<Listing, ServiceError> {
+    let known = list(services).await?;
+    let freshness = local_daemon::compare_revisions(reported_revisions(&known)).await;
+
+    Ok(Listing { known, freshness })
+}
+
+fn reported_revisions(known: &ProjectLocations) -> Vec<ProjectRevisions> {
+    known
+        .projects
+        .iter()
+        .filter_map(|project| {
+            let revisions: BTreeSet<&String> = project
+                .locations
+                .iter()
+                .filter_map(|entry| Some(&entry.reported.as_ref()?.revision))
+                .collect();
+
+            (!revisions.is_empty()).then(|| ProjectRevisions {
+                project_id: project.id,
+                revisions: revisions.into_iter().cloned().collect(),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn service_error(error: DaemonServiceError) -> ServiceError {
     match error {
         DaemonServiceError::AmbiguousTransport(cause) => ServiceError::network_error(format!(
@@ -295,7 +338,8 @@ fn describe(candidate: &Candidate<'_>) -> String {
     format!("{} ({})", candidate.names[0], candidate.ids[0])
 }
 
-fn format_locations(known: &ProjectLocations) -> String {
+fn format_locations(listing: &Listing, now: DateTime<Utc>) -> String {
+    let known = &listing.known;
     if known.locations.is_empty() {
         return "No locations. Enroll a daemon to add one.".to_string();
     }
@@ -304,7 +348,7 @@ fn format_locations(known: &ProjectLocations) -> String {
     for location in &known.locations {
         let _ = writeln!(text, "{}  {}", location.name, location.id);
 
-        let enabled: Vec<(&LocatedProject, Availability)> = known
+        let enabled: Vec<(&LocatedProject, &ProjectAtLocation)> = known
             .projects
             .iter()
             .filter_map(|project| {
@@ -312,7 +356,7 @@ fn format_locations(known: &ProjectLocations) -> String {
                     .locations
                     .iter()
                     .find(|entry| entry.location_id == location.id)?;
-                Some((project, entry.state))
+                Some((project, entry))
             })
             .collect();
         if enabled.is_empty() {
@@ -324,12 +368,114 @@ fn format_locations(known: &ProjectLocations) -> String {
             .map(|(project, _)| project.slug.chars().count())
             .max()
             .unwrap_or(0);
-        for (project, state) in enabled {
-            let _ = writeln!(text, "  {:width$}  {}", project.slug, explain(state));
+        for (project, entry) in enabled {
+            let _ = writeln!(text, "  {:width$}  {}", project.slug, explain(entry.state));
+
+            if let Some(reported) = &entry.reported {
+                let target = listing.target_of(project.id);
+                for line in [
+                    format!(
+                        "revision  {}  reported {}",
+                        short(&reported.revision),
+                        age(reported.at, now)
+                    ),
+                    format!("target    {}", explain_target(target, reported, now)),
+                ] {
+                    let _ = writeln!(text, "  {:width$}  {line}", "");
+                }
+            }
         }
         text.push('\n');
     }
     text.trim_end().to_string()
+}
+
+impl Listing {
+    fn target_of(&self, project: ProjectId) -> &TargetObservation {
+        self.freshness
+            .iter()
+            .find(|freshness| freshness.project_id == project)
+            .map_or(&local_daemon::NO_ANSWER, |freshness| &freshness.target)
+    }
+}
+
+fn explain_target(
+    target: &TargetObservation,
+    reported: &ReportedRevision,
+    now: DateTime<Utc>,
+) -> String {
+    match target {
+        TargetObservation::Unknown { reason } => {
+            format!("unknown: {}", explain_unknown(*reason))
+        }
+        TargetObservation::Fetched {
+            branch,
+            revision,
+            fetched_at,
+            compared,
+        } => {
+            let relation = compared
+                .iter()
+                .find(|compared| compared.revision == reported.revision)
+                .map_or(RevisionRelation::Unknown, |compared| compared.relation);
+            format!(
+                "{}  {branch}, fetched {}; {}",
+                short(revision),
+                age(*fetched_at, now),
+                explain_relation(relation)
+            )
+        }
+    }
+}
+
+fn explain_unknown(reason: TargetUnknown) -> &'static str {
+    match reason {
+        TargetUnknown::NoCheckout => "this machine has no checkout of the project to compare with",
+        TargetUnknown::NoTarget => {
+            "the checkout on this machine does not tell its integration branch"
+        }
+        TargetUnknown::FetchFailed => "this machine could not fetch the integration branch",
+        TargetUnknown::Pending => "the integration branch is still being fetched; try again",
+        TargetUnknown::DaemonUnavailable => {
+            "the daemon on this machine did not answer; start its current version"
+        }
+    }
+}
+
+fn explain_relation(relation: RevisionRelation) -> String {
+    let commits = |count: u32| match count {
+        1 => "1 commit".to_string(),
+        _ => format!("{count} commits"),
+    };
+
+    match relation {
+        RevisionRelation::Equal => "up to date".to_string(),
+        RevisionRelation::Ahead { ahead } => format!("{} ahead", commits(ahead)),
+        RevisionRelation::Behind { behind } => format!("{} behind", commits(behind)),
+        RevisionRelation::Diverged { ahead, behind } => {
+            format!("diverged, {} ahead and {behind} behind", commits(ahead))
+        }
+        RevisionRelation::NotFound => {
+            "unknown, as this machine does not have the reported commit".to_string()
+        }
+        RevisionRelation::Unknown => "unknown, as the two could not be compared".to_string(),
+    }
+}
+
+fn short(revision: &str) -> String {
+    revision.chars().take(10).collect()
+}
+
+/// How long ago `at` was. A clock that is behind Sacrum's reads as just now.
+fn age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let minutes = (now - at).num_minutes();
+
+    match minutes {
+        ..1 => "just now".to_string(),
+        1..60 => format!("{minutes}m ago"),
+        60..1440 => format!("{}h ago", minutes / 60),
+        _ => format!("{}d ago", minutes / 1440),
+    }
 }
 
 fn explain(state: Availability) -> &'static str {

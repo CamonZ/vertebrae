@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 use vertebrae_core::ProjectId;
-use vertebrae_sacrum_client::{Availability, ProjectAtLocation, ProjectLocations};
+use vertebrae_sacrum_client::{Availability, ProjectLocations};
 
 /// Poll `list` until `project` is ready at the installation of `daemon`. What
 /// other installations or projects report never ends the wait.
@@ -37,10 +37,10 @@ fn is_ready_at(known: &ProjectLocations, project: ProjectId, daemon: Uuid) -> bo
     let project = known.projects.iter().find(|entry| entry.id == project);
 
     location.zip(project).is_some_and(|(location, project)| {
-        project.locations.contains(&ProjectAtLocation {
-            location_id: location.id,
-            state: Availability::Ready,
-        })
+        project
+            .locations
+            .iter()
+            .any(|entry| entry.location_id == location.id && entry.state == Availability::Ready)
     })
 }
 

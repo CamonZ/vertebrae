@@ -8511,6 +8511,7 @@ dependencies = [
  "unicode-width",
  "uuid",
  "vertebrae-core",
+ "vertebrae-installer",
  "vertebrae-project-registry",
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",

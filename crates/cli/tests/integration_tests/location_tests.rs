@@ -113,8 +113,8 @@ async fn list_shows_every_state_under_its_location() {
     assert_eq!(
         json["projects"][1]["locations"],
         json!([
-            { "location_id": STUDIO, "state": "failed" },
-            { "location_id": ATTIC, "state": "requested" },
+            { "location_id": STUDIO, "state": "failed", "reported": null },
+            { "location_id": ATTIC, "state": "requested", "reported": null },
         ])
     );
 }
@@ -226,4 +226,153 @@ async fn an_unusable_origin_is_neither_sent_nor_repeated() {
         assert!(!error.to_string().contains("SECRET"), "{error}");
     }
     assert!(changes(&server).await.is_empty());
+}
+
+const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
+const TARGET: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+/// `vtb` as its own process, beside the daemon whose files are in `daemon`.
+async fn vtb(sacrum: &MockServer, daemon: &std::path::Path, args: &[&str]) -> String {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_vtb"));
+    let output = command
+        .args(args)
+        .current_dir(daemon)
+        .env("HOME", daemon)
+        .env_remove("XDG_CONFIG_HOME")
+        .env("VTB_WORKTREE_DAEMON_DIR", daemon)
+        .env("VTB_URL", sacrum.uri())
+        .env("VTB_TOKEN", "token")
+        .env("VTB_PROJECT_ID", ALPHA)
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Alpha is ready at the studio, and was at the attic before that went offline.
+async fn reporting() -> MockServer {
+    let minutes_ago = |minutes| chrono::Utc::now() - chrono::Duration::minutes(minutes);
+    let report = |location: &str, reported_at: chrono::DateTime<chrono::Utc>| {
+        json!({
+            "location_id": location, "enabled": true, "ready": true, "revision": REVISION,
+            "reported_at": reported_at,
+        })
+    };
+    let server = MockServer::start().await;
+    Mock::given(body_string_contains("ListProjectLocations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "daemons": [
+                daemon(STUDIO_DAEMON, STUDIO, "Studio", "online"),
+                daemon("bbbbbbbb-0000-4000-8000-000000000002", ATTIC, "Attic", "offline"),
+            ],
+            "projects": [{
+                "id": ALPHA, "name": "Alpha", "slug": "alpha",
+                "locations": [report(STUDIO, minutes_ago(2)), report(ATTIC, minutes_ago(125))],
+            }],
+        }})))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn list_compares_reported_commits_through_the_local_daemon() {
+    let sacrum = reporting().await;
+    let data = tempfile::tempdir().unwrap();
+    let listed = vtb(&sacrum, data.path(), &["location", "list"]).await;
+    assert!(
+        listed.contains("target    unknown: the daemon on this machine did not answer"),
+        "{listed}"
+    );
+
+    let local = MockServer::start().await;
+    std::fs::create_dir(data.path().join("ipc")).unwrap();
+    let descriptor = json!({
+        "protocol_version": 1, "host": "127.0.0.1", "port": local.address().port(),
+        "http_url": local.uri(), "ws_url": "", "boot_epoch": 1, "pid": 1, "bearer_token": "local",
+    });
+    let path = data.path().join("ipc/local-server.json");
+    std::fs::write(path, descriptor.to_string()).unwrap();
+
+    let fetched = |relation: Value| {
+        json!({
+            "state": "fetched", "branch": "main", "revision": TARGET,
+            "fetched_at": chrono::Utc::now(),
+            "compared": [{ "revision": REVISION, "relation": relation }],
+        })
+    };
+    let unknown = |reason: &str| json!({ "state": "unknown", "reason": reason });
+    let on_main = "89abcdef01  main, fetched just now; ";
+    for (target, said) in [
+        (
+            fetched(json!({ "kind": "equal" })),
+            format!("{on_main}up to date"),
+        ),
+        (
+            fetched(json!({ "kind": "ahead", "ahead": 2 })),
+            format!("{on_main}2 commits ahead"),
+        ),
+        (
+            fetched(json!({ "kind": "behind", "behind": 1 })),
+            format!("{on_main}1 commit behind"),
+        ),
+        (
+            fetched(json!({ "kind": "diverged", "ahead": 1, "behind": 3 })),
+            format!("{on_main}diverged, 1 commit ahead and 3 behind"),
+        ),
+        (
+            fetched(json!({ "kind": "not_found" })),
+            format!("{on_main}unknown, as this machine does not have the reported commit"),
+        ),
+        (
+            unknown("no_checkout"),
+            "unknown: this machine has no checkout of the project to compare with".to_owned(),
+        ),
+        (
+            unknown("fetch_failed"),
+            "unknown: this machine could not fetch the integration branch".to_owned(),
+        ),
+    ] {
+        local.reset().await;
+        let freshness = json!([{ "project_id": ALPHA, "target": target }]);
+        Mock::given(wiremock::matchers::header("authorization", "Bearer local"))
+            .and(wiremock::matchers::body_json(json!({
+                "op": "compare_revisions",
+                "params": { "projects": [{ "project_id": ALPHA, "revisions": [REVISION] }] },
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "ok", "data": { "kind": "project_freshness", "value": freshness },
+            })))
+            .expect(2)
+            .mount(&local)
+            .await;
+
+        let (listed, listed_json) = tokio::join!(
+            vtb(&sacrum, data.path(), &["location", "list"]),
+            vtb(&sacrum, data.path(), &["location", "list", "--json"])
+        );
+
+        let lines: Vec<&str> = listed.lines().map(str::trim).collect();
+        let target = format!("target    {said}");
+        assert_eq!(
+            lines[1..4],
+            [
+                "alpha  ready",
+                "revision  0123456789  reported 2m ago",
+                &target
+            ]
+        );
+        assert!(lines[6].starts_with("alpha  offline"), "{listed}");
+        assert_eq!(
+            lines[7..9],
+            ["revision  0123456789  reported 2h ago", &target]
+        );
+        let listed: Value = serde_json::from_str(&listed_json).unwrap();
+        assert_eq!(listed["freshness"], freshness);
+        assert_eq!(
+            listed["projects"][0]["locations"][0]["reported"]["revision"],
+            REVISION
+        );
+    }
 }

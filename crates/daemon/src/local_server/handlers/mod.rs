@@ -4,6 +4,7 @@ mod catalog_workspace;
 mod chat;
 mod chat_association;
 mod chat_catalog;
+mod freshness;
 pub(crate) mod github;
 mod projects;
 mod reviews;
@@ -865,6 +866,9 @@ async fn dispatch_inner(
         } => sacrum::rotate_daemon_credentials(state, &connection_id, &daemon_id).await,
         LocalServerRequest::ListProjectLocations { connection_id } => {
             sacrum::list_project_locations(state, &connection_id).await
+        }
+        LocalServerRequest::CompareRevisions { projects } => {
+            freshness::compare_revisions(state, projects).await
         }
         LocalServerRequest::SetProjectLocation {
             connection_id,

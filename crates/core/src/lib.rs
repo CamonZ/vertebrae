@@ -75,12 +75,13 @@ pub use workflow_service::{
 
 // Re-export domain models for convenience
 pub use models::{
-    AgentConfig, Artifact, ArtifactLinkMetadata, BlockerNode, CodeRef, CreateArtifactInput,
-    ExecuteConfig, ExecutionStatus, GetArtifactByLogicalNameInput, HumanInputConfig,
-    HumanInputDraft, HumanInputDraftViolation, Level, LlmInferenceConfig, PermissionMode, Priority,
-    RouteConfig, RunState, STEP_CONFIG_VERSION, Section, SectionType, SessionDirective, SessionLog,
-    SessionMode, Step, StepConfig, StepExecution, StepKind, StepType, StepUpdate,
-    StructuredInferenceConfig, Task, TaskFilter, TaskRun, TaskRunControls, TaskRunStatus,
+    AgentConfig, Artifact, ArtifactLinkMetadata, BlockerNode, CodeRef, ComparedRevision,
+    CreateArtifactInput, ExecuteConfig, ExecutionStatus, GetArtifactByLogicalNameInput,
+    HumanInputConfig, HumanInputDraft, HumanInputDraftViolation, Level, LlmInferenceConfig,
+    PermissionMode, Priority, ProjectFreshness, ProjectRevisions, RevisionRelation, RouteConfig,
+    RunState, STEP_CONFIG_VERSION, Section, SectionType, SessionDirective, SessionLog, SessionMode,
+    Step, StepConfig, StepExecution, StepKind, StepType, StepUpdate, StructuredInferenceConfig,
+    TargetObservation, TargetUnknown, Task, TaskFilter, TaskRun, TaskRunControls, TaskRunStatus,
     TaskRunSummary, TaskRunTrace, TaskUpdate, TokenUsage, UpdateArtifactInput, WaitChildrenConfig,
     Workflow, WorkflowTransition,
 };

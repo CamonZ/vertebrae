@@ -457,8 +457,8 @@ and then nothing is discovered. Discovery never changes which projects are enabl
 
 The daemon also compares each checkout's commit with its integration branch, on
 every heartbeat. The result is fresh, ahead, behind, diverged or unknown.
-Uncommitted work does not count. It is logged when it changes, and not yet sent to
-Sacrum. `crates/daemon/src/integration.rs` fetches the branch every five minutes
+Uncommitted work does not count. It is logged when it changes, and not sent to
+Sacrum, which has no field for it. `crates/daemon/src/integration.rs` fetches the branch every five minutes
 and when a `run_step` without a worktree arrives. That step does not wait for the
 fetch. After a failed fetch the result is unknown until the next one succeeds. Work
 that must start from the current tip calls `IntegrationBranches::fetch`, which never
@@ -466,6 +466,15 @@ answers with a tip from before the call. A fetch only writes objects and a ref u
 `refs/vertebrae/integration/`. It leaves `refs/remotes` alone, because moving those
 in the background would let `git push --force-with-lease` drop commits nobody has seen.
 [Project checkouts](SACRUM_CONFIG.md#project-checkouts) says how the branch is chosen.
+
+`vtb location list` and the GUI's Daemons page show how current each location is.
+They take the commit each location reported from Sacrum and ask the local server of
+their own machine to `compare_revisions`, which compares them with the tip the same
+`IntegrationBranches` fetched. So all locations are measured against one tip, and a
+machine without a checkout of the project cannot tell. An answer waits eight seconds
+for a fetch and is `pending` after that. What is unknown is sent as a code; the
+cause, which can name local paths, stays in the daemon's log. Readiness is listed
+without waiting for any of this.
 
 The owner enables and disables projects per location with `vtb location` or on
 the GUI's Daemons page. See [Locations](vtb-guide/locations.md) for the states.
