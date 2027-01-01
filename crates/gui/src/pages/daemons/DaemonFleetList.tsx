@@ -40,7 +40,7 @@ function DaemonCell({
 
 function ProjectsCell({ known, daemonId }: { known: ProjectLocations | null; daemonId: string }) {
   return known ? (
-    <DaemonCell value={formatProjectReadiness(known, daemonId)} emptyTitle="No projects enabled" />
+    <DaemonCell value={formatProjectReadiness(known, daemonId)} emptyTitle="No projects found" />
   ) : (
     <DaemonCell value={null} emptyTitle="Projects unknown" />
   );

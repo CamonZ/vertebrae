@@ -37,10 +37,10 @@ fn hosts() -> Value {
 }
 
 fn task(id: &Value) -> Value {
-    let membership = |location: &str| {
+    let checkout = |location: &str| {
         json!({
-            "location_id": location, "enabled": true, "ready": true,
-            "reported_at": "2026-12-31T10:00:00Z",
+            "location_id": location, "discovery": "PRESENT", "policy": "ALLOWED",
+            "readiness": "READY", "available": true, "discovered_at": "2026-12-31T10:00:00Z",
         })
     };
     let placed = *id == json!(PLACED);
@@ -53,9 +53,8 @@ fn task(id: &Value) -> Value {
         "run_controls": null, "current_step": null,
         "project": {
             "require_locations": true, "require_capabilities": true,
-            "locations": [membership(STUDIO), membership(ATTIC)],
+            "availability": [checkout(STUDIO), checkout(ATTIC)],
         },
-        "checkouts": { "availability": [] },
     })
 }
 

@@ -185,6 +185,7 @@
 
 /* Projects of a location, in the daemon inspector. */
 .daemon-project-list {
+  margin-top: var(--s-2);
   border-top: 1px solid var(--line);
 }
 .daemon-project {
@@ -203,14 +204,17 @@
   font-size: var(--text-content);
   color: var(--fg);
 }
-/* A pointer target taller than the drawn track. */
-.daemon-project .app-toggle {
-  position: relative;
+.daemon-project-group {
+  padding-top: var(--s-3);
 }
-.daemon-project .app-toggle::after {
-  position: absolute;
-  inset: -6px;
-  content: "";
+.daemon-project-group h3 {
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  color: var(--fg-soft);
+}
+.daemon-project-group .daemon-group-head {
+  margin-bottom: 0;
+  padding-inline: 0;
 }
 .daemon-project-note {
   grid-column: 1 / -1;

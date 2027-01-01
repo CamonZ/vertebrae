@@ -2396,7 +2396,38 @@ export type Availability = "requested" | "provisioning" | "ready" | "offline" | 
 /**
  * An enrolled installation that projects can be enabled at.
  */
-export type EnrolledLocation = { id: string; daemon_id: string; name: string }
+export type EnrolledLocation = { id: string; daemon_id: string; name: string; online: boolean;
+/**
+ * When Sacrum last heard from the location, resources included.
+ */
+last_reported_at: string | null }
+/**
+ * What the owner decided about a project at one location.
+ */
+export type CheckoutPolicy = "undecided" | "allowed" | "denied"
+/**
+ * What stands between new work of a project and one location, before Sacrum
+ * looks at the capacity and capabilities of the machine.
+ *
+ * - `blocked`: the owner blocked the project there.
+ * - `needs_approval`: the project only runs where the owner allowed it, which finding a checkout never does.
+ * - `no_checkout`: the location looked and found no checkout.
+ * - `checkout_unusable`: the location has a checkout that work cannot start from.
+ * - `awaiting_report`: the location has yet to report its checkout, or did so too long ago.
+ */
+export type Standing = "available" | "blocked" | "needs_approval" | "no_checkout" | "checkout_unusable" | "awaiting_report" | "offline"
+/**
+ * A project at a location that has a checkout of it or a decision about it.
+ */
+export type ProjectCheckout = { location_id: string; standing: Standing; policy: CheckoutPolicy;
+/**
+ * When the location last listed the checkout. Null while it lists none.
+ */
+discovered_at: string | null;
+/**
+ * When the location last said whether work can start from the checkout.
+ */
+reported_at: string | null }
 export type ProjectAtLocation = { location_id: string; state: Availability; reported: ReportedRevision | null }
 /**
  * The commit that a location's last checkout report named, whatever became of
@@ -2423,7 +2454,12 @@ export type RevisionRelation = { kind: "equal" } | { kind: "ahead"; ahead: numbe
 /**
  * `locations` lists where the project is enabled. It is disabled everywhere else.
  */
-export type LocatedProject = { id: string; name: string; slug: string; locations: ProjectAtLocation[] }
+export type LocatedProject = { id: string; name: string; slug: string; locations: ProjectAtLocation[];
+/**
+ * Whether work only runs where the owner allowed it. Otherwise Sacrum may
+ * send it to any connected location, even a blocked one.
+ */
+requires_approval: boolean; checkouts: ProjectCheckout[] }
 export type ProjectLocations = { locations: EnrolledLocation[]; projects: LocatedProject[] }
 export type ProjectLocationsSnapshot = { connection_id: string; project_locations: ProjectLocations }
 export type ProjectLocationMutationResult = { connection_id: string }
@@ -2434,13 +2470,13 @@ export type RequestedPlacement = { kind: "automatic" } | { kind: "pinned"; locat
 /**
  * Why a task cannot start at a location now.
  */
-export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "degraded" }
+export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "other"; reason: string }
 /**
  * `location_id` is null for a daemon without a location, which no task can be
  * pinned to. `considered` is false when a pin, a workspace or the project rules
  * the location out. Without `obstacles`, a considered task could start there.
  */
-export type LocationCandidate = { location_id: string | null; name: string; considered: boolean; obstacles: Obstacle[] }
+export type LocationCandidate = { location_id: string | null; name: string; considered: boolean; last_reported_at: string | null; obstacles: Obstacle[] }
 /**
  * The location that holds a task's workspace.
  */

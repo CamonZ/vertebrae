@@ -1680,21 +1680,26 @@ list poller.
 Which projects are enabled at which daemon's location is the exception. Sacrum
 announces neither those changes nor checkout reports, so `useProjectLocations`
 reads them again every 15 seconds while the Daemons page is open. The daemon
-inspector has a switch per project, and `useSetProjectLocation` gives each its own
-mutation: the switch moves only once Sacrum has confirmed the change, and an
-error stays on its own row. The states are derived in one place,
-`crates/sacrum-client/src/project_locations.rs`, for the CLI and the GUI; see
-[Locations](vtb-guide/locations.md).
+inspector groups projects into those found at the location, those the owner blocked,
+and those without a checkout. All rows share one list, so a row keeps its focus when
+a change moves it to another group. `useSetProjectLocation` gives each project its
+own mutation: the row changes only once Sacrum has confirmed it, and an error stays
+on that row. The button sends the value it names, never the opposite of what Sacrum
+has. The states are derived in one place, `Standing` in
+`crates/sacrum-client/src/project_locations.rs`; see
+[Locations](vtb-guide/locations.md#in-the-gui). Sacrum does not project free
+resources, so the inspector shows the age of the last report instead of amounts.
 
-Below the switch, a location that reported a commit shows how that commit stands
+Below its name and state, a project with a reported commit shows how that commit stands
 against the integration branch, with the age of the report and of the fetch.
 `useRevisionFreshness` asks the local daemon for it in a query of its own, so the
-switches and states never wait for a remote, and `describeFreshness` in
+buttons and states never wait for a remote, and `describeFreshness` in
 `daemons/revisionFreshness.ts` words it. An unknown comparison names its cause and
 is never shown as up to date.
 
 Where tasks may run is read the same way by `useTaskPlacements`. The task detail
-shows it under the properties and opens `AssignLocationsDialog`, which changes
+shows it under the properties, with Sacrum's reasons when a task cannot start and the
+age of the reports they rest on. It opens `AssignLocationsDialog`, which changes
 any number of tasks at once. `usePlaceTasks` succeeds with one outcome per task:
 saved tasks are deselected, and the others stay selected with their reason.
 

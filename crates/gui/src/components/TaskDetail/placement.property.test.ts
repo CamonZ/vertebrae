@@ -2,16 +2,21 @@ import { describe, expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { Obstacle, RequestedPlacement, TaskPlacement } from "../../bindings";
-import { changeFrom, eligibilityOf, heldByWorktree, obstaclesAt, sharedRequirements } from "./placement";
+import { changeFrom, eligibilityOf, heldByWorktree, obstaclesAt, reportAges, sharedRequirements } from "./placement";
 
 const LOCATIONS = ["studio", "attic", "cellar"];
 const OBSTACLES: Obstacle[] = [
   { kind: "offline" },
   { kind: "project_disabled" },
+  { kind: "project_undecided" },
+  { kind: "checkout_missing" },
   { kind: "checkout_not_ready" },
   { kind: "draining" },
   { kind: "degraded" },
   { kind: "missing_capability", requirement: "tool:xcode" },
+  { kind: "saturated" },
+  { kind: "resources_unknown", resources: ["memory_mib"] },
+  { kind: "insufficient_resources", resources: ["memory_mib", "accelerator:cuda"] },
 ];
 
 function drawPlacement(tc: hegel.TestCase, id: string): TaskPlacement {
@@ -32,6 +37,7 @@ function drawPlacement(tc: hegel.TestCase, id: string): TaskPlacement {
       location_id: location,
       name: location,
       considered: (!pin || pin === location) && (!owner || owner === location),
+      last_reported_at: null,
       obstacles: tc.draw(gs.arrays(gs.sampledFrom(OBSTACLES), { maxSize: 2 })),
     })),
   };
@@ -57,8 +63,9 @@ describe("task placement", () => {
         expect(state).toBe(open.length > 0 ? "eligible" : "blocked");
         const named = LOCATIONS.filter((name) => text.includes(name));
         const allowed = placement.candidates.filter((each) => each.considered);
-        const enabled = allowed.filter((each) => each.obstacles.every(({ kind }) => kind !== "project_disabled"));
-        const closest = enabled.length > 0 ? enabled : allowed;
+        const hopeless = ["project_disabled", "checkout_missing"];
+        const hosting = allowed.filter((each) => each.obstacles.every(({ kind }) => !hopeless.includes(kind)));
+        const closest = hosting.length > 0 ? hosting : allowed;
         expect(named).toEqual((open.length > 0 ? open : closest).map(({ name }) => name));
       }
     }, { testCases: 200 });
@@ -123,6 +130,7 @@ describe("task placement", () => {
         location_id: "attic",
         name: "Attic",
         considered: true,
+        last_reported_at: null,
         obstacles: [
           { kind: "missing_capability", requirement: "tool:xcode" },
           { kind: "missing_capability", requirement: "provider:openai" },
@@ -134,5 +142,27 @@ describe("task placement", () => {
 
     expect(at(null)).toEqual(["does not have tool:xcode", "does not have provider:openai"]);
     expect(at("")).toEqual(["does not have provider:openai"]);
+  });
+
+  test("names what is short, and how old the reports behind it are", () => {
+    hegel.test((tc) => {
+      const placement = drawPlacement(tc, "task");
+      const now = new Date("2026-12-31T10:10:00Z");
+      const reported = tc.draw(gs.booleans());
+      for (const candidate of placement.candidates) {
+        candidate.last_reported_at = reported ? "2026-12-31T10:07:00Z" : null;
+      }
+      const { state, text } = eligibilityOf(placement);
+
+      const ages = reportAges(placement, now);
+
+      if (state !== "blocked") expect(ages).toBe("");
+      const capacity = /offline|slots are taken|memory/;
+      for (const { name } of placement.candidates) {
+        const reasons = new RegExp(`${name} \\(([^)]*)\\)`).exec(state === "blocked" ? text : "")?.[1] ?? "";
+        const age = reported ? `${name} last reported 3m ago.` : `${name} has never reported.`;
+        expect(ages.includes(age)).toBe(capacity.test(reasons));
+      }
+    }, { testCases: 200 });
   });
 });

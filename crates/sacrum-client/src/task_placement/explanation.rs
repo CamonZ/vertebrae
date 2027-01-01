@@ -8,8 +8,6 @@ use super::{HostRow, TaskPlacement, TaskRow, take};
 use crate::GraphqlClient;
 use crate::daemon_service::DaemonServiceError;
 use crate::project_locations::{CheckoutFacts, CheckoutRow};
-use crate::queries::project_locations::CHECKOUT_FIELDS;
-use crate::queries::task_placement::{PLACEMENT_DECISION_FIELDS, TASK_PLACEMENT_FIELDS};
 
 /// Sacrum's reason for passing over a location.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,23 +65,11 @@ pub struct PlacementExplanation {
 }
 
 #[derive(Deserialize)]
-struct ExplainedTaskRow {
-    #[serde(flatten)]
-    task: TaskRow,
-    checkouts: CheckoutRows,
-}
-
-#[derive(Deserialize)]
-struct CheckoutRows {
-    availability: Vec<CheckoutRow>,
-}
-
-#[derive(Deserialize)]
-struct DecisionRow {
-    daemon_id: Uuid,
+pub(super) struct DecisionRow {
+    pub(super) daemon_id: Uuid,
     location_id: Option<Uuid>,
-    reason: Option<PlacementReason>,
-    unmet: Vec<String>,
+    pub(super) reason: Option<PlacementReason>,
+    pub(super) unmet: Vec<String>,
 }
 
 impl DecisionRow {
@@ -102,10 +88,10 @@ impl DecisionRow {
     }
 }
 
-impl ExplainedTaskRow {
+impl TaskRow {
     fn explanation(self, decisions: Vec<DecisionRow>, hosts: &[HostRow]) -> PlacementExplanation {
-        let checkouts = self.checkouts.availability;
-        let placement = self.task.placement(hosts);
+        let checkouts = self.project.availability.clone();
+        let placement = self.placement(hosts, &decisions);
 
         let excluded = placement
             .candidates
@@ -143,29 +129,12 @@ impl GraphqlClient {
             return Ok(Vec::new());
         }
 
-        let fragments = [
-            TASK_PLACEMENT_FIELDS,
-            CHECKOUT_FIELDS,
-            PLACEMENT_DECISION_FIELDS,
-        ];
-        let mut response = self
-            .read_tasks(ids, &fragments, |index| {
-                format!(
-                    "task{index}: task(id: $id{index}) {{ \
-                         ...TaskPlacementFields \
-                         checkouts: project {{ availability {{ ...CheckoutFields }} }} \
-                     }} \
-                     decisions{index}: placement_decisions(task_id: $id{index}) {{ \
-                         ...PlacementDecisionFields \
-                     }}"
-                )
-            })
-            .await?;
+        let mut response = self.read_decided_tasks(ids).await?;
 
         let hosts: Vec<HostRow> = take(&mut response, "daemons")?;
         (0..ids.len())
             .map(|index| {
-                let task: ExplainedTaskRow = take(&mut response, &format!("task{index}"))?;
+                let task: TaskRow = take(&mut response, &format!("task{index}"))?;
                 let decisions = take(&mut response, &format!("decisions{index}"))?;
                 Ok(task.explanation(decisions, &hosts))
             })

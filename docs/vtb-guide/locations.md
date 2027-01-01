@@ -91,10 +91,13 @@ each is null or has Sacrum's `discovery` (`unknown`, `present`, `absent`), `poli
 With `--json`, `list` returns `locations` (`id`, `daemon_id`, `name`),
 `projects` (`id`, `name`, `slug`, `locations`) and `freshness`. A project's
 `locations` has a `location_id`, `state` and `reported` (`revision`, `at`, or null)
-for each place it is enabled; anywhere else it is disabled. `freshness` has the
+for each place it is enabled; anywhere else it is disabled. Its
+`checkouts` lists every location that found a checkout or that you decided about,
+with the `standing` below, your `policy` and the age of the reports. `freshness` has the
 `project_id` and `target` of each project with a reported commit. A `target` with
 the `state` `fetched` has `branch`, `revision`, `fetched_at` and, for each reported
-commit, `compared` (`revision`, `relation`); one that is `unknown` has a `reason`. `enable` and `disable` return `project_id`, `location_id` and
+commit, `compared` (`revision`, `relation`); one that is `unknown` has a `reason`.
+`enable` and `disable` return `project_id`, `location_id` and
 `enabled`, and `origin` returns `project_id` and `origin`.
 
 An origin is sent and kept as `host[:port]/path`, without credentials. See
@@ -105,8 +108,27 @@ Disabling never deletes files, and enabling never creates a checkout. Projects
 that do not require locations in Sacrum can still run at one where they are
 disabled. A Sacrum without project locations is reported as such.
 
-The GUI has the same switches and comparisons in the inspector of each daemon on the
-[Daemons page](../gui-development.md#real-time-sync).
+### In the GUI
+
+The inspector of each daemon on the [Daemons page](../gui-development.md#real-time-sync)
+lists the projects found at its location, without anything to switch on first:
+
+| Shown | Meaning |
+|---|---|
+| Available | Work can start here, if the machine has what the task needs |
+| Needs your OK | A checkout was found, but the project only runs at locations you allow |
+| Waiting for report | The location has yet to check its files, or did so more than five minutes ago |
+| Checkout unusable | The location has a checkout that work cannot start from |
+| No checkout | You allowed the project, but the location found no checkout of it |
+| Offline | The location is not connected |
+| Blocked | You blocked the project here; listed apart under **Blocked by you** |
+
+**Allow** and **Block** are the same as `enable` and `disable`. Only they change
+what you decided: finding a checkout, a reconnect or a restart never does. Projects
+without a checkout here are folded under **No checkout reported**. Vertebrae does
+not clone them.
+
+A location that reported a commit also shows [how current it is](#how-current-a-location-is).
 
 For a whole setup with two machines, see
 [Tickets on Two Installations](distributed-tickets.md).

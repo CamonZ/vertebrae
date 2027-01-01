@@ -50,7 +50,7 @@ pub use project::{
 pub use project_locations::{
     Availability, CheckoutDiscovery, CheckoutFacts, CheckoutPolicy, CheckoutReadiness,
     EnrolledLocation, LocatedProject, LocationAvailability, ProjectAtLocation, ProjectAvailability,
-    ProjectLocations, ReportedRevision,
+    ProjectCheckout, ProjectLocations, ReportedRevision, Standing,
 };
 pub use resources::{PlacementRequest, ResourceAmounts, ResourceLimits};
 pub use task_placement::{

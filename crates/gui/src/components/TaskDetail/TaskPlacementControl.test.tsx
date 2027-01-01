@@ -31,6 +31,8 @@ const sacrum = vi.hoisted(() => ({
   readError: null as DaemonCommandError | null,
   saveError: null as DaemonCommandError | null,
   unanswered: new Set<string>(),
+  /** Replaces what stands in the way at a location. */
+  obstacles: new Map<string, Obstacle[]>(),
   gate: Promise.resolve(),
   changes: [] as { ids: string[]; change: PlacementChange }[],
 }));
@@ -40,9 +42,10 @@ function placementOf(id: string): TaskPlacement {
   if (!task) throw new Error(`unknown task ${id}`);
 
   const obstacles = (location: string): Obstacle[] =>
-    location === "attic" && task.requirements.includes("tool:xcode")
+    sacrum.obstacles.get(location) ??
+    (location === "attic" && task.requirements.includes("tool:xcode")
       ? [{ kind: "missing_capability", requirement: "tool:xcode" }]
-      : [];
+      : []);
   return {
     task_id: id,
     key: id,
@@ -57,6 +60,7 @@ function placementOf(id: string): TaskPlacement {
       location_id: location,
       name: NAMES[location] ?? location,
       considered: (!task.pin || task.pin === location) && (!task.at || task.at === location),
+      last_reported_at: new Date(Date.now() - 180_000).toISOString(),
       obstacles: obstacles(location),
     })),
   };
@@ -145,6 +149,7 @@ describe("TaskPlacementControl", () => {
     queryClient.clear();
     Object.assign(sacrum, { enforced: true, readError: null, saveError: null, gate: Promise.resolve(), changes: [] });
     sacrum.unanswered.clear();
+    sacrum.obstacles.clear();
     sacrum.tasks.clear();
     for (const { id } of [EPIC, ...TICKETS, OTHER]) set(id, {});
   });
@@ -239,6 +244,26 @@ describe("TaskPlacementControl", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "Location: Only Attic" })).toHaveFocus();
     expect(screen.getByText("Cannot start at Attic (does not have tool:xcode)")).toBeInTheDocument();
+  });
+
+  it("announces why a task has to wait, and shows the age of the reports quietly", async () => {
+    sacrum.obstacles.set("studio", [{ kind: "insufficient_resources", resources: ["memory_mib"] }]);
+    sacrum.obstacles.set("attic", [{ kind: "checkout_missing" }]);
+    const task = createMockTask({ id: "VTB-1" });
+    render(<TaskPlacementControl task={task} subtasks={[]} allTasks={[task]} />);
+
+    await screen.findByText("Cannot start at Studio (not enough free memory)");
+    expect(screen.getByRole("status")).toHaveTextContent(/^Cannot start at Studio \(not enough free memory\)$/);
+    expect(screen.getByText("Studio last reported 3m ago.")).toBeInTheDocument();
+
+    sacrum.obstacles.set("studio", [{ kind: "checkout_missing" }]);
+    await queryClient.invalidateQueries();
+    await waitFor(() => { expect(screen.getByRole("status")).toHaveTextContent(/Vertebrae does not clone one/); });
+    expect(screen.queryByText(/last reported/)).not.toBeInTheDocument();
+
+    sacrum.obstacles.set("studio", []);
+    await queryClient.invalidateQueries();
+    await waitFor(() => { expect(screen.getByRole("status")).toBeEmptyDOMElement(); });
   });
 
   it("says when the project ignores requirements", async () => {

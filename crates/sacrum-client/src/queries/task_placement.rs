@@ -31,11 +31,8 @@ pub const TASK_PLACEMENT_FIELDS: &str = r#"
         project {
             require_locations
             require_capabilities
-            locations {
-                location_id
-                enabled
-                ready
-                reported_at
+            availability {
+                ...CheckoutFields
             }
         }
     }

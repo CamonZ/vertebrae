@@ -38,11 +38,14 @@ async fn sacrum(change: Value) -> MockServer {
             ],
             "projects": [
                 { "id": ALPHA, "name": "Alpha", "slug": "alpha",
-                  "locations": [at(STUDIO, Some(true)), at(ATTIC, Some(true))] },
+                  "locations": [at(STUDIO, Some(true)), at(ATTIC, Some(true))],
+                  "require_locations": true, "require_capabilities": false, "availability": [] },
                 { "id": BETA, "name": "Shared", "slug": "beta",
-                  "locations": [at(STUDIO, Some(false)), at(ATTIC, None)] },
+                  "locations": [at(STUDIO, Some(false)), at(ATTIC, None)],
+                  "require_locations": true, "require_capabilities": false, "availability": [] },
                 { "id": GAMMA, "name": "Shared", "slug": "gamma",
-                  "locations": [at(STUDIO, None)] },
+                  "locations": [at(STUDIO, None)],
+                  "require_locations": true, "require_capabilities": false, "availability": [] },
             ],
         }})))
         .mount(&server)
@@ -269,6 +272,7 @@ async fn reporting() -> MockServer {
             "projects": [{
                 "id": ALPHA, "name": "Alpha", "slug": "alpha",
                 "locations": [report(STUDIO, minutes_ago(2)), report(ATTIC, minutes_ago(125))],
+                "require_locations": true, "require_capabilities": false, "availability": [],
             }],
         }})))
         .mount(&server)

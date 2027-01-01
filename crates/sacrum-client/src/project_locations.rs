@@ -1,7 +1,9 @@
 //! Which projects are available at which of the account's locations.
 //!
 //! Sacrum keeps what the owner enabled and the last checkout report of each
-//! location. [`Availability`] is what the two mean together.
+//! location. [`Availability`] is what the two mean together. Locations also say
+//! which projects they have a checkout of; [`Standing`] is what all of it means
+//! for new work.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -10,10 +12,13 @@ use uuid::Uuid;
 use vertebrae_core::ProjectId;
 
 use crate::GraphqlClient;
+use crate::client::with_fragments;
 use crate::daemon_service::{
     DaemonServiceError, DaemonStatus, DaemonTransport, lacks_field, map_client_error,
 };
-use crate::queries::project_locations::{LIST_PROJECT_LOCATIONS, SET_PROJECT_LOCATION};
+use crate::queries::project_locations::{
+    CHECKOUT_FIELDS, LIST_PROJECT_LOCATIONS, SET_PROJECT_LOCATION,
+};
 
 /// Sacrum sends no work to a checkout whose last report is older than this.
 const REPORT_LIFETIME: TimeDelta = TimeDelta::minutes(5);
@@ -34,6 +39,27 @@ pub enum Availability {
     Failed,
 }
 
+/// What stands between new work of a project and one location, before Sacrum
+/// looks at the capacity and capabilities of the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum Standing {
+    Available,
+    /// The owner blocked the project there.
+    Blocked,
+    /// The project only runs where the owner allowed it, which finding a
+    /// checkout never does.
+    NeedsApproval,
+    /// The location looked and found no checkout.
+    NoCheckout,
+    /// The location has a checkout that work cannot start from.
+    CheckoutUnusable,
+    /// The location has yet to report its checkout, or did so too long ago.
+    AwaitingReport,
+    Offline,
+}
+
 /// An enrolled installation that projects can be enabled at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -41,6 +67,9 @@ pub struct EnrolledLocation {
     pub id: Uuid,
     pub daemon_id: Uuid,
     pub name: String,
+    pub online: bool,
+    /// When Sacrum last heard from the location, resources included.
+    pub last_reported_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +90,19 @@ pub struct ReportedRevision {
     pub at: DateTime<Utc>,
 }
 
+/// A project at a location that has a checkout of it or a decision about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProjectCheckout {
+    pub location_id: Uuid,
+    pub standing: Standing,
+    pub policy: CheckoutPolicy,
+    /// When the location last listed the checkout. None while it lists none.
+    pub discovered_at: Option<DateTime<Utc>>,
+    /// When the location last said whether work can start from the checkout.
+    pub reported_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LocatedProject {
@@ -69,6 +111,10 @@ pub struct LocatedProject {
     pub slug: String,
     /// Where the project is enabled. It is disabled everywhere else.
     pub locations: Vec<ProjectAtLocation>,
+    /// Whether work only runs where the owner allowed it. Otherwise Sacrum may
+    /// send it to any connected location, even a blocked one.
+    pub requires_approval: bool,
+    pub checkouts: Vec<ProjectCheckout>,
 }
 
 /// Every project and location of the account.
@@ -92,7 +138,7 @@ pub(crate) struct DaemonRow {
     pub(crate) status: DaemonStatus,
     pub(crate) location_id: Option<Uuid>,
     connection_status: Option<String>,
-    last_seen_at: Option<DateTime<Utc>>,
+    pub(crate) last_seen_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -100,13 +146,16 @@ struct ProjectRow {
     id: ProjectId,
     name: String,
     slug: String,
+    require_locations: bool,
+    require_capabilities: bool,
     locations: Vec<MembershipRow>,
+    availability: Vec<CheckoutRow>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct MembershipRow {
-    pub(crate) location_id: Uuid,
-    pub(crate) enabled: bool,
+struct MembershipRow {
+    location_id: Uuid,
+    enabled: bool,
     ready: Option<bool>,
     #[serde(default)]
     revision: Option<String>,
@@ -125,7 +174,7 @@ impl DaemonRow {
         self.connection_status.as_deref() == Some("online")
     }
 
-    pub(crate) fn availability(&self, membership: &MembershipRow) -> Availability {
+    fn availability(&self, membership: &MembershipRow) -> Availability {
         if !self.is_online() {
             return match membership.ready {
                 None => Availability::Requested,
@@ -146,6 +195,51 @@ impl DaemonRow {
     }
 }
 
+impl ProjectRow {
+    fn at(self, hosts: &[(Uuid, DaemonRow)]) -> LocatedProject {
+        let requires_approval = self.require_locations || self.require_capabilities;
+        let membership = |location_id: Uuid| {
+            self.locations
+                .iter()
+                .find(|row| row.enabled && row.location_id == location_id)
+        };
+
+        let locations = hosts
+            .iter()
+            .filter_map(|(location_id, daemon)| {
+                let membership = membership(*location_id)?;
+                Some(ProjectAtLocation {
+                    location_id: *location_id,
+                    state: daemon.availability(membership),
+                    reported: membership.reported(),
+                })
+            })
+            .collect();
+        let checkouts = hosts
+            .iter()
+            .filter_map(|(location_id, daemon)| {
+                let facts = CheckoutRow::find(&self.availability, Some(*location_id))?;
+                Some(ProjectCheckout {
+                    location_id: *location_id,
+                    standing: facts.standing(daemon.is_online(), requires_approval),
+                    policy: facts.policy,
+                    discovered_at: facts.discovered_at,
+                    reported_at: membership(*location_id).and_then(|row| row.reported_at),
+                })
+            })
+            .collect();
+
+        LocatedProject {
+            id: self.id,
+            name: self.name,
+            slug: self.slug,
+            locations,
+            requires_approval,
+            checkouts,
+        }
+    }
+}
+
 impl From<Snapshot> for ProjectLocations {
     fn from(snapshot: Snapshot) -> Self {
         // Sacrum refuses changes at the location of any other daemon.
@@ -159,24 +253,7 @@ impl From<Snapshot> for ProjectLocations {
         let projects = snapshot
             .projects
             .into_iter()
-            .map(|project| LocatedProject {
-                id: project.id,
-                name: project.name,
-                slug: project.slug,
-                locations: hosts
-                    .iter()
-                    .filter_map(|(location_id, daemon)| {
-                        let membership = project.locations.iter().find(|membership| {
-                            membership.enabled && membership.location_id == *location_id
-                        })?;
-                        Some(ProjectAtLocation {
-                            location_id: *location_id,
-                            state: daemon.availability(membership),
-                            reported: membership.reported(),
-                        })
-                    })
-                    .collect(),
-            })
+            .map(|project| project.at(&hosts))
             .collect();
 
         let locations = hosts
@@ -184,6 +261,8 @@ impl From<Snapshot> for ProjectLocations {
             .map(|(id, daemon)| EnrolledLocation {
                 id,
                 daemon_id: daemon.id,
+                online: daemon.is_online(),
+                last_reported_at: daemon.last_seen_at,
                 name: daemon.display_name,
             })
             .collect();
@@ -197,11 +276,15 @@ impl From<Snapshot> for ProjectLocations {
 
 impl GraphqlClient {
     pub async fn list_project_locations(&self) -> Result<ProjectLocations, DaemonServiceError> {
-        self.execute_compound::<Snapshot>(LIST_PROJECT_LOCATIONS, json!({}))
+        let query = with_fragments(LIST_PROJECT_LOCATIONS, &[CHECKOUT_FIELDS]);
+        self.execute_compound::<Snapshot>(&query, json!({}))
             .await
             .map(ProjectLocations::from)
             .map_err(|error| {
-                if lacks_field(&error, "location_id") || lacks_field(&error, "locations") {
+                let predates_locations = ["location_id", "locations", "availability"]
+                    .into_iter()
+                    .any(|field| lacks_field(&error, field));
+                if predates_locations {
                     DaemonServiceError::LocationsUnsupported
                 } else {
                     map_client_error(error, DaemonTransport::Read)
