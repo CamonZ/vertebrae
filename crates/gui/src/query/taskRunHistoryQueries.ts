@@ -1,5 +1,5 @@
 import type { ProjectScope } from "../bindings";
-import type { InfiniteData } from "@tanstack/react-query";
+import type { InfiniteData, QueryKey } from "@tanstack/react-query";
 import {
   commands,
   type Task,
@@ -50,16 +50,24 @@ function timeMs(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+/** Either ID says where a run was placed; older daemons have no location. */
+function hasOwner(run: TaskRun): boolean {
+  return Boolean(run.actual_location_id ?? run.actual_daemon_id);
+}
+
 /**
  * Placement is recorded once per attempt, but realtime rows and task
- * projections omit it, so a row without an owner keeps the one already known.
+ * projections omit it, so a row keeps the owner IDs already known.
  */
 export function withKnownOwner(run: TaskRun, known: TaskRun): TaskRun {
-  if (run.actual_daemon_id || !known.actual_daemon_id) return run;
+  const addsLocation = !run.actual_location_id && !!known.actual_location_id;
+  const addsDaemon = !run.actual_daemon_id && !!known.actual_daemon_id;
+  if (!addsLocation && !addsDaemon) return run;
+
   return {
     ...run,
-    actual_daemon_id: known.actual_daemon_id,
-    actual_location_id: known.actual_location_id ?? null,
+    actual_daemon_id: run.actual_daemon_id ?? known.actual_daemon_id ?? null,
+    actual_location_id: run.actual_location_id ?? known.actual_location_id ?? null,
   };
 }
 
@@ -281,15 +289,38 @@ function applyRunToHistory(
 /** Realtime rows cannot say where a run was placed; only a fresh page can. */
 function awaitsOwner(data: TaskRunHistoryData, runId: string): boolean {
   const run = cachedRunsById(data).get(runId);
-  return run?.status === "executing" && !run.actual_daemon_id;
+  return !!run && run.status !== "queued" && !hasOwner(run);
+}
+
+/** Write a list without settling a refetch it still owes. */
+function writeHistoryList(key: QueryKey, data: TaskRunHistoryData) {
+  const owesRefetch = queryClient.getQueryState(key)?.isInvalidated;
+  queryClient.setQueryData<TaskRunHistoryData>(key, data);
+
+  if (owesRefetch)
+    void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+}
+
+/**
+ * Reload a mounted list now and an unmounted one when next shown. A reload
+ * already in flight may predate the change, so it restarts either way.
+ */
+function refetchHistoryList(key: QueryKey) {
+  const isFetching = queryClient.getQueryState(key)?.fetchStatus === "fetching";
+  void queryClient.invalidateQueries({
+    queryKey: key,
+    exact: true,
+    refetchType: isFetching ? "all" : "active",
+  });
 }
 
 /**
  * Apply a realtime TaskRun to every cached history list of the project:
  * update it in place, drop it once the completed filter hides it, or add a
  * new run to the first page. A run whose task no cache knows cannot be
- * labelled, so that list is reconciled with the server instead, as is a list
- * holding an executing run whose location is still unknown.
+ * labelled, so that list is reconciled with the server instead. So is a list
+ * in which the event left a placed run without an owner; a repeated event
+ * changes nothing and asks for nothing.
  */
 export function upsertTaskRunInHistoryCache(run: TaskRun, scope: ProjectScope | null) {
   for (const [key, data] of queryClient.getQueriesData<TaskRunHistoryData>({
@@ -297,28 +328,27 @@ export function upsertTaskRunInHistoryCache(run: TaskRun, scope: ProjectScope | 
   })) {
     if (!data) continue;
     const next = applyRunToHistory(data, key as HistoryKey, run, scope);
-    if (next !== "unknown_task" && next !== data) {
-      queryClient.setQueryData<TaskRunHistoryData>(key, next);
-    }
-    if (next === "unknown_task" || awaitsOwner(next, run.id)) {
-      void queryClient.invalidateQueries({ queryKey: key, exact: true });
-    }
+    if (next === data) continue;
+
+    if (next !== "unknown_task") writeHistoryList(key, next);
+    if (next === "unknown_task" || awaitsOwner(next, run.id)) refetchHistoryList(key);
   }
 }
 
 /** Drop a deleted task's runs from every cached history list. */
 export function removeTaskFromHistoryCache(taskId: string, scope: ProjectScope | null) {
-  queryClient.setQueriesData<TaskRunHistoryData>(
-    { queryKey: queryKeys.taskRunHistory.all(scope) },
-    (data) =>
-      data && {
-        ...data,
-        pages: data.pages.map((page) => ({
-          ...page,
-          entries: page.entries.filter((entry) => entry.task.id !== taskId),
-        })),
-      }
-  );
+  for (const [key, data] of queryClient.getQueriesData<TaskRunHistoryData>({
+    queryKey: queryKeys.taskRunHistory.all(scope),
+  })) {
+    if (!data) continue;
+    writeHistoryList(key, {
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        entries: page.entries.filter((entry) => entry.task.id !== taskId),
+      })),
+    });
+  }
 }
 
 /**

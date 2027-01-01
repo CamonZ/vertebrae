@@ -1607,10 +1607,10 @@ no registered project is lost while the projects move from `config.toml` to
 ways.
 
 The [project cache models](../crates/gui/src/query/model/README.md) check
-project switches, delayed replies, live events and reconnects against the
-TanStack Query cache. Vitest drives the production queries and listeners
+project switches, delayed replies, live events, reconnects and the owners of
+runs against the TanStack Query cache. Vitest drives the production queries and listeners
 through random schedules and compares fixed ones with committed traces.
 `scripts/check-project-cache-tla.sh`, part of the tla profile, checks the
 models, their negative controls and those traces. It also requires traces
 recorded before a fix to be rejected. After an intended change in ordering,
-run the two model tests with `-u`, then run the script.
+run the three model tests with `-u`, then run the script.

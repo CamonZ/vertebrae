@@ -1,0 +1,12 @@
+{"state":{"recorded":{"a":false,"b":false},"server":{"a":0,"b":0},"cache":{"a":{"v":0,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Mutate","params":["a"],"state":{"recorded":{"a":false,"b":false},"server":{"a":1,"b":0},"cache":{"a":{"v":0,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Deliver","params":["a",1],"state":{"recorded":{"a":false,"b":false},"server":{"a":1,"b":0},"cache":{"a":{"v":1,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"asked","owed":true}}
+{"action":"Serve","state":{"recorded":{"a":false,"b":false},"server":{"a":1,"b":0},"cache":{"a":{"v":1,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"served","owed":true}}
+{"action":"Reply","state":{"recorded":{"a":false,"b":false},"server":{"a":1,"b":0},"cache":{"a":{"v":1,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Deliver","params":["a",1],"state":{"recorded":{"a":false,"b":false},"server":{"a":1,"b":0},"cache":{"a":{"v":1,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Deliver","params":["a",1],"state":{"recorded":{"a":false,"b":false},"server":{"a":1,"b":0},"cache":{"a":{"v":1,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Mutate","params":["a"],"state":{"recorded":{"a":false,"b":false},"server":{"a":2,"b":0},"cache":{"a":{"v":1,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Deliver","params":["a",2],"state":{"recorded":{"a":false,"b":false},"server":{"a":2,"b":0},"cache":{"a":{"v":2,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"asked","owed":true}}
+{"action":"Serve","state":{"recorded":{"a":false,"b":false},"server":{"a":2,"b":0},"cache":{"a":{"v":2,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"served","owed":true}}
+{"action":"Reply","state":{"recorded":{"a":false,"b":false},"server":{"a":2,"b":0},"cache":{"a":{"v":2,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}
+{"action":"Deliver","params":["a",2],"state":{"recorded":{"a":false,"b":false},"server":{"a":2,"b":0},"cache":{"a":{"v":2,"owned":false},"b":{"v":0,"owned":false}},"mounted":true,"read":"idle","owed":false}}

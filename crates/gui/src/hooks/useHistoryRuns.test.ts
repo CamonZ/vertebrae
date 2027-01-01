@@ -132,7 +132,7 @@ describe("useHistoryRuns", () => {
     await waitFor(() => { expect(result.current.rows).toHaveLength(50); });
     const last = result.current.rows.at(-1)?.run;
     if (!last) throw new Error("Missing last row");
-    act(() => { upsertTaskRunInHistoryCache({ ...last, updated_at: at(30) }, getSelectedProjectScope()); });
+    act(() => { upsertTaskRunInHistoryCache({ ...last, updated_at: at(30), actual_daemon_id: "daemon-a" }, getSelectedProjectScope()); });
     act(() => { result.current.loadMore(); });
     await waitFor(() => { expect(result.current.rows).toHaveLength(62); });
     expect(historyCalls().at(1)?.at(2)).toEqual({ updated_at: last.updated_at, id: last.id });
@@ -148,7 +148,7 @@ describe("useHistoryRuns", () => {
     expect(merged.result.current.rows.map((r) => r.id)).toContain(active.id);
     merged.rerender({ showCompleted: true });
     await waitFor(() => { expect(merged.result.current.rows.length).toBeGreaterThan(0); });
-    act(() => { upsertTaskRunInHistoryCache({ ...active, status: "completed", updated_at: at(40) }, getSelectedProjectScope()); });
+    act(() => { upsertTaskRunInHistoryCache({ ...active, status: "completed", updated_at: at(40), actual_daemon_id: "daemon-a" }, getSelectedProjectScope()); });
     await waitFor(() => { expect(merged.result.current.rows.find((r) => r.id === active.id)?.run.status).toBe("completed"); });
   });
 
@@ -199,6 +199,26 @@ describe("useHistoryRuns", () => {
     act(() => { selectProjectScope({ same_connection: true, scope: { connection_id: "test-connection", project_id: "project-b" } }); });
     expect(result.current.rows).toEqual([]);
   });
+
+  it.each(["waiting", "stopping", "failed", "completed", "stopped"] as const)(
+    "asks once for the owner of a run that goes from queued to %s", async (status) => {
+      const queued = serverRun("task-a", "run-queued", 6, "queued");
+      const { result } = renderHistory({ showCompleted: true });
+      await settled(result);
+      const owner = () => result.current.rows.find((row) => row.id === queued.id)?.run.actual_location_id;
+      const moved = { ...queued, status, updated_at: at(8) };
+      mocks.server.runs = mocks.server.runs.map((run) =>
+        run.id === queued.id ? { ...moved, actual_location_id: "location-a" } : run);
+
+      act(() => { upsertTaskRunInHistoryCache(moved, { connection_id: "other-account", project_id: "other" }); });
+      expect(owner()).toBeUndefined();
+      act(() => { for (let copy = 0; copy < 3; copy += 1) upsertTaskRunInHistoryCache(moved, getSelectedProjectScope()); });
+      await waitFor(() => { expect(owner()).toBe("location-a"); });
+      act(() => { upsertTaskRunInHistoryCache(moved, getSelectedProjectScope()); });
+
+      expect(owner()).toBe("location-a");
+      expect(historyCalls()).toHaveLength(2);
+    });
 
   it("classifies completed runs and matches title, task id, and run id", () => {
     expect(isCompletedRun({ status: "completed" })).toBe(true);
