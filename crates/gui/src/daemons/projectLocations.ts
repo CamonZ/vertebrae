@@ -1,55 +1,120 @@
 import type {
-  Availability,
   Daemon,
   DaemonErrorKind,
   EnrolledLocation,
+  ProjectCheckout,
   ProjectLocations,
   ReportedRevision,
+  Standing,
 } from "../bindings";
 import type { BadgeIntent } from "../components/atoms/Badge";
+import { formatAgo } from "../utils/formatRelative";
 import { daemonActionErrorMessage, isAmbiguousDaemonError } from "./errors";
 
 export interface ProjectHere {
   id: string;
   name: string;
-  /** Null when the project is not enabled at this location. */
-  state: Availability | null;
+  requiresApproval: boolean;
+  /** Null when the location has neither a checkout nor a decision of the owner. */
+  checkout: ProjectCheckout | null;
   /** The commit this location reported last, if any. */
   reported: ReportedRevision | null;
-  /** Names of the other locations where the project is enabled. */
+  /** The other locations that have the project, with its standing there. */
   elsewhere: string[];
 }
 
-interface AvailabilityView {
-  label: string;
-  intent: BadgeIntent;
-  /** What the state means for the user; none when nothing is left to do. */
-  explanation: string | null;
+/** What the location found by itself, what the owner blocked, and the rest. */
+export interface ProjectGroups {
+  found: ProjectHere[];
+  blocked: ProjectHere[];
+  absent: ProjectHere[];
 }
 
-export const AVAILABILITY: Record<Availability, AvailabilityView> = {
-  requested: {
-    label: "Requested",
+interface StandingView {
+  label: string;
+  intent: BadgeIntent;
+  /** What it means for the user; null when the label says it all. */
+  explanation: (project: FoundProject) => string | null;
+}
+
+type FoundProject = ProjectHere & { checkout: ProjectCheckout };
+
+export const NO_CLONING =
+  "Vertebrae does not clone repositories. Clone it on that machine under a folder added with vtb checkout root add, or run vtb init in an existing copy.";
+
+export const STANDING: Record<Standing, StandingView> = {
+  available: {
+    label: "Available",
+    intent: "success",
+    explanation: ({ checkout }) =>
+      checkout.policy === "undecided"
+        ? "Runs at any connected location. Allow it to also open its work from here."
+        : null,
+  },
+  blocked: {
+    label: "Blocked",
     intent: "neutral",
-    explanation: "Waiting for this location to come online.",
+    explanation: ({ requiresApproval }) =>
+      requiresApproval
+        ? "You blocked new work here. Finding a checkout does not change that."
+        : "You blocked it, but this project accepts any connected location, so Sacrum may still send work here.",
   },
-  provisioning: {
-    label: "Provisioning",
-    intent: "info",
-    explanation: "Waiting for this location to check its files.",
+  needs_approval: {
+    label: "Needs your OK",
+    intent: "accent",
+    explanation: () =>
+      "A checkout was found, but this project only runs where you allow it.",
   },
-  ready: { label: "Ready", intent: "success", explanation: null },
-  offline: {
-    label: "Offline",
+  no_checkout: {
+    label: "No checkout",
     intent: "warning",
-    explanation: "Set up, but this location is not connected.",
+    explanation: () => `This location found no checkout. ${NO_CLONING}`,
   },
-  failed: {
-    label: "Failed",
+  checkout_unusable: {
+    label: "Checkout unusable",
     intent: "error",
-    explanation: "No usable checkout. Run vtb init in one on that machine.",
+    explanation: () =>
+      "Work cannot start from the checkout. Repair it on that machine, or run vtb init in another copy.",
   },
+  awaiting_report: {
+    label: "Waiting for report",
+    intent: "info",
+    explanation: () => "Waiting for this location to check its files.",
+  },
+  offline: { label: "Offline", intent: "warning", explanation: () => null },
 };
+
+function midSentence(label: string): string {
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+export function explainStanding(project: ProjectHere): string | null {
+  const { checkout } = project;
+  return (
+    checkout && STANDING[checkout.standing].explanation({ ...project, checkout })
+  );
+}
+
+/**
+ * When the location last saw and checked the files; empty without reports. A
+ * reported commit already shows the age of the check.
+ */
+export function checkoutAges({ checkout, reported }: ProjectHere, now: Date): string {
+  return [
+    checkout?.discovered_at && `Checkout found ${formatAgo(checkout.discovered_at, now)}.`,
+    !reported && checkout?.reported_at && `Checked ${formatAgo(checkout.reported_at, now)}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Sacrum keeps the figures to itself, but every report renews them. */
+export function explainReport(location: EnrolledLocation, now: Date): string {
+  if (!location.online) return "Not connected, so nothing starts here.";
+  if (!location.last_reported_at) return "No report yet.";
+
+  return `Last report, including free resources, ${formatAgo(location.last_reported_at, now)}.`;
+}
 
 export function locationOfDaemon(
   known: ProjectLocations,
@@ -64,30 +129,39 @@ export function locationOfDaemon(
 export function projectsAt(
   known: ProjectLocations,
   locationId: EnrolledLocation["id"]
-): ProjectHere[] {
+): ProjectGroups {
   const names = new Map(
     known.locations.map((location) => [location.id, location.name])
   );
-
-  return known.projects
-    .map((project) => {
-      const here = project.locations.find(
-        (entry) => entry.location_id === locationId
-      );
-      return {
-        id: project.id,
-        name: project.name,
-        state: here?.state ?? null,
-        reported: here?.reported ?? null,
-        elsewhere: project.locations
-          .filter((entry) => entry.location_id !== locationId)
-          .map((entry) => names.get(entry.location_id) ?? entry.location_id),
-      };
-    })
+  const projects = known.projects
+    .map((project): ProjectHere => ({
+      id: project.id,
+      name: project.name,
+      requiresApproval: project.requires_approval,
+      checkout:
+        project.checkouts.find((entry) => entry.location_id === locationId) ??
+        null,
+      reported:
+        project.locations.find((entry) => entry.location_id === locationId)
+          ?.reported ?? null,
+      elsewhere: project.checkouts
+        .filter((entry) => entry.location_id !== locationId)
+        .map(
+          (entry) =>
+            `${names.get(entry.location_id) ?? entry.location_id} (${midSentence(STANDING[entry.standing].label)})`
+        ),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+  const isBlocked = ({ checkout }: ProjectHere) => checkout?.policy === "denied";
+  return {
+    found: projects.filter((each) => each.checkout && !isBlocked(each)),
+    blocked: projects.filter(isBlocked),
+    absent: projects.filter((each) => !each.checkout),
+  };
 }
 
-/** For example "2/3 ready"; null when no project is enabled there. */
+/** For example "2/3 ready"; null when the location has no project to work on. */
 export function formatProjectReadiness(
   known: ProjectLocations,
   daemonId: Daemon["id"]
@@ -95,13 +169,13 @@ export function formatProjectReadiness(
   const location = locationOfDaemon(known, daemonId);
   if (!location) return null;
 
-  const states = projectsAt(known, location.id).flatMap(
-    ({ state }) => state ?? []
-  );
-  if (states.length === 0) return null;
+  const { found } = projectsAt(known, location.id);
+  if (found.length === 0) return null;
 
-  const ready = states.filter((state) => state === "ready").length;
-  return `${String(ready)}/${String(states.length)} ready`;
+  const ready = found.filter(
+    ({ checkout }) => checkout?.standing === "available"
+  ).length;
+  return `${String(ready)}/${String(found.length)} ready`;
 }
 
 export function projectLocationErrorMessage(
@@ -109,7 +183,7 @@ export function projectLocationErrorMessage(
   message: string
 ): string {
   if (isAmbiguousDaemonError(kind)) {
-    return "Sacrum did not confirm this change. Check the switch and try again.";
+    return "Sacrum did not confirm this change. Check the project's state and try again.";
   }
   return `Not changed. ${daemonActionErrorMessage(kind, message)}`;
 }

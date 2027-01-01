@@ -9,7 +9,6 @@ use super::*;
 use crate::SacrumConfig;
 
 const NOW: &str = "2026-12-31T10:00:00Z";
-const LONG_AGO: &str = "2026-12-31T09:00:00Z";
 
 const MUST_RELEASE: &str = "worktree_decision_required";
 
@@ -111,14 +110,17 @@ struct Sacrum {
     tasks: Vec<TaskState>,
     require_locations: bool,
     require_capabilities: bool,
-    memberships: Vec<Value>,
+    checkouts: Vec<Value>,
+    /// Replaces the decision about a location: its reason and what is unmet.
+    decided: BTreeMap<usize, (Option<&'static str>, Vec<&'static str>)>,
 }
 
 impl Sacrum {
     fn new(tasks: Vec<TaskState>) -> Self {
-        let membership = |index: usize| {
+        let checkout = |index: usize| {
             json!({
-                "location_id": location(index), "enabled": true, "ready": true, "reported_at": NOW,
+                "location_id": location(index), "discovery": "PRESENT", "policy": "ALLOWED",
+                "readiness": "READY", "available": true, "discovered_at": NOW,
             })
         };
         Self {
@@ -126,7 +128,8 @@ impl Sacrum {
             tasks,
             require_locations: false,
             require_capabilities: true,
-            memberships: vec![membership(MAC), membership(LINUX)],
+            checkouts: vec![checkout(MAC), checkout(LINUX)],
+            decided: BTreeMap::new(),
         }
     }
 
@@ -145,9 +148,25 @@ impl Sacrum {
             "project": {
                 "require_locations": self.require_locations,
                 "require_capabilities": self.require_capabilities,
-                "locations": self.memberships,
+                "availability": self.checkouts,
             },
         })
+    }
+
+    /// What `Sacrum.Tasks.Placement.explain/1` answers about the locations that
+    /// a test decided about. It leaves out the others.
+    fn decisions(&self, id: &Value) -> Value {
+        let task = &self.tasks[self.index(id)];
+        let rows: Vec<Value> = self
+            .decided
+            .iter()
+            .filter(|(at, _)| task.owner.is_none_or(|owner| owner == **at))
+            .filter(|(at, _)| task.pin.is_none_or(|pin| pin == **at))
+            .map(|(at, (reason, unmet))| {
+                json!({ "daemon_id": daemon(*at), "reason": reason, "unmet": unmet })
+            })
+            .collect();
+        json!(rows)
     }
 
     fn index(&self, id: &Value) -> usize {
@@ -169,6 +188,7 @@ impl Sacrum {
         let mut data = Map::from_iter([("daemons".to_string(), json!(self.hosts))]);
         for (name, id) in variables.as_object().unwrap() {
             data.insert(name.replace("id", "task"), self.task(id));
+            data.insert(name.replace("id", "decisions"), self.decisions(id));
         }
         json!({ "data": data })
     }
@@ -453,18 +473,38 @@ async fn an_assigned_workspace_keeps_an_automatic_task_where_it_is() {
 #[tokio::test]
 async fn each_obstacle_is_named() {
     type Prepare = fn(&mut Sacrum);
-    let cases: [(Prepare, Vec<Obstacle>); 10] = [
+    let cases: [(Prepare, Vec<Obstacle>); 14] = [
         (|_| {}, vec![]),
         (
-            |sacrum| sacrum.memberships[MAC]["enabled"] = json!(false),
+            |sacrum| sacrum.checkouts[MAC]["policy"] = json!("DENIED"),
             vec![Obstacle::ProjectDisabled],
         ),
         (
-            |sacrum| sacrum.memberships[MAC]["ready"] = json!(false),
+            |sacrum| sacrum.checkouts[MAC]["policy"] = json!("UNDECIDED"),
+            vec![Obstacle::ProjectUndecided],
+        ),
+        (
+            |sacrum| sacrum.checkouts[MAC]["discovery"] = json!("ABSENT"),
+            vec![Obstacle::CheckoutMissing],
+        ),
+        (
+            |sacrum| sacrum.checkouts.clear(),
+            vec![Obstacle::CheckoutMissing],
+        ),
+        (
+            |sacrum| {
+                sacrum.tasks[0].requirements = ["memory_mib:8192", "cpu_cores:0", "tool:xcode"]
+                    .map(Into::into)
+                    .into();
+            },
+            vec![missing("cpu_cores:0")],
+        ),
+        (
+            |sacrum| sacrum.checkouts[MAC]["readiness"] = json!("NOT_READY"),
             vec![Obstacle::CheckoutNotReady],
         ),
         (
-            |sacrum| sacrum.memberships[MAC]["reported_at"] = json!(LONG_AGO),
+            |sacrum| sacrum.checkouts[MAC]["readiness"] = json!("STALE"),
             vec![Obstacle::CheckoutNotReady],
         ),
         (
@@ -492,7 +532,7 @@ async fn each_obstacle_is_named() {
         (
             |sacrum| {
                 sacrum.require_capabilities = false;
-                sacrum.memberships.clear();
+                sacrum.checkouts.clear();
                 sacrum.hosts[MAC]["health"] = json!("degraded");
             },
             vec![],
@@ -577,4 +617,123 @@ async fn a_sacrum_without_placement_is_named_as_such() {
         client(&server).task_placements(&[task_id(0)]).await,
         Err(DaemonServiceError::LocationsUnsupported)
     ));
+}
+
+/// Sacrum's answer about a location stands, whatever the last reports suggest.
+#[hegel::test(test_cases = 200)]
+fn a_location_is_eligible_exactly_when_sacrum_has_no_reason_against_it(tc: TestCase) {
+    let reasons = [
+        None,
+        Some("daemon_unavailable"),
+        Some("checkout_not_ready"),
+        Some("location_offline"),
+        Some("location_draining"),
+        Some("missing_capability"),
+        Some("location_degraded"),
+        Some("location_saturated"),
+        Some("resources_unknown"),
+        Some("insufficient_resources"),
+        Some("a_reason_of_tomorrow"),
+    ];
+    let mut sacrum = Sacrum::new(vec![TaskState {
+        requirements: vec!["tool:xcode".into(), "memory_mib:8192".into()],
+        ..Default::default()
+    }]);
+    let mut expected = Vec::new();
+    for at in [MAC, LINUX] {
+        let reason = tc.draw(gs::sampled_from(reasons.to_vec()));
+        let online = tc.draw(gs::booleans());
+        let policy = tc.draw(gs::sampled_from(vec!["UNDECIDED", "ALLOWED", "DENIED"]));
+
+        sacrum.decided.insert(at, (reason, vec![]));
+        sacrum.checkouts[at]["policy"] = json!(policy);
+        if !online {
+            sacrum.hosts[at]["connection_status"] = json!("offline");
+        }
+        if reason.is_none() && online {
+            expected.push(location(at));
+        }
+    }
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let placement = runtime.block_on(placement(sacrum));
+
+    assert_eq!(eligible(&placement), expected);
+}
+
+#[tokio::test]
+async fn each_reason_of_sacrum_is_told_with_what_it_is_about() {
+    let resources = || vec!["memory_mib".to_string()];
+    let cases = [
+        ("daemon_unavailable", vec![], vec![Obstacle::Offline]),
+        ("location_offline", vec![], vec![Obstacle::Offline]),
+        (
+            "checkout_not_ready",
+            vec![],
+            vec![Obstacle::CheckoutNotReady],
+        ),
+        ("location_draining", vec![], vec![Obstacle::Draining]),
+        (
+            "missing_capability",
+            vec!["tool:xcode", "os:macos"],
+            vec![missing("tool:xcode"), missing("os:macos")],
+        ),
+        ("missing_capability", vec![], vec![Obstacle::Degraded]),
+        ("location_degraded", vec![], vec![Obstacle::Degraded]),
+        ("location_saturated", vec![], vec![Obstacle::Saturated]),
+        (
+            "resources_unknown",
+            vec!["memory_mib"],
+            vec![Obstacle::ResourcesUnknown {
+                resources: resources(),
+            }],
+        ),
+        (
+            "insufficient_resources",
+            vec!["memory_mib"],
+            vec![Obstacle::InsufficientResources {
+                resources: resources(),
+            }],
+        ),
+        (
+            "a_reason_of_tomorrow",
+            vec![],
+            vec![Obstacle::Other {
+                reason: "a_reason_of_tomorrow".into(),
+            }],
+        ),
+    ];
+
+    for (reason, unmet, expected) in cases {
+        let mut sacrum = Sacrum::new(vec![TaskState::default()]);
+        sacrum.decided.insert(MAC, (Some(reason), unmet));
+
+        let placement = placement(sacrum).await;
+
+        assert_eq!(placement.candidates[MAC].obstacles, expected, "{reason}");
+        assert!(placement.candidates[LINUX].obstacles.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_checkout_that_is_not_ready_is_explained_by_what_the_owner_can_do() {
+    for (reason, before) in [
+        ("checkout_not_ready", vec![]),
+        ("daemon_unavailable", vec![Obstacle::Offline]),
+    ] {
+        for (field, value, obstacle) in [
+            ("policy", "DENIED", Obstacle::ProjectDisabled),
+            ("policy", "UNDECIDED", Obstacle::ProjectUndecided),
+            ("discovery", "ABSENT", Obstacle::CheckoutMissing),
+        ] {
+            let mut sacrum = Sacrum::new(vec![TaskState::default()]);
+            sacrum.decided.insert(MAC, (Some(reason), vec![]));
+            sacrum.checkouts[MAC][field] = json!(value);
+
+            let placement = placement(sacrum).await;
+
+            let expected: Vec<_> = before.iter().cloned().chain([obstacle]).collect();
+            assert_eq!(placement.candidates[MAC].obstacles, expected);
+        }
+    }
 }

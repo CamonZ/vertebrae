@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Availability, Daemon, DaemonEnrollmentMetadata, ProjectLocations } from "../bindings";
+import type { Daemon, DaemonEnrollmentMetadata, LocatedProject, ProjectLocations, Standing } from "../bindings";
 
 const m = vi.hoisted(() => ({
   fleet: vi.fn(),
@@ -51,13 +51,16 @@ const mkDetail = (data: Daemon | null) => ({
 });
 
 const mkProjectLocations = () => {
-  const locations: ProjectLocations["locations"] = [{ id: "here", daemon_id: active.id, name: active.id }];
-  const at = (state: Availability) => [{ location_id: "here", state, reported: null }];
-  const projects: ProjectLocations["projects"] = [
-    { id: "p1", name: "Alpha", slug: "alpha", locations: at("ready") },
-    { id: "p2", name: "Beta", slug: "beta", locations: at("failed") },
-    { id: "p3", name: "Gamma", slug: "gamma", locations: [] },
+  const locations: ProjectLocations["locations"] = [
+    { id: "here", daemon_id: active.id, name: active.id, online: true, last_reported_at: null },
   ];
+  const project = (id: string, name: string, standing: Standing | null): LocatedProject => ({
+    id, name, slug: id, locations: [], requires_approval: true,
+    checkouts: standing
+      ? [{ location_id: "here", standing, policy: "allowed", discovered_at: null, reported_at: null }]
+      : [],
+  });
+  const projects = [project("p1", "Alpha", "available"), project("p2", "Beta", "checkout_unusable"), project("p3", "Gamma", null)];
   return { data: { locations, projects }, isLoading: false, isRefreshing: false, error: null, errorKind: null, connectionId: "identity-a", refetch: vi.fn() };
 };
 
@@ -70,8 +73,9 @@ describe("DaemonsPage", () => {
 
     await user.click(screen.getByTestId("daemon-row-active-1"));
     const section = within(screen.getByTestId("daemon-projects"));
-    expect(section.getAllByRole("switch").map((control) => control.getAttribute("aria-label"))).toEqual([
-      "Alpha at active-1", "Beta at active-1", "Gamma at active-1",
+    await user.click(section.getByRole("button", { name: /No checkout reported/ }));
+    expect(section.getAllByRole("button", { name: / at active-1$/ }).map((control) => control.getAttribute("aria-label"))).toEqual([
+      "Block Alpha at active-1", "Block Beta at active-1", "Allow Gamma at active-1",
     ]);
 
     await user.click(screen.getByTestId("daemon-row-pending-1"));

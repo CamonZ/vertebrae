@@ -37,6 +37,8 @@ fn listed(states: &States, peers: &[usize]) -> ProjectLocations {
                 id: location(peer),
                 daemon_id: daemon(peer),
                 name: format!("peer {peer}"),
+                online: true,
+                last_reported_at: None,
             })
             .collect(),
         projects: (0..PROJECTS)
@@ -56,6 +58,8 @@ fn listed(states: &States, peers: &[usize]) -> ProjectLocations {
                         })
                     })
                     .collect(),
+                requires_approval: true,
+                checkouts: Vec::new(),
             })
             .collect(),
     }

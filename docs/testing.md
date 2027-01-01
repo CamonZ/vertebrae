@@ -190,6 +190,12 @@ project registry checks the association of four projects against a rule written 
 pair, `discovery/tests.rs` in the daemon the scan, and `project_locations.rs` two real
 daemons over generated changes to checkouts, origins, registrations and policies.
 
+What a discovery means for new work is a pure rule with 144 inputs, so no model is
+needed. `project_locations/tests.rs` in the Sacrum client checks each of them against
+Sacrum's admission rule, and that a rule which treats finding as allowing fails. The same
+file and `DaemonProjects.test.tsx` run generated discoveries, lost checkouts, reconnects
+and decisions, and check that only the owner's own change allows a project.
+
 Remaining risks:
 
 - Production code still launches files it wrote, such as staged binaries. Only

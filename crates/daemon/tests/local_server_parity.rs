@@ -1513,6 +1513,11 @@ async fn project_locations_are_listed_and_changed_on_the_expected_connection_onl
                     "location_id": LOCATION, "enabled": true, "ready": false,
                     "revision": null, "reported_at": "2026-12-31T10:00:00Z",
                 }],
+                "require_locations": true, "require_capabilities": false,
+                "availability": [{
+                    "location_id": LOCATION, "discovery": "PRESENT", "policy": "ALLOWED",
+                    "readiness": "NOT_READY", "available": false, "discovered_at": "2026-12-31T09:59:00Z",
+                }],
             }],
         }})))
         .mount(&sacrum)
@@ -1556,11 +1561,17 @@ async fn project_locations_are_listed_and_changed_on_the_expected_connection_onl
         json!({
             "locations": [{
                 "id": LOCATION, "daemon_id": "44444444-4444-4444-8444-444444444444",
-                "name": "studio",
+                "name": "studio", "online": true, "last_reported_at": "2026-12-31T10:00:00Z",
             }],
             "projects": [{
                 "id": PROJECT, "name": "Alpha", "slug": "alpha",
                 "locations": [{ "location_id": LOCATION, "state": "failed", "reported": null }],
+                "requires_approval": true,
+                "checkouts": [{
+                    "location_id": LOCATION, "standing": "checkout_unusable", "policy": "allowed",
+                    "discovered_at": "2026-12-31T09:59:00Z",
+                    "reported_at": "2026-12-31T10:00:00Z",
+                }],
             }],
         })
     );
@@ -1600,9 +1611,14 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
                 "workspace": { "daemon_id": DAEMON, "worktree_path": "/work/one" },
                 "run_controls": { "active_run": null }, "current_step": null,
                 "project": {
-                    "require_locations": false, "require_capabilities": true, "locations": [],
+                    "require_locations": false, "require_capabilities": true,
+                    "availability": [{
+                        "location_id": LOCATION, "discovery": "PRESENT", "policy": "DENIED",
+                        "readiness": "UNKNOWN", "available": false, "discovered_at": "2026-12-31T09:59:00Z",
+                    }],
                 },
             },
+            "decisions0": [{ "daemon_id": DAEMON, "reason": "daemon_unavailable", "unmet": [] }],
         }})))
         .mount(&sacrum)
         .await;
@@ -1668,6 +1684,7 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
                     "has_active_run": false,
                     "candidates": [{
                         "location_id": LOCATION, "name": "studio", "considered": true,
+                        "last_reported_at": null,
                         "obstacles": [{ "kind": "offline" }, { "kind": "project_disabled" }],
                     }],
                 }],

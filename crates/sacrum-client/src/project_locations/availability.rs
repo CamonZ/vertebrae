@@ -6,7 +6,7 @@ use serde_json::json;
 use uuid::Uuid;
 use vertebrae_core::ProjectId;
 
-use super::DaemonRow;
+use super::{DaemonRow, Standing};
 use crate::GraphqlClient;
 use crate::client::with_fragments;
 use crate::daemon_service::{
@@ -24,12 +24,17 @@ pub enum CheckoutDiscovery {
     Absent,
 }
 
-/// What the owner decided about running the project at the location.
+/// What the owner decided about running the project at the location. Clients
+/// read it in lower case from the local server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "snake_case", deserialize = "SCREAMING_SNAKE_CASE"))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CheckoutPolicy {
+    #[serde(alias = "UNDECIDED")]
     Undecided,
+    #[serde(alias = "ALLOWED")]
     Allowed,
+    #[serde(alias = "DENIED")]
     Denied,
 }
 
@@ -55,7 +60,27 @@ pub struct CheckoutFacts {
     pub discovered_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Deserialize)]
+impl CheckoutFacts {
+    /// What the user can act on comes before the connection, which hides none
+    /// of it.
+    pub(crate) fn standing(&self, online: bool, requires_approval: bool) -> Standing {
+        match (self.policy, self.discovery) {
+            (CheckoutPolicy::Denied, _) => Standing::Blocked,
+            (_, CheckoutDiscovery::Absent) => Standing::NoCheckout,
+            (CheckoutPolicy::Undecided, _) if requires_approval => Standing::NeedsApproval,
+            _ if !online => Standing::Offline,
+            // Sacrum only asks for reports where the owner allowed the project.
+            (CheckoutPolicy::Undecided, _) => Standing::Available,
+            (CheckoutPolicy::Allowed, _) => match self.readiness {
+                CheckoutReadiness::Ready => Standing::Available,
+                CheckoutReadiness::NotReady => Standing::CheckoutUnusable,
+                CheckoutReadiness::Unknown | CheckoutReadiness::Stale => Standing::AwaitingReport,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Deserialize)]
 pub(crate) struct CheckoutRow {
     location_id: Uuid,
     #[serde(flatten)]

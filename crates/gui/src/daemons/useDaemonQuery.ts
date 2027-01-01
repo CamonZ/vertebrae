@@ -50,6 +50,11 @@ export function useDaemonQuery<
     enabled: identity !== null && (options.enabled ?? true),
     refetchInterval: (query) =>
       options.refetchInterval?.(daemonErrorKind(query.state.error)) ?? false,
+    // Polling rests while the view is closed or hidden, so catch up on return.
+    ...(options.refetchInterval && {
+      refetchOnMount: "always",
+      refetchOnWindowFocus: "always",
+    }),
     ...(options.gcTime === undefined ? {} : { gcTime: options.gcTime }),
     placeholderData: (previous, previousQuery) =>
       options.keepPrevious &&

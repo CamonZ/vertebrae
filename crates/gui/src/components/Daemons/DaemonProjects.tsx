@@ -1,113 +1,92 @@
+import { useState } from "react";
 import type {
   Daemon,
   EnrolledLocation,
   ProjectLocations,
-  ReportedRevision,
   TargetObservation,
 } from "../../bindings";
 import { daemonErrorKind } from "../../daemons/errors";
 import {
-  AVAILABILITY,
+  NO_CLONING,
+  STANDING,
+  checkoutAges,
+  explainReport,
+  explainStanding,
   locationOfDaemon,
   projectLocationErrorMessage,
   projectsAt,
+  type ProjectGroups,
   type ProjectHere,
 } from "../../daemons/projectLocations";
-import {
-  describeFreshness,
-  reportedRevisions,
-  shortRevision,
-} from "../../daemons/revisionFreshness";
+import { reportedRevisions } from "../../daemons/revisionFreshness";
 import type { DaemonReadResult } from "../../daemons/useDaemonQuery";
 import { useSetProjectLocation } from "../../hooks/useProjectLocations";
 import { useRevisionFreshness } from "../../hooks/useRevisionFreshness";
 import { useNow } from "../../hooks/useWorktreePr";
 import { errorMessage } from "../../query";
-import { formatAgo } from "../../utils/formatRelative";
 import { Badge } from "../atoms/Badge";
 import { Button } from "../atoms/Button";
-import { Toggle } from "../Toggle";
+import { RevisionFreshness } from "./RevisionFreshness";
 
 const AGE_REFRESH_MS = 15_000;
 
-function Commit({
-  revision,
-  label,
-  at,
-  now,
-}: {
-  revision: string;
-  label: string;
-  at: string;
-  now: number;
-}) {
-  return (
-    <span>
-      <code title={revision}>{shortRevision(revision)}</code> {label}{" "}
-      <time dateTime={at} title={new Date(at).toLocaleString()}>
-        {formatAgo(at, new Date(now))}
-      </time>
-    </span>
-  );
+function ProjectState({ project, changingTo }: { project: ProjectHere; changingTo: boolean | null }) {
+  if (changingTo !== null) return <Badge>{changingTo ? "Allowing…" : "Blocking…"}</Badge>;
+  if (!project.checkout) return null;
+
+  const { label, intent } = STANDING[project.checkout.standing];
+  return <Badge intent={intent} dot>{label}</Badge>;
 }
 
-/** How current the commit is, whether or not the location is ready. */
-function Freshness({
-  reported,
-  isOffline,
+function ProjectNotes({
+  project,
   target,
+  isOffline,
   now,
 }: {
-  reported: ReportedRevision;
-  isOffline: boolean;
+  project: ProjectHere;
   target: TargetObservation | null;
-  now: number;
+  isOffline: boolean;
+  now: Date;
 }) {
+  const explanation = explainStanding(project);
+  const facts = [
+    checkoutAges(project, now),
+    project.elsewhere.length > 0 && `Also at ${project.elsewhere.join(", ")}.`,
+  ].filter(Boolean);
+
   return (
-    <div className="daemon-project-note daemon-project-freshness">
-      <p>
-        {isOffline && "Last known commit: "}
-        {describeFreshness(target, reported.revision)}
-      </p>
-      <p className="daemon-project-commits">
-        <Commit
-          revision={reported.revision}
-          label="reported"
-          at={reported.at}
+    <>
+      {project.reported && (
+        <RevisionFreshness
+          reported={project.reported}
+          isOffline={isOffline}
+          target={target}
           now={now}
         />
-        {target?.state === "fetched" && (
-          <Commit
-            revision={target.revision}
-            label={`on ${target.branch}, fetched`}
-            at={target.fetched_at}
-            now={now}
-          />
-        )}
-      </p>
-    </div>
+      )}
+      {explanation && <p className="daemon-project-note">{explanation}</p>}
+      {facts.length > 0 && <p className="daemon-project-note">{facts.join(" ")}</p>}
+    </>
   );
 }
 
 function ProjectRow({
   project,
   target,
-  now,
   location,
   connectionId,
+  now,
 }: {
   project: ProjectHere;
   target: TargetObservation | null;
-  now: number;
   location: EnrolledLocation;
   connectionId: string;
+  now: Date;
 }) {
   const change = useSetProjectLocation(connectionId, project.id, location.id);
-  const availability = project.state && AVAILABILITY[project.state];
-  const notes = [
-    availability?.explanation,
-    project.elsewhere.length > 0 && `Also at ${project.elsewhere.join(", ")}.`,
-  ].filter(Boolean);
+  const allows = project.checkout?.policy !== "allowed";
+  const action = allows ? "Allow" : "Block";
 
   return (
     <li className="daemon-project" data-testid={`daemon-project-${project.id}`}>
@@ -115,34 +94,25 @@ function ProjectRow({
         {project.name}
       </span>
       <span className="daemon-project-state" role="status">
-        {change.isPending ? (
-          <Badge>{change.variables ? "Enabling…" : "Disabling…"}</Badge>
-        ) : (
-          availability && (
-            <Badge intent={availability.intent} dot>
-              {availability.label}
-            </Badge>
-          )
-        )}
+        <ProjectState project={project} changingTo={change.isPending ? change.variables : null} />
       </span>
-      <Toggle
-        checked={project.state !== null}
-        label={`${project.name} at ${location.name}`}
-        onChange={(enabled) => {
-          if (!change.isPending) change.mutate(enabled);
+      <Button
+        size="sm"
+        variant={project.checkout?.standing === "needs_approval" ? "secondary" : "ghost"}
+        aria-label={`${action} ${project.name} at ${location.name}`}
+        aria-disabled={change.isPending}
+        onClick={() => {
+          if (!change.isPending) change.mutate(allows);
         }}
+      >
+        {action}
+      </Button>
+      <ProjectNotes
+        project={project}
+        target={target}
+        isOffline={!location.online}
+        now={now}
       />
-      {project.reported && (
-        <Freshness
-          reported={project.reported}
-          isOffline={project.state === "offline"}
-          target={target}
-          now={now}
-        />
-      )}
-      {notes.length > 0 && (
-        <p className="daemon-project-note">{notes.join(" ")}</p>
-      )}
       {change.error && (
         <p className="daemon-project-note daemon-project-error" role="alert">
           {projectLocationErrorMessage(
@@ -152,6 +122,84 @@ function ProjectRow({
         </p>
       )}
     </li>
+  );
+}
+
+/**
+ * One list for all groups, so that a project keeps its row, and the keyboard
+ * its place, when a change moves it to another group.
+ */
+function ProjectGroupList({
+  groups,
+  location,
+  connectionId,
+}: {
+  groups: ProjectGroups;
+  location: EnrolledLocation;
+  connectionId: string;
+}) {
+  const [showsAbsent, setShowsAbsent] = useState(false);
+  const now = new Date(useNow(AGE_REFRESH_MS));
+  const { found, blocked, absent } = groups;
+  // Only an allowed project has a reported commit, and those are never blocked.
+  const targetOf = useRevisionFreshness(connectionId, reportedRevisions(found));
+
+  const rows = (projects: readonly ProjectHere[]) =>
+    projects.map((project) => (
+      <ProjectRow
+        key={project.id}
+        project={project}
+        target={targetOf(project.id)}
+        location={location}
+        connectionId={connectionId}
+        now={now}
+      />
+    ));
+
+  return (
+    <>
+      <p className="daemon-projects-hint">{explainReport(location, now)}</p>
+      <ul className="daemon-project-list">
+        {[
+          ...rows(found),
+          found.length === 0 && (
+            <li key="none-found" className="daemon-project-note">
+              No project has been found at this location yet.
+            </li>
+          ),
+          blocked.length > 0 && (
+            <li key="blocked" className="daemon-project-group">
+              <h3>Blocked by you</h3>
+            </li>
+          ),
+          ...rows(blocked),
+          absent.length > 0 && (
+            <li key="absent" className="daemon-project-group">
+              <h3>
+                <button
+                  type="button"
+                  className="daemon-group-head"
+                  aria-expanded={showsAbsent}
+                  onClick={() => { setShowsAbsent(!showsAbsent); }}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className="daemon-group-chev" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                  No checkout reported
+                  <span className="daemon-group-count">{absent.length}</span>
+                </button>
+              </h3>
+              {showsAbsent && <p className="daemon-project-note">{NO_CLONING}</p>}
+            </li>
+          ),
+          ...rows(showsAbsent ? absent : []),
+        ]}
+      </ul>
+      <p className="daemon-projects-hint">
+        Blocking a project stops new work here where the project only runs at
+        allowed locations. Its files stay on the machine.
+      </p>
+    </>
   );
 }
 
@@ -165,18 +213,11 @@ function ProjectList({
   connectionId: string;
 }) {
   const location = locationOfDaemon(known, daemonId);
-  const projects = location ? projectsAt(known, location.id) : [];
-  const targetOf = useRevisionFreshness(
-    connectionId,
-    reportedRevisions(projects)
-  );
-  const now = useNow(AGE_REFRESH_MS);
-
   if (!location) {
     return (
       <p className="daemon-projects-hint">
         This daemon has no location yet. Update Vertebrae on its machine to
-        choose projects here.
+        see its projects here.
       </p>
     );
   }
@@ -187,27 +228,16 @@ function ProjectList({
   }
 
   return (
-    <>
-      <ul className="daemon-project-list">
-        {projects.map((project) => (
-          <ProjectRow
-            key={`${location.id}/${project.id}`}
-            project={project}
-            target={targetOf(project.id)}
-            now={now}
-            location={location}
-            connectionId={connectionId}
-          />
-        ))}
-      </ul>
-      <p className="daemon-projects-hint">
-        Disabling a project stops new work here. Its files stay on the machine.
-      </p>
-    </>
+    <ProjectGroupList
+      key={location.id}
+      groups={projectsAt(known, location.id)}
+      location={location}
+      connectionId={connectionId}
+    />
   );
 }
 
-/** The projects of the account, and which of them this daemon's location has. */
+/** The projects that this daemon's location has, and why work can or cannot start there. */
 export function DaemonProjects({
   daemon,
   read,
@@ -230,7 +260,7 @@ export function DaemonProjects({
       {read.errorKind === "locations_unsupported" && (
         <p className="daemon-projects-hint">
           This Sacrum does not support project locations yet. Update it to
-          choose projects here.
+          see its projects here.
         </p>
       )}
       {read.error && read.errorKind !== "locations_unsupported" && (

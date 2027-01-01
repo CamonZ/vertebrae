@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use hegel::{TestCase, generators as gs};
@@ -37,6 +37,9 @@ struct Sacrum {
     projects: usize,
     daemons: Vec<Value>,
     rows: BTreeMap<Pair, Value>,
+    /// What each location's complete inventory listed.
+    found: BTreeSet<Pair>,
+    requires_locations: bool,
 }
 
 impl Sacrum {
@@ -57,6 +60,8 @@ impl Sacrum {
             projects,
             daemons,
             rows: BTreeMap::new(),
+            found: BTreeSet::new(),
+            requires_locations: true,
         }
     }
 
@@ -73,11 +78,46 @@ impl Sacrum {
                     "id": project(index),
                     "name": format!("Project {index}"),
                     "slug": format!("project-{index}"),
+                    "require_locations": self.requires_locations,
+                    "require_capabilities": false,
                     "locations": rows,
+                    "availability": self.availability(index),
                 })
             })
             .collect();
         json!({ "data": { "daemons": self.daemons, "projects": projects } })
+    }
+
+    /// As `Sacrum.Repo.ProjectLocations.availability/2` describes it.
+    fn availability(&self, project: usize) -> Vec<Value> {
+        (0..self.daemons.len())
+            .filter_map(|at| {
+                let row = self.rows.get(&(at, project));
+                let found = self.found.contains(&(at, project));
+                if row.is_none() && !found {
+                    return None;
+                }
+
+                let policy = match row.map(|row| row["enabled"] == json!(true)) {
+                    None => "UNDECIDED",
+                    Some(true) => "ALLOWED",
+                    Some(false) => "DENIED",
+                };
+                let readiness = match row.and_then(|row| row["ready"].as_bool()) {
+                    None => "UNKNOWN",
+                    Some(true) => "READY",
+                    Some(false) => "NOT_READY",
+                };
+                Some(json!({
+                    "location_id": location(at),
+                    "discovery": if found { "PRESENT" } else { "ABSENT" },
+                    "policy": policy,
+                    "readiness": readiness,
+                    "available": found && readiness == "READY",
+                    "discovered_at": found.then_some("2026-12-31T09:59:00Z"),
+                }))
+            })
+            .collect()
     }
 
     fn set(&mut self, variables: &Value) -> Value {
@@ -293,7 +333,12 @@ async fn only_active_daemons_with_a_location_are_offered() {
 
 #[tokio::test]
 async fn a_sacrum_without_project_locations_is_named_as_such() {
-    for field in ["location_id", "locations", "setProjectLocation"] {
+    for field in [
+        "location_id",
+        "locations",
+        "availability",
+        "setProjectLocation",
+    ] {
         let message = format!("Cannot query field \"{field}\" on type \"T\".");
         let server = answering(json!({ "errors": [{ "message": message }] })).await;
         let client = client(&server);
@@ -327,4 +372,142 @@ async fn a_lost_answer_to_a_change_is_not_reported_as_a_refusal() {
         result,
         Err(DaemonServiceError::AmbiguousTransport(_))
     ));
+}
+
+type Rule = fn(&CheckoutFacts, bool, bool) -> Standing;
+
+/// Every combination of facts for which `rule` contradicts Sacrum's admission
+/// rules (`docs/daemon-lifecycle.md`, "Checkout inventories") or hides what the
+/// owner decided.
+fn contradictions(rule: Rule) -> Vec<String> {
+    let mut contradictions = Vec::new();
+    for discovery in [
+        CheckoutDiscovery::Unknown,
+        CheckoutDiscovery::Present,
+        CheckoutDiscovery::Absent,
+    ] {
+        for policy in [
+            CheckoutPolicy::Undecided,
+            CheckoutPolicy::Allowed,
+            CheckoutPolicy::Denied,
+        ] {
+            for readiness in [
+                CheckoutReadiness::Unknown,
+                CheckoutReadiness::Stale,
+                CheckoutReadiness::NotReady,
+                CheckoutReadiness::Ready,
+            ] {
+                for (online, requires_approval) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
+                    let sacrum_available = policy == CheckoutPolicy::Allowed
+                        && readiness == CheckoutReadiness::Ready
+                        && discovery != CheckoutDiscovery::Absent;
+                    let facts = CheckoutFacts {
+                        discovery,
+                        policy,
+                        readiness,
+                        available: sacrum_available,
+                        discovered_at: None,
+                    };
+                    let standing = rule(&facts, online, requires_approval);
+
+                    let available = standing == Standing::Available;
+                    let holds = [
+                        !requires_approval || available == (sacrum_available && online),
+                        !available || online,
+                        (standing == Standing::Blocked) == (policy == CheckoutPolicy::Denied),
+                        standing != Standing::NeedsApproval
+                            || (requires_approval && policy == CheckoutPolicy::Undecided),
+                        standing != Standing::NoCheckout || discovery == CheckoutDiscovery::Absent,
+                    ];
+                    if holds.contains(&false) {
+                        contradictions.push(format!(
+                            "{discovery:?} {policy:?} {readiness:?} online={online} \
+                             requires_approval={requires_approval}: {standing:?} {holds:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    contradictions
+}
+
+/// The facts have 144 combinations, so checking each of them is a proof.
+#[test]
+fn a_standing_never_promises_more_than_sacrum_admits() {
+    let none: [String; 0] = [];
+    assert_eq!(contradictions(CheckoutFacts::standing), none);
+
+    let finding_is_allowing: Rule = |facts, online, requires_approval| match facts.policy {
+        CheckoutPolicy::Undecided if online => Standing::Available,
+        _ => facts.standing(online, requires_approval),
+    };
+    assert!(!contradictions(finding_is_allowing).is_empty());
+}
+
+/// One project at two locations and two projects at one, through discovery,
+/// decisions, lost checkouts and reconnects. Nothing but the owner's own change
+/// ever allows a project.
+#[hegel::test(test_cases = 100)]
+fn only_the_owner_allows_a_project(tc: TestCase) {
+    let mut sacrum = Sacrum::new(2, 2);
+    sacrum.requires_locations = tc.draw(gs::booleans());
+    let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+    let history: Vec<(Pair, usize)> = (0..steps)
+        .map(|_| {
+            let at = tc.draw(gs::integers::<usize>().max_value(1));
+            let of = tc.draw(gs::integers::<usize>().max_value(1));
+            ((at, of), tc.draw(gs::integers::<usize>().max_value(5)))
+        })
+        .collect();
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (server, sacrum) = serve(sacrum).await;
+        let client = client(&server);
+        let mut decisions = BTreeMap::new();
+
+        for (pair, action) in history {
+            let (at, of) = pair;
+            match action {
+                0 | 1 => {
+                    let allow = action == 0;
+                    client
+                        .set_project_location(project(of), location(at), allow)
+                        .await
+                        .unwrap();
+                    decisions.insert(pair, allow);
+                }
+                2 => _ = sacrum.lock().unwrap().found.insert(pair),
+                3 => _ = sacrum.lock().unwrap().found.remove(&pair),
+                4 | 5 => {
+                    let status = if action == 4 { "offline" } else { "online" };
+                    sacrum.lock().unwrap().daemons[at]["connection_status"] = json!(status);
+                }
+                _ => unreachable!(),
+            }
+
+            let listed = client.list_project_locations().await.unwrap();
+            for (of, project) in listed.projects.iter().enumerate() {
+                for checkout in &project.checkouts {
+                    let at = (0..2)
+                        .find(|at| location(*at) == checkout.location_id)
+                        .unwrap();
+                    let expected = match decisions.get(&(at, of)) {
+                        None => CheckoutPolicy::Undecided,
+                        Some(true) => CheckoutPolicy::Allowed,
+                        Some(false) => CheckoutPolicy::Denied,
+                    };
+                    assert_eq!(checkout.policy, expected);
+
+                    let found = sacrum.lock().unwrap().found.contains(&(at, of));
+                    assert_eq!(checkout.discovered_at.is_some(), found);
+                    if project.requires_approval && expected != CheckoutPolicy::Allowed {
+                        assert_ne!(checkout.standing, Standing::Available);
+                    }
+                }
+            }
+        }
+    });
 }

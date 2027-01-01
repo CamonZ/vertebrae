@@ -277,7 +277,7 @@ impl World {
                 "daemon_id": daemon(at), "worktree_path": null,
             })),
             "run_controls": null, "current_step": null,
-            "project": settings, "checkouts": settings,
+            "project": settings,
         });
         json!({ "data": {
             "daemons": daemons, "projects": [settings],

@@ -1,13 +1,15 @@
 //! Where tasks are asked to run, where they are, and what stands in the way.
 //!
-//! Sacrum decides where a run goes. [`TaskPlacement`] applies the same rules to
-//! what the locations last reported, so that a task which cannot start is seen
-//! before it is run. Free capacity is only known to Sacrum, so a
-//! [`PlacementExplanation`] adds Sacrum's own decision about each location.
+//! Sacrum decides where a run goes, and says why a location would not do. For
+//! locations it leaves out of its answer, such as all but the pinned one,
+//! [`TaskPlacement`] applies the same rules to what they last reported. Free
+//! capacity is only known to Sacrum. A [`PlacementExplanation`] adds each
+//! decision as Sacrum made it.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+use chrono::{DateTime, Utc};
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -21,8 +23,12 @@ use crate::daemon_service::{
     DaemonServiceError, DaemonStatus, DaemonTransport, lacks_field, map_client_error,
 };
 use crate::error::SacrumClientError;
-use crate::project_locations::{Availability, DaemonRow, MembershipRow};
-use crate::queries::task_placement::{PLACE_TASK, PLACEMENT_HOSTS, TASK_PLACEMENT_FIELDS};
+use crate::project_locations::{CheckoutRow, DaemonRow, Standing};
+use crate::queries::project_locations::CHECKOUT_FIELDS;
+use crate::queries::task_placement::{
+    PLACE_TASK, PLACEMENT_DECISION_FIELDS, PLACEMENT_HOSTS, TASK_PLACEMENT_FIELDS,
+};
+use crate::resources::PlacementRequest;
 
 /// How many tasks of one bulk change are sent at a time.
 const CONCURRENT_CHANGES: usize = 8;
@@ -44,8 +50,12 @@ pub enum RequestedPlacement {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Obstacle {
     Offline,
-    /// The task's project is not enabled there.
+    /// The owner blocked the task's project there.
     ProjectDisabled,
+    /// A checkout was found there, but the owner has not allowed the project.
+    ProjectUndecided,
+    /// The location has no checkout of the project.
+    CheckoutMissing,
     /// The location has not reported a usable checkout lately.
     CheckoutNotReady,
     /// The location takes no new work.
@@ -55,6 +65,20 @@ pub enum Obstacle {
     },
     /// The location reports that something it offers is broken.
     Degraded,
+    /// Every slot of the location is taken.
+    Saturated,
+    /// The location has not reported lately how much of these it has.
+    ResourcesUnknown {
+        resources: Vec<String>,
+    },
+    /// Too little of these is free.
+    InsufficientResources {
+        resources: Vec<String>,
+    },
+    /// A reason of Sacrum that this version does not know.
+    Other {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +92,8 @@ pub struct LocationCandidate {
     /// rules out every other location, and a project that works with locations
     /// rules out daemons without one.
     pub considered: bool,
+    /// When Sacrum last heard from the location, resources included.
+    pub last_reported_at: Option<DateTime<Utc>>,
     /// Empty when the task could start here.
     pub obstacles: Vec<Obstacle>,
 }
@@ -200,11 +226,11 @@ struct StepRow {
 struct ProjectRow {
     require_locations: bool,
     require_capabilities: bool,
-    locations: Vec<MembershipRow>,
+    availability: Vec<CheckoutRow>,
 }
 
 impl ProjectRow {
-    fn works_with_locations(&self) -> bool {
+    fn requires_approval(&self) -> bool {
         self.require_locations || self.require_capabilities
     }
 }
@@ -222,33 +248,96 @@ impl StepRow {
 }
 
 impl HostRow {
+    fn obstacles(
+        &self,
+        project: &ProjectRow,
+        requirements: &[String],
+        decision: Option<&DecisionRow>,
+    ) -> Vec<Obstacle> {
+        match decision {
+            Some(decision) => self.decided_obstacles(project, decision),
+            None => self.expected_obstacles(project, requirements),
+        }
+    }
+
+    /// Sacrum stops at the first reason, so the checkout of an offline
+    /// location is added to it.
+    fn decided_obstacles(&self, project: &ProjectRow, decision: &DecisionRow) -> Vec<Obstacle> {
+        let unmet = || decision.unmet.clone();
+        let Some(reason) = &decision.reason else {
+            // A run is still queued for the location that holds its workspace,
+            // but does not start before it is back.
+            let waits = !self.daemon.is_online();
+            return waits.then_some(Obstacle::Offline).into_iter().collect();
+        };
+
+        match reason {
+            PlacementReason::DaemonUnavailable | PlacementReason::LocationOffline => {
+                [Obstacle::Offline]
+                    .into_iter()
+                    .chain(self.checkout_obstacle(project))
+                    .collect()
+            }
+            PlacementReason::CheckoutNotReady => vec![
+                self.checkout_obstacle(project)
+                    .unwrap_or(Obstacle::CheckoutNotReady),
+            ],
+            PlacementReason::LocationDraining => vec![Obstacle::Draining],
+            PlacementReason::MissingCapability if !decision.unmet.is_empty() => unmet()
+                .into_iter()
+                .map(|requirement| Obstacle::MissingCapability { requirement })
+                .collect(),
+            // Nothing in particular is missing when it does not say what it has.
+            PlacementReason::MissingCapability | PlacementReason::LocationDegraded => {
+                vec![Obstacle::Degraded]
+            }
+            PlacementReason::LocationSaturated => vec![Obstacle::Saturated],
+            PlacementReason::ResourcesUnknown => {
+                vec![Obstacle::ResourcesUnknown { resources: unmet() }]
+            }
+            PlacementReason::InsufficientResources => {
+                vec![Obstacle::InsufficientResources { resources: unmet() }]
+            }
+            PlacementReason::Other(reason) => vec![Obstacle::Other {
+                reason: reason.clone(),
+            }],
+        }
+    }
+
     /// An offline location reports nothing, so that is all there is to say
     /// about its machine.
-    fn obstacles(&self, project: &ProjectRow, requirements: &[String]) -> Vec<Obstacle> {
+    fn expected_obstacles(&self, project: &ProjectRow, requirements: &[String]) -> Vec<Obstacle> {
         let online = self.daemon.is_online();
         let mut obstacles = Vec::new();
         if !online {
             obstacles.push(Obstacle::Offline);
         }
 
-        if project.works_with_locations() {
-            let membership = project
-                .locations
-                .iter()
-                .find(|row| row.enabled && Some(row.location_id) == self.daemon.location_id);
-            match membership.map(|row| self.daemon.availability(row)) {
-                None => obstacles.push(Obstacle::ProjectDisabled),
-                Some(Availability::Provisioning | Availability::Failed) => {
-                    obstacles.push(Obstacle::CheckoutNotReady);
-                }
-                Some(Availability::Ready | Availability::Requested | Availability::Offline) => {}
-            }
-        }
-
+        obstacles.extend(self.checkout_obstacle(project));
         if project.require_capabilities && online {
             obstacles.extend(self.capability_obstacles(requirements));
         }
         obstacles
+    }
+
+    fn checkout_obstacle(&self, project: &ProjectRow) -> Option<Obstacle> {
+        if !project.requires_approval() {
+            return None;
+        }
+
+        let checkout = CheckoutRow::find(&project.availability, self.daemon.location_id);
+        let standing = checkout.map_or(Standing::NoCheckout, |facts| {
+            facts.standing(self.daemon.is_online(), true)
+        });
+        match standing {
+            Standing::Available | Standing::Offline => None,
+            Standing::Blocked => Some(Obstacle::ProjectDisabled),
+            Standing::NeedsApproval => Some(Obstacle::ProjectUndecided),
+            Standing::NoCheckout => Some(Obstacle::CheckoutMissing),
+            Standing::CheckoutUnusable | Standing::AwaitingReport => {
+                Some(Obstacle::CheckoutNotReady)
+            }
+        }
     }
 
     fn capability_obstacles(&self, requirements: &[String]) -> Vec<Obstacle> {
@@ -260,14 +349,17 @@ impl HostRow {
         if capabilities.draining {
             obstacles.push(Obstacle::Draining);
         }
-        obstacles.extend(
-            requirements
-                .iter()
-                .filter(|requirement| !capabilities.report.satisfies(requirement, os))
-                .map(|requirement| Obstacle::MissingCapability {
-                    requirement: requirement.clone(),
-                }),
-        );
+        // How much is free is only known to Sacrum.
+        let request = PlacementRequest::parse(requirements);
+        let missing = request
+            .capabilities
+            .iter()
+            .filter(|requirement| !capabilities.report.satisfies(requirement, os));
+        obstacles.extend(request.invalid.iter().chain(missing).map(|requirement| {
+            Obstacle::MissingCapability {
+                requirement: requirement.clone(),
+            }
+        }));
         if self.health.as_deref() != Some("healthy") {
             obstacles.push(Obstacle::Degraded);
         }
@@ -276,7 +368,7 @@ impl HostRow {
 }
 
 impl TaskRow {
-    fn placement(self, hosts: &[HostRow]) -> TaskPlacement {
+    fn placement(self, hosts: &[HostRow], decisions: &[DecisionRow]) -> TaskPlacement {
         let (assigned_to, worktree_path) = match self.workspace {
             Some(workspace) => (workspace.daemon_id, workspace.worktree_path),
             None => (None, None),
@@ -295,12 +387,14 @@ impl TaskRow {
                 let pin_allows =
                     self.pinned_location_id.is_none() || self.pinned_location_id == location_id;
                 let workspace_allows = assigned_to.is_none_or(|id| id == host.daemon.id);
-                let project_allows = location_id.is_some() || !self.project.works_with_locations();
+                let project_allows = location_id.is_some() || !self.project.requires_approval();
+                let decision = decisions.iter().find(|row| row.daemon_id == host.daemon.id);
                 LocationCandidate {
                     location_id,
                     name: host.daemon.display_name.clone(),
                     considered: pin_allows && workspace_allows && project_allows,
-                    obstacles: host.obstacles(&self.project, &needed),
+                    last_reported_at: host.daemon.last_seen_at,
+                    obstacles: host.obstacles(&self.project, &needed, decision),
                 }
             })
             .collect();
@@ -431,41 +525,45 @@ impl GraphqlClient {
             return Ok(Vec::new());
         }
 
-        let mut response = self
-            .read_tasks(ids, &[TASK_PLACEMENT_FIELDS], |index| {
-                format!("task{index}: task(id: $id{index}) {{ ...TaskPlacementFields }}")
-            })
-            .await?;
+        let mut response = self.read_decided_tasks(ids).await?;
 
         let hosts: Vec<HostRow> = take(&mut response, "daemons")?;
         (0..ids.len())
             .map(|index| {
                 let task: TaskRow = take(&mut response, &format!("task{index}"))?;
-                Ok(task.placement(&hosts))
+                let decisions: Vec<DecisionRow> =
+                    take(&mut response, &format!("decisions{index}"))?;
+                Ok(task.placement(&hosts, &decisions))
             })
             .collect()
     }
 
-    /// The hosts and the root fields that `roots_of` asks for about each task, in
-    /// one response. `$id<index>` is the ID of a task.
-    async fn read_tasks(
+    /// The hosts, and each task with Sacrum's decisions about it, in one
+    /// response.
+    async fn read_decided_tasks(
         &self,
         ids: &[TaskId],
-        fragments: &[&str],
-        roots_of: impl Fn(usize) -> String,
     ) -> Result<HashMap<String, Value>, DaemonServiceError> {
         let mut parameters = String::new();
         let mut roots = String::new();
         let mut variables = Map::new();
         for (index, id) in ids.iter().enumerate() {
             let _ = write!(parameters, "$id{index}: Uuid4! ");
-            roots.push_str(&roots_of(index));
-            roots.push(' ');
+            let _ = write!(
+                roots,
+                "task{index}: task(id: $id{index}) {{ ...TaskPlacementFields }} \
+                 decisions{index}: placement_decisions(task_id: $id{index}) \
+                 {{ ...PlacementDecisionFields }} "
+            );
             variables.insert(format!("id{index}"), json!(id));
         }
         let query = with_fragments(
             &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
-            fragments,
+            &[
+                TASK_PLACEMENT_FIELDS,
+                CHECKOUT_FIELDS,
+                PLACEMENT_DECISION_FIELDS,
+            ],
         );
 
         self.execute_compound(&query, Value::Object(variables))
@@ -474,7 +572,6 @@ impl GraphqlClient {
                 let predates_placement = [
                     "location_id",
                     "pinned_location_id",
-                    "locations",
                     "placement_decisions",
                     "availability",
                 ]
@@ -561,4 +658,5 @@ mod explanation;
 #[cfg(test)]
 mod tests;
 
+use explanation::DecisionRow;
 pub use explanation::{ExcludedLocation, PlacementDecision, PlacementExplanation, PlacementReason};

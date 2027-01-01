@@ -1,28 +1,45 @@
 import type {
+  LocationCandidate,
   Obstacle,
   PlacementChange,
   PlacementOutcome,
   RequestedPlacement,
   TaskPlacement,
 } from "../../bindings";
+import { formatAgo } from "../../utils/formatRelative";
 
 const NO_LONGER_ENROLLED = "a location that is no longer enrolled";
 
+const RESOURCE_NAMES: Record<string, string> = {
+  cpu_cores: "CPU cores",
+  memory_mib: "memory",
+  disk_mib: "disk space",
+};
+
+const resourceNames = (resources: readonly string[]) =>
+  resources.map((name) => RESOURCE_NAMES[name] ?? name.replace(/^accelerator:/, "")).join(" and ");
+
+const PLAIN_OBSTACLES = {
+  offline: "offline",
+  project_disabled: "you blocked the project there",
+  project_undecided: "you have not allowed the project there",
+  checkout_missing: "no checkout found there, and Vertebrae does not clone one",
+  checkout_not_ready: "no usable checkout reported",
+  draining: "takes no new work",
+  degraded: "something it offers is not working",
+  saturated: "all its slots are taken",
+} as const;
+
 export function explainObstacle(obstacle: Obstacle): string {
-  switch (obstacle.kind) {
-    case "offline":
-      return "offline";
-    case "project_disabled":
-      return "project not enabled there";
-    case "checkout_not_ready":
-      return "no usable checkout reported";
-    case "draining":
-      return "takes no new work";
-    case "missing_capability":
-      return `does not have ${obstacle.requirement}`;
-    case "degraded":
-      return "something it offers is not working";
+  if ("requirement" in obstacle) return `does not have ${obstacle.requirement}`;
+  if ("reason" in obstacle) return obstacle.reason.replace(/_/g, " ");
+  if (obstacle.kind === "resources_unknown") {
+    return `has not reported its free ${resourceNames(obstacle.resources)} lately`;
   }
+  if (obstacle.kind === "insufficient_resources") {
+    return `not enough free ${resourceNames(obstacle.resources)}`;
+  }
+  return PLAIN_OBSTACLES[obstacle.kind];
 }
 
 export function explainOutcome(outcome: PlacementOutcome): string {
@@ -61,6 +78,35 @@ export function resolvedLabel({ resolved }: TaskPlacement): string | null {
 
 export const resolvedLocationId = ({ resolved }: TaskPlacement) => resolved?.location_id;
 
+const consideredBy = ({ candidates }: TaskPlacement) => candidates.filter(({ considered }) => considered);
+
+/** Where the project has no business is only worth naming when that is all there is. */
+function closestTo(considered: LocationCandidate[]): LocationCandidate[] {
+  const hosting = considered.filter(
+    ({ obstacles }) => !obstacles.some(({ kind }) => kind === "project_disabled" || kind === "checkout_missing")
+  );
+  return hosting.length > 0 ? hosting : considered;
+}
+
+const DEPENDS_ON_REPORTS: ReadonlySet<Obstacle["kind"]> = new Set<Obstacle["kind"]>([
+  "offline",
+  "saturated",
+  "resources_unknown",
+  "insufficient_resources",
+]);
+
+/** How old the reports are that keep a task from starting; empty when none does. */
+export function reportAges(placement: TaskPlacement, now: Date): string {
+  if (eligibilityOf(placement).state !== "blocked") return "";
+
+  return closestTo(consideredBy(placement))
+    .filter(({ obstacles }) => obstacles.some(({ kind }) => DEPENDS_ON_REPORTS.has(kind)))
+    .map(({ name, last_reported_at }) =>
+      last_reported_at ? `${name} last reported ${formatAgo(last_reported_at, now)}.` : `${name} has never reported.`
+    )
+    .join(" ");
+}
+
 export interface Eligibility {
   state: "locked" | "eligible" | "blocked";
   text: string;
@@ -71,7 +117,7 @@ export function eligibilityOf(placement: TaskPlacement): Eligibility {
     return { state: "locked", text: "Running, so its location cannot change" };
   }
 
-  const considered = placement.candidates.filter((candidate) => candidate.considered);
+  const considered = consideredBy(placement);
   const eligible = considered.filter((candidate) => candidate.obstacles.length === 0);
   if (eligible.length > 0) {
     return { state: "eligible", text: `Can start at ${eligible.map(({ name }) => name).join(", ")}` };
@@ -80,10 +126,7 @@ export function eligibilityOf(placement: TaskPlacement): Eligibility {
     return { state: "blocked", text: "Cannot start: no enrolled location is allowed" };
   }
 
-  // Where the project is not enabled is only worth naming when that is all there is.
-  const enabled = considered.filter(({ obstacles }) => !obstacles.some(({ kind }) => kind === "project_disabled"));
-  const closest = enabled.length > 0 ? enabled : considered;
-  const reasons = closest.map(({ name, obstacles }) => `${name} (${obstacles.map(explainObstacle).join(", ")})`);
+  const reasons = closestTo(considered).map(({ name, obstacles }) => `${name} (${obstacles.map(explainObstacle).join(", ")})`);
   return { state: "blocked", text: `Cannot start at ${reasons.join(" or ")}` };
 }
 

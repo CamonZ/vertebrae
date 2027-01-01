@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import type { Task, TaskPlacement } from "../../bindings";
 import { useTaskPlacements } from "../../hooks/useTaskPlacements";
+import { useNow } from "../../hooks/useWorktreePr";
 import { TaskWorkLink } from "../Daemons/TaskWorkLink";
 import { Button } from "../atoms/Button";
 import { AssignLocationsDialog } from "./AssignLocationsDialog";
-import { eligibilityOf, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
+import { eligibilityOf, reportAges, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
 import { chipClassName } from "./taskProperties";
 import { ChipFace } from "./TaskPropertyRow";
 
@@ -24,10 +25,26 @@ function placementLabel(placement: TaskPlacement): string {
   return resolved ? `${wanted}, assigned to ${resolved}` : wanted;
 }
 
+const AGE_REFRESH_MS = 15_000;
+
 interface TaskPlacementControlProps {
   task: Task;
   subtasks: readonly Task[];
   allTasks: readonly Task[];
+}
+
+/** The ages stay out of the live region, which would announce each of them. */
+function PlacementBlock({ placement }: { placement: TaskPlacement }) {
+  const now = useNow(AGE_REFRESH_MS);
+  const { state, text } = eligibilityOf(placement);
+  const ages = reportAges(placement, new Date(now));
+
+  return (
+    <div className="px-2 text-secondary">
+      <p role="status" className="text-[var(--color-warn)]">{state === "blocked" && text}</p>
+      {ages && <p className="text-[var(--color-fg-mute)]">{ages}</p>}
+    </div>
+  );
 }
 
 /** Where the task is asked to run and where it is; opens the way to change both. */
@@ -47,7 +64,6 @@ export function TaskPlacementControl({ task, subtasks, allTasks }: TaskPlacement
     );
   }
 
-  const eligibility = eligibilityOf(placement);
   const label = placementLabel(placement);
 
   return (
@@ -67,9 +83,7 @@ export function TaskPlacementControl({ task, subtasks, allTasks }: TaskPlacement
         <TaskWorkLink locationId={resolvedLocationId(placement)} projectId={task.project_id} taskId={task.id} />
       </div>
 
-      {eligibility.state === "blocked" && !task.completed_at && (
-        <p className="px-2 text-secondary text-[var(--color-warn)]">{eligibility.text}</p>
-      )}
+      {!task.completed_at && <PlacementBlock placement={placement} />}
 
       {assigning && (
         <AssignLocationsDialog

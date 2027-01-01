@@ -1,6 +1,6 @@
 /// The account's locations, projects and memberships in one snapshot.
 ///
-/// Fails on a Sacrum without project locations.
+/// Fails on a Sacrum without project locations or checkout inventories.
 pub const LIST_PROJECT_LOCATIONS: &str = r#"
     query ListProjectLocations {
         daemons {
@@ -15,12 +15,17 @@ pub const LIST_PROJECT_LOCATIONS: &str = r#"
             id
             name
             slug
+            require_locations
+            require_capabilities
             locations {
                 location_id
                 enabled
                 ready
                 revision
                 reported_at
+            }
+            availability {
+                ...CheckoutFields
             }
         }
     }
