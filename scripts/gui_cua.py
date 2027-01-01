@@ -9,26 +9,32 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCES = ROOT / "crates/gui/src-tauri"
 SESSION = "vtb-" + hashlib.sha256(bytes(ROOT)).hexdigest()[:16]
 
 
-def gui_pid():
+def gui_pids():
+    """The running apps of this checkout."""
     # The binary can live in a shared Cargo target directory. Tauri starts it
     # from src-tauri, whereas the installed app also named gui runs elsewhere.
     result = subprocess.run(
         ["lsof", "-nP", "-a", "-c", "/^gui$/", "-d", "cwd", "-Fpn"],
         capture_output=True, text=True,
     )
-    target = ROOT / "crates/gui/src-tauri"
     matches = []
     pid = None
     for line in result.stdout.splitlines():
         if line.startswith("p"):
             pid = int(line[1:])
-        elif pid and line.startswith("n") and Path(line[1:]).resolve() == target:
+        elif pid and line.startswith("n") and Path(line[1:]).resolve() == SOURCES:
             matches.append(pid)
+    return matches
+
+
+def gui_pid():
+    matches = gui_pids()
     if len(matches) != 1:
-        raise ValueError(f"Expected one gui process in {target}, found {matches}. "
+        raise ValueError(f"Expected one gui process in {SOURCES}, found {matches}. "
                          "Check scripts/gui-macos.sh status and the launcher log.")
     return matches[0]
 

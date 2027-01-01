@@ -7,6 +7,9 @@ x-location: &location
   init: true
   environment:
     RUST_LOG: info
+    # Where a step can script the provider mocks, and where they log launches.
+    MOCK_OUTPUT_DIR: /home/lab/mocks
+    MOCK_CAPTURE_DIR: /home/lab/captures
 
 services:
   postgres:
