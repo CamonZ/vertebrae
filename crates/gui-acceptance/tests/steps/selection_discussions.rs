@@ -197,12 +197,8 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
         extend_fixture_file(world);
     }
 
-    let mock_response = "Fixture answer.\n\n".repeat(80);
-    if source_link.is_empty() {
-        std::fs::write(gui_acceptance::MOCK_CHAT_RESPONSE_FILE, mock_response).unwrap();
-    } else {
-        mock_recorded_reply("msg_recorded_first", &(mock_response + source_link));
-    }
+    let mock_response = "Fixture answer.\n\n".repeat(80) + source_link;
+    std::fs::write(gui_acceptance::MOCK_CHAT_RESPONSE_FILE, mock_response).unwrap();
 
     super::navigation::navigate_to(world, "/tasks", "selection-fixture").await;
 
@@ -2573,31 +2569,10 @@ async fn submit_full_file_question(client: &fantoccini::Client, question: &str) 
     .await;
 }
 
-// File references take their turn identity from a completed provider item.
-fn mock_recorded_reply(item: &str, text: &str) {
-    let assistant = json!({
-        "type": "assistant", "session_id": "fixture",
-        "message": {
-            "id": item, "role": "assistant", "model": "claude-sonnet-4",
-            "usage": {"input_tokens": 42, "output_tokens": 7},
-            "content": [{"type": "text", "text": text}],
-        }
-    });
-    let terminal = json!({
-        "type": "result", "subtype": "success", "session_id": "fixture",
-        "duration_ms": 25, "total_cost_usd": 0.0, "is_error": false,
-        "result": "done", "num_turns": 1,
-    });
-    std::fs::write(
-        gui_acceptance::MOCK_CHAT_TURN_FIXTURE_FILE,
-        format!("{assistant}\n{terminal}\n"),
-    )
-    .unwrap();
-}
-
-#[given("two turns link to different recorded versions of the same file")]
-async fn full_file_turns(world: &mut GuiWorld) {
-    selection_fixture(world, false, "[First recorded source](selection.ts:2)").await;
+#[given("two replies link to a file that changed after the first")]
+async fn replies_link_to_file(world: &mut GuiWorld) {
+    let reply = "[First source](selection.ts:2), not `selection.ts` or [gone](gone.ts)";
+    selection_fixture(world, false, reply).await;
     let path = world.temp_dir.as_ref().unwrap().join("selection.ts");
     std::fs::write(
         path,
@@ -2605,25 +2580,25 @@ async fn full_file_turns(world: &mut GuiWorld) {
     )
     .unwrap();
     extend_fixture_file(world);
-    mock_recorded_reply(
-        "msg_recorded_second",
-        "[Second recorded source](selection.ts:2)",
-    );
+    std::fs::write(
+        gui_acceptance::MOCK_CHAT_RESPONSE_FILE,
+        "[Second source](selection.ts:2)",
+    )
+    .unwrap();
     main_send(world).await;
     let client = world.webdriver.as_ref().unwrap().lock().await;
     gui_acceptance::wait_for_js(
         &client,
-        "both recorded file links are visible in chat",
+        "only the links to an existing file can be opened",
         "return document.querySelectorAll('[data-testid=local-file-reference-link]').length === 2;",
         vec![],
         Duration::from_secs(20),
     )
     .await;
-    std::fs::remove_file(gui_acceptance::MOCK_CHAT_TURN_FIXTURE_FILE).unwrap();
     std::fs::write(gui_acceptance::MOCK_CHAT_RESPONSE_FILE, "Fixture answer.").unwrap();
 }
 
-async fn open_recorded_file(client: &fantoccini::Client, label: &str, code: &str) {
+async fn open_linked_file(client: &fantoccini::Client, label: &str) {
     let xpath = format!("//*[@data-testid='local-file-reference-link' and contains(., '{label}')]");
     gui_acceptance::click_when_ready(client, Locator::XPath(&xpath), label).await;
     gui_acceptance::wait_for_js(
@@ -2631,83 +2606,20 @@ async fn open_recorded_file(client: &fantoccini::Client, label: &str, code: &str
         label,
         &format!(
             r#"{DEEP}
-           const file = document.querySelector('[aria-label="File selection.ts"]');
-           const turn = [...document.querySelectorAll('[role="radio"]')]
-             .find((radio) => radio.textContent.trim() === "At this turn");
-           return !!file && turn?.getAttribute("aria-checked") === "true"
-             && deep(file, '[data-line="2"]')?.textContent.includes(arguments[0]);"#
+           const file = document.querySelector('[aria-label="Document selection.ts"]');
+           return !!file && deep(file, '[data-line="2"]')?.textContent.includes("const later = 99;");"#
         ),
-        vec![json!(code)],
-        Duration::from_secs(20),
-    )
-    .await;
-}
-
-#[when("I discuss the first recorded version")]
-async fn discuss_recorded_file(world: &mut GuiWorld) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    open_recorded_file(&client, "First recorded source", "const selected = 42;").await;
-    let file = client
-        .find(Locator::Css("[aria-label^='File lines.']"))
-        .await
-        .unwrap();
-    file.send_keys("\u{e000}").await.unwrap();
-    verify_file_cursor_scroll(
-        &client,
-        "[aria-label='File selection.ts'] .changes-code-view",
-        2,
-    )
-    .await;
-    file.send_keys("c").await.unwrap();
-    submit_full_file_question(&client, "Why the recorded value?").await;
-    gui_acceptance::wait_until(
-        "the first snapshot's selected bytes reached the provider",
-        Duration::from_secs(20),
-        || async {
-            Ok(discussion_prompts().iter().any(|prompt| {
-                prompt.contains("\"startLine\":2,\"endLine\":2,\"code\":\"const selected = 42;\"")
-                    && prompt.contains("Question: Why the recorded value?")
-            }))
-        },
-    )
-    .await
-    .unwrap();
-    world
-        .screenshot(&client, "full-file-recorded-discussion")
-        .await;
-}
-
-#[then("the recorded discussion reopens on its own turn after the live file is deleted")]
-async fn recorded_file_isolation(world: &mut GuiWorld) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[aria-label='Close discussion']"),
-        "close the recorded discussion",
-    )
-    .await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::XPath("//*[@role='radio' and normalize-space(.)='Latest file']"),
-        "show Latest file",
-    )
-    .await;
-    let snippet = format!(
-        r#"{DEEP}
-        const file = document.querySelector('[aria-label="File selection.ts"]');
-        return !!file && deep(file, '[data-line="2"]')?.textContent.includes("const later = 99;")
-          && !file.querySelector('[aria-label="Reopen selection discussion"]');"#
-    );
-    gui_acceptance::wait_for_js(
-        &client,
-        "latest file without the historical thread",
-        &snippet,
         vec![],
-        Duration::from_secs(10),
+        Duration::from_secs(20),
     )
     .await;
+}
+
+#[when("I open the file from the first reply and discuss the linked line")]
+async fn discuss_linked_file(world: &mut GuiWorld) {
+    let wd = world.wd();
+    let client = wd.lock().await;
+    open_linked_file(&client, "First source").await;
     let file = client
         .find(Locator::Css("[aria-label^='File lines.']"))
         .await
@@ -2715,19 +2627,25 @@ async fn recorded_file_isolation(world: &mut GuiWorld) {
     file.send_keys("\u{e000}").await.unwrap();
     verify_file_cursor_scroll(
         &client,
-        "[aria-label='File selection.ts'] .changes-code-view",
+        "[aria-label='Document selection.ts'] .document-file-scroll",
         2,
     )
     .await;
     file.send_keys("c").await.unwrap();
-    submit_full_file_question(&client, "Why the latest value?").await;
+    submit_full_file_question(&client, "Why the later value?").await;
+}
+
+#[then("the discussion is about the current text and reopens from the second reply")]
+async fn linked_discussion_reopens(world: &mut GuiWorld) {
+    let wd = world.wd();
+    let client = wd.lock().await;
     gui_acceptance::wait_until(
-        "the Latest file discussion uses the saved working copy",
+        "the current file's line reached the provider",
         Duration::from_secs(20),
         || async {
             Ok(discussion_prompts().iter().any(|prompt| {
                 prompt.contains("\"startLine\":2,\"endLine\":2,\"code\":\"const later = 99;\"")
-                    && prompt.contains("Question: Why the latest value?")
+                    && prompt.contains("Question: Why the later value?")
             }))
         },
     )
@@ -2736,68 +2654,25 @@ async fn recorded_file_isolation(world: &mut GuiWorld) {
     gui_acceptance::click_when_ready(
         &client,
         Locator::Css("[aria-label='Close discussion']"),
-        "close the Latest file discussion",
+        "close the discussion",
     )
     .await;
+    open_linked_file(&client, "Second source").await;
     gui_acceptance::click_when_ready(
         &client,
         Locator::Css("[aria-label='Reopen selection discussion']"),
-        "reopen the Latest file discussion",
+        "reopen the discussion",
     )
     .await;
     gui_acceptance::wait_for_js(
-        &client, "Latest file discussion restored at line 2",
-        r#"const thread = document.querySelector('[aria-label="File selection.ts"] [data-testid="selection-mini-thread"]');
-           return thread?.textContent.includes("selection.ts:2") &&
-                  thread.textContent.includes("Why the latest value?");"#,
-        vec![], Duration::from_secs(10),
-    ).await;
-    world.screenshot(&client, "full-file-latest-reopened").await;
-    gui_acceptance::click_when_ready(
         &client,
-        Locator::Css("[aria-label='Close discussion']"),
-        "leave the Latest file discussion",
-    )
-    .await;
-    std::fs::remove_file(world.temp_dir.as_ref().unwrap().join("selection.ts")).unwrap();
-    open_recorded_file(&client, "Second recorded source", "const later = 99;").await;
-    assert_eq!(client.execute(
-        r#"return !document.querySelector('[aria-label="File selection.ts"] [aria-label="Reopen selection discussion"]');"#,
+        "the discussion is shown at line 2",
+        r#"const thread = document.querySelector('[aria-label="Document selection.ts"] [data-testid="selection-mini-thread"]');
+           return thread?.textContent.includes("selection.ts:2") &&
+                  thread.textContent.includes("Why the later value?");"#,
         vec![],
-    ).await.unwrap(), json!(true));
-    open_recorded_file(&client, "First recorded source", "const selected = 42;").await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::Css("[aria-label='Reopen selection discussion']"),
-        "reopen the first snapshot's discussion",
+        Duration::from_secs(10),
     )
     .await;
-    gui_acceptance::wait_for_js(
-        &client, "recorded question at the original snapshot",
-        r#"const thread = document.querySelector('[aria-label="File selection.ts"] [data-testid="selection-mini-thread"]');
-           return thread?.textContent.includes("selection.ts:2") &&
-                  thread.textContent.includes("Why the recorded value?");"#,
-        vec![], Duration::from_secs(10),
-    ).await;
-    for theme in ["light", "dark"] {
-        let ready = client
-            .execute_async(
-                r#"const [theme, done] = arguments;
-               import('/src/stores/preferencesStore.ts').then(({ usePreferencesStore }) => {
-                 usePreferencesStore.getState().setTheme(theme);
-                 requestAnimationFrame(() => {
-                   document.querySelector('[data-testid=selection-mini-thread]')
-                     .scrollIntoView({block: 'start'});
-                   done(true);
-                 });
-               }).catch(error => done(String(error)));"#,
-                vec![json!(theme)],
-            )
-            .await
-            .unwrap();
-        assert_eq!(ready, json!(true));
-        world
-            .screenshot(&client, &format!("full-file-recorded-reopened-{theme}"))
-            .await;
-    }
+    world.screenshot(&client, "linked-file-discussion").await;
 }

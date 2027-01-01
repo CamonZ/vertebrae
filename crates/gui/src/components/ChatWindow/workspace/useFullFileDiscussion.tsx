@@ -100,10 +100,8 @@ export function useFullFileDiscussion(
           ({ anchor, status }) =>
             anchor.path === path &&
             sameFullFile(anchor.fullFile, source) &&
-            (source.turn && status.kind === "unreadable"
-              ? codeAt(anchor.startLine, anchor.endLine) !== null
-              : status.kind === "inline" &&
-                codeAt(anchor.startLine, anchor.endLine) === anchor.code)
+            status.kind === "inline" &&
+            codeAt(anchor.startLine, anchor.endLine) === anchor.code
         ) ?? [])
       : [];
   for (const { id, anchor } of threads) at(anchor.endLine).threadIds?.push(id);
@@ -230,6 +228,15 @@ export function useFullFileDiscussion(
     if (next) focus.current?.focus({ preventScroll: true });
   }, []);
 
+  // Pierre also rebuilds the whole file for a new array of the same annotations.
+  const annotationKey = JSON.stringify(
+    [...annotations].map(([lineNumber, metadata]) => ({ lineNumber, metadata }))
+  );
+  const lineAnnotations = useMemo(
+    () => JSON.parse(annotationKey) as LineAnnotation<ReviewAnnotation>[],
+    [annotationKey]
+  );
+
   return {
     enabled,
     annotationCSS: FULL_FILE_ANNOTATION_CSS,
@@ -245,10 +252,7 @@ export function useFullFileDiscussion(
         }
       : {},
     onKeyDown,
-    annotations: [...annotations].map(([lineNumber, metadata]) => ({
-      lineNumber,
-      metadata,
-    })),
+    annotations: lineAnnotations,
     renderAnnotation: ({ metadata }: LineAnnotation<ReviewAnnotation>) => (
       <div className="full-file-discussion">
         <DiffCommentThread

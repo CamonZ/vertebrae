@@ -274,7 +274,6 @@ pub struct ValidationSummary {
     pub queued_message_count: usize,
     pub acp_transcript_entry_count: usize,
     pub annotation_count: usize,
-    pub worktree_history_count: usize,
     pub task_association_count: usize,
     pub catalog_entry_count: usize,
     pub quarantined_count: usize,

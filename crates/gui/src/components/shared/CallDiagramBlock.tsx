@@ -1,7 +1,6 @@
 import { useContext, useMemo, type ReactNode } from "react";
 import { FileReferenceNavigationContext } from "./FileReferenceNavigationContext";
-import { MarkdownFileReference } from "./MarkdownFileReferences";
-import { useMarkdownCheckout } from "./markdownReferenceContext";
+import { MarkdownFileLink } from "./MarkdownFileLink";
 import {
   parseCallDiff,
   parseCallTree,
@@ -24,8 +23,7 @@ function Entry({
   change?: "added" | "removed";
   root?: boolean;
 }) {
-  const checkout = useMarkdownCheckout();
-  const openFile = useContext(FileReferenceNavigationContext);
+  const files = useContext(FileReferenceNavigationContext);
   const location = `${node.path}:${node.line}`;
   const label = <span className="call-diagram-label">{node.label}</span>;
   return (
@@ -33,17 +31,17 @@ function Entry({
       {change && <span className="sr-only">{change === "added" ? "Added" : "Removed"}</span>}
       {snapshot === WORKING_TREE ? (
         <span title={location}>
-          <MarkdownFileReference destination={location} syntax="link" fallback={label}>
+          <MarkdownFileLink destination={encodeURI(location)} fallback={label}>
             {label}
-          </MarkdownFileReference>
+          </MarkdownFileLink>
         </span>
-      ) : checkout && openFile ? (
+      ) : files ? (
         <button
           type="button"
           className="call-diagram-source"
           title={location}
           onClick={() =>
-            openFile({ root: checkout, path: node.path, line: node.line, column: null, commit: snapshot })
+            files.open({ root: null, path: node.path, line: node.line, column: null, commit: snapshot })
           }
         >
           {label}
@@ -121,7 +119,7 @@ function FunctionChanges({ row, base, target }: { row: FunctionDiff; base: strin
 }
 
 const snapshotLabel = (snapshot: string) =>
-  snapshot === WORKING_TREE ? "Working tree at time of answer" : snapshot.slice(0, 12);
+  snapshot === WORKING_TREE ? "Working tree" : snapshot.slice(0, 12);
 
 function Frame({ title, scope, incomplete, children }: {
   title: string;

@@ -34,7 +34,6 @@ vi.mock("../../bindings", async () => {
       prewarmLocalChatSession: ok(false),
       releaseLocalChatStandby: ok(null),
       worktreeFileExists: ok(true),
-      readChatHistoryFile: ok({ kind: "text", contents: "recorded file", revision: "old" }),
       readWorktreeFile: ok({ kind: "text", contents: "file", revision: "r" }),
       loadWorktreeChanges: ok({
         base_branch: null,

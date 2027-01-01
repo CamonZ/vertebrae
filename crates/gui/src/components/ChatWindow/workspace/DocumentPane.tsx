@@ -76,7 +76,7 @@ function renderDocumentBody(
         displayedText={props.text}
         dirty={props.dirty}
         {...(props.focusCursor ? { focusCursor: props.focusCursor } : {})}
-        discussionSource={{ checkout: props.worktreePath, turn: null }}
+        discussionSource={{ checkout: props.worktreePath }}
         {...(props.reveal !== undefined ? { reveal: props.reveal } : {})}
         {...(props.onRevealed ? { onRevealed: props.onRevealed } : {})}
         onChange={props.edit}
@@ -121,13 +121,13 @@ function ConflictBanner({
 const OPENABLE_KINDS = new Set<Body["kind"]>(["text", "binary", "too_large"]);
 
 function DocumentToolbar({
-  worktreePath, path, document, dirty, revealLine, onSave,
+  worktreePath, path, document, dirty, reveal, onSave,
 }: {
   worktreePath: string;
   path: string;
   document: Doc;
   dirty: boolean;
-  revealLine: number | undefined;
+  reveal: FileReveal | null | undefined;
   onSave: (path: string) => void;
 }) {
   const saveDisabled = !dirty || document.saving || document.conflict != null;
@@ -136,7 +136,8 @@ function DocumentToolbar({
       <OpenInExternalEditor
         root={worktreePath}
         path={path}
-        {...(revealLine !== undefined ? { line: revealLine } : {})}
+        line={reveal?.line ?? null}
+        column={reveal?.column ?? null}
         available={OPENABLE_KINDS.has(document.disk.kind)}
       />
       <span className="document-path" title={path}>{path}</span>
@@ -171,7 +172,7 @@ export function DocumentPane({
     <section aria-label={`Document ${path}`} data-changes-path={path} className="flex min-h-0 flex-1 flex-col gap-2">
       <DocumentToolbar
         worktreePath={worktreePath} path={path} document={document} dirty={dirty}
-        revealLine={reveal?.line} onSave={onSave}
+        reveal={reveal} onSave={onSave}
       />
       {document.saveError && <p role="alert">{document.saveError}</p>}
       {document.conflict && (

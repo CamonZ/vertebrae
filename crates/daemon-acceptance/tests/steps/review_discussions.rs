@@ -28,12 +28,10 @@ pub struct ReviewDiscussionState {
     folder: Option<ProjectFolder>,
     main: Conversation,
     discussion: Conversation,
-    /// The anchored threads; every scenario but one has a single thread.
+    /// The anchored threads; a scenario has at most one.
     threads: Vec<Thread>,
     /// Index rows as last saved.
     saved: Vec<Value>,
-    /// Main turns that recorded a version of the file.
-    recorded_turns: Vec<String>,
     launches_before_restart: usize,
 }
 
@@ -95,6 +93,16 @@ fn source(second_line: &str) -> String {
 fn write_source(world: &DaemonWorld, contents: &str) {
     let path = world.review_discussions.folder().join(FILE);
     std::fs::write(path, contents).expect("write the selected file");
+}
+
+fn append_line(path: &std::path::Path, entry: &Value) {
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open annotation log");
+    std::io::Write::write_all(&mut log, format!("{entry}\n").as_bytes())
+        .expect("append to the annotation log");
 }
 
 fn project_id(world: &DaemonWorld) -> String {
@@ -357,13 +365,8 @@ fn subject(text: &str) -> Value {
     json!({"kind": "selection", "selectedText": text})
 }
 
-async fn capture(
-    world: &mut DaemonWorld,
-    source: Value,
-    parent: &str,
-    line: u32,
-    text: &str,
-) -> Result<Thread, LocalApiError> {
+async fn anchor(world: &mut DaemonWorld, source: Value, line: u32, text: &str) {
+    let parent = world.review_discussions.main.id.clone();
     let folder = world.review_discussions.folder();
     let id = Uuid::new_v4();
     let location = json!({"path": FILE, "side": "RIGHT", "source": source});
@@ -373,25 +376,19 @@ async fn capture(
         "parent": {"chatId": parent, "projectPath": folder},
     }});
     let LocalServerResult::CapturedReviewAnchor(anchor) =
-        rpc(world, "capture_review_anchor", params).await?
+        ok(rpc(world, "capture_review_anchor", params).await)
     else {
         panic!("capture did not return an anchor");
     };
     assert_eq!(anchor.code, format!("{text}\n"));
-    Ok(Thread {
+    world.review_discussions.threads.push(Thread {
         id,
         location,
         line,
         commit: anchor.original_commit_id,
         blob: anchor.original_blob_id,
         snippet: anchor.code,
-    })
-}
-
-async fn anchor(world: &mut DaemonWorld, source: Value, line: u32, text: &str) {
-    let parent = world.review_discussions.main.id.clone();
-    let thread = ok(capture(world, source, &parent, line, text).await);
-    world.review_discussions.threads.push(thread);
+    });
 }
 
 async fn listed_threads(world: &mut DaemonWorld) -> Vec<Value> {
@@ -561,7 +558,7 @@ pub async fn anchor_changed_line(world: &mut DaemonWorld) {
 
 #[when("I anchor a discussion on an unchanged line of the full file")]
 pub async fn anchor_unchanged_line(world: &mut DaemonWorld) {
-    let source = json!({"kind": "full_file", "turn": null});
+    let source = json!({"kind": "full_file"});
     anchor(world, source, 1, FIRST_LINE).await;
 }
 
@@ -727,18 +724,12 @@ pub async fn record_tool_patch(world: &mut DaemonWorld) {
             "review_post_images": {FILE: source(SELECTED)},
         },
     });
-    let folder = world
-        .standalone_daemon()
-        .data_dir()
-        .join("local-chat-annotations");
+    let folder = annotations_folder(world);
     std::fs::create_dir_all(&folder).expect("create annotation folder");
-    let mut log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(folder.join(format!("{}.jsonl", state.main.id)))
-        .expect("open annotation log");
-    std::io::Write::write_all(&mut log, format!("{annotation}\n").as_bytes())
-        .expect("append the recorded patch");
+    append_line(
+        &folder.join(format!("{}.jsonl", state.main.id)),
+        &annotation,
+    );
     // The thread must be anchored on the patch, not on the live file.
     write_source(world, &source(LATER));
 }
@@ -784,98 +775,85 @@ pub async fn started_anew(world: &mut DaemonWorld) {
     );
 }
 
-#[when("two main turns record different versions of the file")]
-pub async fn record_two_versions(world: &mut DaemonWorld) {
-    let mut main = world.review_discussions.main.clone();
-    let first = launch(world, &mut main, MAIN_CHOICE, "First version?").await;
-    wait_until_recorded(world, &first, SELECTED).await;
-    write_source(world, &source(LATER));
-    let second = send(world, &main, "Second version?").await;
-    wait_until_recorded(world, &second, LATER).await;
-    save(world, &main, MAIN_CHOICE).await;
-    world.review_discussions.main = main;
-    assert_ne!(first, second);
-    world.review_discussions.recorded_turns = vec![first, second];
+const HISTORY_REFS: &str = "refs/vertebrae/chat-history";
+
+async fn history_refs(world: &DaemonWorld) -> String {
+    git(
+        &world.review_discussions.folder(),
+        &["for-each-ref", "--format=%(refname)", HISTORY_REFS],
+    )
+    .await
 }
 
-/// The file is recorded after the turn ends, so wait before changing it.
-async fn wait_until_recorded(world: &mut DaemonWorld, turn: &str, line: &str) {
+async fn annotation_kinds(world: &mut DaemonWorld) -> Vec<String> {
+    let params = json!({"session_id": world.review_discussions.main.id});
+    let LocalServerResult::LocalChatAnnotations(annotations) =
+        ok(rpc(world, "load_local_chat_annotations", params).await)
+    else {
+        panic!("loading did not return annotations");
+    };
+    annotations.into_iter().map(|entry| entry.kind).collect()
+}
+
+fn annotations_folder(world: &DaemonWorld) -> PathBuf {
+    world
+        .standalone_daemon()
+        .data_dir()
+        .join("local-chat-annotations")
+}
+
+#[then("the completed turn recorded no file history")]
+pub async fn no_file_history(world: &mut DaemonWorld) {
+    assert_eq!(annotation_kinds(world).await, ["worktree_delta"]);
+    assert_eq!(history_refs(world).await, "");
+}
+
+#[when("an older release left turn history in the conversation")]
+pub async fn leave_turn_history(world: &mut DaemonWorld) {
+    let repository = world.review_discussions.folder();
+    let chat = world.review_discussions.main.id.clone();
+    let epoch = Uuid::new_v4().to_string();
+    let head = git(&repository, &["rev-parse", "HEAD"]).await;
+    git(
+        &repository,
+        &["update-ref", &format!("{HISTORY_REFS}/{epoch}"), &head],
+    )
+    .await;
+
+    let entry = |kind: &str, subject: Value| {
+        json!({
+            "session_id": chat, "tool_id": "", "kind": kind, "subject": subject,
+            "payload": {"epoch": epoch, "repository": repository.join(".git"), "base_head": head},
+            "recorded_at": "2026-11-06T00:00:00Z",
+        })
+    };
+    let turn = entry("worktree_history", json!({"kind": "turn", "id": "turn-1"}));
+    let baseline = entry(
+        "worktree_retention",
+        json!({"kind": "association", "id": epoch}),
+    );
+
+    let folder = annotations_folder(world);
+    append_line(&folder.join(format!("{chat}.jsonl")), &turn);
+    let records = folder.join(format!("{chat}.records"));
+    std::fs::create_dir_all(&records).expect("create the record folder");
+    std::fs::write(records.join("baseline.header.json"), baseline.to_string())
+        .expect("write the baseline record");
+}
+
+#[then("the turn history is gone and the tool patch is kept")]
+pub async fn turn_history_removed(world: &mut DaemonWorld) {
+    assert_eq!(annotation_kinds(world).await, ["worktree_delta"]);
+
+    let records =
+        annotations_folder(world).join(format!("{}.records", world.review_discussions.main.id));
     let deadline = Instant::now() + EVENT_LIMIT;
-    let params = json!({
-        "session_id": world.review_discussions.main.id, "turn_id": turn, "path": FILE,
-    });
-    loop {
-        let LocalServerResult::HistoryRead(read) =
-            ok(rpc(world, "read_chat_history_file", params.clone()).await)
-        else {
-            panic!("reading history did not return a file");
-        };
-        let read = serde_json::to_value(read).expect("history reads serialize");
-        if read["contents"] == source(line) {
-            return;
-        }
+    while !history_refs(world).await.is_empty() || records.exists() {
         assert!(
             Instant::now() < deadline,
-            "the turn was not recorded: {read}"
+            "the turn history was not removed"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-fn recorded_source(session: &str, turn: &str) -> Value {
-    json!({"kind": "full_file", "turn": {"sessionId": session, "turnId": turn}})
-}
-
-#[when("I anchor a discussion on each recorded version")]
-pub async fn anchor_recorded_versions(world: &mut DaemonWorld) {
-    let state = &world.review_discussions;
-    let (main, recorded) = (state.main.id.clone(), state.recorded_turns.clone());
-    for (turn, text) in recorded.iter().zip([SELECTED, LATER]) {
-        anchor(world, recorded_source(&main, turn), 2, text).await;
-    }
-}
-
-#[then("another conversation cannot anchor on those turns")]
-pub async fn foreign_turn_refused(world: &mut DaemonWorld) {
-    // Saved like the main conversation, so only the turn's owner differs.
-    let other = Conversation {
-        id: format!("other-{}", Uuid::new_v4()),
-        ..Default::default()
-    };
-    save(world, &other, MAIN_CHOICE).await;
-    let state = &world.review_discussions;
-    let source = recorded_source(&state.main.id, &state.recorded_turns[0]);
-    match capture(world, source, &other.id, 2, SELECTED).await {
-        Err(LocalApiError::Rpc { code, .. }) => assert_eq!(code, "content_unavailable"),
-        Err(error) => panic!("expected a refusal: {error}"),
-        Ok(_) => panic!("anchored on another conversation's turn"),
-    }
-    assert_eq!(listed_threads(world).await.len(), 2);
-}
-
-#[when("the live file is deleted")]
-pub async fn delete_live_file(world: &mut DaemonWorld) {
-    let path = world.review_discussions.folder().join(FILE);
-    std::fs::remove_file(path).expect("delete the live file");
-}
-
-#[then("each discussion keeps its own turn and recorded text")]
-pub async fn recorded_threads_kept(world: &mut DaemonWorld) {
-    let listed = listed_threads(world).await;
-    assert_eq!(listed.len(), 2);
-    let state = &world.review_discussions;
-    let (main, recorded) = (state.main.id.clone(), state.recorded_turns.clone());
-    let threads = state.threads.clone();
-    for (thread, turn) in threads.iter().zip(&recorded) {
-        let row = listed
-            .iter()
-            .find(|row| row["threadId"] == json!(thread.id))
-            .expect("the thread is listed");
-        let origin = format!("full-file:{}", json!([main, turn]));
-        assert_eq!(row["payload"]["originRef"], origin);
-        assert_eq!(row["payload"]["parentChatId"], main.as_str());
-        assert_eq!(row["payload"]["originalBlobId"], thread.blob.as_str());
-        assert_snippet_kept(world, thread).await;
     }
 }
 

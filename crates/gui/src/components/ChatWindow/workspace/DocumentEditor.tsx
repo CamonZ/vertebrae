@@ -157,6 +157,14 @@ export default function DocumentEditor({
     },
     [discussionFocus]
   );
+
+  // Pierre rebuilds the file around new annotations, which resets the scroll.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollTop = useRef(0);
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollTop.current;
+  }, [discussion.annotations]);
+
   const fullFileOptions = discussion.enabled
     ? {
         ...fileOptions,
@@ -207,9 +215,11 @@ export default function DocumentEditor({
           >
             {discussion.reason && <p role="alert">{discussion.reason}</p>}
             <div
+              ref={scrollRef}
               className={
                 discussion.enabled ? "document-file-scroll" : "contents"
               }
+              onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop; }}
             >
               <File
                 file={file}

@@ -11,7 +11,7 @@ import { requestMermaidSvg } from "../../mermaid/requestMermaidSvg";
 import { loadGraphviz } from "../../utils/graphviz";
 import { useNearViewport } from "../../hooks/useNearViewport";
 import { isLocalFileLocation } from "./localFileReference";
-import { MarkdownFileReference, MarkdownFileReferences } from "./MarkdownFileReferences";
+import { MarkdownFileLink } from "./MarkdownFileLink";
 import { matchMath, mayContainMath, remarkChatMath } from "./mathSyntax";
 import { StatechartDiagramBlock } from "./StatechartDiagramBlock";
 import { FlowBlock } from "./FlowBlock";
@@ -23,35 +23,9 @@ import { parseVtbEntityHref } from "./vtbEntityLinkTarget";
 
 interface MarkdownContentProps {
   text: string;
-  projectPath?: string | null | undefined;
-  referenceReplyId?: string | undefined;
 }
 
-interface MarkdownProjectContextValue {
-  projectPath: string | null;
-  roots: readonly string[];
-}
-
-const MarkdownProjectContext = createContext<MarkdownProjectContextValue>({ projectPath: null, roots: [] });
 const MarkdownRenderContext = createContext<string>("");
-
-export function MarkdownProjectRootProvider({
-  projectPath, projectRoots, children,
-}: {
-  projectPath?: string | null | undefined;
-  projectRoots?: readonly string[] | undefined;
-  children: ReactNode;
-}) {
-  const value = useMemo<MarkdownProjectContextValue>(() => {
-    const normalized = projectPath ?? null;
-    const roots = Array.from(
-      new Set([normalized, ...(projectRoots ?? [])].filter((v): v is string => Boolean(v)))
-    );
-    return { projectPath: normalized, roots };
-  }, [projectPath, projectRoots]);
-
-  return <MarkdownProjectContext.Provider value={value}>{children}</MarkdownProjectContext.Provider>;
-}
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 const CodeSnippet = lazy(() => import("./CodeSnippet"));
@@ -355,7 +329,7 @@ function ExternalMarkdownLink({ href, children, ...props }: ComponentPropsWithou
 
 function MarkdownLink({ children, href, node, ...props }: ComponentPropsWithoutRef<"a"> & ExtraProps) {
   void node;
-  const inert = <a {...props} className="text-[var(--link-fg)] underline decoration-current/30">{children}</a>;
+  const inert = <span>{children}</span>;
   if (!href) return inert;
   if (href.toLowerCase().startsWith("vtb://")) {
     const vtbTarget = parseVtbEntityHref(href);
@@ -366,7 +340,7 @@ function MarkdownLink({ children, href, node, ...props }: ComponentPropsWithoutR
     );
   }
   if (isAbsoluteHttpUrl(href)) return <ExternalMarkdownLink href={href} {...props}>{children}</ExternalMarkdownLink>;
-  return <MarkdownFileReference destination={href} syntax="link" fallback={inert}>{children}</MarkdownFileReference>;
+  return <MarkdownFileLink destination={href} fallback={inert}>{children}</MarkdownFileLink>;
 }
 
 function renderDiagramBlock(language: string, source: string, renderer: DiagramRenderer) {
@@ -397,12 +371,11 @@ function MarkdownCode({ className, children, node, ...props }: ComponentPropsWit
     return <HighlightedCodeBlock language={language} source={codeString} />;
   }
 
-  const fallback = (
+  return (
     <code className="rounded-[var(--radius-md)] bg-[var(--inline-code-bg)] px-1.5 py-0.5 font-mono text-secondary text-[var(--inline-code-fg)]" {...props}>
       {children}
     </code>
   );
-  return <MarkdownFileReference destination={codeString} syntax="inline" fallback={fallback}>{children}</MarkdownFileReference>;
 }
 
 function MarkdownSpan({ children, node, ...props }: ComponentPropsWithoutRef<"span"> & ExtraProps) {
@@ -589,12 +562,7 @@ function formatInlineJsonBlocks(text: string): string {
   return result;
 }
 
-export const MarkdownContent = memo(function MarkdownContent({
-  text, projectPath, referenceReplyId,
-}: MarkdownContentProps) {
-  const inherited = useContext(MarkdownProjectContext);
-  const effectiveProjectPath = projectPath ?? inherited.projectPath;
-  const effectiveRoots = projectPath ? [projectPath] : inherited.roots;
+export const MarkdownContent = memo(function MarkdownContent({ text }: MarkdownContentProps) {
   const prepared = useMemo(() => formatInlineJsonBlocks(text), [text]);
   const plugins = useMemo<Options["remarkPlugins"]>(
     () => mayContainMath(prepared) ? [...remarkPlugins, [remarkChatMath, prepared]] : remarkPlugins,
@@ -604,11 +572,9 @@ export const MarkdownContent = memo(function MarkdownContent({
   return (
     <div className="markdown-content" data-testid="markdown-content">
       <MarkdownRenderContext.Provider value={prepared}>
-        <MarkdownFileReferences {...(referenceReplyId !== undefined ? { replyId: referenceReplyId } : {})} projectPath={effectiveProjectPath} roots={effectiveRoots}>
-          <Markdown remarkPlugins={plugins} components={markdownComponents} urlTransform={markdownUrlTransform}>
-            {prepared}
-          </Markdown>
-        </MarkdownFileReferences>
+        <Markdown remarkPlugins={plugins} components={markdownComponents} urlTransform={markdownUrlTransform}>
+          {prepared}
+        </Markdown>
       </MarkdownRenderContext.Provider>
     </div>
   );

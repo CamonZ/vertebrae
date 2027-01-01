@@ -28,7 +28,7 @@ const capture = { originalBlobId: "blob", originalCommitId: "commit" };
 const home = { kind: "worktree" as const, wholeBranch: true };
 const anchor = (i = 0) => required(captureCodeSelection(required(parsePatch(required(fixtures[i]).patch)[0]), required(fixtures[i]).range, home));
 
-const inFile = () => ({ ...anchor(), fullFile: { checkout: "/w", turn: null } });
+const inFile = () => ({ ...anchor(), fullFile: { checkout: "/w" } });
 
 function threadOn(selected: CodeSelection = anchor()) {
   const controller = new SelectionDiscussions();

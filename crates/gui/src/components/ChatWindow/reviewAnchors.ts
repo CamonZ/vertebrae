@@ -36,7 +36,7 @@ export function reviewLocation(
   const side = anchor.side === "old" ? "LEFT" : "RIGHT";
   const { home } = anchor;
   if (anchor.fullFile) {
-    return { path: anchor.path, side, source: { kind: "full_file", turn: anchor.fullFile.turn } };
+    return { path: anchor.path, side, source: { kind: "full_file" } };
   }
   if (home.kind === "tool_call") {
     return {

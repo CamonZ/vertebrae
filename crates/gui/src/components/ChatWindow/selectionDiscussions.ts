@@ -23,15 +23,13 @@ import {
 } from "../thread/toolChange/diffComments";
 import { entityContext, type CodeEntity } from "./codeEntity";
 
+/** A whole file, as it is now in a checkout. */
 export interface FullFileSource {
   checkout: string;
-  turn: { sessionId: string; turnId: string } | null;
 }
 
 export const sameFullFile = (a: FullFileSource | undefined, b: FullFileSource | undefined) =>
-  a?.checkout === b?.checkout &&
-  a?.turn?.sessionId === b?.turn?.sessionId &&
-  a?.turn?.turnId === b?.turn?.turnId;
+  a?.checkout === b?.checkout;
 
 export interface CodeSelection extends LineSpan {
   path: string;

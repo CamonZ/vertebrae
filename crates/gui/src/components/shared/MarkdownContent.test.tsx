@@ -84,7 +84,7 @@ describe("MarkdownContent", () => {
         />
       );
       expect(screen.getByText("Call tree")).toBeInTheDocument();
-      expect(screen.getByText("incoming · Working tree at time of answer")).toBeInTheDocument();
+      expect(screen.getByText("incoming · Working tree")).toBeInTheDocument();
       expect(screen.getByText("render")).toBeInTheDocument();
       expect(screen.getByText("dynamic")).toBeInTheDocument();
       expect(screen.getByRole("status")).toHaveTextContent("The listener is chosen at runtime.");
@@ -98,9 +98,8 @@ describe("MarkdownContent", () => {
     it("groups call changes by enclosing function and navigates on demand", () => {
       const navigate = vi.fn();
       render(
-        <FileReferenceNavigationContext.Provider value={navigate}>
+        <FileReferenceNavigationContext.Provider value={{ checkouts: ["/repo"], open: navigate }}>
           <MarkdownContent
-            projectPath="/repo"
             text={fence("calldiff", {
               base: BASE_SHA, target: TARGET_SHA,
               rows: [{
@@ -123,18 +122,17 @@ describe("MarkdownContent", () => {
       expect(screen.queryByText("src/calls.ts:2")).not.toBeInTheDocument();
       fireEvent.click(oldBtn);
       expect(navigate).toHaveBeenLastCalledWith({
-        root: "/repo", path: "src/calls.ts", line: 2, column: null, commit: BASE_SHA,
+        root: null, path: "src/calls.ts", line: 2, column: null, commit: BASE_SHA,
       });
       fireEvent.click(screen.getByRole("button", { name: "newCall" }));
       expect(navigate).toHaveBeenLastCalledWith({
-        root: "/repo", path: "src/calls.ts", line: 3, column: null, commit: TARGET_SHA,
+        root: null, path: "src/calls.ts", line: 3, column: null, commit: TARGET_SHA,
       });
     });
 
     it("rejects malformed call diffs, outside paths, and incomplete calltree fences", () => {
       const { rerender } = render(
         <MarkdownContent
-          projectPath="/repo"
           text={fence("calldiff", {
             base: BASE_SHA, target: TARGET_SHA,
             rows: [{ old: callNode("oldCall", 2), new: callNode("newCall", 3) }],
@@ -143,7 +141,7 @@ describe("MarkdownContent", () => {
       );
       expect(screen.getByRole("alert")).toHaveTextContent("Each enclosing function needs its call changes");
 
-      rerender(<MarkdownContent projectPath="/repo" text={fence("calldiff", { base: BASE_SHA, target: TARGET_SHA, functions: ["submitOrder"] })} />);
+      rerender(<MarkdownContent text={fence("calldiff", { base: BASE_SHA, target: TARGET_SHA, functions: ["submitOrder"] })} />);
       expect(screen.getByRole("alert")).toHaveTextContent("A call diff needs enclosing functions");
       expect(loadWorktreeChangesMock).not.toHaveBeenCalled();
 
@@ -278,10 +276,9 @@ describe("MarkdownContent", () => {
       expect(await screen.findByTestId("code-snippet")).toHaveTextContent("[Ticket](vtb://ticket/full-id)");
     });
 
-    it("preserves link and inline code styling and resolves local file references", () => {
+    it("preserves link and inline code styling, and never links code that looks like a file", () => {
       render(
         <MarkdownContent
-          projectPath="/repo"
           text="See [docs](https://example.com), [`useStore`](https://example.com/api), [`fdf310ee`](vtb://ticket/fdf310ee-2189-4ca5-adeb-26b93bc918c2), `src/main.rs:12:4`, `src/lib.rs:L20-24`, and `../private.rs`."
         />
       );
@@ -295,15 +292,10 @@ describe("MarkdownContent", () => {
         expect(code.className).toContain("text-[var(--inline-code-fg)]");
         expect(code.className).toContain("bg-[var(--inline-code-bg)]");
       }
-      const fileLinks = screen.getAllByTestId("local-file-reference-link");
-      expect(fileLinks).toHaveLength(2);
-      expect(must(fileLinks[0])).toHaveAttribute("data-file-path", "src/main.rs");
-      expect(must(fileLinks[0])).toHaveAttribute("data-file-line", "12");
-      expect(must(fileLinks[0])).toHaveAttribute("data-file-column", "4");
-      expect(must(fileLinks[0]).className).toContain("text-[var(--inline-code-fg)]");
-      expect(must(fileLinks[1])).toHaveAttribute("data-file-path", "src/lib.rs");
-      expect(must(fileLinks[1])).toHaveAttribute("data-file-line", "20");
-      expect(screen.getByText("../private.rs").tagName).toBe("CODE");
+      expect(screen.queryByTestId("local-file-reference-link")).toBeNull();
+      for (const code of ["src/main.rs:12:4", "src/lib.rs:L20-24", "../private.rs"]) {
+        expect(screen.getByText(code).tagName).toBe("CODE");
+      }
     });
 
     it.each([
@@ -331,13 +323,9 @@ describe("MarkdownContent", () => {
       ["tel", "tel:+123456789"],
       ["custom", "vertebrae://task/123"],
       ["javascript", "javascript:alert(1)"],
-    ])("renders %s links without an actionable href", (label, href) => {
+    ])("renders %s links as plain text", (label, href) => {
       render(<MarkdownContent text={`Visit [${label}](${href})`} />);
-      const link = screen.getByText(label);
-      expect(link.tagName).toBe("A");
-      expect(link).not.toHaveAttribute("href");
-      expect(link).not.toHaveAttribute("target");
-      expect(link).not.toHaveAttribute("rel");
+      expect(screen.getByText(label).closest("a, button, [class]")).toBe(screen.getByText(/Visit/));
     });
   });
 
@@ -388,11 +376,11 @@ describe("MarkdownContent", () => {
 
     it("renders large markdown, code, and streamed content in full without length controls", () => {
       const large = `# Heading\n\n${"line\n".repeat(250)}\n\`src/main.rs:42\`\n\n[docs](https://example.com/docs)\n\n\`\`\`rust\n${"fn a() {}\n".repeat(400)}fn tail() {}\n\`\`\``;
-      const { container, rerender } = render(<MarkdownContent projectPath="/repo" text={large} />);
+      const { container, rerender } = render(<MarkdownContent text={large} />);
       expect(screen.getByRole("heading", { name: "Heading" })).toBeInTheDocument();
-      expect(screen.getByTestId("local-file-reference-link")).toHaveAttribute("data-file-line", "42");
+      expect(screen.getByText("src/main.rs:42").tagName).toBe("CODE");
       expect(screen.getByTestId("external-url-link")).toHaveAttribute("rel", "noopener noreferrer");
-      expect(codeText(container)).toContain("fn tail() {}");
+      expect(container).toHaveTextContent("fn tail() {}");
       expectNoLengthControls();
 
       let streamed = "";

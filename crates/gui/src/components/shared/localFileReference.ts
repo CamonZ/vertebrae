@@ -25,7 +25,7 @@ function isContainedPath(path: string, root: string): boolean {
   );
 }
 
-function hasFileLikeName(path: string, explicitDestination = false): boolean {
+function hasFileLikeName(path: string): boolean {
   const name = path.split("/").pop() ?? "";
 
   // Dotfiles need stronger syntax than a method/property access.
@@ -36,15 +36,7 @@ function hasFileLikeName(path: string, explicitDestination = false): boolean {
       ) || path.includes("/")
     );
   if (/[(){};=]/.test(name)) return false;
-  // Bare version/model identifiers are not file intent. Explicit Markdown
-  // destinations, paths and line anchors still support numeric extensions.
-  if (
-    /^[^./][^/]*\.[A-Za-z0-9_-]+$/.test(name) &&
-    (explicitDestination ||
-      path.includes("/") ||
-      /\.[A-Za-z][A-Za-z0-9_-]*$/.test(name))
-  )
-    return true;
+  if (/^[^./][^/]*\.[A-Za-z0-9_-]+$/.test(name)) return true;
   if (/^(Dockerfile|Makefile|Procfile|LICENSE|README(?:\.md)?)$/i.test(name)) {
     return true;
   }
@@ -54,95 +46,76 @@ function hasFileLikeName(path: string, explicitDestination = false): boolean {
 /** A local line anchor must not be mistaken for a URI scheme. */
 export function isLocalFileLocation(value: string): boolean {
   const path = value.match(LOCATION_RE)?.[1];
-  return Boolean(path && !path.includes(":") && hasFileLikeName(path, true));
+  return Boolean(path && !path.includes(":") && hasFileLikeName(path));
 }
 
-/** Parse the narrow inline-code file contract used by local chat. */
-export function parseLocalFileReference(
-  value: string,
-  projectRoot: string | null | undefined,
-  allowedRoots: readonly string[] = [],
-  explicitDestination = false
-): LocalFileReference | null {
-  const root = projectRoot?.trim();
-  if (!root) return null;
-
+/** Split a path from its line and column; null for a URL or an empty path. */
+function parseLocation(value: string): LocalFileReference | null {
   const trimmed = value.trim();
-  if (!trimmed || trimmed.includes("\0") || /:\/\//.test(trimmed)) {
-    return null;
-  }
+  if (trimmed.includes("\0") || trimmed.includes("://")) return null;
 
-  const location = trimmed.match(LOCATION_RE);
-  const rawPath = (location?.[1] ?? trimmed).trim();
-  if (!rawPath || rawPath === "." || rawPath === "..") return null;
+  const location = LOCATION_RE.exec(trimmed);
+  const path = (location?.[1] ?? trimmed).trim();
+  if (!path || path.startsWith("~") || normalizePath(path).split("/").includes("..")) return null;
 
-  const normalizedRoot = normalizePath(root).replace(/\/$/, "");
-  const normalizedAllowedRoots = [normalizedRoot, ...allowedRoots]
-    .map((allowedRoot) => normalizePath(allowedRoot).replace(/\/$/, ""))
-    .filter(Boolean);
-  const normalizedPath = normalizePath(rawPath);
-  const candidate = isAbsolutePath(normalizedPath)
-    ? normalizedPath
-    : `${normalizedRoot}/${normalizedPath.replace(/^\.\//, "")}`;
-
-  if (
-    normalizedPath.startsWith("~") ||
-    normalizedPath.split("/").includes("..") ||
-    !normalizedAllowedRoots.some((allowedRoot) =>
-      isContainedPath(candidate, allowedRoot)
-    ) ||
-    !hasFileLikeName(normalizedPath, explicitDestination || Boolean(location))
-  ) {
-    return null;
-  }
-
-  const line = Number(location?.[2] ?? location?.[4] ?? "");
-  const column = Number(location?.[3] ?? location?.[5] ?? "");
+  const position = (digits: string | undefined) => {
+    const parsed = Number(digits ?? "");
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  };
   return {
-    path: rawPath,
-    line: Number.isSafeInteger(line) && line > 0 ? line : null,
-    column: Number.isSafeInteger(column) && column > 0 ? column : null,
+    path,
+    line: position(location?.[2] ?? location?.[4]),
+    column: position(location?.[3] ?? location?.[5]),
   };
 }
 
-export interface ParsedFileDestination extends LocalFileReference {
-  /** Explicit worktree identity, absent for an unqualified destination. */
+/** Parse a file reference that is known to belong to `projectRoot`. */
+export function parseLocalFileReference(
+  value: string,
+  projectRoot: string
+): LocalFileReference | null {
+  const parsed = parseLocation(value);
+  if (!parsed || !projectRoot.trim()) return null;
+
+  const path = normalizePath(parsed.path);
+  const contained = !isAbsolutePath(path) || isContainedPath(path, projectRoot);
+  return contained && hasFileLikeName(path) ? parsed : null;
+}
+
+export interface FileDestination extends LocalFileReference {
+  /** The checkout an absolute destination names, else null. */
   root: string | null;
 }
 
-/** Decode, validate and establish path identity once for preparation/probing. */
-export function parseFileReferenceDestination(
-  occurrence: { destination: string; syntax?: "inline" | "link" },
-  projectRoot: string,
-  roots: readonly string[]
-): ParsedFileDestination | null {
-  let destination: string;
-
+/**
+ * Parse the destination of a Markdown link that could name a file in one of
+ * `checkouts`. Only reading the checkout can tell whether it does.
+ */
+export function parseFileDestination(
+  destination: string,
+  checkouts: readonly string[]
+): FileDestination | null {
+  let decoded: string;
   try {
-    destination =
-      occurrence.syntax === "inline"
-        ? occurrence.destination
-        : decodeURIComponent(occurrence.destination);
+    decoded = decodeURIComponent(destination);
   } catch {
     return null;
   }
 
-  const parsed = parseLocalFileReference(
-    destination,
-    projectRoot,
-    roots,
-    occurrence.syntax === "link"
-  );
-
+  const parsed = parseLocation(decoded);
   if (!parsed) return null;
 
-  const path = normalizePath(parsed.path).replace(/^\.\//, "");
+  const path = normalizePath(parsed.path).replace(/^(?:\.\/)+/, "");
+  if (!isAbsolutePath(path)) {
+    const inert = !path || path === "." || /^[#?]|^[a-z][a-z0-9+.-]*:/i.test(path);
+    return inert ? null : { ...parsed, path, root: null };
+  }
 
-  if (!isAbsolutePath(path)) return { ...parsed, path, root: null };
-
-  const root = roots
-    .filter((root) => isContainedPath(path, root) && path !== root)
-    .sort((a, b) => b.length - a.length)[0];
-
-  return root ? { ...parsed, root, path: path.slice(root.length + 1) } : null;
+  const root = checkouts
+    .filter((checkout) => isContainedPath(path, checkout) && path !== checkout)
+    .sort((a, b) => b.length - a.length)
+    .at(0);
+  return root === undefined
+    ? null
+    : { ...parsed, root, path: path.slice(normalizePath(root).replace(/\/$/, "").length + 1) };
 }

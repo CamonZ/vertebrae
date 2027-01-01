@@ -128,10 +128,13 @@ fn populate_legacy_fixture(root: &Path) {
         &root.join("local-chat-annotations/chat-claude-1.jsonl"),
         concat!(
             r#"{"sessionId":"chat-claude-1","toolId":"tool-1","kind":"file_edit","payload":{"path":"src/lib.rs"}}"#,
+            "\n",
+            r#"{"sessionId":"chat-claude-1","toolId":"","kind":"worktree_history","payload":{}}"#,
             "\n"
         ),
     );
 
+    // Left behind by the retired per-turn file history, and not imported
     write_file(
         &root.join("local-chat-annotations/chat-claude-1.records/a1b2c3d4.header.json"),
         &serde_json::to_string_pretty(&json!({
@@ -142,21 +145,6 @@ fn populate_legacy_fixture(root: &Path) {
             "payload": { "summary": "Captured worktree snapshot" }
         }))
         .expect("serialize worktree history header"),
-    );
-
-    write_file(
-        &root.join("local-chat-annotations/chat-claude-1.records/a1b2c3d4.body.json"),
-        &serde_json::to_string_pretty(&json!({
-            "files": ["crates/chat-runtime/src/store/mod.rs"],
-            "commit": "deadbeef"
-        }))
-        .expect("serialize worktree history body"),
-    );
-
-    // Transient staged file must be ignored by importer
-    write_file(
-        &root.join("local-chat-annotations/chat-claude-1.records/transient.pending"),
-        "{incomplete staged write",
     );
 
     write_file(
@@ -331,21 +319,11 @@ fn migrated_fixture_survives_restart_and_preserves_legacy_files_untouched() {
     let annotations = reopened
         .list_annotations("chat-claude-1")
         .expect("list annotations");
-    assert_eq!(annotations.len(), 2);
-    assert!(annotations
+    let imported: Vec<_> = annotations
         .iter()
-        .any(|a| a.kind == "file_edit" && a.tool_id == "tool-1"));
-    assert!(annotations.iter().any(|a| a.kind == "worktree_history"
-        && a.subject_json
-            .as_ref()
-            .and_then(|s| s.get("ref"))
-            .and_then(|v| v.as_str())
-            == Some("refs/vertebrae/chat-claude-1/1")
-        && a.record_json
-            .as_ref()
-            .and_then(|r| r.get("commit"))
-            .and_then(|v| v.as_str())
-            == Some("deadbeef")));
+        .map(|annotation| (annotation.tool_id.as_str(), annotation.kind.as_str()))
+        .collect();
+    assert_eq!(imported, [("tool-1", "file_edit")]);
 
     assert_eq!(
         reopened
@@ -771,4 +749,33 @@ fn moved_chat_drops_checkout_but_keeps_inferred_title_and_preferences(
     );
     assert!(saved.association_json.is_none());
     Ok(())
+}
+
+#[test]
+fn imported_turn_history_is_deleted_and_other_annotations_are_kept() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("local-chat.db");
+    let store = LocalChatStore::open(&path).expect("open");
+    rusqlite::Connection::open(&path)
+        .expect("open beside the store")
+        .execute_batch(
+            "INSERT INTO conversations (id, harness, created_at, updated_at) VALUES ('c', 'claude', '', '');
+             INSERT INTO annotations (conversation_id, tool_id, kind, payload_json, created_at) VALUES
+                ('c', '', 'worktree_history', '{}', ''),
+                ('c', '', 'worktree_origin', '{}', ''),
+                ('c', '', 'worktree_retention', '{}', ''),
+                ('c', 't', 'worktree_delta', '{}', ''),
+                ('c', 't', 'later_kind', '{}', '');",
+        )
+        .expect("imported annotations");
+
+    store.delete_retired_annotations().expect("delete");
+
+    let kinds: Vec<_> = store
+        .list_annotations("c")
+        .expect("annotations")
+        .into_iter()
+        .map(|annotation| annotation.kind)
+        .collect();
+    assert_eq!(kinds, ["worktree_delta", "later_kind"]);
 }

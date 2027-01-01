@@ -60,7 +60,7 @@ describe("sent comments in the user turn", () => {
 
   it("navigates diff cards when provider exists, renders GitHub thread cards, and falls back to plain markdown", () => {
     const navigate = vi.fn();
-    const { unmount } = render(<FileReferenceNavigationContext.Provider value={navigate}><Transcript response="x" /></FileReferenceNavigationContext.Provider>);
+    const { unmount } = render(<FileReferenceNavigationContext.Provider value={{ checkouts: ["/w"], open: navigate }}><Transcript response="x" /></FileReferenceNavigationContext.Provider>);
     fireEvent.click(screen.getByRole("button", { name: "Comment 2: open src/load.ts:42-43 (new)" }));
     expect(navigate).toHaveBeenCalledWith({ root: null, path: "src/load.ts", line: 42, column: null });
     unmount();

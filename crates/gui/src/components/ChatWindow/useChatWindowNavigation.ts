@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useUIStore } from "../../stores/uiStore";
 import { useChatStore } from "../../stores/chatStore";
 import { chatFocusArea, useSideColumnView } from "../../stores/uiSelectors";
-import { annotationWorktree } from "../../chat/toolAnnotations";
-import { useToolAnnotation } from "../../hooks/useToolAnnotation";
-import type { TurnDocumentTarget, TurnDocumentVersion } from "./workspace/TurnDocument";
-import type { FileTarget } from "../shared/FileReferenceNavigationContext";
+import type { FileReferenceNavigation, FileTarget } from "../shared/FileReferenceNavigationContext";
 import type { SourceLocation } from "../shared/EvidenceNavigationContext";
+import { findFileCheckout } from "../shared/findFileCheckout";
+import { recheckFileLinks } from "../shared/MarkdownFileLink";
 import type { WorkingSource } from "./workspace/sourceRoute";
 import type { EvidenceTarget } from "./workspace/SourceEvidence";
 import {
@@ -19,16 +18,14 @@ import { focusPaneTranscript } from "./chatAreas";
 import type { PendingComment } from "./assistantTextComments";
 import type { SelectionDiscussions } from "./selectionDiscussions";
 
-type SourceRequest = (
-  | {
-      kind: "turn";
-      target: TurnDocumentTarget;
-      nonce: number;
-      version: TurnDocumentVersion;
-    }
-  | { kind: "working"; worktreePath: string; target: WorkingSource }
-  | { kind: "checkout"; worktreePath: string }
-) & { sessionId: string };
+/** A file to show, and the checkout that has it. */
+interface SourceRequest {
+  sessionId: string;
+  /** The chat's checkout when it was asked for; another one invalidates it. */
+  chatCheckout: string;
+  worktreePath: string;
+  target: WorkingSource;
+}
 
 interface EvidenceState {
   sessionId: string;
@@ -49,43 +46,6 @@ function buildRevision(location: SourceLocation) {
     };
   }
   return null;
-}
-
-function buildTurnSourceRequest(
-  sessionId: string,
-  nonce: number,
-  location: SourceLocation,
-  reference?: Pick<FileTarget, "root" | "history">
-): SourceRequest {
-  const { path, line, endLine, column } = location;
-  return {
-    sessionId,
-    kind: "turn",
-    version: "turn",
-    nonce,
-    target: {
-      path,
-      root: reference?.root ?? null,
-      history: reference?.history ?? { sessionId, turnId: null },
-      ...(column !== undefined ? { column } : {}),
-      reveal:
-        line === undefined
-          ? null
-          : { path, line, endLine: Math.max(endLine ?? line, line), nonce },
-    },
-  };
-}
-
-function resolveWorktreePath(
-  filesOpen: boolean,
-  source: SourceRequest | null,
-  turnRoot: string | null,
-  evidenceCheckout: string | undefined,
-  ownWorktreePath: string | null | undefined
-): string | undefined {
-  if (!filesOpen) return ownWorktreePath ?? undefined;
-  if (source?.kind === "checkout") return source.worktreePath;
-  return turnRoot ?? evidenceCheckout;
 }
 
 export function useRestoreComposerFocus(
@@ -118,10 +78,21 @@ export function useRestoreComposerFocus(
 export interface ChatWindowNavigationParams {
   sessionId: string;
   ownWorktreePath: string | null | undefined;
-  evidenceCheckout: string | undefined;
+  projectPath: string | null | undefined;
+  /** Whether a turn is running, which can create and remove files. */
+  busy: boolean;
   pendingComments: readonly PendingComment[];
   discussionsController: SelectionDiscussions;
   focusComment: (commentId: string) => void;
+}
+
+function resolveShownSource(
+  request: SourceRequest | null,
+  sessionId: string,
+  evidenceCheckout: string | undefined
+): SourceRequest | null {
+  if (request?.sessionId !== sessionId) return null;
+  return request.chatCheckout === evidenceCheckout ? request : null;
 }
 
 function resolveShownEvidence(
@@ -134,52 +105,24 @@ function resolveShownEvidence(
   return evidence.fileReference || evidence.checkout === evidenceCheckout ? evidence : null;
 }
 
-function useTurnRoot(source: SourceRequest | null): string | null {
-  const turn = source?.kind === "turn" ? source.target : null;
-  const turnSession = turn?.history.sessionId;
-  const turnId = turn?.history.turnId;
-  const annotationKey = turnId ? JSON.stringify(["turn", turnId]) : null;
-  const origin = useToolAnnotation(turnSession, annotationKey, "worktree_origin");
-  const capture = useToolAnnotation(turnSession, annotationKey, "worktree_history");
-  return annotationWorktree(origin) ?? annotationWorktree(capture) ?? turn?.root ?? null;
-}
-
-function resolveOpenSourceAction(
-  sessionId: string,
-  nonce: number,
-  evidenceCheckout: string | undefined,
-  location: SourceLocation,
-  reference?: Pick<FileTarget, "root" | "history">,
-  fileReference?: boolean
-): { kind: "evidence"; evidence: EvidenceState } | { kind: "source"; request: SourceRequest } | null {
-  const isFileRef = Boolean(fileReference);
-  const revision = buildRevision(location);
-  if (revision) {
-    const checkout = isFileRef ? (reference?.root ?? evidenceCheckout) : evidenceCheckout;
-    if (!checkout) return null;
-    return {
-      kind: "evidence",
-      evidence: { sessionId, checkout, target: { ...location, nonce, revision }, fileReference: isFileRef },
-    };
-  }
-  if (reference?.history || isFileRef) {
-    return { kind: "source", request: buildTurnSourceRequest(sessionId, nonce, location, reference) };
-  }
-  if (!evidenceCheckout) return null;
-  return {
-    kind: "source",
-    request: { sessionId, kind: "working", worktreePath: evidenceCheckout, target: { ...location, nonce } },
-  };
-}
-
 export function useChatWindowNavigation({
   sessionId,
   ownWorktreePath,
-  evidenceCheckout,
+  projectPath,
+  busy,
   pendingComments,
   discussionsController,
   focusComment,
 }: ChatWindowNavigationParams) {
+  const checkouts = useMemo(
+    () => [...new Set([ownWorktreePath, projectPath])].filter((path) => !!path) as string[],
+    [ownWorktreePath, projectPath]
+  );
+  const evidenceCheckout = checkouts.at(0);
+  useEffect(() => {
+    if (!busy) recheckFileLinks(checkouts);
+  }, [busy, checkouts]);
+
   const sideColumn = useSideColumnView(sessionId);
   const showSection = useUIStore((state) => state.show);
   const closeSideColumn = useUIStore((state) => state.closeColumn);
@@ -192,50 +135,83 @@ export function useChatWindowNavigation({
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
   const nextSourceNonce = useRef(0);
 
+  // Only the newest request may open a file once its checkout is known.
+  const newestRequest = useRef(0);
+  const cancelRequest = useCallback(() => { newestRequest.current += 1; }, []);
+  useEffect(() => cancelRequest, [cancelRequest, sessionId, checkouts]);
+
   const leaveFiles = useCallback(() => {
     setSourceRequest(null);
     closeSideColumn(sessionId);
   }, [closeSideColumn, sessionId]);
 
-  const openSource = useCallback(
-    (
-      location: SourceLocation,
-      reference?: Pick<FileTarget, "root" | "history">,
-      fileReference = false
-    ) => {
-      const action = resolveOpenSourceAction(
-        sessionId, ++nextSourceNonce.current, evidenceCheckout, location, reference, fileReference
-      );
-      if (!action) return;
-      if (action.kind === "evidence") {
-        setSourceRequest(null);
-        closeSideColumn(sessionId);
-        setEvidence(action.evidence);
-        return;
-      }
-      setSourceRequest(action.request);
+  const showEvidence = useCallback(
+    (location: SourceLocation, checkout: string | undefined, fileReference: boolean) => {
+      const revision = buildRevision(location);
+      if (!revision || !checkout) return;
+      const nonce = ++nextSourceNonce.current;
+      cancelRequest();
+      setSourceRequest(null);
+      closeSideColumn(sessionId);
+      setEvidence({ sessionId, checkout, target: { ...location, nonce, revision }, fileReference });
+    },
+    [cancelRequest, closeSideColumn, sessionId]
+  );
+
+  const showFile = useCallback(
+    (location: SourceLocation, worktreePath: string | undefined) => {
+      if (!worktreePath || !evidenceCheckout) return;
+      const nonce = ++nextSourceNonce.current;
+      cancelRequest();
+      setSourceRequest({
+        sessionId,
+        chatCheckout: evidenceCheckout,
+        worktreePath,
+        target: { ...location, nonce },
+      });
       setEvidence(null);
       showSection(sessionId, "files");
     },
-    [evidenceCheckout, sessionId, closeSideColumn, showSection]
+    [cancelRequest, evidenceCheckout, sessionId, showSection]
   );
 
-  const openFileReference = (target: FileTarget) => {
-    openSource(
-      {
-        path: target.path,
-        ...(target.commit !== undefined ? { commit: target.commit } : {}),
-        ...(target.line != null ? { line: target.line } : {}),
-        ...(target.column != null ? { column: target.column } : {}),
-      },
-      target,
-      true
-    );
-  };
+  /** Show a file where it is now; one that is gone is reported by the chat's checkout. */
+  const findAndShowFile = useCallback(
+    async (location: SourceLocation, root: string | null) => {
+      const request = ++newestRequest.current;
+      const found = await findFileCheckout(location.path, root === null ? checkouts : [root]);
+      if (request === newestRequest.current) showFile(location, found ?? root ?? evidenceCheckout);
+    },
+    [checkouts, evidenceCheckout, showFile]
+  );
 
-  const source = sourceRequest?.sessionId === sessionId ? sourceRequest : null;
-  const turnRoot = useTurnRoot(source);
-  const worktreePath = resolveWorktreePath(filesOpen, source, turnRoot, evidenceCheckout, ownWorktreePath);
+  const openSource = useCallback(
+    (location: SourceLocation) => {
+      if (buildRevision(location)) showEvidence(location, evidenceCheckout, false);
+      else void findAndShowFile(location, null);
+    },
+    [evidenceCheckout, findAndShowFile, showEvidence]
+  );
+
+  const fileReferences = useMemo<FileReferenceNavigation | null>(() => {
+    if (evidenceCheckout === undefined) return null;
+    const open = ({ root, path, line, column, commit }: FileTarget) => {
+      const location = {
+        path,
+        ...(line !== null ? { line } : {}),
+        ...(column !== null ? { column } : {}),
+        ...(commit !== undefined ? { commit } : {}),
+      };
+      if (commit !== undefined) showEvidence(location, root ?? evidenceCheckout, true);
+      else void findAndShowFile(location, root);
+    };
+    return { checkouts, open };
+  }, [checkouts, evidenceCheckout, findAndShowFile, showEvidence]);
+
+  const source = resolveShownSource(sourceRequest, sessionId, evidenceCheckout);
+  const worktreePath = filesOpen
+    ? (source?.worktreePath ?? evidenceCheckout)
+    : (ownWorktreePath ?? undefined);
   const shownEvidence = resolveShownEvidence(!!worktreePath && filesOpen, evidence, sessionId, evidenceCheckout);
 
   const leaveIfFilesOpen = useCallback(() => {
@@ -260,33 +236,32 @@ export function useChatWindowNavigation({
       if (comment?.kind !== "diff") return;
       if (comment.home.kind === "worktree") {
         const { path, side, startLine: line, endLine } = comment;
-        openSource({ path, side, line, endLine });
+        showFile({ path, side, line, endLine }, evidenceCheckout);
         return;
       }
       focusComment(id);
       leaveIfFilesOpen();
     },
     [
-      pendingComments, sessionId, showSection, openSource, discussionsController,
+      pendingComments, sessionId, showSection, showFile, evidenceCheckout, discussionsController,
       focusComment, leaveIfFilesOpen,
     ]
   );
 
-  const onTurnDismiss = (nonce: number) => {
-    if (!worktreePath) return;
+  const showOwnWorktree = () => { setSourceRequest(null); };
+
+  // A reference to the chat's own checkout stays for the next time Files opens.
+  const sideColumnClosed = () => {
+    cancelRequest();
     setSourceRequest((current) =>
-      current?.kind === "turn" && current.nonce === nonce
-        ? { kind: "checkout", sessionId, worktreePath }
-        : current
+      current?.worktreePath === current?.chatCheckout ? current : null
     );
   };
 
-  const onTurnVersionChange = (nonce: number, version: TurnDocumentVersion) => {
-    setSourceRequest((current) =>
-      current?.kind === "turn" && current.nonce === nonce
-        ? { ...current, version }
-        : current
-    );
+  const sectionSelected = (section: string) => {
+    cancelRequest();
+    setEvidence(null);
+    if (section !== "files") setSourceRequest(null);
   };
 
   const discardLeaving = () => {
@@ -312,8 +287,9 @@ export function useChatWindowNavigation({
   };
 
   return {
-    sideColumn, leaving, setLeaving, leaveBusy, source, turnRoot, worktreePath,
-    shownEvidence, setSourceRequest, setEvidence, openSource, openFileReference,
-    handleNavigateComment, onTurnDismiss, onTurnVersionChange, discardLeaving, saveLeaving,
+    sideColumn, leaving, setLeaving, leaveBusy, source, worktreePath, evidenceCheckout,
+    shownEvidence, setEvidence, openSource, fileReferences, handleNavigateComment,
+    showOwnWorktree: worktreePath === evidenceCheckout ? undefined : showOwnWorktree,
+    sideColumnClosed, sectionSelected, discardLeaving, saveLeaving,
   };
 }

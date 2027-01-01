@@ -560,7 +560,6 @@ fn import_annotations(
         import_annotation_jsonl_file(store, &path, now)?;
     }
 
-    import_annotation_records(store, &dir, now)?;
     Ok(())
 }
 
@@ -611,6 +610,9 @@ fn import_annotation_jsonl_file(
             })?;
             continue;
         };
+        if crate::annotations::is_retired(kind) {
+            continue;
+        }
 
         ensure_conversation_exists(store, session_id, "unknown", now)?;
         store.upsert_annotation(&AnnotationRecord {
@@ -626,135 +628,6 @@ fn import_annotation_jsonl_file(
         })?;
     }
     Ok(())
-}
-
-fn import_annotation_records(
-    store: &LocalChatStore,
-    annotations_dir: &Path,
-    now: &str,
-) -> Result<(), StoreError> {
-    if !annotations_dir.is_dir() {
-        return Ok(());
-    }
-    let mut record_dirs: Vec<(String, PathBuf)> = fs::read_dir(annotations_dir)?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            if !path.is_dir() {
-                return None;
-            }
-            let name = entry.file_name().to_str()?.to_string();
-            let session_id = name.strip_suffix(".records")?.to_string();
-            Some((session_id, path))
-        })
-        .collect();
-    record_dirs.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (session_id, session_dir) in record_dirs {
-        let deleted = annotations_dir
-            .join(format!("{session_id}.deleted"))
-            .exists();
-        let mut header_files: Vec<(String, PathBuf)> = fs::read_dir(&session_dir)?
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let path = entry.path();
-                if !path.is_file() {
-                    return None;
-                }
-                let name = entry.file_name().to_str()?.to_string();
-                if name.ends_with(".pending") {
-                    return None;
-                }
-                let key = name.strip_suffix(".header.json")?.to_string();
-                Some((key, path))
-            })
-            .collect();
-        header_files.sort_by(|a, b| a.0.cmp(&b.0));
-
-        for (key, header_path) in header_files {
-            let body_path = session_dir.join(format!("{key}.body.json"));
-            import_annotation_record_pair(
-                store,
-                &RecordPairRef {
-                    session_id: &session_id,
-                    key: &key,
-                    header_path: &header_path,
-                    body_path: &body_path,
-                    deleted,
-                },
-                now,
-            )?;
-        }
-    }
-    Ok(())
-}
-
-struct RecordPairRef<'a> {
-    session_id: &'a str,
-    key: &'a str,
-    header_path: &'a Path,
-    body_path: &'a Path,
-    deleted: bool,
-}
-
-fn import_annotation_record_pair(
-    store: &LocalChatStore,
-    pair: &RecordPairRef<'_>,
-    now: &str,
-) -> Result<(), StoreError> {
-    let header_raw = fs::read_to_string(pair.header_path)?;
-    let header: Value = match serde_json::from_str(&header_raw) {
-        Ok(value) => value,
-        Err(error) => {
-            return store.record_quarantine(&QuarantineEntry {
-                source_file: &pair.header_path.display().to_string(),
-                record_ref: "header",
-                error_message: &format!("Corrupt worktree_history annotation header: {error}"),
-                raw_content: truncate_raw(&header_raw),
-                now,
-            });
-        }
-    };
-
-    let body: Option<Value> = if pair.body_path.is_file() {
-        let body_raw = fs::read_to_string(pair.body_path)?;
-        match serde_json::from_str(&body_raw) {
-            Ok(value) => Some(value),
-            Err(error) => {
-                return store.record_quarantine(&QuarantineEntry {
-                    source_file: &pair.body_path.display().to_string(),
-                    record_ref: "body",
-                    error_message: &format!("Corrupt worktree_history annotation body: {error}"),
-                    raw_content: truncate_raw(&body_raw),
-                    now,
-                });
-            }
-        }
-    } else {
-        None
-    };
-
-    let tool_id = header
-        .get("toolId")
-        .or_else(|| header.get("tool_id"))
-        .and_then(Value::as_str)
-        .unwrap_or(pair.key);
-    let kind = header
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("worktree_history");
-    ensure_conversation_exists(store, pair.session_id, "unknown", now)?;
-    store.upsert_annotation(&AnnotationRecord {
-        id: 0,
-        conversation_id: pair.session_id.to_string(),
-        tool_id: tool_id.to_string(),
-        kind: kind.to_string(),
-        subject_json: header.get("subject").cloned(),
-        payload_json: header,
-        record_json: body,
-        deleted: pair.deleted,
-        created_at: now.to_string(),
-    })
 }
 
 fn import_app_state(store: &LocalChatStore, data_dir: &Path, now: &str) -> Result<(), StoreError> {

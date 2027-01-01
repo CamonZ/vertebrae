@@ -19,26 +19,14 @@ pub const MAX_ANNOTATION_LINE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SESSION_ID_LEN: usize = 200;
 const ANNOTATIONS_DIR: &str = "local-chat-annotations";
 const ANNOTATIONS_EXTENSION: &str = "jsonl";
-mod records;
-pub(crate) use records::PublishOutcome;
-
-/// A durable annotation can describe a tool, an association, or a turn.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-pub enum AnnotationSubject {
-    Association(String),
-    Turn(String),
-}
+mod retired_history;
+pub(crate) use retired_history::{is_retired, RETIRED_KINDS};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LocalChatAnnotation {
     pub session_id: String,
     pub tool_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "specta", specta(optional))]
-    pub subject: Option<AnnotationSubject>,
     pub kind: String,
     pub payload: serde_json::Value,
     /// RFC 3339 timestamp of when Vertebrae recorded the entry.
@@ -47,23 +35,6 @@ pub struct LocalChatAnnotation {
 
 impl LocalChatAnnotation {
     pub fn frontend(mut self) -> Self {
-        if self.kind == "worktree_history" {
-            if let Some(payload) = self.payload.as_object_mut() {
-                payload.retain(|key, _| {
-                    matches!(
-                        key.as_str(),
-                        "version"
-                            | "epoch"
-                            | "repository"
-                            | "worktree"
-                            | "base_head"
-                            | "replies"
-                            | "state"
-                            | "message"
-                    )
-                });
-            }
-        }
         if self.kind == "worktree_delta" {
             if let Some(payload) = self.payload.as_object_mut() {
                 payload.remove("review_post_images");
@@ -80,7 +51,6 @@ impl LocalChatAnnotation {
         Self {
             session_id: session_id.into(),
             tool_id: tool_id.into(),
-            subject: None,
             kind: kind.into(),
             payload,
             recorded_at: chrono::Utc::now().to_rfc3339(),
@@ -195,9 +165,6 @@ impl LocalChatAnnotationStore {
     /// The entry's `session_id` must be the persistent chat session id.
     pub fn append(&self, annotation: LocalChatAnnotation) -> Result<(), AnnotationStoreError> {
         validate_annotation(&annotation)?;
-        if annotation.kind == "worktree_history" && annotation.subject.is_some() {
-            return self.publish_record(annotation, None, || true).map(|_| ());
-        }
         let path = self.session_path(&annotation.session_id)?;
         let mut line = serde_json::to_vec(&annotation)
             .map_err(|error| AnnotationStoreError::InvalidAnnotation(error.to_string()))?;
@@ -247,53 +214,18 @@ impl LocalChatAnnotationStore {
     }
 
     /// Valid entries in file order, keeping only the last entry for a repeated
-    /// `(tool_id, kind)`. Damaged lines are skipped with a warning.
+    /// `(tool_id, kind)`. Damaged lines are skipped with a warning, and what
+    /// the retired turn history left behind is skipped without one.
     pub fn load(&self, session_id: &str) -> Result<Vec<LocalChatAnnotation>, AnnotationStoreError> {
         let path = self.session_path(session_id)?;
-        let entries = match File::open(&path) {
+        let mut entries = match File::open(&path) {
             Ok(file) => read_entries(BufReader::new(file), session_id, &path)
                 .map_err(|e| AnnotationStoreError::Io(e.to_string()))?,
             Err(error) if error.kind() == ErrorKind::NotFound => vec![],
             Err(error) => return Err(AnnotationStoreError::Io(error.to_string())),
         };
-        let mut ordinary = vec![];
-        for entry in entries {
-            if entry.kind == "worktree_history" && entry.subject.is_some() {
-                self.publish_record_inner(entry, None, || true, false)?;
-            } else {
-                ordinary.push(entry);
-            }
-        }
-        // Header readers share the publication lock, including expiry rollback.
-        let lock = self.session_lock(session_id);
-        let _guard = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        ordinary.extend(self.record_headers(session_id)?);
-        Ok(last_entry_per_key(ordinary))
-    }
-
-    fn retention_headers(&self, session: &str) -> Vec<LocalChatAnnotation> {
-        let mut headers = self.record_headers(session).unwrap_or_else(|error| {
-            log::warn!("[LOCAL_CHAT] could not read history headers during cleanup: {error}");
-            vec![]
-        });
-        if let Ok(path) = self.session_path(session) {
-            if let Ok(file) = File::open(&path) {
-                match read_entries(BufReader::new(file), session, &path) {
-                    Ok(entries) => headers.extend(
-                        entries
-                            .into_iter()
-                            .filter(|entry| entry.kind == "worktree_history")
-                            .map(LocalChatAnnotation::frontend),
-                    ),
-                    Err(error) => {
-                        log::warn!("[LOCAL_CHAT] could not read legacy retention metadata: {error}")
-                    }
-                }
-            }
-        }
-        headers
+        entries.retain(|entry| !is_retired(&entry.kind));
+        Ok(last_entry_per_key(entries))
     }
 
     /// Remove a session's metadata transcript; an absent file is not an error.
@@ -307,9 +239,8 @@ impl LocalChatAnnotationStore {
         fs::create_dir_all(self.directory()?)
             .and_then(|()| File::create(path.with_extension("deleted")))
             .map_err(|error| AnnotationStoreError::Io(error.to_string()))?;
-        let entries = self.retention_headers(session_id);
+        self.release_retired_refs(session_id)?;
         remove_if_present(&path).map_err(|error| AnnotationStoreError::Io(error.to_string()))?;
-        super::file_history::release_baselines(&entries);
         self.remove_records(session_id)?;
         Ok(())
     }
@@ -351,11 +282,10 @@ impl LocalChatAnnotationStore {
             }
             let lock = self.session_lock(session_id);
             let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let entries = self.retention_headers(session_id);
+            self.release_retired_refs(session_id)?;
             let transcript = self.session_path(session_id)?;
             match remove_if_present(&transcript) {
                 Ok(()) => {
-                    super::file_history::release_baselines(&entries);
                     self.remove_records(session_id)?;
                     removed.push(session_id.to_string());
                 }
@@ -471,13 +401,7 @@ fn last_entry_per_key(entries: Vec<LocalChatAnnotation>) -> Vec<LocalChatAnnotat
     let mut latest_first: Vec<_> = entries
         .into_iter()
         .rev()
-        .filter(|entry| {
-            seen.insert((
-                entry.tool_id.clone(),
-                entry.subject.clone(),
-                entry.kind.clone(),
-            ))
-        })
+        .filter(|entry| seen.insert((entry.tool_id.clone(), entry.kind.clone())))
         .collect();
     latest_first.reverse();
     latest_first
@@ -488,20 +412,7 @@ mod tests;
 
 fn validate_annotation(annotation: &LocalChatAnnotation) -> Result<(), AnnotationStoreError> {
     validate_session_id(&annotation.session_id)?;
-    if annotation
-        .subject
-        .as_ref()
-        .is_some_and(|subject| match subject {
-            AnnotationSubject::Association(id) | AnnotationSubject::Turn(id) => id.is_empty(),
-        })
-        || (annotation.subject.is_some() && !annotation.tool_id.is_empty())
-    {
-        return Err(AnnotationStoreError::InvalidAnnotation(
-            "annotation must have one nonempty subject".into(),
-        ));
-    }
-    if (annotation.tool_id.is_empty() && annotation.subject.is_none()) || annotation.kind.is_empty()
-    {
+    if annotation.tool_id.is_empty() || annotation.kind.is_empty() {
         return Err(AnnotationStoreError::InvalidAnnotation(
             "tool_id and kind must not be empty".to_string(),
         ));

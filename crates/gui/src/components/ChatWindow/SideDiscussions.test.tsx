@@ -147,7 +147,7 @@ describe("SideDiscussions", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const onTool = thread("tool", 2, { kind: "inline" });
     const branch: SelectionThread = { ...onTool, id: "branch", anchor: { ...onTool.anchor, startLine: 1, home: { kind: "worktree", wholeBranch: true } }, status: { kind: "detached" } };
-    const fullFile: SelectionThread = { ...thread("file", 3, { kind: "inline" }), anchor: { ...branch.anchor, fullFile: { checkout: "/w", turn: null } } };
+    const fullFile: SelectionThread = { ...thread("file", 3, { kind: "inline" }), anchor: { ...branch.anchor, fullFile: { checkout: "/w" } } };
     const outdated = thread("outdated", 2, { kind: "outdated" });
 
     render(<Discussions threads={[fullFile, onTool, branch, outdated]} reopen={reopen}><SideDiscussions /></Discussions>);

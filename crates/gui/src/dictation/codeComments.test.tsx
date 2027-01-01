@@ -124,7 +124,7 @@ it("dictates about lines of a complete file, unless its text is being edited", a
   render(
     <DraftOwnerContext.Provider value={OWNER}>
       <SelectionDiscussionContext.Provider value={value}>
-        <DocumentEditor path="a.txt" contents={"first\nsecond\nthird"} onChange={() => {}} dirty={false} discussionSource={{ checkout: "/w", turn: null }} />
+        <DocumentEditor path="a.txt" contents={"first\nsecond\nthird"} onChange={() => {}} dirty={false} discussionSource={{ checkout: "/w" }} />
       </SelectionDiscussionContext.Provider>
     </DraftOwnerContext.Provider>
   );

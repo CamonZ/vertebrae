@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { withFileReferenceReplyIds, fileReferenceReplyTurns } from "./fileReferenceReplyIds";
+import { withFileReferenceReplyIds } from "./fileReferenceReplyIds";
 import type { ChatMessage } from "../stores/chatStore";
 
 const assistant = (timestamp: string, text = "`src/a.ts`"): Extract<ChatMessage, { kind: "assistant" }> => ({
@@ -26,17 +26,4 @@ it("keeps legacy identity stable across edits, pagination and presentation segme
   );
   const enriched = withFileReferenceReplyIds([assistant("same"), assistant("same")]);
   expect(withFileReferenceReplyIds(enriched.slice(1))).toEqual(enriched.slice(1));
-});
-
-it("shares a reply lookup for the immutable message array, including legacy replies", () => {
-  const messages = [{ kind: "assistant" as const, turnId: "turn", text: "old", timestamp: "then" }];
-  const first = fileReferenceReplyTurns(messages);
-  expect(fileReferenceReplyTurns(messages)).toBe(first);
-  const reply = withFileReferenceReplyIds(messages).at(0);
-  if (reply?.kind !== "assistant" || !reply.referenceReplyId) throw new Error("fixture");
-  expect(first.get(reply.referenceReplyId)).toBe("turn");
-  const later = [...messages, { kind: "assistant" as const, itemId: "second", turnId: "next", text: "new", timestamp: "now" }];
-  expect(fileReferenceReplyTurns(later)).not.toBe(first);
-  expect(fileReferenceReplyTurns(later).get("second")).toBe("next");
-  expect(first.has("second")).toBe(false);
 });

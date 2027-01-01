@@ -1,91 +1,63 @@
 # File references in chat
 
-File references belong to the conversation turn in which they appear. Opening
-an earlier reference must not silently substitute today's file or a file in
-another worktree.
+A file link in a chat reply opens the current file in the chat's **Files**
+section. This also applies to links in old replies. To see a file as it was,
+use a commit link, a review or the tool change in the transcript.
 
-## Viewing a file
+## What becomes a link
 
-A file link opens the read-only Pierre source panel. **At this turn** shows the
-recorded contents at the completion of that turn. **Latest file** explicitly
-reads the same path in its associated worktree. A deleted or unavailable file
-is explained in the panel; there is no automatic fallback to main.
+Only an explicit Markdown link to a local file that exists becomes a file link:
 
-The latest-file view can open the corresponding local file in the configured
-external editor. Historical contents never enter the editable document store.
-Line anchors describe the referenced version; later edits can move those lines.
+```markdown
+[`load_settings`](crates/core/src/settings.rs#L42)
+```
 
-Use complete repository-relative Markdown destinations for the conversation's
-worktree, preserving line/column anchors where useful. An absolute destination
-can explicitly identify the project checkout, but a turn capture does not
-provide historical contents for an unrelated checkout. Method names such as
-`.map` and `.unwrap()` remain code.
+- Destinations are complete paths relative to the checkout, or absolute paths
+  inside an eligible checkout. Lines and columns use `#L42`, `#L42C7`, `:42`
+  or `:42:7`.
+- Inline code, property names and version tags such as `v1.2.3` stay plain
+  text. So do links to missing files, folders and paths outside the checkout.
+- External and `vtb://` links keep their own behavior.
 
-## What is recorded
+The instructions given to the chat model ask it to link the functions, types
+and properties it discusses, with the symbol or a short description as the label.
 
-When a runtime starts recording an associated worktree, it saves an association
-baseline: a Git commit identity plus its existing working-directory changes.
-Each completed, correlated turn saves a cumulative patch against that baseline
-commit, including supported nonignored untracked files and externally made edits visible
-at the boundary. An unchanged turn still gets a capture. Changing the association
-or restarting the recorder starts another baseline; earlier turn records remain
-bound to their original context.
+## Which checkout opens
 
-These records belong to the existing per-conversation annotation store, with
-explicit association and turn subjects. The store keeps immutable keyed capture
-bodies on disk and sends only bounded metadata to the webview. Reading one
-historical file loads its selected capture directly, without parsing the session
-log. Existing inline history records migrate when the session metadata is loaded.
-Tool-change annotations retain their separate JSONL contract. No
-reference destination or click timing is persisted in browser localStorage.
-The retired file-reference cache is removed when the association drivers mount.
+| Destination | Checkout |
+|---|---|
+| Relative path | The chat's current worktree. The project's main checkout only when the file is absent from the worktree |
+| Absolute path | The checkout that contains it. There is no fallback |
 
-The baseline commit is retained by an app-owned `refs/vertebrae/chat-history/`
-reference. A small ownership record is published before ref creation, and creation
-shares the deletion lock. An interrupted baseline initialization therefore leaves
-a discoverable owner that conversation cleanup can use. Deleting the conversation or sweeping its orphaned annotations also
-releases its retained references. The normal worktree files, index and branches
-are not changed by capture. Per-file reconstruction applies only the selected
-file's patch in a private in-memory Git object database. It can work after a
-linked worktree is removed, provided the common repository remains available.
+An unreachable worktree or a failed read is not an absent file and never falls
+back to main. `findFileCheckout` makes this decision for reply links,
+working-tree diagrams and sent comments. The link's tooltip names the path and
+says when the file is in the main checkout.
 
-## Boundaries and unavailable history
+Files are checked again when the window regains focus, when the chat finishes a
+turn and on each click. Opening a link reads the latest contents, except that a
+file with unsaved edits keeps its draft. If a file from main is shown, Files says
+so and offers **Show this chat’s worktree**.
 
-Turn origin is recorded independently when the correlated turn starts. A delayed
-or failed capture does not authorize using today's assignment. A link with unknown
-origin cannot open an inferred latest checkout. An open panel follows the original
-origin when its metadata arrives.
+Diagrams that cite a commit, GitHub links and review files still show their own
+revision.
 
-The captured context is the completed turn's observed state, not every read or
-intermediate edit within the turn. Tool events remain non-blocking. A correlated turn terminal waits at most five
-seconds for its capture before reaching the UI, so queued next turns cannot
-normally race the capture. If that wait expires, the recorder must not publish
-a late observation as that turn's state. Annotation events make captures available
-to open windows; a source panel opened earlier refreshes when its capture arrives.
+## Retired turn history
 
-Capture uses the recorder's existing bounds: 1 MiB per file side, 64 MiB cached
-contents, 2,000 cached dirty paths, 5,000 status entries and a 1 MiB patch budget.
-Binary, oversized, unreadable or uncached contents are explicitly unavailable.
-Clean paths affected by Git text/encoding/filter transformations are also marked
-unavailable unless their actual contents were captured; a normalized Git blob is
-not claimed to be the observed filesystem bytes. Capture retains its own side-size
-limit for later reads.
-Ignored files are not captured; absence from a captured state does not establish
-that such a file never existed on disk.
-A failed capture or a following tool already queued during capture is not
-represented as a successful historical state. Later cumulative captures do not
-depend on earlier captures succeeding. Duplicate terminal events do not rewrite
-an already-recorded turn.
+Earlier versions saved a copy of the worktree for each completed turn and opened
+links at that turn. That history and the full-file discussions attached to it
+are no longer recorded or shown. They are not moved to live files.
 
-Older conversations without captures cannot promise historical reconstruction.
-Their references explain the missing context. Latest-file viewing requires a
-known original checkout or an explicitly named checkout; it cannot use a later
-conversation assignment. Moving or deleting the common repository can also make history unavailable.
+At startup the daemon removes what is left in the background:
 
-History follows the annotation store's existing restart/reload contract; it does
-not add an fsync-based power-loss guarantee or a crash-atomic transaction across
-Git refs and annotation records. The small header is the commit point for a keyed
-capture. Readers and deletion share the publication lock. Expired publication is
-retired as unavailable before readers are admitted, and duplicate terminals are
-filtered before queueing so they cannot incur a second five-second wait. Incomplete records are skipped, and reported baseline-write
-failures release their newly created retention ref.
+- turn history annotations, in the annotation files and in the chat database
+- `.records` folders beside the annotation files
+- `refs/vertebrae/chat-history/` refs that a saved record names, and only while
+  they still point at the recorded commit
+
+Other annotations are kept byte for byte. If a repository cannot be opened, the
+records naming its refs are kept and the next start tries again. Readers ignore
+retired records, so old chats load normally before the cleanup has run.
+
+Tool changes, current-file discussions and review snapshots are not part of this
+history.

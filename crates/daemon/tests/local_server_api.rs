@@ -810,7 +810,6 @@ async fn chat_rpc_and_ws_realtime_and_chat_delivery() {
         .append(LocalChatAnnotation {
             session_id: "sess-ws-1".to_string(),
             tool_id: "tool-ws-1".to_string(),
-            subject: None,
             kind: "worktree_delta".to_string(),
             payload: serde_json::json!({ "files": ["a.rs"] }),
             recorded_at: "2026-12-26T12:00:00Z".to_string(),

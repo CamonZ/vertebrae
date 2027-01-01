@@ -145,12 +145,6 @@
     "src/components/ChatWindow/workspace/SourceEvidence.tsx": {
       "tsc": 2
     },
-    "src/components/ChatWindow/workspace/SourceEvidenceCode.tsx": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/workspace/TurnDocument.tsx": {
-      "tsc": 2
-    },
     "src/components/ChatWindow/workspace/githubReview/DiscussionGithub.tsx": {
       "tsc": 1
     },
@@ -748,9 +742,6 @@
     "src/components/shared/ChatDiagramBlock.tsx": {
       "tsc": 1
     },
-    "src/components/shared/ChatFileReferenceLink.test.tsx": {
-      "tsc": 11
-    },
     "src/components/shared/DiagramFrame.tsx": {
       "tsc": 1
     },
@@ -774,9 +765,6 @@
     },
     "src/components/shared/HearthPrimitives.tsx": {
       "tsc": 4
-    },
-    "src/components/shared/MarkdownFileReferences.tsx": {
-      "tsc": 2
     },
     "src/components/shared/StatechartDiagramBlock.test.tsx": {
       "tsc": 1

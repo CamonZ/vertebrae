@@ -61,7 +61,7 @@ function isMappableThread(
   ids: ReadonlySet<string> | undefined,
 ): boolean {
   const { fullFile } = thread.git.original;
-  if (!fullFile || fullFile.turn) return false;
+  if (!fullFile) return false;
   if (thread.status.kind === "unreadable") return false;
   return !ids || ids.has(thread.id);
 }

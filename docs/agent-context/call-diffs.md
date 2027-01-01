@@ -46,7 +46,8 @@ for callers or omit it for outgoing calls. Add nested entries in `children`.
 Replace the example locations with verified `label`, `path`, and `line` values.
 The defaults are `relationship: "call"` and `certainty: "verified"`. Branches
 expand on demand. Clicking a name opens the cited source in the file viewer.
-Working-tree citations use the chat's recorded file-reference behavior.
+Working-tree citations open the current file in the chat's worktree, or in the
+project's main checkout when the worktree does not have it.
 
 ## Call diff
 

@@ -39,7 +39,7 @@ function LogProse({
   if (prose == null && !isStreaming) return null;
   const plain = proseFormat === "plain" || (lifecycle ? lifecycle !== "completed" : Boolean(streaming));
   const inner = typeof prose === "string" && !plain
-    ? <MarkdownContent text={prose} {...(responseId ? { referenceReplyId: responseId } : {})} />
+    ? <MarkdownContent text={prose} />
     : prose;
   return (
     <div

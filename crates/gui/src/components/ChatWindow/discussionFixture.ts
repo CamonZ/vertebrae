@@ -43,7 +43,7 @@ export function thread(
 
   const anchor =
     kind === "file"
-      ? { ...captured, fullFile: { checkout: "/w", turn: null } }
+      ? { ...captured, fullFile: { checkout: "/w" } }
       : captured;
   return {
     id,

@@ -1,7 +1,7 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FileProps } from "@pierre/diffs/react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { expect, it, vi } from "vitest";
 import { commands, type ReviewThread } from "../../../bindings";
 import type { ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
@@ -12,17 +12,25 @@ import DocumentEditor from "./DocumentEditor";
 
 vi.mock("@pierre/diffs/react", async (orig) => ({
   ...(await orig<typeof import("@pierre/diffs/react")>()),
-  File: ({ file, options, lineAnnotations, renderAnnotation }: FileProps<ReviewAnnotation, undefined>) => (
-    <>
-      <button type="button" onClick={() => options?.onGutterUtilityClick?.({ start: 2, end: 1 })}>Discuss lines 1–2</button>
-      {lineAnnotations?.map((a) => <div key={a.lineNumber} aria-label={`Line ${String(a.lineNumber)}`}>{renderAnnotation?.(a, file)}</div>)}
-    </>
-  ),
+  File: function PierreFile({ file, options, lineAnnotations, renderAnnotation }: FileProps<ReviewAnnotation, undefined>) {
+    const button = useRef<HTMLButtonElement>(null);
+    // Like Pierre, lose the scroll position when given another annotation array.
+    useLayoutEffect(() => {
+      const scroller = button.current?.parentElement;
+      if (scroller) scroller.scrollTop = 0;
+    }, [lineAnnotations]);
+    return (
+      <>
+        <button ref={button} type="button" onClick={() => options?.onGutterUtilityClick?.({ start: 2, end: 1 })}>Discuss lines 1–2</button>
+        {lineAnnotations?.map((a) => <div key={a.lineNumber} aria-label={`Line ${String(a.lineNumber)}`}>{renderAnnotation?.(a, file)}</div>)}
+      </>
+    );
+  },
 }));
-const checkout = "/fixture", oldTurn = { sessionId: "chat", turnId: "old" }, newTurn = { sessionId: "chat", turnId: "new" };
+const checkout = "/fixture";
 
-function FileFixture({ turn, dirty = false, row, discuss = vi.fn() }: {
-  turn: typeof oldTurn | null; dirty?: boolean; row?: ReviewThread;
+function FileFixture({ dirty = false, row, discuss = vi.fn() }: {
+  dirty?: boolean; row?: ReviewThread;
   discuss?: NonNullable<React.ContextType<typeof SelectionDiscussionContext>>["discuss"];
 }) {
   const [threads, setThreads] = useState<SelectionThread[]>([]);
@@ -37,44 +45,56 @@ function FileFixture({ turn, dirty = false, row, discuss = vi.fn() }: {
     setDraft: vi.fn(), subscribeDrafts: () => () => {}, link: vi.fn(() => Promise.resolve()), unlink: vi.fn(() => Promise.resolve()),
     focusRequest: null, collapsed: new Set(), anchorError: null,
   };
-  return <SelectionDiscussionContext.Provider value={ctx}><DocumentEditor key={turn?.turnId ?? "latest"} path="a.txt" contents={"saved first\nsaved second\nthird"} onChange={() => {}} dirty={dirty} discussionSource={{ checkout, turn }} /></SelectionDiscussionContext.Provider>;
+  return <SelectionDiscussionContext.Provider value={ctx}><DocumentEditor path="a.txt" contents={"saved first\nsaved second\nthird"} onChange={() => {}} dirty={dirty} discussionSource={{ checkout }} /></SelectionDiscussionContext.Provider>;
 }
 
 it("discusses a full-file range in file coordinates and blocks unsaved text", async () => {
   const user = userEvent.setup(), discuss = vi.fn().mockResolvedValue(true);
-  const { rerender } = render(<FileFixture turn={null} dirty discuss={discuss} />);
+  const { rerender } = render(<FileFixture dirty discuss={discuss} />);
   await user.click(screen.getByRole("button", { name: "Discuss lines 1–2" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Save your edits");
   expect(screen.queryByRole("textbox")).toBeNull(); expect(discuss).not.toHaveBeenCalled();
-  rerender(<FileFixture turn={null} discuss={discuss} />);
+  rerender(<FileFixture discuss={discuss} />);
   await user.type(screen.getByRole("textbox", { name: "New selection discussion" }), "why?");
   await user.click(screen.getByRole("button", { name: "Discuss inline" }));
-  expect(discuss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startLine: 1, endLine: 2, code: "saved first\nsaved second", fullFile: { checkout, turn: null } }), "why?");
+  expect(discuss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ startLine: 1, endLine: 2, code: "saved first\nsaved second", fullFile: { checkout } }), "why?");
 });
 
-it("keeps a late restore on its recorded turn even when other views show identical text", async () => {
-  const row: ReviewThread = { threadId: "old-thread", revision: 1, checkoutPath: checkout, payload: { parentChatId: "chat", path: "a.txt", side: "RIGHT", homeKind: "worktree", toolUseId: null, originalCommitId: "commit", originalBlobId: "blob", originalStartLine: 1, originalLine: 1, startLine: 1, line: 1, status: "open", outdatedNoted: false, originKind: "local", originRef: 'full-file:["chat","old"]' } };
-  let resolve: (r: Awaited<ReturnType<typeof commands.readReviewAnchor>>) => void = () => {};
-  const read = vi.spyOn(commands, "readReviewAnchor").mockReturnValueOnce(new Promise((done) => { resolve = done; }));
-  const { rerender } = render(<FileFixture turn={oldTurn} row={row} />);
-  await waitFor(() => { expect(read).toHaveBeenCalledExactlyOnceWith(checkout, row.threadId, { startLine: 1, line: 1 }); });
-  rerender(<FileFixture turn={newTurn} row={row} />);
-  await act(async () => { resolve({ status: "ok", data: "saved first\n" }); await Promise.resolve(); });
-  expect(screen.queryByRole("button", { name: "Reopen selection discussion" })).toBeNull();
-  rerender(<FileFixture turn={null} row={row} />);
-  expect(screen.queryByRole("button", { name: "Reopen selection discussion" })).toBeNull();
-  rerender(<FileFixture turn={oldTurn} row={row} />);
-  expect(screen.getByLabelText("Line 1")).toContainElement(screen.getByRole("button", { name: "Reopen selection discussion" }));
+it("keeps the scroll position while annotations come and go", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<FileFixture />);
+  const open = screen.getByRole("button", { name: "Discuss lines 1–2" });
+  const scroller = open.parentElement as HTMLElement;
+  fireEvent.scroll(scroller, { target: { scrollTop: 120 } });
+
+  await user.click(open);
+  await user.type(screen.getByRole("textbox", { name: "New selection discussion" }), "why?");
+  rerender(<FileFixture />);
+  expect(scroller.scrollTop).toBe(120);
+
+  await user.clear(screen.getByRole("textbox"));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(scroller.scrollTop).toBe(120);
+});
+
+it("shows a restored discussion at its lines", async () => {
+  const row: ReviewThread = { threadId: "saved-thread", revision: 1, checkoutPath: checkout, payload: { parentChatId: "chat", path: "a.txt", side: "RIGHT", homeKind: "worktree", toolUseId: null, originalCommitId: "commit", originalBlobId: "blob", originalStartLine: 1, originalLine: 1, startLine: 1, line: 1, status: "open", outdatedNoted: false, originKind: "local", originRef: "full-file:null" } };
+  const read = vi.spyOn(commands, "readReviewAnchor").mockResolvedValue({ status: "ok", data: "saved first\n" });
+  render(<FileFixture row={row} />);
+  const reopen = await screen.findByRole("button", { name: "Reopen selection discussion" });
+  expect(screen.getByLabelText("Line 1")).toContainElement(reopen);
+  expect(read).toHaveBeenCalledExactlyOnceWith(checkout, row.threadId, { startLine: 1, line: 1 });
   read.mockRestore();
 });
 
-it("sends the recorded keyboard selection in the discussion's first turn", async () => {
+it("sends the keyboard selection in the discussion's first turn", async () => {
   const modelRequest = vi.fn(), discuss = vi.fn((anchor: CodeSelection, q: string) => { modelRequest(discussionFirstTurn({ anchor }, false, q)); return Promise.resolve(true); });
-  const user = userEvent.setup(); render(<FileFixture turn={oldTurn} discuss={discuss} />);
+  const user = userEvent.setup(); render(<FileFixture discuss={discuss} />);
   act(() => { screen.getByLabelText(/File lines/).focus(); });
   await user.keyboard("{ArrowDown}{Shift>}{ArrowDown}{/Shift}c");
   await user.type(screen.getByRole("textbox", { name: "New selection discussion" }), "why?");
   await user.click(screen.getByRole("button", { name: "Discuss inline" }));
-  expect(discuss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fullFile: { checkout, turn: oldTurn }, code: "saved first\nsaved second" }), "why?");
+  expect(discuss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fullFile: { checkout }, code: "saved first\nsaved second" }), "why?");
   expect(modelRequest).toHaveBeenCalledWith(expect.stringContaining('"code":"saved first\\nsaved second"'));
 });
