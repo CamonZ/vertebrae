@@ -43,13 +43,13 @@ struct Watched {
 
 /// Reviews whose files changed.
 #[derive(Default)]
-struct Edited {
+pub(super) struct Edited {
     reviews: Mutex<HashSet<String>>,
     any: Notify,
 }
 
 impl Edited {
-    fn add(&self, review_id: &str) {
+    pub(super) fn add(&self, review_id: &str) {
         self.set().insert(review_id.to_owned());
         self.any.notify_one();
     }
@@ -67,32 +67,39 @@ impl Edited {
 /// gathered for `edits` before a look.
 pub(super) async fn watch(service: Arc<ReviewService>, poll: Duration, edits: Duration) {
     service.settle_edits().await;
-    let mut watcher = Watcher {
-        service,
-        edits,
-        edited: Arc::default(),
-        watched: HashMap::new(),
-    };
-    let edited = Arc::clone(&watcher.edited);
-
-    loop {
-        watcher.look().await;
-        tokio::select! {
-            () = tokio::time::sleep(poll) => {}
-            () = edited.any.notified() => {}
-        }
-    }
+    Watcher::new(service, edits).run(poll).await;
 }
 
-struct Watcher {
+pub(super) struct Watcher {
     service: Arc<ReviewService>,
     edits: Duration,
-    edited: Arc<Edited>,
+    pub(super) edited: Arc<Edited>,
     watched: HashMap<String, Watched>,
 }
 
 impl Watcher {
-    async fn look(&mut self) {
+    pub(super) fn new(service: Arc<ReviewService>, edits: Duration) -> Self {
+        Self {
+            service,
+            edits,
+            edited: Arc::default(),
+            watched: HashMap::new(),
+        }
+    }
+
+    pub(super) async fn run(mut self, poll: Duration) {
+        loop {
+            self.look().await;
+            tokio::select! {
+                () = tokio::time::sleep(poll) => {}
+                () = self.edited.any.notified() => {}
+            }
+        }
+    }
+
+    /// Bring every review whose branch moved or whose files were edited up
+    /// to date.
+    pub(super) async fn look(&mut self) {
         let store = self.service.store.clone();
         let reviews = match blocking(move || store.reviews(None)).await {
             Ok(reviews) => reviews,
