@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+use crate::activity::{ChatActivity, ChatPause};
 use crate::actor::ConversationSnapshot;
 use crate::events::{
     LocalChatEvent, LocalChatEventSink, PermissionDismissedEvent, PermissionRequestEvent,
@@ -204,6 +205,13 @@ pub struct InProcessChatRuntimeClient {
     events_tx: broadcast::Sender<ChatRuntimeEvent>,
     ordered: broadcast::Sender<(Option<StreamCursor>, ChatRuntimeEvent)>,
     stream_hub: Arc<ConversationStreamHub<ChatRuntimeEvent>>,
+    activity: Arc<std::sync::Mutex<ChatActivity>>,
+}
+
+fn lock(activity: &std::sync::Mutex<ChatActivity>) -> std::sync::MutexGuard<'_, ChatActivity> {
+    activity
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl InProcessChatRuntimeClient {
@@ -233,7 +241,19 @@ impl InProcessChatRuntimeClient {
             events_tx,
             ordered,
             stream_hub,
+            activity: Arc::default(),
         }
+    }
+
+    /// Hold back new chat work, unless an agent works now or has just stopped.
+    ///
+    /// Shutting down waits for the pause to end, so drop it first.
+    pub async fn pause_if_idle(&self) -> Option<ChatPause> {
+        let paused = self.manager.pause_if_idle().await?;
+        let live: Vec<_> = self.manager.active_conversations().await;
+        let live = live.iter().map(|chat| chat.session_id.as_str()).collect();
+        let quiet = lock(&self.activity).is_quiet(&live, std::time::Instant::now());
+        quiet.then_some(ChatPause(paused))
     }
 
     pub fn with_live_catalog(mut self) -> Self {
@@ -325,7 +345,9 @@ impl InProcessChatRuntimeClient {
         let tx = self.events_tx.clone();
         let ordered = self.ordered.clone();
         let hub = Arc::clone(&self.stream_hub);
+        let activity = Arc::clone(&self.activity);
         LocalChatEventSink::from_emitter(Arc::new(move |event| {
+            lock(&activity).observe(&event, std::time::Instant::now());
             let conv_id = event.session_id().to_owned();
             let runtime_event = ChatRuntimeEvent::LocalChat(event);
             let cursor = hub.publish(&conv_id, runtime_event.clone());

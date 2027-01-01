@@ -173,6 +173,10 @@ pub struct DurableJournalRecord {
     /// Why the update stopped with the target still installed.
     #[serde(default)]
     pub held: Option<String>,
+    /// Set when the daemon replaces a whole installation, which
+    /// [`crate::bundle_update`] carries out instead of this module.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<crate::bundle_update::BundleUpdate>,
 }
 
 impl DurableJournalRecord {
@@ -192,6 +196,7 @@ impl DurableJournalRecord {
             expected_version: None,
             target: None,
             held: None,
+            bundle: None,
         }
     }
 }
@@ -1177,6 +1182,9 @@ fn begin_approved_machine(
         initial_owner: DaemonOwner::Detached,
     };
     let prior_store = UpdateJournalStore::open(&ctx.journal_root)?;
+    if let Some(record) = prior_store.load()? {
+        crate::bundle_update::refuse_while_replacing(&record)?;
+    }
     let _recovered = UpdateTransactionMachine::recover_from_store(
         prior_store,
         "prior-recovery",
@@ -1515,7 +1523,8 @@ pub fn reconcile_post_restart_journal(
     if store.try_acquire_claim_lock().is_err() {
         return Ok(None);
     }
-    let Some(record) = store.load()? else {
+    // The daemon finishes its own updates.
+    let Some(record) = store.load()?.filter(|record| record.bundle.is_none()) else {
         return Ok(None);
     };
     let target_app_started = record

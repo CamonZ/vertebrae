@@ -148,7 +148,15 @@ impl RollbackProof {
         self,
         transaction: &BinaryTransaction,
     ) -> Result<Option<DaemonRelease>, InstallerError> {
-        transaction.rollback()?;
+        self.restore_with(|| transaction.rollback())
+    }
+
+    /// [`Self::restore`] for binaries that `put_back` keeps.
+    pub(crate) fn restore_with(
+        self,
+        put_back: impl FnOnce() -> Result<(), InstallerError>,
+    ) -> Result<Option<DaemonRelease>, InstallerError> {
+        put_back()?;
         let restart = self.stopped.is_some();
         drop(self.stopped);
         Ok(restart.then_some(self.previous))

@@ -1,11 +1,14 @@
 # Update recovery
 
 An update replaces two things that are versioned apart: the app, and the
-`vtb-daemon` it talks to. The daemon migrates the chat store when it starts,
-and an older daemon cannot open the result. This page says how an update proves
-that the right daemon runs, when it may go back, and what a user does when it
-cannot finish. The code is in `crates/installer/src/{release,rollback,
-update_machine,daemon_probe}.rs`; the model and its evidence are in
+`vtb-daemon` it talks to. The app installs component releases, and
+[the daemon](#updates-by-the-daemon) installs complete ones, by the same rules.
+
+The daemon migrates the chat store when it starts, and an older daemon cannot
+open the result. This page says how an update proves that the right daemon runs,
+when it may go back, and what a user does when it cannot finish. The code is in
+`crates/installer/src/{release,rollback,update_machine,bundle_update,daemon_probe}.rs`;
+the model and its evidence are in
 [`verification/updater`](../verification/updater/README.md).
 
 ## What a daemon says about itself
@@ -54,6 +57,47 @@ The refresh at app startup follows the same rules. In addition, an older app
 does not install its bundled daemon over a store it cannot open, a newer
 daemon, or an unfinished update.
 
+## Updates by the daemon
+
+The installed daemon looks for a [complete release](releases.md) every 15
+minutes, with or without the app. It installs one only on request: the local
+server's `install_update` names the version and build that the user approved.
+`update_status` tells what is on offer and how the update goes, and
+`check_for_update` looks at once. The code is `crates/daemon/src/updates.rs`.
+
+Which package is fetched depends on the installation. The app records its path
+in `desktop-app` in the data directory when it starts, and the daemon then
+updates that app and the tools together from the Desktop package. Without that
+file it uses the Headless one. A recorded app that is gone stops updates until
+it is opened again, or until `vtb-daemon install` replaces the tools.
+
+1. **Stage.** The package is downloaded to `update-staging`, and its size,
+   SHA-256 and signature are checked. Every tool has to run and name the
+   release, and the daemon has to be exactly the signed one. The journal then
+   becomes `claimed`. Nothing installed has changed.
+2. **Wait.** The update goes on once no workflow step runs, no chat has a turn,
+   an open permission request or a background command, and the app is closed.
+   New chats and steps are then held back. The wait survives restarts.
+3. **Install.** `vtb-daemon apply-update` runs outside the service, because the
+   service manager ends everything in it: in its own process group on macOS, and
+   as the transient unit `vertebrae-update` on Linux. It copies the previous
+   tools (`prepared`), replaces the app and the tools with the daemon last
+   (`installed`), and restarts the service.
+4. **Prove.** The new daemon has to pass the readiness probe within two starts.
+   The update is then `done`.
+
+After a failure the previous app and tools return together, under the rules of
+[Going back](#going-back) (`rolled`). Without that proof all new files stay, and
+the update is held (`manual`). Each phase can be repeated, so an update that was
+interrupted goes on when the daemon starts again. After three interrupted
+attempts it goes back.
+
+The log of an installation is `update.log` beside the daemon's logs.
+
+If the installing process is killed on macOS after it unloaded the service,
+nothing runs until the next login. Run `vtb-daemon install` from a package, or
+log in again.
+
 ## What the user does
 
 | Situation | Step |
@@ -61,6 +105,7 @@ daemon, or an unfinished update.
 | The update was held, or the app quit during it | Settings > Updates, install the update again |
 | Installing the app keeps failing | Install the current app by hand and open it. It finishes the update |
 | The daemon never becomes ready | Reopen the app to check again. The notice names the log to inspect |
+| The daemon held its own update | Nothing if it runs. Otherwise run `vtb-daemon install` from the current package, or open the current app |
 | The installed app is older than the store | Install the current app by hand |
 
 Chats are kept in all of these.

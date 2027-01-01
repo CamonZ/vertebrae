@@ -444,7 +444,22 @@ pub fn verify_manifest_signature(
     manifest: &ReleaseManifest,
     trusted_keys: &[&str],
 ) -> Result<(), InstallerError> {
-    let signer = decode_public_key(&manifest.public_key)?;
+    verify_trusted_signature(
+        &manifest.public_key,
+        &manifest_signature_payload(manifest),
+        &manifest.signature,
+        trusted_keys,
+    )
+}
+
+/// Verify `signature` with `public_key`, which must be one of `trusted_keys`.
+pub(crate) fn verify_trusted_signature(
+    public_key: &str,
+    payload: &str,
+    signature: &str,
+    trusted_keys: &[&str],
+) -> Result<(), InstallerError> {
+    let signer = decode_public_key(public_key)?;
     if !trusted_keys
         .iter()
         .any(|trusted| decode_public_key(trusted).is_ok_and(|trusted| trusted == signer))
@@ -453,11 +468,7 @@ pub fn verify_manifest_signature(
             reason: "The component manifest is not signed by a trusted key".to_string(),
         });
     }
-    verify_signature(
-        &manifest.public_key,
-        &manifest_signature_payload(manifest),
-        &manifest.signature,
-    )
+    verify_signature(public_key, payload, signature)
 }
 
 pub fn manifest_signature_payload(manifest: &ReleaseManifest) -> String {
@@ -496,12 +507,22 @@ pub fn verify_artifact(
     artifact: &ArtifactManifest,
     bytes: &[u8],
 ) -> Result<(), InstallerError> {
-    if bytes.len() as u64 != artifact.size {
+    verify_artifact_digest(component, artifact, bytes.len() as u64, &sha256_hex(bytes))
+}
+
+/// [`verify_artifact`] for a download whose size and lowercase SHA-256 digest
+/// are already known.
+pub(crate) fn verify_artifact_digest(
+    component: &str,
+    artifact: &ArtifactManifest,
+    size: u64,
+    digest: &str,
+) -> Result<(), InstallerError> {
+    if size != artifact.size {
         return Err(InstallerError::Update {
             reason: format!("Artifact '{component}' size does not match the signed manifest"),
         });
     }
-    let digest = sha256_hex(bytes);
     if digest != artifact.sha256.to_ascii_lowercase() {
         return Err(InstallerError::Update {
             reason: format!("Artifact '{component}' SHA-256 verification failed"),

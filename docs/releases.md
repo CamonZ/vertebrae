@@ -98,6 +98,7 @@ The publisher therefore never moves or removes the v3 pointers on
 release. An installed app keeps working, can still install that release, and
 reports no newer one. To get a bundle release, install the Desktop DMG by hand.
 
-The Desktop app in a bundle still has the v3 updater, so it does not find newer
-bundles until the daemon manages updates. Remove the v3 pointers and files only
+The Desktop app in a bundle still has the v3 updater, which does not find newer
+bundles. Its daemon does, and
+[installs them on request](update-recovery.md#updates-by-the-daemon). Remove the v3 pointers and files only
 when no supported app reads them.

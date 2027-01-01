@@ -278,6 +278,8 @@ fn setup_application(
         app.handle().clone(),
         vertebrae_dictation::parakeet(vertebrae_sacrum_realtime::parakeet_model::installed_model),
     ));
+    // Before the daemon is refreshed, which updates the app it finds here.
+    install::record_this_app();
     if let Err(error) = install::install_added_upgrade_components() {
         log::warn!(
             "[STARTUP] Could not install a bundled upgrade component: {}",

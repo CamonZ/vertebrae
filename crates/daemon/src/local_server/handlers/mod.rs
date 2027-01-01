@@ -29,6 +29,7 @@ use crate::local_server::protocol::{
     ApiError, HealthResponse, LOCAL_SERVER_PROTOCOL_VERSION, LocalServerRequest,
     LocalServerResponse, LocalServerResult, RealtimeStatusPayload, SessionInfo, WsEventPayload,
 };
+use crate::updates::Updates;
 
 const REALTIME_BROADCAST_CAPACITY: usize = 128;
 
@@ -48,6 +49,7 @@ pub struct LocalServerState {
     auth_machine: Mutex<LocalServerAuthMachine>,
     auth_trace: Mutex<Option<Vec<TraceObservation>>>,
     next_conn_seq: AtomicU64,
+    updates: Option<Arc<Updates>>,
 }
 
 impl LocalServerState {
@@ -74,7 +76,13 @@ impl LocalServerState {
             auth_machine: Mutex::new(LocalServerAuthMachine::new()),
             auth_trace: Mutex::new(None),
             next_conn_seq: AtomicU64::new(1),
+            updates: None,
         }
+    }
+
+    pub fn with_updates(mut self, updates: Arc<Updates>) -> Self {
+        self.updates = Some(updates);
+        self
     }
 
     pub async fn with_sacrum_client(self, client: Arc<GraphqlClient>) -> Self {
@@ -253,6 +261,13 @@ pub async fn dispatch(
         dispatch_inner(state, request),
     )
     .await
+}
+
+fn updates(state: &LocalServerState) -> Result<&Updates, ApiError> {
+    state
+        .updates
+        .as_deref()
+        .ok_or_else(|| ApiError::internal("This server does not manage updates"))
 }
 
 /// Dispatch a typed `LocalServerRequest` to its domain handler.
@@ -873,6 +888,21 @@ async fn dispatch_inner(
         }
         LocalServerRequest::CompareRevisions { projects } => {
             freshness::compare_revisions(state, projects).await
+        }
+        LocalServerRequest::UpdateStatus => {
+            updates(state).map(|updates| LocalServerResult::UpdateStatus(updates.status()))
+        }
+        LocalServerRequest::CheckForUpdate => match updates(state) {
+            Ok(updates) => Ok(LocalServerResult::UpdateStatus(updates.check().await)),
+            Err(error) => Err(error),
+        },
+        LocalServerRequest::InstallUpdate { version, build } => {
+            updates(state).and_then(|updates| {
+                updates
+                    .install(version, build)
+                    .map(LocalServerResult::UpdateStatus)
+                    .map_err(ApiError::bad_request)
+            })
         }
         LocalServerRequest::SetProjectLocation {
             connection_id,

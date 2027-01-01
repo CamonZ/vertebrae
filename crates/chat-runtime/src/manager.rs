@@ -6,7 +6,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use tokio::sync::RwLock;
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use vertebrae_core::{BuiltinProvider, ProviderId, ProviderProfile};
 
 use crate::annotations::validate_session_id;
@@ -29,7 +29,7 @@ use crate::{
 
 pub struct LocalChatSessionManager {
     harnesses: HashMap<LocalChatHarnessKind, Arc<dyn LocalChatHarness>>,
-    lifecycle_gate: RwLock<()>,
+    lifecycle_gate: Arc<RwLock<()>>,
     permission_bridge: PermissionBridge,
     shutdown_started: AtomicBool,
     provider_profiles: BTreeMap<ProviderId, ProviderProfile>,
@@ -281,7 +281,7 @@ impl LocalChatSessionManager {
             .collect();
         Self {
             harnesses,
-            lifecycle_gate: RwLock::new(()),
+            lifecycle_gate: Arc::default(),
             permission_bridge,
             shutdown_started: AtomicBool::new(false),
             provider_profiles: BTreeMap::new(),
@@ -1354,6 +1354,23 @@ impl LocalChatSessionManager {
     async fn close_all_sessions_with_reason(&self, permission_message: &str) {
         let _lifecycle = self.lifecycle_gate.write().await;
         self.close_all_sessions_locked(permission_message).await;
+    }
+
+    /// Hold back all new work, unless there is work now. Calls that start some
+    /// wait until the result is dropped, and so does [`Self::shutdown`].
+    pub(crate) async fn pause_if_idle(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        let paused = Arc::clone(&self.lifecycle_gate).try_write_owned().ok()?;
+        let runs = self
+            .structured_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        let busy = self.active_conversations().await.iter().any(|chat| {
+            chat.phase != crate::actor::ConversationPhase::Active
+                || chat.turn_in_flight
+                || chat.pending_permission_count > 0
+        });
+        (runs == 0 && !busy).then_some(paused)
     }
 
     async fn close_session_with_timeout(

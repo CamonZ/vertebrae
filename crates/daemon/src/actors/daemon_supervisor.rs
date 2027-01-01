@@ -327,6 +327,11 @@ impl DaemonConfig {
         self
     }
 
+    pub fn with_resources(mut self, resources: Arc<ResourceMonitor>) -> Self {
+        self.resources = resources;
+        self
+    }
+
     pub fn with_integration(mut self, integration: Arc<IntegrationBranches>) -> Self {
         self.integration = integration;
         self

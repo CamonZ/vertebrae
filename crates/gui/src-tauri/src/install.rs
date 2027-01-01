@@ -82,6 +82,22 @@ pub async fn install_components(
     compute_status()
 }
 
+/// Tell the daemon which app to update together with the installed tools.
+pub(crate) fn record_this_app() {
+    if crate::local_daemon::worktree_directory().is_some() {
+        return;
+    }
+    let recorded = std::env::current_exe()
+        .map_err(|error| error.to_string())
+        .and_then(|executable| {
+            vertebrae_installer::bundle_update::record_desktop_app(&executable)
+                .map_err(|error| error.to_string())
+        });
+    if let Err(error) = recorded {
+        log::warn!("[STARTUP] vtb-daemon cannot update this app: {error}");
+    }
+}
+
 pub(crate) fn install_added_upgrade_components() -> Result<(), CommandError> {
     install_added_upgrade_components_with(|name| resolve_sidecar_path_for(name, TARGET_TRIPLE))
         .map_err(installer_error)

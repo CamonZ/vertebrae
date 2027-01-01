@@ -89,6 +89,8 @@ struct Sample {
 struct Reserved {
     amounts: ResourceAmounts,
     steps: usize,
+    /// No step may start until the [`StepPause`] is dropped.
+    paused: bool,
 }
 
 impl Default for ResourceMonitor {
@@ -139,6 +141,13 @@ impl ResourceMonitor {
         };
 
         let mut reserved = lock(&self.reserved);
+        if reserved.paused {
+            return Err(Shortage {
+                kind: ShortageKind::Paused,
+                // The pause ends, so it must not count as being stuck.
+                contended: true,
+            });
+        }
         let contended = reserved.steps > 0;
         let Some(budget) = budget else {
             return Err(Shortage {
@@ -160,6 +169,24 @@ impl ResourceMonitor {
             amounts: request,
             reserved: Arc::clone(&self.reserved),
         })
+    }
+
+    /// Counts as a running step while the result lives.
+    #[doc(hidden)]
+    pub async fn reserve_for_tests(&self) -> Option<Reservation> {
+        self.reserve(ResourceAmounts::new(), Path::new("."), None)
+            .await
+            .ok()
+    }
+
+    /// Hold back all steps, unless one runs now.
+    pub(crate) fn pause_if_idle(&self) -> Option<StepPause> {
+        let mut reserved = lock(&self.reserved);
+        if reserved.steps > 0 || reserved.paused {
+            return None;
+        }
+        reserved.paused = true;
+        Some(StepPause(Arc::clone(&self.reserved)))
     }
 
     async fn budget(
@@ -271,6 +298,16 @@ impl Drop for Reservation {
     }
 }
 
+/// While this exists, no step starts.
+#[must_use]
+pub(crate) struct StepPause(Arc<Mutex<Reserved>>);
+
+impl Drop for StepPause {
+    fn drop(&mut self) {
+        lock(&self.0).paused = false;
+    }
+}
+
 /// Why a step cannot start now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Shortage {
@@ -284,6 +321,8 @@ enum ShortageKind {
     /// The machine could not be measured or its limits not be read.
     Unknown,
     Insufficient(Vec<String>),
+    /// An update of this daemon is being installed.
+    Paused,
 }
 
 impl std::fmt::Display for Shortage {
@@ -295,6 +334,7 @@ impl std::fmt::Display for Shortage {
             ShortageKind::Insufficient(names) => {
                 write!(formatter, "it does not have enough {}", names.join(", "))
             }
+            ShortageKind::Paused => formatter.write_str("it is being updated"),
         }
     }
 }
