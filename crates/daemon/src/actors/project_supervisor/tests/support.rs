@@ -185,14 +185,25 @@ pub(super) async fn wait_for_cancellation_read(server: &wiremock::MockServer) {
     .expect("cancellation was not reconciled");
 }
 
-pub(super) async fn wait_for_file(path: &std::path::Path) {
+pub(super) async fn wait_for(what: &str, mut reached: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(10), async {
-        while !path.exists() {
+        while !reached() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("{} was not created", path.display()));
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+pub(super) async fn wait_for_file(path: &std::path::Path) {
+    wait_for(&path.display().to_string(), || path.exists()).await;
+}
+
+/// Waits until the project has handled everything sent to it so far.
+pub(super) async fn handled(project: &ActorRef<ProjectMessage>) {
+    let answer = project.call(ProjectMessage::Barrier, None);
+    let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
+    answer.unwrap().unwrap().unwrap();
 }
 
 pub(super) fn native_session_ids(updates: &[serde_json::Value]) -> Vec<&str> {

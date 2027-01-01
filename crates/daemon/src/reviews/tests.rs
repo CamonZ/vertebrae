@@ -22,6 +22,8 @@ mod watching;
 const PROJECT: &str = "p1";
 /// Not what the main checkout's directory is called.
 const SLUG: &str = "atlas";
+/// Ends a test that hangs; nothing else depends on it.
+const WATCHDOG: Duration = Duration::from_secs(20);
 
 fn project_at(root: &Path) -> ProjectEntry {
     ProjectEntry {
@@ -198,9 +200,9 @@ impl World {
         std::iter::from_fn(|| self.events.try_recv().ok()).collect()
     }
 
-    /// The next change announced, within a few seconds.
+    /// The next change announced.
     async fn change(&mut self) -> BranchReviewChange {
-        tokio::time::timeout(Duration::from_secs(20), self.events.recv())
+        tokio::time::timeout(WATCHDOG, self.events.recv())
             .await
             .expect("no change was announced")
             .unwrap()
@@ -749,16 +751,6 @@ async fn a_rebase_under_way_makes_no_revision() {
             reason: RemovalRefusal::Rebasing
         }
     );
-}
-
-async fn settle(done: impl Fn() -> bool) {
-    for _ in 0..400 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("the watcher did not notice");
 }
 
 #[tokio::test]

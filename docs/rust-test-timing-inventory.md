@@ -120,12 +120,47 @@ rounds for each thread count, up to four of the eight suites with migrated tests
 
 `the_deadline_stops_every_phase_promptly` caused all 17 failures.
 
+### Daemon result (VTB-2802)
+
+The 285 rows of VTB-2802 are now 38 `migrated`, 3 `real-time-boundary`, 161 `already-safe` and
+83 `false-positive`. VTB-2796 had already replaced `checked`, which settled three of them.
+Three were `already-safe` in the snapshot:
+
+- `cancellation_is_delivered_when_sacrum_reads_in_progress_…` and `marker_oracle_…` waited at
+  most 10 s for a real 5 s timer.
+- `merging_an_open_review_…` polled for what one look of the watcher decides.
+
+The snapshot gave the wrong cause for `written`. The write has always begun when it is called.
+But the story and its write are read one after the other, so a write that ends in between
+shows as a review without a story. The status also changes before the story has taken in the
+latest edits. With both gaps widened by a sleep in the product, four of the story tests
+failed before the change and none after it. The product still has the first gap.
+
+`a_workspace_keeps_its_base_and_its_work` failed once in 17 runs, and can again. It waits for
+nothing that depends on load: it prepares two tasks at once, and the product locks each task,
+not the repository. Git creates `.git/worktrees/<name>/commondir` empty and then fills it, and
+a Git command for the other task that reads it in between ends with "failed to read …
+commondir". The fix belongs in `workspaces.rs`, not in the test.
+
+First attempts without retries, on macOS with 18 CPUs and other builds running:
+
+| | Before | After |
+|---|---|---|
+| Time of the 38 tests beside 40 busy loops, ten at a time, added up, median of 5 runs | 56.4 s | 39.6 s |
+| Of these, the story property test, which runs Git | 12.3 s | 12.1 s |
+| Passed in those runs | 190 of 190 | 190 of 190 |
+| Suites passed, 8, 16 and 18 threads each | 48 of 48 | 48 of 48 |
+
+Each thread count ran eight suites twice, four at a time. Load alone reproduced no failure
+here, so the numbers show speed, and that nothing broke. The evidence for reliability is the
+forced order above and the signals named in each row.
+
 ### Related tickets
 
 | Ticket | Relation |
 |---|---|
 | VTB-2215 | Three rows here. It also names `incoming_and_outgoing_calls_agree` in `crates/syntax/tests/intelligence_props.rs`, which the audit does not list. Keep that one there |
-| VTB-2572 | The review story tests. Same cause as `written` above, so fix both together |
+| VTB-2572 | The review story tests, fixed here with `written`. What remains there is the exclusion of these tests in `scripts/stress-exec-busy.py` |
 | VTB-2577 | Already fixed by `7e5ef470`; its row is `already-safe` |
 | VTB-2494 | Drop order of a daemon fixture in the acceptance crate. No row here |
 | VTB-2040, 2231, 2431, 2530, 2668 | TypeScript tests, outside this inventory |

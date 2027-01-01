@@ -123,16 +123,20 @@ impl World {
         self.service.open(PROJECT.into(), request).await.unwrap()
     }
 
-    /// The review once nothing is being written.
+    /// The review once no story is being written. Its status alone does not
+    /// tell: it changes before a write has taken in the latest edits.
     pub(super) async fn written(&self, id: &str) -> BranchReviewDetail {
-        for _ in 0..400 {
-            let detail = self.service.get(id.into()).await.unwrap();
-            if !matches!(detail.story.status, StoryStatus::Writing { .. }) {
-                return detail;
+        let mut changes = self.service.events.subscribe();
+        let ended = async {
+            while !self.service.writes.all_ended() {
+                changes.recv().await.unwrap();
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the story was not written");
+        };
+        tokio::time::timeout(WATCHDOG, ended)
+            .await
+            .expect("the story was not written");
+
+        self.service.get(id.into()).await.unwrap()
     }
 
     async fn update(&self, id: &str, mode: StoryMode) -> BranchReviewDetail {

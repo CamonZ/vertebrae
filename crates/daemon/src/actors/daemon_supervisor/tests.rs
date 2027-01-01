@@ -5,6 +5,8 @@ use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 const DAEMON: &str = "33333333-3333-3333-3333-333333333333";
 const JOIN_REF: &str = "join-ref";
+/// Ends a test that hangs; nothing else depends on it.
+const WATCHDOG: Duration = Duration::from_secs(10);
 
 /// Build a PhoenixMessage for testing.
 fn msg(topic: &str, event: &str, payload: serde_json::Value) -> PhoenixMessage {
@@ -328,7 +330,7 @@ async fn standalone_channel_interruption_reconnects_with_the_same_identity() {
             if connection == 0 {
                 socket.send(Message::Text(serde_json::json!([join[0], join[1], join[2], "phx_reply", {"status":"ok"}]).to_string().into())).await.unwrap();
                 let report = loop {
-                    let frame = tokio::time::timeout(Duration::from_secs(1), socket.next())
+                    let frame = tokio::time::timeout(WATCHDOG, socket.next())
                         .await
                         .unwrap()
                         .unwrap()
@@ -343,13 +345,6 @@ async fn standalone_channel_interruption_reconnects_with_the_same_identity() {
                 assert_eq!(report[3], "report");
                 assert_eq!(report[4]["version"], 1);
                 socket.send(Message::Text(serde_json::json!([report[0], report[1], report[2], "phx_reply", {"status":"ok"}]).to_string().into())).await.unwrap();
-                if let Ok(Some(Ok(extra))) =
-                    tokio::time::timeout(Duration::from_millis(100), socket.next()).await
-                {
-                    let extra: serde_json::Value =
-                        serde_json::from_str(extra.to_text().unwrap()).unwrap();
-                    assert_ne!(extra[3], "report");
-                }
                 socket
                     .send(Message::Text(
                         serde_json::json!([join[0], null, join[2], "phx_error", {}])
@@ -359,7 +354,12 @@ async fn standalone_channel_interruption_reconnects_with_the_same_identity() {
                     .await
                     .unwrap();
                 // Keep the TCP connection open until the daemon closes it.
-                let _ = socket.next().await;
+                while let Some(Ok(extra)) = socket.next().await {
+                    if let Message::Text(extra) = extra {
+                        let extra: serde_json::Value = serde_json::from_str(&extra).unwrap();
+                        assert_ne!(extra[3], "report");
+                    }
+                }
             } else {
                 assert_eq!(joins[0], joins[1]);
                 rejoined_tx.send(()).unwrap();
@@ -384,13 +384,13 @@ async fn standalone_channel_interruption_reconnects_with_the_same_identity() {
     renewer.release.notify_one();
     config.renewer = renewer;
     let (actor, mut handle) = Actor::spawn(None, DaemonSupervisor, config).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(3), rejoined_rx)
+    tokio::time::timeout(WATCHDOG, rejoined_rx)
         .await
         .unwrap()
         .unwrap();
     assert!(!handle.is_finished());
     reject_tx.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(3), &mut handle)
+    tokio::time::timeout(WATCHDOG, &mut handle)
         .await
         .unwrap()
         .unwrap();
@@ -593,10 +593,37 @@ async fn renewal_config(
 }
 
 async fn next_token(tokens: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> String {
-    tokio::time::timeout(Duration::from_secs(5), tokens.recv())
+    tokio::time::timeout(WATCHDOG, tokens.recv())
         .await
-        .expect("connection within 5s")
+        .expect("the daemon connects")
         .expect("peer running")
+}
+
+/// Whether a credential check is under way after all messages sent so far.
+async fn is_checking_credential(actor: &ActorRef<DaemonMessage>) -> bool {
+    let answer = actor.call(DaemonMessage::IsCheckingCredential, None);
+    let answer = tokio::time::timeout(WATCHDOG, answer).await;
+    answer.unwrap().unwrap().unwrap()
+}
+
+async fn credential_checked(actor: &ActorRef<DaemonMessage>) {
+    tokio::time::timeout(WATCHDOG, async {
+        while is_checking_credential(actor).await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the credential check never ended");
+}
+
+async fn renewal_started(renewer: &ScriptedRenewer) {
+    tokio::time::timeout(WATCHDOG, async {
+        while renewer.renewals.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("no renewal started");
 }
 
 #[tokio::test]
@@ -607,17 +634,11 @@ async fn due_credential_renews_once_persists_and_reconnects_with_the_successor()
     assert_eq!(next_token(&mut tokens).await, "expiring-secret");
 
     // Join confirmation already started the renewal; extra triggers coalesce.
+    renewal_started(&renewer).await;
     for _ in 0..3 {
         actor.cast(DaemonMessage::CheckCredential).unwrap();
     }
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while renewer.renewals.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(is_checking_credential(&actor).await);
     renewer.release.notify_one();
 
     assert_eq!(next_token(&mut tokens).await, "renewed-secret");
@@ -630,15 +651,16 @@ async fn due_credential_renews_once_persists_and_reconnects_with_the_successor()
     assert_eq!(persisted[0].access_token, "renewed-secret");
 
     // The renewed credential is outside the lead window: no further renewal.
+    credential_checked(&actor).await;
     actor.cast(DaemonMessage::CheckCredential).unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    credential_checked(&actor).await;
     assert_eq!(
         renewer.renewals.load(std::sync::atomic::Ordering::SeqCst),
         1
     );
 
     actor.cast(DaemonMessage::Shutdown).unwrap();
-    tokio::time::timeout(Duration::from_secs(5), handle)
+    tokio::time::timeout(WATCHDOG, handle)
         .await
         .unwrap()
         .unwrap();
@@ -651,15 +673,9 @@ async fn rejected_renewal_stops_for_reenrollment_without_reconnecting() {
     let signal = config.reenrollment.clone();
     let (_actor, handle) = Actor::spawn(None, DaemonSupervisor, config).await.unwrap();
     assert_eq!(next_token(&mut tokens).await, "expiring-secret");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while renewer.renewals.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    renewal_started(&renewer).await;
     renewer.release.notify_one();
-    tokio::time::timeout(Duration::from_secs(5), handle)
+    tokio::time::timeout(WATCHDOG, handle)
         .await
         .unwrap()
         .unwrap();

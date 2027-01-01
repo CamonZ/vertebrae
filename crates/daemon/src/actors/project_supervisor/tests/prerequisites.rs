@@ -91,14 +91,12 @@ impl Location {
             .unwrap();
     }
 
-    /// Waits until the project has handled everything sent to it so far.
+    /// Waits until the project has handled every dispatch sent to it so far.
     async fn handled(&self) {
         // A dispatch is two messages: the project sends itself the second one
         // while it handles the first.
         for _ in 0..2 {
-            let answer = self.project.call(ProjectMessage::Barrier, None);
-            let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
-            answer.unwrap().unwrap().unwrap();
+            handled(&self.project).await;
         }
     }
 

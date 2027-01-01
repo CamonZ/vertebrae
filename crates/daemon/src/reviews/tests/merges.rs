@@ -5,6 +5,7 @@ use vertebrae_review_engine::github::{
 };
 use vertebrae_worktree_changes::outline::{ChangeArea, ChangeSize};
 
+use super::watcher::Watcher;
 use super::*;
 
 pub(super) type Prs = Arc<Mutex<HashMap<String, BranchPr>>>;
@@ -180,19 +181,12 @@ async fn merging_an_open_review_changes_nothing_but_that_it_is_merged() {
         let before = world.detail().await;
         assert_eq!(before.review.merged, None);
 
-        let watcher = tokio::spawn(watcher::watch(
-            Arc::clone(&world.service),
-            Duration::from_millis(50),
-            Duration::from_millis(50),
-        ));
+        let mut watcher = Watcher::new(Arc::clone(&world.service), watching::NEVER);
+        watcher.look().await;
         world.merge(method);
-        let id = before.review.id.clone();
-        settle(|| {
-            let review = world.service.store.review(&id).unwrap().unwrap();
-            review.merged.is_some()
-        })
-        .await;
-        watcher.abort();
+        watcher.look().await;
+        let noticed = world.service.store.review(&before.review.id).unwrap();
+        assert!(noticed.unwrap().merged.is_some(), "{method:?}");
 
         let after = world.detail().await;
         assert!(after.review.merged.as_ref().unwrap().at.is_some());

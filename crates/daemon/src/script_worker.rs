@@ -669,11 +669,21 @@ pub(crate) mod test_support {
     /// Registers `test::hang()`, a host call whose service request never
     /// completes, so only cancellation can end it.
     pub(crate) fn hanging_host_api() -> HostApi {
-        Arc::new(|engine, host| {
-            let host = host.clone();
+        hanging_host_api_with(|| {})
+    }
+
+    /// The same, calling `hung` once the request is under way.
+    pub(crate) fn hanging_host_api_with(hung: impl Fn() + Send + Sync + 'static) -> HostApi {
+        let hung = Arc::new(hung);
+        Arc::new(move |engine, host| {
+            let (host, hung) = (host.clone(), Arc::clone(&hung));
             let mut module = rhai::Module::new();
             module.set_native_fn("hang", move || {
-                Ok(host.call(|_, _| std::future::pending::<ServiceResult<rhai::INT>>())?)
+                let hung = Arc::clone(&hung);
+                Ok(host.call(move |_, _| async move {
+                    hung();
+                    std::future::pending::<ServiceResult<rhai::INT>>().await
+                })?)
             });
             engine.register_static_module("test", module.into());
         })
@@ -682,7 +692,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{hanging_host_api, scope};
+    use super::test_support::{hanging_host_api_with, scope};
     use super::*;
     use serde_json::json;
     use std::time::Duration;
@@ -985,7 +995,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let progressed = tokio::time::timeout(Duration::from_secs(1), progress.notified())
+        let progressed = tokio::time::timeout(WORKER_WATCHDOG, progress.notified())
             .await
             .is_ok();
         attempt.cancel();
@@ -1340,7 +1350,7 @@ mod tests {
         let attempt = worker
             .admit(config("test::slow() * 6", json!(null)), scope(), |_| {})
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(1), started.notified())
+        tokio::time::timeout(WORKER_WATCHDOG, started.notified())
             .await
             .expect("host call started");
         // The only Tokio thread still runs timers and other tasks while the
@@ -1353,7 +1363,10 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn cancelling_a_hung_host_call_settles_once_and_releases_the_slot() {
-        let worker = ScriptWorker::with_host_api(hanging_host_api());
+        let hung = Arc::new(Notify::new());
+        let notify = Arc::clone(&hung);
+        let worker =
+            ScriptWorker::with_host_api(hanging_host_api_with(move || notify.notify_one()));
         for script in [
             "test::hang()",
             // Catching the cancellation cannot turn it into a success.
@@ -1368,7 +1381,9 @@ mod tests {
             let queued = worker
                 .admit(config("5", json!(null)), scope(), |_| {})
                 .unwrap();
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::timeout(WORKER_WATCHDOG, hung.notified())
+                .await
+                .expect("host call hung");
             attempt.cancel();
             assert_eq!(failure(attempt.settle().await), "Cancelled", "{script}");
             assert_eq!(output(queued.settle().await), json!(5));
