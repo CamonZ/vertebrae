@@ -48,14 +48,19 @@ pub(crate) async fn spawn_in_process_group(command: &mut Command) -> std::io::Re
     #[cfg(unix)]
     command.process_group(0);
 
+    let inner = retry_while_busy(|| command.spawn()).await?;
+    Ok(ProcessGuard { inner })
+}
+
+async fn retry_while_busy<T>(mut launch: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut retries = EXECUTABLE_BUSY_RETRIES;
     loop {
-        match command.spawn() {
+        match launch() {
             Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && retries > 0 => {
                 retries -= 1;
                 tokio::time::sleep(EXECUTABLE_BUSY_RETRY_DELAY).await;
             }
-            result => return result.map(|child| ProcessGuard { inner: child }),
+            result => return result,
         }
     }
 }
@@ -204,9 +209,47 @@ mod tests {
     use std::time::Duration;
 
     use tempfile::TempDir;
-    use tokio::process::Command;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+        process::Command,
+        time::timeout,
+    };
 
     use super::*;
+    use crate::test_support::WATCHDOG;
+
+    /// However long the program stays busy, a launch is tried every 10 ms and
+    /// given up after 100 ms.
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_program_is_retried_within_a_fixed_budget() {
+        for busy_attempts in 0..=12 {
+            let started = tokio::time::Instant::now();
+            let mut attempts = 0;
+            let launched = retry_while_busy(|| {
+                attempts += 1;
+                if attempts > busy_attempts {
+                    Ok(attempts)
+                } else {
+                    Err(std::io::ErrorKind::ExecutableFileBusy.into())
+                }
+            })
+            .await;
+
+            let retries = busy_attempts.min(10);
+            assert_eq!(attempts, retries + 1);
+            assert_eq!(
+                started.elapsed(),
+                Duration::from_millis(10) * retries as u32
+            );
+            match launched {
+                Ok(attempt) => assert_eq!(attempt, busy_attempts + 1),
+                Err(error) => {
+                    assert!(busy_attempts > 10);
+                    assert_eq!(error.kind(), std::io::ErrorKind::ExecutableFileBusy);
+                }
+            }
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_missing_or_non_executable_program_fails_without_a_retry() {
@@ -227,40 +270,43 @@ mod tests {
 
     #[tokio::test]
     async fn reap_terminates_descendants_after_leader_exits() {
-        let temp = TempDir::new().expect("temporary directory should be available");
-        let marker = temp.path().join("descendant-survived");
-        let script = format!(
-            "trap '' TERM; (sleep 1; touch '{}') & exit 0",
-            marker.display()
-        );
         let mut command = Command::new("sh");
         command
-            .arg("-c")
-            .arg(script)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
-        let mut child = command.spawn().expect("fixture process should start");
+            .args([
+                "-c",
+                "trap '' TERM; (echo ready; exec sleep 600) & read -r _; exit 0",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut guard = spawn_in_process_group(&mut command).await.unwrap();
+        let mut output = BufReader::new(guard.inner.stdout.take().unwrap());
 
-        let outcome = reap_process_tree(
-            &mut child,
-            Duration::from_millis(250),
-            ReapMode::WaitThenSignal,
-        )
-        .await;
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let mut ready = String::new();
+        timeout(WATCHDOG, output.read_line(&mut ready))
+            .await
+            .expect("the descendant never started")
+            .unwrap();
+        assert_eq!(ready, "ready\n");
+
+        // Lets the leader exit, which the reaper waits for.
+        drop(guard.inner.stdin.take());
+        let outcome = reap_process_tree(&mut guard.inner, WATCHDOG, ReapMode::WaitThenSignal).await;
 
         assert!(
-            outcome.status.is_some(),
+            outcome.status.is_some_and(|status| status.success()),
             "the provider child must be reaped"
         );
-        assert!(
-            !marker.exists(),
-            "a helper process must not outlive its provider tree"
-        );
+        assert!(!outcome.forced, "the leader exits by itself");
+
+        // The descendant holds this pipe open for as long as it lives.
+        timeout(WATCHDOG, output.read_to_end(&mut Vec::new()))
+            .await
+            .expect("a helper process must not outlive its provider tree")
+            .unwrap();
     }
 }
+
 #[cfg(test)]
 mod stderr_tail_tests {
     use hegel::{

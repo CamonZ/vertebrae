@@ -4,12 +4,9 @@ mod notification_backpressure;
 mod questions;
 mod runtime;
 
-use super::{
-    CodexAppServerEndpoint, CodexAppServerLauncher, CodexProviderConfig, CodexRuntime,
-    LaunchedCodexAppServer,
-};
+use super::{CodexAppServerEndpoint, CodexAppServerLauncher, CodexRuntime, LaunchedCodexAppServer};
 use async_trait::async_trait;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use vertebrae_core::session::{
     ControlResolution, ControlSink, EventSink, HarnessError, HarnessRuntime, SessionId,
     SessionMode, StartSessionRequest, StreamId,
@@ -43,16 +40,6 @@ impl ControlSink for AutomaticControl {
             message: None,
         })
     }
-}
-
-fn runtime_with_timeouts(url: String) -> CodexRuntime {
-    CodexRuntime::new(CodexProviderConfig {
-        launcher: Some(Arc::new(TestLauncher { url })),
-        request_timeout: Duration::from_millis(40),
-        terminal_exit_timeout: Duration::from_millis(40),
-        launch_attempts: 1,
-        ..Default::default()
-    })
 }
 
 async fn start_test_session(

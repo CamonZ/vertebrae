@@ -372,13 +372,14 @@ mod tests {
             mpsc,
         },
         thread,
-        time::Duration,
+        time::Instant,
     };
 
     use tempfile::NamedTempFile;
 
     use super::super::encode_event_cursor;
     use super::*;
+    use crate::test_support::{WATCHDOG, rewrite};
     use chrono::Utc;
     use vertebrae_core::session::{
         EventCorrelation, EventId, HarnessEventPayloadV1, StreamId, TextEvent, UpdateSemantics,
@@ -678,7 +679,7 @@ mod tests {
                 if action == 0 {
                     count += 1;
                     revision += 1;
-                    std::fs::write(file.path(), count.to_string()).unwrap();
+                    rewrite(file.path(), count.to_string());
                 } else if action == 1 {
                     // A competing projection evicts the retained window.
                     cache
@@ -924,7 +925,7 @@ mod tests {
                 })
             })
         };
-        started_rx.recv().expect("loader started");
+        started_rx.recv_timeout(WATCHDOG).expect("loader started");
 
         let same_key = {
             let cache = Arc::clone(&cache);
@@ -951,7 +952,20 @@ mod tests {
                 unrelated_tx.send(result).expect("send unrelated result");
             })
         };
-        let unrelated_result = unrelated_rx.recv_timeout(Duration::from_secs(1));
+        let unrelated_result = unrelated_rx.recv_timeout(WATCHDOG);
+
+        // The map, the loader and the second caller each hold the flight.
+        let started = Instant::now();
+        let has_follower = || {
+            let in_flight = cache.lock_in_flight().unwrap();
+            in_flight
+                .values()
+                .any(|flight| Arc::strong_count(flight) == 3)
+        };
+        while !has_follower() && started.elapsed() < WATCHDOG {
+            thread::yield_now();
+        }
+        let follower_joined = has_follower();
         release_tx.send(()).expect("release first loader");
 
         let first = first.join().expect("first thread").expect("first replay");
@@ -964,6 +978,7 @@ mod tests {
             .expect("unrelated key must not wait for first loader")
             .expect("unrelated replay");
 
+        assert!(follower_joined, "the second caller never joined the load");
         assert_eq!(loads.load(Ordering::SeqCst), 1);
         assert!(Arc::ptr_eq(&first, &same_key));
         assert_eq!(unrelated.events[0].sequence, 2);

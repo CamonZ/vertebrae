@@ -54,6 +54,10 @@ exactly.
 - A timeout on a paused clock is no protection against a hang. Where one is possible, use
   a limit on the wall clock too, as
   [deadlines.rs](../crates/harness/src/claude/tests/deadlines.rs) does.
+- To end a limit in a test with real I/O, first wait until the other side has what it will
+  not answer. Then call `pass` in
+  [test_support.rs](../crates/harness/src/test_support.rs), which pauses the clock only
+  while it moves.
 - `tokio::time::timeout` cannot interrupt blocking code. Use `recv_timeout` or a
   similar bounded call there.
 
@@ -67,8 +71,16 @@ child, not what it started.
 - Show that all are gone by reading the output pipe to its end: every process that
   inherited it holds it open. This needs no process ID, marker file or sleep. It does not
   work for a process that closes or redirects its output.
+- When the code under test owns the output pipe, let the fixture hold a named pipe open
+  instead, as `Lifeline` in the same `test_support.rs` does.
 - Do not let fixtures inherit the test's stdout or stderr. One leaked process then keeps
   a pipe such as `forge test 2>&1 | tail` open until it exits.
+
+## Change a file twice
+
+Linux before 6.13 stamps files from a clock that ticks every few milliseconds. Two quick
+writes of equal length then look like one to code that compares size and time. Set the time
+yourself, as `rewrite` in `test_support.rs` does.
 
 ## When a test is slow or flaky
 

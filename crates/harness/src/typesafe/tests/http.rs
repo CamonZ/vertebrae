@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, time::Duration};
 
+use super::SilentServer;
 use crate::typesafe::{
     Answer, ChoiceAnswer, DEFAULT_MODEL, Question, SystemOneRequest, TypeSafeClient,
     TypeSafeClientConfig, TypeSafeError, Usage,
@@ -193,25 +194,12 @@ async fn malformed_answers_are_rejected_after_http_success() {
 
 #[tokio::test]
 async fn timeout_is_distinct_from_http_errors() {
-    let server = MockServer::start().await;
-    Mock::given(matchers::method("POST"))
-        .and(matchers::path("/v1/systemone"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_delay(Duration::from_millis(100))
-                .set_body_json(success_body()),
-        )
-        .mount(&server)
-        .await;
+    let server = SilentServer::start().await;
+    let client = server.client.clone();
 
-    let client = TypeSafeClient::from_config(
-        TypeSafeClientConfig::new("test-key")
-            .with_base_url(server.uri())
-            .with_timeout(Duration::from_millis(20)),
-    )
-    .unwrap();
-    let error = client.system_one(request()).await.unwrap_err();
-    assert!(matches!(error, TypeSafeError::Timeout { .. }));
+    let answer = server.time_out(client.system_one(request())).await;
+
+    assert!(matches!(answer, Err(TypeSafeError::Timeout { .. })));
 }
 
 #[tokio::test]

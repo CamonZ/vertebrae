@@ -8,7 +8,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::claude::{ClaudeProviderConfig, ClaudeRuntime};
@@ -24,6 +24,7 @@ use vertebrae_core::session::{
 };
 
 use crate::lifecycle::{LifecycleProbeSink, assert_balanced_turn};
+use crate::test_support::{Lifeline, WATCHDOG, settle};
 
 #[derive(Default)]
 struct CollectSink(Mutex<Vec<HarnessEventV1>>);
@@ -1789,29 +1790,28 @@ while IFS= read -r _; do :; done
 
 #[tokio::test]
 async fn resume_of_an_unknown_conversation_fails_with_the_provider_reason() {
-    // The provider may exit before or after the first turn is sent.
-    for send_delay in [Duration::ZERO, Duration::from_millis(500)] {
-        assert_unknown_resume_fails_with_provider_reason(MISSING_RESUME, send_delay).await;
+    for exit in [ProviderExit::BeforeTheTurn, ProviderExit::AfterReadingIt] {
+        let missing = vertebrae_core::session::ProviderResumeId::from("missing");
+        assert_unknown_source_fails_with_provider_reason(SessionMode::Resume(missing), exit).await;
     }
 }
 
 #[tokio::test]
 async fn unknown_resume_that_closes_stdin_before_reporting_fails_with_the_provider_reason() {
-    // The prompt write fails with a broken pipe; the reason arrives after it.
-    let report = MISSING_RESUME.strip_prefix("#!/bin/sh\n").unwrap();
-    let script = format!("#!/bin/sh\nexec </dev/null\nsleep 0.5\n{report}");
-    assert_unknown_resume_fails_with_provider_reason(&script, Duration::from_millis(100)).await;
+    let missing = vertebrae_core::session::ProviderResumeId::from("missing");
+    assert_unknown_source_fails_with_provider_reason(
+        SessionMode::Resume(missing),
+        ProviderExit::AfterRefusingIt,
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn fork_of_an_unknown_conversation_fails_with_the_provider_reason() {
-    let missing = vertebrae_core::session::ProviderResumeId::from("missing");
-    assert_unknown_source_fails_with_provider_reason(
-        SessionMode::Fork(missing),
-        MISSING_RESUME,
-        Duration::ZERO,
-    )
-    .await;
+    for exit in [ProviderExit::BeforeTheTurn, ProviderExit::AfterReadingIt] {
+        let missing = vertebrae_core::session::ProviderResumeId::from("missing");
+        assert_unknown_source_fails_with_provider_reason(SessionMode::Fork(missing), exit).await;
+    }
 }
 
 #[tokio::test]
@@ -1868,29 +1868,46 @@ while IFS= read -r _; do :; done
     session.close().await.unwrap();
 }
 
-const MISSING_RESUME: &str = r#"#!/bin/sh
-printf '%s\n' 'No conversation found with session ID: missing' >&2
-printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"missing","errors":["No conversation found with session ID: missing"]}'
-exit 1
-"#;
-
-async fn assert_unknown_resume_fails_with_provider_reason(body: &str, send_delay: Duration) {
-    let missing = vertebrae_core::session::ProviderResumeId::from("missing");
-    assert_unknown_source_fails_with_provider_reason(
-        SessionMode::Resume(missing),
-        body,
-        send_delay,
-    )
-    .await;
+/// When a provider that cannot find the conversation reports it and exits,
+/// relative to the first turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ProviderExit {
+    BeforeTheTurn,
+    AfterReadingIt,
+    /// It closes stdin first, so writing the turn fails before the reason arrives.
+    AfterRefusingIt,
 }
 
-async fn assert_unknown_source_fails_with_provider_reason(
-    mode: SessionMode,
-    body: &str,
-    send_delay: Duration,
-) {
+async fn assert_unknown_source_fails_with_provider_reason(mode: SessionMode, exit: ProviderExit) {
     let temp = TempDir::new().unwrap();
-    let executable = script(&temp, "resume-missing", body);
+    let mut provider = Lifeline::new(temp.path());
+    let release = temp.path().join("release");
+    let until_exit = match exit {
+        ProviderExit::BeforeTheTurn => String::new(),
+        ProviderExit::AfterReadingIt => "IFS= read -r _".into(),
+        ProviderExit::AfterRefusingIt => format!(
+            "while [ ! -e '{}' ] && [ -d '{}' ]; do sleep 0.01; done",
+            release.display(),
+            temp.path().display()
+        ),
+    };
+    let closed_stdin = if exit == ProviderExit::AfterRefusingIt {
+        "exec </dev/null"
+    } else {
+        ""
+    };
+    let body = format!(
+        r#"#!/bin/sh
+{closed_stdin}
+{hold}
+{until_exit}
+printf '%s\n' 'No conversation found with session ID: missing' >&2
+printf '%s\n' '{{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"missing","errors":["No conversation found with session ID: missing"]}}'
+exit 1
+"#,
+        hold = provider.hold()
+    );
+    let executable = script(&temp, "resume-missing", &body);
     let session = runtime(executable)
         .start_session(
             StartSessionRequest {
@@ -1904,15 +1921,33 @@ async fn assert_unknown_source_fails_with_provider_reason(
         )
         .await
         .unwrap();
-    tokio::time::sleep(send_delay).await;
-    let send = session
-        .send(SendTurnRequest {
+    provider.held().await;
+
+    let send = tokio::time::timeout(
+        WATCHDOG,
+        session.send(SendTurnRequest {
             turn_id: TurnId::from("turn-1"),
             content: "continue".into(),
             output_schema: None,
             settings: Default::default(),
-        })
-        .await;
+        }),
+    );
+    let send = match exit {
+        ProviderExit::BeforeTheTurn => {
+            provider.all_exited().await;
+            send.await
+        }
+        ProviderExit::AfterReadingIt => send.await,
+        ProviderExit::AfterRefusingIt => {
+            let report = async {
+                // The write has failed once the session has nothing left to do.
+                settle().await;
+                fs::write(&release, "").unwrap();
+            };
+            tokio::join!(send, report).0
+        }
+    }
+    .expect("the turn was neither sent nor refused");
     let error = match send {
         Err(error) => {
             assert!(
@@ -1922,7 +1957,7 @@ async fn assert_unknown_source_fails_with_provider_reason(
             error.to_string()
         }
         Ok(turn) => {
-            let outcome = tokio::time::timeout(Duration::from_secs(3), turn.await_outcome())
+            let outcome = tokio::time::timeout(WATCHDOG, turn.await_outcome())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2012,11 +2047,11 @@ done
 #[tokio::test]
 async fn initialization_timeout_fails_and_reaps_instead_of_hanging() {
     let temp = TempDir::new().unwrap();
-    let marker = temp.path().join("should-not-exist");
+    let mut provider = Lifeline::new(temp.path());
     let executable = script(
         &temp,
         "no-init",
-        &format!("#!/bin/sh\nsleep 2\ntouch '{}'\n", marker.display()),
+        &format!("#!/bin/sh\n{}\nsleep 600\n", provider.hold()),
     );
     let runtime = ClaudeRuntime::new(ClaudeProviderConfig {
         executable: Some(executable),
@@ -2024,7 +2059,6 @@ async fn initialization_timeout_fails_and_reaps_instead_of_hanging() {
         cleanup_timeout: Duration::from_millis(200),
         ..ClaudeProviderConfig::default()
     });
-    let started = Instant::now();
     let session = runtime
         .start_session(
             StartSessionRequest {
@@ -2038,38 +2072,43 @@ async fn initialization_timeout_fails_and_reaps_instead_of_hanging() {
         )
         .await
         .unwrap();
-    let result = session
-        .send(SendTurnRequest {
-            turn_id: TurnId::from("timeout-turn"),
-            content: "hello".into(),
-            output_schema: None,
-            settings: Default::default(),
-        })
-        .await;
+    provider.held().await;
+
+    let send = session.send(SendTurnRequest {
+        turn_id: TurnId::from("timeout-turn"),
+        content: "hello".into(),
+        output_schema: None,
+        settings: Default::default(),
+    });
+    let result = tokio::time::timeout(WATCHDOG, send)
+        .await
+        .expect("the session waited for a provider that never initializes");
     let error = match result {
         Ok(_) => panic!("first turn should fail when Claude never initializes"),
         Err(error) => error,
     };
     assert!(error.to_string().contains("timed out"));
-    assert!(started.elapsed() < Duration::from_secs(1));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!marker.exists());
+    provider.all_exited().await;
 }
 
 #[tokio::test]
 async fn terminal_result_then_hang_finishes_once_and_reaps_promptly() {
     let temp = TempDir::new().unwrap();
+    let provider = Lifeline::new(temp.path());
     let executable = script(
         &temp,
         "terminal-hang",
-        r#"#!/bin/sh
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"terminal-session"}'
-printf '%s\n' '{"type":"result","subtype":"success","result":"done"}'
-sleep 30
+        &format!(
+            r#"#!/bin/sh
+{}
+printf '%s\n' '{{"type":"system","subtype":"init","session_id":"terminal-session"}}'
+printf '%s\n' '{{"type":"result","subtype":"success","result":"done"}}'
+sleep 600
 "#,
+            provider.hold()
+        ),
     );
     let sink = Arc::new(CollectSink::default());
-    let started = Instant::now();
     let handle = runtime(executable)
         .run_once(
             RunRequest {
@@ -2083,11 +2122,12 @@ sleep 30
         )
         .await
         .unwrap();
-    assert_eq!(
-        handle.await_outcome().await.unwrap().status,
-        CompletionStatus::Completed
-    );
-    assert!(started.elapsed() < Duration::from_secs(2));
+    let outcome = tokio::time::timeout(WATCHDOG, handle.await_outcome())
+        .await
+        .expect("the run waited for a provider that never exits")
+        .unwrap();
+    assert_eq!(outcome.status, CompletionStatus::Completed);
+    provider.all_exited().await;
     assert_eq!(
         sink.0
             .lock()
@@ -2514,7 +2554,7 @@ async fn missing_steering_echo_retires_delivery_without_a_second_turn() {
     }
 
     for finish_turn in [false, true] {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(WATCHDOG, async {
             let temp = TempDir::new().unwrap();
             let executable = script(&temp, "stop-steering", r#"#!/bin/sh
 IFS= read -r initial || exit 1
@@ -2531,6 +2571,7 @@ while IFS= read -r line; do :; done
             let mut provider = ClaudeProviderConfig {
                 executable: Some(executable),
                 acknowledgement_timeout: Duration::from_secs(1),
+                cleanup_timeout: Duration::from_millis(200),
                 ..Default::default()
             };
             provider.environment.insert("FINISH_TURN".into(), if finish_turn { "yes" } else { "no" }.into());

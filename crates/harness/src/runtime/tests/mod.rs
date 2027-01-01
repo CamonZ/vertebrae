@@ -11,6 +11,7 @@ use std::sync::{
 use async_trait::async_trait;
 use vertebrae_core::session::*;
 
+use crate::test_support::until;
 use common::outcome;
 
 struct CountingIds(AtomicU64);
@@ -571,9 +572,7 @@ async fn cancelled_completion_cannot_resolve_a_reused_request_id() {
     };
     broker.submit(request.clone(), meta(1)).unwrap();
     assert!(broker.submit(request.clone(), meta(2)).is_err());
-    while sink.0.lock().unwrap().is_empty() {
-        tokio::task::yield_now().await;
-    }
+    until("the first request", || !sink.0.lock().unwrap().is_empty()).await;
     assert_eq!(broker.cancel(&request.request_id).unwrap().input, 1);
 
     let mut second = request.clone();

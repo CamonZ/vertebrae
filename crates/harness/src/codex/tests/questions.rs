@@ -1,16 +1,17 @@
 use super::runtime::{
-    CapturingSink, await_outcome, next_request, runtime, send_json, send_result,
+    CapturingSink, await_outcome, item_msg, next_request, runtime, send_json, send_result,
     send_turn_completed, spawn_ws_server, start_req, turn_req,
 };
+use crate::test_support::WATCHDOG;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::timeout};
 use vertebrae_core::session::{
     CompletionStatus, ControlDecision, ControlRequest, ControlRequestEnvelope, ControlResolution,
-    ControlSink, HarnessError, HarnessEventPayloadV1 as P, HarnessEventV1, HarnessRuntime,
-    QuestionAnswer, ResolutionSource, SessionMode, UserQuestion,
+    ControlSink, EventSink, HarnessError, HarnessEventPayloadV1 as P, HarnessEventV1,
+    HarnessRuntime, QuestionAnswer, ResolutionSource, SessionMode, UserQuestion,
 };
 
 const ASYNC_MESSAGE: &str =
@@ -24,6 +25,7 @@ enum Person {
     AnswersAfterTheTurn,
     NeverAnswers,
     CannotBeAsked,
+    CannotBeAskedAfterTheTurn,
 }
 
 struct Asked {
@@ -31,6 +33,25 @@ struct Asked {
     requests: Mutex<Vec<ControlRequestEnvelope>>,
     asked: Arc<Semaphore>,
     turn_ended: Arc<Semaphore>,
+}
+
+/// Tells when the runtime has handled the end of the turn. It then reports the
+/// fixture's open command as background work, before it looks at any answer.
+struct QuestionSink {
+    events: CapturingSink,
+    turn_ended: Arc<Semaphore>,
+}
+
+#[async_trait]
+impl EventSink for QuestionSink {
+    async fn emit(&self, event: HarnessEventV1) -> Result<(), HarnessError> {
+        let has_turn_ended = matches!(event.payload, P::BackgroundWork(_));
+        self.events.emit(event).await?;
+        if has_turn_ended {
+            self.turn_ended.add_permits(1);
+        }
+        Ok(())
+    }
 }
 
 impl Asked {
@@ -55,14 +76,18 @@ impl ControlSink for Asked {
         self.requests.lock().unwrap().push(request.clone());
         self.asked.add_permits(1);
 
-        if self.person == Person::AnswersAfterTheTurn {
+        if matches!(
+            self.person,
+            Person::AnswersAfterTheTurn | Person::CannotBeAskedAfterTheTurn
+        ) {
             self.turn_ended.acquire().await.unwrap().forget();
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
 
         match self.person {
             Person::NeverAnswers => std::future::pending().await,
-            Person::CannotBeAsked => Err(HarnessError::Control("nobody is here".into())),
+            Person::CannotBeAsked | Person::CannotBeAskedAfterTheTurn => {
+                Err(HarnessError::Control("nobody is here".into()))
+            }
             Person::PicksLastOption | Person::AnswersAfterTheTurn => {
                 let ControlRequest::UserQuestion { questions } = &request.request else {
                     panic!("expected a question");
@@ -95,6 +120,12 @@ struct Exchange {
 }
 
 async fn exchange(frame: &str, person: Person) -> Exchange {
+    timeout(WATCHDOG, run_exchange(frame, person))
+        .await
+        .expect("the exchange never ended")
+}
+
+async fn run_exchange(frame: &str, person: Person) -> Exchange {
     let frame: Value = serde_json::from_str(frame).unwrap();
     let asked = Arc::new(Asked {
         person,
@@ -104,7 +135,6 @@ async fn exchange(frame: &str, person: Person) -> Exchange {
     });
     let replies = Arc::new(Mutex::new(Vec::new()));
     let (received, was_asked) = (Arc::clone(&replies), Arc::clone(&asked.asked));
-    let turn_ended = Arc::clone(&asked.turn_ended);
 
     let (url, server) = spawn_ws_server(move |mut socket| async move {
         let mut received_question = false;
@@ -125,7 +155,12 @@ async fn exchange(frame: &str, person: Person) -> Exchange {
 
                     if person != Person::PicksLastOption {
                         was_asked.acquire().await.unwrap().forget();
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        let command = json!({"type": "commandExecution", "id": "open-command", "command": "sleep"});
+                        send_json(
+                            &mut socket,
+                            item_msg("item/started", "root-thread", "provider-turn", command),
+                        )
+                        .await;
                         send_turn_completed(
                             &mut socket,
                             "root-thread",
@@ -133,7 +168,6 @@ async fn exchange(frame: &str, person: Person) -> Exchange {
                             "completed",
                         )
                         .await;
-                        turn_ended.add_permits(1);
                     }
                 }
                 Some("turn/start") => {
@@ -177,7 +211,10 @@ async fn exchange(frame: &str, person: Person) -> Exchange {
     })
     .await;
 
-    let events = Arc::new(CapturingSink::default());
+    let events = Arc::new(QuestionSink {
+        events: CapturingSink::default(),
+        turn_ended: Arc::clone(&asked.turn_ended),
+    });
     let session = runtime(url)
         .start_session(
             start_req(SessionMode::New, Default::default()),
@@ -189,7 +226,6 @@ async fn exchange(frame: &str, person: Person) -> Exchange {
     let turn = session.send(turn_req("turn", "deploy")).await.unwrap();
     if person == Person::NeverAnswers {
         asked.turn_ended.acquire().await.unwrap().forget();
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         turn.interrupt().await.unwrap();
     }
     let outcome = await_outcome(turn.as_ref()).await;
@@ -200,7 +236,7 @@ async fn exchange(frame: &str, person: Person) -> Exchange {
     Exchange {
         status: outcome.status,
         asked,
-        events: events.snapshot(),
+        events: events.events.snapshot(),
         replies,
     }
 }
@@ -323,17 +359,19 @@ async fn stopping_an_unanswered_question_sends_no_answer() {
 
 #[tokio::test]
 async fn async_question_stays_readable_when_nobody_can_be_asked() {
-    let Exchange {
-        status,
-        events,
-        replies,
-        ..
-    } = exchange(ASYNC_MESSAGE, Person::CannotBeAsked).await;
-    assert_eq!(status, CompletionStatus::Completed);
+    for person in [Person::CannotBeAsked, Person::CannotBeAskedAfterTheTurn] {
+        let Exchange {
+            status,
+            events,
+            replies,
+            ..
+        } = exchange(ASYNC_MESSAGE, person).await;
+        assert_eq!(status, CompletionStatus::Completed);
 
-    let [text] = texts(&events)[..] else {
-        panic!("expected the question as text");
-    };
-    assert!(text.starts_with("Which deployment environment?\n- Staging"));
-    assert!(replies.is_empty());
+        let [text] = texts(&events)[..] else {
+            panic!("expected the question as text");
+        };
+        assert!(text.starts_with("Which deployment environment?\n- Staging"));
+        assert!(replies.is_empty());
+    }
 }

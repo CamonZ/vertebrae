@@ -28,6 +28,9 @@ test name together are the key.
 | `already-safe` | 376 | Nothing: it waits for events, polls within a limit or controls its clock |
 | `false-positive` | 221 | Nothing: the signal is a timestamp, a setting or a wrong name match |
 
+A row becomes `migrated`, with new evidence, once its ticket has fixed it. The counts here
+stay those of the snapshot.
+
 All 737 tests still exist under the same name and path. Six moved to another line. The
 audit gave 444 of them only because of a helper name; 244 of its 953 helper matches were
 wrong, mostly other functions called `until`, `send` or `settle`.
@@ -57,6 +60,34 @@ Fix the helper once instead of each test that uses it.
 | `checked` in [prerequisites.rs](../crates/daemon/src/actors/project_supervisor/tests/prerequisites.rs) | 4 | Counts requests Sacrum received, not finished evaluations | The recorded evaluation |
 | `exercise_cancellation` in [recovery.rs](../crates/daemon/src/actors/project_supervisor/tests/recovery.rs) | 3 | Sleeps 50 ms before it stops the actor | `drain()` on the actor, which handles queued messages before it stops |
 | `assert_unknown_source_fails_with_provider_reason` in [claude/tests/runtime.rs](../crates/harness/src/claude/tests/runtime.rs) | 3 | Sleeps to choose which side acts first | A fixture that waits to be released |
+
+### Harness result (VTB-2803)
+
+The 138 harness rows are now 31 `migrated`, 4 `real-time-boundary`, 75 `already-safe` and 28
+`false-positive`. Three rows were wrong in the snapshot:
+
+- `a_process_that_stops_reading_…` read a file that its fixture had created but not yet
+  written.
+- `missing_steering_echo_…` spent 4 s of a 5 s limit in product timeouts.
+- `generated_cache_schedules_…` needed a new file time for each write, and failed in every
+  run on Linux 6.8. So did
+  `tracks_work_resumption_and_completion_without_requiring_a_loaded_parent_page` in
+  [child_sessions.rs](../crates/harness/src/codex/child_sessions.rs), which the audit does
+  not list.
+
+The library suite, first attempts without retries, on macOS with 18 CPUs and other builds
+running. Each of three rounds ran four suites at once:
+
+| | Before | After |
+|---|---|---|
+| Time of the 28 `migrate` tests, added up, median of 3 runs | 9.7 s | 1.0 s |
+| Suites passed, 8 threads each | 11 of 12 | 12 of 12 |
+| Suites passed, 16 threads each | 8 of 12 | 12 of 12 |
+| Suites passed, 18 threads each | 10 of 12 | 12 of 12 |
+
+`client_timeout_becomes_one_failed_terminal_outcome` caused six of the seven failures, and
+`a_process_that_stops_reading_…` the other. On Linux 6.8 with 6 CPUs, two suites at once
+passed at 6, 8 and 16 threads.
 
 ### Related tickets
 
