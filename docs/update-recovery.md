@@ -2,8 +2,8 @@
 
 An update replaces two things that are versioned apart: the app, and the
 `vtb-daemon` it talks to. [The daemon](#updates-by-the-daemon) installs both
-together, when the app or `vtb upgrade` asks it to. Apps from before that
-install component releases on their own, by the same rules.
+together, when the app or `vtb upgrade` asks it to. Apps from before that can no
+longer update themselves and need [one manual install](#older-desktop-apps).
 
 The daemon migrates the chat store when it starts, and an older daemon cannot
 open the result. This page says how an update proves that the right daemon runs,
@@ -20,11 +20,9 @@ the model and its evidence are in
 {"document":1,"version":"1.2.3","build":"abc","readiness_probe":1,"chat_protocol":3,"storage_schema":12}
 ```
 
-The release build runs the built daemon to produce it. Component releases
-publish it as the signed `daemon-release` component of the v3 manifest, and
-[bundle releases](releases.md) as `daemon` in theirs. The updater refuses a v3
-manifest without it, or one that names another version or build, and keeps it in
-the update journal as `target`.
+The release build runs the built daemon to produce it, and the
+[signed manifest](releases.md#signed-manifest) has it as `daemon`. The updater
+refuses a manifest without it and keeps it in the update journal as `target`.
 
 ## Readiness probe
 
@@ -142,19 +140,13 @@ log in again.
 
 Chats are kept in all of these.
 
-## Pointers and older clients
+## Older Desktop apps
 
-Updaters read `gui-latest-v3.json` and `latest-v3-<target>.json`. Releases are
-now [complete bundles](releases.md), which these updaters cannot install, so the
-pair and its files stay on the last component release. A publish to the rolling
-master channel removes every other file that it did not publish. If that cleanup
-stops halfway, the next publish finishes it.
-
-A channel that never had a component release is shown as unavailable in the app.
-
-Updaters from before the `v3` pointers read the unversioned and `v2` ones, which
-are no longer published. These apps find no update and cannot be fixed remotely.
-Their user installs the current app by hand once:
+Desktop apps up to `0.1.0-build.641` look for component releases, through
+`gui-latest-v3.json` and `latest-v3-<target>.json` or older names. None of these
+are published any more, and these apps cannot install
+[complete bundles](releases.md). They show the channel as unavailable and cannot
+be fixed remotely. Their user installs the current app by hand once:
 
 1. Download `vertebrae-desktop-<version>-<build>-aarch64-apple-darwin.dmg` from the
    [master channel release](https://github.com/CamonZ/vertebrae/releases/tag/channel-master).
