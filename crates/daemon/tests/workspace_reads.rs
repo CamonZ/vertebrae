@@ -24,6 +24,8 @@ use vertebrae_sacrum_client::client::connection_identity;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 const TOKEN: &str = "account-token";
+/// Ends a test whose daemon hangs: it gives up on a read itself after 15 seconds.
+const WATCHDOG: Duration = Duration::from_secs(30);
 
 /// One installation. Everything in it is named as on the others and says whose
 /// it is.
@@ -70,15 +72,22 @@ impl Installation {
 
         let location = seed_chat(&data_dir(home.path()), &broker.url, owner);
         broker.change(|state| state.enable(owner, location));
+        let joins = broker.change(|state| state.account_joins);
         let daemon = spawn_core(home.path(), owner, &broker.url);
+        // Once its event stream is open, only a read opens an account socket.
         broker
-            .until("the core to offer reads", |state| state.offers_reads(owner))
+            .until("the core to offer reads", |state| {
+                state.offers_reads(owner) && state.account_joins > joins
+            })
             .await;
         Self {
             location,
             home,
             daemon,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .timeout(WATCHDOG)
+                .build()
+                .unwrap(),
         }
     }
 
@@ -218,32 +227,54 @@ async fn an_unanswered_read_shows_nothing_and_stops_at_the_owner() {
     broker.assign(CORES[1], Some(&there.path("app-task")));
 
     broker.hold_tasks(true);
-    broker.change(|state| state.timeout = Duration::from_millis(200));
-    let late = here.read(&broker, there.location, "changes").await;
+    let (late, ()) = tokio::join!(
+        here.read(&broker, there.location, "changes"),
+        expire_held_read(&broker, 1),
+    );
     assert_eq!(error_code(&late), "location_timed_out");
     assert!(!late.to_string().contains(CORES[0]), "{late}");
+    broker
+        .until("the owner to stop the expired read", |state| {
+            state.lookups_abandoned == 1
+        })
+        .await;
 
-    broker.change(|state| state.timeout = Duration::from_secs(60));
-    let asked = broker.change(|state| state.pushed.len());
     tokio::select! {
         answer = here.read(&broker, there.location, "conversation") => panic!("{answer}"),
-        () = broker.until("the read to arrive", |state| state.pushed.len() > asked) => {}
+        () = broker.until("the owner to start", |state| state.lookups_held == 2) => {}
     }
     broker
-        .until("the cancellation", |state| state.cancelled.len() == 2)
+        .until("the owner to stop the abandoned read", |state| {
+            state.lookups_abandoned == 2
+        })
         .await;
+    broker.change(|state| assert_eq!(state.cancelled, state.pushed));
     broker.hold_tasks(false);
 
     // The read is given up before its own connection is open.
     broker.change(|state| state.holds_handshakes = true);
     tokio::select! {
         answer = here.read(&broker, there.location, "changes") => panic!("{answer}"),
-        () = broker.until("the handshake", |state| state.handshakes_held > 0) => {}
+        () = broker.until("the handshake", |state| state.handshakes_held == 1) => {}
     }
-    broker.change(|state| state.holds_handshakes = false);
+    broker
+        .until("the handshake to be given up", |state| {
+            state.handshakes_abandoned == 1
+        })
+        .await;
+    broker.change(|state| {
+        state.holds_handshakes = false;
+        assert_eq!(state.pushed.len(), 2, "an unopened read reached the owner");
+    });
+
     let answer = here.read(&broker, there.location, "changes").await;
     assert_from(&answer, CORES[1]);
-    broker.change(|state| assert_eq!(state.results.len(), 1, "a cancelled read was answered"));
+    broker.settle(CORES[1]).await;
+    broker.change(|state| {
+        assert_eq!(state.pushed.len(), 3);
+        assert_eq!(state.results.len(), 1, "a cancelled read was answered");
+        assert_eq!(state.results[&state.pushed[2]].len(), 1);
+    });
 
     there.daemon.kill().await.unwrap();
     broker
@@ -256,6 +287,68 @@ async fn an_unanswered_read_shows_nothing_and_stops_at_the_owner() {
         assert_eq!(error_code(&offline), "location_unavailable");
         assert!(!offline.to_string().contains(CORES[0]), "{offline}");
     }
+}
+
+/// Let Sacrum give up on the last read once the owner started its `lookup`th
+/// held lookup.
+async fn expire_held_read(broker: &Broker, lookup: usize) {
+    broker
+        .until("the owner to start", |state| state.lookups_held == lookup)
+        .await;
+    broker.change(|state| {
+        let id = state.pushed.last().unwrap().clone();
+        state.expired.insert(id);
+    });
+}
+
+/// The owner can answer before it learns that nobody waits any more.
+#[tokio::test]
+async fn an_answer_racing_its_cancellation_is_not_shown() {
+    let broker = Broker::start().await;
+    let core = Installation::boot(0, &broker).await;
+    broker.assign(CORES[0], Some(&core.path("app-task")));
+
+    // The cancellation is under way until the owner has answered.
+    broker.hold_tasks(true);
+    broker.change(|state| state.withholds_cancellations = true);
+    let (late, ()) = tokio::join!(
+        core.read(&broker, core.location, "changes"),
+        expire_held_read(&broker, 1),
+    );
+    assert_eq!(error_code(&late), "location_timed_out");
+    broker.hold_tasks(false);
+    broker
+        .until("the late answer", |state| {
+            state.results.contains_key(&state.pushed[0])
+        })
+        .await;
+    let answered = broker.change(|state| {
+        state.withholds_cancellations = false;
+        state.cancelled[0].clone()
+    });
+    broker.cancel(CORES[0], &answered);
+
+    // The cancellation and the work it stops are let go together.
+    broker.hold_tasks(true);
+    let (raced, ()) = tokio::join!(core.read(&broker, core.location, "changes"), async {
+        expire_held_read(&broker, 2).await;
+        broker.hold_tasks(false);
+    });
+    assert_eq!(error_code(&raced), "location_timed_out");
+    broker
+        .until("the cancellation", |state| state.cancelled.len() == 2)
+        .await;
+
+    let answer = core.read(&broker, core.location, "changes").await;
+    assert_from(&answer, CORES[0]);
+    broker.settle(CORES[0]).await;
+    broker.change(|state| {
+        let replies = |read: usize| state.results.get(&state.pushed[read]).map_or(0, Vec::len);
+        assert_eq!(state.pushed.len(), 3);
+        assert_eq!(replies(0), 1, "the late answer");
+        assert!(replies(1) <= 1, "the raced read was answered twice");
+        assert_eq!(replies(2), 1, "the read still wanted");
+    });
 }
 
 /// The owner checks every read itself, even if Sacrum lets it through.
@@ -390,8 +483,7 @@ async fn replay(history: Vec<Action>) {
             }
             Action::Cancel(at) if at < wanted.len() => {
                 let request = wanted.remove(at);
-                let cancel = json!({"version": 1, "request_id": request["request_id"]});
-                broker.push(CORES[0], "workspace_read_cancel", cancel);
+                broker.cancel(CORES[0], request["request_id"].as_str().unwrap());
             }
             Action::Cancel(_) => {}
             Action::Reconnect => {
@@ -400,6 +492,7 @@ async fn replay(history: Vec<Action>) {
             }
         }
     }
+    broker.settle(CORES[0]).await;
     broker.hold_tasks(false);
 
     let mut expected: Vec<String> = wanted
@@ -414,6 +507,7 @@ async fn replay(history: Vec<Action>) {
     let last = broker.request(CORES[0], core.location, "conversation");
     expected.push(last["request_id"].as_str().unwrap().to_owned());
     broker.ask(CORES[0], last).await;
+    broker.settle(CORES[0]).await;
 
     expected.sort();
     broker.change(|state| {
