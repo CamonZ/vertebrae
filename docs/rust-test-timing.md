@@ -1,0 +1,77 @@
+# Timing in Rust Tests
+
+How to wait, cancel, control time and clean up in a Rust test. The
+[timing inventory](rust-test-timing-inventory.md) says which existing tests still need
+this, and who owns them.
+
+[`timing_patterns.rs`](../crates/harness/tests/timing_patterns.rs) runs every pattern
+below. Copy what you need into your suite. The repository has several small `until`
+helpers on purpose: each waits on another kind of state, and one shared helper would
+only hide what a test waits for.
+
+```bash
+forge test -p vertebrae-harness --test timing_patterns
+```
+
+## Wait for an event, within a limit
+
+Wait for the state the test needs, not for time to pass. Put a generous limit around
+the wait. It only ends a test that hangs, so no assertion may depend on its length.
+When it expires, say what was awaited and what was last seen.
+
+- State in the same process: `watch::Receiver::wait_for`. It also sees a state that was
+  reached before the wait began.
+- `Notify`: create and `enable()` the `notified()` future before checking the state, as
+  `until` in [background.rs](../crates/harness/src/codex/tests/background.rs) does.
+- State in another process, such as a file or a log: poll it within a limit, and report
+  the last value.
+
+Check that the signal means what the test needs. "The request arrived" does not mean
+"its result was handled", and "nothing is being written" is also true before the write
+begins.
+
+## Cancel at a known moment
+
+Bring the work to the moment with a signal, cancel, join the task, then check the
+result. Cover cancellation before the work runs, while it waits and as it finishes.
+When two outcomes are right for the last one, accept both and check what must hold in
+either. `stopping_a_request_…` in
+[parts/tests.rs](../crates/review-engine/src/review_story/parts/tests.rs) stops a run
+once the expected number of requests is in flight.
+
+## Control time
+
+Use `#[tokio::test(start_paused = true)]` when the rule under test is about time. Tokio
+then moves the clock only when every task waits, so a test can compare elapsed time
+exactly.
+
+- Moving the clock does not show that a task ran. Wait for its result.
+- A paused clock jumps past a timeout as soon as the runtime is idle. Real I/O, child
+  processes and blocking threads do not count as work, so do not wait for them on a
+  paused clock. `give_up_after_deadline` in
+  [registration.rs](../crates/daemon/src/registration.rs) pauses
+  only once the real part has stalled.
+- A timeout on a paused clock is no protection against a hang. Where one is possible, use
+  a limit on the wall clock too, as
+  [deadlines.rs](../crates/harness/src/claude/tests/deadlines.rs) does.
+- `tokio::time::timeout` cannot interrupt blocking code. Use `recv_timeout` or a
+  similar bounded call there.
+
+## End every process
+
+Start a child in its own process group, and give the group an owner that kills it on
+drop. Then a failed assertion cleans up as well. `kill_on_drop` alone ends only the
+child, not what it started.
+
+- On success, end the group with `reap_process_tree` and check its outcome.
+- Show that all are gone by reading the output pipe to its end: every process that
+  inherited it holds it open. This needs no process ID, marker file or sleep. It does not
+  work for a process that closes or redirects its output.
+- Do not let fixtures inherit the test's stdout or stderr. One leaked process then keeps
+  a pipe such as `forge test 2>&1 | tail` open until it exits.
+
+## When a test is slow or flaky
+
+Do not add a sleep, a retry, a longer limit, a skip or serial execution. Find which
+signal is missing. A longer limit is right only when it is a watchdog and the machine is
+merely slow.
