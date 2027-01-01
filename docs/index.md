@@ -17,6 +17,7 @@ This index is the source of truth for project documentation entrypoints.
 | [Testing](testing.md) | Local test commands, coverage, linting, and acceptance-test constraints |
 | [Timing in Rust Tests](rust-test-timing.md) | Patterns for waits, cancellation, Tokio time and process cleanup |
 | [Rust Test Timing Inventory](rust-test-timing-inventory.md) | What each timing-sensitive Rust test needs and who owns it, with the first-attempt baseline |
+| [Rust Coverage Thread Counts](rust-coverage-threads.md) | Speed and failures of the coverage job at 8, 16 and unset test threads on `homelab` |
 | [Forge Build Benchmarks](forge-build-benchmarks.md) | Reproducible macOS Forge edit-to-run benchmarks and Ubuntu 24.04 CI critical-path timings |
 | [Git Hooks](git-hooks.md) | Pre-commit hook setup and checks |
 | [GUI Acceptance Migration Audit](gui-acceptance-migration-audit.md) | Where each of the 117 original GUI scenarios is covered now, measured savings and open gaps |

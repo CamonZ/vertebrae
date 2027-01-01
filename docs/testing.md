@@ -492,6 +492,9 @@ Requires Forge, cargo-llvm-cov, and the llvm-tools-preview Rust component.
 scripts/validate.sh rust-coverage
 ```
 
+CI runs it with 8 test threads. [Rust Coverage Thread Counts](rust-coverage-threads.md) compares
+that with other settings.
+
 ### Acceptance Tests
 
 Acceptance tests live in `crates/acceptance`, `crates/gui-acceptance`, and `crates/daemon-acceptance`. They require a live Sacrum backend and run inside Docker only.
