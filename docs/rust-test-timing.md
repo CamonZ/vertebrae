@@ -120,3 +120,42 @@ or run Git, that measures the machine. Give those
 Do not add a sleep, a retry, a longer limit, a skip or serial execution. Find which
 signal is missing. A longer limit is right only when it is a watchdog and the machine is
 merely slow.
+
+## Check new tests
+
+CI runs this check with the other Rust checks. It needs Python 3.11 and takes a few seconds:
+
+```bash
+python3 scripts/check-test-timing.py
+```
+
+It reads the integration tests, and the modules and functions that only tests compile. It
+refuses two things:
+
+- A wait for time to pass: `sleep`, `sleep_until`, `park_timeout` or `interval`.
+- An assertion, or an `if` that panics, about how long real time took.
+
+It allows these without an entry:
+
+| Allowed | How it is recognized |
+|---|---|
+| Bounded poll | The innermost loop around the sleep can end for a reason other than time. It also compares a clock, counts its turns or runs under `timeout` |
+| Watchdog | `timeout`, `recv_timeout` and the like, or a clock compared on each turn of such a loop |
+| Controlled time | Tokio's clock in a function that is `start_paused` or has called `time::pause()` |
+| Fixture data and CPU time | Timestamps, text in strings and comments, clock readings in an assertion's message, and `cpu_time` |
+
+Any other use needs an entry in
+[rust-test-timing-exceptions.toml](rust-test-timing-exceptions.toml), which names the file,
+the function and the exact code, and gives a `kind` and a `reason`. Add one only if the test
+is about a real boundary, such as an OS lock, a file notification or a product timeout, or
+if the check cannot see what bounds the wait. The reason must say why load cannot fail the
+test. Set `count` if a function has the same code more than once. Changed code needs a new
+look at its entry, and an entry without its code fails the check, so the list cannot go
+stale.
+
+The check reads text, not types. Review still has to find these:
+
+- A `timeout` or `recv_timeout` that stands for a delay, or is too short for a loaded machine.
+- A `sleep` in a shell or Python fixture.
+- Elapsed time that a helper returns to the test.
+- Helpers in `src` that are not behind `cfg(test)`, such as the mocks of the acceptance crates.
