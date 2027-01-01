@@ -396,9 +396,10 @@ Standalone daemons publish a bounded, sanitized v1 report after the enrolled
 publisher after reconnect. The report contains daemon version, operating
 system, architecture, host name, startup time, and readiness booleans for tools,
 providers and harnesses. Each heartbeat rechecks them and sends a new report
-only when something changed.
-Credentials, executable paths, diagnostics, project identifiers, and capacity
-or queue counts are never sent. Phoenix protocol heartbeats keep the socket
+only when something changed. Reports and heartbeats also carry the machine's
+[resources](#resources).
+Credentials, executable paths, diagnostics, project identifiers, and the number
+of running or waiting steps are never sent. Phoenix protocol heartbeats keep the socket
 alive but do not update Sacrum daemon liveness; application heartbeats do.
 
 Sacrum treats any `false` entry as a degraded location and refuses
@@ -415,7 +416,7 @@ Before a step is marked running, the daemon rechecks that this machine can still
 run it (`crates/daemon/src/prerequisites.rs`):
 
 - every step: the task's placement requirements, when the project has
-  `requireCapabilities` on;
+  `requireCapabilities` on. [Resource requests](#resources) come last;
 - inference steps: the provider's profile, credential variable and executable,
   then the assigned worktree, or the project checkout when none is assigned.
 
@@ -501,6 +502,38 @@ active executions retain their owned configuration. Credential resolution holds
 a shared config-file lock until the selected key is captured, coordinating with
 atomic settings writes and retirement of old OS-store entries. Custom-provider
 readiness metadata is refreshed on the existing application heartbeat.
+
+### Resources
+
+`crates/daemon/src/resources.rs` measures CPU cores, available memory, free disk
+space and NVIDIA GPUs (`cuda`), and lowers them to the owner's
+[`[resource_limits]`](SACRUM_CONFIG.md#fields). Sacrum uses the last report for 90
+seconds, so every report and heartbeat includes `resources`. They are left out
+when the machine cannot be measured, `config.toml` cannot be read or no project
+has a checkout here. Sacrum then admits no work that requests resources.
+
+- CPU cores and memory respect the affinity and cgroup v2 limits of the daemon.
+  Memory counts what is free or a copy of something on disk.
+- Disk is the least free space among the checkouts. One that does not respond
+  makes the whole measurement fail.
+- A sample is shared for five seconds, however many steps are dispatched, and
+  never used after that. One probe runs at a time and may take two seconds.
+
+Before a step starts, the daemon reserves its requests (`cpu_cores:4`,
+`memory_mib:8192`, `disk_mib:20480`, `accelerator:cuda:1`) from a fresh sample,
+minus the reservations of the running steps of all projects. Disk is measured
+again where the step works, its worktree or checkout. The reservation ends with
+the step's processes.
+
+A step that does not fit stays pending, as if Sacrum could not be reached: it is
+not reported as running, keeps its place and workspace, can be cancelled, and is
+tried again every five seconds. After five minutes short of resources with no
+other step running on the machine, it fails with the missing resources. A smaller
+step can overtake a waiting one.
+
+The memory a running step uses counts twice, in the sample and in its
+reservation. The daemon cannot tell it from other use, so less work starts in
+parallel than could fit. Steps without requests reserve nothing.
 
 ## GUI (`crates/gui`)
 

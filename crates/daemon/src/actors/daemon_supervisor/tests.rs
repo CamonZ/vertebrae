@@ -432,6 +432,7 @@ fn sample_daemon_config() -> DaemonConfig {
             typesafe_base_url: None,
             typesafe_url: None,
             provider_config_path: None,
+            resource_limits: Some(Default::default()),
             provider_profiles: Default::default(),
         }),
     )
@@ -1091,10 +1092,11 @@ fn daemon_step_pure_transitions_cover_join_reconnect_renewal_and_shutdown() {
 }
 
 /// Sacrum must learn about a lost provider on the next heartbeat, once, and
-/// again when it comes back.
+/// again when it comes back. Resources are in every message, within the limits
+/// of the owner, until those cannot be read.
 #[cfg(unix)]
 #[tokio::test]
-async fn heartbeat_reports_provider_loss_and_recovery_once_each() {
+async fn heartbeat_reports_provider_changes_once_and_resources_always() {
     use futures::{SinkExt, StreamExt};
 
     let temp = tempfile::tempdir().unwrap();
@@ -1111,7 +1113,20 @@ async fn heartbeat_reports_provider_loss_and_recovery_once_each() {
     config.identity.access_token_expires_at = "2099-01-01T00:00:00Z".into();
     let mut capabilities = (*config.capabilities).clone();
     capabilities.provider_binaries.anthropic = Some(cli.clone());
+    let settings = temp.path().join("config.toml");
+    std::fs::write(&settings, "[resource_limits]\ncpu_cores = 2\n").unwrap();
+    capabilities.provider_config_path = Some(settings.clone());
     config.capabilities = Arc::new(capabilities);
+    config.resources = Arc::new(crate::ResourceMonitor::new(|_| {
+        let measured = [("cpu_cores", 8), ("memory_mib", 900), ("disk_mib", 70)];
+        Ok(measured.map(|(name, it)| (name.to_owned(), it)).into())
+    }));
+    let resources = serde_json::json!({
+        "version": 1,
+        "cpu_cores": 2,
+        "available_memory_mib": 900,
+        "free_disk_mib": 70,
+    });
 
     let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
@@ -1142,11 +1157,12 @@ async fn heartbeat_reports_provider_loss_and_recovery_once_each() {
             .unwrap();
         let event = message[3].as_str().unwrap().to_owned();
         let anthropic = message[4]["capabilities"]["providers"]["anthropic"].as_bool();
-        (event, anthropic)
+        (event, anthropic, message[4].get("resources").cloned())
     };
     let (actor, handle) = Actor::spawn(None, DaemonSupervisor, config).await.unwrap();
     assert_eq!(next().await.0, "phx_join");
-    assert_eq!(next().await, ("report".into(), Some(true)));
+    let known = Some(resources);
+    assert_eq!(next().await, ("report".into(), Some(true), known.clone()));
 
     for available in [false, true] {
         if available {
@@ -1158,10 +1174,18 @@ async fn heartbeat_reports_provider_loss_and_recovery_once_each() {
         actor.cast(DaemonMessage::PublishHeartbeat).unwrap();
         actor.cast(DaemonMessage::PublishHeartbeat).unwrap();
 
-        assert_eq!(next().await, ("report".into(), Some(available)));
-        assert_eq!(next().await, ("heartbeat".into(), None));
-        assert_eq!(next().await, ("heartbeat".into(), None));
+        assert_eq!(
+            next().await,
+            ("report".into(), Some(available), known.clone())
+        );
+        for _ in 0..2 {
+            assert_eq!(next().await, ("heartbeat".into(), None, known.clone()));
+        }
     }
+
+    std::fs::write(&settings, "[resource_limits]\ncores = 2\n").unwrap();
+    actor.cast(DaemonMessage::PublishHeartbeat).unwrap();
+    assert_eq!(next().await, ("heartbeat".into(), None, None));
 
     actor.cast(DaemonMessage::Shutdown).unwrap();
     handle.await.unwrap();

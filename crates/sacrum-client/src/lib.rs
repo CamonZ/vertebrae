@@ -22,6 +22,7 @@ pub mod notification_service;
 pub mod project;
 pub mod project_locations;
 pub mod queries;
+pub mod resources;
 pub mod step_service;
 pub mod task_placement;
 pub mod task_service;
@@ -48,6 +49,7 @@ pub use project::{
 pub use project_locations::{
     Availability, EnrolledLocation, LocatedProject, ProjectAtLocation, ProjectLocations,
 };
+pub use resources::{PlacementRequest, ResourceAmounts, ResourceLimits};
 pub use task_placement::{
     LocationCandidate, Obstacle, PlacementChange, PlacementOutcome, PlacementRefusal,
     PlacementResult, RequestedPlacement, ResolvedPlacement, TaskPlacement,

@@ -19,6 +19,12 @@ token = "<api-token>"
 api_key = "<typesafe-api-key>"
 url = "https://api.typesafe.ai/v1/systemone"
 
+[resource_limits]
+cpu_cores = 8
+memory_mib = 16384
+disk_mib = 102400
+accelerators = { cuda = 1 }
+
 [providers.openrouter]
 harness = "claude"
 base_url = "https://openrouter.ai/api"
@@ -52,6 +58,18 @@ default_model = "moonshotai/kimi-k2"
   POST to this URL exactly as configured; Vertebrae does not append a path.
   Default: `https://api.typesafe.ai/v1/systemone`. URLs with credentials,
   query strings, or fragments are rejected.
+
+`[resource_limits]`
+
+The most that tasks with resource requests may reserve on this machine, all
+together. Each entry is optional. An absent one is limited only by what the
+machine has, and 0 keeps such tasks away. The daemon reads the section again for
+each step and heartbeat. While the file is invalid, it starts no task that
+requests resources. See [Architecture](architecture.md#resources).
+
+- **cpu_cores**: Logical cores
+- **memory_mib**, **disk_mib**: MiB of memory and of free disk space
+- **accelerators**: Devices by kind. Only `cuda` is detected.
 
 `[decision_model]`
 

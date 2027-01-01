@@ -306,9 +306,11 @@ impl PhoenixSocket {
         self.send_daemon_event("report", payload).await
     }
 
-    pub async fn send_daemon_heartbeat(&self) -> Result<String, PhoenixError> {
-        self.send_daemon_event("heartbeat", serde_json::json!({}))
-            .await
+    pub async fn send_daemon_heartbeat(
+        &self,
+        payload: serde_json::Value,
+    ) -> Result<String, PhoenixError> {
+        self.send_daemon_event("heartbeat", payload).await
     }
 
     /// Take the reader half of the WebSocket stream for the message pump loop.

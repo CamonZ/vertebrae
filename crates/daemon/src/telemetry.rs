@@ -2,7 +2,7 @@
 //!
 //! This module deliberately exposes only stable, user-visible metadata. In
 //! particular, reports never contain credentials, executable paths, startup
-//! diagnostics, project identifiers, or capacity information.
+//! diagnostics, project identifiers, or how much work runs or waits.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +13,7 @@ use vertebrae_core::StepHarness;
 pub use vertebrae_sacrum_client::CapabilityReport;
 
 use crate::capabilities::DaemonCapabilities;
+use crate::resources::ResourceReport;
 
 pub const REPORT_VERSION: u8 = 1;
 
@@ -36,6 +37,8 @@ pub struct DaemonReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
     pub capabilities: CapabilityReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourceReport>,
 }
 
 impl DaemonReport {
@@ -45,6 +48,7 @@ impl DaemonReport {
         daemon_id: &str,
         capabilities: &DaemonCapabilities,
         started_at: DateTime<Utc>,
+        resources: Option<ResourceReport>,
     ) -> Self {
         Self {
             version: REPORT_VERSION,
@@ -55,6 +59,7 @@ impl DaemonReport {
             host: host_name(),
             started_at: Some(started_at.to_rfc3339()),
             capabilities: capability_report(capabilities),
+            resources,
         }
     }
 
@@ -62,9 +67,13 @@ impl DaemonReport {
         serde_json::to_value(self)
     }
 
-    /// Sacrum accepts an empty heartbeat as a liveness-only update.
-    pub fn heartbeat_payload() -> Value {
-        serde_json::json!({})
+    /// Sacrum forgets resources 90 seconds after the last message that had
+    /// them, so each heartbeat repeats them. An empty one only proves liveness.
+    pub fn heartbeat_payload(&self) -> Value {
+        match &self.resources {
+            Some(resources) => serde_json::json!({ "resources": resources }),
+            None => serde_json::json!({}),
+        }
     }
 }
 
@@ -170,6 +179,7 @@ mod tests {
             typesafe_base_url: None,
             typesafe_url: None,
             provider_config_path: None,
+            resource_limits: Some(Default::default()),
             provider_profiles: Default::default(),
         }
     }
@@ -179,6 +189,7 @@ mod tests {
             "33333333-3333-3333-3333-333333333333",
             capabilities,
             DateTime::from_timestamp(1_789_725_600, 0).unwrap(),
+            None,
         )
     }
 
@@ -256,11 +267,6 @@ mod tests {
         let lost = report(&caps).capabilities;
         assert!(!lost.providers["anthropic"]);
         assert!(!lost.harnesses["claude_code"]);
-    }
-
-    #[test]
-    fn heartbeat_payload_is_empty() {
-        assert_eq!(DaemonReport::heartbeat_payload(), serde_json::json!({}));
     }
 
     #[test]

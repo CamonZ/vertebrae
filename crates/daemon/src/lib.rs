@@ -18,6 +18,7 @@ mod prerequisites;
 pub mod provider;
 pub mod registration;
 pub mod renewal;
+pub mod resources;
 pub mod reviews;
 mod script_host;
 pub mod script_worker;
@@ -53,6 +54,7 @@ pub use provider::{
     ProviderResolutionError, reported_provider_and_harness, resolve_provider,
     resolve_provider_from_agent_config,
 };
+pub use resources::{Reservation, ResourceMonitor, ResourceReport};
 pub use session_log_event_sink::SessionLogEventSink;
 pub use telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL, REPORT_VERSION};
 pub use workflow_host::{

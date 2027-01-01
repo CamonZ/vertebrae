@@ -53,6 +53,7 @@ pub(super) fn test_execute_config(
         typesafe_base_url: None,
         typesafe_url: None,
         provider_config_path: None,
+        resource_limits: Some(Default::default()),
         provider_profiles: Default::default(),
     });
     ProjectConfig {
@@ -63,6 +64,7 @@ pub(super) fn test_execute_config(
         capabilities,
         script_worker: worker,
         harness_startups: Arc::default(),
+        resources: Arc::default(),
     }
 }
 

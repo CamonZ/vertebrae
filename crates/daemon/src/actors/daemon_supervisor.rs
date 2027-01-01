@@ -31,6 +31,7 @@ use crate::renewal::{
     CredentialRenewer, CredentialStatus, ReenrollmentReason, ReenrollmentSignal, RenewalOutcome,
     RenewalPolicy, SacrumCredentialRenewer, credential_status, renew_with_retry,
 };
+use crate::resources::ResourceMonitor;
 use crate::reviews::ReviewService;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
 use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, WorkspaceReader};
@@ -272,6 +273,7 @@ pub struct DaemonConfig {
     /// Answers reads from other machines; without it none are offered.
     pub workspace_reader: Option<Arc<WorkspaceReader>>,
     pub load_projects: ProjectLoader,
+    pub resources: Arc<ResourceMonitor>,
 }
 
 /// Reads the projects mapped to a checkout on this machine.
@@ -294,6 +296,7 @@ impl DaemonConfig {
             reviews: None,
             workspace_reader: None,
             load_projects: Arc::new(|| Ok(Vec::new())),
+            resources: Arc::default(),
         }
     }
 
@@ -923,6 +926,7 @@ impl DaemonSupervisor {
         state: &mut DaemonState,
     ) -> Option<DaemonEvent> {
         let report = self.current_report(state).await;
+        let heartbeat = report.heartbeat_payload();
         if state.published_capabilities.as_ref() != Some(&report.capabilities) {
             match report.payload() {
                 Ok(payload) => {
@@ -937,7 +941,7 @@ impl DaemonSupervisor {
                 }
             }
         }
-        if let Err(error) = state.socket.send_daemon_heartbeat().await {
+        if let Err(error) = state.socket.send_daemon_heartbeat(heartbeat).await {
             tracing::warn!(%error, "Daemon telemetry heartbeat send failed");
             return Some(DaemonEvent::ConnectionLost);
         }
@@ -983,11 +987,14 @@ impl DaemonSupervisor {
 
     async fn current_report(&self, state: &mut DaemonState) -> DaemonReport {
         self.refresh_provider_metadata(state).await;
+        let limits = state.config.capabilities.resource_limits.as_ref();
+        let resources = state.config.resources.report(limits).await;
 
         DaemonReport::from_capabilities(
             &state.config.identity.daemon_id,
             &state.config.capabilities,
             state.started_at,
+            resources,
         )
     }
 
@@ -995,9 +1002,10 @@ impl DaemonSupervisor {
         match state.config.capabilities.latest_provider_metadata().await {
             Ok(capabilities) => state.config.capabilities = Arc::new(capabilities),
             Err(error) => {
-                tracing::warn!(%error, "Provider configuration unavailable; not advertising custom providers");
+                tracing::warn!(%error, "Provider configuration unavailable; not advertising custom providers or resources");
                 let mut unavailable = (*state.config.capabilities).clone();
                 unavailable.provider_profiles.clear();
+                unavailable.resource_limits = None;
                 state.config.capabilities = Arc::new(unavailable);
             }
         }

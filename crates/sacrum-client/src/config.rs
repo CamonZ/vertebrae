@@ -10,6 +10,7 @@
 //! - `[providers.<id>]` custom provider profiles used by steps and local chat
 
 use crate::error::{SacrumClientError, SacrumClientResult};
+use crate::resources::ResourceLimits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -62,6 +63,9 @@ pub struct VertebraeConfigFile {
     pub providers: BTreeMap<ProviderId, ProviderProfile>,
     #[serde(default, skip_serializing_if = "ObservabilityConfig::is_default")]
     pub observability: ObservabilityConfig,
+    /// The most that Sacrum's work may reserve on this machine.
+    #[serde(default, skip_serializing_if = "ResourceLimits::is_default")]
+    pub resource_limits: ResourceLimits,
 }
 impl VertebraeConfigFile {
     pub fn acp_agents(&self) -> impl Iterator<Item = (&ProviderId, &ProviderProfile)> {
@@ -880,6 +884,7 @@ mod tests {
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -912,6 +917,7 @@ mod tests {
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -942,6 +948,7 @@ mod tests {
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -1124,6 +1131,7 @@ models = ["kimi-k2"]
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -1226,6 +1234,7 @@ path = "/Users/test/other"
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         }
@@ -1318,6 +1327,7 @@ path = "/Users/test/other"
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -1347,6 +1357,7 @@ path = "/Users/test/other"
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -1640,6 +1651,7 @@ path = "/Users/test/other"
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };
@@ -1673,6 +1685,7 @@ path = "/Users/test/other"
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         }
@@ -1739,6 +1752,7 @@ path = "/Users/test/other"
             typesafe: Default::default(),
             providers: Default::default(),
             observability: Default::default(),
+            resource_limits: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         };

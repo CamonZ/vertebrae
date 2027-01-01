@@ -5,7 +5,7 @@
 //! and Sacrum status reporting.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,15 +14,16 @@ use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
 use vertebrae_core::error::ServiceError;
 use vertebrae_core::execution_service::UpdateExecutionStatusParams;
 use vertebrae_core::models::ExecutionStatus;
-use vertebrae_sacrum_client::GraphqlClient;
+use vertebrae_sacrum_client::{GraphqlClient, PlacementRequest};
 
 use super::receipts::{Receipt, Receipts};
 use crate::actors::step_executor::{
     StepConfig, StepExecutor, StepExecutorConfig, StepExecutorMessage, StepResult, StepSession,
 };
-use crate::capabilities::SharedDaemonCapabilities;
+use crate::capabilities::{DaemonCapabilities, SharedDaemonCapabilities};
 use crate::phoenix::PhoenixMessage;
-use crate::prerequisites;
+use crate::prerequisites::{self, UnmetPrerequisite};
+use crate::resources::{Reservation, ResourceMonitor, WaitingSteps};
 use crate::script_worker::{ScriptCompletion, ScriptScope, ScriptWorker};
 use crate::startup_gate::HarnessStartups;
 
@@ -55,6 +56,7 @@ pub struct ProjectConfig {
     pub capabilities: SharedDaemonCapabilities,
     pub script_worker: Arc<ScriptWorker>,
     pub harness_startups: Arc<HarnessStartups>,
+    pub resources: Arc<ResourceMonitor>,
 }
 
 impl std::fmt::Debug for ProjectConfig {
@@ -247,6 +249,8 @@ pub struct ProjectState {
     capabilities: SharedDaemonCapabilities,
     script_worker: Arc<ScriptWorker>,
     harness_startups: Arc<HarnessStartups>,
+    resources: Arc<ResourceMonitor>,
+    waiting: WaitingSteps,
     running_executors: HashMap<String, ActorRef<StepExecutorMessage>>,
     script_completions: HashMap<String, Arc<ScriptCompletion>>,
 }
@@ -279,6 +283,8 @@ impl Actor for ProjectSupervisor {
             capabilities: args.capabilities,
             script_worker: args.script_worker,
             harness_startups: args.harness_startups,
+            resources: args.resources,
+            waiting: WaitingSteps::default(),
             running_executors: HashMap::new(),
             script_completions: HashMap::new(),
         })
@@ -470,16 +476,29 @@ struct LaunchStepRequest {
     worktree: Option<PathBuf>,
 }
 
-struct PreparedStepLaunch {
-    req: LaunchStepRequest,
-    request_capabilities: SharedDaemonCapabilities,
+impl LaunchStepRequest {
+    fn working_dir(&self) -> &Path {
+        self.worktree.as_deref().unwrap_or(&self.project_root)
+    }
+
+    fn resume_id(&self) -> Option<&str> {
+        match &self.step_config.session {
+            Some(StepSession::Resume { resume_id }) => Some(resume_id),
+            Some(StepSession::New | StepSession::Fork { .. }) | None => None,
+        }
+    }
+}
+
+/// What a step that may start now runs with.
+struct Admission {
+    capabilities: SharedDaemonCapabilities,
     metadata: Option<ExecutionMetadata>,
-    resume_id: Option<String>,
+    reservation: Reservation,
 }
 
 fn build_executor_config(
     req: LaunchStepRequest,
-    request_capabilities: SharedDaemonCapabilities,
+    admission: Admission,
     state: &mut ProjectState,
 ) -> Result<StepExecutorConfig, ActorProcessingErr> {
     let script_completion = req
@@ -492,17 +511,14 @@ fn build_executor_config(
             .script_completions
             .insert(req.execution_id.clone(), Arc::clone(completion));
     }
-    let working_dir = req
-        .worktree
-        .clone()
-        .unwrap_or_else(|| req.project_root.clone());
+    let working_dir = req.working_dir().to_path_buf();
     Ok(StepExecutorConfig {
         execution_id: req.execution_id.clone(),
         task_id: req.task_id.clone(),
         step_config: req.step_config,
         project_root: req.project_root,
         worktree: req.worktree,
-        capabilities: request_capabilities,
+        capabilities: admission.capabilities,
         execution_service: state.services.clone(),
         script_worker: Arc::clone(&state.script_worker),
         harness_startups: Arc::clone(&state.harness_startups),
@@ -515,6 +531,7 @@ fn build_executor_config(
             search_path: state.capabilities.shell_path.clone(),
         },
         script_completion,
+        reservation: admission.reservation,
     })
 }
 
@@ -694,11 +711,7 @@ impl ProjectSupervisor {
             req.execution_id,
             req.task_id
         );
-        let resume_id = match &req.step_config.session {
-            Some(StepSession::Resume { resume_id }) => Some(resume_id.clone()),
-            Some(StepSession::New | StepSession::Fork { .. }) | None => None,
-        };
-        if let Some(resume_id) = resume_id.as_deref()
+        if let Some(resume_id) = req.resume_id()
             && let Some(busy_execution) = state.model.find_busy_session(resume_id)
         {
             let params =
@@ -710,33 +723,28 @@ impl ProjectSupervisor {
                 .await?;
             return Ok(());
         }
-        let Some((request_capabilities, metadata)) =
-            self.prepare_execution_launch(&req, state).await?
-        else {
+        let Some(admission) = self.prepare_execution_launch(&req, state).await? else {
             return Ok(());
         };
         if !state.receipts.begin(&req.execution_id)? {
             return Ok(());
         }
-        let prepared = PreparedStepLaunch {
-            req,
-            request_capabilities,
-            metadata,
-            resume_id,
-        };
-        self.spawn_step_executor(myself, prepared, state).await
+        self.spawn_step_executor(myself, req, admission, state)
+            .await
     }
 
     async fn prepare_execution_launch(
         &self,
         req: &LaunchStepRequest,
         state: &mut ProjectState,
-    ) -> Result<Option<(SharedDaemonCapabilities, Option<ExecutionMetadata>)>, ActorProcessingErr>
-    {
+    ) -> Result<Option<Admission>, ActorProcessingErr> {
         let is_script = req.step_config.execution_kind.is_execute();
         let request_capabilities = match state.capabilities.latest_provider_metadata().await {
             Ok(capabilities) => Arc::new(capabilities),
-            Err(_) if is_script => state.capabilities.clone(),
+            Err(_) if is_script => Arc::new(DaemonCapabilities {
+                resource_limits: None,
+                ..(*state.capabilities).clone()
+            }),
             Err(error) => {
                 let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
                     .with_output(format!("Provider settings reload failed: {error}"));
@@ -756,29 +764,60 @@ impl ProjectSupervisor {
         let Some(requirements) = self.placement_requirements(req, state).await else {
             return Ok(None);
         };
+        let request = PlacementRequest::parse(&requirements);
         if let Err(unmet) = prerequisites::check(
             &req.step_config,
             &req.project_root,
             req.worktree.as_deref(),
-            &requirements,
+            &request,
             &request_capabilities,
         ) {
-            tracing::warn!(
-                execution_id = req.execution_id,
-                %unmet,
-                "Refusing a step this machine cannot run"
-            );
-            let result = StepResult::failed(None, unmet.to_string());
-            let params = terminal_update_params(&result, metadata.as_ref());
-            self.persist_terminal(&req.execution_id, params, state)
-                .await?;
+            self.refuse(req, &unmet, metadata.as_ref(), state).await?;
             return Ok(None);
         }
 
-        Ok(self
-            .report_running(req, metadata.as_ref(), state)
-            .await?
-            .then_some((request_capabilities, metadata)))
+        let limits = request_capabilities.resource_limits.as_ref();
+        let reservation = match state
+            .resources
+            .reserve(request.resources, req.working_dir(), limits)
+            .await
+        {
+            Ok(reservation) => reservation,
+            // The pending receipt is tried again with the next recovery.
+            Err(shortage) => {
+                if state.waiting.wait(&req.execution_id, &shortage) {
+                    let unmet = UnmetPrerequisite::Resources(shortage);
+                    self.refuse(req, &unmet, metadata.as_ref(), state).await?;
+                }
+                return Ok(None);
+            }
+        };
+        state.waiting.forget(&req.execution_id);
+
+        let accepted = self.report_running(req, metadata.as_ref(), state).await?;
+        Ok(accepted.then_some(Admission {
+            capabilities: request_capabilities,
+            metadata,
+            reservation,
+        }))
+    }
+
+    async fn refuse(
+        &self,
+        req: &LaunchStepRequest,
+        unmet: &UnmetPrerequisite,
+        metadata: Option<&ExecutionMetadata>,
+        state: &mut ProjectState,
+    ) -> std::io::Result<()> {
+        tracing::warn!(
+            execution_id = req.execution_id,
+            %unmet,
+            "Refusing a step this machine cannot run"
+        );
+        let result = StepResult::failed(None, unmet.to_string());
+        let params = terminal_update_params(&result, metadata);
+        self.persist_terminal(&req.execution_id, params, state)
+            .await
     }
 
     /// Whether Sacrum accepted the step as running, so it may launch now.
@@ -862,14 +901,14 @@ impl ProjectSupervisor {
     async fn spawn_step_executor(
         &self,
         myself: ActorRef<ProjectMessage>,
-        prepared: PreparedStepLaunch,
+        req: LaunchStepRequest,
+        admission: Admission,
         state: &mut ProjectState,
     ) -> Result<(), ActorProcessingErr> {
-        let execution_id = prepared.req.execution_id.clone();
-        let metadata = prepared.metadata;
-        let resume_id = prepared.resume_id;
-        let executor_config =
-            build_executor_config(prepared.req, prepared.request_capabilities, state)?;
+        let execution_id = req.execution_id.clone();
+        let resume_id = req.resume_id().map(str::to_owned);
+        let metadata = admission.metadata.clone();
+        let executor_config = build_executor_config(req, admission, state)?;
         match Actor::spawn_linked(
             Some(format!("step-{}-{execution_id}", state.project_id)),
             StepExecutor,
@@ -1013,6 +1052,7 @@ impl ProjectSupervisor {
         params: UpdateExecutionStatusParams,
         state: &mut ProjectState,
     ) -> std::io::Result<()> {
+        state.waiting.forget(id);
         if !state.receipts.record(id, &params)? {
             return Ok(());
         }
