@@ -1,0 +1,39 @@
+name: Set up cached Forge
+description: Install Forge and point Cargo, Forge and ccache at a restored build cache. Needs Rust and ccache.
+inputs:
+  directory:
+    description: Directory output of restore-build-cache
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install Forge
+      shell: bash
+      env:
+        BUILD_CACHE: ${{ inputs.directory }}
+        # Forge refuses to load its plugin from below a world-writable directory. /home/runner is one on
+        # homelab, and /opt is one on GitHub-hosted runners. Only the store belongs in the build cache.
+        FORGE_HOME: /var/lib/forge
+      run: |
+        sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$FORGE_HOME"
+        scripts/install-forge.sh
+        echo "$FORGE_HOME/bin" >> "$GITHUB_PATH"
+        # Forge's native caching identifies the compiler per machine, so it never hits on a new runner,
+        # even through ccache. Turn it off and put ccache in front of the compilers instead. CC must stay
+        # a plain path: Forge also runs it as the assembler.
+        mkdir -p "$BUILD_CACHE/compilers"
+        for compiler in cc c++ gcc g++; do
+          ln -s "$(command -v ccache)" "$BUILD_CACHE/compilers/$compiler"
+        done
+        echo "$BUILD_CACHE/compilers" >> "$GITHUB_PATH"
+        {
+          echo "CARGO_HOME=$BUILD_CACHE/cargo"
+          echo "FORGE_HOME=$FORGE_HOME"
+          echo "FORGE_STORE=$BUILD_CACHE/forge/store"
+          echo 'FORGE_NATIVE_CACHE=0'
+          echo "CCACHE_DIR=$BUILD_CACHE/ccache"
+          echo 'CCACHE_MAXSIZE=1G'
+          echo 'CCACHE_COMPILERCHECK=content'
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          echo 'CCACHE_NOHASHDIR=1'
+        } >> "$GITHUB_ENV"

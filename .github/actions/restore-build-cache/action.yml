@@ -1,0 +1,114 @@
+name: Restore build cache
+description: Restore a CI build cache from Garage, or else from GitHub, or else leave its directory empty for a clean build
+inputs:
+  suite:
+    description: Cache name in CI_CACHES of scripts/acceptance_cache.py
+    required: true
+  s3-access-key-id:
+    description: Garage access key. Empty on fork pull requests.
+  s3-secret-access-key:
+    description: Garage secret key. Empty on fork pull requests.
+outputs:
+  directory:
+    description: Absolute directory that holds the cached paths
+    value: ${{ steps.cache.outputs.directory }}
+  paths:
+    description: Cached paths for actions/cache
+    value: ${{ steps.cache.outputs.paths }}
+  key:
+    description: Key to save under
+    value: ${{ steps.cache.outputs.key }}
+  restored:
+    description: Whether any entry was restored
+    value: ${{ steps.plan.outputs.restored }}
+  save:
+    description: Whether this run should save the cache. Only true on pushes to master.
+    value: ${{ steps.plan.outputs.save }}
+  github-exact:
+    description: Whether GitHub already stores this key
+    value: ${{ steps.plan.outputs.github-exact }}
+  corrupt-entry:
+    description: Garage entry that the save must replace
+    value: ${{ steps.garage.outputs.corrupt-entry }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve cache key
+      id: cache
+      shell: bash
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: |
+        python3 scripts/acceptance_cache.py describe "$SUITE"
+        echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+    # CI_S3_ENDPOINT comes from homelab runner pods. Do not map it below: the env
+    # context omits pod variables and would blank it. Without it the script skips Garage.
+    - name: Restore from Garage
+      id: garage
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+      continue-on-error: true
+      shell: bash
+      env:
+        CI_S3_ACCESS_KEY_ID: ${{ inputs.s3-access-key-id }}
+        CI_S3_SECRET_ACCESS_KEY: ${{ inputs.s3-secret-access-key }}
+        SUITE: ${{ inputs.suite }}
+        KEY: ${{ steps.cache.outputs.key }}
+        PREFIX: ${{ steps.cache.outputs.prefix }}
+        DIRECTORY: ${{ steps.cache.outputs.directory }}
+      # Composite steps have no timeout-minutes.
+      run: timeout 4m python3 scripts/acceptance_cache.py restore "$SUITE" --key "$KEY" --restore-prefix "$PREFIX" --cache-dir "$DIRECTORY"
+
+    - name: Restore from GitHub
+      id: github
+      if: steps.garage.outputs.hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v5
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '5'
+      with:
+        path: ${{ steps.cache.outputs.paths }}
+        key: ${{ steps.cache.outputs.key }}
+        restore-keys: ${{ steps.cache.outputs.prefix }}
+
+    - name: Discard an incomplete GitHub restore
+      if: steps.github.outcome == 'failure'
+      shell: bash
+      env:
+        DIRECTORY: ${{ steps.cache.outputs.directory }}
+      run: rm -rf "$DIRECTORY"
+
+    - name: Plan the save and record cache use
+      id: plan
+      shell: bash
+      env:
+        TRUSTED_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        GARAGE_AVAILABLE: ${{ steps.garage.outputs.available }}
+        GARAGE_EXACT: ${{ steps.garage.outputs.exact }}
+        GARAGE_KEY: ${{ steps.garage.outputs.matched-key }}
+        GITHUB_EXACT: ${{ steps.github.outcome == 'success' && steps.github.outputs.cache-hit || '' }}
+        GITHUB_KEY: ${{ steps.github.outcome == 'success' && steps.github.outputs.cache-matched-key || '' }}
+        PRIMARY_KEY: ${{ steps.cache.outputs.key }}
+        STARTED: ${{ steps.cache.outputs.started }}
+        SUITE: ${{ inputs.suite }}
+      run: |
+        source=none
+        if [[ -n "$GITHUB_KEY" ]]; then source=GitHub; fi
+        if [[ -n "$GARAGE_KEY" ]]; then source=Garage; fi
+        # Save what an exact hit did not provide. A GitHub hit still seeds a reachable Garage.
+        save=false
+        if [[ "$TRUSTED_PUSH" == true && "$GARAGE_EXACT" != true ]]; then
+          if [[ "$GITHUB_EXACT" != true || "$GARAGE_AVAILABLE" == true ]]; then save=true; fi
+        fi
+        {
+          echo "restored=$([[ $source != none ]] && echo true || echo false)"
+          echo "save=$save"
+          echo "github-exact=$GITHUB_EXACT"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "### Build cache: $SUITE"
+          echo "- Source: $source, restored in $(($(date +%s) - STARTED))s"
+          echo "- Primary key: $PRIMARY_KEY"
+          echo "- Restored key: ${GARAGE_KEY:-${GITHUB_KEY:-none}}"
+          echo "- Save after build: $save"
+        } | tee -a "$GITHUB_STEP_SUMMARY"

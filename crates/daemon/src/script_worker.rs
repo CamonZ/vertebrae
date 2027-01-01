@@ -991,6 +991,10 @@ mod tests {
         );
     }
 
+    // The release channel controls ordering. Allow slow instrumented runners
+    // ample time before treating a missing signal as a deadlock.
+    const WORKER_WATCHDOG: Duration = Duration::from_secs(60);
+
     #[tokio::test(flavor = "current_thread")]
     async fn schema_compilation_is_admitted_once_and_settles_before_releasing_capacity() {
         use std::sync::atomic::AtomicUsize;
@@ -999,6 +1003,8 @@ mod tests {
             let worker = ScriptWorker::default();
             let compiled = Arc::new(AtomicUsize::new(0));
             let compile_count = Arc::clone(&compiled);
+            // Build the HTTP client before the blocking worker starts waiting.
+            let attempt_scope = scope();
             let (started_tx, started_rx) = oneshot::channel();
             let (release_tx, release_rx) = std::sync::mpsc::channel();
             let (terminal_tx, mut terminal_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1007,7 +1013,7 @@ mod tests {
             let active = worker
                 .admit_with(
                     invalid_schema.clone(),
-                    scope(),
+                    attempt_scope.clone(),
                     move |result| {
                         let _ = terminal_tx.send(result);
                     },
@@ -1019,7 +1025,7 @@ mod tests {
                             move |schema| {
                                 compile_count.fetch_add(1, Ordering::Relaxed);
                                 let _ = started_tx.send(());
-                                release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                                release_rx.recv_timeout(WORKER_WATCHDOG).unwrap();
                                 CompiledSchema::compile(schema)
                             },
                             || {},
@@ -1029,7 +1035,7 @@ mod tests {
                 .unwrap();
             // A current-thread runtime can receive this only if compilation
             // is off its async thread and admission did not compile the schema.
-            let started = tokio::time::timeout(Duration::from_secs(1), started_rx).await;
+            let started = tokio::time::timeout(WORKER_WATCHDOG, started_rx).await;
             match started {
                 Ok(Ok(())) => {}
                 error => {
@@ -1043,11 +1049,13 @@ mod tests {
             for _ in 0..6 {
                 queued.push(
                     worker
-                        .admit(invalid_schema.clone(), scope(), |_| {})
+                        .admit(invalid_schema.clone(), attempt_scope.clone(), |_| {})
                         .unwrap(),
                 );
             }
-            let beyond_former_limit = worker.admit(invalid_schema, scope(), |_| {}).unwrap();
+            let beyond_former_limit = worker
+                .admit(invalid_schema, attempt_scope.clone(), |_| {})
+                .unwrap();
             beyond_former_limit.cancel();
             let queued_cancel = queued.pop().unwrap();
             queued_cancel.cancel();
@@ -1098,13 +1106,15 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn concurrent_attempts_and_panic_settle_once() {
         let worker = ScriptWorker::default();
+        // Build the HTTP client before the blocking worker starts waiting.
+        let attempt_scope = scope();
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let (terminal_tx, mut terminal_rx) = tokio::sync::mpsc::unbounded_channel();
         let active = worker
             .admit_with(
                 config("42", json!(null)),
-                scope(),
+                attempt_scope.clone(),
                 {
                     let terminal_tx = terminal_tx.clone();
                     move |result| {
@@ -1113,12 +1123,12 @@ mod tests {
                 },
                 move |_, _, _| {
                     let _ = started_tx.send(());
-                    release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                    release_rx.recv_timeout(WORKER_WATCHDOG).unwrap();
                     panic!("injected worker panic")
                 },
             )
             .unwrap();
-        let started = tokio::time::timeout(Duration::from_secs(1), started_rx).await;
+        let started = tokio::time::timeout(WORKER_WATCHDOG, started_rx).await;
         if !matches!(started, Ok(Ok(()))) {
             let _ = release_tx.send(());
             active.cancel();
@@ -1130,9 +1140,13 @@ mod tests {
             let terminal_tx = terminal_tx.clone();
             concurrent.push(
                 worker
-                    .admit(config("42", json!(null)), scope(), move |result| {
-                        let _ = terminal_tx.send(result);
-                    })
+                    .admit(
+                        config("42", json!(null)),
+                        attempt_scope.clone(),
+                        move |result| {
+                            let _ = terminal_tx.send(result);
+                        },
+                    )
                     .unwrap(),
             );
         }
@@ -1142,7 +1156,7 @@ mod tests {
         let replacement = worker
             .admit(
                 config("inputs.value", json!("replacement")),
-                scope(),
+                attempt_scope.clone(),
                 |_| {},
             )
             .unwrap();
@@ -1155,7 +1169,7 @@ mod tests {
         }
         assert_eq!(output(replacement.settle().await), json!("replacement"));
         for _ in 0..7 {
-            tokio::time::timeout(Duration::from_secs(1), terminal_rx.recv())
+            tokio::time::timeout(WORKER_WATCHDOG, terminal_rx.recv())
                 .await
                 .unwrap()
                 .unwrap();

@@ -207,13 +207,31 @@ class RustCoverageValidationTests(unittest.TestCase):
         end = ci_text.index("  rust-tla-conform:\n", start)
         job = ci_text[start:end]
 
-        self.assertIn("CCACHE_NOHASHDIR=1", job)
-        self.assertIn("CCACHE_BASEDIR=$GITHUB_WORKSPACE", job)
-        self.assertIn("~/.cargo/registry", job)
-        self.assertIn("~/.cargo/git", job)
-        self.assertIn("~/.forge/store", job)
-        self.assertIn("${{ runner.temp }}/llvm-cov-ccache", job)
+        setup = (REPO_ROOT / ".github/actions/setup-cached-forge/action.yml").read_text(encoding="utf-8")
+        for setting in (
+            "FORGE_NATIVE_CACHE=0",
+            'echo "$BUILD_CACHE/compilers" >> "$GITHUB_PATH"',
+            "CCACHE_NOHASHDIR=1",
+            "CCACHE_COMPILERCHECK=content",
+            "CCACHE_BASEDIR=$GITHUB_WORKSPACE",
+            "CCACHE_DIR=$BUILD_CACHE/ccache",
+            "CARGO_HOME=$BUILD_CACHE/cargo",
+            "FORGE_STORE=$BUILD_CACHE/forge/store",
+            # Forge rejects a plugin below a world-writable directory, such as homelab's /home/runner.
+            "FORGE_HOME: /var/lib/forge",
+        ):
+            self.assertIn(setting, setup)
+        self.assertNotIn("FORGE_ALLOW_UNTRUSTED_BACKEND", setup + ci_text)
+        self.assertIn("suite: coverage", job)
+        self.assertIn("uses: ./.github/actions/setup-cached-forge", job)
+        # validate.sh compiles with these settings, so the cache key must see them too.
+        for setting in ("CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"):
+            self.assertIn(f"{setting}: '0'", job)
+            self.assertIn(f"export {setting}=0", VALIDATE_SH.read_text(encoding="utf-8"))
         self.assertIn("forge store gc --older-than 7d", job)
+        # The summary step also runs when Forge failed to install.
+        record = job[job.index("- name: Record coverage cache use") : job.index("- name: Prune Forge cache")]
+        self.assertLess(record.index("if command -v forge"), record.index("forge store status"))
         self.assertIn("scripts/validate.sh rust-coverage", job)
 
 

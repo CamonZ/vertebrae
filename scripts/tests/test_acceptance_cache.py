@@ -4,10 +4,15 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
+import itertools
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -19,6 +24,7 @@ cache = importlib.util.module_from_spec(SPEC)
 sys.modules["acceptance_cache"] = cache
 SPEC.loader.exec_module(cache)
 
+REPO_ROOT = Path(__file__).parents[2]
 CREDENTIALS = ("test-access", "test-secret")
 MASTER_PUSH = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/master"}
 
@@ -208,13 +214,31 @@ class GarageCacheTests(unittest.TestCase):
         with patch.dict(cache.SUITE_BUDGET_BYTES, gui=1):
             self.assertEqual(self.save("toolchain-f"), {})
         self.assertEqual(len(self.server.objects), 2)
-        # The bucket is shared by all suites within a 9 GiB quota.
-        self.assertLess(sum(cache.SUITE_BUDGET_BYTES.values()), 9 * cache.GIB)
+        # The bucket is shared by all suites within an 18 GiB quota.
+        self.assertLess(sum(cache.SUITE_BUDGET_BYTES.values()), 18 * cache.GIB)
 
     def test_refused_upload_is_not_reported_as_stored(self):
         self.server.fault = "quota"
         self.assertEqual(self.save("toolchain-a"), {})
         self.assertIn("403 QuotaExceeded", self.log)
+
+    def test_each_ci_cache_round_trips_its_own_paths(self):
+        for suite, contents in cache.CI_CACHES.items():
+            with self.subTest(suite=suite):
+                source = self.root / f"source-{suite}"
+                for path in (*contents.paths, "unlisted"):
+                    if path.endswith(".toml"):
+                        (source / path).write_text(suite)
+                    else:
+                        (source / path).mkdir(parents=True)
+                        (source / path / "file").write_text(suite)
+                self.assertEqual(self.invoke("save", "toolchain-a", suite=suite, directory=source), {"stored": "true"})
+                # A fresh checkout has no parent directory either.
+                target = self.root / "fresh" / suite
+                self.assertEqual(self.invoke("restore", "toolchain-a", suite=suite, directory=target)["exact"], "true")
+                for path in contents.paths:
+                    self.assertTrue((target / path).exists(), path)
+                self.assertFalse((target / "unlisted").exists())
 
     def test_timings_are_added_to_the_summary(self):
         timings, summary = self.root / "timings.jsonl", self.root / "summary"
@@ -223,6 +247,173 @@ class GarageCacheTests(unittest.TestCase):
             self.assertEqual(cache.main(["timings", str(timings)]), 0)
             self.assertEqual(cache.main(["timings", str(self.root / "missing")]), 0)
         self.assertEqual(summary.read_text(), "- build: 12.5s (exit 0)\n")
+
+
+class CiKeyTests(unittest.TestCase):
+    """Whatever changes the compiled output must change the key, and may only seed what its prefix still names."""
+
+    ENV = {"RUNNER_TEMP": "/runner/temp", "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "GITHUB_SHA": "a" * 40,
+           "CARGO_PROFILE_TEST_DEBUG": "0"}
+    RUST_INPUTS = {
+        # A change to these abandons older entries.
+        "rust-toolchain.toml": True, "scripts/install-forge.sh": True, ".cargo/config.toml": True, "Cargo.toml": True,
+        # A change to these compiles only what differs from the newest entry.
+        "Cargo.lock": False,
+    }
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        for name in (*self.RUST_INPUTS, "crates/gui/bun.lock"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text('[profile.dev]\ndebug = "line-tables-only"\n')
+        shutil.copytree(REPO_ROOT / "scripts", self.root / "scripts", dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        for path in (REPO_ROOT / "verification").glob("*/proofs/lean/lake-manifest.json"):
+            project = path.parents[2]
+            shutil.copytree(project, self.root / "verification" / project.name,
+                            ignore=shutil.ignore_patterns("target", ".lake"))
+        self.host("x86_64")
+
+    def host(self, machine, version="24.04"):
+        for name, value in (("machine", machine), ("freedesktop_os_release", {"ID": "ubuntu", "VERSION_ID": version})):
+            patcher = patch.object(cache.platform, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def key(self, suite, **env):
+        return cache.ci_key(suite, {**self.ENV, **env}, self.root)
+
+    def assert_isolated(self, before, after):
+        self.assertFalse(after[0].startswith(before[1]) or before[0].startswith(after[1]), (before, after))
+
+    def test_unchanged_inputs_keep_the_key(self):
+        for suite in cache.CI_CACHES:
+            with self.subTest(suite=suite):
+                key, prefix = self.key(suite)
+                self.assertEqual(self.key(suite, UNRELATED="1"), (key, prefix))
+                self.assertTrue(key.startswith(prefix))
+                self.assertRegex(key, f"^{cache.KEY_PATTERN.pattern}$")
+
+    def test_rust_inputs_invalidate_as_far_as_their_output_depends_on_them(self):
+        for suite in ("coverage", "conform"):
+            for name, isolated in self.RUST_INPUTS.items():
+                with self.subTest(suite=suite, changed=name):
+                    before = self.key(suite)
+                    (self.root / name).write_text("[profile.dev]\ndebug = 2\n" + "# changed\n" * 2)
+                    after = self.key(suite)
+                    if isolated:
+                        self.assert_isolated(before, after)
+                    else:
+                        self.assertNotEqual(before[0], after[0])
+                        self.assertEqual(before[1], after[1])
+                    (self.root / name).write_text('[profile.dev]\ndebug = "line-tables-only"\n')
+
+    def test_a_new_commit_is_seeded_by_the_previous_one(self):
+        before, after = self.key("coverage"), self.key("coverage", GITHUB_SHA="b" * 40)
+        self.assertNotEqual(before[0], after[0])
+        self.assertEqual(before[1], after[1])
+
+    def test_instrumentation_and_debug_settings_are_isolated(self):
+        before = self.key("conform")
+        for env in ({"CARGO_PROFILE_TEST_DEBUG": "1"}, {"CARGO_PROFILE_DEV_DEBUG": "0"},
+                    {"RUSTFLAGS": "-Cinstrument-coverage"}, {"CARGO_INCREMENTAL": "1"}):
+            with self.subTest(env=env):
+                self.assert_isolated(before, self.key("conform", **env))
+        self.assert_isolated(before, self.key("coverage"))
+
+    def test_architectures_and_operating_systems_are_isolated(self):
+        suites = ("coverage", "conform", "lean")
+        before = {suite: self.key(suite) for suite in suites}
+        for host in (("aarch64",), ("x86_64", "26.04")):
+            self.host(*host)
+            for suite in suites:
+                with self.subTest(suite=suite, host=host):
+                    self.assert_isolated(before[suite], self.key(suite))
+        self.assert_isolated(self.key("bun"), self.key("bun", RUNNER_ARCH="ARM64"))
+
+    def test_dependency_pins_isolate_entries_that_nothing_revalidates(self):
+        lean, bun = self.key("lean"), self.key("bun")
+        manifest = self.root / "verification/replay/proofs/lean/lake-manifest.json"
+        manifest.write_text(manifest.read_text().replace('"rev": "', '"rev": "0', 1))
+        (self.root / "crates/gui/bun.lock").write_text("changed")
+        self.assert_isolated(lean, self.key("lean"))
+        self.assert_isolated(bun, self.key("bun"))
+
+    def test_github_paths_and_the_cache_directory_agree(self):
+        with patch.dict(os.environ, {"HOME": "/home/runner"}), patch.object(os, "getcwd", return_value="/work"):
+            for suite, directory in (("coverage", "/runner/temp/build-cache"), ("lean", "/work/target/verification"),
+                                     ("bun", "/home/runner/.bun/install")):
+                outputs = cache.ci_outputs(suite, self.ENV)
+                self.assertEqual(outputs["directory"], directory)
+                paths = [os.path.abspath(os.path.expanduser(path)) for path in outputs["paths"].splitlines()]
+                self.assertEqual(paths, [f"{directory}/{path}" for path in cache.CI_CACHES[suite].paths])
+
+
+class CiWorkflowContractTests(unittest.TestCase):
+    JOBS = {"rust-coverage": "coverage", "rust-tla-conform": "conform", "lean-build": "lean",
+            "formal-lean": "lean", "formal-tla": "bun"}
+    FORK = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
+
+    def setUp(self):
+        workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text()
+        parts = re.split(r"^  ([\w-]+):\n", workflow.split("\njobs:\n")[1], flags=re.MULTILINE)
+        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+        self.actions = {name: (REPO_ROOT / f".github/actions/{name}-build-cache/action.yml").read_text()
+                        for name in ("restore", "save")}
+
+    def test_only_the_migrated_jobs_run_on_homelab_and_forks_stay_hosted(self):
+        homelab = {job for job, body in self.jobs.items() if "homelab" in body}
+        self.assertEqual(homelab, set(self.JOBS))
+        for job in homelab:
+            self.assertIn(f"    runs-on: ${{{{ {self.FORK} && 'ubuntu-24.04' || 'homelab' }}}}\n", self.jobs[job])
+
+    def test_jobs_cache_through_the_shared_actions(self):
+        for job, suite in self.JOBS.items():
+            with self.subTest(job=job):
+                body = self.jobs[job]
+                self.assertIn(f"uses: ./.github/actions/restore-build-cache\n        with:\n          suite: {suite}\n", body)
+                self.assertNotIn("actions/cache", body)
+                # Matrix jobs only read the entry that lean-build saves.
+                self.assertEqual("save-build-cache" in body, job != "formal-lean")
+
+    def test_only_master_pushes_save_and_forks_never_receive_credentials(self):
+        master = "github.event_name == 'push' && github.ref == 'refs/heads/master'"
+        steps = self.actions["save"].split("    - name: ")[1:]
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            self.assertIn(f"      if: {master} && fromJSON(inputs.restored).save == 'true'", step)
+        for step in self.actions["restore"].split("    - name: ")[1:]:
+            if "inputs.s3" in step:
+                self.assertIn("if: github.event_name != 'pull_request' || "
+                              "github.event.pull_request.head.repo.full_name == github.repository\n", step)
+            self.assertNotIn("cache/save", step)
+        # Jobs hand the pair to these actions only.
+        for job, body in self.jobs.items():
+            uses = len(re.findall(r"uses: \./\.github/actions/(?:restore|save)-build-cache\n", body))
+            self.assertEqual(body.count("secrets.CI_S3_"), 2 * uses, job)
+
+    def test_a_trusted_push_saves_whenever_its_exact_entry_is_missing_from_a_reachable_store(self):
+        script = textwrap.dedent(self.actions["restore"].split("- name: Plan the save")[1].split("      run: |\n")[1])
+        garage_states = {"down": ("", "", ""), "miss": ("true", "", ""),
+                         "older": ("true", "false", "older"), "exact": ("true", "true", "key")}
+        github_states = {"miss": ("", ""), "older": ("false", "older"), "exact": ("true", "key")}
+        for trusted, garage, github in itertools.product((True, False), garage_states, github_states):
+            if garage in ("older", "exact") and github != "miss":
+                continue  # A Garage hit skips GitHub.
+            with self.subTest(trusted=trusted, garage=garage, github=github), tempfile.TemporaryDirectory() as tmp:
+                output, summary = Path(tmp) / "output", Path(tmp) / "summary"
+                names = ("GARAGE_AVAILABLE", "GARAGE_EXACT", "GARAGE_KEY", "GITHUB_EXACT", "GITHUB_KEY")
+                env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                       "TRUSTED_PUSH": str(trusted).lower(), "PRIMARY_KEY": "key", "STARTED": "0", "SUITE": "lean",
+                       **dict(zip(names, garage_states[garage] + github_states[github]))}
+                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, stdout=subprocess.DEVNULL)
+
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                stored = github == "exact" if garage == "down" else garage == "exact"
+                self.assertEqual(outputs["save"] == "true", trusted and not stored)
+                self.assertEqual(outputs["restored"] == "true", garage in ("older", "exact") or github != "miss")
 
 
 if __name__ == "__main__":

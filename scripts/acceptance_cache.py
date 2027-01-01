@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Store acceptance build caches in the homelab's Garage bucket.
+"""Store acceptance and CI build caches in the homelab's Garage bucket.
 
 Every failure is reported and leaves the build to fall back to GitHub's cache or a clean build.
 An entry is named by its checksum, so it is never overwritten and is verified before extraction.
@@ -14,19 +14,23 @@ import http.client
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+import tomllib
 from urllib.parse import quote, urlsplit
 import xml.etree.ElementTree as ElementTree
 
 BUCKET = "ci-vertebrae"
 REGION = "garage"
 GIB = 1024 ** 3
-# Suites save concurrently, so each owns a fixed share. Together they leave 1 GiB of the 9 GiB quota free.
-SUITE_BUDGET_BYTES = {"cli": 2 * GIB, "daemon": 2 * GIB, "gui": 4 * GIB}
+# Suites save concurrently, so each owns a fixed share. Together they leave 1 GiB of the 18 GiB quota free.
+SUITE_BUDGET_BYTES = {"cli": 2 * GIB, "daemon": 2 * GIB, "gui": 4 * GIB,
+                      "coverage": 2 * GIB, "conform": 3 * GIB, "lean": 3 * GIB, "bun": GIB}
 ENTRIES_PER_SUITE = 2
 CACHE_PATHS = ("cargo/registry", "cargo/git", "npm", "forge/store", "forge/native-cache")
 SOCKET_TIMEOUT_SECONDS = 15
@@ -34,6 +38,8 @@ RESTORE_TIMEOUT_SECONDS = 120
 SAVE_TIMEOUT_SECONDS = 240
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 CHUNK_BYTES = 1024 * 1024
+ROOT = Path(__file__).resolve().parents[1]
+BUN_VERSION = "1.4.2"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
 
 
@@ -43,6 +49,25 @@ class CacheError(Exception):
 
 class CorruptEntry(CacheError):
     """A stored entry does not match its checksum or cannot be extracted."""
+
+
+@dataclass(frozen=True)
+class CiCache:
+    """What one ci.yml cache holds. Paths are relative to the directory, which the cache owns alone."""
+
+    directory: str
+    paths: tuple[str, ...]
+
+
+RUST_CACHE = CiCache("$RUNNER_TEMP/build-cache", ("cargo/registry", "cargo/git", "forge/store", "ccache"))
+CI_CACHES = {
+    "coverage": RUST_CACHE,
+    "conform": RUST_CACHE,
+    "lean": CiCache("target/verification",
+                    ("bin", "cache/hax", "cache/charon", "elan/bin", "elan/settings.toml", "elan/toolchains",
+                     "lean/.lake/packages")),
+    "bun": CiCache("~/.bun/install", ("cache",)),
+}
 
 
 @dataclass(frozen=True)
@@ -203,8 +228,8 @@ def pipeline(producer, consumer):
     return status == 0 and source.returncode == 0
 
 
-def pack(cache_dir, archive):
-    paths = [path for path in CACHE_PATHS if (cache_dir / path).is_dir()]
+def pack(cache_dir, paths, archive):
+    paths = [path for path in paths if (cache_dir / path).exists()]
     if not paths:
         raise CacheError("there is nothing to save")
     if not pipeline(["tar", "-cf", "-", "-C", str(cache_dir), *paths],
@@ -235,6 +260,7 @@ def file_sha256(path):
 def restore(garage, suite, key, restore_prefix, cache_dir):
     """Restore the exact entry, or the newest one sharing the prefix. Return the step's outputs."""
     deadline = time.monotonic() + RESTORE_TIMEOUT_SECONDS
+    cache_dir.parent.mkdir(parents=True, exist_ok=True)
     entries = garage.entries(f"{suite_prefix(suite)}{restore_prefix}")
     # From here the bucket is known to be usable, so a trusted build may save to it.
     outputs = {"available": "true"}
@@ -274,7 +300,7 @@ def save(garage, suite, key, cache_dir, corrupt_entry=""):
     with tempfile.TemporaryDirectory(dir=cache_dir.parent) as directory:
         archive = Path(directory) / "cache.tar.zst"
         started = time.monotonic()
-        pack(cache_dir, archive)
+        pack(cache_dir, CI_CACHES[suite].paths if suite in CI_CACHES else CACHE_PATHS, archive)
         size = archive.stat().st_size
         sha256 = file_sha256(archive)
         packed = time.monotonic()
@@ -293,6 +319,58 @@ def save(garage, suite, key, cache_dir, corrupt_entry=""):
     report(f"Garage save: stored {key}, {size} bytes, packed in {packed - started:.1f}s, "
            f"uploaded in {time.monotonic() - packed:.1f}s, removed {len(expired)} old entries")
     return {"stored": "true"}
+
+
+def fingerprint(*parts):
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:16]
+
+
+def ci_key(suite, env, root=ROOT):
+    """Name a CI cache entry. Return its key and the prefix under which an older entry may seed the build."""
+    if suite == "bun":
+        # The GUI jobs in ci.yml write this GitHub entry. The nested digest is what hashFiles() computes.
+        lockfile = hashlib.sha256(hashlib.sha256((root / "crates/gui/bun.lock").read_bytes()).digest()).hexdigest()
+        key = f"ci-bun-{BUN_VERSION}-{env['RUNNER_OS']}-{env['RUNNER_ARCH']}-{lockfile}"
+        return key, key
+
+    try:
+        release = platform.freedesktop_os_release()
+        system = f"{release['ID']}{release['VERSION_ID']}"
+    except OSError:
+        system = platform.system()
+    contents = fingerprint(*CI_CACHES[suite].paths)
+    host = f"ci-{suite}-{contents}-{system}-{platform.machine()}-"
+    if suite == "lean":
+        # Packages built for other pins are unusable, so only an exact entry may be restored.
+        pins = subprocess.run([sys.executable, str(root / "scripts/check-lean.py"), "--deps-key"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+        return host + pins, host + pins
+
+    # Entries built by another toolchain or profile are never restored. Forge validates the rest on each hit.
+    profiles = tomllib.loads((root / "Cargo.toml").read_text()).get("profile", {})
+    overrides = {name: value for name, value in env.items()
+                 if name.startswith("CARGO_PROFILE_") or name in ("CARGO_INCREMENTAL", "RUSTFLAGS")}
+    toolchain = [root / "rust-toolchain.toml", root / "scripts/install-forge.sh",
+                 *sorted((root / ".cargo").glob("config*"))]
+    build = fingerprint(*(path.read_text() for path in toolchain), json.dumps([profiles, overrides], sort_keys=True))
+    prefix = f"{host}{build}-"
+    return f"{prefix}{fingerprint((root / 'Cargo.lock').read_text())}-{env['GITHUB_SHA']}", prefix
+
+
+def ci_outputs(suite, env):
+    """Describe a CI cache for actions/cache and for the restore and save commands."""
+    cache = CI_CACHES[suite]
+    key, prefix = ci_key(suite, env)
+    directory = cache.directory.replace("$RUNNER_TEMP", env["RUNNER_TEMP"])
+    # actions/cache separates entries by the literal paths, so "~" stays unexpanded there.
+    paths = "\n".join(f"{directory}/{path}" for path in cache.paths)
+    return {"key": key, "prefix": prefix, "directory": os.path.abspath(os.path.expanduser(directory)), "paths": paths}
+
+
+def write_outputs(outputs):
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        for name, value in outputs.items():
+            output.write(f"{name}<<END_OF_VALUE\n{value}\nEND_OF_VALUE\n" if "\n" in value else f"{name}={value}\n")
 
 
 def report(message):
@@ -333,9 +411,13 @@ def main(argv=None):
         else:
             options.add_argument("--corrupt-entry", default="", help="Entry that restore rejected; replaced by this save")
     commands.add_parser("timings").add_argument("path", type=Path)
+    commands.add_parser("describe", help="Name a CI cache and its paths").add_argument("suite", choices=CI_CACHES)
     args = parser.parse_args(argv)
     if args.command == "timings":
         report_timings(args.path)
+        return 0
+    if args.command == "describe":
+        write_outputs(ci_outputs(args.suite, os.environ))
         return 0
 
     try:
@@ -349,8 +431,7 @@ def main(argv=None):
     except (CacheError, OSError) as error:
         report(f"Garage {args.command}: skipped ({error})")
         return 0
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        output.writelines(f"{name}={value}\n" for name, value in outputs.items())
+    write_outputs(outputs)
     return 0
 
 

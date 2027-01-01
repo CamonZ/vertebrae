@@ -210,16 +210,8 @@ class TestCiLeanWorkflowContract(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[2]
         self.ci_text = (repo_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
-    def test_ci_uses_keyed_lean_deps_cache_and_excludes_packages_from_handoff(self):
-        self.assertIn("deps_key: ${{ steps.deps-key.outputs.key }}", self.ci_text)
-        self.assertIn(
-            "key: lean-deps-v1-ubuntu24.04-${{ runner.arch }}-${{ steps.deps-key.outputs.key }}",
-            self.ci_text,
-        )
-        self.assertIn(
-            "key: lean-deps-v1-ubuntu24.04-${{ runner.arch }}-${{ needs.lean-build.outputs.deps_key }}",
-            self.ci_text,
-        )
+    def test_ci_restores_keyed_lean_deps_and_excludes_packages_from_handoff(self):
+        self.assertEqual(self.ci_text.count("          suite: lean\n"), 3)
         self.assertIn("--exclude='lean/.lake/packages'", self.ci_text)
         self.assertIn("lean-project.tar.zst", self.ci_text)
         self.assertIn("python3 scripts/check-lean.py --prepared \"$PROOF\"", self.ci_text)

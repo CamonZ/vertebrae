@@ -368,10 +368,11 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(step.count("${{ secrets.CI_S3_"), 2)
             self.assertNotIn("CI_S3_ENDPOINT:", step)
         self.assertEqual((workflows / "acceptance-build.yml").read_text().count("secrets.CI_S3_"), 4)
-        # Only the three trusted producers receive the pair; no other workflow names it.
+        # Only the three trusted producers receive the pair.
         self.assertEqual((workflows / "acceptance.yml").read_text().count("${{ secrets.CI_S3_"), 6)
+        # ci.yml passes it to the build cache actions, which test_acceptance_cache.py checks.
         for workflow in workflows.glob("*.yml"):
-            if workflow.name not in ("acceptance.yml", "acceptance-build.yml"):
+            if workflow.name not in ("acceptance.yml", "acceptance-build.yml", "ci.yml"):
                 self.assertNotIn("CI_S3_", workflow.read_text())
 
     def test_only_trusted_pushes_save_what_an_exact_hit_did_not_provide(self):
