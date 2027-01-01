@@ -113,38 +113,54 @@ pub(super) async fn reap(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+    use std::{fs, os::unix::fs::PermissionsExt, pin::pin};
 
+    use futures::poll;
     use tempfile::TempDir;
+    use tokio::{io::AsyncReadExt, time::timeout};
 
     use super::*;
+    use crate::test_support::{WATCHDOG, until};
 
     #[tokio::test]
     async fn output_readers_apply_backpressure_at_capacity() {
+        const LINES: usize = 300;
+
         let mut child = Command::new("sh")
             .args([
                 "-c",
-                "i=0; while [ $i -lt 300 ]; do printf '%s\\n' line; i=$((i + 1)); done",
+                "i=0; while [ $i -lt 300 ]; do echo $i; i=$((i + 1)); done",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .kill_on_drop(true)
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        let output = spawn_output_readers(stdout, stderr);
+        let mut output = spawn_output_readers(stdout, stderr);
 
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while output.len() < OUTPUT_CHANNEL_CAPACITY {
-                tokio::task::yield_now().await;
+        until("the reader to fill its queue", || {
+            output.len() == OUTPUT_CHANNEL_CAPACITY
+        })
+        .await;
+
+        let mut lines = Vec::new();
+        timeout(WATCHDOG, async {
+            while let Some(message) = output.recv().await {
+                assert!(output.len() <= OUTPUT_CHANNEL_CAPACITY);
+                if let ProcessOutput::Stdout(line) = message {
+                    lines.push(line);
+                }
             }
         })
         .await
-        .expect("reader should fill its bounded queue");
-        assert_eq!(output.len(), OUTPUT_CHANNEL_CAPACITY);
+        .expect("the readers stop at the end of the output");
 
-        drop(output);
-        let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+        let expected: Vec<_> = (0..LINES).map(|line| line.to_string()).collect();
+        assert_eq!(lines, expected);
+        let status = timeout(WATCHDOG, child.wait()).await.unwrap().unwrap();
+        assert!(status.success());
     }
 
     #[tokio::test]
@@ -157,47 +173,63 @@ mod tests {
         fs::set_permissions(&script, permissions).unwrap();
         let writer = fs::OpenOptions::new().write(true).open(&script).unwrap();
 
-        let release_writer = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            drop(writer);
-        });
         let spec = ClaudeCommandSpec {
             program: script,
             args: Vec::new(),
             current_dir: None,
             environment: Default::default(),
         };
-        let mut child = spawn_process(&spec, false)
-            .await
-            .expect("the launcher should retry a transient executable-busy error");
-        release_writer.await.unwrap();
-        assert!(child.inner.wait().await.unwrap().success());
+        let mut launch = pin!(spawn_process(&spec, false));
+
+        // Only Linux refuses to run the file. The launcher then waits to retry.
+        let launched = match poll!(launch.as_mut()) {
+            std::task::Poll::Ready(launched) => {
+                assert!(!cfg!(target_os = "linux"), "the fixture was not busy");
+                launched
+            }
+            std::task::Poll::Pending => {
+                drop(writer);
+                timeout(WATCHDOG, launch).await.unwrap()
+            }
+        };
+
+        let mut child =
+            launched.expect("the launcher should retry a transient executable-busy error");
+        let status = timeout(WATCHDOG, child.inner.wait()).await.unwrap();
+        assert!(status.unwrap().success());
     }
 
     #[tokio::test]
     async fn reap_terminates_descendants_after_leader_exits() {
-        let temp = TempDir::new().expect("temporary directory should be available");
-        let marker = temp.path().join("descendant-survived");
-        let script = format!(
-            "trap '' TERM; (sleep 1; touch '{}') & exit 0",
-            marker.display()
-        );
         let mut command = Command::new("sh");
         command
-            .arg("-c")
-            .arg(script)
+            .args([
+                "-c",
+                "trap '' TERM; (echo ready; exec sleep 600 2>/dev/null) & exit 0",
+            ])
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        let mut child = command.spawn().expect("fixture process should start");
+            .stderr(Stdio::piped());
+        let mut guard = spawn_in_process_group(&mut command).await.unwrap();
+        let mut output = BufReader::new(guard.inner.stdout.take().unwrap());
+        let mut leader_only = guard.inner.stderr.take().unwrap();
 
-        let status = reap(&mut child, Duration::from_millis(250)).await;
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let mut ready = String::new();
+        timeout(WATCHDOG, async {
+            output.read_line(&mut ready).await.unwrap();
+            // The descendant closed its copy, so this ends when the leader exits.
+            leader_only.read_to_end(&mut Vec::new()).await.unwrap();
+        })
+        .await
+        .expect("the leader never exited");
+        assert_eq!(ready, "ready\n");
 
+        let status = reap(&mut guard.inner, WATCHDOG).await;
         assert!(status.is_some(), "the provider child must be reaped");
-        assert!(
-            !marker.exists(),
-            "a Claude helper process must not outlive its provider tree"
-        );
+
+        // The descendant holds this pipe open for as long as it lives.
+        timeout(WATCHDOG, output.read_to_end(&mut Vec::new()))
+            .await
+            .expect("a Claude helper process must not outlive its provider tree")
+            .unwrap();
     }
 }

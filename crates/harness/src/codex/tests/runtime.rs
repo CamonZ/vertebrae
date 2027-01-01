@@ -1,4 +1,4 @@
-use super::{AutomaticControl, TestLauncher, runtime_with_timeouts, start_test_session};
+use super::{AutomaticControl, TestLauncher, start_test_session};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -7,8 +7,9 @@ use std::{
 
 use crate::codex::{CodexCustomModelProvider, CodexProviderConfig, CodexRuntime};
 use crate::lifecycle::{LifecycleProbeSink, assert_balanced_turn};
+use crate::test_support::{WATCHDOG, pass, until};
 use async_trait::async_trait;
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -17,12 +18,12 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 use vertebrae_core::session::{
-    CompactionState, CompletionStatus, ControlDecision, ControlRequestEnvelope, ControlResolution,
-    ControlSink, EventSink, HarnessError, HarnessEventPayloadV1 as P, HarnessEventV1,
-    HarnessRuntime, PermissionMode, RequestConfig, ResolutionSource, RunRequest, SendTurnRequest,
-    SessionCloseStatus, SessionHandle, SessionId, SessionMode, SpeedTier, StartSessionRequest,
-    StreamId, ThreadId, ToolStatus, TurnHandle, TurnId, TurnInputProvenance, TurnOutcome,
-    TurnSettings,
+    BackgroundWorkStatus, CompactionState, CompletionStatus, ControlDecision,
+    ControlRequestEnvelope, ControlResolution, ControlSink, EventSink, HarnessError,
+    HarnessEventPayloadV1 as P, HarnessEventV1, HarnessRuntime, PermissionMode, RequestConfig,
+    ResolutionSource, RunRequest, SendTurnRequest, SessionCloseStatus, SessionHandle, SessionId,
+    SessionMode, SpeedTier, StartSessionRequest, StreamId, ThreadId, ToolStatus, TurnHandle,
+    TurnId, TurnInputProvenance, TurnOutcome, TurnSettings,
 };
 
 pub(super) type WsStream = WebSocketStream<TcpStream>;
@@ -223,9 +224,10 @@ pub(super) async fn await_outcome(turn: &dyn TurnHandle) -> TurnOutcome {
 }
 
 async fn wait_for_method(requests: &Mutex<Vec<String>>, method: &str) {
-    while !requests.lock().unwrap().iter().any(|m| m == method) {
-        tokio::task::yield_now().await;
-    }
+    until(method, || {
+        requests.lock().unwrap().iter().any(|seen| seen == method)
+    })
+    .await;
 }
 
 async fn finish_server(server: JoinHandle<()>) {
@@ -266,6 +268,22 @@ enum LifecycleScenario {
     TurnDone(&'static str),
 }
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+/// How long an interrupted turn waits for the provider to end it.
+const TERMINAL_EXIT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Limits that only a silent provider reaches. Tests of the limits themselves
+/// use `pass`.
+fn lifecycle_runtime(url: String) -> CodexRuntime {
+    CodexRuntime::new(CodexProviderConfig {
+        launcher: Some(Arc::new(TestLauncher { url })),
+        request_timeout: REQUEST_TIMEOUT,
+        terminal_exit_timeout: TERMINAL_EXIT_TIMEOUT,
+        launch_attempts: 1,
+        ..Default::default()
+    })
+}
+
 struct LifecycleFixture {
     session: Arc<dyn SessionHandle>,
     events: Arc<CapturingSink>,
@@ -278,7 +296,7 @@ impl LifecycleFixture {
     async fn start(scenario: LifecycleScenario) -> Self {
         let (url, server, requests, notify) = lifecycle_server(scenario).await;
         let events = Arc::new(CapturingSink::default());
-        let session = start_test_session(&runtime_with_timeouts(url), events.clone()).await;
+        let session = start_test_session(&lifecycle_runtime(url), events.clone()).await;
         Self {
             session,
             events,
@@ -286,6 +304,20 @@ impl LifecycleFixture {
             notify,
             server,
         }
+    }
+
+    async fn outcome(&self, turn: &Arc<dyn TurnHandle>) -> TurnOutcome {
+        tokio::time::timeout(WATCHDOG, turn.await_outcome())
+            .await
+            .expect("the turn never ended")
+            .unwrap()
+    }
+
+    async fn wait_for_event(&self, what: &str, expected: impl Fn(&HarnessEventV1) -> bool) {
+        until(what, || {
+            self.events.events.lock().unwrap().iter().any(&expected)
+        })
+        .await;
     }
 
     async fn close(self) {
@@ -335,6 +367,11 @@ async fn emit_child_then_root(socket: &mut WsStream, root_completion: &Notify) {
         send_json(socket, item_msg(method, thread, turn, item)).await;
     }
     send_turn_completed(socket, "child-thread", "child-turn", "completed").await;
+    send_json(
+        socket,
+        json!({"method": "item/agentMessage/delta", "params": {"threadId": "root-thread", "turnId": "provider-turn", "delta": "still working"}}),
+    )
+    .await;
     root_completion.notified().await;
     send_turn_completed(socket, "root-thread", "provider-turn", "completed").await;
 }
@@ -357,9 +394,26 @@ async fn emit_lifecycle_turn_events(
             .await;
         }
         LifecycleScenario::DuplicateTerminal => {
+            // The command outlives the turn, so its end is reported after both.
+            let command = |status: &str| json!({"type":"commandExecution","id":"background","command":"sleep","status":status,"exitCode":0});
+            let started = item_msg(
+                "item/started",
+                "root-thread",
+                "provider-turn",
+                command("inProgress"),
+            );
+            let completed = item_msg(
+                "item/completed",
+                "root-thread",
+                "provider-turn",
+                command("completed"),
+            );
+
+            send_json(socket, started).await;
             for status in ["completed", "failed"] {
                 send_turn_completed(socket, "root-thread", "provider-turn", status).await;
             }
+            send_json(socket, completed).await;
         }
         LifecycleScenario::ChildThenRootTerminal => {
             emit_child_then_root(socket, root_completion).await;
@@ -869,7 +923,11 @@ async fn interactive_runtime_failures_emit_one_matching_failed_terminal() {
             .send(turn_req("failed-turn", "hello"))
             .await
             .unwrap();
-        let outcome = await_outcome(turn.as_ref()).await;
+        if matches!(scenario, LifecycleScenario::TurnStartTimeout) {
+            wait_for_method(&fixture.requests, "turn/start").await;
+            pass(REQUEST_TIMEOUT).await;
+        }
+        let outcome = fixture.outcome(&turn).await;
         assert_eq!(outcome.status, CompletionStatus::Failed);
         assert!(outcome.error.as_deref().unwrap().contains(expected_error));
         assert_balanced_turn(&fixture.events.snapshot(), "failed-turn", &outcome);
@@ -895,10 +953,10 @@ async fn queued_cancellation_is_balanced_without_starting_provider_work() {
     fixture.notify.notify_one();
 
     assert_eq!(
-        first.await_outcome().await.unwrap().status,
+        fixture.outcome(&first).await.status,
         CompletionStatus::Completed
     );
-    let queued_outcome = queued.await_outcome().await.unwrap();
+    let queued_outcome = fixture.outcome(&queued).await;
     assert_eq!(queued_outcome.status, CompletionStatus::Cancelled);
     assert_balanced_turn(&fixture.events.snapshot(), "queued", &queued_outcome);
     assert_eq!(
@@ -919,7 +977,7 @@ async fn explicit_session_close_preserves_terminal_before_outcome_ordering() {
     let (url, server, requests, notify) =
         lifecycle_server(LifecycleScenario::ControlledSuccess).await;
     let sink = Arc::new(LifecycleProbeSink::default());
-    let session = start_test_session(&runtime_with_timeouts(url), sink.clone()).await;
+    let session = start_test_session(&lifecycle_runtime(url), sink.clone()).await;
     let turn = session.send(turn_req("closed", "hello")).await.unwrap();
     wait_for_method(&requests, "turn/start").await;
     let close = tokio::spawn({
@@ -931,12 +989,10 @@ async fn explicit_session_close_preserves_terminal_before_outcome_ordering() {
         .await_ordered_outcome(&turn, CompletionStatus::Interrupted)
         .await;
     assert_eq!(outcome.error.as_deref(), Some("Codex turn interrupted"));
-    assert_eq!(
-        close.await.unwrap().unwrap().status,
-        SessionCloseStatus::Closed
-    );
     notify.notify_one();
-    let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    let closed = tokio::time::timeout(WATCHDOG, close).await.unwrap();
+    assert_eq!(closed.unwrap().unwrap().status, SessionCloseStatus::Closed);
+    finish_server(server).await;
 }
 
 #[tokio::test]
@@ -965,7 +1021,7 @@ async fn in_flight_interrupt_waits_for_provider_terminal_outcome() {
             .any(|m| m == "turn/steer")
     );
 
-    let outcome = turn.await_outcome().await.unwrap();
+    let outcome = fixture.outcome(&turn).await;
     assert_eq!(outcome.status, CompletionStatus::Interrupted);
     assert!(
         fixture
@@ -993,10 +1049,14 @@ async fn in_flight_interrupt_uses_bounded_interrupted_fallback() {
             .unwrap();
         wait_for_method(&fixture.requests, "turn/start").await;
         turn.interrupt().await.unwrap();
+        wait_for_method(&fixture.requests, "turn/interrupt").await;
+        assert!(turn.await_outcome().now_or_never().is_none());
 
-        let outcome = tokio::time::timeout(Duration::from_millis(200), turn.await_outcome())
-            .await
-            .unwrap()
+        pass(TERMINAL_EXIT_TIMEOUT).await;
+        let outcome = turn
+            .await_outcome()
+            .now_or_never()
+            .expect("the fallback is due")
             .unwrap();
         assert_eq!(outcome.status, CompletionStatus::Interrupted);
         assert_balanced_turn(&fixture.events.snapshot(), "fallback", &outcome);
@@ -1012,9 +1072,13 @@ async fn duplicate_provider_terminal_notifications_settle_root_once() {
         .send(turn_req("duplicate", "hello"))
         .await
         .unwrap();
-    let outcome = turn.await_outcome().await.unwrap();
+    let outcome = fixture.outcome(&turn).await;
     assert_eq!(outcome.status, CompletionStatus::Completed);
-    tokio::task::yield_now().await;
+    fixture
+        .wait_for_event("the command that ends after the second terminal", |event| {
+            matches!(&event.payload, P::BackgroundWork(work) if work.status == BackgroundWorkStatus::Completed)
+        })
+        .await;
     assert_balanced_turn(&fixture.events.snapshot(), "duplicate", &outcome);
     fixture.close().await;
 }
@@ -1028,20 +1092,17 @@ async fn child_terminal_does_not_settle_the_root_turn_handle() {
         .await
         .unwrap();
 
-    while !fixture.events.snapshot().iter().any(|e| {
-        e.correlation.turn_id.as_ref() == Some(&TurnId::from("child-turn"))
-            && matches!(e.payload, P::TurnFinished(_))
-    }) {
-        tokio::task::yield_now().await;
-    }
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), turn.await_outcome())
-            .await
-            .is_err()
-    );
+    // The provider says this after the child has ended.
+    fixture
+        .wait_for_event(
+            "more output from the root",
+            |event| matches!(&event.payload, P::Text(text) if text.text == "still working"),
+        )
+        .await;
+    assert!(turn.await_outcome().now_or_never().is_none());
     fixture.notify.notify_one();
 
-    let outcome = turn.await_outcome().await.unwrap();
+    let outcome = fixture.outcome(&turn).await;
     assert_eq!(outcome.status, CompletionStatus::Completed);
     let captured = fixture.events.snapshot();
     assert_balanced_turn(&captured, "root", &outcome);
@@ -1111,7 +1172,7 @@ async fn structured_output_is_validated_before_terminal_settlement() {
             })
             .await
             .unwrap();
-        let outcome = turn.await_outcome().await.unwrap();
+        let outcome = fixture.outcome(&turn).await;
         assert_eq!(outcome.status, expected_status);
         assert_eq!(outcome.structured_output, expected_output);
         match expected_error {

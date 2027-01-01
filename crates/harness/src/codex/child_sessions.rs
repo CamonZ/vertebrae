@@ -623,11 +623,10 @@ mod tests {
             adapter.child_sessions(&request("parent")).unwrap()[0].is_active,
             Some(true)
         );
-        fs::write(
+        crate::test_support::rewrite(
             &child_path,
             "{\"timestamp\":\"2026-12-01T00:00:01Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"turn_aborted\"}}\n",
-        )
-        .unwrap();
+        );
         assert_eq!(
             adapter.child_sessions(&request("parent")).unwrap()[0].is_active,
             Some(false)

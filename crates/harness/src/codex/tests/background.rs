@@ -6,6 +6,7 @@ use super::{AutomaticControl, TestLauncher};
 use std::{sync::Arc, time::Duration};
 
 use crate::codex::{CodexProviderConfig, CodexRuntime};
+use crate::test_support::until;
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -350,6 +351,7 @@ async fn closed_session_stops_the_idle_pump() {
     first.await_outcome().await.unwrap();
 
     session.close().await.unwrap();
+    drop((first, session));
 
     assert!(
         requests
@@ -361,7 +363,11 @@ async fn closed_session_stops_the_idle_pump() {
 
     let delivered = sink.snapshot().len();
     let _ = script.send(phase("idle"));
-    tokio::task::yield_now().await;
 
+    // Whoever could still deliver an event holds the sink.
+    until("the session to release its sink", || {
+        Arc::strong_count(&sink) == 1
+    })
+    .await;
     assert_eq!(sink.snapshot().len(), delivered);
 }

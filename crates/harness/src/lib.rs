@@ -15,6 +15,9 @@ mod typesafe;
 #[path = "../../core/tests/common/lifecycle.rs"]
 mod lifecycle;
 
+#[cfg(test)]
+mod test_support;
+
 mod decision_model;
 mod model_picker;
 

@@ -1,13 +1,10 @@
-use super::{runtime_with_timeouts, start_test_session};
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use super::{runtime::runtime, start_test_session};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 use vertebrae_core::session::{
     CompletionStatus, EventSink, HarnessError, HarnessEventPayloadV1, HarnessEventV1,
@@ -15,22 +12,26 @@ use vertebrae_core::session::{
 };
 
 use crate::lifecycle::assert_balanced_turn;
+use crate::test_support::{WATCHDOG, settle};
 
-struct SlowLiveSink {
+/// Accepts no text until the test opens it.
+struct StalledSink {
     events: Mutex<Vec<HarnessEventV1>>,
-    delay: Duration,
+    open: Semaphore,
 }
 
 #[async_trait]
-impl EventSink for SlowLiveSink {
+impl EventSink for StalledSink {
     async fn emit(&self, event: HarnessEventV1) -> Result<(), HarnessError> {
-        tokio::time::sleep(self.delay).await;
+        if matches!(event.payload, HarnessEventPayloadV1::Text(_)) {
+            let _open = self.open.acquire().await.unwrap();
+        }
         self.events.lock().unwrap().push(event);
         Ok(())
     }
 }
 
-async fn delta_burst_server() -> (String, tokio::task::JoinHandle<()>) {
+async fn delta_burst_server(burst_sent: Arc<Semaphore>) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
@@ -89,6 +90,7 @@ async fn delta_burst_server() -> (String, tokio::task::JoinHandle<()>) {
                         ))
                         .await
                         .unwrap();
+                    burst_sent.add_permits(1);
                 }
                 _ => {
                     socket
@@ -104,13 +106,13 @@ async fn delta_burst_server() -> (String, tokio::task::JoinHandle<()>) {
 
 #[tokio::test]
 async fn notification_burst_over_buffer_limit_completes_without_loss() {
-    let (url, server) = delta_burst_server().await;
-    let runtime = runtime_with_timeouts(url);
-    let events = Arc::new(SlowLiveSink {
+    let burst_sent = Arc::new(Semaphore::new(0));
+    let (url, server) = delta_burst_server(Arc::clone(&burst_sent)).await;
+    let events = Arc::new(StalledSink {
         events: Mutex::new(Vec::new()),
-        delay: Duration::from_millis(2),
+        open: Semaphore::new(0),
     });
-    let session = start_test_session(&runtime, events.clone()).await;
+    let session = start_test_session(&runtime(url), events.clone()).await;
     let turn = session
         .send(SendTurnRequest {
             turn_id: TurnId::from("lagged"),
@@ -121,7 +123,16 @@ async fn notification_burst_over_buffer_limit_completes_without_loss() {
         .await
         .unwrap();
 
-    let outcome = tokio::time::timeout(Duration::from_secs(5), turn.await_outcome())
+    timeout(WATCHDOG, burst_sent.acquire())
+        .await
+        .expect("the provider could not send its burst")
+        .unwrap()
+        .forget();
+    // The connection has read all it can hold while nothing consumes it.
+    settle().await;
+    events.open.add_permits(1);
+
+    let outcome = timeout(WATCHDOG, turn.await_outcome())
         .await
         .unwrap()
         .unwrap();

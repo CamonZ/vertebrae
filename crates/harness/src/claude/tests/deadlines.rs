@@ -561,6 +561,7 @@ fn a_process_that_stops_reading_is_drained_on_the_cleanup_budget() {
         let pid_path = temp.path().join("pid");
         let found = {
             let path = pid_path.clone();
+            // The shell creates the file before it writes the pid.
             tokio::task::spawn_blocking(move || wait_for_lines(&path, 1))
                 .await
                 .unwrap()

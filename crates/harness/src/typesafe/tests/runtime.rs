@@ -4,12 +4,13 @@ use std::{
     time::Duration,
 };
 
+use super::SilentServer;
 use crate::typesafe::{
     DEFAULT_MODEL, Question, SystemOneRequest, TypeSafeClient, TypeSafeClientConfig,
     TypeSafeRuntime,
 };
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::json;
 use vertebrae_core::session::{
     CompletionStatus, ControlRequestEnvelope, ControlResolution, ControlSink, EventSink,
     HarnessCapabilities, HarnessError, HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime,
@@ -86,16 +87,6 @@ fn runtime(server: &MockServer) -> TypeSafeRuntime {
         )
         .unwrap(),
     )
-}
-
-fn success_body() -> Value {
-    json!({
-        "model": DEFAULT_MODEL,
-        "answers": {
-            "is_urgent": {"type": "noul", "noul": 0.92}
-        },
-        "usage": {"input_tokens": 312, "output_tokens": 48}
-    })
 }
 
 #[tokio::test]
@@ -386,31 +377,15 @@ async fn invalid_judgment_and_service_failures_settle_without_fabricated_output(
 
 #[tokio::test]
 async fn client_timeout_becomes_one_failed_terminal_outcome() {
-    let server = MockServer::start().await;
-    Mock::given(matchers::method("POST"))
-        .and(matchers::path("/v1/systemone"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_delay(Duration::from_millis(100))
-                .set_body_json(success_body()),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-    let client = TypeSafeClient::from_config(
-        TypeSafeClientConfig::new("test-key")
-            .with_base_url(server.uri())
-            .with_timeout(Duration::from_millis(20)),
-    )
-    .unwrap();
+    let server = SilentServer::start().await;
+    let runtime = TypeSafeRuntime::new(server.client.clone());
     let sink = Arc::new(CollectSink::default());
-    let outcome = TypeSafeRuntime::new(client)
+    let run = runtime
         .run_structured_inference(structured_request(), sink.clone())
         .await
-        .unwrap()
-        .await_outcome()
-        .await
         .unwrap();
+
+    let outcome = server.time_out(run.await_outcome()).await.unwrap();
 
     assert_eq!(outcome.status, CompletionStatus::Failed);
     assert!(outcome.error.as_deref().unwrap().contains("timed out"));
