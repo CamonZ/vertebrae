@@ -6,7 +6,7 @@ import type {
   WorkspaceReadTarget,
 } from "../bindings";
 import type { TaskFilterOptions } from "../bindings";
-import { artifactSourceKey, type ArtifactSource } from "./artifactSource";
+import { artifactSourceKey, type ExecutionArtifactSource, type LatestArtifactSource } from "./artifactSource";
 
 /** Collapse equivalent unfiltered filters to one project-scoped cache key. */
 export function normalizeTaskFilter(
@@ -161,10 +161,10 @@ export const queryKeys = {
       [...queryKeys.artifacts.all(scope), "project"] as const,
     presentations: (scope: ProjectScope | null) =>
       [...queryKeys.artifacts.all(scope), "presentations"] as const,
-    /** Every source's reading of the artifact. */
+    /** Every source's reading of the latest version. */
     inspectors: (scope: ProjectScope | null, artifactId: string) =>
       [...queryKeys.artifacts.all(scope), "inspector", artifactId] as const,
-    inspector: (scope: ProjectScope | null, artifactId: string, source: ArtifactSource) =>
+    inspector: (scope: ProjectScope | null, artifactId: string, source: LatestArtifactSource) =>
       [...queryKeys.artifacts.inspectors(scope, artifactId), ...artifactSourceKey(source)] as const,
     tasks: (scope: ProjectScope | null) =>
       [...queryKeys.artifacts.all(scope), "task"] as const,
@@ -291,6 +291,9 @@ export const queryKeys = {
       [...queryKeys.runHistory.all(scope), "executions", runId] as const,
     evidence: (scope: ProjectScope | null, runId: string, executionId: string) =>
       [...queryKeys.runHistory.all(scope), "evidence", runId, executionId] as const,
+    /** Apart from `artifacts`, whose readings follow every write. */
+    artifactVersion: (scope: ProjectScope | null, artifactId: string, source: ExecutionArtifactSource) =>
+      [...queryKeys.runHistory.all(scope), "artifactVersion", artifactId, ...artifactSourceKey(source)] as const,
   },
   /** Project-scoped, paginated run history; separate from per-task caches. */
   taskRunHistory: {

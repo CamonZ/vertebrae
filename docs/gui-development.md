@@ -942,6 +942,31 @@ this trail in the pane. They are not saved with the workspace.
 The [RunNavigation model](../crates/gui/src/chat/model/README.md#gate-chats-streamed-text-and-run-navigation)
 checks this against runs of the real pane.
 
+#### Artifact versions
+
+An artifact keeps its ID while steps and edits replace its content. What the
+inspector shows therefore depends on where it was opened:
+
+| Opened from | `ArtifactSource` | Shows |
+|---|---|---|
+| A ticket, the Artifacts page or a link | `project` | The latest version, editable |
+| The artifact menu in a run pane's header | `run` | The latest version, through the run's link, editable |
+| **Wrote 1 artifact** beside a step of a run pane, or under it in **Runs and steps** | `execution` | The version that step wrote, read-only |
+
+`StepArtifactsMenu` and `StepVisitDetails` list the versions in the step's
+evidence. A finished step without any says that none was recorded: Sacrum cannot tell a step that wrote
+nothing from one that ran before versions were recorded, so never offer the
+latest version in its place. A read that failed says so instead.
+
+`useArtifactVersion` reads one version with `getArtifactRevision` and rejects an
+answer that names another producer. Versions are cached under
+`queryKeys.runHistory`, apart from `queryKeys.artifacts`, whose entries every
+save and artifact event replaces. A version has no `logical_name` or metadata,
+because those belong to the current link. Its filename decides how it is shown.
+
+The transcript has only the steps with logs. **Runs and steps** has every visit,
+so the artifact of an answered gate is there.
+
 #### Work at other locations
 
 **View work** in a task's properties and in a run pane opens

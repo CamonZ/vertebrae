@@ -5,14 +5,15 @@ use serde_json::{Value, json};
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::TaskRun;
 use vertebrae_core::run_history::{
-    ArtifactVersion, Evidence, RouteDestination, RoutingEvidence, RunExecution, RunExecutionsPage,
-    RunTreePage, SessionEvidence, StepEvidence,
+    ArtifactRevision, ArtifactVersion, Evidence, RouteDestination, RoutingEvidence, RunExecution,
+    RunExecutionsPage, RunTreePage, SessionEvidence, StepEvidence,
 };
-use vertebrae_core::{ProjectId, StepExecutionId, StepId, TaskRunId, WorkflowId};
+use vertebrae_core::{ArtifactId, ProjectId, StepExecutionId, StepId, TaskRunId, WorkflowId};
 
 use crate::client::{GraphqlClient, with_fragments};
 use crate::queries::run_history::{
-    HISTORY_RUN_FIELDS, RUN_EXECUTION_FIELDS, RUN_EXECUTIONS, RUN_TREE, STEP_EVIDENCE,
+    ARTIFACT_REVISION, HISTORY_RUN_FIELDS, RUN_EXECUTION_FIELDS, RUN_EXECUTIONS, RUN_TREE,
+    STEP_EVIDENCE,
 };
 
 /// The largest page Sacrum serves. Rows are scalar, so a full page stays small.
@@ -245,6 +246,19 @@ impl GraphqlClient {
 
         wire.try_into()
     }
+
+    /// One version of an artifact as it was written, whatever replaced it.
+    pub async fn artifact_revision(
+        &self,
+        artifact: ArtifactId,
+        revision: i32,
+    ) -> ServiceResult<ArtifactRevision> {
+        let variables = json!({ "artifact": artifact, "revision": revision });
+
+        Ok(self
+            .execute(ARTIFACT_REVISION, variables, "artifact_revision")
+            .await?)
+    }
 }
 
 #[cfg(test)]
@@ -435,6 +449,32 @@ mod tests {
             only_variables(&server).await,
             json!({ "run": fid("run"), "execution": fid("execution") })
         );
+    }
+
+    #[tokio::test]
+    async fn a_revision_names_its_producer_only_when_one_is_known() {
+        for producer in [Some(fid("execution")), None] {
+            let (server, client) = serving(json!({ "artifact_revision": {
+                "artifact_id": fid("artifact"), "revision": 2, "filename": "report.md",
+                "body": "# Second", "written_at": AT, "producing_execution_id": producer,
+            }}))
+            .await;
+
+            let read = client
+                .artifact_revision(Id::fixture("artifact"), 2)
+                .await
+                .unwrap();
+
+            assert_eq!(read.body, "# Second");
+            assert_eq!(
+                read.producing_execution_id,
+                producer.map(|_| Id::fixture("execution"))
+            );
+            assert_eq!(
+                only_variables(&server).await,
+                json!({ "artifact": fid("artifact"), "revision": 2 })
+            );
+        }
     }
 
     const FIELDS: [(&str, &str); 6] = [

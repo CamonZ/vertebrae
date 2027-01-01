@@ -21,6 +21,7 @@ export {
   reloadRunHistory,
   runExecutionsQueryOptions,
   runTreeQueryOptions,
+  artifactVersionQueryOptions,
   stepEvidenceQueryOptions,
 } from "./runHistoryQueries";
 export type { TaskRunHistoryData } from "./taskRunHistoryQueries";

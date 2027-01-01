@@ -1,5 +1,9 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import {
+  PROJECT_ARTIFACT_SOURCE,
+  type LatestArtifactSource,
+} from "../../query/artifactSource";
+import {
   SELECTED_PROJECT_TARGET,
   type ProjectTarget,
 } from "../../query/projectTarget";
@@ -40,6 +44,7 @@ const MODES = [
 
 interface ArtifactInspectorPanelProps {
   subject: ArtifactSubject | null;
+  source?: LatestArtifactSource;
   target?: ProjectTarget;
   projectLabel?: string | null;
   status?: ReactNode;
@@ -54,11 +59,13 @@ interface ArtifactInspectorPanelProps {
 
 function ArtifactDocument({
   subject,
+  source,
   target,
   projectLabel,
   onClose,
 }: {
   subject: ArtifactSubject;
+  source: LatestArtifactSource;
   target: ProjectTarget;
   projectLabel: string | null | undefined;
   onClose: () => void;
@@ -95,6 +102,7 @@ function ArtifactDocument({
         metadata={
           <DocumentMetadata
             subject={subject}
+            source={source}
             editing={editing}
             projectLabel={projectLabel}
           />
@@ -164,14 +172,16 @@ function ArtifactDocument({
   );
 }
 
-function StatusDocument({
-  status,
-  projectLabel,
+export function ReadOnlyDocument({
+  title,
+  metadata,
   onClose,
+  children,
 }: {
-  status: ReactNode;
-  projectLabel: string | null | undefined;
+  title: string;
+  metadata: ReactNode;
   onClose: () => void;
+  children: ReactNode;
 }) {
   return (
     <div
@@ -179,40 +189,50 @@ function StatusDocument({
       data-testid="artifact-inspector-content"
     >
       <PanelHeader
-        title={<FileTitle label="Artifact" />}
-        metadata={projectLabel && <ProjectLabel label={projectLabel} />}
+        title={<FileTitle label={title} />}
+        metadata={metadata}
         controls={
-          <IconButton
-            onClick={onClose}
-            ariaLabel="Close artifact inspector"
-            testId="artifact-inspector-close"
-          >
-            <CloseIcon />
-          </IconButton>
+          <>
+            <WidePanelButton />
+            <IconButton
+              onClick={onClose}
+              ariaLabel="Close artifact inspector"
+              testId="artifact-inspector-close"
+            >
+              <CloseIcon />
+            </IconButton>
+          </>
         }
       />
 
       <div className="artifact-inspector-body min-h-0 flex-1 overflow-y-auto p-4">
-        {status}
+        {children}
       </div>
     </div>
   );
 }
 
-export function ArtifactInspectorPanel({
-  subject,
-  target = SELECTED_PROJECT_TARGET,
-  projectLabel,
-  status,
-  closing = false,
+interface ArtifactInspectorFrameProps {
+  paneView: string | undefined;
+  closing: boolean;
+  onClose: () => void;
+  onExitAnimationEnd: ArtifactInspectorPanelProps["onExitAnimationEnd"];
+  position: ArtifactInspectorPanelProps["position"];
+  children: ReactNode;
+}
+
+export function ArtifactInspectorFrame({
+  paneView,
+  closing,
   onClose,
   onExitAnimationEnd,
   position,
-}: ArtifactInspectorPanelProps) {
+  children,
+}: ArtifactInspectorFrameProps) {
   return (
     <FloatingDetailPanel
       panelId={ARTIFACT_INSPECTOR_PANEL_ID}
-      paneView={subject?.kind === "file" ? subject.artifact.id : undefined}
+      paneView={paneView}
       widthStorageKey="artifact-inspector-panel-width"
       closing={closing}
       onExitAnimationEnd={onExitAnimationEnd}
@@ -222,20 +242,47 @@ export function ArtifactInspectorPanel({
       position={position}
       aboveChat={position === "left-of-task" && !closing}
     >
+      {children}
+    </FloatingDetailPanel>
+  );
+}
+
+export function ArtifactInspectorPanel({
+  subject,
+  source = PROJECT_ARTIFACT_SOURCE,
+  target = SELECTED_PROJECT_TARGET,
+  projectLabel,
+  status,
+  closing = false,
+  onClose,
+  onExitAnimationEnd,
+  position,
+}: ArtifactInspectorPanelProps) {
+  return (
+    <ArtifactInspectorFrame
+      paneView={subject?.kind === "file" ? subject.artifact.id : undefined}
+      closing={closing}
+      onClose={onClose}
+      onExitAnimationEnd={onExitAnimationEnd}
+      position={position}
+    >
       {subject && !status ? (
         <ArtifactDocument
           subject={subject}
+          source={source}
           target={target}
           projectLabel={projectLabel}
           onClose={onClose}
         />
       ) : (
-        <StatusDocument
-          status={status}
-          projectLabel={projectLabel}
+        <ReadOnlyDocument
+          title="Artifact"
+          metadata={projectLabel && <ProjectLabel label={projectLabel} />}
           onClose={onClose}
-        />
+        >
+          {status}
+        </ReadOnlyDocument>
       )}
-    </FloatingDetailPanel>
+    </ArtifactInspectorFrame>
   );
 }

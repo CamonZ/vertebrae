@@ -1,7 +1,17 @@
-/** Where an artifact is resolved: project lookups omit attachments that only a run links. */
-export type ArtifactSource = { kind: "project" } | { kind: "run"; runId: string };
+/** Where the latest version is resolved: project lookups omit attachments that only a run links. */
+export type LatestArtifactSource = { kind: "project" } | { kind: "run"; runId: string };
 
-export const PROJECT_ARTIFACT_SOURCE: ArtifactSource = { kind: "project" };
+/** The version that one step execution wrote, whatever replaced it since. */
+export interface ExecutionArtifactSource {
+  kind: "execution";
+  runId: string;
+  executionId: string;
+  revision: number;
+}
+
+export type ArtifactSource = LatestArtifactSource | ExecutionArtifactSource;
+
+export const PROJECT_ARTIFACT_SOURCE: LatestArtifactSource = { kind: "project" };
 
 export function artifactSourceKey(source: ArtifactSource): readonly string[] {
   switch (source.kind) {
@@ -9,5 +19,7 @@ export function artifactSourceKey(source: ArtifactSource): readonly string[] {
       return [source.kind];
     case "run":
       return [source.kind, source.runId];
+    case "execution":
+      return [source.kind, source.runId, source.executionId, String(source.revision)];
   }
 }

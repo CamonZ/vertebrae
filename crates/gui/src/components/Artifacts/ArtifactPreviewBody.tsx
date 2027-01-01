@@ -9,7 +9,7 @@ import { MarkdownContent } from "../shared/MarkdownContent";
 import { ReadOnlyConversationPreview } from "./ReadOnlyConversationPreview";
 
 interface ArtifactPreviewBodyProps {
-  artifact: Artifact;
+  artifact: Pick<Artifact, "id" | "filename" | "body" | "metadata">;
 }
 
 function RawArtifactBody({

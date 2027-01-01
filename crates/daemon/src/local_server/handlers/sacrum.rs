@@ -1212,6 +1212,19 @@ pub(super) async fn get_step_evidence(
     Ok(LocalServerResult::StepEvidence(evidence))
 }
 
+pub(super) async fn get_artifact_revision(
+    state: &LocalServerState,
+    artifact_id: &str,
+    revision: i32,
+) -> Result<LocalServerResult, ApiError> {
+    let client = state.require_sacrum().await?;
+    let version = client
+        .artifact_revision(parse_id(artifact_id)?, revision)
+        .await
+        .map_err(sacrum_err)?;
+    Ok(LocalServerResult::ArtifactRevision(version))
+}
+
 pub(super) async fn get_human_input_draft(
     state: &LocalServerState,
     execution_id: &str,

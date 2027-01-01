@@ -2,7 +2,7 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands, type Artifact } from "../bindings";
 import { queryKeys, unwrapCommand } from "../query";
 import { findCachedArtifact } from "../query/artifactChanges";
-import type { ArtifactSource } from "../query/artifactSource";
+import type { LatestArtifactSource } from "../query/artifactSource";
 import {
   SELECTED_PROJECT_TARGET,
   useProjectQueryTarget,
@@ -11,7 +11,7 @@ import {
 
 export function useArtifactPresentation(
   artifactId: string,
-  source: ArtifactSource,
+  source: LatestArtifactSource,
   target: ProjectTarget = SELECTED_PROJECT_TARGET
 ) {
   const { scope, canQuery, isResultCurrent } = useProjectQueryTarget(target);

@@ -23,6 +23,7 @@ import {
   VtbEntityScopeProvider,
 } from "../shared/vtbEntityScope";
 import { ArtifactInspectorPanel } from "./ArtifactInspectorPanel";
+import { ArtifactVersionPanel } from "./ArtifactVersionPanel";
 
 interface ResolvedArtifactPanelProps {
   selection: ArtifactFileSelection;
@@ -149,12 +150,15 @@ function ResolvedArtifactPanel({
     taskId,
   ]);
 
-  const artifact = resolvedArtifact ? (attachment ?? resolvedArtifact) : null;
+  // A run's reading keeps its own link, whatever the open task attaches.
+  const shownAttachment = source.kind === "project" ? attachment : undefined;
+  const artifact = resolvedArtifact ? (shownAttachment ?? resolvedArtifact) : null;
   const status = artifactPanelStatus(target, presentation, artifact != null);
 
   const panel = (
     <ArtifactInspectorPanel
       subject={artifact && { kind: "file", artifact }}
+      source={source}
       target={target}
       projectLabel={crossProjectLabel}
       status={status}
@@ -258,6 +262,17 @@ function ArtifactPanelPresence() {
         key={artifactSelectionKey(active)}
         taskId={active.taskId}
         target={active.target}
+        closing={closing}
+        onExitAnimationEnd={onAnimationEnd}
+      />
+    );
+  }
+
+  if (active.kind === "version") {
+    return (
+      <ArtifactVersionPanel
+        key={artifactSelectionKey(active)}
+        selection={active}
         closing={closing}
         onExitAnimationEnd={onAnimationEnd}
       />

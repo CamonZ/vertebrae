@@ -15,6 +15,8 @@ export type ProjectTarget =
   | { kind: "loading"; projectPath?: string | null }
   | { kind: "unavailable" };
 
+export type KnownProjectTarget = Extract<ProjectTarget, { kind: "project" }>;
+
 export const SELECTED_PROJECT_TARGET: ProjectTarget = { kind: "selected" };
 
 export const UNAVAILABLE_PROJECT_TARGET: ProjectTarget = {
@@ -27,7 +29,7 @@ export function loadingProjectTarget(
   return projectPath ? { kind: "loading", projectPath } : { kind: "loading" };
 }
 
-export function projectTargetForScope(scope: ProjectScope): ProjectTarget {
+export function projectTargetForScope(scope: ProjectScope): KnownProjectTarget {
   return { kind: "project", scope };
 }
 

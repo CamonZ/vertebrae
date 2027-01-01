@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { commands, type Artifact } from "../bindings";
 import { queryKeys } from "../query";
-import { PROJECT_ARTIFACT_SOURCE, type ArtifactSource } from "../query/artifactSource";
+import { PROJECT_ARTIFACT_SOURCE, type LatestArtifactSource } from "../query/artifactSource";
 import { projectTargetForScope } from "../query/projectTarget";
 import { testProjectScope as scope } from "../test/projectScope";
 import { useArtifactPresentation } from "./useArtifactPresentation";
@@ -17,7 +17,7 @@ const target = projectTargetForScope(scope);
 
 interface Opened {
   id: string;
-  source: ArtifactSource;
+  source: LatestArtifactSource;
 }
 
 function artifact(id: string, body: string): Artifact {

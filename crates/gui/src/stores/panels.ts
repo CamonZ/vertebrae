@@ -1,7 +1,11 @@
 import type { SelectedLineRange } from "@pierre/diffs";
 import type { SavedProject } from "../bindings";
-import { artifactSourceKey, type ArtifactSource } from "../query/artifactSource";
-import { projectTargetKey, sameProjectTarget, type ProjectTarget } from "../query/projectTarget";
+import {
+  artifactSourceKey,
+  type ExecutionArtifactSource,
+  type LatestArtifactSource,
+} from "../query/artifactSource";
+import { projectTargetKey, sameProjectTarget, type KnownProjectTarget, type ProjectTarget } from "../query/projectTarget";
 
 export const TASK_DETAIL_PANEL_ID = "task-detail";
 export const GLOBAL_ENTITY_PANEL_ID = "global-entity-panel";
@@ -30,10 +34,12 @@ export function isWorkflowEntity(selection: EntityPanelSelection | null): select
 }
 
 export type EntityArtifactSelection =
-  | { kind: "file"; id: string; source: ArtifactSource; target: ProjectTarget }
+  | { kind: "file"; id: string; source: LatestArtifactSource; target: ProjectTarget }
+  | { kind: "version"; id: string; source: ExecutionArtifactSource; target: KnownProjectTarget }
   | { kind: "draft"; taskId: string | null; target: ProjectTarget };
 
 export type ArtifactFileSelection = Extract<EntityArtifactSelection, { kind: "file" }>;
+export type ArtifactVersionSelection = Extract<EntityArtifactSelection, { kind: "version" }>;
 
 export interface ArtifactLeave {
   next: EntityArtifactSelection | null;
@@ -54,6 +60,7 @@ export const CLOSED_SELECTION = { selection: null, hoveredEdgeId: null };
 function artifactSubjectKey(selection: EntityArtifactSelection): string {
   switch (selection.kind) {
     case "file":
+    case "version":
       return JSON.stringify([selection.kind, selection.id, ...artifactSourceKey(selection.source)]);
     case "draft":
       return JSON.stringify([selection.kind, selection.taskId]);

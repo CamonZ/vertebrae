@@ -169,13 +169,14 @@ function ThreadHeadWhen({ at, rel }: { at?: string | undefined; rel?: string | u
 }
 
 function RootThreadHead({
-  thread, kind, mode, selected, labelMatch, onSelect,
+  thread, kind, mode, selected, labelMatch, actions, onSelect,
 }: {
   thread: ThreadModel;
   kind: StepKind;
   mode: ThreadMode;
   selected: boolean;
   labelMatch: boolean;
+  actions?: ReactNode;
   onSelect?: SharedProps["onSelect"];
 }): ReactNode {
   const st: Partial<ThreadStep> = thread.step ?? {};
@@ -190,6 +191,7 @@ function RootThreadHead({
         <span className="th-kind">{KIND_LABELS[kind]}</span>
         {sum?.turns != null && <span className="th-sum">{sum.turns} turns · {sum.tools} tools</span>}
         {thread.id && <IdChip id={thread.id} />}
+        {actions}
         {st.runtime && <span className="th-rt">{st.runtime}</span>}
       </div>
     </div>
@@ -201,8 +203,12 @@ const matchesLabel = (thread: ThreadModel, q: string): boolean =>
 
 /** One transcript, with execution boundaries that remain deep-link targets. */
 export function RunConversation({
-  runId, executions, ...shared
-}: SharedProps & { runId: string; executions: readonly ThreadModel[] }) {
+  runId, executions, renderStepActions, ...shared
+}: SharedProps & {
+  runId: string;
+  executions: readonly ThreadModel[];
+  renderStepActions?: (executionId: string) => ReactNode;
+}) {
   const query = useThreadFindQuery();
   return (
     <div className="thread" data-run-conversation={runId}>
@@ -216,6 +222,7 @@ export function RunConversation({
                 mode={shared.mode}
                 selected={shared.selectedEvt === execution.id}
                 labelMatch={matchesLabel(execution, query)}
+                actions={renderStepActions?.(execution.id)}
                 onSelect={shared.onSelect}
               />
             </div>

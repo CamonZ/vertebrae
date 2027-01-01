@@ -54,7 +54,7 @@ use vertebrae_core::{
     TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage, TaskRunTrace, TaskSubtreeExecutionSummary,
     Workflow, WorkflowId,
     execution_service::{RunArtifact, RunLogPage},
-    run_history::{RunExecutionsPage, RunTreePage, StepEvidence},
+    run_history::{ArtifactRevision, RunExecutionsPage, RunTreePage, StepEvidence},
     service::TaskLevel,
 };
 use vertebrae_review_engine::github::{
@@ -1067,6 +1067,11 @@ pub enum LocalServerRequest {
         run_id: String,
         execution_id: String,
     },
+    /// One version of an artifact as it was written, whatever replaced it.
+    GetArtifactRevision {
+        artifact_id: String,
+        revision: i32,
+    },
     GetRunArtifacts {
         run_id: String,
     },
@@ -1687,6 +1692,7 @@ pub enum LocalServerResult {
     RunTreePage(RunTreePage),
     RunExecutionsPage(RunExecutionsPage),
     StepEvidence(StepEvidence),
+    ArtifactRevision(ArtifactRevision),
     RunArtifacts(Vec<RunArtifact>),
     TaskRunTrace(TaskRunTrace),
     OptionalGateDraft(Option<GateDraft>),

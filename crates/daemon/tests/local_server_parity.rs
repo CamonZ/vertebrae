@@ -11,7 +11,7 @@
 //!   list_artifact_presentations, find_artifact_presentation)
 //! - Execution & run RPCs (get_execution_logs, get_task_subtree_execution_summary,
 //!   get_task_run_history, get_run_log_page, get_run_tree_page,
-//!   get_run_executions_page, get_step_evidence, get_run_artifacts,
+//!   get_run_executions_page, get_step_evidence, get_artifact_revision, get_run_artifacts,
 //!   get_run_artifact, get_human_input_draft,
 //!   set_human_input_draft, submit_human_input_draft)
 //! - Daemon-fleet RPCs (get_sacrum_connection_identity, list_daemon_fleet,
@@ -1814,6 +1814,13 @@ async fn run_history_rpcs_read_another_project_of_the_account() {
                 "step_execution": execution, "redacted": false, "unavailable": missing,
             }}),
         ),
+        (
+            "artifact_revision".into(),
+            json!({ "artifact_revision": {
+                "artifact_id": id("artifact"), "revision": 1, "filename": "report.md",
+                "body": "# First", "written_at": at, "producing_execution_id": id("execution"),
+            }}),
+        ),
     ] {
         Mock::given(method("POST"))
             .and(body_string_contains(query))
@@ -1860,6 +1867,16 @@ async fn run_history_rpcs_read_another_project_of_the_account() {
     };
     assert_eq!(read.config, Evidence::NotApplicable);
     assert_eq!(read.prompt, Evidence::NotApplicable);
+
+    let revision = LocalServerRequest::GetArtifactRevision {
+        artifact_id: id("artifact"),
+        revision: 1,
+    };
+    let LocalServerResult::ArtifactRevision(read) = rpc_result(&http, &server, &revision).await
+    else {
+        panic!("expected ArtifactRevision");
+    };
+    assert_eq!(read.body, "# First");
 
     server.shutdown().await;
 }
@@ -1913,6 +1930,7 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type RunTreePage",
         "export type RunExecutionsPage",
         "export type StepEvidence",
+        "export type ArtifactRevision",
         "export type RunArtifact",
         "export type TaskRunHistoryPage",
         "export type TaskSubtreeExecutionSummary",

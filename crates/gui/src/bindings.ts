@@ -641,6 +641,12 @@ async getRunExecutionsPage(run: string, before: string | null) : Promise<Result<
 async getStepEvidence(run: string, execution: string) : Promise<Result<StepEvidence, CommandError>> {
     return await localServerRpcResult("get_step_evidence", { run_id: run, execution_id: execution }) as Result<StepEvidence, CommandError>;
 },
+/**
+ * One version of an artifact as it was written, whatever replaced it.
+ */
+async getArtifactRevision(artifactId: string, revision: number) : Promise<Result<ArtifactRevision, CommandError>> {
+    return await localServerRpcResult("get_artifact_revision", { artifact_id: artifactId, revision }) as Result<ArtifactRevision, CommandError>;
+},
 async getRunArtifacts(run: string) : Promise<Result<RunArtifact[], CommandError>> {
     return await localServerRpcResult("get_run_artifacts", { run_id: run }) as Result<RunArtifact[], CommandError>;
 },
@@ -4363,6 +4369,14 @@ export type RoutingEvidence = { mode: string; config_version: number | null; mat
 context: JsonValue | null; session: JsonValue | null; handoff: JsonValue | null }
 export type RouteDestination = { kind: "step"; step_id: string } | { kind: "workflow"; workflow_id: string }
 export type ArtifactVersion = { artifact_id: string; revision: number; filename: string; written_at: string }
+/**
+ * The stored content of one artifact version. Later writes never change it.
+ */
+export type ArtifactRevision = { artifact_id: string; revision: number; filename: string; body: string; written_at: string;
+/**
+ * Absent when no execution is known to have written the version.
+ */
+producing_execution_id: string | null }
 /**
  * What the user can do now. The license is a separate condition.
  */
