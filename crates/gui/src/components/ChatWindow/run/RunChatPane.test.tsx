@@ -40,6 +40,7 @@ vi.mock("../../../hooks/useRunHistory", () => ({
     conversation && mocks.visits
       ? { status: "ready", staleReason: null, retry: vi.fn(), data: { visits: mocks.visits.map((id) => ({ execution: createMockStepExecution({ id }), childRuns: [] })) } }
       : { status: "loading" },
+  useStepEvidence: () => ({ status: "loading" }),
 }));
 vi.mock("../../../hooks/useGateChat", () => ({ resolveGateInChat: mocks.resolveGateInChat }));
 vi.mock("../../../bindings", async (importOriginal) => {

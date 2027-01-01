@@ -1,0 +1,113 @@
+# Rust Test Timing Inventory
+
+What each test that looked timing-sensitive needs, and how the suites behaved before any
+of them was changed. This is a snapshot of `dc2d1530`, taken on 2027-01-01. For how to
+write such tests, see [Timing in Rust tests](rust-test-timing.md).
+
+## Inventory
+
+[rust-test-timing-inventory.csv](rust-test-timing-inventory.csv) has one row for each of
+the 737 tests that the
+[audit](vtb://artifact/58c5f0e9-b4e7-4af0-9eb4-c3eff5308fd9) listed. The source path and
+test name together are the key.
+
+| Column | Meaning |
+|---|---|
+| `audit_line`, `line` | Line of the test in the audit and in `dc2d1530` |
+| `suite` | Package and target to pass to `forge test -p` |
+| `owner`, `related` | Ticket that handles the row, and another that touches it |
+| `direct_signal` | Timing code in the test itself |
+| `indirect_signal` | Timed helpers the test reaches, with the calls that lead there |
+| `rejected_leads` | Helpers the audit matched by name that the test does not reach |
+| `pattern`, `disposition`, `evidence` | What it is, what to do, and why |
+
+| Disposition | Rows | What to do |
+|---|---|---|
+| `migrate` | 114 | Replace the wait or assertion named in `evidence` |
+| `real-time-boundary` | 26 | Keep: it tests a real timeout, lock, device or service, or is a benchmark |
+| `already-safe` | 376 | Nothing: it waits for events, polls within a limit or controls its clock |
+| `false-positive` | 221 | Nothing: the signal is a timestamp, a setting or a wrong name match |
+
+All 737 tests still exist under the same name and path. Six moved to another line. The
+audit gave 444 of them only because of a helper name; 244 of its 953 helper matches were
+wrong, mostly other functions called `until`, `send` or `settle`.
+
+| Owner | Scope | Migrate | Boundary | Safe | False positive |
+|---|---|---|---|---|---|
+| VTB-2796 | `a_step_short_of_memory_starts_once_when_it_fits` | 1 | | | |
+| VTB-2797 | `an_unanswered_read_shows_nothing_and_stops_at_the_owner` | 1 | | | |
+| VTB-2798 | `a_tip_is_never_older_than_its_request` | 1 | | | |
+| VTB-2799 | `work_runs_in_discovered_checkouts` | 1 | | | |
+| VTB-2800 | `the_watcher_follows_commits_edits_and_worktrees` | 1 | | | |
+| VTB-2802 | Other daemon tests | 35 | 3 | 164 | 83 |
+| VTB-2803 | Harness | 28 | 4 | 77 | 29 |
+| VTB-2804 | Chat runtime | 36 | 3 | 28 | 6 |
+| VTB-2805 | All other crates | 10 | 16 | 107 | 103 |
+
+### Shared causes
+
+Fix the helper once instead of each test that uses it.
+
+| Helper | Tests to migrate | Problem | Signal to use |
+|---|---|---|---|
+| `tool_starts` in [worktree_delta/tests.rs](../crates/chat-runtime/src/worktree_delta/tests.rs) | 25 | Sleeps 100 ms for the baseline to be taken | The gate's `start_pending()` |
+| `written` in [stories.rs](../crates/daemon/src/reviews/tests/stories.rs) | 15 | Returns before the write has started | The announced story update |
+| `runtime_with_timeouts` in [codex/tests/mod.rs](../crates/harness/src/codex/tests/mod.rs) | 9 | 40 ms for each request to a real WebSocket, also those that must succeed | A short limit only for the request that must time out |
+| `exchange` in [questions.rs](../crates/harness/src/codex/tests/questions.rs) | 5 | Sleeps 20 ms for the question to be pending | The pending question |
+| `checked` in [prerequisites.rs](../crates/daemon/src/actors/project_supervisor/tests/prerequisites.rs) | 4 | Counts requests Sacrum received, not finished evaluations | The recorded evaluation |
+| `exercise_cancellation` in [recovery.rs](../crates/daemon/src/actors/project_supervisor/tests/recovery.rs) | 3 | Sleeps 50 ms before it stops the actor | `drain()` on the actor, which handles queued messages before it stops |
+| `assert_unknown_source_fails_with_provider_reason` in [claude/tests/runtime.rs](../crates/harness/src/claude/tests/runtime.rs) | 3 | Sleeps to choose which side acts first | A fixture that waits to be released |
+
+### Related tickets
+
+| Ticket | Relation |
+|---|---|
+| VTB-2215 | Three rows here. It also names `incoming_and_outgoing_calls_agree` in `crates/syntax/tests/intelligence_props.rs`, which the audit does not list. Keep that one there |
+| VTB-2572 | The review story tests. Same cause as `written` above, so fix both together |
+| VTB-2577 | Already fixed by `7e5ef470`; its row is `already-safe` |
+| VTB-2494 | Drop order of a daemon fixture in the acceptance crate. No row here |
+| VTB-2040, 2231, 2431, 2530, 2668 | TypeScript tests, outside this inventory |
+
+### How the rows were decided
+
+A script parsed each test and followed its calls to timed helpers within the crate's test
+code. Every directly timed test and every timed helper was then classified by hand.
+
+- Calls were matched by name and module, not by the compiler. A call made through a trait,
+  a macro or a closure can be missing.
+- `already-safe` means that no result depends on timing. It is not a stress result.
+- Only the audit's tests are covered. It can have missed others, as VTB-2215 shows.
+- Lines and counts are those of `dc2d1530`. Use the test name to find a row later.
+
+## First-attempt baseline
+
+These runs had no retries. Compare them with first attempts only.
+
+**Local**, `dc2d1530`, macOS with 18 CPUs, default threads, other builds running (load 5
+to 37): 3306 passed, 1 failed, 23 ignored in 7 min 54 s after a 1 min 52 s build.
+
+```bash
+forge test --locked --no-fail-fast --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance
+```
+
+`native_writes_rename_and_delete_invalidate_but_ignored_paths_do_not` in the chat runtime
+failed at `worktree_watch.rs:289` with `Elapsed`. It expects one notification for each
+operation, but the system can merge native events or send extra ones. That cause comes
+from reading the code; it was not reproduced. VTB-2804 owns the row.
+
+The library tests of `daemon-acceptance` and `gui-acceptance` ran separately: 17 and 8
+passed. Of the audited tests, 708 ran locally. 15 are ignored by default, and
+14 need Docker or Linux.
+
+**CI**, "Rust coverage" with 8 test threads. A run stops at the first package target that
+fails, so it says nothing about later ones.
+
+| Job | Commit | Attempt | Failed test |
+|---|---|---|---|
+| 164381418879 | `0d747650` | 1 | `a_step_short_of_memory_starts_once_when_it_fits` |
+| 164381422866 | `24f1e8f3` | 1 | `a_step_short_of_memory_starts_once_when_it_fits` |
+| 164383936762 | `7a2667ca` | 1 | `an_unanswered_read_shows_nothing_and_stops_at_the_owner` |
+| 164358336285 | `9644f0f9` | 1 | `work_runs_in_discovered_checkouts` |
+| 164365113840 | `9644f0f9` | 2 | `a_tip_is_never_older_than_its_request` |
+
+The last one is a second attempt. It shows a failure, not a first-attempt rate.

@@ -85,6 +85,13 @@ forge test --quiet -p vertebrae-core
 forge test --quiet -p vertebrae-cli
 ```
 
+### Waiting, time and cleanup
+
+[Timing in Rust tests](rust-test-timing.md) shows how to wait for events, cancel work,
+control Tokio time and end processes. The
+[timing inventory](rust-test-timing-inventory.md) lists the tests that still depend on
+timing, and who owns them.
+
 ### Executable fixtures
 
 Linux refuses to execute a file that any process has open for writing
