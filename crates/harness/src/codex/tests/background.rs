@@ -11,7 +11,7 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
-    sync::{Mutex, Notify, mpsc},
+    sync::{Mutex, Notify, mpsc, watch},
 };
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 use vertebrae_core::session::{
@@ -74,17 +74,21 @@ fn phase(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Answers requests and sends a fixture phase whenever the test pushes one.
+/// Answers requests and sends a fixture phase whenever the test pushes one. The
+/// receiver counts `turn/start` requests. From such a request on, the turn reads
+/// the notifications. Before it, the idle pump may still take them.
 async fn scripted_server() -> (
     String,
     mpsc::UnboundedSender<Vec<Value>>,
     Arc<Mutex<Vec<String>>>,
+    watch::Receiver<usize>,
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (script_tx, mut script_rx) = mpsc::unbounded_channel::<Vec<Value>>();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&requests);
+    let (turns_tx, turns_rx) = watch::channel(0);
 
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -110,6 +114,7 @@ async fn scripted_server() -> (
                         "thread/start" => json!({"thread": {"id": "root-thread"}}),
                         "turn/start" => {
                             turns += 1;
+                            turns_tx.send_replace(turns);
                             json!({"turn": {"id": format!("provider-turn-{turns}")}})
                         }
                         _ => json!({}),
@@ -121,7 +126,7 @@ async fn scripted_server() -> (
         }
     });
 
-    (format!("ws://{address}"), script_tx, requests)
+    (format!("ws://{address}"), script_tx, requests, turns_rx)
 }
 
 fn work_view(event: &HarnessEventV1) -> Option<Value> {
@@ -153,11 +158,14 @@ fn work_view(event: &HarnessEventV1) -> Option<Value> {
     Some(value)
 }
 
-fn turn_inputs(events: &[HarnessEventV1]) -> usize {
-    events
-        .iter()
-        .filter(|event| matches!(event.payload, HarnessEventPayloadV1::TurnInput(_)))
-        .count()
+async fn turn_requested(turns: &mut watch::Receiver<usize>, count: usize) {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        turns.wait_for(|requested| *requested >= count),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for turn/start {count}"))
+    .unwrap();
 }
 
 fn root_finished(events: &[HarnessEventV1], turn: &str) -> bool {
@@ -200,7 +208,7 @@ async fn start_session(url: String, sink: Arc<ObservedSink>) -> Arc<dyn SessionH
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn background_commands_stay_visible_after_the_reply_and_settle_later() {
     let expected: Value = serde_json::from_str(EXPECTED).unwrap();
-    let (url, script, _requests) = scripted_server().await;
+    let (url, script, _requests, mut turns) = scripted_server().await;
     let sink = Arc::new(ObservedSink::default());
     let session = start_session(url, sink.clone()).await;
     let session_id = session.session_id().clone();
@@ -208,8 +216,7 @@ async fn background_commands_stay_visible_after_the_reply_and_settle_later() {
     // Turn 1 backgrounds two commands, runs one in the foreground and
     // spawns a subagent, which is not background work.
     let first = session.send(turn("turn-1")).await.unwrap();
-    sink.until("turn-1 started", |events| turn_inputs(events) >= 1)
-        .await;
+    turn_requested(&mut turns, 1).await;
     script.send(phase("turn1")).unwrap();
 
     assert_eq!(
@@ -247,8 +254,7 @@ async fn background_commands_stay_visible_after_the_reply_and_settle_later() {
     // During turn 2 the other command fails, reported twice under its
     // original turn.
     let second = session.send(turn("turn-2")).await.unwrap();
-    sink.until("turn-2 started", |events| turn_inputs(events) >= 2)
-        .await;
+    turn_requested(&mut turns, 2).await;
     script.send(phase("turn2")).unwrap();
 
     assert_eq!(
@@ -334,13 +340,12 @@ fn assert_gui_golden(events: &[HarnessEventV1]) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closed_session_stops_the_idle_pump() {
-    let (url, script, requests) = scripted_server().await;
+    let (url, script, requests, mut turns) = scripted_server().await;
     let sink = Arc::new(ObservedSink::default());
     let session = start_session(url, sink.clone()).await;
 
     let first = session.send(turn("turn-1")).await.unwrap();
-    sink.until("turn-1 started", |events| turn_inputs(events) >= 1)
-        .await;
+    turn_requested(&mut turns, 1).await;
     script.send(phase("turn1")).unwrap();
     first.await_outcome().await.unwrap();
 

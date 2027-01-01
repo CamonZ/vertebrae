@@ -532,7 +532,7 @@ fn a_process_that_stops_reading_is_drained_on_the_cleanup_budget() {
         let executable = fake_executable(
             temp.path(),
             "claude",
-            "#!/bin/sh\nexec 0<&-\nprintf '%s' \"$$\" > \"$FIXTURE/pid\"\nwhile [ -d \"$FIXTURE\" ]; do sleep 0.01; done\n",
+            "#!/bin/sh\nexec 0<&-\nprintf '%s\\n' \"$$\" > \"$FIXTURE/pid\"\nwhile [ -d \"$FIXTURE\" ]; do sleep 0.01; done\n",
         )
         .unwrap();
         let mut config = ClaudeProviderConfig {
@@ -561,18 +561,12 @@ fn a_process_that_stops_reading_is_drained_on_the_cleanup_budget() {
         let pid_path = temp.path().join("pid");
         let found = {
             let path = pid_path.clone();
-            tokio::task::spawn_blocking(move || {
-                let started = std::time::Instant::now();
-                while !path.exists() && started.elapsed() < WALL_LIMIT {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                path.exists()
-            })
-            .await
-            .unwrap()
+            tokio::task::spawn_blocking(move || wait_for_lines(&path, 1))
+                .await
+                .unwrap()
         };
-        assert!(found);
-        let pid: u32 = fs::read_to_string(&pid_path).unwrap().parse().unwrap();
+        assert!(found, "the provider never wrote its pid");
+        let pid: u32 = fs::read_to_string(&pid_path).unwrap().trim().parse().unwrap();
         let mut clock = ManualClock::hold();
         let started = Instant::now();
         let request = SendTurnRequest {

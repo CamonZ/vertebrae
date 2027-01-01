@@ -26,13 +26,13 @@ use vertebrae_daemon::{
 };
 use vertebrae_harness::HarnessFactoryConfig;
 use vertebrae_installer::daemon_control::EnrollmentCheck;
-use vertebrae_installer::{DaemonRelease, release_identity};
+use vertebrae_installer::{DaemonRelease, release_identity, release_version};
 use vertebrae_project_registry::ProjectRegistry;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "vtb-daemon",
-    version,
+    version = release_version!(),
     about = "Vertebrae local application and workflow execution daemon"
 )]
 struct DaemonCli {
@@ -533,6 +533,6 @@ mod tests {
         assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
         let rendered = err.to_string();
         assert!(rendered.contains("vtb-daemon"));
-        assert!(rendered.contains(env!("CARGO_PKG_VERSION")));
+        assert!(rendered.contains(release_version!()));
     }
 }

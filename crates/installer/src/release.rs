@@ -32,17 +32,23 @@ pub struct ReleaseIdentity {
     pub build: String,
 }
 
-/// The [`ReleaseIdentity`] of the crate that expands this macro.
+/// The release version of the crate that expands this macro.
 ///
-/// Release builds set `UPDATE_VERSION` and `UPDATE_BUILD`. It is a macro so
+/// Release builds set `UPDATE_VERSION` and `UPDATE_BUILD`. These are macros so
 /// only the final binaries are rebuilt when they change.
+#[macro_export]
+macro_rules! release_version {
+    () => {
+        option_env!("UPDATE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    };
+}
+
+/// The [`ReleaseIdentity`] of the crate that expands this macro.
 #[macro_export]
 macro_rules! release_identity {
     () => {
         $crate::ReleaseIdentity {
-            version: option_env!("UPDATE_VERSION")
-                .unwrap_or(env!("CARGO_PKG_VERSION"))
-                .to_string(),
+            version: $crate::release_version!().to_string(),
             build: option_env!("UPDATE_BUILD").unwrap_or("dev").to_string(),
         }
     };

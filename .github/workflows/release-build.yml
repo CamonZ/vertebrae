@@ -61,6 +61,9 @@ jobs:
         with:
           targets: ${{ inputs.target }}
           components: llvm-tools-preview
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends build-essential cmake libclang-dev libssl-dev pkg-config zstd
       - name: Configure Forge
         id: build-tools
         env:
@@ -86,41 +89,39 @@ jobs:
             release-forge-v1-forge-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ inputs.target }}-rust1.99.1-release-${{ steps.build-tools.outputs.cache-inputs }}-
       - name: Install Forge and inspect restored store
         run: scripts/install-forge.sh
-      - name: Build uniquely identified component artifacts (once per target)
+      - name: Build the command line tools (once per target)
         id: components
-        env:
-          TARGET: ${{ inputs.target }}
         run: scripts/build-release-binaries.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: binaries-${{ inputs.target }}
-          path: release-assets/
-          retention-days: 7
+      # Only Desktop, which is macOS only, contains the GUI.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: runner.os == 'macOS'
         with:
           bun-version: 1.4.2
       - name: Restore Bun downloads
+        if: runner.os == 'macOS'
         id: bun-cache
         uses: actions/cache@v4
         with:
           path: ~/.bun/install/cache
           key: release-bun-1.4.2-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('crates/gui/bun.lock') }}
       - name: Install GUI dependencies
+        if: runner.os == 'macOS'
         run: |
           bun install --frozen-lockfile
         working-directory: crates/gui
       - name: Set GUI bundle version
+        if: runner.os == 'macOS'
         run: |
           bun ../../scripts/configure-gui-release.mjs src-tauri/tauri.conf.json
         working-directory: crates/gui
       - name: Fetch the pinned speech runtime
+        if: runner.os == 'macOS'
         run: |
           folder=$(scripts/fetch-sherpa-onnx.sh "$TARGET" "$RUNNER_TEMP/sherpa-onnx")
           echo "SHERPA_ONNX_ARCHIVE_DIR=$folder" >> "$GITHUB_ENV"
       - name: Build GUI bundle (macOS)
+        if: runner.os == 'macOS'
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -143,14 +144,22 @@ jobs:
           trap 'rm -f "$key_path"' EXIT
           export APPLE_API_KEY_PATH="$key_path"
 
-          bun run --bun tauri:build --target "$TARGET"
+          # The local config turns off the archive for the in-app updater, which no release publishes.
+          bun run --bun tauri:build --target "$TARGET" --bundles app,dmg --config src-tauri/tauri.local.conf.json
           bash ../../scripts/check-macos-gui-links.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app/Contents/MacOS/gui"
           bash ../../scripts/check-macos-microphone.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app"
         working-directory: crates/gui
+      - name: Package and check the installation bundles
+        run: |
+          scripts/package-release-bundles.sh
+          for bundle in release-bundles/vertebrae-*; do
+            scripts/check-release-bundle.sh "$bundle" "$TARGET" "$UPDATE_VERSION"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: gui-${{ inputs.target }}
-          path: target/${{ inputs.target }}/release/bundle/
+          name: bundles-${{ inputs.target }}
+          path: release-bundles/
+          if-no-files-found: error
           retention-days: 7
 
       - name: Record cache and build evidence

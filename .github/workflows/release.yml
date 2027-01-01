@@ -1,4 +1,4 @@
-name: Publish component updates
+name: Publish release bundles
 
 on:
   push:
@@ -74,19 +74,26 @@ jobs:
       - name: Read current master channel version
         id: current_master
         run: |
-          # Only a missing pointer means that no master release exists yet. Any
-          # other failure must not restart the build counter.
-          pointer="$(mktemp)"
-          status="$(curl --location --silent --show-error --retry 2 --output "$pointer" --write-out '%{http_code}' \
-            "https://github.com/${{ github.repository }}/releases/download/channel-master/latest-v3-aarch64-apple-darwin.json")"
-          case "$status" in
-            200) current_version="$(jq -er '.components.gui.version' "$pointer")" ;;
-            404) current_version="" ;;
-            *)
-              echo "::error::Could not read the master channel version (HTTP $status)"
-              exit 1
-              ;;
-          esac
+          # Only missing manifests mean that no master release exists yet. Any
+          # other failure must not restart the build counter. The v3 pointer
+          # continues the count in the first release of bundles.
+          manifest="$(mktemp)"
+          current_version=""
+          for name in bundles-v1 latest-v3-aarch64-apple-darwin; do
+            status="$(curl --location --silent --show-error --retry 2 --output "$manifest" --write-out '%{http_code}' \
+              "https://github.com/${{ github.repository }}/releases/download/channel-master/$name.json")"
+            case "$status" in
+              200)
+                current_version="$(jq -er '.version // .components.gui.version' "$manifest")"
+                break
+                ;;
+              404) ;;
+              *)
+                echo "::error::Could not read the master channel version (HTTP $status)"
+                exit 1
+                ;;
+            esac
+          done
           printf 'version=%s\n' "$current_version" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -114,23 +121,24 @@ jobs:
       cache_epoch: ${{ inputs.cache_epoch || 'warm' }}
     secrets: inherit
 
-  check-macos-scorer:
-    needs: macos-build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: gui-aarch64-apple-darwin
-          path: gui
-      - name: Check that the signed macOS update bundles the scorer
-        run: |
-          set -euo pipefail
-          for archive in gui/macos/*.app.tar.gz; do
-            tar -tzf "$archive" | grep -E '(^|/)Contents/MacOS/vtb-scorer$'
-          done
+  linux-build:
+    needs: metadata
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      os: ubuntu-24.04
+      target: x86_64-unknown-linux-gnu
+      channel: ${{ needs.metadata.outputs.channel }}
+      channel_tag: ${{ needs.metadata.outputs.channel_tag }}
+      version: ${{ needs.metadata.outputs.version }}
+      build: ${{ needs.metadata.outputs.build }}
+      source_sha: ${{ needs.metadata.outputs.source_sha }}
+      cache_epoch: ${{ inputs.cache_epoch || 'warm' }}
+    secrets: inherit
 
   publish:
-    needs: [metadata, macos-build]
+    needs: [metadata, macos-build, linux-build]
     runs-on: ubuntu-latest
     environment:
       name: ${{ needs.metadata.outputs.channel }}
@@ -147,15 +155,17 @@ jobs:
           ref: ${{ needs.metadata.outputs.source_sha }}
       - uses: actions/download-artifact@v4
         with:
-          path: release-input
+          pattern: bundles-*
+          path: release-bundles
+          merge-multiple: true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2
-      - name: Check release manifest compatibility
+      - name: Check the release publisher
         run: >-
           bun test --timeout 30000 scripts/publish-release-assets.test.mjs
           scripts/configure-gui-release.test.mjs scripts/release-workflow.test.mjs
-      - name: Sign artifacts and publish channel metadata
+      - name: Sign and publish the release bundles
         env:
           GH_TOKEN: ${{ github.token }}
           VTB_UPDATE_PRIVATE_KEY: ${{ secrets.VTB_UPDATE_PRIVATE_KEY }}

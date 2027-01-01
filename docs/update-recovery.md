@@ -16,8 +16,9 @@ update_machine,daemon_probe}.rs`; the model and its evidence are in
 {"document":1,"version":"1.2.3","build":"abc","readiness_probe":1,"chat_protocol":3,"storage_schema":12}
 ```
 
-The release build runs the built daemon to produce it and publishes it as the
-signed `daemon-release` component of the manifest. The updater refuses a
+The release build runs the built daemon to produce it. Component releases
+publish it as the signed `daemon-release` component of the v3 manifest, and
+[bundle releases](releases.md) as `daemon` in theirs. The updater refuses a v3
 manifest without it, or one that names another version or build, and keeps it in
 the update journal as `target`.
 
@@ -66,31 +67,31 @@ Chats are kept in all of these.
 
 ## Pointers and older clients
 
-Updaters read `gui-latest-v3.json` and `latest-v3-<target>.json`. Every release
-publishes this pair, so skipping releases changes nothing for them. A publish to
-the rolling master channel then removes every file that the release did not
-publish. If that cleanup stops halfway, the next publish finishes it.
+Updaters read `gui-latest-v3.json` and `latest-v3-<target>.json`. Releases are
+now [complete bundles](releases.md), which these updaters cannot install, so the
+pair and its files stay on the last component release. A publish to the rolling
+master channel removes every other file that it did not publish. If that cleanup
+stops halfway, the next publish finishes it.
 
-Until a channel publishes its first release, the app shows it as unavailable.
+A channel that never had a component release is shown as unavailable in the app.
 
 Updaters from before the `v3` pointers read the unversioned and `v2` ones, which
 are no longer published. These apps find no update and cannot be fixed remotely.
 Their user installs the current app by hand once:
 
-1. Download `vertebrae-gui-darwin-aarch64-<version>-<build>.app.tar.gz` from the
+1. Download `vertebrae-desktop-<version>-<build>-aarch64-apple-darwin.dmg` from the
    [master channel release](https://github.com/CamonZ/vertebrae/releases/tag/channel-master).
-2. Quit Vertebrae, unpack the archive and replace the installed app with it.
+2. Quit Vertebrae, open the image and replace the installed app with the one in it.
 3. Open the app. It replaces the command line tools and daemon that the old app
    managed, and the new daemon migrates the chat store.
 
-Later updates work in the app again. Do not reopen the old app afterwards: it
-cannot use the migrated store.
+Do not reopen the old app afterwards: it cannot use the migrated store.
 
 ## Trusted signing keys
 
-The updater accepts a component manifest only when one of the Ed25519 keys in
-`TRUSTED_MANIFEST_KEYS` (`crates/installer/src/manifest.rs`) signed it. The key
-inside the manifest only selects one of them. Both channels sign with the same
+A reader accepts a component manifest or `bundles-v1.json` only when one of the
+Ed25519 keys in `TRUSTED_MANIFEST_KEYS` (`crates/installer/src/manifest.rs`)
+signed it. The key inside the manifest only selects one of them. Both channels sign with the same
 key: the `VTB_UPDATE_PRIVATE_KEY` secret and `VTB_UPDATE_PUBLIC_KEY` variable of
 the `master` and `release` GitHub environments. The app bundle has a separate
 Tauri key, which this section does not cover.
@@ -103,8 +104,8 @@ with a key that app does not have, it refuses every update. To rotate:
 2. Publish that release on both channels, signed with the old key. It is the
    bridge: every app that installs it trusts both keys.
 3. Before the first release signed with the new key, move the updater and the
-   publisher to a new pointer version. In the same change, make the publisher
-   keep the `v3` pointers on the bridge together with the files they name, which
+   publisher to a new manifest name. In the same change, make the publisher
+   keep the old manifest on the bridge together with the files it names, which
    its cleanup would otherwise remove. An app that skipped the bridge then
    installs it first. Without this step such an app needs a manual install.
 4. Replace the secret and the variable in both environments together. The

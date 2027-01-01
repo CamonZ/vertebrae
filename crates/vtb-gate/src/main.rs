@@ -3,6 +3,11 @@ use serde_json::{json, Value};
 use tokio::io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const TOOL_NAME: &str = "permission_prompt";
+/// Release builds set `UPDATE_VERSION`, as for the other bundled tools.
+const VERSION: &str = match option_env!("UPDATE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -37,6 +42,14 @@ struct PermissionSocketRequest {
 
 #[tokio::main]
 async fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("vtb-gate {VERSION}");
+        return;
+    }
+
     if let Err(err) = run().await {
         eprintln!("vtb-gate: {err}");
     }
@@ -78,7 +91,7 @@ async fn handle_request(request: &JsonRpcRequest) -> Value {
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "vtb-gate", "version": env!("CARGO_PKG_VERSION") }
+                "serverInfo": { "name": "vtb-gate", "version": VERSION }
             }
         }),
         "tools/list" => json!({
