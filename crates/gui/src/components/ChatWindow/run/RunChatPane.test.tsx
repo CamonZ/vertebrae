@@ -2,6 +2,8 @@ import { MemoryRouter } from "react-router-dom";
 import { EMPTY_WORKSPACE, isRunPane } from "../../../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { StepEvidence } from "../../../bindings";
+import type { HistoryRead } from "../../../hooks/useRunHistory";
 import { startPaneFocus } from "../../../panes/paneFocus";
 import { placeElement, simulateLayout } from "../../../test/paneDesk";
 import { createMockStepExecution, createMockTask, createMockTaskRun, testProjectScope } from "../../../test/test-utils";
@@ -40,7 +42,7 @@ vi.mock("../../../hooks/useRunHistory", () => ({
     conversation && mocks.visits
       ? { status: "ready", staleReason: null, retry: vi.fn(), data: { visits: mocks.visits.map((id) => ({ execution: createMockStepExecution({ id }), childRuns: [] })) } }
       : { status: "loading" },
-  useStepEvidence: () => ({ status: "loading" }),
+  useStepEvidence: (): HistoryRead<StepEvidence> => ({ status: "loading" }),
 }));
 vi.mock("../../../hooks/useGateChat", () => ({ resolveGateInChat: mocks.resolveGateInChat }));
 vi.mock("../../../bindings", async (importOriginal) => {
