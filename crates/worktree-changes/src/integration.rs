@@ -81,21 +81,44 @@ pub fn relation(root: &Path, tip: &str) -> Result<(String, Relation), GitError> 
     let repo = git::repository(root)?;
     let head =
         git::head_id(&repo)?.ok_or_else(|| GitError::Failed("there is no commit yet".into()))?;
-    let (ahead, behind) =
-        repo.graph_ahead_behind(git2::Oid::from_str(&head)?, git2::Oid::from_str(tip)?)?;
-
-    let relation = match (ahead, behind) {
-        (0, 0) => Relation::Fresh,
-        (ahead, 0) => Relation::Ahead { ahead },
-        (0, behind) => Relation::Behind { behind },
-        // The commits that connect the two may be the ones left out.
-        _ if repo.is_shallow() => {
-            return Err(GitError::Failed("the history here is incomplete".into()));
-        }
-        (ahead, behind) => Relation::Diverged { ahead, behind },
-    };
+    let relation = relate(
+        &repo,
+        git2::Oid::from_str(&head)?,
+        git2::Oid::from_str(tip)?,
+    )?;
 
     Ok((head, relation))
+}
+
+/// How `commit`, which another checkout is at, relates to `tip`. `None` when
+/// the repository at `root` does not have it.
+pub fn relation_of(root: &Path, commit: &str, tip: &str) -> Result<Option<Relation>, GitError> {
+    if !has_commit(root, commit)? {
+        return Ok(None);
+    }
+
+    let repo = git::repository(root)?;
+    relate(
+        &repo,
+        git2::Oid::from_str(commit)?,
+        git2::Oid::from_str(tip)?,
+    )
+    .map(Some)
+}
+
+fn relate(
+    repo: &git2::Repository,
+    commit: git2::Oid,
+    tip: git2::Oid,
+) -> Result<Relation, GitError> {
+    match repo.graph_ahead_behind(commit, tip)? {
+        (0, 0) => Ok(Relation::Fresh),
+        (ahead, 0) => Ok(Relation::Ahead { ahead }),
+        (0, behind) => Ok(Relation::Behind { behind }),
+        // The commits that connect the two may be the ones left out.
+        _ if repo.is_shallow() => Err(GitError::Failed("the history here is incomplete".into())),
+        (ahead, behind) => Ok(Relation::Diverged { ahead, behind }),
+    }
 }
 
 /// Whether the commit `id` is in the repository at `root`.

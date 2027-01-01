@@ -4,6 +4,7 @@ import type {
   DaemonErrorKind,
   EnrolledLocation,
   ProjectLocations,
+  ReportedRevision,
 } from "../bindings";
 import type { BadgeIntent } from "../components/atoms/Badge";
 import { daemonActionErrorMessage, isAmbiguousDaemonError } from "./errors";
@@ -13,6 +14,8 @@ export interface ProjectHere {
   name: string;
   /** Null when the project is not enabled at this location. */
   state: Availability | null;
+  /** The commit this location reported last, if any. */
+  reported: ReportedRevision | null;
   /** Names of the other locations where the project is enabled. */
   elsewhere: string[];
 }
@@ -67,16 +70,20 @@ export function projectsAt(
   );
 
   return known.projects
-    .map((project) => ({
-      id: project.id,
-      name: project.name,
-      state:
-        project.locations.find((entry) => entry.location_id === locationId)
-          ?.state ?? null,
-      elsewhere: project.locations
-        .filter((entry) => entry.location_id !== locationId)
-        .map((entry) => names.get(entry.location_id) ?? entry.location_id),
-    }))
+    .map((project) => {
+      const here = project.locations.find(
+        (entry) => entry.location_id === locationId
+      );
+      return {
+        id: project.id,
+        name: project.name,
+        state: here?.state ?? null,
+        reported: here?.reported ?? null,
+        elsewhere: project.locations
+          .filter((entry) => entry.location_id !== locationId)
+          .map((entry) => names.get(entry.location_id) ?? entry.location_id),
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 

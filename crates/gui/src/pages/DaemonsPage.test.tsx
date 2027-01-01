@@ -25,6 +25,7 @@ vi.mock("../hooks/useDaemonDetail", () => ({
   useDaemonDetail: (...a: unknown[]): unknown => m.detail(...a),
   useDaemonEnrollmentMetadata: (): unknown => m.enrollment(),
 }));
+vi.mock("../hooks/useRevisionFreshness", () => ({ useRevisionFreshness: () => () => null }));
 vi.mock("../hooks/useProjectLocations", () => ({
   useProjectLocations: (): unknown => m.projectLocations(),
   useSetProjectLocation: () => ({ isPending: false, error: null, mutate: vi.fn() }),
@@ -51,7 +52,7 @@ const mkDetail = (data: Daemon | null) => ({
 
 const mkProjectLocations = () => {
   const locations: ProjectLocations["locations"] = [{ id: "here", daemon_id: active.id, name: active.id }];
-  const at = (state: Availability) => [{ location_id: "here", state }];
+  const at = (state: Availability) => [{ location_id: "here", state, reported: null }];
   const projects: ProjectLocations["projects"] = [
     { id: "p1", name: "Alpha", slug: "alpha", locations: at("ready") },
     { id: "p2", name: "Beta", slug: "beta", locations: at("failed") },

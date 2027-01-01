@@ -7,6 +7,9 @@ import type {
   Daemon,
   DaemonCommandError,
   ProjectLocations,
+  ProjectRevisions,
+  ReportedRevision,
+  TargetObservation,
 } from "../../bindings";
 import { useProjectLocations } from "../../hooks/useProjectLocations";
 import { queryClient, queryKeys } from "../../query";
@@ -21,6 +24,8 @@ type Answer = { status: "ok"; data: unknown } | { status: "error"; error: Daemon
 /** Sacrum: the state of every enabled `project@location`. */
 const sacrum = vi.hoisted(() => ({
   enabled: new Map<string, string>(),
+  reported: new Map<string, ReportedRevision>(),
+  compare: vi.fn<(projects: ProjectRevisions[]) => Promise<Answer>>(),
   listError: null as DaemonCommandError | null,
   set: vi.fn<(...args: [string, string, string, boolean]) => Promise<Answer>>(),
 }));
@@ -35,7 +40,8 @@ const list = (): Answer => {
       slug: id,
       locations: LOCATIONS.flatMap((location_id) => {
         const state = sacrum.enabled.get(`${id}@${location_id}`);
-        return state ? [{ location_id, state: state as Availability }] : [];
+        const reported = sacrum.reported.get(`${id}@${location_id}`) ?? null;
+        return state ? [{ location_id, state: state as Availability, reported }] : [];
       }),
     })),
   };
@@ -53,6 +59,7 @@ vi.mock("../../bindings", () => ({
   commands: {
     getSacrumConnectionIdentity: () => Promise.resolve({ status: "ok", data: "identity-a" }),
     listProjectLocations: () => Promise.resolve(list()),
+    compareRevisions: (projects: ProjectRevisions[]) => sacrum.compare(projects),
     setProjectLocation: (...args: [string, string, string, boolean]) => sacrum.set(...args),
   },
 }));
@@ -96,6 +103,8 @@ describe("DaemonProjects", () => {
   beforeEach(() => {
     queryClient.clear();
     sacrum.listError = null;
+    sacrum.reported.clear();
+    sacrum.compare.mockReset();
     sacrum.set.mockReset().mockImplementation(accept);
     sacrum.enabled = new Map([
       ["alpha@studio", "ready"],
@@ -178,6 +187,52 @@ describe("DaemonProjects", () => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.daemons.projectLocations(CONNECTION) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Sacrum could not be reached. Showing the last known state.");
+    expect(row("alpha", "studio").getByText("Ready")).toBeInTheDocument();
+  });
+
+  it("shows how current each reported commit is, whatever the location's state", async () => {
+    const [behind, equal, target] = ["a", "b", "c"].map((digit) => digit.repeat(40)) as [string, string, string];
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    sacrum.enabled.set("beta@studio", "provisioning");
+    sacrum.reported = new Map([
+      ["alpha@studio", { revision: behind, at: minutesAgo(2) }],
+      ["alpha@attic", { revision: equal, at: minutesAgo(30) }],
+      ["beta@studio", { revision: equal, at: minutesAgo(7) }],
+    ]);
+    const fetched: TargetObservation = {
+      state: "fetched", branch: "main", revision: target, fetched_at: minutesAgo(1),
+      compared: [
+        { revision: behind, relation: { kind: "behind", behind: 3 } },
+        { revision: equal, relation: { kind: "equal" } },
+      ],
+    };
+    sacrum.compare.mockImplementation((projects) => Promise.resolve({
+      status: "ok",
+      data: projects.map(({ project_id }) => ({
+        project_id,
+        target: project_id === "alpha" ? fetched : { state: "unknown", reason: "no_checkout" },
+      })),
+    }));
+    show();
+
+    expect(await screen.findByText("3 commits behind main")).toBeInTheDocument();
+    expect(row("alpha", "studio").getByRole("status")).toHaveTextContent("Ready");
+    expect(row("alpha", "studio").getByText("aaaaaaaaaa").parentElement).toHaveTextContent("aaaaaaaaaa reported 2m ago");
+    expect(row("alpha", "studio").getByText("cccccccccc").parentElement).toHaveTextContent("cccccccccc on main, fetched 1m ago");
+
+    expect(row("alpha", "attic").getByText("Last known commit: Up to date with main")).toBeInTheDocument();
+    expect(row("alpha", "attic").getByRole("status")).toHaveTextContent("Offline");
+    expect(row("beta", "studio").getByText(/this machine has no checkout/)).toBeInTheDocument();
+    expect(row("beta", "studio").getByRole("status")).toHaveTextContent("Provisioning");
+    expect(row("gamma", "studio").queryByText(/Freshness|Comparing/)).not.toBeInTheDocument();
+  });
+
+  it("does not keep a comparison that can no longer be read", async () => {
+    sacrum.reported.set("alpha@studio", { revision: "a".repeat(40), at: new Date().toISOString() });
+    sacrum.compare.mockResolvedValue({ status: "error", error: { code: "unavailable", message: "gone" } });
+    show([daemon("studio")]);
+
+    expect(await screen.findByText(/the daemon on this machine did not answer/)).toBeInTheDocument();
     expect(row("alpha", "studio").getByText("Ready")).toBeInTheDocument();
   });
 

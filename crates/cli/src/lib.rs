@@ -6,6 +6,7 @@
 pub mod cli_args;
 pub mod commands;
 pub mod error;
+mod local_daemon;
 pub mod output;
 
 pub use cli_args::CliArgs;

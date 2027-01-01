@@ -25,6 +25,7 @@ sha2 = "0.10"
 rand = "0.9"
 uuid = { version = "1", features = ["v7"] }
 vertebrae-core = { path = "../core" }
+vertebrae-installer = { path = "../installer" }
 vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
 vertebrae-skills-assets = { path = "../skills-assets" }

@@ -49,9 +49,10 @@ use vertebrae_chat_runtime::{
 };
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CodeRef, Notification, NotificationId, NotificationPage,
-    Priority, ProjectId, Section, SectionType, SessionDirective, SessionLog, Step, StepExecution,
-    StepHarness, StepId, StepType, Task, TaskId, TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage,
-    TaskRunTrace, TaskSubtreeExecutionSummary, Workflow, WorkflowId,
+    Priority, ProjectFreshness, ProjectId, ProjectRevisions, Section, SectionType,
+    SessionDirective, SessionLog, Step, StepExecution, StepHarness, StepId, StepType, Task, TaskId,
+    TaskRun, TaskRunHistoryCursor, TaskRunHistoryPage, TaskRunTrace, TaskSubtreeExecutionSummary,
+    Workflow, WorkflowId,
     execution_service::{RunArtifact, RunLogPage},
     run_history::{RunExecutionsPage, RunTreePage, StepEvidence},
     service::TaskLevel,
@@ -1134,6 +1135,11 @@ pub enum LocalServerRequest {
     ListProjectLocations {
         connection_id: String,
     },
+    /// Compare commits that locations reported with the integration branch, as
+    /// this machine's checkouts of the projects know it.
+    CompareRevisions {
+        projects: Vec<ProjectRevisions>,
+    },
     SetProjectLocation {
         connection_id: String,
         project_id: ProjectId,
@@ -1693,6 +1699,7 @@ pub enum LocalServerResult {
     DaemonMutation(DaemonMutationResultDto),
     DaemonBootstrap(DaemonBootstrapResultDto),
     ProjectLocations(ProjectLocationsSnapshotDto),
+    ProjectFreshness(Vec<ProjectFreshness>),
     ProjectLocationMutation(ProjectLocationMutationResultDto),
     TaskPlacements(TaskPlacementsSnapshotDto),
     TaskPlacementResults(TaskPlacementResultsDto),

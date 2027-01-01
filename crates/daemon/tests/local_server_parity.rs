@@ -1560,7 +1560,7 @@ async fn project_locations_are_listed_and_changed_on_the_expected_connection_onl
             }],
             "projects": [{
                 "id": PROJECT, "name": "Alpha", "slug": "alpha",
-                "locations": [{ "location_id": LOCATION, "state": "failed" }],
+                "locations": [{ "location_id": LOCATION, "state": "failed", "reported": null }],
             }],
         })
     );
@@ -1901,6 +1901,8 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type ProjectLocationsSnapshotDto",
         "export type ProjectLocationMutationResultDto",
         "export type Availability",
+        "export type ProjectFreshness",
+        "export type TargetObservation",
         "export type TaskPlacementsSnapshotDto",
         "export type TaskPlacementResultsDto",
         "export type RemoteWorkspaceSnapshotDto",

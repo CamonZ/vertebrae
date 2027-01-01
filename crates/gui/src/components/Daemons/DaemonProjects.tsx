@@ -1,4 +1,10 @@
-import type { Daemon, EnrolledLocation, ProjectLocations } from "../../bindings";
+import type {
+  Daemon,
+  EnrolledLocation,
+  ProjectLocations,
+  ReportedRevision,
+  TargetObservation,
+} from "../../bindings";
 import { daemonErrorKind } from "../../daemons/errors";
 import {
   AVAILABILITY,
@@ -7,19 +13,92 @@ import {
   projectsAt,
   type ProjectHere,
 } from "../../daemons/projectLocations";
+import {
+  describeFreshness,
+  reportedRevisions,
+  shortRevision,
+} from "../../daemons/revisionFreshness";
 import type { DaemonReadResult } from "../../daemons/useDaemonQuery";
 import { useSetProjectLocation } from "../../hooks/useProjectLocations";
+import { useRevisionFreshness } from "../../hooks/useRevisionFreshness";
+import { useNow } from "../../hooks/useWorktreePr";
 import { errorMessage } from "../../query";
+import { formatAgo } from "../../utils/formatRelative";
 import { Badge } from "../atoms/Badge";
 import { Button } from "../atoms/Button";
 import { Toggle } from "../Toggle";
 
+const AGE_REFRESH_MS = 15_000;
+
+function Commit({
+  revision,
+  label,
+  at,
+  now,
+}: {
+  revision: string;
+  label: string;
+  at: string;
+  now: number;
+}) {
+  return (
+    <span>
+      <code title={revision}>{shortRevision(revision)}</code> {label}{" "}
+      <time dateTime={at} title={new Date(at).toLocaleString()}>
+        {formatAgo(at, new Date(now))}
+      </time>
+    </span>
+  );
+}
+
+/** How current the commit is, whether or not the location is ready. */
+function Freshness({
+  reported,
+  isOffline,
+  target,
+  now,
+}: {
+  reported: ReportedRevision;
+  isOffline: boolean;
+  target: TargetObservation | null;
+  now: number;
+}) {
+  return (
+    <div className="daemon-project-note daemon-project-freshness">
+      <p>
+        {isOffline && "Last known commit: "}
+        {describeFreshness(target, reported.revision)}
+      </p>
+      <p className="daemon-project-commits">
+        <Commit
+          revision={reported.revision}
+          label="reported"
+          at={reported.at}
+          now={now}
+        />
+        {target?.state === "fetched" && (
+          <Commit
+            revision={target.revision}
+            label={`on ${target.branch}, fetched`}
+            at={target.fetched_at}
+            now={now}
+          />
+        )}
+      </p>
+    </div>
+  );
+}
+
 function ProjectRow({
   project,
+  target,
+  now,
   location,
   connectionId,
 }: {
   project: ProjectHere;
+  target: TargetObservation | null;
+  now: number;
   location: EnrolledLocation;
   connectionId: string;
 }) {
@@ -53,6 +132,14 @@ function ProjectRow({
           if (!change.isPending) change.mutate(enabled);
         }}
       />
+      {project.reported && (
+        <Freshness
+          reported={project.reported}
+          isOffline={project.state === "offline"}
+          target={target}
+          now={now}
+        />
+      )}
       {notes.length > 0 && (
         <p className="daemon-project-note">{notes.join(" ")}</p>
       )}
@@ -78,6 +165,13 @@ function ProjectList({
   connectionId: string;
 }) {
   const location = locationOfDaemon(known, daemonId);
+  const projects = location ? projectsAt(known, location.id) : [];
+  const targetOf = useRevisionFreshness(
+    connectionId,
+    reportedRevisions(projects)
+  );
+  const now = useNow(AGE_REFRESH_MS);
+
   if (!location) {
     return (
       <p className="daemon-projects-hint">
@@ -95,10 +189,12 @@ function ProjectList({
   return (
     <>
       <ul className="daemon-project-list">
-        {projectsAt(known, location.id).map((project) => (
+        {projects.map((project) => (
           <ProjectRow
             key={`${location.id}/${project.id}`}
             project={project}
+            target={targetOf(project.id)}
+            now={now}
             location={location}
             connectionId={connectionId}
           />

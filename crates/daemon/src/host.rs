@@ -35,6 +35,7 @@ use crate::reviews::{
     ask_through, find_through,
 };
 
+use crate::integration::IntegrationBranches;
 use crate::workspace_reads::WorkspaceReader;
 
 /// Tagged state machine for the enrollment-gated `WorkflowHost` peer.
@@ -184,6 +185,7 @@ pub struct LocalHost {
     manager: Arc<LocalChatSessionManager>,
     client: InProcessChatRuntimeClient,
     store: Option<LocalChatStore>,
+    integration: Arc<IntegrationBranches>,
     /// Set once the whole daemon serves local clients.
     ready: Arc<OnceLock<ReleaseIdentity>>,
     #[cfg(unix)]
@@ -294,6 +296,7 @@ impl LocalHost {
             manager,
             client,
             store: None,
+            integration: Arc::default(),
             ready: Arc::new(OnceLock::new()),
             #[cfg(unix)]
             ancestry_guard: ProcessAncestryGuard::new(),
@@ -316,6 +319,11 @@ impl LocalHost {
         let store = self.store.clone()?;
         let annotations = self.manager.annotation_store()?.clone();
         Some(Arc::new(WorkspaceReader::new(store, annotations)))
+    }
+
+    /// The integration branches that all of this daemon fetches through.
+    pub fn integration(&self) -> &Arc<IntegrationBranches> {
+        &self.integration
     }
 
     pub fn subscribe_reviews(&self) -> broadcast::Receiver<BranchReviewChanged> {

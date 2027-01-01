@@ -217,6 +217,20 @@
   font-size: var(--text-secondary);
   color: var(--fg-mute);
 }
+.daemon-project-freshness {
+  overflow-wrap: anywhere;
+}
+.daemon-project-freshness p:first-child {
+  color: var(--fg);
+}
+.daemon-project-commits {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s-3);
+}
+.daemon-project-commits code {
+  font-family: var(--font-mono);
+}
 .daemon-project-error {
   color: var(--err);
 }
