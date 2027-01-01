@@ -143,6 +143,16 @@ the actor without waiting. It leaves out crashes and lost updates to Sacrum.
 `project_supervisor/tests/checkouts.rs` checks the real actor over generated histories,
 including where each step ran and that its result was delivered once.
 
+[DaemonReplies.tla](../crates/daemon/model/DaemonReplies.tla) models one daemon that joins
+and asks for its projects over three connections, two messages after each join, while any
+reply ever sent, or a copy for another daemon, can arrive at any time and again.
+`scripts/check-daemon-replies-tla.sh`, part of the tla profile, checks that the daemon acts
+only on a reply for itself, to the request it waits for, while connected. Its negative
+controls skip the daemon check, act on replies while reconnecting, and number messages from
+one again on each connection. It leaves out the contents of replies and workspace reads.
+`project_locations.rs` in the daemon tests sends such replies to a real daemon, and
+`daemon_supervisor/tests.rs` checks every combination of topic, phase and reference.
+
 [IntegrationFetch.tla](../crates/daemon/model/IntegrationFetch.tla) models three callers
 that need the integration branch of one repository, while its remote moves through three
 tips and can fail at any time. `scripts/check-integration-fetch-tla.sh`, part of the tla

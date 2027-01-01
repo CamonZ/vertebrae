@@ -187,6 +187,7 @@ run_formal() {
   bash scripts/check-spawn-busy-tla.sh
   bash scripts/check-account-switch-tla.sh
   bash scripts/check-project-checkout-tla.sh
+  bash scripts/check-daemon-replies-tla.sh
   bash scripts/check-integration-fetch-tla.sh
   bash scripts/check-local-server-tla.sh
   bash scripts/check-stream-cursor-tla.sh
@@ -224,6 +225,7 @@ case "$mode" in
     bash scripts/check-spawn-busy-tla.sh
     bash scripts/check-account-switch-tla.sh
     bash scripts/check-project-checkout-tla.sh
+    bash scripts/check-daemon-replies-tla.sh
     bash scripts/check-integration-fetch-tla.sh
     bash scripts/check-local-server-tla.sh
     bash scripts/check-stream-cursor-tla.sh

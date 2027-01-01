@@ -24,8 +24,8 @@ use crate::host::WorkflowHostEvent;
 use crate::integration::Freshness;
 pub use crate::phoenix::ChannelAction;
 use crate::phoenix::{
-    ChannelRecovery, PhoenixError, PhoenixMessage, PhoenixSocket,
-    classify_channel_message_with_join_ref, daemon_join_recovery, reenrollment_reason_for,
+    ChannelRecovery, PhoenixError, PhoenixMessage, PhoenixSocket, classify_channel_message,
+    daemon_join_recovery, reenrollment_reason_for,
 };
 use crate::renewal::{
     CredentialRenewer, CredentialStatus, ReenrollmentReason, ReenrollmentSignal, RenewalOutcome,
@@ -47,14 +47,6 @@ use projects::{
 use reads::{PendingReads, begin_read, cancel_read, confirm_read, finish_read};
 
 const PROJECT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
-
-#[cfg(test)]
-fn classify_channel_message<V>(
-    msg: &PhoenixMessage,
-    known_projects: &HashMap<String, V>,
-) -> ChannelAction {
-    classify_channel_message_with_join_ref(msg, known_projects, None, None)
-}
 
 // ---------------------------------------------------------------------------
 // Pure, zero-I/O daemon supervisor state machine
@@ -87,15 +79,6 @@ impl DaemonModel {
             reconnect_delay: INITIAL_RECONNECT_DELAY,
             renewal_in_flight: false,
             telemetry_active: false,
-        }
-    }
-
-    pub(crate) fn join_ref(&self) -> Option<&str> {
-        match &self.phase {
-            ConnectionPhase::Joining { join_ref } => Some(join_ref.as_str()),
-            ConnectionPhase::Connected
-            | ConnectionPhase::Reconnecting
-            | ConnectionPhase::ShuttingDown => None,
         }
     }
 }
@@ -817,20 +800,11 @@ impl DaemonSupervisor {
         myself: &ActorRef<DaemonMessage>,
         state: &mut DaemonState,
     ) -> Option<DaemonEvent> {
-        // Only while joining can a reply be the join's: a request Sacrum
-        // refuses later does not mean the channel is lost.
-        if msg.event == "phx_reply" && state.model.join_ref().is_none() {
-            if let Some(event) = confirm_read(&msg, myself, state).await {
-                return event;
-            }
-            handle_reply(&msg, myself, state);
-            return None;
-        }
-        match classify_channel_message_with_join_ref(
+        match classify_channel_message(
             &msg,
             &state.projects,
-            state.model.join_ref(),
-            Some(state.config.identity.daemon_id.as_str()),
+            &state.model.phase,
+            &state.config.identity.daemon_id,
         ) {
             ChannelAction::RouteDaemonToProject(project_id) => {
                 if let Some(project) = state.projects.get(&project_id) {
@@ -865,13 +839,20 @@ impl DaemonSupervisor {
                 Some(DaemonEvent::JoinConfirmed)
             }
             ChannelAction::DaemonJoinFailed(_, reason) => Some(DaemonEvent::JoinFailed { reason }),
-            ChannelAction::DaemonMessageAcknowledged => {
-                tracing::debug!("Daemon telemetry message acknowledged");
+            ChannelAction::DaemonReply => {
+                if let Some(event) = confirm_read(&msg, myself, state).await {
+                    return event;
+                }
+                handle_reply(&msg, myself, state);
+                None
+            }
+            ChannelAction::UnexpectedDaemonReply => {
+                tracing::debug!("Ignoring a reply this connection does not wait for");
                 None
             }
             ChannelAction::DaemonChannelInterrupted => Some(DaemonEvent::ConnectionLost),
             ChannelAction::RejectedDaemonMessage(reason) => {
-                tracing::warn!(%reason, "Rejecting daemon-channel execution message");
+                tracing::warn!(%reason, "Rejecting daemon-channel message");
                 None
             }
         }

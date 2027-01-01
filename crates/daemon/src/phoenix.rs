@@ -8,13 +8,17 @@ pub use vertebrae_sacrum_realtime::phoenix::{
     is_terminal_daemon_reason,
 };
 
+use crate::actors::daemon_supervisor::ConnectionPhase;
 use crate::workspace_reads::{CANCEL_EVENT, READ_EVENT};
 
 #[derive(Debug, PartialEq)]
 pub enum ChannelAction {
     DaemonJoinConfirmed(String),
     DaemonJoinFailed(String, Option<String>),
-    DaemonMessageAcknowledged,
+    /// Sacrum's answer to a message sent after the join.
+    DaemonReply,
+    /// A reply to nothing this connection waits for.
+    UnexpectedDaemonReply,
     DaemonChannelInterrupted,
     NonProjectTopic,
     RouteDaemonToProject(String),
@@ -24,39 +28,23 @@ pub enum ChannelAction {
     UnknownProject(String),
 }
 
-pub(crate) fn classify_channel_message_with_join_ref<V>(
+pub(crate) fn classify_channel_message<V>(
     msg: &PhoenixMessage,
     known_projects: &HashMap<String, V>,
-    daemon_join_message_ref: Option<&str>,
-    authenticated_daemon_id: Option<&str>,
+    phase: &ConnectionPhase,
+    authenticated_daemon_id: &str,
 ) -> ChannelAction {
     let Some(daemon_id) = msg.daemon_id() else {
         return ChannelAction::NonProjectTopic;
     };
-    let daemon_id = daemon_id.to_string();
-    if authenticated_daemon_id.is_some_and(|expected| expected != daemon_id) {
+    if daemon_id != authenticated_daemon_id {
         return ChannelAction::RejectedDaemonMessage(format!(
             "message received for unauthenticated daemon {daemon_id}"
         ));
     }
+
     match msg.event.as_str() {
-        "phx_reply"
-            if daemon_join_message_ref.is_some()
-                && msg.msg_ref.as_deref() != daemon_join_message_ref =>
-        {
-            ChannelAction::DaemonMessageAcknowledged
-        }
-        "phx_reply" if msg.payload.get("status").and_then(|v| v.as_str()) == Some("ok") => {
-            ChannelAction::DaemonJoinConfirmed(daemon_id)
-        }
-        "phx_reply" => ChannelAction::DaemonJoinFailed(
-            daemon_id,
-            msg.payload
-                .get("response")
-                .and_then(|r| r.get("reason"))
-                .and_then(|r| r.as_str())
-                .map(str::to_string),
-        ),
+        "phx_reply" => classify_reply(msg, phase, daemon_id),
         "phx_error" | "phx_close" => ChannelAction::DaemonChannelInterrupted,
         "run_step" => classify_project_route(
             crate::step_dispatch::parse_run_step_payload(&msg.payload).map(|p| p.project_id),
@@ -71,6 +59,28 @@ pub(crate) fn classify_channel_message_with_join_ref<V>(
         READ_EVENT => ChannelAction::BeginWorkspaceRead,
         CANCEL_EVENT => ChannelAction::CancelWorkspaceRead,
         _ => ChannelAction::NonProjectTopic,
+    }
+}
+
+/// Only while joining can a reply be the join's: a request Sacrum refuses later
+/// does not mean the channel is lost.
+fn classify_reply(
+    reply: &PhoenixMessage,
+    phase: &ConnectionPhase,
+    daemon_id: &str,
+) -> ChannelAction {
+    match phase {
+        ConnectionPhase::Joining { join_ref } if reply.msg_ref.as_ref() == Some(join_ref) => {
+            if reply.payload["status"] == "ok" {
+                return ChannelAction::DaemonJoinConfirmed(daemon_id.to_string());
+            }
+            let reason = reply.payload["response"]["reason"].as_str();
+            ChannelAction::DaemonJoinFailed(daemon_id.to_string(), reason.map(str::to_string))
+        }
+        ConnectionPhase::Connected => ChannelAction::DaemonReply,
+        ConnectionPhase::Joining { .. }
+        | ConnectionPhase::Reconnecting
+        | ConnectionPhase::ShuttingDown => ChannelAction::UnexpectedDaemonReply,
     }
 }
 
