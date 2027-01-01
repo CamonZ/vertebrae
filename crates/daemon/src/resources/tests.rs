@@ -199,17 +199,21 @@ async fn a_hanging_measurement_is_missing_and_runs_alone() {
     assert_eq!(machine.probes(), 1);
 
     release.send(()).unwrap();
-    while !monitor
-        .sampling
-        .lock()
+    let ended = async {
+        let running = || async {
+            let sampling = monitor.sampling.lock().await;
+            sampling
+                .running
+                .as_ref()
+                .is_some_and(|it| !it.is_finished())
+        };
+        while running().await {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), ended)
         .await
-        .running
-        .as_ref()
-        .unwrap()
-        .is_finished()
-    {
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
+        .expect("the released measurement never ended");
     expire().await;
     assert_eq!(monitor.sample().await.unwrap()[CPU_CORES], 1);
 }

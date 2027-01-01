@@ -3,7 +3,7 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -489,21 +489,26 @@ fn times_asked(lab: &Lab) -> usize {
     std::fs::read(lab.dir.path().join("asked")).map_or(0, |lines| lines.len())
 }
 
+/// Has `fetch` ask the remote, which [`hold_from`] keeps from answering.
+async fn until_held(lab: &Lab, mut fetch: Pin<&mut impl Future>) {
+    tokio::time::timeout(WAIT, async {
+        while times_asked(lab) == 0 {
+            let pause = tokio::time::sleep(Duration::from_millis(5));
+            assert!(futures::poll!(fetch.as_mut()).is_pending());
+            pause.await;
+        }
+    })
+    .await
+    .expect("the remote was never asked");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn those_who_wait_share_the_next_fetch_and_its_failure() {
     let lab = Lab::new();
     let gate = hold_from(&lab, 1);
 
     let mut first = pin!(lab.fetch());
-    tokio::time::timeout(WAIT, async {
-        while times_asked(&lab) == 0 {
-            let pause = tokio::time::sleep(Duration::from_millis(5));
-            assert!(futures::poll!(&mut first).is_pending());
-            pause.await;
-        }
-    })
-    .await
-    .unwrap();
+    until_held(&lab, first.as_mut()).await;
     // Polled once, each has asked, which is before the next fetch can start.
     let mut waiting: Vec<_> = (0..4).map(|_| Box::pin(lab.fetch())).collect();
     for waiter in &mut waiting {
@@ -553,11 +558,14 @@ async fn a_tip_that_did_not_arrive_is_no_tip() {
 async fn giving_up_does_not_block_the_next_caller() {
     let lab = Lab::new();
     let gate = hold_from(&lab, 1);
-    let given_up = tokio::time::timeout(Duration::from_millis(300), lab.fetch()).await;
-    assert!(given_up.is_err());
+    let mut given_up = Box::pin(lab.fetch());
+    until_held(&lab, given_up.as_mut()).await;
+    drop(given_up);
 
+    let mut next = pin!(lab.fetch());
+    assert!(futures::poll!(&mut next).is_pending());
     drop(gate);
-    let tip = tokio::time::timeout(WAIT, lab.fetch()).await.unwrap();
+    let tip = tokio::time::timeout(WAIT, next).await.unwrap();
     assert_eq!(tip.unwrap().revision, lab.remote_tip("main"));
 }
 

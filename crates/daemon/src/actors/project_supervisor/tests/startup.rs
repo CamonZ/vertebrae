@@ -1,5 +1,5 @@
 use super::*;
-use crate::startup_gate::StartupGate;
+use crate::startup_gate::{StartupGate, StartupSlot};
 use std::path::Path;
 use vertebrae_test_executables::fake_executable;
 
@@ -10,7 +10,8 @@ struct QueuedStep {
     handle: tokio::task::JoinHandle<()>,
     server: wiremock::MockServer,
     spawned: PathBuf,
-    held: crate::startup_gate::StartupSlot,
+    startups: Arc<HarnessStartups>,
+    held: StartupSlot,
     _temp: tempfile::TempDir,
 }
 
@@ -78,17 +79,13 @@ async fn queue_claude_step_at_a_full_gate() -> QueuedStep {
     .await;
     let held = startups.gate.admit().await;
     run_claude_step(&project, &root, "queued");
-    execution_updates(&server, |updates| {
-        updates
-            .iter()
-            .any(|update| update["status"] == "in_progress")
-    })
-    .await;
+    wait_for("the step at the gate", || startups.gate.claims() == 2).await;
     QueuedStep {
         project,
         handle,
         server,
         spawned,
+        startups,
         held,
         _temp: temp,
     }
@@ -96,12 +93,16 @@ async fn queue_claude_step_at_a_full_gate() -> QueuedStep {
 
 impl QueuedStep {
     async fn stop(self) {
-        self.project
-            .stop_and_wait(None, Some(Duration::from_secs(5)))
-            .await
-            .unwrap();
-        self.handle.await.unwrap();
+        stop(self.project, self.handle).await;
     }
+}
+
+async fn stop(project: ActorRef<ProjectMessage>, handle: tokio::task::JoinHandle<()>) {
+    project
+        .stop_and_wait(None, Some(Duration::from_secs(5)))
+        .await
+        .unwrap();
+    handle.await.unwrap();
 }
 
 /// A step waiting for a startup slot still hears Cancel: it ends cancelled
@@ -118,10 +119,11 @@ async fn a_step_cancelled_while_queued_at_the_startup_gate_never_spawns() {
         })
         .unwrap();
     wait_for_cancellation_read(&step.server).await;
+    let gate = &step.startups.gate;
+    wait_for("the step to leave the gate", || gate.claims() == 1).await;
     // The slot a cancelled step was queued for goes to nobody.
     step.held.release();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!step.spawned.exists());
+    assert_eq!(gate.claims(), 0);
     let updates = execution_requests(&step.server, 1).await;
     assert!(
         updates
@@ -129,7 +131,8 @@ async fn a_step_cancelled_while_queued_at_the_startup_gate_never_spawns() {
             .all(|update| update["status"] == "in_progress"),
         "{updates:?}"
     );
-    step.stop().await;
+    stop(step.project, step.handle).await;
+    assert!(!step.spawned.exists());
 }
 
 /// The queued step starts its provider process once a slot is freed.
@@ -154,48 +157,43 @@ async fn a_step_whose_session_started_frees_its_startup_slot_while_it_runs() {
     let spawns = root.join("spawns");
     std::fs::create_dir(&spawns).unwrap();
     let initialize = root.join("initialize");
-    let running = root.join("running");
+    let early = root.join("early");
     // Each process records being spawned, reports its session once told
-    // to, and then stays up.
+    // to, and then stays up. The first is the only one to start before that.
     let script = format!(
-        r#": > '{spawns}'/$$
+        r#"[ -e '{initialize}' ] || echo >> '{early}'
+: > '{spawns}'/$$
 while [ ! -f '{initialize}' ]; do sleep 0.02; done
 printf '%s\n' '{{"type":"system","subtype":"init","session_id":"session-'$$'","model":"sonnet"}}'
-: > '{running}'
 exec sleep 30"#,
+        early = early.display(),
         spawns = spawns.display(),
         initialize = initialize.display(),
-        running = running.display(),
     );
-    let (project, handle, _server, _startups) = project_with_one_startup_slot(&root, &script).await;
-    let spawned = || std::fs::read_dir(&spawns).unwrap().count();
-    let wait_for_spawns = |count: usize| {
-        let spawned = &spawned;
-        async move {
-            tokio::time::timeout(Duration::from_secs(10), async {
-                while spawned() < count {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("{count} processes were not spawned"));
-        }
+    let (project, handle, _server, startups) = project_with_one_startup_slot(&root, &script).await;
+    let pids = || {
+        let spawns = std::fs::read_dir(&spawns).unwrap();
+        let names = spawns.map(|spawn| spawn.unwrap().file_name());
+        names.collect::<Vec<_>>()
     };
 
     run_claude_step(&project, &root, "first");
-    wait_for_spawns(1).await;
+    wait_for("the first process", || pids().len() == 1).await;
     run_claude_step(&project, &root, "second");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(spawned(), 1, "the second step started beside the first");
+    wait_for("the second step at the gate", || {
+        startups.gate.claims() == 2
+    })
+    .await;
+    assert_eq!(pids().len(), 1, "the second step started beside the first");
 
     std::fs::write(&initialize, b"").unwrap();
 
-    wait_for_spawns(2).await;
-    // The first was past its init and still up when the second spawned.
-    assert!(running.exists());
-    project
-        .stop_and_wait(None, Some(Duration::from_secs(5)))
-        .await
-        .unwrap();
-    handle.await.unwrap();
+    wait_for("the second process", || pids().len() == 2).await;
+    assert_eq!(std::fs::read(&early).unwrap(), b"\n", "only the first");
+    let alive = std::process::Command::new("kill")
+        .arg("-0")
+        .args(pids())
+        .status();
+    assert!(alive.unwrap().success(), "the first is still up");
+    stop(project, handle).await;
 }

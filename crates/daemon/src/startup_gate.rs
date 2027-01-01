@@ -83,6 +83,13 @@ impl StartupGate {
             permit: Mutex::new(permit),
         }
     }
+
+    /// Steps that hold a slot or wait for one.
+    #[cfg(test)]
+    pub(crate) fn claims(&self) -> usize {
+        // Each has a handle of its own, next to the gate's.
+        Arc::strong_count(&self.slots) - 1
+    }
 }
 
 /// One step's claim on the gate. Released when the provider initializes, and

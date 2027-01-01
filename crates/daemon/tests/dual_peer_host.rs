@@ -176,8 +176,12 @@ async fn workflow_host_unenrolled_keeps_local_host_serving_chats() {
     );
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
+    let (looked, mut looks) = tokio::sync::mpsc::unbounded_channel();
     let hooks = WorkflowHostHooks {
-        load_identity: Arc::new(|| Ok(None)),
+        load_identity: Arc::new(move || {
+            let _ = looked.send(());
+            Ok(None)
+        }),
         load_retired_id: Arc::new(|| "unknown".to_string()),
         load_projects: Arc::new(|| Ok(Vec::new())),
         capabilities: test_capabilities(),
@@ -186,7 +190,14 @@ async fn workflow_host_unenrolled_keeps_local_host_serving_chats() {
     };
 
     let wf_handle = tokio::spawn(run_workflow_host(Arc::clone(&host), hooks, shutdown_rx));
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    // By the third look it has acted on the first two, at startup and after.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for _ in 0..3 {
+            looks.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("the workflow host stopped looking for an enrollment");
 
     assert_eq!(host.workflow_state(), WorkflowHostState::Unenrolled);
     assert!(!host.workflow_state().can_execute_workflows());

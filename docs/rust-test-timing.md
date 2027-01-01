@@ -23,6 +23,10 @@ When it expires, say what was awaited and what was last seen.
   reached before the wait began.
 - `Notify`: create and `enable()` the `notified()` future before checking the state, as
   `until` in [background.rs](../crates/harness/src/codex/tests/background.rs) does.
+- Messages sent to an actor: send one more that only answers. Its answer shows that the
+  earlier ones were handled, as `handled` in the daemon's
+  [support.rs](../crates/daemon/src/actors/project_supervisor/tests/support.rs) does. Work
+  the actor started elsewhere may still run.
 - State in another process, such as a file or a log: poll it within a limit, and report
   the last value.
 

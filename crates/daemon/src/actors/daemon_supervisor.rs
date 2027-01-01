@@ -395,6 +395,10 @@ pub enum DaemonMessage {
     ReenrollmentRequired(ReenrollmentReason),
     PublishHeartbeat,
     Shutdown,
+    /// Answers whether the credential is being checked or renewed, when every
+    /// message sent before this one has been handled.
+    #[cfg(test)]
+    IsCheckingCredential(ractor::RpcReplyPort<bool>),
 }
 
 // ---------------------------------------------------------------------------
@@ -611,6 +615,11 @@ impl Actor for DaemonSupervisor {
                 self.drive(event, Some(identity), &myself, state).await;
                 None
             }
+            #[cfg(test)]
+            DaemonMessage::IsCheckingCredential(reply) => {
+                reply.send(state.model.renewal_in_flight)?;
+                None
+            }
             DaemonMessage::ConnectionLost
             | DaemonMessage::ReconnectFailed(_)
             | DaemonMessage::CheckCredential
@@ -723,6 +732,8 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         | DaemonMessage::ChannelMessage(_)
         | DaemonMessage::Reconnected(_)
         | DaemonMessage::CredentialRenewed(_) => None,
+        #[cfg(test)]
+        DaemonMessage::IsCheckingCredential(_) => None,
     }
 }
 

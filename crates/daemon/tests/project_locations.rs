@@ -653,6 +653,22 @@ impl Core {
     fn log(&self) -> String {
         std::fs::read_to_string(self.home.path().join("daemon.log")).unwrap()
     }
+
+    async fn logged(&self, text: &str) {
+        let found = async {
+            while !self.log().contains(text) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let waited = tokio::time::timeout(WAIT, found).await;
+        assert!(waited.is_ok(), "{text} is not in\n{}", self.log());
+    }
+
+    /// The daemon forgot the actor of a removed project, whose steps are done.
+    async fn retired(&self, project: &str) {
+        self.logged(&format!("Child terminated: Some(\"project-{project}\")"))
+            .await;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -892,21 +908,11 @@ async fn projects_are_added_moved_and_removed_while_connected() {
     std::fs::write(first.join("finish"), "").unwrap();
     let output = sacrum.status(&long, "completed").await;
     assert!(output.contains(first.to_str().unwrap()), "{output}");
+    core.retired(project).await;
 
     core.configure(project, Some(first.clone()));
-    let mut again = None;
-    for _ in 0..5 {
-        // The actor of the removed project may still be stopping.
-        let id = sacrum.run(core.id, project, "pwd -P");
-        let completed = sacrum.status(&id, "completed");
-        again = tokio::time::timeout(Duration::from_secs(2), completed)
-            .await
-            .ok();
-        if again.is_some() {
-            break;
-        }
-    }
-    let again = again.expect("the project is served again");
+    let again = sacrum.run(core.id, project, "pwd -P");
+    let again = sacrum.status(&again, "completed").await;
     assert!(again.contains(first.to_str().unwrap()), "{again}");
 
     sacrum.change(|state| {
@@ -1006,7 +1012,7 @@ async fn ignore_forged(history: Vec<Vec<Forged>>) {
 #[tokio::test]
 async fn sequences_grow_past_32_bits_and_stop_before_they_repeat() {
     let sacrum = Sacrum::start().await;
-    let mut core = Core::boot(CORES[0], &sacrum).await;
+    let core = Core::boot(CORES[0], &sacrum).await;
     let checkout = core.checkout("app");
     core.configure(PROJECTS[0], Some(checkout.clone()));
     let last_reported = |last: u64| {
@@ -1031,14 +1037,7 @@ async fn sequences_grow_past_32_bits_and_stop_before_they_repeat() {
         &["commit", "-q", "--allow-empty", "-m", "unreported"],
     );
     sacrum.push(core.id, Push::Disconnect);
-    let exhausted = async {
-        while !core.log().contains("Checkout report sequence exhausted") {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    tokio::time::timeout(WAIT, exhausted)
-        .await
-        .expect("the daemon says why it does not report");
+    core.logged("Checkout report sequence exhausted").await;
 
     let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
     sacrum.status(&step, "completed").await;
@@ -1417,29 +1416,20 @@ async fn new_work_asks_the_remote_again_and_runs_without_it() {
         git(&remote, &["commit", "-q", "--allow-empty", "-m", message]);
         git(&remote, &["rev-parse", "HEAD"])
     };
-    let logged = async |text: &str| {
-        let found = async {
-            while !core.log().contains(text) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        let waited = tokio::time::timeout(WAIT, found).await;
-        assert!(waited.is_ok(), "{text} is not in\n{}", core.log());
-    };
 
     let first = commit("first");
     core.configure(PROJECTS[0], Some(core.checkout("app")));
     sacrum.reconnect().await;
-    logged(&first).await;
+    core.logged(&first).await;
 
     // The next periodic fetch is minutes away.
     let second = commit("second");
     let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
     sacrum.status(&step, "completed").await;
-    logged(&second).await;
+    core.logged(&second).await;
 
     std::fs::rename(&remote, core.home.path().join("away")).unwrap();
     let step = sacrum.run(core.id, PROJECTS[0], "pwd -P");
     sacrum.status(&step, "completed").await;
-    logged("Checkout freshness is unknown").await;
+    core.logged("Checkout freshness is unknown").await;
 }

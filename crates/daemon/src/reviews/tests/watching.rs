@@ -9,11 +9,8 @@ use super::watcher::Watcher;
 use super::*;
 
 /// Longer than any test runs.
-const NEVER: Duration = Duration::from_secs(60 * 60);
+pub(super) const NEVER: Duration = Duration::from_secs(60 * 60);
 const SOON: Duration = Duration::from_millis(50);
-
-/// Ends a test that hangs; nothing else depends on it.
-const WATCHDOG: Duration = Duration::from_secs(20);
 
 const FILE: &str = "a.rs";
 

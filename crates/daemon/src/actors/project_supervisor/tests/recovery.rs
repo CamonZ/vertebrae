@@ -77,6 +77,21 @@ async fn wait_until(mut predicate: impl FnMut() -> bool) {
     .unwrap();
 }
 
+/// Runs this many complete recoveries, without waiting for the timer.
+async fn recover(actor: &ActorRef<ProjectMessage>, times: usize) {
+    for _ in 0..times {
+        actor.cast(ProjectMessage::RecoverReceipts).unwrap();
+    }
+    handled(actor).await;
+}
+
+/// Moves the clock to when the actor's own timer runs a recovery.
+async fn reach_recovery_timer(actor: &ActorRef<ProjectMessage>) {
+    handled(actor).await;
+    let _clock = FrozenClock::start();
+    tokio::time::advance(RECOVERY_INTERVAL).await;
+}
+
 fn acknowledged(dir: &Path, id: &str) -> bool {
     std::fs::read(dir.join(format!("{}.json", vertebrae_core::fixture_id(id))))
         .ok()
@@ -122,6 +137,7 @@ async fn marker_oracle_across_rejection_lost_ack_and_restart() {
                     .unwrap();
             } else {
                 backend.lock().unwrap().available = true;
+                reach_recovery_timer(&actor).await;
             }
             wait_until(|| acknowledged(&dir, "A")).await;
             dispatch(&actor, "A");
@@ -508,6 +524,7 @@ async fn cancellation_is_delivered_when_sacrum_reads_in_progress_or_was_unreacha
         backend.lock().unwrap().read_mode = RemoteReadMode::ActiveStatus("in_progress");
 
         // No message is sent: the supervisor's own timer has to retry.
+        reach_recovery_timer(&execution.actor).await;
         wait_until(|| acknowledged(&dir, "cancel-A")).await;
 
         execution.actor.stop(None);
@@ -577,10 +594,7 @@ async fn exercise_cancellation(project: &str, read_outage: bool, individual: boo
 
     wait_until(|| acknowledged(&dir, "cancel-A")).await;
 
-    for _ in 0..3 {
-        actor.cast(ProjectMessage::RecoverReceipts).unwrap();
-    }
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    recover(&actor, 3).await;
 
     actor.stop(None);
     handle.await.unwrap();
@@ -651,10 +665,7 @@ async fn restart_with_pending_failure_and_conflicting_remote_terminal_logs_once_
 
         wait_until(|| acknowledged(&dir, label)).await;
 
-        for _ in 0..3 {
-            actor.cast(ProjectMessage::RecoverReceipts).unwrap();
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        recover(&actor, 3).await;
 
         actor.stop(None);
         handle.await.unwrap();
@@ -665,8 +676,7 @@ async fn restart_with_pending_failure_and_conflicting_remote_terminal_logs_once_
         let (actor, handle) = Actor::spawn(None, ProjectSupervisor, config())
             .await
             .unwrap();
-        actor.cast(ProjectMessage::RecoverReceipts).unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        recover(&actor, 1).await;
         actor.stop(None);
         handle.await.unwrap();
 

@@ -341,6 +341,7 @@ mod tests {
     };
 
     use async_trait::async_trait;
+    use futures::FutureExt;
     use vertebrae_core::session::{
         CompletionStatus, EventSink, HarnessEventDraftV1, HarnessEventPayloadV1, HarnessEventV1,
         OutcomeMetrics, RunOutcome, ThreadKind, TurnInputProvenance,
@@ -363,6 +364,7 @@ mod tests {
         block_add: AtomicBool,
         add_started: tokio::sync::Notify,
         release_add: tokio::sync::Notify,
+        stored: tokio::sync::Notify,
     }
 
     impl CapturingLogWriter {
@@ -396,6 +398,7 @@ mod tests {
                 return Err(ServiceError::network_error("simulated transport failure"));
             }
             self.logs.lock().unwrap().push(log);
+            self.stored.notify_one();
             Ok(vertebrae_core::Id::fixture("log-id"))
         }
     }
@@ -695,14 +698,10 @@ mod tests {
 
         service.block_add.store(false, Ordering::SeqCst);
         service.release_add.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            loop {
-                if !service.logs().is_empty() {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            service.stored.notified(),
+        )
         .await
         .expect("worker should persist queued records after the sink is dropped");
         assert_eq!(service.logs().len(), 1);
@@ -740,13 +739,10 @@ mod tests {
             metrics: OutcomeMetrics::default(),
             error: None,
         });
-        tokio::time::timeout(
-            std::time::Duration::from_millis(100),
-            sink.enqueue(terminal),
-        )
-        .await
-        .expect("terminal event should fit in reserved queue capacity")
-        .unwrap();
+        sink.enqueue(terminal)
+            .now_or_never()
+            .expect("terminal event should fit in reserved queue capacity")
+            .unwrap();
 
         service.block_add.store(false, Ordering::SeqCst);
         service.release_add.notify_one();
