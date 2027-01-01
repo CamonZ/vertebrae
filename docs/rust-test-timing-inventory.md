@@ -31,6 +31,10 @@ test name together are the key.
 A row becomes `migrated`, with new evidence, once its ticket has fixed it. The counts here
 stay those of the snapshot.
 
+CI does not read this inventory. It checks the code against
+[rust-test-timing-exceptions.toml](rust-test-timing-exceptions.toml); see
+[Check new tests](rust-test-timing.md#check-new-tests).
+
 All 737 tests still exist under the same name and path. Six moved to another line. The
 audit gave 444 of them only because of a helper name; 244 of its 953 helper matches were
 wrong, mostly other functions called `until`, `send` or `settle`.

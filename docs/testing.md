@@ -64,6 +64,7 @@ into the shared lint table. CI denies warnings and checks policy fixtures:
 forge clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
 python3 scripts/check-rust-guidelines.py
 python3 scripts/check-direct-proptest.py
+python3 scripts/check-test-timing.py
 ```
 
 The fixture script requires Python 3.11+ and cached `tracing` dependencies from
@@ -90,7 +91,9 @@ forge test --quiet -p vertebrae-cli
 [Timing in Rust tests](rust-test-timing.md) shows how to wait for events, cancel work,
 control Tokio time and end processes. The
 [timing inventory](rust-test-timing-inventory.md) lists the tests that still depend on
-timing, and who owns them.
+timing, and who owns them. `scripts/check-test-timing.py` refuses new sleeps and
+wall-clock assertions in tests; [Check new tests](rust-test-timing.md#check-new-tests)
+says what it allows and how to record an exception.
 
 ### Executable fixtures
 

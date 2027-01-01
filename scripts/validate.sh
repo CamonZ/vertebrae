@@ -27,7 +27,7 @@ usage() {
 Usage: scripts/validate.sh [rust|gui|lean|tla|tla-conform|formal|full]
 
   rust           all Rust checks and workspace coverage
-  rust-checks    format, clippy, guideline fixtures, and GUI Rust tests
+  rust-checks    format, clippy, guideline and test timing checks, and GUI Rust tests
   rust-coverage  instrumented workspace tests and the line coverage gate
   gui            sidecar staging, GUI static checks, and GUI tests
   lean           extract and verify all four Lean proofs
@@ -44,6 +44,7 @@ run_rust_checks() {
   time "$rust_driver" clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
   python3 scripts/check-rust-guidelines.py
   python3 scripts/check-direct-proptest.py
+  python3 scripts/check-test-timing.py
   # The GUI crate is outside coverage; its lib tests, including the Hegel
   # property tests, run here in one invocation so the crate builds once.
   echo "==> GUI Rust tests"
