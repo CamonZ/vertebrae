@@ -1,0 +1,9 @@
+{"state":{"run":1,"visit":0,"at":0,"trail":[],"low":5,"reading":true}}
+{"action":"Go","params":[1,1],"state":{"run":1,"visit":1,"at":0,"trail":[[1,0,0]],"low":5,"reading":true}}
+{"action":"Page","state":{"run":1,"visit":1,"at":0,"trail":[[1,0,0]],"low":4,"reading":true}}
+{"action":"Go","params":[1,4],"state":{"run":1,"visit":4,"at":0,"trail":[[1,0,0],[1,1,0]],"low":4,"reading":true}}
+{"action":"Go","params":[1,0],"state":{"run":1,"visit":0,"at":0,"trail":[[1,0,0],[1,1,0],[1,4,0]],"low":4,"reading":true}}
+{"action":"Page","state":{"run":1,"visit":0,"at":4,"trail":[[1,0,0],[1,1,0],[1,4,0]],"low":2,"reading":false}}
+{"action":"Back","state":{"run":1,"visit":4,"at":0,"trail":[[1,0,0],[1,1,0]],"low":2,"reading":false}}
+{"action":"Go","params":[2,0],"state":{"run":2,"visit":0,"at":0,"trail":[[1,0,0],[1,1,0],[1,4,0]],"low":5,"reading":true}}
+{"action":"Page","state":{"run":2,"visit":0,"at":0,"trail":[[1,0,0],[1,1,0],[1,4,0]],"low":4,"reading":false}}

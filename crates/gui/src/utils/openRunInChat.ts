@@ -13,7 +13,7 @@ export interface RunInChatTarget {
 
 export function openRunInChat({ taskId, runId, threadId }: RunInChatTarget) {
   useUIStore.getState().setChatPanelPresentation("expanded");
-  return useChatStore.getState().openRunPane({ taskId, runId }, { scrollToThreadId: threadId ?? null });
+  return useChatStore.getState().openRunPane({ taskId, runId }, { scrollToThreadId: threadId ?? null, showSteps: true });
 }
 
 export async function resolveTaskRunTarget(

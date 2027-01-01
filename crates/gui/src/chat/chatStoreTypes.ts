@@ -1,6 +1,7 @@
 import type { sessionCommands } from "./sessionCommands";
 import type { SessionEvent } from "./sessionReducer";
 import type { ChatWorkspaceLayout, RunChatPane, RunPaneTarget } from "./chatWorkspace";
+import type { ReadingPosition, RunPlace } from "./runNavigation";
 import type {
   LocalChatGateBinding,
   LocalChatHarnessKind,
@@ -14,6 +15,8 @@ export interface OpenRunPaneOptions {
   anchorPaneId?: string;
   /** Scroll the run pane to this thread once rendered. */
   scrollToThreadId?: string | null;
+  /** Open the panel of runs and steps with it. */
+  showSteps?: boolean;
 }
 
 export interface ChatStoreState {
@@ -106,9 +109,15 @@ interface ChatStoreActions {
    * open the panel. Returns the pane id.
    */
   openRunPane: (
-    target: Omit<RunPaneTarget, "kind" | "scrollRequest" | "sessionId">,
+    target: Omit<RunPaneTarget, "kind" | "scrollRequest" | "navigation" | "sessionId">,
     options?: OpenRunPaneOptions
   ) => string;
+  /** Show another run or step in a run pane, whose reader is at `reading`. */
+  goToRunPlace: (paneId: string, place: RunPlace, reading: ReadingPosition) => void;
+  /** Return a run pane to the place it showed before. */
+  goBackInRunPane: (paneId: string) => void;
+  /** Open or close a run pane's panel of runs and steps. */
+  setRunStepsOpen: (paneId: string, open: boolean, reading: ReadingPosition) => void;
   showSessionBesideRunPane: (sessionId: string, anchor: RunChatPane) => void;
   /**
    * Focus the chat bound to `gate`'s run and step, rebinding it to the

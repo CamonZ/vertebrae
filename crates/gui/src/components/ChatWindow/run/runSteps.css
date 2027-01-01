@@ -1,0 +1,229 @@
+/* The panel floats over the transcript, which gives way where there is room. */
+.run-steps-host {
+  position: relative;
+  container: run-pane / inline-size;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.run-steps {
+  position: absolute;
+  top: var(--s-3);
+  right: var(--s-4);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-height: calc(100% - 2 * var(--s-3));
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--fg-soft);
+  font-family: var(--sans);
+  font-size: var(--text-secondary);
+  line-height: 1.4;
+}
+
+@container run-pane (min-width: 800px) {
+  .run-steps-host[data-steps-open] > [data-testid="run-pane-scroll"] {
+    padding-right: calc(380px + 2 * var(--s-4));
+  }
+}
+
+/* No room beside the text: the panel takes the lower half, clear of the
+   heading a step is scrolled to. */
+@container run-pane (max-width: 799.98px) {
+  .run-steps {
+    top: auto;
+    right: var(--s-2);
+    bottom: var(--s-2);
+    left: var(--s-2);
+    width: auto;
+    max-height: 50%;
+  }
+
+  .run-steps-host[data-steps-open] > [data-testid="run-pane-scroll"] {
+    padding-bottom: 50cqh;
+  }
+}
+
+.run-steps > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.run-steps-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 24px;
+  margin-left: calc(-1 * var(--s-1));
+  padding: 0 var(--s-1);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.run-steps-picker:hover {
+  background: var(--color-selection-raised);
+}
+
+.run-steps-run {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.run-steps-list {
+  min-height: 0;
+  padding: var(--s-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.run-steps p {
+  margin: 0;
+  padding: var(--s-1h) var(--s-2);
+  overflow-wrap: anywhere;
+}
+
+.run-steps p[role="alert"] {
+  color: var(--err);
+}
+
+.run-steps-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 30px;
+  padding: 0 var(--s-2);
+  border-radius: var(--radius-md);
+  color: var(--fg-soft);
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-steps-row:hover {
+  background: var(--color-selection-raised);
+}
+
+.run-steps-row[aria-current="true"] {
+  background:
+    var(--selection-bar),
+    var(--color-selection-raised);
+  color: var(--fg);
+}
+
+.run-steps-kind {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.run-steps-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-steps-relation {
+  flex-shrink: 0;
+  color: var(--fg-mute);
+}
+
+.run-steps-row > .c-run-chip,
+.run-steps-end {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.run-steps-data {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--fg-mute);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+}
+
+.run-steps-details {
+  padding: var(--s-1) 0 var(--s-2) var(--s-4);
+}
+
+.run-steps-facts {
+  margin: 0;
+  padding: var(--s-1) var(--s-2);
+}
+
+.run-steps-fact {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: var(--s-2);
+  padding: 3px 0;
+}
+
+.run-steps-fact > dt {
+  color: var(--fg-mute);
+}
+
+.run-steps-fact > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-steps-link {
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-steps-link:hover {
+  text-decoration: underline;
+}
+
+.run-steps-record > summary {
+  min-height: 24px;
+  padding: 3px var(--s-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  list-style: none;
+}
+
+.run-steps-record > summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 14px;
+  color: var(--fg-mute);
+}
+
+.run-steps-record[open] > summary::before {
+  content: "▾";
+}
+
+.run-steps-record > summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-steps-fact .run-steps-record > summary {
+  padding-left: 0;
+}
+
+.run-steps-record > pre,
+.run-steps-record > .json-tree {
+  max-height: 280px;
+  margin: var(--s-1) var(--s-2);
+  padding: var(--s-2);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

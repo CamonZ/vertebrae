@@ -1267,7 +1267,7 @@
   outline: 2px solid color-mix(in oklch, var(--color-warn) 70%, transparent);
   outline-offset: 1px;
 }
-.hc-panel .run-artifacts-trigger {
+.hc-panel .run-meta-trigger {
   display: inline-flex;
   align-items: center;
   gap: var(--s-1);
@@ -1278,7 +1278,7 @@
   font-family: var(--sans);
   cursor: pointer;
 }
-.hc-panel .run-artifacts-trigger:hover {
+.hc-panel .run-meta-trigger:hover {
   background: var(--color-bg-hover);
   color: var(--fg);
 }

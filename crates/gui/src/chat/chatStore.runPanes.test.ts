@@ -47,6 +47,16 @@ it("renews scroll requests for the same thread and opens a separate pane for a s
   ).toEqual([null, "sub-1"]);
 });
 
+it("keeps the chosen step and the way back when the run is opened again", () => {
+  const id = actions.openRunPane(run, { showSteps: true });
+  actions.goToRunPlace(id, { ...run, visitId: "exec-2" }, { kind: "tail" });
+  const { navigation } = layout().order.find(isRunPane) ?? {};
+  expect(navigation).toMatchObject({ visitId: "exec-2", stepsOpen: true, trail: [{ place: { visitId: null } }] });
+
+  actions.openRunPane(run);
+  expect(layout().order.find(isRunPane)?.navigation).toEqual(navigation);
+});
+
 it.each(["beside", "compact"])("preserves the local session through %s and run focus", (mode) => {
   const sessionId = actions.openSession("Chat", "/repo");
   if (mode === "compact") useChatStore.setState({ paneLayout: EMPTY_WORKSPACE });

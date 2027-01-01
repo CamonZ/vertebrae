@@ -1637,7 +1637,7 @@ coverage run, so the trace conformance tests in `vertebrae-chat-runtime` never
 download it.
 
 Run `scripts/check-gui-chat-tla.sh` for the
-[gate chat and streamed text models](../crates/gui/src/chat/model/README.md#gate-chats-and-streamed-text).
+[gate chat, streamed text and run navigation models](../crates/gui/src/chat/model/README.md#gate-chats-streamed-text-and-run-navigation).
 It records traces from the production store and hooks, checks that they conform,
 and checks that recorded faulty traces do not. It needs the GUI dependencies.
 

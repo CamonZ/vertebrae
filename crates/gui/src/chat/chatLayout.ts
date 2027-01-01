@@ -14,10 +14,13 @@ import {
   normalizeWorkspace,
   retargetEntry,
   shownEntry,
+  updateRunEntry,
+  isRunPane,
   type ChatPane,
   type ChatWorkspaceLayout,
   type RunPaneTarget,
 } from "./chatWorkspace";
+import { goBack, goToPlace, NO_NAVIGATION, runNavigation, showSteps } from "./runNavigation";
 import { newestSession } from "../utils/localChatCatalog";
 import { type ChatSession } from "./chatSession";
 import { getSelectedProjectScope } from "../stores/projectSelection";
@@ -144,14 +147,25 @@ function openRunPaneInLayout(
 ): { paneId: string; paneLayout: ChatWorkspaceLayout } {
   const normalized = normalizePaneLayout(state.paneLayout, state.sessions);
   const existing = findEntry(normalized, target);
-  if (existing) {
-    return { paneId: existing.id, paneLayout: retargetEntry(normalized, existing.id, target) };
+  if (isRunPane(existing)) {
+    const before = runNavigation(existing);
+    const navigation = {
+      ...before,
+      visitId: target.scrollRequest ? null : before.visitId,
+      stepsOpen: before.stepsOpen || !!options.showSteps,
+    };
+    return { paneId: existing.id, paneLayout: retargetEntry(normalized, existing.id, { ...target, navigation }) };
   }
 
   // Keep the shown session's tab beside the run.
   const paneLayout = withActiveSessionTab(normalized, state.activeSessionId, state.sessions);
 
-  const next = insertEntryAfterActive(paneLayout, { id: paneId, ...target }, options.anchorPaneId);
+  const entry: ChatPane = {
+    id: paneId,
+    ...target,
+    ...(options.showSteps ? { navigation: { ...NO_NAVIGATION, stepsOpen: true } } : {}),
+  };
+  const next = insertEntryAfterActive(paneLayout, entry, options.anchorPaneId);
   return { paneId: next.activeId ?? paneId, paneLayout: next };
 }
 
@@ -236,6 +250,28 @@ export function chatNavigation({ set, get, lookup }: ChatServices) {
       const { paneId, paneLayout } = openRunPaneInLayout(state, runTarget, generatePaneId(), options);
       set({ ...withLayout(state, paneLayout), panelOpen: true });
       return paneId;
+    },
+
+    goToRunPlace: (paneId, place, reading) => {
+      set(({ paneLayout }) => ({
+        paneLayout: updateRunEntry(paneLayout, paneId, (pane) =>
+          goToPlace(pane, place, reading, ++runPaneScrollNonce)
+        ),
+      }));
+    },
+
+    goBackInRunPane: (paneId) => {
+      set(({ paneLayout }) => ({
+        paneLayout: updateRunEntry(paneLayout, paneId, (pane) => goBack(pane, ++runPaneScrollNonce)),
+      }));
+    },
+
+    setRunStepsOpen: (paneId, open, reading) => {
+      set(({ paneLayout }) => ({
+        paneLayout: updateRunEntry(paneLayout, paneId, (pane) =>
+          showSteps(pane, open, reading, ++runPaneScrollNonce)
+        ),
+      }));
     },
 
     openPendingPane: () => {

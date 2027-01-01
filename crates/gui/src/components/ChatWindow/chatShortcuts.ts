@@ -105,6 +105,7 @@ export const TOGGLE_CHAT_SHORTCUT = def(["meta"], ["j", "J"], "J", "Toggle chat"
 export const CHAT_HISTORY_SHORTCUT = def(["meta"], ["b", "B"], "B", "Show or hide chat history", ["KeyB"]);
 export const CHAT_FIND_SHORTCUT = def(["meta"], ["f", "F"], "F", "Find in conversation", ["KeyF"]);
 export const CHAT_SEARCH_SHORTCUT = def(["meta", "shift"], ["f", "F"], "F", "Search chats", ["KeyF"]);
+export const RUN_BACK_SHORTCUT = def(["meta"], ["["], "[", "Back to the run or step shown before", ["BracketLeft"]);
 /** Held down. Without ⌘, because macOS reports no key release while it is down. */
 export const DICTATE_SHORTCUT = def(["ctrl", "shift"], ["d", "D"], "D", "Dictate while held (in a message or comment box)", ["KeyD"]);
 export const STOP_GENERATION_SHORTCUT = def(["meta"], ["."], ".", "Stop generation", ["Period"]);

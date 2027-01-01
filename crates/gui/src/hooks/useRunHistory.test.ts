@@ -61,7 +61,7 @@ test("a child run reads the tree of its root", async () => {
 
   expect(mocks.tree).toHaveBeenCalledWith("root", null, testProjectScope);
   expect(result.current).toMatchObject({
-    data: { run, visits: [], otherChildRuns: [] },
+    data: { run, parentRun: { id: "root" }, visits: [], otherChildRuns: [] },
     staleReason: null,
   });
 });

@@ -1,8 +1,11 @@
 import { MemoryRouter } from "react-router-dom";
-import { EMPTY_WORKSPACE } from "../../../chat/chatWorkspace";
+import { EMPTY_WORKSPACE, isRunPane } from "../../../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { startPaneFocus } from "../../../panes/paneFocus";
+import { placeElement, simulateLayout } from "../../../test/paneDesk";
 import { createMockStepExecution, createMockTask, createMockTaskRun, testProjectScope } from "../../../test/test-utils";
+import { required } from "../../../test/required";
 import type { Thread } from "../../thread/types";
 import { useChatStore, type RunChatPane } from "../../../stores/chatStore";
 import { RunPaneWindow } from "./RunChatPane";
@@ -15,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   traceError: null as string | null,
   oldest: "latest",
   older: vi.fn(),
+  hasMore: true,
   gate: null as object | null,
   resolveGateInChat: vi.fn(),
   stopRun: vi.fn(async () => ({ status: "ok", data: null })),
@@ -27,7 +31,7 @@ vi.mock("../../../hooks/useRunLogHistory", () => ({
   useRunLogHistory: () => ({
     run: mocks.traceError ? null : mocks.runs[0], stepExecutions: mocks.executions,
     logsByExecutionId: {}, logBucketsByExecutionId: {}, failure: mocks.traceError,
-    hasMore: true, oldestLogId: mocks.oldest, older: mocks.older,
+    hasMore: mocks.hasMore, oldestLogId: mocks.oldest, older: mocks.older,
   }),
 }));
 vi.mock("../../../hooks/useGateChat", () => ({ resolveGateInChat: mocks.resolveGateInChat }));
@@ -67,6 +71,7 @@ const renderPane = (overrides: Partial<RunChatPane> = {}) => {
 describe("RunPaneWindow", () => {
   beforeEach(() => {
     mocks.older.mockClear();
+    mocks.hasMore = true;
     mocks.oldest = "latest";
     mocks.task = createMockTask({ id: "task-1", title: "Ship the thing" });
     mocks.runs = [createMockTaskRun({ id: "run-1", task_id: "task-1" })];
@@ -106,6 +111,7 @@ describe("RunPaneWindow", () => {
     mocks.executions = [retry, createMockStepExecution({
       id: "first", step_name: "build", status: "failed", started_at: "2026-01-01T00:01:00Z",
     })];
+    mocks.hasMore = false;
     rerender(<RunPaneWindow {...props} pane={{ ...props.pane }} />);
     expect(container.querySelectorAll(".thread")).toHaveLength(1);
     expect([...container.querySelectorAll(".thread-body .th-name")].map(n => n.textContent))
@@ -183,6 +189,39 @@ describe("RunPaneWindow", () => {
     mocks.threads = subagentThreads();
     rerender(<RunPaneWindow {...props} pane={{ ...pane }} />);
     expect(viewport.scrollTop).toBe(1000);
+  });
+
+  it("returns to the transcript when the steps panel closes, not to the list it was opened from", async () => {
+    const stopLayout = simulateLayout();
+    const stopFocus = startPaneFocus();
+    const settle = () => act(() => new Promise<void>((done) => { requestAnimationFrame(() => { done(); }); }));
+    useChatStore.getState().openRunPane({ taskId: "task-1", runId: "run-1", scope: testProjectScope });
+    function StoredPane() {
+      const shown = useChatStore(({ paneLayout }) => paneLayout.order.find(isRunPane));
+      return shown && <RunPaneWindow pane={shown} focusPane={vi.fn()} closeChatPanel={vi.fn()} />;
+    }
+    render(<><div data-pane="chat-history"><button type="button">Ticket run</button></div><StoredPane /></>, { wrapper: MemoryRouter });
+    const transcript = screen.getByTestId("run-pane-scroll");
+    const row = screen.getByRole("button", { name: "Ticket run" });
+    placeElement(required(row.parentElement), { left: 0, top: 0, right: 200, bottom: 500 });
+    placeElement(transcript, { left: 200, top: 0, right: 700, bottom: 500 });
+
+    try {
+      row.focus();
+      fireEvent.click(screen.getByTestId("run-pane-steps"));
+      const panel = screen.getByTestId("run-steps");
+      placeElement(panel, { left: 700, top: 0, right: 1000, bottom: 500 });
+      await settle();
+      expect(panel).toContainElement(document.activeElement as HTMLElement);
+
+      fireEvent.keyDown(panel, { key: "Escape" });
+      await settle();
+      expect(screen.queryByTestId("run-steps")).toBeNull();
+      expect(transcript).toHaveFocus();
+    } finally {
+      stopFocus();
+      stopLayout();
+    }
   });
 
   it("wires gate Stop and Resolve beside the run pane", async () => {

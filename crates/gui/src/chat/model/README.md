@@ -14,15 +14,16 @@ Set Guard to FALSE in a copy of the configuration to reproduce a Fresh violation
 
 Checked against the uncommitted changes based on `9f8dae35`. The [store oracle](../historyWindow.test.ts) exercises eviction, reloading and cancellation against real store operations.
 
-# Gate chats and streamed text
+# Gate chats, streamed text and run navigation
 
-`scripts/check-gui-chat-tla.sh` checks three models, their negative controls and traces recorded from the production store, hooks and event bridge. It needs `bun install` in `crates/gui`. The same tests run in the normal GUI suite, where they assert the invariants on fixed and generated schedules.
+`scripts/check-gui-chat-tla.sh` checks four models, their negative controls and traces recorded from the production store, hooks and event bridge. It needs `bun install` in `crates/gui`. The same tests run in the normal GUI suite, where they assert the invariants on fixed and generated schedules.
 
 | Model | Bounds | Invariants | Guard removed, invariant violated |
 | --- | --- | --- | --- |
 | [GateResolve](GateResolve.tla) | 2 concurrent Resolve calls, 3 chats, 3 backends | One chat holds the gate, every pending Resolve starts that chat, a closed chat stays closed, a chat shows only its own backends | `JoinPending`, ResolveReusesChat. `FenceEvents`, ClosedStaysClosed |
 | [GateSync](GateSync.tla) | 3 run stages, 4 reads | Once the reads for every change finish, the chat shows where the run is | `LatestWins`, SettlesOnRun |
 | [StreamFinal](StreamFinal.tla) | 2 items, 2 chunks each | One message per item, and one final text per finished item once history has loaded | `KeepFirstFinal`, OneMessagePerItem |
+| [RunNavigation](RunNavigation.tla) | 2 runs of 4 visits, one without logs, 3 log pages each, 3 places to go back to | The pane shows the run and visit chosen last and each Back shows the one before. Once nothing loads, the reader is at the chosen visit or where they were | `Replace`, Landed. `Exact`, Selected |
 
 | Action | Implementation |
 | --- | --- |
@@ -30,10 +31,12 @@ Checked against the uncommitted changes based on `9f8dae35`. The [store oracle](
 | Start, StartFailed | `kickoffGateSession` starts the agent once the daemon is ready, or records the error. |
 | Text, Close, Reopen | [localChatEventBridge.ts](../../hooks/localChatEventBridge.ts), `markSessionClosed` or a session error, and `doStartSession` |
 | Read, Show, Fail | `syncGateChatsForRun` in [useGateChatSync.ts](../../hooks/useGateChatSync.ts) |
+| Go, Back | `goToRunPlace` and `goBackInRunPane` through [runNavigation.ts](../runNavigation.ts), from the controls of the run pane and [RunSteps.tsx](../../components/ChatWindow/run/RunSteps.tsx) |
+| Page, Scroll, Reconnect | [useRunScroll.ts](../../components/ChatWindow/run/useRunScroll.ts) answers scroll requests as `useRunLogHistory` loads pages |
 | Delta, Finish, LateDelta, LateFinal | `appendMessage` for a local chat, and `parseSessionLogs` through `useRunLogHistory` for a run pane |
 | Reopen, Answer, Install, Fail, Retry | [sessionHistory.ts](../../query/sessionHistory.ts) for a local chat, and `useRunLogHistory` for a run pane |
 
-The conformance tests are [gateResolve](../../hooks/gateResolve.conformance.test.ts), [gateSync](../../hooks/gateSync.conformance.test.ts) and [streamFinal](../streamFinal.conformance.test.tsx). The traces in [violations](violations) were recorded with one production guard removed. The check fails if any of them conforms.
+The conformance tests are [gateResolve](../../hooks/gateResolve.conformance.test.ts), [gateSync](../../hooks/gateSync.conformance.test.ts), [streamFinal](../streamFinal.conformance.test.tsx) and [runNavigation](../../components/ChatWindow/run/runNavigation.conformance.test.tsx). The traces in [violations](violations) were recorded with one production guard removed. The check fails if any of them conforms.
 
 Differences and assumptions:
 
@@ -41,4 +44,5 @@ Differences and assumptions:
 - GateSync allows an earlier status to return briefly if the daemon answers two overlapping reads out of order. The change itself starts a later read, which settles it. A failed read is repaired only by the next change. Evaluation turns that wait for a busy chat are not modelled.
 - StreamFinal assumes that a final text is stored when it is sent, that chunks arrive in order, and that repeats keep their item ID. Text without an item ID, message order, turn endings and rendering are outside it.
 - A run pane shows nothing until its first page names the executions, so its traces omit the shown text until then.
-- The daemon, Sacrum and the webview are outside all three models.
+- RunNavigation places each visit's logs on one page. It knows a position only as the tail, a visit's heading or a message in it. The conformance test also compares exact offsets, in a simulated layout. Focus, live output while reading and failed pages are outside it.
+- The daemon, Sacrum and the webview are outside all four models.

@@ -61,6 +61,7 @@ describe("openRunInChat", () => {
     expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("expanded");
     const pane = useChatStore.getState().paneLayout.order[0];
     expect(isRunPane(pane) && pane.scrollRequest?.threadId).toBe("exec-1");
+    expect(isRunPane(pane) && pane.navigation?.stepsOpen).toBe(true);
     expect(useChatStore.getState().panelOpen).toBe(true);
   });
 

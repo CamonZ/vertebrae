@@ -11,15 +11,17 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
+  useId,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { commands, type TaskRun } from "../../../bindings";
 import { useTask } from "../../../hooks";
 import { useRunLocations } from "../../../hooks/useRunLocations";
+import { paneConversation } from "../../../chat/conversation";
+import { runNavigation } from "../../../chat/runNavigation";
+import { useRunHistory } from "../../../hooks/useRunHistory";
 import { useRunLogHistory } from "../../../hooks/useRunLogHistory";
 import { useSelectedProjectScope, useConnectionGeneration } from "../../../stores/projectSelection";
 import type { ProjectScope } from "../../../bindings";
@@ -41,7 +43,12 @@ import { RunArtifactsMenu } from "./RunArtifactsMenu";
 import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
 import { ThreadFindContext } from "../../thread/find";
-import { findThread, markRepeatedSteps } from "./runThreads";
+import { Icon } from "../../atoms/Icon";
+import { ariaKeyShortcut, matchesExactChatShortcut, RUN_BACK_SHORTCUT, shortcutTooltip } from "../chatShortcuts";
+import { RunSteps } from "./RunSteps";
+import { findThread, markRepeatedSteps, visitTranscript } from "./runThreads";
+import { visitNames } from "./visitNames";
+import { useRunScroll } from "./useRunScroll";
 
 export interface RunPaneWindowProps {
   pane: RunChatPane;
@@ -51,8 +58,7 @@ export interface RunPaneWindowProps {
   registerFind?: (paneId: string, openFind: (() => boolean) | null) => void;
 }
 
-/** Px from the bottom within which new output keeps the view pinned. */
-const PIN_THRESHOLD = 48;
+const NO_VISITS: readonly string[] = [];
 
 /**
  * The run's header dot, on the shared chat dot treatment: glow only while
@@ -80,6 +86,14 @@ function RunStatusDot({ run }: { run: TaskRun | null }) {
   );
 }
 
+/** Steps without logs are only counted once the run's `total` is known. */
+function stepCount(loaded: number, total: number | undefined, hasMore: boolean) {
+  const count = total ?? loaded;
+  const steps = `${String(count)} ${count === 1 ? "step" : "steps"}`;
+  if (total === undefined) return hasMore ? `Loaded ${steps}` : `${steps} with logs`;
+  return hasMore ? `Loaded ${String(loaded)} of ${steps}` : steps;
+}
+
 export const RunPaneWindow = memo(function RunPaneWindow(props: RunPaneWindowProps) {
   const selected = useSelectedProjectScope();
   const scope = props.pane.scope ?? selected;
@@ -100,12 +114,30 @@ function RunContent({
   const history = useRunLogHistory(taskId, runId, scope);
   const { run, stepExecutions, logsByExecutionId, logBucketsByExecutionId } = history;
 
+  const { visitId, trail, stepsOpen } = runNavigation(pane);
+  const conversation = useMemo(() => {
+    const shown = focusThreadId ? null : paneConversation(pane, scope);
+    return shown?.kind === "automated" ? shown : null;
+  }, [focusThreadId, pane, scope]);
+  const shownSteps = stepsOpen ? conversation : null;
+  const runHistory = useRunHistory(visitId ? conversation : shownSteps);
+  const visits = runHistory.status === "ready" ? runHistory.data.visits : null;
+  const visitIds = useMemo(
+    () => visits?.map(({ execution }) => execution.id) ?? NO_VISITS,
+    [visits]
+  );
+
+  const names = useMemo(
+    () => visits && visitNames(visits.map(({ execution }) => execution)),
+    [visits]
+  );
+
   const threads = useMemo<ThreadModel[]>(
     () =>
       run
-        ? markRepeatedSteps(runToThreads({ taskRun: run, stepExecutions, logsByExecutionId }), stepExecutions)
+        ? markRepeatedSteps(runToThreads({ taskRun: run, stepExecutions, logsByExecutionId }), stepExecutions, names)
         : [],
-    [run, stepExecutions, logsByExecutionId]
+    [run, stepExecutions, logsByExecutionId, names]
   );
   const focused = useMemo(
     () => (focusThreadId ? findThread(threads, focusThreadId) : null),
@@ -168,7 +200,17 @@ function RunContent({
 
   const [showTimestamps, setShowTimestamps] = useState(false);
   const [selectedEvt, setSelectedEvt] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const registerRef = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) el.setAttribute("data-thread-id", id);
+  }, []);
+
+  const { scrollRef, pinnedRef, onScroll, onWheel, reading } = useRunScroll({
+    threads: shownThreads,
+    visitIds,
+    history,
+    request: scrollRequest,
+    onArrive: setSelectedEvt,
+  });
 
   const find = usePaneFind(scrollRef);
   useEffect(() => {
@@ -177,49 +219,18 @@ function RunContent({
     return () => { registerFind(pane.id, null); };
   }, [registerFind, pane.id, find.openFind]);
 
-  const registerRef = useCallback((id: string, el: HTMLElement | null) => {
-    if (el) el.setAttribute("data-thread-id", id);
-  }, []);
-
-  // Keep a live run pinned to its tail while the reader is at the bottom.
-  const lastTop = useRef(0);
-  const pinnedRef = useRef(true);
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const follow = () => {
-      if (!pinnedRef.current) return;
-      el.scrollTop = el.scrollHeight;
-      lastTop.current = el.scrollTop;
-    };
-    follow();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(follow);
-    observer.observe(el);
-    if (el.lastElementChild) observer.observe(el.lastElementChild);
-    return () => { observer.disconnect(); };
-  }, [shownThreads]);
-
-  // Deep links can point outside the initial bounded page.
-  const handledScrollNonce = useRef<number | null>(null);
-  useEffect(() => {
-    if (!scrollRequest || handledScrollNonce.current === scrollRequest.nonce)
-      return;
-    const el = scrollRef.current;
-    const target = el?.querySelector<HTMLElement>(
-      `[data-thread-id="${CSS.escape(scrollRequest.threadId)}"]`
-    );
-    if (!el) return;
-    if (!target) {
-      if (history.hasMore && !history.busy && !history.failure) history.older();
-      return;
-    }
-    handledScrollNonce.current = scrollRequest.nonce;
-    pinnedRef.current = false;
-    setSelectedEvt(scrollRequest.threadId);
-    el.scrollTop +=
-      target.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
-  }, [scrollRequest, shownThreads, history]);
+  const { goToRunPlace, goBackInRunPane, setRunStepsOpen } = useChatStore.getState();
+  const canGoBack = trail.length > 0;
+  const stepsId = useId();
+  const openSteps = (opener: HTMLElement) => {
+    // WebKit leaves a clicked button unfocused, and the panel takes focus from its opener.
+    opener.focus();
+    setRunStepsOpen(pane.id, true, reading());
+  };
+  const closeSteps = () => {
+    setRunStepsOpen(pane.id, false, reading());
+    scrollRef.current?.focus({ preventScroll: true });
+  };
 
   const taskDisplayId = formatEntityId(taskId, { taskKey: task?.key });
   const title = focusThreadId
@@ -306,6 +317,11 @@ function RunContent({
       tabIndex={0}
       onMouseDownCapture={() => { focusPane(pane.id); }}
       onKeyDown={(event) => {
+        if (canGoBack && matchesExactChatShortcut(event, RUN_BACK_SHORTCUT)) {
+          event.preventDefault();
+          goBackInRunPane(pane.id);
+          return;
+        }
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -320,6 +336,19 @@ function RunContent({
       >
         <div className="hc-head">
           <div className="hc-head-top">
+            {canGoBack && (
+              <button
+                type="button"
+                className="hc-ctrl"
+                aria-label="Back"
+                aria-keyshortcuts={ariaKeyShortcut(RUN_BACK_SHORTCUT)}
+                title={shortcutTooltip(RUN_BACK_SHORTCUT.label, RUN_BACK_SHORTCUT)}
+                data-testid="run-pane-back"
+                onClick={() => { goBackInRunPane(pane.id); }}
+              >
+                <Icon size="sm"><path d="M19 12H5m6-6-6 6 6 6" /></Icon>
+              </button>
+            )}
             <div className="hc-title">
               <span className="label" data-testid="run-pane-title">
                 {title}
@@ -349,10 +378,20 @@ function RunContent({
               className="px-1 text-fg-soft"
               testId="run-pane-run-id"
             />
-            <span>
-              {history.hasMore && "Loaded "}{rollups.totalAttempts}{" "}
-              {rollups.totalAttempts === 1 ? "step" : "steps"}
-            </span>
+            {conversation && (
+              <button
+                type="button"
+                className="run-meta-trigger"
+                aria-expanded={stepsOpen}
+                aria-controls={stepsId}
+                data-testid="run-pane-steps"
+                onClick={(event) => { if (stepsOpen) closeSteps(); else openSteps(event.currentTarget); }}
+              >
+                Runs and steps
+                <Icon size="xs"><path d={stepsOpen ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"} /></Icon>
+              </button>
+            )}
+            <span>{stepCount(rollups.totalAttempts, visits?.length, history.hasMore)}</span>
             {location && (
               <span className="font-sans" title={`Location ${location.id}`} data-testid="run-pane-location">
                 on {location.label}
@@ -384,44 +423,51 @@ function RunContent({
           </div>
         </div>
         {find.bar}
-        <div
-          {...paneAttributes("chat-transcript", runId)}
-          {...paneEntry}
-          ref={scrollRef}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4"
-          data-testid="run-pane-scroll"
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            const upward = el.scrollTop < lastTop.current;
-            lastTop.current = el.scrollTop;
-            if (upward && el.scrollTop < 120 && history.hasMore && !history.busy && !error) history.older();
-            pinnedRef.current =
-              el.scrollHeight - el.scrollTop - el.clientHeight < PIN_THRESHOLD;
-          }}
-        >
-          <RunScrollAnchor
-            viewport={scrollRef}
-            pinned={pinnedRef}
-            threads={shownThreads}
-            oldestLogId={history.oldestLogId}
+        <div className="run-steps-host" data-steps-open={shownSteps ? "" : undefined}>
+          <div
+            {...paneAttributes("chat-transcript", runId)}
+            {...paneEntry}
+            ref={scrollRef}
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4"
+            data-testid="run-pane-scroll"
+            onScroll={onScroll}
+            onWheel={onWheel}
           >
-            {run && (error || history.hasMore) && (
-              <div className="h-8 text-center text-content text-[var(--color-fg-mute)]">
-                {error && <span role="alert">{error} </span>}
-                <button type="button" disabled={history.busy} onClick={() => {
-                  pinnedRef.current = false;
-                  if (error) history.retry();
-                  else history.older();
-                }}>
-                  {error ? "Retry" : history.busy ? "Loading…" : "Load older logs"}
-                </button>
-              </div>
-            )}
-            {history.oversized > 0 && (
-              <div role="status">{history.oversized} oversized log entries omitted by the server.</div>
-            )}
-            {body}
-          </RunScrollAnchor>
+            <RunScrollAnchor
+              viewport={scrollRef}
+              pinned={pinnedRef}
+              threads={shownThreads}
+              oldestLogId={history.oldestLogId}
+            >
+              {run && (error || history.hasMore) && (
+                <div className="h-8 text-center text-content text-[var(--color-fg-mute)]">
+                  {error && <span role="alert">{error} </span>}
+                  <button type="button" disabled={history.busy} onClick={() => {
+                    pinnedRef.current = false;
+                    if (error) history.retry();
+                    else history.older();
+                  }}>
+                    {error ? "Retry" : history.busy ? "Loading…" : "Load older logs"}
+                  </button>
+                </div>
+              )}
+              {history.oversized > 0 && (
+                <div role="status">{history.oversized} oversized log entries omitted by the server.</div>
+              )}
+              {body}
+            </RunScrollAnchor>
+          </div>
+          {shownSteps && (
+            <RunSteps
+              id={stepsId}
+              conversation={shownSteps}
+              history={runHistory}
+              visitId={visitId}
+              transcriptOf={(id) => visitTranscript(id, visitIds, threads, history.hasMore)}
+              onGo={(place) => { goToRunPlace(pane.id, place, reading()); }}
+              onClose={closeSteps}
+            />
+          )}
         </div>
         {humanInputGate && (
           <div {...paneAttributes("chat-composer", runId)} className="border-t border-[var(--color-line)] p-3">
