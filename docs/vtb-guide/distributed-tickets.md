@@ -122,17 +122,18 @@ conversations, read from `builder`, which must be online. See
 
 ## Troubleshooting
 
-`vtb place <ticket>` lists what blocks a ticket at each location.
+`vtb place <ticket>` lists what blocks a ticket at each location, and
+`vtb location explain <project>` what keeps a project from being available there.
 
 | What you see | Cause and remedy |
 |---|---|
 | All tickets run at one location | `SACRUM_DISTRIBUTED_TICKETS` was off when the epic was started. Turn it on and start a new run |
 | `vtb place --at` does not know the machine | It was enrolled without a location. [Register it again](../SACRUM_CONFIG.md#enroll-with-an-account-token) with `--replace-existing`, or enroll it with `--bind-location` |
 | `offline` | The pinned location is not connected. A ticket started with its epic waits for it and never runs elsewhere. Start `vtb-daemon` there, or pin the ticket to another location |
-| `no usable checkout reported lately` | Check the project's ID and path with `vtb checkout list` on that machine. A report is sent on connecting and every 30 seconds |
+| `its checkout is not usable`, `the last report of its checkout is too old` | Check the project's ID and path with `vtb checkout list` on that machine. A report is sent on connecting and every 30 seconds |
 | `does not have tool:xcode` | The location cannot do this build, for example Xcode on Linux. Install the tool, place the ticket elsewhere or [change its requirements](locations.md#choosing-where-tasks-run) |
 | `this project does not enforce requirements` | `requireCapabilities` is off for the project |
-| A ticket stays queued and nothing blocks it | The location is at its limit. It starts when a step there ends |
+| `runs as many steps as its limit allows` | The ticket stays queued and starts when a step there ends |
 | `refused: the task has a worktree elsewhere` | The ticket already ran at another location. See [Existing worktrees](locations.md#existing-worktrees) |
 | **View work** says that the location is offline | Bring it online and choose **Try again**. The run's log stays readable meanwhile |
 

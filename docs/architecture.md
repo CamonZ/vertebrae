@@ -471,9 +471,11 @@ The owner enables and disables projects per location with `vtb location` or on
 the GUI's Daemons page. See [Locations](vtb-guide/locations.md) for the states.
 
 Sacrum decides where a run goes. `crates/sacrum-client/src/task_placement.rs`
-applies the same rules to what the locations last reported, so that `vtb place`
-and the GUI can say why a task would not start. Both change placements through
-it; the GUI does so with the local server's `list_task_placements` and
+applies the same rules to what the locations last reported, so that the GUI can say
+why a task would not start. `vtb place` instead shows Sacrum's own
+`placementDecisions` (`task_placement/explanation.rs`), which also cover limits and
+resources, and `vtb location explain` shows Sacrum's `availability` of a project.
+Both clients change placements through `task_placement.rs`; the GUI does so with the local server's `list_task_placements` and
 `place_tasks`. A bulk change is one Sacrum update per task, with one outcome
 each.
 

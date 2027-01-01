@@ -14,10 +14,17 @@ use vertebrae_sacrum_client::{
     ProjectLocations,
 };
 
+mod explain;
+
+pub use explain::ExplainArgs;
+pub(super) use explain::explain_checkout;
+
 #[derive(Debug, Subcommand)]
 pub enum LocationCommand {
     /// List your locations and the projects enabled at each
     List,
+    /// Show why a project can or cannot run at each location; changes nothing
+    Explain(ExplainArgs),
     /// Let a location run work for a project
     Enable(PairArgs),
     /// Stop sending a project's work to a location; its files stay there
@@ -63,8 +70,14 @@ enum Change {
 
 impl LocationCommand {
     pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
-        let Some(change) = self.change(services).await? else {
-            return Ok(format_locations(&list(services).await?));
+        let change = match self {
+            Self::List => return Ok(format_locations(&list(services).await?)),
+            Self::Explain(args) => {
+                return Ok(explain::format_availability(&args.read(services).await?));
+            }
+            Self::Enable(pair) => pair.apply(services, true).await?,
+            Self::Disable(pair) => pair.apply(services, false).await?,
+            Self::Origin(args) => args.apply(services).await?,
         };
 
         Ok(match change {
@@ -99,8 +112,12 @@ impl LocationCommand {
     }
 
     pub async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
-        let Some(change) = self.change(services).await? else {
-            return super::json_value(list(services).await?);
+        let change = match self {
+            Self::List => return super::json_value(list(services).await?),
+            Self::Explain(args) => return super::json_value(args.read(services).await?),
+            Self::Enable(pair) => pair.apply(services, true).await?,
+            Self::Disable(pair) => pair.apply(services, false).await?,
+            Self::Origin(args) => args.apply(services).await?,
         };
 
         Ok(match change {
@@ -119,29 +136,23 @@ impl LocationCommand {
             }),
         })
     }
+}
 
-    /// Apply the change this command asks for, if it asks for one.
-    async fn change(&self, services: &GraphqlClient) -> Result<Option<Change>, ServiceError> {
-        let (pair, enabled) = match self {
-            Self::List => return Ok(None),
-            Self::Enable(pair) => (pair, true),
-            Self::Disable(pair) => (pair, false),
-            Self::Origin(args) => return args.apply(services).await.map(Some),
-        };
-
+impl PairArgs {
+    async fn apply(&self, services: &GraphqlClient, enabled: bool) -> Result<Change, ServiceError> {
         let known = list(services).await?;
-        let project = choose_project(&pair.project, &known.projects)?;
-        let location = choose_location(&pair.location, &known.locations)?;
+        let project = choose_project(&self.project, &known.projects)?;
+        let location = choose_location(&self.location, &known.locations)?;
 
         services
             .set_project_location(project.id, location.id, enabled)
             .await
             .map_err(service_error)?;
-        Ok(Some(Change::Membership {
+        Ok(Change::Membership {
             project: project.clone(),
             location: location.clone(),
             enabled,
-        }))
+        })
     }
 }
 

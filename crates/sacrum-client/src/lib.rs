@@ -47,12 +47,15 @@ pub use project::{
 };
 
 pub use project_locations::{
-    Availability, EnrolledLocation, LocatedProject, ProjectAtLocation, ProjectLocations,
+    Availability, CheckoutDiscovery, CheckoutFacts, CheckoutPolicy, CheckoutReadiness,
+    EnrolledLocation, LocatedProject, LocationAvailability, ProjectAtLocation, ProjectAvailability,
+    ProjectLocations,
 };
 pub use resources::{PlacementRequest, ResourceAmounts, ResourceLimits};
 pub use task_placement::{
-    LocationCandidate, Obstacle, PlacementChange, PlacementOutcome, PlacementRefusal,
-    PlacementResult, RequestedPlacement, ResolvedPlacement, TaskPlacement,
+    ExcludedLocation, LocationCandidate, Obstacle, PlacementChange, PlacementDecision,
+    PlacementExplanation, PlacementOutcome, PlacementReason, PlacementRefusal, PlacementResult,
+    RequestedPlacement, ResolvedPlacement, TaskPlacement,
 };
 pub use task_service::{AssignedTask, TaskCheckout, TaskWorkspace};
 pub use workflow_service::{

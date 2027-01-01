@@ -41,6 +41,16 @@ pub const TASK_PLACEMENT_FIELDS: &str = r#"
     }
 "#;
 
+/// Sacrum's own answer about one location for a task.
+pub const PLACEMENT_DECISION_FIELDS: &str = r#"
+    fragment PlacementDecisionFields on PlacementDecision {
+        daemon_id
+        location_id
+        reason
+        unmet
+    }
+"#;
+
 /// The root field that lists the locations tasks can be placed at.
 pub const PLACEMENT_HOSTS: &str = r#"
     daemons {

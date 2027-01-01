@@ -8,6 +8,9 @@ have any number of projects. Each combination is switched on its own.
 # Every location with the projects enabled there and their state
 vtb location list
 
+# Why a project can or cannot run at each location
+vtb location explain vertebrae
+
 # Name the project by slug, name or ID and the location by name or ID
 vtb location enable vertebrae studio
 vtb location disable vertebrae studio
@@ -32,6 +35,32 @@ can be run again.
 | `ready` | The location has a checkout that work can start from |
 | `offline` | The location reported before, but is not connected now |
 | `failed` | The location has no usable checkout; run `vtb init` in one on that machine |
+
+### Why a project is not available
+
+`vtb location explain <project>` changes nothing and shows what Sacrum knows about
+the project at every location, also where you never enabled it.
+
+| Line | Meaning |
+|---|---|
+| `origin` | The Git remote that checkouts are recognized by |
+| `automatic` | Whether Sacrum requires an available checkout when it picks a location |
+| `available` | Whether there is one, or the first thing to resolve |
+| `connection` | Whether the location is online |
+| `discovery` | Whether the location's own search found a checkout |
+| `policy` | `enabled`, `disabled by you`, or `undecided` if you did neither |
+| `checkout` | What the location last reported: `ready`, `not usable`, `not reported yet`, or that the report is too old |
+
+The last three lines are missing for a location where there is nothing to say. By
+default a project does not require an available checkout: Sacrum picks any connected
+location, even one where you disabled the project.
+
+With `--json` the result has `requires_checkout` and `locations`. The `checkout` of
+each is null or has Sacrum's `discovery` (`unknown`, `present`, `absent`), `policy`
+(`undecided`, `allowed`, `denied`), `readiness` (`unknown`, `stale`, `not_ready`,
+`ready`), `available` and `discovered_at`.
+
+### Output and effects
 
 With `--json`, `list` returns `locations` (`id`, `daemon_id`, `name`) and
 `projects` (`id`, `name`, `slug`, `locations`). A project's `locations` has a
@@ -76,17 +105,20 @@ vtb place VTB-3 --no-requirements
 |---|---|
 | `requested` | The pinned location, or `automatic` |
 | `resolved` | The location a run assigned the task to; it stays there |
-| `eligible` | Where the task could start now |
-| `blocked` | Why it could not start at another location that is allowed |
+| `run` | Shown while the task runs. Its own step counts towards the use of its location |
+| `eligible` | Where the task could start now. Sacrum takes the first |
+| `blocked` | Sacrum's reason for passing over a location that the task may use |
+| `excluded` | A location that Sacrum does not consider because it has no available checkout |
+
+These are Sacrum's own decisions for this moment. They include limits and
+[resources](../architecture.md#resources), and reserve nothing, so another task
+can take the place first.
 
 `--require` replaces every requirement of the task. The forms are `os:<name>`,
 `tool:<name>`, `provider:<name>`, `harness:<name>`, or just the name. The
 provider of the current workflow step always counts as one. Sacrum only checks
 requirements in a project that has `require_capabilities` turned on, which
 Vertebrae cannot do yet; elsewhere `requires` says that they are not enforced.
-
-Eligibility follows the last reports of each location. Whether one has free
-capacity is only known to Sacrum when a run starts.
 
 ### Seeing a task's work
 
@@ -109,9 +141,27 @@ task gets a `change` line, and the command exits with 1 unless all were saved.
 A task that is running is refused. When Sacrum does not answer, the change may
 or may not have been saved; sending it again is safe.
 
-With `--json`, the result has `placements`, and `results` with the `outcome`
-of each task: `saved`, `refused` (with a `reason`), `not_sent` or
-`unconfirmed`.
+With `--json`, each of the `placements` has `decisions` in the order Sacrum tries
+them. A `reason` of null means that the location can take the task, and `unmet` names
+the requirements or resources behind a reason:
+
+| `reason` | Meaning |
+|---|---|
+| `daemon_unavailable` | Not connected |
+| `location_offline` | Connected, but its last report is too old |
+| `checkout_not_ready` | No available checkout; `checkout` has the details |
+| `location_draining` | Takes no new work |
+| `missing_capability` | Does not meet a requirement |
+| `location_degraded` | Reports that something it offers is not working |
+| `location_saturated` | Runs as many steps as its limit allows |
+| `resources_unknown` | Has not lately reported the resources asked for |
+| `insufficient_resources` | Has too little left of them |
+
+`excluded` lists the excluded locations. `candidates` is an estimate from the last
+reports without limits or resources. Prefer `decisions`.
+
+After a change, `results` has the `outcome` of each task: `saved`, `refused`
+(with a `reason`), `not_sent` or `unconfirmed`.
 
 In the GUI, the location under a task's properties opens the same choices for
 the task, its open children and any task you add.

@@ -6,6 +6,7 @@ mod delete_tests;
 mod flow_validate_tests;
 mod location_tests;
 mod place_tests;
+mod placement_explanation_tests;
 use vertebrae_sacrum_client::test_support as mock;
 mod ready_tests;
 mod refs_tests;
