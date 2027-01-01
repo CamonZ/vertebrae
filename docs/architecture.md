@@ -441,7 +441,9 @@ the projects enabled at its location (`project_locations`), then sends one
 and either the checkout's commit or that it is not ready. For this it only reads the
 repository; it never clones, checks out or cleans. Paths and the reason a
 checkout is not ready stay in the daemon's log. A refused report is not repeated:
-the next round fetches the memberships and observes again. A project without a
+the next round fetches the memberships and observes again. An observation is not
+reported while newer memberships are on their way, which are observed instead, and it is
+repeated if the project's checkout changed meanwhile. A project without a
 membership is still served, and a Sacrum without project locations receives no
 reports.
 
@@ -450,7 +452,9 @@ on opening and then at most once a minute, it asks for the account's projects an
 authorized origins, looks through the configured roots, updates the discovered
 checkouts in the registry, and sends a `checkout_inventory`. That lists the IDs of the
 projects with a directory here, registered or discovered, and never a path or remote. It
-is partial after an incomplete scan or with more than 500 projects. A snapshot is only
+is partial after an incomplete scan or with more than 500 projects. If the discovered
+checkouts changed, the daemon also asks for the enabled projects again and reports them on
+the same connection, even if the round started on an earlier one. A snapshot is only
 sent under the generation its round started in, so what was seen before a reconnect is
 looked at again. `crates/daemon/src/discovery.rs` scans and builds the snapshots, and
 `daemon_supervisor/discovery.rs` runs the rounds. A Sacrum without inventories gets none,

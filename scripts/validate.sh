@@ -192,6 +192,7 @@ run_formal() {
   bash scripts/check-workspaces-tla.sh
   bash scripts/check-resource-admission-tla.sh
   bash scripts/check-checkout-discovery-tla.sh
+  bash scripts/check-checkout-reports-tla.sh
   bash scripts/check-local-server-tla.sh
   bash scripts/check-stream-cursor-tla.sh
   bash scripts/check-catalog-sync-tla.sh
@@ -233,6 +234,7 @@ case "$mode" in
     bash scripts/check-workspaces-tla.sh
     bash scripts/check-resource-admission-tla.sh
     bash scripts/check-checkout-discovery-tla.sh
+    bash scripts/check-checkout-reports-tla.sh
     bash scripts/check-local-server-tla.sh
     bash scripts/check-stream-cursor-tla.sh
     bash scripts/check-catalog-sync-tla.sh

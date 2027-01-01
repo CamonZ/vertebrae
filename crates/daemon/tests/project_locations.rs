@@ -24,6 +24,9 @@ mod core;
 
 use core::{config_dir, git, project_registry, spawn_core};
 
+#[path = "project_locations/delivery_order.rs"]
+mod delivery_order;
+
 const CORES: [&str; 2] = [
     "33333333-3333-3333-3333-333333333333",
     "44444444-4444-4444-4444-444444444444",
@@ -69,6 +72,9 @@ struct State {
     refuse_inventory: Option<&'static str>,
     /// Keep back the next answer with the authorized origins until notified.
     hold_origins: Option<Arc<Notify>>,
+    /// Keep back the next answer with the memberships until `Push::Deliver`.
+    hold_list: bool,
+    heartbeats: usize,
     memberships: BTreeMap<(String, String), Membership>,
     connections: BTreeMap<String, (usize, mpsc::UnboundedSender<Push>)>,
     joined: BTreeMap<String, usize>,
@@ -97,6 +103,8 @@ enum Forged {
 
 enum Push {
     RunStep(Value),
+    /// Send the answers kept back on this connection.
+    Deliver,
     Disconnect,
 }
 
@@ -127,8 +135,8 @@ impl Sacrum {
         let mut changes = self.state.subscribe();
         let reached = changes.wait_for(|state| done(&state.lock().unwrap()));
         if tokio::time::timeout(WAIT, reached).await.is_err() {
-            let state = self.state.borrow().lock().unwrap().memberships.clone();
-            panic!("timed out waiting for {what}: {state:#?}");
+            let seen = self.state.borrow().lock().unwrap().seen();
+            panic!("timed out waiting for {what}, last seen:\n{seen}");
         }
     }
 
@@ -261,6 +269,21 @@ impl State {
             .iter()
             .filter(move |((of, _), membership)| of == core && membership.enabled)
             .map(|((_, project), membership)| (project.as_str(), membership))
+    }
+
+    /// What each side last told, to explain a wait that failed.
+    fn seen(&self) -> String {
+        let connections: Vec<_> = self
+            .connections
+            .iter()
+            .map(|(core, (connection, _))| (core, connection))
+            .collect();
+
+        format!(
+            "connections: {connections:?}\nmemberships listed on: {:?}\nheartbeats: {}\n\
+             refused: {:?}\ninventories: {:#?}\nmemberships and last observations: {:#?}",
+            self.listed, self.heartbeats, self.refused, self.inventories, self.memberships
+        )
     }
 
     /// Whether `core` reported everything it was asked for after `connection`.
@@ -425,6 +448,10 @@ impl State {
             "checkout_report" => self.report(core, payload),
             "inventory_open" => Ok(self.open_inventory(core)),
             "checkout_inventory" => self.take_inventory(core, payload),
+            "heartbeat" => {
+                self.heartbeats += 1;
+                Ok(json!({"accepted": true}))
+            }
             _ => Ok(json!({"accepted": true})),
         };
         match answer {
@@ -471,12 +498,14 @@ async fn serve_channel(stream: TcpStream, state: watch::Sender<Arc<Mutex<State>>
         state.connections.insert(core.clone(), (connection, sender));
     });
 
+    let mut held = Vec::new();
     loop {
         let sent = tokio::select! {
             push = pushes.recv() => match push {
                 Some(Push::RunStep(step)) => {
                     vec![json!([null, null, format!("daemon:{core}"), "run_step", step])]
                 }
+                Some(Push::Deliver) => std::mem::take(&mut held),
                 Some(Push::Disconnect) | None => return,
             },
             frame = socket.next() => {
@@ -486,7 +515,16 @@ async fn serve_channel(stream: TcpStream, state: watch::Sender<Arc<Mutex<State>>
                 if message[2] == "phoenix" {
                     continue;
                 }
-                change_state(&state, |state| state.replies(&core, &message))
+                let (replies, hold) = change_state(&state, |state| {
+                    let is_list = message[3] == "project_locations";
+                    let hold = is_list && std::mem::take(&mut state.hold_list);
+                    (state.replies(&core, &message), hold)
+                });
+                if hold {
+                    held.extend(replies);
+                    continue;
+                }
+                replies
             }
         };
         for frame in sent {
