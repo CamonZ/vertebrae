@@ -731,6 +731,59 @@ scripts/integration-lab.py up --fail-after enroll_locations
 repeated commands against a fake Docker. The
 [model](../verification/integration-lab/README.md) covers overlapping commands.
 
+### Observer absence
+
+Invariant: six sibling tickets, 1, 2 and 5 at `builder-a` with two slots and 3, 4
+and 6 at `builder-b` with one, each run once at their own location, whether or not
+the app is open. No location exceeds its limit, and an app opened afterwards, without
+a checkout, shows the owner, log and output that Sacrum recorded.
+
+`scripts/observer-absence.py` checks this on the integration lab:
+
+```bash
+GUI_DEV_PORT=1431 scripts/integration-lab.py gui   # in another terminal
+scripts/observer-absence.py start                  # three tickets run, three wait
+# Quit the app with ⌘Q
+scripts/observer-absence.py absence                # prints the seed of the finishing order
+# Run the gui command again
+scripts/observer-absence.py compare                # once its window is open
+```
+
+Repeat with `start --blocked`. It stops `builder-b`, so that its tickets have an
+offline pin, and requires `tool:xcode` for ticket 5. Each of these is first refused on
+its own and then waits in the epic without an owner or an execution, while slots are
+free at `builder-a`. `absence` starts `builder-b` again, lets its tickets finish there,
+and stops ticket 5 and the epic. Ticket 5 must never have run. `absence --seed N`
+repeats a finishing order.
+
+Every ticket builds in its own worktree, holding its slot until the script lets it
+finish, and is then reviewed by the provider mock. The build's receipt is random, so
+a log or output that contains it can only come from that build. `absence` requires
+that no app of this checkout runs when it starts and after every build. It compares
+Sacrum's runs, outputs and logs with the files at both locations, where a second
+build, a second review or a trace at the wrong location would show. The daemon that
+the app installed for this Mac keeps running, but has no project enabled.
+
+`compare` opens each run with `scripts/gui_cua.py`. The pane must show the run's ID,
+location, steps and agent message exactly once, and **View work** the built file. It
+needs the window in front and a few seconds per ticket without other input.
+
+| Claim | Model in Sacrum, `formal/ObserverAbsence.tla` | Check here |
+|---|---|---|
+| Tickets progress while nobody watches | `Progress` | `absence` finishes all tickets with the app closed |
+| Limits hold and free slots are used | `WithinCapacity` | `agrees` after every ticket, and overlapping build times |
+| Each ticket is dispatched once | `Once` | `discrepancies` counts runs, executions, builds and reviews |
+| A returning observer shows the server's state | `Reconciled` | `compare` |
+
+`scripts/tests/test_observer_absence.py` runs these checks on generated histories of
+a reference scheduler, which they must accept, and on the same histories with one
+fault added, which they must reject.
+
+The limits are checked on builds only, because reviews leave no start and end time
+at their location. A review needs a slot too, so a built ticket can wait for one
+while other tickets build. Daemon crashes, lost connections and recovery of a run's owner are
+covered by the model and by Sacrum's own tests, not here.
+
 ### Rhai execute demo
 
 `crates/daemon-acceptance/tests/features/execute.feature` creates disposable

@@ -143,4 +143,6 @@ Two acceptance suites run this setup in Docker, with a provider mock and separat
 homes and checkouts for the installations. See
 [Distributed tickets](../testing.md#distributed-tickets). To try it by hand with
 two Linux machines and the macOS app, start the
-[integration lab](../testing.md#integration-lab).
+[integration lab](../testing.md#integration-lab). On it,
+[Observer absence](../testing.md#observer-absence) repeats this example with the app
+closed while the tickets run.
