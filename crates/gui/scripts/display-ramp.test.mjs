@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
 import { element, loadCascade, resolveStyles } from "./css-cascade.mjs";
 
 const cascade = loadCascade(fileURLToPath(new URL("../src/index.css", import.meta.url)));
@@ -75,6 +77,11 @@ const SCREENS = [
   ["standard", []],
   ["HDR", [HDR_SCREEN]],
 ];
+
+const MEASURED_MATERIAL = {
+  dark: { overBlack: "#262626", overWhite: "#4e4e4e" },
+  light: { overBlack: "#b4b4b4", overWhite: "#c8c8c8" },
+};
 
 const ACCENTS = ["orchid", "ember", "jade", "lagoon", "cobalt", "iris"];
 
@@ -181,6 +188,8 @@ function contrast(foreground, background) {
 
   return (light + 0.05) / (dark + 0.05);
 }
+
+const mix = (from, to, share) => from.map((channel, index) => channel * (1 - share) + to[index] * share);
 
 const SURFACE_STEPS = [
   ["chrome → content", "--surface-chrome", "--surface-content"],
@@ -332,4 +341,28 @@ test("primary actions keep AA contrast at rest and on hover", () => {
       }
     }
   }
+});
+
+test("text on the window glass keeps AA contrast over any desktop brightness", () => {
+  hegel.test((tc) => {
+    const theme = tc.draw(gs.sampledFrom(["dark", "light"]));
+    const [screen, conditions] = tc.draw(gs.sampledFrom(SCREENS));
+    const brightness = tc.draw(gs.floats({ minValue: 0, maxValue: 1 }));
+    const text = tc.draw(gs.sampledFrom(TEXT));
+
+    const root = html(theme, { "data-window-glass": "" });
+    const read = (name) => token(root, name, conditions);
+    const { overBlack, overWhite } = MEASURED_MATERIAL[theme];
+    const material = mix(parseColor(overBlack).rgb, parseColor(overWhite).rgb, brightness);
+
+    const transparency = parseFloat(read("--window-transparency")) / 100;
+    const glass = mix(parseColor(read("--surface-chrome")).rgb, material, transparency);
+    const shownText = mix(glass, parseColor(read(text)).rgb, Number(read("--pane-rest-opacity")));
+    const ratio = contrast(shownText, glass);
+
+    assert.ok(
+      ratio + ROUNDING >= MIN_TEXT_CONTRAST,
+      `${theme} ${text} over a ${brightness} desktop (${screen}) is ${ratio.toFixed(2)}:1`
+    );
+  });
 });

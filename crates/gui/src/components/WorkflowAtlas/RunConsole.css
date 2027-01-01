@@ -2,7 +2,7 @@
    Workflow Atlas · Run Console — a docked glass HUD over the workflow canvas.
    The map shows the *machine* (workflows); this shows the *work* (tasks)
    flowing through it. Ready ↔ Running, with launch + stop controls.
-   Glass recipe matches the floating detail panels (blur + neutral translucency).
+   Lit and resting surfaces match the side panels (focus-halo.css).
 
    Kind hues come from the shared `k-<kind>` carrier classes (which set --kc),
    so this sheet never inlines a step colour.
@@ -19,9 +19,8 @@
   z-index: 65;
   display: flex;
   flex-direction: column;
-  /* Float role: one flat surface, --shadow-3 and a lit top edge, like the mini
-     chat panel. No gradient, no glass. */
-  background: var(--surface-raised);
+  background: var(--surface-content);
+  transition: var(--pane-fade);
   border-radius: var(--radius-lg);
   box-shadow:
     var(--shadow-3),

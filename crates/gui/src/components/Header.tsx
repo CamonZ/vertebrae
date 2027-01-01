@@ -7,10 +7,8 @@ import { ProjectSwitcher } from "./ProjectSwitcher/ProjectSwitcher";
 import { TitleBarChatTabs } from "./ChatWindow";
 import { useChatPageShown } from "../utils/chatVisibility";
 import { pageDestinationAt } from "../utils/appDestinations";
+import { IS_MACOS } from "../utils/platform";
 import appIcon from "../assets/app-icon.png";
-
-const IS_MACOS =
-  typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
 function BrandMark() {
   return (
@@ -58,7 +56,7 @@ export function Header() {
       data-tauri-drag-region
       className={[
         "titlebar relative flex h-[38px] shrink-0 items-center gap-3",
-        "bg-[var(--surface-chrome)] pr-4",
+        "pr-4",
         IS_MACOS ? "pl-[78px]" : "pl-4",
         "font-sans text-meta text-[var(--color-fg-mute)]",
       ].join(" ")}

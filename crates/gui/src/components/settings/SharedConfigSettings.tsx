@@ -551,7 +551,7 @@ export function SharedConfigSettings({
               {validation.message}
             </p>
           )}
-          <div className="sticky bottom-0 flex items-center gap-3 border-t border-[var(--color-line)] bg-[var(--surface-content)] py-4">
+          <div className="sticky bottom-0 flex items-center gap-3 border-t border-[var(--color-line)] bg-[var(--surface-content)] py-4 [transition:var(--pane-fade)] [backdrop-filter:var(--pane-backdrop)]">
             <Button
               type="submit"
               variant="primary"

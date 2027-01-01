@@ -133,6 +133,10 @@
     color: var(--color-fg);
   }
 
+  :root[data-window-glass] body {
+    background-color: transparent;
+  }
+
   /* Text selection uses an accent tint with readable foreground text. */
   ::selection {
     background-color: var(--color-text-selection);

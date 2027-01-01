@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { startPaneFocus } from "../panes/paneFocus";
 import { closeActiveChatPane } from "../hooks/useChatPaneManagement";
 import { useDaemonConnectionState } from "../hooks/useDaemonConnectionState";
+import { useWindowGlass } from "../hooks/useWindowGlass";
 import { listenUntilDisposed } from "../stores/projectSelection";
 import { openFreshChat } from "../utils/chatVisibility";
 import type { ReactNode } from "react";
@@ -24,6 +25,8 @@ export function AppShell({ children }: AppShellProps) {
   const { state: daemonConnectionState, reconnect: reconnectDaemon } =
     useDaemonConnectionState();
 
+  useWindowGlass();
+
   useEffect(() => {
     if (!isTauri()) return;
     return listenUntilDisposed<"open" | "close">(
@@ -38,7 +41,7 @@ export function AppShell({ children }: AppShellProps) {
   useEffect(startPaneFocus, []);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-chrome)]">
+    <div className="app-window flex h-screen w-screen flex-col overflow-hidden">
       <Header />
       <DaemonConnectionBanner
         state={daemonConnectionState}

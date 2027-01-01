@@ -560,8 +560,16 @@
       var(--color-accent) 32%,
       var(--color-line-strong)
     );
-    --pane-rest-opacity: 0.6;
+    --pane-rest-opacity: 0.9;
     --pane-rest-surface: var(--surface-chrome);
+    --pane-rest-backdrop: none;
+    --pane-fade: background-color var(--t-slow) var(--ease);
+    --window-transparency: 40%;
+    --rail-grain: none;
+    --history-rest-surface: var(--surface-chrome);
+    --panel-edge: var(--color-line);
+    --panel-rim: none;
+    --window-surface: var(--surface-chrome);
     --pane-active-surface: color-mix(in oklch, var(--color-bg-1), var(--color-bg-2));
     --focus-halo-opacity: 9%;
     --focus-depth: 0 6px 18px -8px rgb(0 0 0 / 45%);
@@ -575,6 +583,24 @@
     --focus-tint: color-mix(in oklch, var(--color-fg) 13%, transparent);
     --focus-field-tint: color-mix(in oklch, var(--color-fg) 5%, transparent);
     --focus-shadow: inset 0 0 0 100vmax var(--focus-tint);
+  }
+  :root[data-window-glass] {
+    --window-surface: color-mix(in oklch, var(--surface-chrome), transparent var(--window-transparency));
+    --rail-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1.4 0 0 0 -0.58 1.4 0 0 0 -0.58 1.4 0 0 0 -0.58 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.12'/%3E%3C/svg%3E");
+    --history-rest-surface: color-mix(in oklch, var(--surface-chrome), transparent 50%);
+    --pane-rest-surface: transparent;
+    --pane-rest-backdrop: blur(24px);
+    --panel-edge: color-mix(in oklch, var(--color-fg) 11%, transparent);
+    --panel-rim:
+      0 0 0 0.5px rgb(0 0 0 / 55%), 0 4px 4px rgb(0 0 0 / 25%),
+      inset 0 1px 0 color-mix(in oklch, var(--color-fg) 7%, transparent);
+  }
+  .light[data-window-glass] {
+    --panel-edge: rgb(255 255 255 / 55%);
+    --panel-rim: 0 0 0 0.5px rgb(68 52 31 / 28%), 0 4px 4px rgb(68 52 31 / 8%);
+    --rail-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1.4 0 0 0 0.1 1.4 0 0 0 0.1 1.4 0 0 0 0.1 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.12'/%3E%3C/svg%3E");
+    --color-fg-mute: oklch(0.38 0.012 75);
+    --color-fg-faint: oklch(0.4 0.012 75);
   }
   .light {
     --focus-halo-opacity: 10%;

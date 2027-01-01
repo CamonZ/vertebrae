@@ -23,7 +23,6 @@
   flex-shrink: 0;
   padding: var(--s-4) var(--s-5) var(--s-3);
   border-bottom: 1px solid var(--line);
-  background: var(--surface-content);
   display: flex;
   align-items: center;
   gap: var(--s-4);
@@ -98,10 +97,6 @@
   position: relative;
   overflow: hidden;
   cursor: grab;
-  /* Flat fill, not a radial vignette: the --bg-1 → --bg delta is only ~8 levels
-     per channel, so an 8-bit gradient over the full canvas aliases into visible
-     concentric banding rings ("ripples"). The dot grid supplies the depth. */
-  background: var(--surface-content);
   touch-action: none;
 }
 /* Board view: the factory's Kanban board fills the canvas in place of the
@@ -391,7 +386,6 @@
   gap: var(--s-4);
   padding: var(--s-2h) var(--s-5);
   border-top: 1px solid var(--line);
-  background: var(--surface-content);
   font-size: var(--text-meta);
   color: var(--fg-mute);
 }
@@ -1073,7 +1067,6 @@
   inset: 0;
   display: grid;
   grid-template-columns: clamp(220px, 22vw, 280px) minmax(0, 1fr);
-  background: var(--surface-content);
   overflow: hidden;
 }
 .uv-machine-canvas {
