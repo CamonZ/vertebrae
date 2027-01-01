@@ -2245,7 +2245,6 @@
       "complexity": 1
     },
     "src/main.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unsafe-member-access": 2,
       "@typescript-eslint/no-non-null-assertion": 1
@@ -2328,17 +2327,6 @@
       "@typescript-eslint/no-unnecessary-condition": 4,
       "max-depth": 6,
       "@typescript-eslint/restrict-template-expressions": 1
-    },
-    "src/update.test.ts": {
-      "@typescript-eslint/no-misused-spread": 2,
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-assignment": 1
-    },
-    "src/update.ts": {
-      "complexity": 5,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
     }
   }
 }

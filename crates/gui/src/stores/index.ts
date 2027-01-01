@@ -19,23 +19,14 @@ export type { ChatStore, ChatSession, ChatMessage } from "./chatStore";
 export { selectProjectScope, resetProjectScopedStores } from "./projectLifecycle";
 
 export {
-  GUI_UPDATE_CHANNEL,
-  initialGuiUpdateState,
-  resetGuiUpdateState,
-  useGuiUpdateStore,
-} from "./guiUpdateStore";
+  initialLocalBackendUpdateState,
+  resetLocalBackendUpdateState,
+  useLocalBackendUpdateStore,
+} from "./localBackendUpdateStore";
 export type {
   BackendManagement,
-  GuiUpdateComponentInfo,
-  GuiUpdateComponentKey,
-  GuiUpdateComponentStatus,
-  GuiUpdateComponents,
-  GuiUpdateInfo,
-  GuiUpdateState,
-  GuiUpdateStatus,
-  GuiUpdateVerificationInfo,
   LocalBackendUpdateApplyState,
   LocalBackendUpdateInfo,
   LocalBackendUpdateResult,
   LocalBackendUpdateState,
-} from "./guiUpdateStore";
+} from "./localBackendUpdateStore";

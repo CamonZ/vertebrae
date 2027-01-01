@@ -10,7 +10,6 @@ use crate::manifest::{
     validate_artifact_metadata, verify_signature, verify_trusted_signature,
 };
 use crate::release::{DaemonRelease, RELEASE_DOCUMENT_VERSION};
-use crate::update_channels::is_newer_master_version;
 
 pub const BUNDLE_MANIFEST_SCHEMA: u32 = 1;
 
@@ -85,6 +84,30 @@ impl Channel {
             Self::Release => release > installed,
         }
     }
+}
+
+/// Whether the master channel's `release` is newer than `current`. Master builds
+/// of a base version come after its stable release, unlike SemVer prereleases.
+fn is_newer_master_version(current: &semver::Version, release: &semver::Version) -> bool {
+    match (master_version_key(current), master_version_key(release)) {
+        (Some(current), Some(release)) => release > current,
+        _ => release > current,
+    }
+}
+
+fn master_version_key(version: &semver::Version) -> Option<(u64, u64, u64, u64)> {
+    if version.pre.is_empty() {
+        return Some((version.major, version.minor, version.patch, 0));
+    }
+    let mut identifiers = version.pre.as_str().split('.');
+    if identifiers.next()? != "build" {
+        return None;
+    }
+    let build = identifiers.next()?.parse().ok()?;
+    if identifiers.next().is_some() {
+        return None;
+    }
+    Some((version.major, version.minor, version.patch, build))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -520,6 +543,32 @@ mod tests {
                 expected,
                 "{installed} -> {release}"
             );
+        }
+    }
+
+    #[test]
+    fn master_versions_are_newer_exactly_in_publication_order() {
+        let published = [
+            "0.1.0",
+            "0.1.0-build.1",
+            "0.1.0-build.9",
+            "0.1.0-build.600",
+            "0.1.5",
+            "0.1.5-build.1",
+            "0.2.0",
+            "0.2.0-build.1",
+            "1.0.0",
+        ]
+        .map(|version| semver::Version::parse(version).unwrap());
+
+        for (current_index, current) in published.iter().enumerate() {
+            for (release_index, release) in published.iter().enumerate() {
+                assert_eq!(
+                    is_newer_master_version(current, release),
+                    release_index > current_index,
+                    "{current} -> {release}"
+                );
+            }
         }
     }
 }

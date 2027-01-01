@@ -81,7 +81,7 @@ pub fn install_bundle(
         transaction,
         scope,
         &plan,
-        &mut service_callbacks(registration)?,
+        &mut service_callbacks(ServiceReplacer::new(registration)?)?,
     )?;
     crate::bundle_update::replaced_by_installation(&journal)?;
 
@@ -157,10 +157,10 @@ pub(crate) fn inspect_service() -> Result<StartupDaemonRegistration, InstallerEr
 }
 
 pub(crate) fn service_callbacks(
-    registration: StartupDaemonRegistration,
+    replacer: ServiceReplacer,
 ) -> Result<DaemonCallbacks<'static>, InstallerError> {
     let binary = crate::data_bin_dir()?.join(DAEMON_BIN);
-    let start = std::rc::Rc::new(std::cell::RefCell::new(ServiceReplacer::new(registration)?));
+    let start = std::rc::Rc::new(std::cell::RefCell::new(replacer));
     let stop = std::rc::Rc::clone(&start);
 
     Ok(DaemonCallbacks {

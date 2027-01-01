@@ -50,7 +50,7 @@ vertebrae-core = { path = "../core", features = ["specta"] }
 vertebrae-credentials = { path = "../credentials" }
 vertebrae-github = { path = "../github" }
 vertebrae-harness = { path = "../harness" }
-vertebrae-installer = { path = "../installer", features = ["chat-store"] }
+vertebrae-installer = { path = "../installer", features = ["chat-store", "specta"] }
 vertebrae-review-engine = { path = "../review-engine", features = ["specta"] }
 vertebrae-project-registry = { path = "../project-registry" }
 vertebrae-sacrum-client = { path = "../sacrum-client", features = ["specta"] }

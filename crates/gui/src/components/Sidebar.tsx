@@ -8,7 +8,9 @@ import {
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Tooltip } from "./atoms/Tooltip";
 import { Icon } from "./atoms/Icon";
-import { useGuiUpdateStore } from "../stores/guiUpdateStore";
+import { updateRequest } from "../appUpdate";
+import { useUpdateStatus } from "../hooks/useAppUpdate";
+import { useLocalBackendUpdateStore } from "../stores/localBackendUpdateStore";
 import { THINKING_LINES_GALLERY_PATH } from "../devRoutes";
 import {
   ariaShortcut,
@@ -288,9 +290,13 @@ const THINKING_LINES_GALLERY_NAV_ITEM = {
 export function Sidebar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const hasAvailableGuiUpdate = useGuiUpdateStore(
-    (state) => state.available !== null || state.localBackend.update !== null
+  const { data: updateStatus } = useUpdateStatus();
+  const hasBackendUpdate = useLocalBackendUpdateStore(
+    (state) => state.update !== null
   );
+  const hasUpdate =
+    hasBackendUpdate ||
+    (updateStatus !== undefined && updateRequest(updateStatus) !== null);
   const chatExpanded = useChatPageShown();
   const previousPathname = useRef(location.pathname);
   const [galleriesVisible, setGalleriesVisible] = useState(false);
@@ -377,7 +383,7 @@ export function Sidebar() {
         <RailDestination
           destination={SETTINGS_DESTINATION}
           chatExpanded={chatExpanded}
-          withDot={hasAvailableGuiUpdate}
+          withDot={hasUpdate}
         />
       </ul>
     </aside>

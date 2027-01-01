@@ -89,7 +89,7 @@ needs a new file name.
 
 ## Installed Desktop apps
 
-Desktop apps up to now update themselves from `gui-latest-v3.json` and
+Desktop apps from before the daemon installed updates update themselves from `gui-latest-v3.json` and
 `latest-v3-aarch64-apple-darwin.json`. They download each tool on its own, so
 they cannot read a bundle, and a v3 manifest cannot name one.
 
@@ -98,7 +98,6 @@ The publisher therefore never moves or removes the v3 pointers on
 release. An installed app keeps working, can still install that release, and
 reports no newer one. To get a bundle release, install the Desktop DMG by hand.
 
-The Desktop app in a bundle still has the v3 updater, which does not find newer
-bundles. Its daemon does, and
-[installs them on request](update-recovery.md#updates-by-the-daemon). Remove the v3 pointers and files only
-when no supported app reads them.
+The Desktop app in a bundle has no updater of its own. Its daemon
+[installs bundles on request](update-recovery.md#updates-by-the-daemon). Remove
+the v3 pointers and files only when no supported app reads them.

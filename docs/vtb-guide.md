@@ -21,6 +21,7 @@ This entrypoint is intentionally short. The maintained command guide is split by
 | [Steps](vtb-guide/steps.md) | step CRUD, step types, output schemas, agents, skills, and provider selection |
 | [Locations](vtb-guide/locations.md) | `location list`, `location explain`, `location enable`, `location disable`, `location origin`, and `place` |
 | [Tickets on Two Installations](vtb-guide/distributed-tickets.md) | set up a desktop and a headless machine, split an epic's tickets between them, and troubleshoot |
+| [Upgrades](vtb-guide/upgrade.md) | `upgrade status`, `upgrade check`, and `upgrade install` |
 | [Runs and TaskRuns](vtb-guide/execution.md) | `run`, `start-taskrun`, `stop-taskrun`, and answering gates with `gate` |
 
 ## Installed Guide Assets
@@ -40,3 +41,4 @@ The detailed command reference now lives with each topic page:
 - [Step commands](vtb-guide/steps.md)
 - [Run commands](vtb-guide/execution.md)
 - [Location commands](vtb-guide/locations.md)
+- [Upgrade commands](vtb-guide/upgrade.md)

@@ -11,12 +11,15 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use specta::Type;
 use tokio::sync::{Notify, watch};
 use vertebrae_installer::bundle_manifest::{BUNDLE_TARGET, BundleRelease, Channel, select_bundle};
 use vertebrae_installer::bundle_update::{
-    self, BundleStaging, Installation, cancel_waiting_update, is_being_applied, latest_update,
+    self, BundleStaging, BundleUpdate, Installation, cancel_waiting_update, expect_app_to_close,
+    is_being_applied, latest_update, reopen_closed_app,
+};
+use vertebrae_installer::daemon_control::LocalServerConnection;
+pub use vertebrae_installer::update_status::{
+    ActiveWork, OfferedUpdate, UpdateProgress, UpdateStatus,
 };
 use vertebrae_installer::{
     DAEMON_BIN, DaemonRelease, MAX_MANIFEST_BYTES, ServiceStatus, TRUSTED_MANIFEST_KEYS,
@@ -32,81 +35,16 @@ pub const APPLY_COMMAND: &str = "apply-update";
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// How often a waiting update looks whether it can go on.
 const IDLE_POLL: Duration = Duration::from_secs(5);
+/// How long an app that said it closes may take.
+const CLOSE_LIMIT: Duration = Duration::from_secs(30);
+const CLOSE_POLL: Duration = Duration::from_millis(250);
+/// For one question to a daemon that was just started.
+const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 /// Before an update that could not be finished is tried again.
 const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Without any data. A large package may take much longer in total.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub struct UpdateStatus {
-    /// The release that is running.
-    pub version: String,
-    pub build: String,
-    /// Why this installation does not update itself.
-    pub disabled: Option<String>,
-    /// The newest release, when it is newer than the running one.
-    pub available: Option<OfferedUpdate>,
-    /// Why the last look for a newer release failed.
-    pub check_error: Option<String>,
-    pub progress: UpdateProgress,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub struct OfferedUpdate {
-    pub version: String,
-    pub build: String,
-    pub download_bytes: u64,
-}
-
-/// How far the latest approved update is, or how it ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum UpdateProgress {
-    None,
-    Downloading {
-        version: String,
-        received_bytes: u64,
-        total_bytes: u64,
-    },
-    /// Downloaded and verified. It is installed once `reason` is over.
-    Waiting {
-        version: String,
-        reason: ActiveWork,
-    },
-    Installing {
-        version: String,
-    },
-    Installed {
-        version: String,
-    },
-    /// Nothing was installed.
-    Failed {
-        version: String,
-        reason: String,
-    },
-    /// The previous release is installed again.
-    RolledBack {
-        version: String,
-        reason: String,
-    },
-    /// The new release stays installed, although it did not prove to work,
-    /// because the previous one can no longer read the chats.
-    Held {
-        version: String,
-        reason: String,
-    },
-}
-
-/// What an update would interrupt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ActiveWork {
-    WorkflowStep,
-    Chat,
-    /// The desktop app has to be closed to be replaced.
-    OpenApp,
-}
 
 /// Work that is held back while the update is installed.
 struct Pause {
@@ -119,6 +57,9 @@ pub struct Updates {
     running: DaemonRelease,
     source: UpdateSource,
     state: Mutex<State>,
+    /// Held while the waiting update is looked at, so the app's request and
+    /// the background task never take each other for running work.
+    turn: tokio::sync::Mutex<()>,
     /// Ends the wait for the next check early.
     wake: Notify,
 }
@@ -132,6 +73,8 @@ struct State {
     /// What the journal does not know. Without it, the journal tells how the
     /// latest update ended.
     progress: Option<UpdateProgress>,
+    /// Keeps the computer idle from the app's promise to close on.
+    closing: Option<Pause>,
 }
 
 /// The release the user agreed to install.
@@ -151,6 +94,7 @@ pub struct UpdateSource {
 
 /// The running service. Dropping it does not stop the service.
 pub struct UpdateService {
+    updates: Arc<Updates>,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -162,6 +106,7 @@ impl UpdateService {
         let _ = self.stop.send(true);
         self.task.abort();
         let _ = self.task.await;
+        self.updates.lock().closing = None;
     }
 }
 
@@ -180,6 +125,7 @@ impl Updates {
             running,
             source,
             state: Mutex::default(),
+            turn: tokio::sync::Mutex::default(),
             wake: Notify::new(),
         }
     }
@@ -206,7 +152,11 @@ impl Updates {
                 updates.run(stopped).await;
             }
         });
-        UpdateService { stop, task }
+        UpdateService {
+            updates: Arc::clone(self),
+            stop,
+            task,
+        }
     }
 
     pub fn status(&self) -> UpdateStatus {
@@ -280,6 +230,45 @@ impl Updates {
         Ok(self.status())
     }
 
+    /// Install the update that waits for the app, which closes once this
+    /// returns. The app opens again when a daemon serves it.
+    pub async fn close_app(&self) -> Result<UpdateStatus, String> {
+        if let Some(reason) = &self.lock().disabled {
+            return Err(reason.clone());
+        }
+        let _turn = self.turn.lock().await;
+
+        let waiting = blocking(latest_update).await?;
+        let waiting = waiting.filter(|(phase, ..)| *phase == UpdatePhase::Claimed);
+        let Some((_, target, bundle)) = waiting else {
+            return Err("No update waits for Vertebrae to close".to_string());
+        };
+        if bundle.reopen_app {
+            return Ok(self.status());
+        }
+
+        let version = target.version;
+        let paused = match self.pause().await {
+            Ok(paused) => paused,
+            Err(reason) => {
+                self.lock().progress = Some(UpdateProgress::Waiting { version, reason });
+                let work = match reason {
+                    ActiveWork::WorkflowStep => "a workflow step",
+                    ActiveWork::Chat | ActiveWork::OpenApp => "a chat",
+                };
+                return Err(format!("The update cannot start while {work} is running"));
+            }
+        };
+        blocking(expect_app_to_close).await?;
+        {
+            let mut state = self.lock();
+            state.closing = Some(paused);
+            state.progress = Some(UpdateProgress::Installing { version });
+        }
+        self.wake.notify_one();
+        Ok(self.status())
+    }
+
     /// Look for releases and finish updates until the future is dropped. Use
     /// [`Self::start`], unless this is known to be the installed daemon.
     pub async fn run(self: Arc<Self>, stopped: watch::Receiver<bool>) {
@@ -318,10 +307,17 @@ impl Updates {
             return Ok(CHECK_INTERVAL);
         };
         if phase.is_terminal() {
+            if bundle.reopen_app {
+                if blocking(is_being_applied).await? {
+                    return Ok(IDLE_POLL);
+                }
+                // The process that installed the update did not get to it.
+                blocking(reopen_closed_app).await?;
+            }
             self.check().await;
             return Ok(CHECK_INTERVAL);
         }
-        self.finish(phase, target, bundle.installation).await
+        self.finish(phase, target, bundle).await
     }
 
     async fn find_update(&self) -> Result<Option<BundleRelease>, String> {
@@ -422,9 +418,10 @@ impl Updates {
         &self,
         phase: UpdatePhase,
         target: DaemonRelease,
-        installation: Installation,
+        bundle: BundleUpdate,
     ) -> Result<Duration, String> {
         let version = target.version.clone();
+        let turn = self.turn.lock().await;
         if blocking(is_being_applied).await? {
             self.lock().progress = None;
             return Ok(IDLE_POLL);
@@ -437,26 +434,69 @@ impl Updates {
             return Ok(Duration::ZERO);
         }
 
-        let paused = match self.pause(installation).await? {
+        let closing = self.lock().closing.take();
+        let app_closes = bundle.reopen_app || closing.is_some();
+        let paused = match closing {
+            Some(paused) => Ok(paused),
+            None => self.pause().await,
+        };
+        drop(turn);
+        let ready = match paused {
+            Ok(paused) => self
+                .app_closed(bundle.installation, app_closes)
+                .await?
+                .then_some(paused)
+                .ok_or(ActiveWork::OpenApp),
+            Err(reason) => Err(reason),
+        };
+        let paused = match ready {
             Ok(paused) => paused,
             Err(reason) => {
                 self.lock().progress = Some(UpdateProgress::Waiting { version, reason });
+                if app_closes && phase == UpdatePhase::Claimed {
+                    blocking(reopen_closed_app).await?;
+                }
                 return Ok(IDLE_POLL);
             }
         };
+
         tracing::info!(version, "Installing an update");
         self.lock().progress = Some(UpdateProgress::Installing { version });
         // Usually this daemon is stopped before the process ends.
         let applied = apply_outside_service().await;
         drop(paused);
 
-        let recorded = blocking(latest_update).await?;
-        if recorded.is_some_and(|(phase, ..)| phase.is_terminal()) {
+        let recorded = blocking(latest_update).await?.map(|(phase, ..)| phase);
+        if recorded.is_some_and(UpdatePhase::is_terminal) {
             self.lock().progress = None;
             return Ok(Duration::ZERO);
         }
-        applied?;
-        Err("The installation ended early".to_string())
+        let error = applied
+            .err()
+            .unwrap_or_else(|| "The installation ended early".to_string());
+        if app_closes && recorded == Some(UpdatePhase::Claimed) {
+            // Nothing changed. The user gets the app back, and the reason.
+            blocking(move || cancel_waiting_update(&error)).await?;
+            self.lock().progress = None;
+            return Ok(Duration::ZERO);
+        }
+        Err(error)
+    }
+
+    /// Whether the app is closed. One that `closes` now gets time for it.
+    async fn app_closed(&self, installation: Installation, closes: bool) -> Result<bool, String> {
+        let limit = if closes { CLOSE_LIMIT } else { Duration::ZERO };
+        let started = tokio::time::Instant::now();
+        loop {
+            let installation = installation.clone();
+            if !blocking(move || installation.is_open()).await? {
+                return Ok(true);
+            }
+            if started.elapsed() >= limit {
+                return Ok(false);
+            }
+            tokio::time::sleep(CLOSE_POLL).await;
+        }
     }
 
     fn is_update(&self, target: &DaemonRelease) -> bool {
@@ -465,20 +505,15 @@ impl Updates {
     }
 
     /// Hold back new work, unless there is some now.
-    async fn pause(&self, installation: Installation) -> Result<Result<Pause, ActiveWork>, String> {
-        let Some(steps) = self.local_host.resources().pause_if_idle() else {
-            return Ok(Err(ActiveWork::WorkflowStep));
-        };
-        let Some(chats) = self.local_host.client().pause_if_idle().await else {
-            return Ok(Err(ActiveWork::Chat));
-        };
-        if blocking(move || installation.is_open()).await? {
-            return Ok(Err(ActiveWork::OpenApp));
-        }
-        Ok(Ok(Pause {
+    async fn pause(&self) -> Result<Pause, ActiveWork> {
+        let steps = self.local_host.resources().pause_if_idle();
+        let steps = steps.ok_or(ActiveWork::WorkflowStep)?;
+        let chats = self.local_host.client().pause_if_idle().await;
+        let chats = chats.ok_or(ActiveWork::Chat)?;
+        Ok(Pause {
             _steps: steps,
             _chats: chats,
-        }))
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -513,6 +548,58 @@ fn recorded_progress() -> UpdateProgress {
         | UpdatePhase::Reserved
         | UpdatePhase::Launched => UpdateProgress::Installing { version },
     }
+}
+
+/// Install the recorded update. Runs as [`APPLY_COMMAND`].
+pub async fn apply_update() -> Result<(), String> {
+    blocking(|| bundle_update::apply_pending_update(serves_release)).await
+}
+
+/// Check that the process `pid` answers as `expected` on the local server,
+/// asking in the way the app and `vtb` do. Must run on a blocking thread.
+fn serves_release(pid: u32, expected: &DaemonRelease) -> Result<(), String> {
+    let data_dir = vertebrae_installer::data_dir().map_err(|error| error.to_string())?;
+    let server = vertebrae_installer::daemon_control::read_local_server_connection_in(&data_dir)?;
+    if server.pid != pid {
+        return Err(format!(
+            "the local server belongs to process {}",
+            server.pid
+        ));
+    }
+
+    let (version, build) = tokio::runtime::Handle::current()
+        .block_on(ask_for_release(&server))
+        .map_err(|error| format!("the local server did not answer: {error}"))?;
+    if version != expected.version || build != expected.build {
+        return Err(format!("the local server belongs to {version} ({build})"));
+    }
+    Ok(())
+}
+
+async fn ask_for_release(server: &LocalServerConnection) -> Result<(String, String), String> {
+    let failed = |error: reqwest::Error| error.to_string();
+    // A proxy must not see the daemon's token.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(ANSWER_LIMIT)
+        .build()
+        .map_err(failed)?;
+    let answer: serde_json::Value = client
+        .post(format!("{}/api/v1/rpc", server.http_url))
+        .bearer_auth(&server.bearer_token)
+        .json(&serde_json::json!({ "op": "update_status" }))
+        .send()
+        .await
+        .map_err(failed)?
+        .json()
+        .await
+        .map_err(failed)?;
+
+    // Read loosely, because the daemon may be newer than this one.
+    let text = |field: &str| answer["data"]["value"][field].as_str().map(str::to_string);
+    text("version")
+        .zip(text("build"))
+        .ok_or_else(|| format!("it does not say its release: {answer}"))
 }
 
 /// Why the daemon running from `data_dir` must not replace the installation.

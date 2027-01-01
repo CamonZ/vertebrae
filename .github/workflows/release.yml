@@ -114,7 +114,6 @@ jobs:
       os: ${{ needs.metadata.outputs.macos_runner }}
       target: aarch64-apple-darwin
       channel: ${{ needs.metadata.outputs.channel }}
-      channel_tag: ${{ needs.metadata.outputs.channel_tag }}
       version: ${{ needs.metadata.outputs.version }}
       build: ${{ needs.metadata.outputs.build }}
       source_sha: ${{ needs.metadata.outputs.source_sha }}
@@ -130,7 +129,6 @@ jobs:
       os: ubuntu-24.04
       target: x86_64-unknown-linux-gnu
       channel: ${{ needs.metadata.outputs.channel }}
-      channel_tag: ${{ needs.metadata.outputs.channel_tag }}
       version: ${{ needs.metadata.outputs.version }}
       build: ${{ needs.metadata.outputs.build }}
       source_sha: ${{ needs.metadata.outputs.source_sha }}

@@ -1,19 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialGuiUpdateState, resetGuiUpdateState, useGuiUpdateStore, type GuiUpdateInfo, type GuiUpdateState } from "../stores/guiUpdateStore";
+import { initialLocalBackendUpdateState, resetLocalBackendUpdateState, useLocalBackendUpdateStore, type LocalBackendUpdateState } from "../stores/localBackendUpdateStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { chooseDropdownValue, dropdownOptions, dropdownOptionValues, getDropdownOption } from "../test/dropdown";
 import { inlineDiscussionCatalog } from "../test/inlineDiscussionCatalog";
 import { withBuiltinProviders } from "../test/localChatCatalog";
+import { OFFER, updateStatus } from "../test/updateStatus";
 import { codeThemesFor, DEFAULT_DIFF_PREFERENCES } from "../utils/codeAppearance";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
 import { SettingsPage, type SettingsPageProps } from "./SettingsPage";
 
 const mockHarnesses = vi.fn();
 const mockEditors = vi.fn();
+const mockUpdateStatus = vi.fn();
 const mockProgressListen = vi.fn();
 const invokeMock = vi.mocked(invoke);
 
@@ -28,6 +31,7 @@ vi.mock("../bindings", () => ({
     getSupportedLocalChatHarnesses: (...args: unknown[]): unknown => mockHarnesses(...args),
     getLocalFontFamilies: () => Promise.resolve({ status: "ok", data: ["Georgia", "Menlo"] }),
     getLocalFileEditors: (...args: unknown[]): unknown => mockEditors(...args),
+    updateStatus: (): unknown => mockUpdateStatus(),
     adoptLocalBackend: (confirmed: boolean) => invoke("adopt_local_backend", { confirmed }).then((data) => ({ status: "ok", data })),
     checkLocalBackendUpdate: () => invoke("check_local_backend_update").then((data) => ({ status: "ok", data })),
   },
@@ -56,28 +60,19 @@ const catalog = withBuiltinProviders({
   ],
 });
 
-const availableUpdate: GuiUpdateInfo = {
-  channel: "release", currentVersion: "0.1.0", version: "0.2.0", build: "abc1234",
-  date: "2026-08-10T12:00:00Z", releaseNotes: "Improved update safety.\nNo forced restart.",
-  components: {
-    gui: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
-    cli: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
-    daemon: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
-    gate: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
-    scorer: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
-  },
-  verification: { signature: "Verified", preflight: "Ready", compatibility: "Compatible", componentManifest: "Available" },
-};
-
-const renderPage = (props: SettingsPageProps = {}) => render(<MemoryRouter><SettingsPage {...props} /></MemoryRouter>);
-const setUpdates = (patch: Partial<GuiUpdateState>) => { useGuiUpdateStore.setState({ ...initialGuiUpdateState, ...patch }); };
+const renderPage = (props: SettingsPageProps = {}) => render(
+  <QueryClientProvider client={new QueryClient()}>
+    <MemoryRouter><SettingsPage {...props} /></MemoryRouter>
+  </QueryClientProvider>
+);
+const setBackend = (patch: Partial<LocalBackendUpdateState>) => { useLocalBackendUpdateStore.setState({ ...initialLocalBackendUpdateState, ...patch }); };
 
 describe("SettingsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     invokeMock.mockReset();
     window.localStorage.clear();
-    resetGuiUpdateState();
+    resetLocalBackendUpdateState();
     useLocalChatDefaultsStore.setState({ defaults: {}, defaultProvider: null, storageWarning: null });
     usePreferencesStore.setState({
       inlineDiscussionPreference: { mode: "follow" }, theme: "system", textSize: "default",
@@ -86,6 +81,7 @@ describe("SettingsPage", () => {
       diffPreferences: DEFAULT_DIFF_PREFERENCES, inlineCodeForeground: null, inlineCodeBackground: null,
     });
     mockHarnesses.mockResolvedValue({ status: "ok", data: catalog });
+    mockUpdateStatus.mockResolvedValue({ status: "ok", data: updateStatus() });
     mockProgressListen.mockResolvedValue(() => undefined);
     mockEditors.mockResolvedValue({
       status: "ok",
@@ -195,48 +191,14 @@ describe("SettingsPage", () => {
     expect(await screen.findByText(/Provider removed is unavailable or removed/)).toBeVisible();
   });
 
-  it("reviews and approves frontend updates and handles update states and channels", async () => {
+  it("counts an available release as an update and shows it", async () => {
     const user = userEvent.setup();
-    const onApproveUpdate = vi.fn();
-    setUpdates({ available: availableUpdate, currentVersion: "0.1.0", status: "available" });
-    renderPage({ onApproveUpdate });
+    mockUpdateStatus.mockResolvedValue({ status: "ok", data: updateStatus({ available: OFFER }) });
+    renderPage();
 
+    expect(await screen.findByTestId("settings-nav-updates-badge")).toHaveTextContent("1");
     await user.click(screen.getByTestId("settings-nav-updates"));
-    expect(screen.getByTestId("settings-nav-updates-badge")).toHaveTextContent("1");
-    expect(screen.getByTestId("settings-update-component-gui")).toHaveTextContent("0.1.0 → 0.2.0");
-
-    await user.click(screen.getByTestId("settings-review-update"));
-    expect(screen.getByTestId("settings-update-interruption-warning")).toHaveTextContent(
-      /running chats and workflow steps may be interrupted/i
-    );
-    expect(screen.getByTestId("settings-review-update-approve")).toHaveTextContent(
-      "Update and Restart"
-    );
-    await user.click(screen.getByTestId("settings-review-update-cancel"));
-    expect(onApproveUpdate).not.toHaveBeenCalled();
-
-    await user.click(screen.getByTestId("settings-review-update"));
-    await user.click(screen.getByTestId("settings-review-update-approve"));
-    expect(onApproveUpdate).toHaveBeenCalledWith(availableUpdate);
-
-    act(() => { setUpdates({ status: "current", currentVersion: "0.2.0" }); });
-    expect(screen.getByTestId("settings-updates-current")).toBeVisible();
-    act(() => { setUpdates({ status: "error", error: "network" }); });
-    expect(screen.getByTestId("settings-updates-failed")).toBeVisible();
-    act(() => {
-      setUpdates({
-        channels: {
-          master: { available: true, currentVersion: "0.1.0", latestVersion: "0.2.0", update: { ...availableUpdate, channel: "master" }, error: null },
-          release: { available: false, currentVersion: null, latestVersion: null, update: null, error: "fetch failed" },
-        },
-        selectedChannel: "release",
-        status: "unavailable",
-      });
-    });
-    const channelSelect = screen.getByTestId("settings-update-channel");
-    expect(getDropdownOption(channelSelect, "release (stable) (unavailable)")?.disabled).toBe(true);
-    chooseDropdownValue(channelSelect, "master");
-    expect(channelSelect).toHaveAttribute("data-value", "master");
+    expect(screen.getByTestId("settings-update-available")).toHaveTextContent("Vertebrae 0.4.0");
   });
 
   it("reviews local backend updates, adoption flow, recovery, and external notice", async () => {
@@ -248,8 +210,8 @@ describe("SettingsPage", () => {
       currentImageCreatedAt: "2026-08-20T00:00:00Z", version: "0.4.0", build: "backend-build",
       imageRef: "ghcr.io/camonz/sacrum@sha256:fedcba9876543210fedcba9876543210", generatedAt: "2026-08-21T00:00:00Z",
     };
-    setUpdates({
-      localBackend: { ...initialGuiUpdateState.localBackend, management: "managed_local", configured: true, update: backendUpdate },
+    setBackend({
+      management: "managed_local", configured: true, update: backendUpdate,
     });
     renderPage({ onApproveLocalBackendUpdate });
 
@@ -266,7 +228,7 @@ describe("SettingsPage", () => {
         latest: null, available: false, adoption_message: null, diagnostic: null,
       });
     act(() => {
-      setUpdates({ localBackend: { ...initialGuiUpdateState.localBackend, management: "adoptable_legacy", configured: true } });
+      setBackend({ management: "adoptable_legacy", configured: true });
     });
     await user.click(screen.getByTestId("settings-adopt-local-backend"));
     await user.click(screen.getByTestId("settings-adopt-local-backend-confirm"));
@@ -274,7 +236,7 @@ describe("SettingsPage", () => {
     expect(screen.getByTestId("settings-local-backend-adoption-result")).toHaveTextContent("preserved");
 
     act(() => {
-      setUpdates({ localBackend: { ...initialGuiUpdateState.localBackend, management: "external", configured: true, currentVersion: "0.8.0" } });
+      setBackend({ management: "external", configured: true, currentVersion: "0.8.0" });
     });
     expect(screen.getByTestId("settings-backend-external")).toBeVisible();
   });

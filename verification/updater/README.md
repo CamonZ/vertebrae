@@ -51,8 +51,8 @@ checkpoint. The GUI slice includes its prerequisites.
 | gui | 288 | Successful and stale GUI cases with interruption |
 | none (composed) | 1014 | All twelve cases through terminal outcome |
 
-* Claim abstracts `update.rs` require_explicit_approval, verify_manifest_signature
-  and verify_artifact as trusted inputs. Two contenders for one release race
+* Claim abstracts the approval and the signature and artifact checks of the
+  app's former updater as trusted inputs. Two contenders for one release race
   on a durable exclusive claim. The loser cannot proceed. Negative inputs
   defer. Snapshot saves drafts, tabs and conversation before activation.
   Activate represents a single atomic selector for the complete signed bundle
@@ -67,7 +67,7 @@ checkpoint. The GUI slice includes its prerequisites.
   starts the previous service and VerifyOld follows health verification.
   Failed rollback requires manual recovery.
 * Journal writes reserved before Launch (the proposed automatic counterpart
-  of `update.rs` relaunch_application), then launched after observing issuance.
+  of the relaunch that the former updater left to the user), then launched after observing issuance.
   A reboot at reserved is ambiguous even if Launch never ran. Recover reports
   manual recovery and never replays the token. Restore can observe the three
   saved items in any order. Connect requires fresh IPC. Only matching managed
@@ -164,7 +164,7 @@ running for good, because the next start compared only files. `Refresh` and
   SQLite commits a migration together with its `user_version`. Torn writes, disk
   corruption, and a daemon started by hand past the host lock are outside.
 * The signed metadata is taken as true. Its verification is tested in
-  `manifest.rs`, `update.rs` and `scripts/publish-release-assets.test.mjs`.
+  `manifest.rs`, `bundle_manifest.rs` and `scripts/publish-release-assets.test.mjs`.
 
 Safety holds without fairness. `Completes` says that without a lasting fault
 the update ends with the new app and a proven new daemon. It assumes that the

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { commands, events, type LocalChatHarnessCatalog, type LocalFileEditor } from "../../bindings";
 import type { ConfigSection } from "../../components/settings/SharedConfigSettings";
-import { useGuiUpdateStore } from "../../stores/guiUpdateStore";
+import { useLocalBackendUpdateStore } from "../../stores/localBackendUpdateStore";
 
 export type SettingsSection = "chat" | "appearance" | "code_editor" | "machine" | "updates" | ConfigSection;
 
@@ -14,7 +14,7 @@ export const SETTINGS_COPY: Record<SettingsSection, { title: string; description
   appearance: { title: "Appearance", description: "Choose how Vertebrae should look across the application." },
   code_editor: { title: "Diffs & code editor", description: "Configure code and diff presentation, file links and inline code discussions." },
   machine: { title: "This machine", description: "The tools, agents, backend and agent files Vertebrae uses on this computer. Open a row to change or fix it." },
-  updates: { title: "Updates", description: "Review signed release metadata before deciding whether to approve an update." },
+  updates: { title: "Updates", description: "Install new versions of Vertebrae and its local backend. Nothing is installed without your approval." },
   providers: { title: "Providers & Models", description: "Configure the providers and models available on this machine." },
   connection: { title: "Connection", description: "Manage the backend connection saved on this machine." },
   decision_model: { title: "Decision Model", description: "Choose a model for background decisions about tool edits, worktrees and session context." },
@@ -74,15 +74,9 @@ export function useLocalBackendProgressListener() {
     void events.localBackendProgressEvent
       .listen((event) => {
         if (cancelled) return;
-        useGuiUpdateStore.setState((state) => {
-          if (state.localBackend.adoption.status !== "adopting") return state;
-          return {
-            ...state,
-            localBackend: {
-              ...state.localBackend,
-              adoption: { status: "adopting", stage: event.payload.stage, message: event.payload.message },
-            },
-          };
+        if (useLocalBackendUpdateStore.getState().adoption.status !== "adopting") return;
+        useLocalBackendUpdateStore.setState({
+          adoption: { status: "adopting", stage: event.payload.stage, message: event.payload.message },
         });
       })
       .then((cleanup) => { if (cancelled) cleanup(); else unlisten = cleanup; });

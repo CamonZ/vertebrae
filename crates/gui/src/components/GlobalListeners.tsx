@@ -21,6 +21,7 @@ import { useAccountReconnect } from "../hooks/useAccountReconnect";
 import { useLocalChatEventRouter } from "../hooks/useLocalChatEventRouter";
 import { ChatAssociationDrivers } from "./ChatAssociationDrivers";
 import { useCatalogProjection } from "../hooks/useCatalogProjection";
+import { useUpdateNotices } from "../hooks/useAppUpdate";
 import { useChatWorkspacePersistence } from "../hooks/useChatWorkspacePersistence";
 
 /**
@@ -52,6 +53,7 @@ export function GlobalListeners() {
   useLocalChatEventRouter();
   useGateChatSync();
   useReviewChangeListener();
+  useUpdateNotices();
 
   return (
     <>

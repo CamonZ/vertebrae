@@ -12,7 +12,6 @@ path = "src/lib.rs"
 [features]
 default = []
 specta = ["dep:specta"]
-http = ["dep:reqwest"]
 # Lets the updater read the schema of the daemon's chat store.
 chat-store = ["dep:rusqlite"]
 # Lets tests observe journal writes and stop an update between them.
@@ -24,7 +23,6 @@ dirs = "6"
 ed25519-dalek = "2"
 fs2 = "0.4"
 notify = "8"
-reqwest = { version = "0.13", default-features = false, features = ["native-tls"], optional = true }
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 semver = "1"
 serde = { version = "1.0", features = ["derive"] }

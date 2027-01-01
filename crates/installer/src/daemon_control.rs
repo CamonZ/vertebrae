@@ -96,6 +96,11 @@ struct RawLocalServerDescriptor {
 pub fn read_local_server_connection() -> Result<LocalServerConnection, String> {
     let data_dir = daemon_data_dir()
         .map_err(|error| format!("Could not locate daemon data directory: {error}"))?;
+    read_local_server_connection_in(&data_dir)
+}
+
+/// [`read_local_server_connection`] of the daemon that runs in `data_dir`.
+pub fn read_local_server_connection_in(data_dir: &Path) -> Result<LocalServerConnection, String> {
     let path = data_dir.join("ipc").join("local-server.json");
     let raw = std::fs::read_to_string(&path).map_err(|error| {
         format!(
@@ -527,6 +532,8 @@ pub fn start_daemon_service(
         .map_err(|e| format!("Could not set the daemon to start at login: {e}"))
 }
 
+/// Start the daemon unless the installed one already serves clients. Starting
+/// it again would interrupt its chats and steps, and disconnect the app.
 pub fn ensure_daemon_running(
     script: &Path,
     target_triple: &str,
@@ -540,6 +547,11 @@ pub fn ensure_daemon_running(
         .try_lock()
         .map_err(|_| "Daemon replacement in progress")?;
     require_compatible_daemon(&binary)?;
+    if let Ok(BinaryRelease::Known(installed)) = crate::release::inspect_daemon_binary(&binary)
+        && verify_running_daemon(&installed).is_ok()
+    {
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     let plist_installed = {
         if crate::macos::service_disabled().map_err(|e| e.to_string())? {
@@ -620,9 +632,14 @@ impl StoppedDaemon {
     }
 }
 
+/// Checks that a process serves the given release on its local server, where
+/// the app and `vtb` connect. The readiness probe uses the chat socket.
+pub type LocalServerProbe = fn(pid: u32, expected: &DaemonRelease) -> Result<(), String>;
+
 /// Starts and stops the registered daemon while an update replaces it.
 pub struct ServiceReplacer {
     data_dir: PathBuf,
+    client_probe: Option<LocalServerProbe>,
     #[cfg(target_os = "macos")]
     registration: crate::macos::Registration,
 }
@@ -635,6 +652,7 @@ impl ServiceReplacer {
         let _ = registration;
         Ok(Self {
             data_dir: crate::paths::data_dir()?,
+            client_probe: None,
             #[cfg(target_os = "macos")]
             registration: match registration {
                 crate::update_machine::StartupDaemonRegistration::InstalledUnloaded => {
@@ -648,10 +666,21 @@ impl ServiceReplacer {
         })
     }
 
+    /// Count a daemon as started only once it also passes `probe`.
+    #[must_use]
+    pub fn with_client_probe(mut self, probe: LocalServerProbe) -> Self {
+        self.client_probe = Some(probe);
+        self
+    }
+
     /// Restart the service and wait until its process proves to be `expected`.
     pub fn start(&mut self, expected: &DaemonRelease) -> Result<ServiceRelaunch, InstallerError> {
         let data_dir = self.data_dir.clone();
-        let probe = move |pid| probe_release(&data_dir, pid, expected);
+        let client_probe = self.client_probe;
+        let probe = move |pid| {
+            probe_release(&data_dir, pid, expected)?;
+            client_probe.map_or(Ok(()), |probe| probe(pid, expected))
+        };
         #[cfg(target_os = "macos")]
         {
             self.registration.reload(probe)

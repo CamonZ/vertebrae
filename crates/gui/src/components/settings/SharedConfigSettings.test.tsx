@@ -3,6 +3,7 @@ import { withBuiltinProviders } from "../../test/localChatCatalog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider, Link } from "react-router-dom";
 import {
   SharedConfigSettings,
@@ -11,6 +12,7 @@ import {
 import { SettingsPage } from "../../pages/SettingsPage";
 import { commands, type SharedSettings } from "../../bindings";
 import { chooseDropdownValue, getDropdownOption } from "../../test/dropdown";
+import { updateStatus } from "../../test/updateStatus";
 
 vi.mock("../../bindings", () => ({
   commands: {
@@ -20,6 +22,7 @@ vi.mock("../../bindings", () => ({
       status: "error",
       error: { message: "Harness discovery unavailable" },
     }),
+    updateStatus: vi.fn(() => Promise.resolve({ status: "ok", data: updateStatus() })),
     getLocalFileEditors: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
     getVertebraeModel: vi.fn().mockResolvedValue({
       status: "ok",
@@ -36,6 +39,15 @@ vi.mock("../../bindings", () => ({
     vertebraeModelSnapshot: { listen: async () => () => {} },
   },
 }));
+
+function SettingsPageWithQueries() {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <SettingsPage />
+    </QueryClientProvider>
+  );
+}
+
 const settings: SharedSettings = {
   decision_model: {
     enabled: false,
@@ -131,7 +143,7 @@ describe("shared configuration forms", () => {
       render(
         <RouterProvider
           router={createMemoryRouter([
-            { path: "/", element: <SettingsPage /> },
+            { path: "/", element: <SettingsPageWithQueries /> },
           ])}
         />
       );
@@ -464,7 +476,7 @@ describe("shared configuration forms", () => {
     const user = userEvent.setup();
     render(
       <RouterProvider
-        router={createMemoryRouter([{ path: "/", element: <SettingsPage /> }])}
+        router={createMemoryRouter([{ path: "/", element: <SettingsPageWithQueries /> }])}
       />
     );
     await user.click(screen.getByTestId("settings-nav-connection"));

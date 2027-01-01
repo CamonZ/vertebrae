@@ -12,9 +12,6 @@ on:
       channel:
         required: true
         type: string
-      channel_tag:
-        required: true
-        type: string
       version:
         required: true
         type: string
@@ -42,11 +39,9 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       UPDATE_CHANNEL: ${{ inputs.channel }}
-      UPDATE_CHANNEL_TAG: ${{ inputs.channel_tag }}
       UPDATE_VERSION: ${{ inputs.version }}
       UPDATE_BUILD: ${{ inputs.build }}
       UPDATE_SHA: ${{ inputs.source_sha }}
-      TAURI_UPDATE_PUBLIC_KEY: ${{ vars.TAURI_UPDATE_PUBLIC_KEY }}
       FORGE_STORE: ${{ github.workspace }}/.forge/store
       VTB_RUST_DRIVER: forge
       FORGE_NATIVE_CACHE: '1'
@@ -144,8 +139,7 @@ jobs:
           trap 'rm -f "$key_path"' EXIT
           export APPLE_API_KEY_PATH="$key_path"
 
-          # The local config turns off the archive for the in-app updater, which no release publishes.
-          bun run --bun tauri:build --target "$TARGET" --bundles app,dmg --config src-tauri/tauri.local.conf.json
+          bun run --bun tauri:build --target "$TARGET" --bundles app,dmg
           bash ../../scripts/check-macos-gui-links.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app/Contents/MacOS/gui"
           bash ../../scripts/check-macos-microphone.sh "../../target/$TARGET/release/bundle/macos/Vertebrae.app"
         working-directory: crates/gui

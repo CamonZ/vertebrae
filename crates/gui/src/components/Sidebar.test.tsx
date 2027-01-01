@@ -1,18 +1,36 @@
 import { useUIStore } from "../stores/uiStore";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as renderBare, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
 import { useChatStore } from "../stores/chatStore";
+import { commands } from "../bindings";
+import { UPDATE_STATUS_KEY } from "../hooks/useAppUpdate";
 import {
-  resetGuiUpdateState,
-  useGuiUpdateStore,
-} from "../stores/guiUpdateStore";
+  resetLocalBackendUpdateState,
+  useLocalBackendUpdateStore,
+} from "../stores/localBackendUpdateStore";
+import { OFFER, updateStatus } from "../test/updateStatus";
+
+const updateStatusMock = vi.spyOn(commands, "updateStatus");
 
 vi.mock("../hooks/useLocalChat", () => ({
   useOpenChat: () => vi.fn(),
 }));
+
+let queryClient: QueryClient;
+
+function render(ui: ReactElement) {
+  queryClient = new QueryClient();
+  return renderBare(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 function LocationDisplay() {
   const loc = useLocation();
@@ -23,7 +41,8 @@ describe("Sidebar Traces nav", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
-    resetGuiUpdateState();
+    resetLocalBackendUpdateState();
+    updateStatusMock.mockResolvedValue({ status: "ok", data: updateStatus() });
   });
 
   it("renders the primary nav routes in navigation order and marks the active page", () => {
@@ -92,26 +111,52 @@ describe("Sidebar Traces nav", () => {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
   });
 
-  it("shows the Settings badge when a GUI update is available", () => {
-    useGuiUpdateStore.setState({
-      ...useGuiUpdateStore.getState(),
-      available: {
-        channel: "release",
-        currentVersion: "0.1.0",
-        version: "0.2.0",
-      },
-      status: "available",
-    });
-
+  it.each([
+    ["nothing is new", updateStatus(), false],
+    ["a release is available", updateStatus({ available: OFFER }), true],
+    [
+      "an update installs without the user",
+      updateStatus({
+        available: OFFER,
+        progress: { state: "installing", version: OFFER.version },
+      }),
+      false,
+    ],
+  ])("marks Settings when the user is needed: %s", async (_, status, marked) => {
+    updateStatusMock.mockResolvedValue({ status: "ok", data: status });
     render(
       <MemoryRouter initialEntries={["/tasks"]}>
         <Sidebar />
       </MemoryRouter>
     );
 
-    expect(
-      screen.getByTestId("sidebar-nav-settings-badge")
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(UPDATE_STATUS_KEY)).toEqual(status);
+    });
+    await act(async () => {});
+    expect(screen.queryAllByTestId("sidebar-nav-settings-badge")).toHaveLength(
+      marked ? 1 : 0
+    );
+  });
+
+  it("marks Settings when a backend update is available", () => {
+    useLocalBackendUpdateStore.setState({
+      update: {
+        channel: "release",
+        currentImageRef: "current",
+        currentImageCreatedAt: null,
+        version: "0.4.0",
+        build: "b",
+        imageRef: "next",
+        generatedAt: null,
+      },
+    });
+    render(
+      <MemoryRouter initialEntries={["/tasks"]}>
+        <Sidebar />
+      </MemoryRouter>
+    );
+    expect(screen.getByTestId("sidebar-nav-settings-badge")).toBeInTheDocument();
   });
 });
 

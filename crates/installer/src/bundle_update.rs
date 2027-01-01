@@ -14,9 +14,12 @@
 //! that was interrupted anywhere continues with the next
 //! [`apply_pending_update`]. Whether the previous daemon may return is decided
 //! in [`crate::rollback`].
+//!
+//! An app that closed for the update opens again at most once. The journal
+//! remembers that it waits, and forgets it just before the app opens.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +27,7 @@ use crate::bundle::{TOOLS, check_tool, inspect_service, service_callbacks};
 use crate::bundle_files::{BundleFiles, run};
 use crate::bundle_manifest::{BundleRelease, Distribution};
 use crate::components::DAEMON_BIN;
+use crate::daemon_control::{LocalServerProbe, ServiceReplacer};
 use crate::disk::{available_space, sha256_file};
 use crate::error::InstallerError;
 use crate::manifest::{MIN_FREE_SPACE, is_managed_or_absent, verify_artifact_digest};
@@ -138,6 +142,18 @@ pub struct BundleUpdate {
     app: DaemonRelease,
     /// Why the update did not end with the new release installed and healthy.
     pub failure: Option<String>,
+    /// Whether the app closed for this update and has to be opened again.
+    #[serde(default)]
+    pub reopen_app: bool,
+}
+
+type OpenApp<'a> = dyn FnMut(&Path) -> Result<(), InstallerError> + 'a;
+
+/// What an update shows to the user who waits for the app.
+struct Desktop<'a> {
+    open: Box<OpenApp<'a>>,
+    /// Say why the app stays closed.
+    report: Box<dyn FnMut(&str) + 'a>,
 }
 
 /// The daemon's latest update of this installation, finished or not.
@@ -151,6 +167,94 @@ pub fn latest_update() -> Result<Option<(UpdatePhase, DaemonRelease, BundleUpdat
 pub fn is_being_applied() -> Result<bool, InstallerError> {
     let lock = UpdateJournalStore::open(default_update_journal_dir()?)?.lock_path();
     crate::host_lock_is_free(&lock).map(|free| !free)
+}
+
+/// Note that the app closes now, so the waiting update can be installed, and
+/// has to be opened again after that.
+pub fn expect_app_to_close() -> Result<(), InstallerError> {
+    let mut store = UpdateJournalStore::open(default_update_journal_dir()?)?;
+    store.try_acquire_claim_lock()?;
+    let mut record = store
+        .load()?
+        .filter(|record| record.journal == UpdatePhase::Claimed);
+    let waiting = record.as_mut().and_then(|record| record.bundle.as_mut());
+    let Some(
+        bundle @ BundleUpdate {
+            installation: Installation::Desktop { .. },
+            ..
+        },
+    ) = waiting
+    else {
+        return Err(InstallerError::Update {
+            reason: "No update waits for Vertebrae to close".to_string(),
+        });
+    };
+
+    bundle.reopen_app = true;
+    record.map_or(Ok(()), |record| store.persist(&record))
+}
+
+/// Open the app that closed for an update, unless that happened already. Only
+/// for a daemon that serves the app, while no files are being replaced.
+pub fn reopen_closed_app() -> Result<(), InstallerError> {
+    reopen_closed_app_on(&mut Desktop::of_this_user())
+}
+
+fn reopen_closed_app_on(desktop: &mut Desktop<'_>) -> Result<(), InstallerError> {
+    let mut store = UpdateJournalStore::open(default_update_journal_dir()?)?;
+    store.try_acquire_claim_lock()?;
+    let Some(mut record) = store.load()? else {
+        return Ok(());
+    };
+    refuse_while_replacing(&record)?;
+
+    match record.bundle.as_mut() {
+        Some(bundle) if bundle.reopen_app => {
+            bundle.reopen_app = false;
+            let installation = bundle.installation.clone();
+            store.persist(&record)?;
+            desktop.open(&installation);
+            Ok(())
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
+impl Desktop<'_> {
+    fn of_this_user() -> Self {
+        Self {
+            open: Box::new(|app| run(Command::new("open").arg(app)).map(drop)),
+            report: Box::new(show_alert),
+        }
+    }
+
+    fn open(&mut self, installation: &Installation) {
+        if let Installation::Desktop { app } = installation
+            && let Err(error) = (self.open)(app)
+        {
+            (self.report)(&format!("Vertebrae was not opened again: {error}"));
+        }
+    }
+}
+
+/// Tell the user without the app, and do not wait until they have read it.
+fn show_alert(message: &str) {
+    let shown = Command::new("osascript")
+        .args(["-e", "on run argv"])
+        .args([
+            "-e",
+            "display alert \"Vertebrae could not be updated\" message (item 1 of argv) as critical",
+        ])
+        .args(["-e", "end run", "--"])
+        .arg(message)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Err(error) = shown {
+        eprintln!("Could not show an alert: {error}");
+    }
+    eprintln!("{message}");
 }
 
 /// Refuse to start another update over one that is replacing files.
@@ -330,6 +434,7 @@ impl BundleStaging {
             previous: self.previous.clone(),
             app: app.unwrap_or_else(|| self.previous.clone()),
             failure: None,
+            reopen_app: false,
         });
         persist_synced(&self.store, &record)?;
         self.recorded = true;
@@ -340,8 +445,9 @@ impl BundleStaging {
 /// Install the recorded update, or finish one that was interrupted.
 ///
 /// Must not run as a child the service manager ends together with the daemon.
-/// An error leaves the update unfinished, to be tried again.
-pub fn apply_pending_update() -> Result<(), InstallerError> {
+/// A daemon counts as started only once it also passes `serves_clients`. An
+/// error leaves the update unfinished, to be tried again.
+pub fn apply_pending_update(serves_clients: LocalServerProbe) -> Result<(), InstallerError> {
     let mut store = UpdateJournalStore::open(default_update_journal_dir()?)?;
     store.try_acquire_claim_lock()?;
     let Some(record) = store.load()?.filter(|record| !record.journal.is_terminal()) else {
@@ -351,8 +457,9 @@ pub fn apply_pending_update() -> Result<(), InstallerError> {
         return Ok(());
     }
 
-    let daemon = service_callbacks(inspect_service()?)?;
-    Replacement::new(store, record, daemon)?.finish()
+    let replacer = ServiceReplacer::new(inspect_service()?)?.with_client_probe(serves_clients);
+    let daemon = service_callbacks(replacer)?;
+    Replacement::new(store, record, daemon, Desktop::of_this_user())?.finish()
 }
 
 fn persist_synced(
@@ -375,6 +482,10 @@ struct Replacement<'a> {
     bundle: BundleUpdate,
     files: BundleFiles,
     daemon: DaemonCallbacks<'a>,
+    desktop: Desktop<'a>,
+    /// Whether the daemon this process last started serves clients. `None`
+    /// while the daemon that asked for the update was left alone.
+    daemon_serves: Option<bool>,
 }
 
 impl<'a> Replacement<'a> {
@@ -382,6 +493,7 @@ impl<'a> Replacement<'a> {
         store: UpdateJournalStore,
         record: DurableJournalRecord,
         daemon: DaemonCallbacks<'a>,
+        desktop: Desktop<'a>,
     ) -> Result<Self, InstallerError> {
         let (Some(target), Some(bundle)) = (record.target.clone(), record.bundle.clone()) else {
             return Err(InstallerError::Update {
@@ -399,10 +511,46 @@ impl<'a> Replacement<'a> {
             record,
             bundle,
             daemon,
+            desktop,
+            daemon_serves: None,
         })
     }
 
     fn finish(mut self) -> Result<(), InstallerError> {
+        let finished = self.replace();
+        // A daemon that was left alone brings the app back itself.
+        let stuck = finished.is_err() && self.record.journal != UpdatePhase::Claimed;
+        if self.bundle.reopen_app && (stuck || self.daemon_serves.is_some()) {
+            self.bring_back_app(&finished);
+        }
+        finished
+    }
+
+    /// Open the app once a daemon serves it. Otherwise it could only report
+    /// that none does, so say here why it stays closed.
+    fn bring_back_app(&mut self, finished: &Result<(), InstallerError>) {
+        self.bundle.reopen_app = false;
+        self.record.bundle = Some(self.bundle.clone());
+        let failure = match finished.as_ref().err().map(ToString::to_string) {
+            Some(error) => Some(error),
+            None if self.daemon_serves != Some(true) => Some(self.failure()),
+            None => persist_synced(&self.store, &self.record)
+                .err()
+                .map(|error| error.to_string()),
+        };
+
+        match failure {
+            None => self.desktop.open(&self.bundle.installation),
+            Some(reason) => {
+                let _ = self.store.persist(&self.record);
+                (self.desktop.report)(&format!(
+                    "{reason}. Vertebrae stays closed. Its log is update.log, beside the daemon's logs."
+                ));
+            }
+        }
+    }
+
+    fn replace(&mut self) -> Result<(), InstallerError> {
         if self.bundle.installation.is_open()? {
             return Err(InstallerError::Update {
                 reason: "Vertebrae.app is open".to_string(),
@@ -457,10 +605,12 @@ impl<'a> Replacement<'a> {
     }
 
     fn start(&mut self, release: &DaemonRelease) -> Result<(), InstallerError> {
+        self.daemon_serves = Some(false);
         let mut attempt = 1;
         loop {
             match self.daemon.start_registered(release) {
                 Ok(_) => {
+                    self.daemon_serves = Some(true);
                     reached();
                     return Ok(());
                 }

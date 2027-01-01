@@ -7,7 +7,6 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE="${SIDECAR_PROFILE:-release}"
 RUN_AFTER_BUILD=0
 BUNDLES="${TAURI_BUNDLES:-}"
-LOCAL_TAURI_CONFIG="src-tauri/tauri.local.conf.json"
 
 if [ -z "$BUNDLES" ] && [ "$(uname -s)" = "Darwin" ]; then
   BUNDLES="app"
@@ -20,7 +19,7 @@ Usage: scripts/build-package.sh [--debug|--release] [--bundles <list>] [--run]
 Builds vtb, vtb-daemon, vtb-gate, and vtb-scorer, stages them through
 crates/gui/scripts/prepare-sidecars.mjs, then builds the Tauri GUI bundle.
 
-Local bundles do not create signed updater artifacts or use platform signing.
+Local bundles do not use platform signing.
 Release artifacts are signed by the release workflow.
 
 Options:
@@ -185,7 +184,6 @@ run_gui_script tauri:prepare-sidecars --profile "$PROFILE"
 
 echo "==> Building $PROFILE Tauri bundle..."
 TAURI_BUILD_ARGS=()
-TAURI_BUILD_ARGS+=(--config "$LOCAL_TAURI_CONFIG")
 if [ "$PROFILE" = "debug" ]; then
   TAURI_BUILD_ARGS+=(--debug)
 fi
@@ -195,7 +193,7 @@ fi
 if [ "$(uname -s)" = "Darwin" ]; then
   TAURI_BUILD_ARGS+=(--no-sign)
 fi
-echo "    Local bundle: updater artifacts disabled; platform signing disabled"
+echo "    Local bundle: platform signing disabled"
 set +e
 run_gui_script tauri:build "${TAURI_BUILD_ARGS[@]}"
 TAURI_BUILD_STATUS=$?

@@ -1562,6 +1562,33 @@ async setProjectLocation(connectionId: string, projectId: string, locationId: st
     return await localServerRpcResult("set_project_location", { connection_id: connectionId, project_id: projectId, location_id: locationId, enabled }) as Promise<Result<ProjectLocationMutationResult, DaemonCommandError>>;
 },
 /**
+ * What release this installation has, what is newer, and how its last update
+ * went. The daemon looks for releases by itself.
+ */
+async updateStatus() : Promise<Result<UpdateStatus, CommandError>> {
+    return await localServerRpcResult("update_status") as Result<UpdateStatus, CommandError>;
+},
+/**
+ * Look for a newer release now.
+ */
+async checkForUpdate() : Promise<Result<UpdateStatus, CommandError>> {
+    return await localServerRpcResult("check_for_update") as Result<UpdateStatus, CommandError>;
+},
+/**
+ * Install an offered release once nothing would be interrupted. Only call it
+ * when the user approved exactly this release.
+ */
+async installUpdate(version: string, build: string) : Promise<Result<UpdateStatus, CommandError>> {
+    return await localServerRpcResult("install_update", { version, build }) as Result<UpdateStatus, CommandError>;
+},
+/**
+ * Install the update that waits for the app. Save the user's work first, and
+ * quit once it succeeds. The daemon opens the app again.
+ */
+async closeAppForUpdate() : Promise<Result<UpdateStatus, CommandError>> {
+    return await localServerRpcResult("close_app_for_update") as Result<UpdateStatus, CommandError>;
+},
+/**
  * Quit the application.
  *
  * Used by the first-run install screen's Cancel button so a user who does not
@@ -1576,17 +1603,6 @@ async quitApplication() : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Check the signed GUI release metadata for every supported channel.
- *
- * The updater plugin normally reads the single endpoint configured for the
- * current bundle. Channel selection needs independent availability, so each
- * endpoint is checked through a separate native updater builder. This keeps
- * signature and platform validation identical to the normal updater path.
- */
-async checkGuiUpdateChannels() : Promise<GuiUpdateChannelStatus[]> {
-    return await TAURI_INVOKE("check_gui_update_channels");
-},
 async checkLocalBackendUpdate() : Promise<Result<LocalBackendUpdateStatus, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("check_local_backend_update") };
@@ -1598,23 +1614,6 @@ async checkLocalBackendUpdate() : Promise<Result<LocalBackendUpdateStatus, Comma
 async applyApprovedLocalBackendUpdate(approved: boolean, channel: string, version: string, build: string, imageRef: string) : Promise<Result<LocalBackendUpdateResult, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("apply_approved_local_backend_update", { approved, channel, version, build, imageRef }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Record useful native diagnostics after the updater plugin reports a failed
- * check. The plugin currently logs only that the endpoint returned a
- * non-success status, so this follow-up request captures the configured URL,
- * HTTP status, content type, and a bounded response preview in the app log.
- *
- * This command is diagnostic-only: it never downloads, installs, or relaunches
- * the application. It is called only after the signed updater check fails.
- */
-async diagnoseGuiUpdateCheck(reason: string) : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("diagnose_gui_update_check", { reason }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1691,25 +1690,6 @@ async registerLocalDaemon() : Promise<Result<LocalDaemonStatus, CommandError>> {
 async startLocalDaemonService() : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start_local_daemon_service") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * The approval gate runs before any network or filesystem work.
- */
-async applyApprovedComponentUpdate(approved: boolean, channel: string, version: string, build: string | null) : Promise<Result<UpdateTransactionResult, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("apply_approved_component_update", { approved, channel, version, build }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async relaunchApplication() : Promise<Result<null, CommandError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("relaunch_application") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2439,6 +2419,52 @@ export type ReportedRevision = { revision: string; at: string }
  * The commits of one project to compare.
  */
 export type ProjectRevisions = { project_id: string; revisions: string[] }
+/**
+ * What the daemon knows about updates of this installation.
+ */
+export type UpdateStatus = {
+/**
+ * The release that is running.
+ */
+version: string; build: string;
+/**
+ * Why this installation does not update itself.
+ */
+disabled: string | null;
+/**
+ * The newest release, when it is newer than the running one.
+ */
+available: OfferedUpdate | null;
+/**
+ * Why the last look for a newer release failed.
+ */
+check_error: string | null; progress: UpdateProgress }
+export type OfferedUpdate = { version: string; build: string; download_bytes: number }
+/**
+ * How far the latest approved update is, or how it ended.
+ */
+export type UpdateProgress = { state: "none" } | { state: "downloading"; version: string; received_bytes: number; total_bytes: number } |
+/**
+ * Downloaded and verified. It is installed once `reason` is over.
+ */
+{ state: "waiting"; version: string; reason: ActiveWork } | { state: "installing"; version: string } | { state: "installed"; version: string } |
+/**
+ * Nothing was installed.
+ */
+{ state: "failed"; version: string; reason: string } |
+/**
+ * The previous release is installed again.
+ */
+{ state: "rolled_back"; version: string; reason: string } |
+/**
+ * The new release stays installed, although it did not prove to work,
+ * because the previous one can no longer read the chats.
+ */
+{ state: "held"; version: string; reason: string }
+/**
+ * What an update would interrupt.
+ */
+export type ActiveWork = "workflow_step" | "chat" | "open_app"
 export type ProjectFreshness = { project_id: string; target: TargetObservation }
 /**
  * What is known of a project's integration branch. The remote had `revision`
@@ -3214,8 +3240,6 @@ export type GithubUnplaceableReason =
  * The file is not readable text (binary, too large, or a Git failure).
  */
 "unreadable"
-export type GuiUpdateChannelRelease = { currentVersion: string; version: string; date: string | null; body: string | null; rawJson: JsonValue; isUpdate: boolean }
-export type GuiUpdateChannelStatus = { channel: string; endpoint: string; available: boolean; release: GuiUpdateChannelRelease | null; error: string | null }
 export type HistoryFailure = { kind: HistoryFailureKind; message: string; retryable: boolean }
 export type HistoryFailureKind = "not_captured" | "capture_unavailable" | "unsupported" | "invalid_path" | "storage"
 export type HistoryRead = FileBody | { error: HistoryFailure }
@@ -5224,8 +5248,6 @@ message: string;
  * Live completions may ask the decision model; replay only looks up.
  */
 allow_inference: boolean }
-export type UpdateComponentResult = { component: string; state: UpdateComponentState; message: string }
-export type UpdateComponentState = "pending" | "downloaded" | "verified" | "staged" | "activated" | "health_checked" | "pending_relaunch" | "rolled_back" | "failed"
 /**
  * Options for updating a workflow step. A step's type cannot change.
  * Only fields that are Some will be updated. `config` is a partial patch:
@@ -5268,8 +5290,6 @@ archived: boolean | null;
  * Worktree path (if provided, null clears it)
  */
 worktree: string | null }
-export type UpdateTransactionResult = { transaction_id: string | null; state: UpdateTransactionState; channel: string; version: string; build: string; progress: UpdateComponentResult[]; compatibility: string; signature: string; hash: string; disk: string; component_readiness: string; daemon_service: string; recovery_action: string | null; restart_forced: boolean }
-export type UpdateTransactionState = "preflight" | "downloading" | "verifying" | "activating" | "health_checked" | "deferred_relaunch" | "success" | "partial_failure" | "retryable_failure"
 /**
  * Options for updating a workflow from the GUI.
  *

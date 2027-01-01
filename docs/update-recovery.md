@@ -1,8 +1,9 @@
 # Update recovery
 
 An update replaces two things that are versioned apart: the app, and the
-`vtb-daemon` it talks to. The app installs component releases, and
-[the daemon](#updates-by-the-daemon) installs complete ones, by the same rules.
+`vtb-daemon` it talks to. [The daemon](#updates-by-the-daemon) installs both
+together, when the app or `vtb upgrade` asks it to. Apps from before that
+install component releases on their own, by the same rules.
 
 The daemon migrates the chat store when it starts, and an older daemon cannot
 open the result. This page says how an update proves that the right daemon runs,
@@ -65,6 +66,11 @@ server's `install_update` names the version and build that the user approved.
 `update_status` tells what is on offer and how the update goes, and
 `check_for_update` looks at once. The code is `crates/daemon/src/updates.rs`.
 
+Settings > Updates in the app and [`vtb upgrade`](vtb-guide/upgrade.md) are
+clients of these operations and keep no update state of their own, so they
+always agree. The daemon refuses a second update while one is unfinished, and
+both clients then follow the one that runs.
+
 Which package is fetched depends on the installation. The app records its path
 in `desktop-app` in the data directory when it starts, and the daemon then
 updates that app and the tools together from the Desktop package. Without that
@@ -77,20 +83,45 @@ it is opened again, or until `vtb-daemon install` replaces the tools.
    becomes `claimed`. Nothing installed has changed.
 2. **Wait.** The update goes on once no workflow step runs, no chat has a turn,
    an open permission request or a background command, and the app is closed.
-   New chats and steps are then held back. The wait survives restarts.
+   New chats and steps are then held back. The wait survives restarts. The app
+   never closes on its own: the user quits it, or chooses "Restart to update",
+   which [hands the app over](#closing-and-reopening-the-app).
 3. **Install.** `vtb-daemon apply-update` runs outside the service, because the
    service manager ends everything in it: in its own process group on macOS, and
    as the transient unit `vertebrae-update` on Linux. It copies the previous
    tools (`prepared`), replaces the app and the tools with the daemon last
    (`installed`), and restarts the service.
-4. **Prove.** The new daemon has to pass the readiness probe within two starts.
-   The update is then `done`.
+4. **Prove.** Within two starts, the new daemon has to pass the readiness probe
+   and also name its release on the local server, where the app and `vtb`
+   connect. The update is then `done`.
 
 After a failure the previous app and tools return together, under the rules of
 [Going back](#going-back) (`rolled`). Without that proof all new files stay, and
 the update is held (`manual`). Each phase can be repeated, so an update that was
 interrupted goes on when the daemon starts again. After three interrupted
 attempts it goes back.
+
+### Closing and reopening the app
+
+"Restart to update" saves open tabs and drafts, sends `close_app_for_update` and
+quits once that succeeds. The daemon refuses while a chat or step runs, and the
+app then stays open. Otherwise it holds back new work from that moment and sets
+`reopen_app` in the journal. From here the daemon and its `apply-update` process
+own the sequence, and nothing of the app keeps running.
+
+| How it ends | The app |
+| --- | --- |
+| The new daemon proved itself | Opens |
+| The previous daemon is back and proved itself the same way | Opens, and shows why the update failed |
+| The new files stay, and their daemon proved itself | Opens, and shows why the update is held |
+| No daemon proved itself | Stays closed. An alert says why |
+| Nothing could be installed, or the app did not close within 30 seconds | Opens with the daemon that kept running |
+
+`reopen_app` is cleared on disk before the app opens, so it opens at most once.
+If the process is killed after the update ended and before that, the next daemon
+opens the app. If it is killed between the two, the app stays closed.
+
+The opened app leaves a daemon alone that already serves the installed release.
 
 The log of an installation is `update.log` beside the daemon's logs.
 
@@ -102,7 +133,8 @@ log in again.
 
 | Situation | Step |
 | --- | --- |
-| The update was held, or the app quit during it | Settings > Updates, install the update again |
+| The update failed or was rolled back | Install it again, in Settings > Updates or with `vtb upgrade install` |
+| The app stayed closed after an update | Open it, which also starts the daemon. `vtb upgrade status` says how the update ended |
 | Installing the app keeps failing | Install the current app by hand and open it. It finishes the update |
 | The daemon never becomes ready | Reopen the app to check again. The notice names the log to inspect |
 | The daemon held its own update | Nothing if it runs. Otherwise run `vtb-daemon install` from the current package, or open the current app |

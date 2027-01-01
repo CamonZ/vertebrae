@@ -5,16 +5,17 @@ import { Modal } from "../components/molecules/Modal";
 import { SettingsNavTree } from "../components/settings/SettingsNavTree";
 import { SharedConfigSettings, type ConfigSection } from "../components/settings/SharedConfigSettings";
 import { VertebraeModelSettings } from "../components/settings/vertebraeModel/VertebraeModelSettings";
-import { useGuiUpdateStore, type GuiUpdateInfo, type GuiUpdateState, type LocalBackendUpdateInfo } from "../stores/guiUpdateStore";
+import { updateRequest } from "../appUpdate";
+import { useUpdateStatus } from "../hooks/useAppUpdate";
+import { useLocalBackendUpdateStore, type LocalBackendUpdateInfo, type LocalBackendUpdateState } from "../stores/localBackendUpdateStore";
 import { MachineSetupChecklist } from "../machineSetup/MachineSetupChecklist";
 import { useUIStore } from "../stores/uiStore";
-import { adoptLocalBackend, applyApprovedGuiUpdate, applyApprovedLocalBackendUpdate, refreshLocalBackendUpdateState } from "../update";
+import { adoptLocalBackend, applyApprovedLocalBackendUpdate, refreshLocalBackendUpdateState } from "../localBackendUpdate";
 import { AppearanceSection } from "./settings/AppearanceSection";
 import { ChatSection } from "./settings/ChatSection";
 import { CodeEditorSection } from "./settings/CodeEditorSection";
 import { SaveIndicator } from "./settings/SettingsPrimitives";
-import { AdoptLocalBackendDialog, ReviewLocalBackendUpdateDialog, ReviewUpdateDialog } from "./settings/UpdateDialogs";
-import { hasAvailableUpdate } from "./settings/updateHelpers";
+import { AdoptLocalBackendDialog, ReviewLocalBackendUpdateDialog } from "./settings/UpdateDialogs";
 import { UpdatesSection } from "./settings/UpdatesSection";
 import {
   CONFIG_SECTIONS,
@@ -26,30 +27,22 @@ import {
 } from "./settings/useSettingsData";
 
 function SettingsUpdateDialogs(p: {
-  updateState: GuiUpdateState; reviewOpen: boolean; backendReviewOpen: boolean; adoptionReviewOpen: boolean;
-  onCloseReview: () => void; onCloseBackendReview: () => void; onCloseAdoptionReview: () => void;
-  onApproveUpdate: (u: GuiUpdateInfo) => void; onApproveBackendUpdate: (u: LocalBackendUpdateInfo) => void;
+  backend: LocalBackendUpdateState; backendReviewOpen: boolean; adoptionReviewOpen: boolean;
+  onCloseBackendReview: () => void; onCloseAdoptionReview: () => void;
+  onApproveBackendUpdate: (u: LocalBackendUpdateInfo) => void;
 }) {
   return (
     <>
-      {p.reviewOpen && p.updateState.available && hasAvailableUpdate(p.updateState) && (
-        <ReviewUpdateDialog
-          update={p.updateState.available}
-          stale={p.updateState.status === "error" || p.updateState.status === "stale"}
-          onApprove={p.onApproveUpdate}
-          onClose={p.onCloseReview}
-        />
-      )}
-      {p.backendReviewOpen && p.updateState.localBackend.update && (
+      {p.backendReviewOpen && p.backend.update && (
         <ReviewLocalBackendUpdateDialog
-          update={p.updateState.localBackend.update}
+          update={p.backend.update}
           onApprove={p.onApproveBackendUpdate}
           onClose={p.onCloseBackendReview}
         />
       )}
       {p.adoptionReviewOpen && (
         <AdoptLocalBackendDialog
-          message={p.updateState.localBackend.adoptionMessage}
+          message={p.backend.adoptionMessage}
           onConfirm={() => { p.onCloseAdoptionReview(); void adoptLocalBackend(); }}
           onClose={p.onCloseAdoptionReview}
         />
@@ -97,8 +90,8 @@ function buildNavGroups(updateIsAvailable: boolean) {
 function SettingsSectionBody(p: {
   activeSection: SettingsSection; catalog: ReturnType<typeof useHarnessCatalog>["catalog"];
   isLoading: boolean; error: string | null; editors: ReturnType<typeof useExternalEditors>;
-  updateState: GuiUpdateState; onDirty: (d: boolean) => void; onBusy: (b: boolean) => void;
-  onSaved: () => void; onReview: () => void; onReviewBackend: () => void; onAdoptBackend: () => void;
+  backend: LocalBackendUpdateState; onDirty: (d: boolean) => void; onBusy: (b: boolean) => void;
+  onSaved: () => void; onReviewBackend: () => void; onAdoptBackend: () => void;
 }) {
   if (CONFIG_SECTIONS.has(p.activeSection)) {
     return (
@@ -122,7 +115,7 @@ function SettingsSectionBody(p: {
   if (p.activeSection === "updates") {
     return (
       <UpdatesSection
-        state={p.updateState} onReview={p.onReview} onReviewBackend={p.onReviewBackend}
+        backend={p.backend} onReviewBackend={p.onReviewBackend}
         onAdoptBackend={p.onAdoptBackend} onCheckBackend={() => { void refreshLocalBackendUpdateState(); }}
       />
     );
@@ -131,11 +124,10 @@ function SettingsSectionBody(p: {
 }
 
 export interface SettingsPageProps {
-  onApproveUpdate?: (update: GuiUpdateInfo) => void;
   onApproveLocalBackendUpdate?: (update: LocalBackendUpdateInfo) => void;
 }
 
-export function SettingsPage({ onApproveUpdate, onApproveLocalBackendUpdate }: SettingsPageProps = {}) {
+export function SettingsPage({ onApproveLocalBackendUpdate }: SettingsPageProps = {}) {
   useLocalBackendProgressListener();
   const settingsContentRef = useRef<HTMLElement>(null);
   const revision = useUIStore((s) => s.chrome.revision);
@@ -146,10 +138,10 @@ export function SettingsPage({ onApproveUpdate, onApproveLocalBackendUpdate }: S
   const [configDirty, setConfigDirty] = useState(false);
   const [configBusy, setConfigBusy] = useState(false);
   const [pendingSection, setPendingSection] = useState<SettingsSection | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [backendReviewOpen, setBackendReviewOpen] = useState(false);
   const [adoptionReviewOpen, setAdoptionReviewOpen] = useState(false);
-  const updateState = useGuiUpdateStore();
+  const backend = useLocalBackendUpdateStore();
+  const { data: updateStatus } = useUpdateStatus();
 
   useEffect(() => {
     if (!savedFeedback) return;
@@ -163,8 +155,7 @@ export function SettingsPage({ onApproveUpdate, onApproveLocalBackendUpdate }: S
     if (configDirty) setPendingSection(section);
     else setActiveSection(section);
   };
-  const updateIsAvailable = hasAvailableUpdate(updateState) || updateState.localBackend.update !== null;
-  const approveUpdate = onApproveUpdate ?? ((u: GuiUpdateInfo) => { void applyApprovedGuiUpdate(u); });
+  const updateIsAvailable = (updateStatus && updateRequest(updateStatus) !== null) || backend.update !== null;
   const approveBackendUpdate = onApproveLocalBackendUpdate ?? ((u: LocalBackendUpdateInfo) => { void applyApprovedLocalBackendUpdate(u); });
 
   return (
@@ -184,10 +175,9 @@ export function SettingsPage({ onApproveUpdate, onApproveLocalBackendUpdate }: S
           </header>
           <SettingsSectionBody
             activeSection={activeSection} catalog={catalog} isLoading={isLoading} error={error} editors={editors}
-            updateState={updateState} onDirty={setConfigDirty} onBusy={setConfigBusy} onSaved={markSaved}
-            onReview={() => { if (updateState.available && hasAvailableUpdate(updateState)) setReviewOpen(true); }}
-            onReviewBackend={() => { if (updateState.localBackend.update) setBackendReviewOpen(true); }}
-            onAdoptBackend={() => { if (updateState.localBackend.management === "adoptable_legacy") setAdoptionReviewOpen(true); }}
+            backend={backend} onDirty={setConfigDirty} onBusy={setConfigBusy} onSaved={markSaved}
+            onReviewBackend={() => { if (backend.update) setBackendReviewOpen(true); }}
+            onAdoptBackend={() => { if (backend.management === "adoptable_legacy") setAdoptionReviewOpen(true); }}
           />
           <Modal open={pendingSection !== null} onClose={() => { setPendingSection(null); }} title="Unsaved settings">
             <p className="mb-5 text-content">Discard your unsaved settings changes and switch sections?</p>
@@ -201,9 +191,9 @@ export function SettingsPage({ onApproveUpdate, onApproveLocalBackendUpdate }: S
         </div>
       </section>
       <SettingsUpdateDialogs
-        updateState={updateState} reviewOpen={reviewOpen} backendReviewOpen={backendReviewOpen} adoptionReviewOpen={adoptionReviewOpen}
-        onCloseReview={() => { setReviewOpen(false); }} onCloseBackendReview={() => { setBackendReviewOpen(false); }}
-        onCloseAdoptionReview={() => { setAdoptionReviewOpen(false); }} onApproveUpdate={approveUpdate} onApproveBackendUpdate={approveBackendUpdate}
+        backend={backend} backendReviewOpen={backendReviewOpen} adoptionReviewOpen={adoptionReviewOpen}
+        onCloseBackendReview={() => { setBackendReviewOpen(false); }}
+        onCloseAdoptionReview={() => { setAdoptionReviewOpen(false); }} onApproveBackendUpdate={approveBackendUpdate}
       />
     </main>
   );

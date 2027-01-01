@@ -45,6 +45,7 @@ end() {
 }
 begin() {
   if [ -e "$manager/refused" ] && cmp -s "$1" "$(cat "$manager/refused")"; then echo "start refused" >&2; exit 5; fi
+  if [ -e "$manager/refuse-all" ]; then echo "start refused" >&2; exit 5; fi
   if [ -e "$manager/fail-once" ]; then rm "$manager/fail-once"; echo "start refused" >&2; exit 5; fi
   "$1" >> "$manager/daemon.log" 2>&1 < /dev/null &
   echo $! > "$manager/pid"

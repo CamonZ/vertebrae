@@ -16,6 +16,7 @@ mod sections_tests;
 mod show_tests;
 mod step_tests;
 mod update_tests;
+mod upgrade_tests;
 mod workflow_cmd_tests;
 
 pub async fn create_task(services: &vertebrae_sacrum_client::GraphqlClient, title: &str) -> String {
