@@ -21,7 +21,8 @@ For an epic with many independent tickets: `vtb start-taskrun <epic> --max-concu
 (with consent). Use dependencies to serialize tickets that must not overlap.
 
 ## Gotchas
-Parallel children working in the same checkout can conflict; give each task its own `--worktree`.
+Parallel children working in the same checkout can conflict; give each task its own
+`--worktree`, or let its workflow [prepare one](../workflows/steps/execute/host-workspaces.md).
 
 ## Related
 [Parent/child](../tasks/relationships/parent-child.md) · [wait_children](../workflows/steps/wait_children.md)

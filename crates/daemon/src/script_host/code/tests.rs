@@ -1274,7 +1274,7 @@ async fn the_documented_review_report_example_keeps_its_findings() {
         let installation = Installation::At(data.path().to_path_buf());
         let reviews = Arc::clone(&reviews);
         let worker = ScriptWorker::with_host_api(Arc::new(move |engine, host| {
-            crate::script_host::register(engine, host, Some(&reviews));
+            crate::script_host::register(engine, host, Some(&reviews), &Default::default());
             engine.register_static_module(
                 NAMESPACE,
                 super::module(host, installation.clone()).into(),

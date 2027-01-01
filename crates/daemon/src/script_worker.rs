@@ -27,6 +27,7 @@ use vertebrae_core::{ServiceError, ServiceResult, StepExecutionId, TaskId, TaskR
 use crate::actors::step_executor::{StepResult, step_result_for_schema_error};
 use crate::output_validator::{CompiledSchema, SchemaError};
 use crate::reviews::ReviewService;
+use crate::workspaces::Workspaces;
 
 pub const SCRIPT_CONTEXT_NAMESPACES: [&str; 6] = [
     "task",
@@ -52,7 +53,7 @@ impl std::fmt::Debug for ScriptWorker {
 
 impl Default for ScriptWorker {
     fn default() -> Self {
-        Self::with_reviews(None)
+        Self::new(None, Workspaces::default())
     }
 }
 
@@ -67,6 +68,8 @@ pub struct ScriptScope {
     pub execution_id: StepExecutionId,
     pub task_id: TaskId,
     pub services: Arc<GraphqlClient>,
+    /// The project's own checkout, whatever worktree the task has.
+    pub project_root: PathBuf,
     /// The task worktree, else the project root.
     pub working_dir: PathBuf,
     /// The user's login-shell PATH, as given to provider subprocesses; the
@@ -103,6 +106,11 @@ impl HostContext {
     /// execution and stores it here for the rest of the attempt.
     pub fn task_run_id(&self) -> &OnceLock<Option<TaskRunId>> {
         &self.task_run_id
+    }
+
+    /// The project's own checkout, whatever worktree the task has.
+    pub fn project_root(&self) -> &Path {
+        &self.scope.project_root
     }
 
     /// The step's working directory: the task worktree, else the project root.
@@ -342,11 +350,12 @@ impl ScriptAttempt {
 }
 
 impl ScriptWorker {
-    /// The production host modules, with `reviews` behind `vtb::reviews`.
-    /// Without it, that module's functions are `unavailable`.
-    pub fn with_reviews(reviews: Option<Arc<ReviewService>>) -> Self {
+    /// The production host modules, with `reviews` behind `vtb::reviews` and
+    /// `workspaces` behind `vtb::workspaces`. Without reviews, that module's
+    /// functions are `unavailable`.
+    pub fn new(reviews: Option<Arc<ReviewService>>, workspaces: Workspaces) -> Self {
         Self::with_host_api(Arc::new(move |engine, host| {
-            crate::script_host::register(engine, host, reviews.as_ref());
+            crate::script_host::register(engine, host, reviews.as_ref(), &workspaces);
         }))
     }
 
@@ -651,6 +660,7 @@ pub(crate) mod test_support {
                 "token".into(),
                 "script-project".into(),
             ))),
+            project_root: std::env::temp_dir(),
             working_dir: std::env::temp_dir(),
             search_path: std::env::var("PATH").unwrap_or_default(),
         }

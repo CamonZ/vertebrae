@@ -34,8 +34,10 @@ use crate::renewal::{
 };
 use crate::resources::ResourceMonitor;
 use crate::reviews::ReviewService;
+use crate::script_worker::ScriptWorker;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
 use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, WorkspaceReader};
+use crate::workspaces::Workspaces;
 
 mod discovery;
 mod freshness;
@@ -461,7 +463,7 @@ impl vertebrae_sacrum_client::DaemonCredentialRecovery for CredentialCoordinator
 
 pub struct DaemonState {
     model: DaemonModel,
-    script_worker: Arc<crate::script_worker::ScriptWorker>,
+    script_worker: Arc<ScriptWorker>,
     harness_startups: Arc<crate::startup_gate::HarnessStartups>,
     socket: PhoenixSocket,
     config: DaemonConfig,
@@ -525,15 +527,14 @@ impl Actor for DaemonSupervisor {
         });
         let harness_startups = Arc::<crate::startup_gate::HarnessStartups>::default();
         let codex_prewarm_handle = harness_startups.prewarm_codex_app_server(&args.capabilities);
+        let workspaces = Workspaces::new(Arc::clone(&args.integration));
         Ok(DaemonState {
             model: DaemonModel::new(
                 args.identity.daemon_id.clone(),
                 args.identity.access_token.clone(),
                 join_ref,
             ),
-            script_worker: Arc::new(crate::script_worker::ScriptWorker::with_reviews(
-                args.reviews.clone(),
-            )),
+            script_worker: Arc::new(ScriptWorker::new(args.reviews.clone(), workspaces)),
             harness_startups,
             socket,
             freshness: FreshnessObservations::new(Arc::clone(&args.integration)),

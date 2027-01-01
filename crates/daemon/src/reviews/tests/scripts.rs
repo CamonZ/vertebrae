@@ -48,7 +48,7 @@ async fn run(
         working_dir: directory.to_owned(),
         ..test_support::scope()
     };
-    let settled = ScriptWorker::with_reviews(reviews)
+    let settled = ScriptWorker::new(reviews, Default::default())
         .admit(config, scope, |_| {})
         .unwrap()
         .settle()
