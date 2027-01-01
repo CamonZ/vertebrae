@@ -958,6 +958,15 @@ view aborts the request and drops the answer. The content is a snapshot: the pag
 says when it was read and has **Refresh**. When a refresh fails, the location's
 earlier answer stays with a warning.
 
+Going back reopens the task and the run that were open where **View work** was
+chosen, with the run's step, trail and reading position. The link keeps them in
+memory under the key of the history entry it leaves (`utils/workReturn.ts`), and
+the work page's history state names that entry. `useReturnFromWork` compares the
+two after a page change, so the page's **← Back** and the webview's own Back work
+alike, and going to the same page in another way reopens nothing. Each is read
+again: a task or run that is gone says so in its pane, and a run without the step
+says that the step is gone. A webview reload forgets them.
+
 Transcripts render without `ChatSessionContext` or a project root, because a
 session ID, tool call or file path from another computer must not resolve against
 this one. `change_scope` still limits the local chat list to this installation.

@@ -12,6 +12,7 @@ import {
   insertEntryAfterActive,
   isLocalPane,
   normalizeWorkspace,
+  reopenRunEntry,
   retargetEntry,
   shownEntry,
   updateRunEntry,
@@ -250,6 +251,16 @@ export function chatNavigation({ set, get, lookup }: ChatServices) {
       const { paneId, paneLayout } = openRunPaneInLayout(state, runTarget, generatePaneId(), options);
       set({ ...withLayout(state, paneLayout), panelOpen: true });
       return paneId;
+    },
+
+    reopenRunPane: (pane) => {
+      set((state) => {
+        const paneLayout = reopenRunEntry(normalizePaneLayout(state.paneLayout, state.sessions), {
+          ...pane,
+          scrollRequest: pane.scrollRequest ? { ...pane.scrollRequest, nonce: ++runPaneScrollNonce } : null,
+        });
+        return { ...withLayout(state, paneLayout), panelOpen: true };
+      });
     },
 
     goToRunPlace: (paneId, place, reading) => {

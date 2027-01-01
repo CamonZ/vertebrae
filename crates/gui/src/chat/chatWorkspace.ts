@@ -217,6 +217,12 @@ export function retargetEntry(
   return { order: layout.order.map((pane) => (pane.id === id ? retargeted : pane)), activeId: id };
 }
 
+/** Show `pane` again: where its run is open, else in its own tab, else in a new one. */
+export function reopenRunEntry(layout: ChatWorkspaceLayout, pane: RunChatPane): ChatWorkspaceLayout {
+  const entry = findEntry(layout, pane) ?? layout.order.find(({ id, kind }) => id === pane.id && kind === "run");
+  return entry ? retargetEntry(layout, entry.id, paneTarget(pane)) : insertEntryAfterActive(layout, pane);
+}
+
 /** Change what run entry `id` shows, in place. */
 export function updateRunEntry(
   layout: ChatWorkspaceLayout,

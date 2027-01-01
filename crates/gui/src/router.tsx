@@ -26,11 +26,13 @@ import { DEV_FLOWS_PATH, DICTATION_PREVIEW_PATH, THINKING_LINES_GALLERY_PATH } f
 import { PARAKEET_PATH } from "./parakeetRoute";
 import { NEW_REVIEW_PATH, REVIEWS_PATH, reviewPath } from "./reviewRoutes";
 import { TASK_WORK_ROUTE } from "./taskWorkRoute";
+import { useReturnFromWork } from "./hooks/useReturnFromWork";
 import { useRunChatDeepLink } from "./hooks/useRunChatDeepLink";
 
 function RootLayout() {
   // `#task=…&run=…&exec=…` opens a TaskRun in the chat from any page.
   useRunChatDeepLink();
+  useReturnFromWork();
 
   return (
     <AppShell>

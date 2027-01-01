@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   executions: [] as ReturnType<typeof createMockStepExecution>[],
   threads: null as Thread[] | null,
   traceError: null as string | null,
+  visits: null as string[] | null,
   oldest: "latest",
   older: vi.fn(),
   hasMore: true,
@@ -33,6 +34,12 @@ vi.mock("../../../hooks/useRunLogHistory", () => ({
     logsByExecutionId: {}, logBucketsByExecutionId: {}, failure: mocks.traceError,
     hasMore: mocks.hasMore, oldestLogId: mocks.oldest, older: mocks.older,
   }),
+}));
+vi.mock("../../../hooks/useRunHistory", () => ({
+  useRunHistory: (conversation: object | null) =>
+    conversation && mocks.visits
+      ? { status: "ready", staleReason: null, retry: vi.fn(), data: { visits: mocks.visits.map((id) => ({ execution: createMockStepExecution({ id }), childRuns: [] })) } }
+      : { status: "loading" },
 }));
 vi.mock("../../../hooks/useGateChat", () => ({ resolveGateInChat: mocks.resolveGateInChat }));
 vi.mock("../../../bindings", async (importOriginal) => {
@@ -75,7 +82,7 @@ describe("RunPaneWindow", () => {
     mocks.oldest = "latest";
     mocks.task = createMockTask({ id: "task-1", title: "Ship the thing" });
     mocks.runs = [createMockTaskRun({ id: "run-1", task_id: "task-1" })];
-    mocks.executions = []; mocks.threads = null; mocks.traceError = null; mocks.gate = null;
+    mocks.executions = []; mocks.threads = null; mocks.traceError = null; mocks.visits = null; mocks.gate = null;
     mocks.resolveGateInChat.mockReset(); mocks.stopRun.mockClear();
     useChatStore.setState({ sessions: {}, activeSessionId: null, paneLayout: { ...EMPTY_WORKSPACE, order: [pane], activeId: pane.id }, panelOpen: true });
   });
@@ -130,6 +137,22 @@ describe("RunPaneWindow", () => {
     expect(screen.getByRole("link", { name: "View work" })).toHaveAttribute(
       "href", `/daemons/locations/attic/projects/${testProjectScope.project_id}/tasks/task-1`
     );
+  });
+
+  it("says when the chosen step is no longer part of the run, once its steps are known", () => {
+    const text = "The step you were viewing is no longer part of this run.";
+    const navigation = { visitId: "exec-2", trail: [], stepsOpen: false };
+    const { props, rerender } = renderPane({ scope: testProjectScope, navigation });
+    const showWith = (visits: string[]) => {
+      mocks.visits = visits;
+      rerender(<RunPaneWindow {...props} pane={{ ...props.pane }} />);
+    };
+    expect(screen.queryByText(text)).toBeNull();
+
+    showWith(["exec-1", "exec-2"]);
+    expect(screen.queryByText(text)).toBeNull();
+    showWith(["exec-1"]);
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it("shows an empty run until its first execution arrives", () => {

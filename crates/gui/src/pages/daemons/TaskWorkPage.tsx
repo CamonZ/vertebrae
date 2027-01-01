@@ -15,6 +15,7 @@ import { Spinner } from "../../components/Spinner";
 import { useRemoteWorkspace, type RemoteWorkspaceRead } from "../../hooks/useRemoteWorkspace";
 import { useTaskPlacements } from "../../hooks/useTaskPlacements";
 import { formatAgo } from "../../utils/formatRelative";
+import { openedFrom, workPageState } from "../../utils/workReturn";
 import { RemoteChanges } from "./RemoteChanges";
 import { RemoteConversations } from "./RemoteConversations";
 
@@ -128,14 +129,14 @@ export function TaskWorkPage() {
   const { locationId = "", projectId = "", taskId = "" } = useParams();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
-  const { key: visit } = useLocation();
+  const entry = useLocation();
   const placement = useTaskPlacements([taskId]).data?.find(({ task_id }) => task_id === taskId);
 
   const view: WorkspaceReadOperation = search.get("view") === "conversation" ? "conversation" : "changes";
   const location = locationName(placement, locationId);
   const goBack = () => {
     // The first page of a session has nothing behind it.
-    if (visit === "default") void navigate("/daemons");
+    if (entry.key === "default") void navigate("/daemons");
     else void navigate(-1);
   };
 
@@ -154,7 +155,7 @@ export function TaskWorkPage() {
           ariaLabel="What to show"
           options={VIEWS}
           value={view}
-          onChange={(value) => { setSearch({ view: value }, { replace: true, state: { chatIntent: "show-page" } }); }}
+          onChange={(value) => { setSearch({ view: value }, { replace: true, state: workPageState(openedFrom(entry.state)) }); }}
         />
       </header>
       <div className="task-work-body">

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { commands } from "../bindings";
 import { clearPersistedLocalChatSessions, listPersistedLocalChatSessions } from "../query/localChatPersistence";
+import { required } from "../test/required";
 import { testProjectScope } from "../test/test-utils";
 import { isRunPane, useChatStore } from "../stores/chatStore";
 import { EMPTY_WORKSPACE } from "./chatWorkspace";
@@ -55,6 +56,28 @@ it("keeps the chosen step and the way back when the run is opened again", () => 
 
   actions.openRunPane(run);
   expect(layout().order.find(isRunPane)?.navigation).toEqual(navigation);
+});
+
+it.each([
+  ["its own tab, moved to another run", ["run-2"], ["run-1"]],
+  ["another tab showing it already", ["run-2", "run-1"], ["run-2", "run-1"]],
+  ["a new tab once its own is closed", [], ["run-1"]],
+])("reopens a run as it was left in %s", (_, runsNow, expected) => {
+  const id = actions.openRunPane(run, { showSteps: true });
+  actions.goToRunPlace(id, { ...run, visitId: "exec-2" }, { kind: "tail" });
+  const left = required(layout().order.find(isRunPane));
+
+  if (runsNow.length === 0) actions.closePane(id);
+  else actions.goToRunPlace(id, { taskId: "task-2", runId: "run-2", visitId: null }, { kind: "tail" });
+  if (runsNow.length === 2) actions.openRunPane(run);
+  actions.setPanelOpen(false);
+  actions.reopenRunPane(left);
+
+  expect(layout().order.filter(isRunPane).map(({ runId }) => runId)).toEqual(expected);
+  const shown = layout().order.find((pane) => pane.id === layout().activeId);
+  expect(shown).toMatchObject({ ...run, navigation: left.navigation, scrollRequest: { threadId: "exec-2" } });
+  expect(isRunPane(shown) && shown.scrollRequest?.nonce).not.toBe(left.scrollRequest?.nonce);
+  expect(current().panelOpen).toBe(true);
 });
 
 it.each(["beside", "compact"])("preserves the local session through %s and run focus", (mode) => {
