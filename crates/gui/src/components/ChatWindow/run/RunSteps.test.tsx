@@ -1,10 +1,12 @@
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunExecution, StepEvidence, TaskRun } from "../../../bindings";
 import type { HistoryRead, RunHistory } from "../../../hooks/useRunHistory";
 import { projectRunHistory } from "../../../hooks/useRunHistory";
+import { useUIStore } from "../../../stores/uiStore";
 import { createMockTaskRun } from "../../../test/test-utils";
 import type { Thread } from "../../thread/types";
 import { RunSteps } from "./RunSteps";
@@ -270,5 +272,33 @@ describe("visitTranscript", () => {
     const outer = { id: "a", turns: [{ id: "t", messages: [{ type: "spawn", evt: "2", thread: inner }, { type: "tool", evt: "3", name: "Read" }] }] };
 
     expect([...toolCounts(outer as unknown as Thread)]).toEqual([["Read", 2]]);
+  });
+
+  it("opens the artifact version a step without a transcript wrote", async () => {
+    mocks.evidence = {
+      artifacts: {
+        state: "recorded",
+        value: [{ artifact_id: "report", revision: 2, filename: "report.md", written_at: AT }],
+      },
+    };
+    const { panel } = renderSteps({ visitId: "build-2" });
+
+    await userEvent.click(panel.getByRole("button", { name: "Wrote 1 artifact" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "report.md · version 2" }));
+
+    expect(useUIStore.getState().project.artifact).toMatchObject({
+      kind: "version",
+      id: "report",
+      source: { kind: "execution", runId: "run-1", executionId: "build-2", revision: 2 },
+    });
+  });
+
+  it("reports missing artifacts only once the step has finished", () => {
+    renderSteps({ executions: [execution("build-1", "build")], visitId: "build-1" });
+    expect(screen.getByText("Artifacts").nextElementSibling).toHaveTextContent("Not recorded");
+
+    cleanup();
+    renderSteps({ executions: [execution("build-1", "build", { status: "in_progress" })], visitId: "build-1" });
+    expect(screen.queryByText("Artifacts")).not.toBeInTheDocument();
   });
 });

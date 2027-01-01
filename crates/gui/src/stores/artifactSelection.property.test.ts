@@ -3,32 +3,55 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { expect, test } from "vitest";
 import { queryKeys } from "../query";
-import { PROJECT_ARTIFACT_SOURCE, type ArtifactSource } from "../query/artifactSource";
-import type { ProjectTarget } from "../query/projectTarget";
+import { PROJECT_ARTIFACT_SOURCE, type ExecutionArtifactSource, type LatestArtifactSource } from "../query/artifactSource";
+import type { KnownProjectTarget, ProjectTarget } from "../query/projectTarget";
 import {
   artifactSelectionKey,
   sameArtifactSelection,
   type ArtifactFileSelection,
+  type ArtifactVersionSelection,
   type EntityArtifactSelection,
 } from "./panels";
 
 const IDS = ["a", "b", "project", "run", "draft", "file", "a:run", "a:project", '","', ""] as const;
+
+const KNOWN_TARGETS: readonly KnownProjectTarget[] = [
+  { kind: "project", scope: { connection_id: "account", project_id: "a" } },
+  { kind: "project", scope: { connection_id: "account", project_id: "b" } },
+];
 
 const TARGETS: readonly ProjectTarget[] = [
   { kind: "selected" },
   { kind: "unavailable" },
   { kind: "loading" },
   { kind: "loading", projectPath: "/a" },
-  { kind: "project", scope: { connection_id: "account", project_id: "a" } },
-  { kind: "project", scope: { connection_id: "account", project_id: "b" } },
+  ...KNOWN_TARGETS,
 ];
 
 const target: ProjectTarget = { kind: "selected" };
 
-function drawSource(tc: hegel.TestCase): ArtifactSource {
+function drawSource(tc: hegel.TestCase): LatestArtifactSource {
   return tc.draw(gs.booleans())
     ? { kind: "run", runId: tc.draw(gs.sampledFrom(IDS)) }
     : PROJECT_ARTIFACT_SOURCE;
+}
+
+function drawProducer(tc: hegel.TestCase): ExecutionArtifactSource {
+  return {
+    kind: "execution",
+    runId: tc.draw(gs.sampledFrom(IDS)),
+    executionId: tc.draw(gs.sampledFrom(IDS)),
+    revision: tc.draw(gs.integers({ minValue: 1, maxValue: 3 })),
+  };
+}
+
+function drawVersion(tc: hegel.TestCase): ArtifactVersionSelection {
+  return {
+    kind: "version",
+    id: tc.draw(gs.sampledFrom(IDS)),
+    source: drawProducer(tc),
+    target: tc.draw(gs.sampledFrom(KNOWN_TARGETS)),
+  };
 }
 
 function drawFile(tc: hegel.TestCase): ArtifactFileSelection {
@@ -41,13 +64,18 @@ function drawFile(tc: hegel.TestCase): ArtifactFileSelection {
 }
 
 function drawSelection(tc: hegel.TestCase): EntityArtifactSelection {
-  if (tc.draw(gs.booleans())) return drawFile(tc);
-
-  return {
-    kind: "draft",
-    taskId: tc.draw(gs.sampledFrom([null, ...IDS])),
-    target: tc.draw(gs.sampledFrom(TARGETS)),
-  };
+  switch (tc.draw(gs.sampledFrom(["file", "version", "draft"] as const))) {
+    case "file":
+      return drawFile(tc);
+    case "version":
+      return drawVersion(tc);
+    case "draft":
+      return {
+        kind: "draft",
+        taskId: tc.draw(gs.sampledFrom([null, ...IDS])),
+        target: tc.draw(gs.sampledFrom(TARGETS)),
+      };
+  }
 }
 
 /** Changes at most one part, so near collisions are common. */
@@ -58,9 +86,13 @@ function drawNeighbour(tc: hegel.TestCase, selection: EntityArtifactSelection): 
     case "same":
       return structuredClone(selection);
     case "target":
-      return { ...selection, target: drawn.target };
+      return selection.kind === "version"
+        ? { ...selection, target: tc.draw(gs.sampledFrom(KNOWN_TARGETS)) }
+        : { ...selection, target: drawn.target };
     case "source":
-      return selection.kind === "file" ? { ...selection, source: drawSource(tc) } : drawn;
+      if (selection.kind === "file") return { ...selection, source: drawSource(tc) };
+      if (selection.kind === "version") return { ...selection, source: drawProducer(tc) };
+      return drawn;
     case "any":
       return drawn;
   }
@@ -94,6 +126,22 @@ test("cached readings are shared only by the same artifact and source", () => {
       );
       const prefix = queryKeys.artifacts.inspectors(null, left.id);
       expect(key(left).slice(0, prefix.length)).toEqual(prefix);
+    },
+    { testCases: 1000 }
+  );
+});
+
+test("a version is cached apart from every reading that follows writes", () => {
+  hegel.test(
+    (tc) => {
+      const left = drawVersion(tc);
+      const right = tc.draw(gs.booleans()) ? { ...left, source: drawProducer(tc) } : drawVersion(tc);
+      const key = ({ id, source, target: { scope } }: ArtifactVersionSelection) =>
+        queryKeys.runHistory.artifactVersion(scope, id, source);
+
+      expect(isDeepStrictEqual(key(left), key(right))).toBe(isDeepStrictEqual(left, right));
+      const latest = queryKeys.artifacts.all(left.target.scope);
+      expect(key(left).slice(0, latest.length)).not.toEqual(latest);
     },
     { testCases: 1000 }
   );

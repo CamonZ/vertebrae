@@ -1,6 +1,7 @@
 import { matchQuery, type QueryKey } from "@tanstack/react-query";
 import {
   commands,
+  type ArtifactRevision,
   type CommandError,
   type ProjectScope,
   type Result,
@@ -8,6 +9,7 @@ import {
   type StepEvidence,
   type TaskRun,
 } from "../bindings";
+import type { ExecutionArtifactSource } from "./artifactSource";
 import { unwrapCommand } from "./commandResult";
 import { queryClient } from "./queryClient";
 import { queryKeys } from "./queryKeys";
@@ -147,6 +149,35 @@ export function stepEvidenceQueryOptions(
       if (id !== executionId || task_run_id !== runId)
         throw new Error("Evidence belongs to another step execution");
       return evidence;
+    },
+  };
+}
+
+/** An artifact as one execution wrote it, whatever it holds now. */
+export function artifactVersionQueryOptions(
+  scope: ProjectScope,
+  artifactId: string,
+  source: ExecutionArtifactSource
+) {
+  return {
+    queryKey: queryKeys.runHistory.artifactVersion(scope, artifactId, source),
+    queryFn: async ({
+      signal,
+    }: {
+      signal: AbortSignal;
+    }): Promise<ArtifactRevision> => {
+      const version = await unwrapCommand(
+        commands.getArtifactRevision(artifactId, source.revision)
+      );
+      signal.throwIfAborted();
+
+      if (
+        version.artifact_id !== artifactId ||
+        version.revision !== source.revision ||
+        version.producing_execution_id !== source.executionId
+      )
+        throw new Error("Artifact version belongs to another step execution");
+      return version;
     },
   };
 }

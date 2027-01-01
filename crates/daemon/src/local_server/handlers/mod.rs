@@ -796,6 +796,10 @@ async fn dispatch_inner(
             run_id,
             execution_id,
         } => sacrum::get_step_evidence(state, &run_id, &execution_id).await,
+        LocalServerRequest::GetArtifactRevision {
+            artifact_id,
+            revision,
+        } => sacrum::get_artifact_revision(state, &artifact_id, revision).await,
         LocalServerRequest::GetRunArtifacts { run_id } => {
             sacrum::get_run_artifacts(state, &run_id).await
         }

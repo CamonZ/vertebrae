@@ -14,7 +14,7 @@ import {
   type SideColumnState,
   raise,
   artifactReplaced,
-  artifactShown,
+  artifactShown, type ArtifactVersionSelection,
   keepsArtifact,
   CLOSED_SELECTION,
   EMPTY_CHAT_LAYOUT,
@@ -210,6 +210,7 @@ export const useUIStore = create(
         { project(artifactReplaced(get().project, { kind: "file", id, source: PROJECT_ARTIFACT_SOURCE, target })); },
       openRunArtifact: (runId: string, id: string, target: ProjectTarget) =>
         { project(artifactReplaced(get().project, { kind: "file", id, source: { kind: "run", runId }, target })); },
+      openArtifactVersion: (version: ArtifactVersionSelection) => { project(artifactReplaced(get().project, version)); },
       openArtifactDraft: (taskId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { project(artifactReplaced(get().project, { kind: "draft", taskId, target })); },
       closeArtifact: () => { project(artifactReplaced(get().project, null)); },

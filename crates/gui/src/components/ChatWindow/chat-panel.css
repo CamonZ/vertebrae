@@ -1282,6 +1282,16 @@
   background: var(--color-bg-hover);
   color: var(--fg);
 }
+.hc-panel .step-artifacts-note {
+  white-space: nowrap;
+  color: var(--fg-mute);
+  font-family: var(--sans);
+  font-size: var(--text-meta);
+}
+.hc-panel .thread-head .run-meta-trigger {
+  white-space: nowrap;
+  font-size: var(--text-meta);
+}
 .hc-panel .hc-mini-history-row[data-kind="run"] .hc-mini-history-open {
   row-gap: 0;
 }

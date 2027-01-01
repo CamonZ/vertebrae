@@ -1,8 +1,15 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import type { RunExecution, StepEvidence, TaskRun } from "../bindings";
+import type {
+  ArtifactRevision,
+  ProjectScope,
+  RunExecution,
+  StepEvidence,
+  TaskRun,
+} from "../bindings";
 import type { AutomatedConversation } from "../chat/conversation";
 import {
+  artifactVersionQueryOptions,
   errorMessage,
   queryClient,
   queryKeys,
@@ -10,6 +17,7 @@ import {
   runTreeQueryOptions,
   stepEvidenceQueryOptions,
 } from "../query";
+import type { ExecutionArtifactSource } from "../query/artifactSource";
 import { rootRunId, type RunExecutions } from "../query/runHistoryQueries";
 
 /** One execution of a step, and the runs it started. */
@@ -114,11 +122,25 @@ export function useRunHistory(
 
 /** What one visit of the run originally ran with and produced. */
 export function useStepEvidence(
-  { scope, runId }: AutomatedConversation,
+  { scope, runId }: Pick<AutomatedConversation, "scope" | "runId">,
   executionId: string
 ): HistoryRead<StepEvidence> {
   const { data, error, refetch } = useQuery(
     stepEvidenceQueryOptions(scope, runId, executionId),
+    queryClient
+  );
+
+  return historyRead(data, error, () => void refetch());
+}
+
+/** An artifact as one visit wrote it, whatever it holds now. */
+export function useArtifactVersion(
+  scope: ProjectScope,
+  artifactId: string,
+  source: ExecutionArtifactSource
+): HistoryRead<ArtifactRevision> {
+  const { data, error, refetch } = useQuery(
+    artifactVersionQueryOptions(scope, artifactId, source),
     queryClient
   );
 

@@ -104,3 +104,16 @@ pub const STEP_EVIDENCE: &str = r#"
         }
     }
 "#;
+
+pub const ARTIFACT_REVISION: &str = r#"
+    query ArtifactRevision($artifact: Uuid4!, $revision: Int!) {
+        artifact_revision(artifact_id: $artifact, revision: $revision) {
+            artifact_id
+            revision
+            filename
+            body
+            written_at
+            producing_execution_id
+        }
+    }
+"#;

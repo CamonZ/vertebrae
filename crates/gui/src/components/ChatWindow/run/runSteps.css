@@ -177,6 +177,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Lines the menu's text up with the other facts. */
+.run-steps-fact .run-meta-trigger {
+  margin: -3px calc(-1 * var(--s-1));
+}
+
 .run-steps-link {
   color: var(--accent);
   text-align: left;

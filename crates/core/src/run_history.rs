@@ -135,6 +135,19 @@ pub struct ArtifactVersion {
     pub written_at: DateTime<Utc>,
 }
 
+/// The stored content of one artifact version. Later writes never change it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ArtifactRevision {
+    pub artifact_id: ArtifactId,
+    pub revision: i32,
+    pub filename: String,
+    pub body: String,
+    pub written_at: DateTime<Utc>,
+    /// Absent when no execution is known to have written the version.
+    pub producing_execution_id: Option<StepExecutionId>,
+}
+
 impl Evidence<String> {
     /// The instructions within a recorded config of `step_type`.
     pub fn prompt_of(step_type: &StepType, config: &Evidence<Value>) -> Self {

@@ -40,6 +40,7 @@ import type { Thread as ThreadModel } from "../../thread/types";
 import { PaneControls, SvgIcon, useWorkspaceActions, type HeaderAction } from "../ChatHeader";
 import { HumanInputGate } from "./HumanInputGate";
 import { RunArtifactsMenu } from "./RunArtifactsMenu";
+import { StepArtifactsMenu } from "./StepArtifactsMenu";
 import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
 import { ThreadFindContext } from "../../thread/find";
@@ -198,6 +199,15 @@ function RunContent({
     [taskId, runId, scope]
   );
 
+  // A focused subagent is part of a step, so it has no evidence of its own.
+  const renderStepActions = useCallback(
+    (executionId: string) =>
+      scope && !focusThreadId && (
+        <StepArtifactsMenu scope={scope} runId={runId} executionId={executionId} />
+      ),
+    [scope, runId, focusThreadId]
+  );
+
   const [showTimestamps, setShowTimestamps] = useState(false);
   const [selectedEvt, setSelectedEvt] = useState<string | null>(null);
   const registerRef = useCallback((id: string, el: HTMLElement | null) => {
@@ -301,6 +311,7 @@ function RunContent({
             selectedEvt={selectedEvt}
             onSelect={setSelectedEvt}
             registerRef={registerRef}
+            renderStepActions={renderStepActions}
             onFocus={openSubagent}
           />
         </EventLog>

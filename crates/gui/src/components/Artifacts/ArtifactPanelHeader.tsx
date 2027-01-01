@@ -1,4 +1,5 @@
 import type { Artifact, ArtifactLinkMetadata } from "../../bindings";
+import type { LatestArtifactSource } from "../../query/artifactSource";
 import type { ProjectTarget } from "../../query/projectTarget";
 import { Button } from "../atoms/Button";
 import {
@@ -74,12 +75,28 @@ export function ProjectLabel({ label }: { label: string | null | undefined }) {
   );
 }
 
+function SourceLabel({ source }: { source: LatestArtifactSource }) {
+  switch (source.kind) {
+    case "project":
+      return <span>Latest version</span>;
+    case "run":
+      return (
+        <span className="inline-flex items-center gap-1">
+          Latest version, linked by run
+          <IdChip id={source.runId} kind="task run" />
+        </span>
+      );
+  }
+}
+
 export function DocumentMetadata({
   subject,
+  source,
   editing,
   projectLabel,
 }: {
   subject: ArtifactSubject;
+  source: LatestArtifactSource;
   editing: ArtifactEditing;
   projectLabel: string | null | undefined;
 }) {
@@ -118,6 +135,7 @@ export function DocumentMetadata({
         <span className="font-mono">{artifact.filename}</span>
       )}
       {presentation && <PresentationLabel presentation={presentation} />}
+      <SourceLabel source={source} />
       {editing.dirty && (
         <span data-testid="artifact-unsaved">Unsaved changes</span>
       )}

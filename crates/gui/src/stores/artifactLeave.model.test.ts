@@ -3,8 +3,9 @@ import { beforeEach, expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { PROJECT_ARTIFACT_SOURCE } from "../query/artifactSource";
-import { SELECTED_PROJECT_TARGET } from "../query/projectTarget";
-import type { EntityArtifactSelection } from "./panels";
+import { projectTargetForScope, SELECTED_PROJECT_TARGET } from "../query/projectTarget";
+import { testProjectScope } from "../test/projectScope";
+import type { ArtifactVersionSelection, EntityArtifactSelection } from "./panels";
 import { useUIStore } from "./uiStore";
 
 interface Model {
@@ -15,12 +16,21 @@ interface Model {
 
 const target = SELECTED_PROJECT_TARGET;
 
+const version = (revision: number): ArtifactVersionSelection => ({
+  kind: "version",
+  id: "a",
+  source: { kind: "execution", runId: "run-1", executionId: `execution-${String(revision)}`, revision },
+  target: projectTargetForScope(testProjectScope),
+});
+
 const SELECTIONS: readonly (EntityArtifactSelection | null)[] = [
   null,
   { kind: "file", id: "a", source: PROJECT_ARTIFACT_SOURCE, target },
   { kind: "file", id: "b", source: PROJECT_ARTIFACT_SOURCE, target },
   { kind: "file", id: "a", source: { kind: "run", runId: "run-1" }, target },
   { kind: "file", id: "a", source: { kind: "run", runId: "run-2" }, target },
+  version(1),
+  version(2),
   { kind: "draft", taskId: null, target },
   { kind: "draft", taskId: "t", target },
 ];
@@ -33,6 +43,7 @@ function open(selection: EntityArtifactSelection | null) {
     store().openRunArtifact(selection.source.runId, selection.id, selection.target);
   else if (selection.kind === "file")
     store().openArtifact(selection.id, selection.target);
+  else if (selection.kind === "version") store().openArtifactVersion(selection);
   else store().openArtifactDraft(selection.taskId, selection.target);
 }
 

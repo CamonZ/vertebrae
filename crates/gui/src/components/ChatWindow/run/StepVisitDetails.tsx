@@ -12,6 +12,7 @@ import { JsonTree } from "../../Artifacts/JsonTree";
 import { KIND_LABELS } from "../../WorkflowAtlas/stepKinds";
 import { IdChip } from "../../shared/HearthPrimitives";
 import { stepKindFromStepType } from "../../thread/normalize";
+import { isStillRunning, WrittenVersions } from "./StepArtifactsMenu";
 import { toolCounts, type VisitTranscript } from "./runThreads";
 import type { VisitName } from "./visitNames";
 
@@ -199,11 +200,12 @@ interface StepVisitDetailsProps extends RunVisits {
 }
 
 function RecordedDetails({
-  evidence: { config, prompt, session, native_session_id, routing, redacted },
+  conversation: { scope, runId },
+  evidence: { config, prompt, session, native_session_id, routing, artifacts, redacted },
   visit,
   transcript,
   ...run
-}: Omit<StepVisitDetailsProps, "conversation"> & { evidence: StepEvidence }) {
+}: StepVisitDetailsProps & { evidence: StepEvidence }) {
   const { execution } = visit;
   const instructions = promptLabel(execution.step_type);
   const usesTools = session.state !== "not_applicable" || transcript.status === "shown";
@@ -229,6 +231,13 @@ function RecordedDetails({
           )}
         </EvidenceFact>
         {usesTools && <Fact label="Tools"><Tools transcript={transcript} /></Fact>}
+        {(artifacts.state === "recorded" || !isStillRunning(execution.status)) && (
+          <EvidenceFact label="Artifacts" evidence={artifacts}>
+            {(versions) => (
+              <WrittenVersions scope={scope} runId={runId} executionId={execution.id} versions={versions} />
+            )}
+          </EvidenceFact>
+        )}
         {prompt.state === "not_recorded" && <Fact label={instructions}>Not recorded</Fact>}
       </dl>
       {prompt.state === "recorded" && (
@@ -265,7 +274,7 @@ export function StepVisitDetails({ conversation, ...details }: StepVisitDetailsP
           <button type="button" className="run-steps-link" onClick={evidence.retry}>Retry</button>
         </p>
       )}
-      <RecordedDetails evidence={evidence.data} {...details} />
+      <RecordedDetails conversation={conversation} evidence={evidence.data} {...details} />
     </>
   );
 }
