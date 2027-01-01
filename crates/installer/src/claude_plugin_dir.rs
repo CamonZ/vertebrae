@@ -6,7 +6,7 @@
 //! gating, and fallback guidance cannot drift.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -78,24 +78,33 @@ fn resolve_claude_plugin_dir_with_probe(
 }
 
 fn query_claude_version(claude_binary: &Path, augmented_path: &str) -> Result<String, String> {
-    query_claude_version_with_timeout(claude_binary, augmented_path, CLAUDE_VERSION_TIMEOUT)
+    let child = spawn_version_query(claude_binary, augmented_path)?;
+    finish_version_query(child, claude_binary, CLAUDE_VERSION_TIMEOUT)
 }
 
-fn query_claude_version_with_timeout(
-    claude_binary: &Path,
-    augmented_path: &str,
-    timeout: Duration,
-) -> Result<String, String> {
-    let bin = claude_binary.display();
-    let mut child = Command::new(claude_binary)
+fn spawn_version_query(claude_binary: &Path, augmented_path: &str) -> Result<Child, String> {
+    Command::new(claude_binary)
         .arg("--version")
         .env("PATH", augmented_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("could not run '{bin} --version': {error}"))?;
+        .map_err(|error| {
+            format!(
+                "could not run '{} --version': {error}",
+                claude_binary.display()
+            )
+        })
+}
 
+/// Waits for the version, or stops and reaps `child` once `timeout` passes.
+fn finish_version_query(
+    mut child: Child,
+    claude_binary: &Path,
+    timeout: Duration,
+) -> Result<String, String> {
+    let bin = claude_binary.display();
     let started_at = Instant::now();
     loop {
         match child.try_wait() {
@@ -301,6 +310,8 @@ fn sanitize_detail(detail: &str) -> String {
 mod tests {
     use super::*;
     #[cfg(unix)]
+    use std::sync::mpsc;
+    #[cfg(unix)]
     use vertebrae_test_executables::fake_executable;
 
     fn paths() -> (PathBuf, PathBuf, PathBuf) {
@@ -483,16 +494,33 @@ mod tests {
     #[test]
     fn version_query_times_out_instead_of_blocking_session_startup() {
         let tempdir = tempfile::tempdir().expect("create tempdir");
-        let script = "exec sleep 30\n";
+        let script = "exec sleep 60\n";
         let binary =
             fake_executable(tempdir.path(), "hanging-claude", script).expect("fake Claude binary");
 
-        let started_at = Instant::now();
-        let error =
-            query_claude_version_with_timeout(&binary, "/usr/bin:/bin", Duration::from_millis(50))
-                .expect_err("hanging version probe should fail");
+        let child = spawn_version_query(&binary, "/usr/bin:/bin").expect("start version probe");
+        let pid = child.id().to_string();
+        let (report, reported) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = report.send(finish_version_query(
+                child,
+                &binary,
+                Duration::from_millis(50),
+            ));
+        });
+        // Only ends a hang, before the fixture would end by itself.
+        let error = reported
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the version query blocked")
+            .expect_err("hanging version probe should fail");
 
         assert!(error.contains("timed out"));
-        assert!(started_at.elapsed() < Duration::from_secs(2));
+        let alive = Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .expect("run kill")
+            .success();
+        assert!(!alive, "the hanging version probe {pid} still runs");
     }
 }

@@ -327,31 +327,55 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::timeout;
     use vertebrae_test_executables::fake_executable;
+
+    /// Only ends a test that hangs.
+    const WATCHDOG: Duration = Duration::from_secs(30);
+
+    /// The process id a fake scorer writes as a line once it runs.
+    async fn started(pid: &Path) -> String {
+        loop {
+            match fs::read_to_string(pid) {
+                Ok(line) if line.ends_with('\n') => return line.trim().to_owned(),
+                _ => tokio::time::sleep(POLL).await,
+            }
+        }
+    }
 
     /// A started scorer that never listens is killed and reaped once the
     /// start timeout passes, not left running.
     #[tokio::test]
     async fn a_scorer_that_never_listens_is_stopped() {
         let temp = tempfile::tempdir().unwrap();
-        let script = "echo $$ > \"$2/pid\"\nexec sleep 30\n";
+        let script = "echo $$ > \"$2/pid\"\nexec sleep 60\n";
         let program = fake_executable(temp.path(), "hangs", script).unwrap();
 
         let mut client = Client::new(temp.path(), &program, Priority::Interactive);
-        client.start_timeout = Duration::from_millis(500);
+        let start_timeout = 2 * WATCHDOG;
+        client.start_timeout = start_timeout;
         let job = crate::Source::new("src/lib.rs", "fn a() {}\n")
             .file()
             .unwrap();
 
-        let outcome = client.score(job).await;
+        let scoring = tokio::spawn(async move { client.score(job).await });
+        let pid = timeout(WATCHDOG, started(&temp.path().join("pid")))
+            .await
+            .expect("the scorer never started");
+
+        // The client checks its timeout after each poll.
+        tokio::time::pause();
+        tokio::time::sleep(start_timeout + 2 * POLL).await;
+        tokio::time::resume();
+
+        let outcome = timeout(WATCHDOG, scoring).await.unwrap().unwrap();
         assert!(
             matches!(outcome, Outcome::Unavailable(ref why) if why.contains("did not listen")),
             "{outcome:?}"
         );
 
-        let pid = std::fs::read_to_string(temp.path().join("pid")).unwrap();
         let alive = std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
+            .args(["-0", &pid])
             .stderr(Stdio::null())
             .status()
             .unwrap()

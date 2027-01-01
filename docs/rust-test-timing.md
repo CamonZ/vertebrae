@@ -60,6 +60,10 @@ exactly.
   while it moves.
 - `tokio::time::timeout` cannot interrupt blocking code. Use `recv_timeout` or a
   similar bounded call there.
+- To limit how much work code may do, measure the CPU time of its thread, as `cpu_time` in
+  [syntax/tests/support](../crates/syntax/tests/support/mod.rs) does. Wall time also
+  counts the time spent waiting for a CPU. CPU time still depends on how fast the CPU is,
+  so leave room, and it misses work on other threads.
 
 ## End every process
 
@@ -73,6 +77,9 @@ child, not what it started.
   work for a process that closes or redirects its output.
 - When the code under test owns the output pipe, let the fixture hold a named pipe open
   instead, as `Lifeline` in the same `test_support.rs` does.
+- When the code under test kills and reaps the one process it started, take its process ID
+  from the `Child` and check that it is gone. The fixture then need not report anything
+  before the kill.
 - Do not let fixtures inherit the test's stdout or stderr. One leaked process then keeps
   a pipe such as `forge test 2>&1 | tail` open until it exits.
 

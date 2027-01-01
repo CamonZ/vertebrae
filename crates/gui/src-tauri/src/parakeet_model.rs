@@ -109,8 +109,8 @@ pub async fn cancel_parakeet_model_download(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
 
     use futures::future::BoxFuture;
     use serde_json::{json, Value};
@@ -121,10 +121,13 @@ mod tests {
 
     use super::*;
 
-    #[derive(Default)]
-    struct CountingInstaller(AtomicUsize);
+    /// Only ends a test that hangs.
+    const WATCHDOG: Duration = Duration::from_secs(30);
 
-    impl native::ParakeetInstaller for CountingInstaller {
+    /// Reports each install it is asked for.
+    struct ReportingInstaller(mpsc::Sender<()>);
+
+    impl native::ParakeetInstaller for ReportingInstaller {
         fn is_installed<'a>(
             &'a self,
             _: &'static native::ParakeetRelease,
@@ -138,7 +141,7 @@ mod tests {
             _: watch::Sender<native::InstallProgress>,
             _: CancellationToken,
         ) -> BoxFuture<'a, Result<(), String>> {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.send(()).unwrap();
             Box::pin(async { Err("offline".to_owned()) })
         }
     }
@@ -147,12 +150,15 @@ mod tests {
     #[test]
     fn direct_download_calls_are_refused_until_the_license_is_accepted() {
         let root = tempfile::tempdir().unwrap();
-        let installer = Arc::new(CountingInstaller::default());
+        let (report_install, installs) = mpsc::channel();
+        let (publish, published) = mpsc::channel();
         let inner = native::ParakeetModel::new(native::Config {
             root: root.path().to_path_buf(),
             release: &native::CURRENT,
-            installer: Arc::clone(&installer) as Arc<dyn native::ParakeetInstaller>,
-            publish: Box::new(|_| {}),
+            installer: Arc::new(ReportingInstaller(report_install)),
+            publish: Box::new(move |snapshot| {
+                let _ = publish.send(snapshot);
+            }),
             runtime: tauri::async_runtime::handle().inner().clone(),
         });
         let app = mock_builder()
@@ -183,9 +189,13 @@ mod tests {
             )
             .map(|body| body.deserialize().unwrap())
         };
-        while call("get_parakeet_model", json!({})).unwrap()["status"]["state"] == "checking" {
-            std::thread::yield_now();
-        }
+
+        published
+            .recv_timeout(WATCHDOG)
+            .expect("the check for an installed model never ended");
+        let model = call("get_parakeet_model", json!({})).unwrap();
+        assert_eq!(model["status"]["state"], "not_installed");
+
         let terms = call("get_parakeet_details", json!({})).unwrap()["terms"].clone();
         let stale = json!({ "revision": "older", "license_digest": terms["license_digest"] });
 
@@ -196,12 +206,12 @@ mod tests {
             .contains("Accept the model license"));
         assert!(call("accept_parakeet_license", json!({ "terms": stale })).is_err());
         assert!(download(&stale).is_err());
-        assert_eq!(installer.0.load(Ordering::SeqCst), 0);
+        assert!(installs.try_recv().is_err());
 
         call("accept_parakeet_license", json!({ "terms": terms })).unwrap();
         download(&terms).unwrap();
-        while installer.0.load(Ordering::SeqCst) == 0 {
-            std::thread::yield_now();
-        }
+        installs
+            .recv_timeout(WATCHDOG)
+            .expect("the accepted download never started");
     }
 }

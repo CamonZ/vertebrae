@@ -23,6 +23,18 @@ use vertebrae_chat_runtime::{
     LocalChatTurnStartedEvent,
 };
 
+/// Waits until every classification task has ended. Each one holds the
+/// subscriber, so nothing can be written once the test holds the only reference.
+async fn tasks_ended(subscriber: &Arc<ChatIntelligenceSubscriber>) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while Arc::strong_count(subscriber) > 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("a classification task outlived its session");
+}
+
 struct FakeBackend {
     gate: Option<Arc<Notify>>,
     in_flight: AtomicUsize,
@@ -324,7 +336,7 @@ async fn slow_turn_is_rejected_after_manual_override_and_after_session_close() {
 
     subscriber.close_session("sess-b");
     gate.notify_waiters();
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    tasks_ended(&subscriber).await;
 
     let state_b = subscriber.session_state("sess-b").unwrap();
     assert!(state_b.closed);
@@ -539,7 +551,7 @@ async fn turn_2_while_turn_1_is_inferring_supersedes_turn_1_and_resumes_turn_2()
     close_sub.handle_runtime_event(&turn_end("sess-close-race", "turn-2", "Done."));
     close_sub.close_session("sess-close-race");
     close_gate.notify_waiters();
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    tasks_ended(&close_sub).await;
 
     let close_state = close_sub.session_state("sess-close-race").unwrap();
     assert!(close_state.closed);
