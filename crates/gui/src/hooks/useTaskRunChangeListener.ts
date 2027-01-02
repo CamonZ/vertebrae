@@ -1,4 +1,5 @@
 import { useRetainedEventListener } from "./useRetainedEventListener";
+import { refreshPlacementsOf } from "./useTaskPlacements";
 import {
   invalidateSubtreeExecutionSummaries,
   queryClient,
@@ -29,6 +30,8 @@ export function useTaskRunChangeListener(
     "taskRunChangedEvent",
     ({ scope, task_id, task_run_id, task_run, run_controls }) => {
       reloadRunHistory(scope, task_run_id, task_run);
+      // Events do not say what a run waits for or where it executes.
+      refreshPlacementsOf(task_id);
       if (task_run) {
         upsertTaskRunInQueryCache(task_run, scope);
         upsertTaskRunInHistoryCache(task_run, scope);

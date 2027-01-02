@@ -6,7 +6,9 @@ import { TaskWorkLink } from "../Daemons/TaskWorkLink";
 import { Button } from "../atoms/Button";
 import { RequirementsDialog } from "../Requirements/RequirementsDialog";
 import { AssignLocationsDialog } from "./AssignLocationsDialog";
-import { eligibilityOf, launchBlockers, reportAges, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
+import { RunWaitDetails } from "./RunWaitDetails";
+import { StaleNotice } from "./StaleNotice";
+import { eligibilityOf, launchBlockers, locationName, reportAges, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
 import { chipClassName } from "./taskProperties";
 import { ChipFace } from "./TaskPropertyRow";
 
@@ -75,6 +77,7 @@ interface TaskPlacementControlProps {
   task: Task;
   subtasks: readonly Task[];
   allTasks: readonly Task[];
+  onTaskSelect?: ((taskId: string) => void) | undefined;
 }
 
 /** The ages stay out of the live region, which would announce each of them. */
@@ -83,17 +86,28 @@ function PlacementBlock({ placement }: { placement: TaskPlacement }) {
   const { state, text } = eligibilityOf(placement);
   const ages = reportAges(placement, new Date(now));
   const blocked = state === "blocked" ? text : launchBlockers(placement);
+  const runsAt = placement.active_run?.runs_at;
 
   return (
     <div className="px-2 text-secondary">
+      {runsAt && <p className="text-[var(--color-fg-mute)]">Running at {locationName(runsAt)}</p>}
       <p role="status" className="text-[var(--color-warn)]">{blocked}</p>
       {ages && <p className="text-[var(--color-fg-mute)]">{ages}</p>}
     </div>
   );
 }
 
+/** Why the task's run has to wait or, without a waiting run, whether one could start. */
+function StartState({ task, placement, allTasks, onTaskSelect }: Omit<TaskPlacementControlProps, "subtasks"> & { placement: TaskPlacement }) {
+  const wait = placement.active_run?.wait;
+  if (wait && wait.kind !== "none") {
+    return <RunWaitDetails placement={placement} wait={wait} allTasks={allTasks} onTaskSelect={onTaskSelect} />;
+  }
+  return task.completed_at ? null : <PlacementBlock placement={placement} />;
+}
+
 /** Where the task is asked to run and where it is; opens the way to change both. */
-export function TaskPlacementControl({ task, subtasks, allTasks }: TaskPlacementControlProps) {
+export function TaskPlacementControl({ task, subtasks, allTasks, onTaskSelect }: TaskPlacementControlProps) {
   const read = useTaskPlacements([task.id]);
   const [assigning, setAssigning] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -129,7 +143,8 @@ export function TaskPlacementControl({ task, subtasks, allTasks }: TaskPlacement
         <TaskWorkLink locationId={resolvedLocationId(placement)} projectId={task.project_id} taskId={task.id} />
       </div>
 
-      {!task.completed_at && <PlacementBlock placement={placement} />}
+      <StartState task={task} placement={placement} allTasks={allTasks} onTaskSelect={onTaskSelect} />
+      <div className="px-2"><StaleNotice read={read} /></div>
 
       {assigning && (
         <AssignLocationsDialog

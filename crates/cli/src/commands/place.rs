@@ -15,11 +15,13 @@ use vertebrae_sacrum_client::{
 
 use super::CommandResult;
 use super::location::{explain_checkout, find_location, service_error};
+use super::run_wait::{describe_assignment, describe_run, name_of};
 
 /// Choose where tasks run, or show where they can
 ///
 /// Without options, changes nothing and shows where each task was asked to run,
-/// where it is, and what Sacrum says keeps it from starting at each location.
+/// where it is, where its run executes, what that run waits for, and what
+/// Sacrum says keeps the task from starting at each location.
 /// Each task is changed on its own: if some are refused, the others are still
 /// saved and the exit code is 1.
 #[derive(Debug, Args)]
@@ -189,33 +191,8 @@ impl Report {
 
 fn describe_placement(text: &mut String, explanation: &PlacementExplanation) {
     let placement = &explanation.placement;
-    let name = match &placement.key {
-        Some(key) => key.to_string(),
-        None => placement.task_id.to_string(),
-    };
-    let _ = writeln!(text, "{name}  {}", placement.title);
-
-    let requested = match placement.requested {
-        RequestedPlacement::Automatic => "automatic".to_string(),
-        RequestedPlacement::Pinned { location_id } => placement
-            .candidates
-            .iter()
-            .find(|candidate| candidate.location_id == Some(location_id))
-            .map_or_else(
-                || format!("{location_id} (no longer enrolled)"),
-                |candidate| candidate.name.clone(),
-            ),
-    };
-    let _ = writeln!(text, "  {:10} {requested}", "requested");
-
-    let resolved = match &placement.resolved {
-        None => "not yet",
-        Some(resolved) => resolved
-            .name
-            .as_deref()
-            .unwrap_or("a daemon that is no longer enrolled"),
-    };
-    let _ = writeln!(text, "  {:10} {resolved}", "resolved");
+    let _ = writeln!(text, "{}  {}", name_of(placement), placement.title);
+    describe_assignment(text, placement);
 
     if let Some(path) = &placement.worktree_path {
         let _ = writeln!(text, "  {:10} {path}", "worktree");
@@ -230,12 +207,8 @@ fn describe_placement(text: &mut String, explanation: &PlacementExplanation) {
         let _ = writeln!(text, "  {:10} {requirements}{note}", "requires");
     }
 
-    if placement.has_active_run {
-        let _ = writeln!(
-            text,
-            "  {:10} active; what it uses counts as taken below",
-            "run"
-        );
+    if let Some(run) = &placement.active_run {
+        describe_run(text, placement, run);
     }
 
     describe_decisions(text, &explanation.decisions);
@@ -304,6 +277,9 @@ fn explain_reason(reason: &PlacementReason, decision: &PlacementDecision) -> Str
             format!("has not reported lately how much {unmet} it has")
         }
         PlacementReason::InsufficientResources => format!("does not have enough {unmet} left"),
+        PlacementReason::DependencyInputsUnavailable => {
+            format!("cannot read what a dependency produced ({unmet})")
+        }
         PlacementReason::Other(code) if unmet.is_empty() => code.clone(),
         PlacementReason::Other(code) => format!("{code} ({unmet})"),
     }

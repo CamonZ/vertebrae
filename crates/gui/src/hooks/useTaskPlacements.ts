@@ -33,6 +33,21 @@ export function useTaskPlacements(
   });
 }
 
+/** Reads the shown placements of this task again, on any connection. */
+export function refreshPlacementsOf(taskId: string) {
+  void queryClient.invalidateQueries({
+    predicate: ({ queryKey }) => {
+      const [root, , section, kind, ...taskIds] = queryKey;
+      return (
+        root === "sacrum" &&
+        section === "daemons" &&
+        kind === "taskPlacements" &&
+        taskIds.includes(taskId)
+      );
+    },
+  });
+}
+
 interface BulkChange {
   taskIds: string[];
   change: PlacementChange;

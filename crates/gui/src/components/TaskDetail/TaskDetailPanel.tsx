@@ -22,20 +22,16 @@ import { TaskDetailSummary } from "./TaskDetailSummary";
 import { TaskDetailHeader } from "./TaskDetailHeader";
 import { TaskRelationsEditor, type RelationKind } from "./TaskRelationsEditor";
 import { TaskDetailDetailsSection } from "./TaskDetailDetailsSection";
+import { TaskChildren } from "./TaskChildren";
 import { TaskPlacementControl } from "./TaskPlacementControl";
 import { TaskPropertyRow, type ParentRef } from "./TaskPropertyRow";
-import { deriveRunControlsState, deriveHearthStateBreakdown, isActiveRunStatus } from "../../utils/runState";
+import { deriveRunControlsState, isActiveRunStatus } from "../../utils/runState";
 import { resolveHumanInputGate } from "../../utils/humanInputGate";
 import { HumanInputGate } from "../ChatWindow/run/HumanInputGate";
-import { IdentityBadge } from "../shared/EntityId";
 import { FloatingDetailPanel, ReviewGateBanner } from "../panels";
 import { SectionGroup } from "../molecules/SectionGroup";
 import { SegmentedControl } from "../molecules/SegmentedControl";
-import { formatStepName } from "../../utils/formatStepName";
 import { GroupLabel } from "./FieldLabel";
-import { locationCrumb } from "../../utils/locationCrumb";
-import { StateBreakdown } from "../shared/HearthPrimitives";
-import { taskLocationStepLabel, taskLocationWorkflowLabel } from "../../utils/taskLocation";
 import { queryClient, queryKeys, unwrapCommand, upsertTaskRunInQueryCache } from "../../query";
 
 const DEBOUNCE_MS = 100;
@@ -47,15 +43,6 @@ interface TaskDetailPanelProps {
   onTaskSelect?: (taskId: string) => void;
   closing?: boolean;
   onExitAnimationEnd?: (event: { target: EventTarget; currentTarget: EventTarget }) => void;
-}
-
-function TaskLocationText({ task, target }: { task: Task; target: ProjectTarget }) {
-  const location = useTaskLocation(task, target);
-  return (
-    <span className="text-meta text-[var(--color-fg-mute)]">
-      {locationCrumb(taskLocationWorkflowLabel(location), formatStepName(taskLocationStepLabel(location), "Unavailable"))}
-    </span>
-  );
 }
 
 const taskUpdateBase = (task: Task) => ({
@@ -166,8 +153,6 @@ function TaskBodySections({
 }) {
   const [pickingRelation, setPickingRelation] = useState<RelationKind | null>(null);
   const codeRefs = taskData.refs ?? [];
-  const childBreakdown = deriveHearthStateBreakdown(childrenTasks, childActiveRuns);
-  const mixedChildStates = Object.values(childBreakdown).filter((count) => count > 0).length > 1;
 
   return (
     <>
@@ -197,28 +182,7 @@ function TaskBodySections({
       </div>
 
       {childrenTasks.length > 0 && (
-        <SectionGroup className="accordion" label={<GroupLabel count={childrenTasks.length}>Children</GroupLabel>} defaultOpen testId="children-section" ariaLabel="Toggle Children section">
-          {mixedChildStates && (
-            <div className="pt-2" data-testid="task-detail-child-breakdown">
-              <StateBreakdown {...childBreakdown} />
-            </div>
-          )}
-          <div className="space-y-1 py-2">
-            {childrenTasks.map((child) => (
-              <button
-                key={child.id}
-                type="button"
-                onClick={() => onTaskSelect?.(child.id)}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-bg-2)]"
-                data-testid={`child-task-${child.id}`}
-              >
-                <IdentityBadge id={child.id} taskKey={child.key} kind="task" level={child.level} copyable={false} testId={`child-task-id-${child.id}`} />
-                <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">{child.title}</span>
-                <span className="flex-shrink-0"><TaskLocationText task={child} target={target} /></span>
-              </button>
-            ))}
-          </div>
-        </SectionGroup>
+        <TaskChildren tasks={childrenTasks} activeRuns={childActiveRuns} target={target} onTaskSelect={onTaskSelect} />
       )}
 
       {codeRefs.length > 0 && (
@@ -466,7 +430,7 @@ export function TaskDetailPanel({
               onTags={saveTags}
               onOpenTask={onTaskSelect}
             />
-            <TaskPlacementControl key={taskData.id} task={taskData} subtasks={children} allTasks={allTasks} />
+            <TaskPlacementControl key={taskData.id} task={taskData} subtasks={children} allTasks={allTasks} onTaskSelect={onTaskSelect} />
           </div>
 
           {humanInputGate && (

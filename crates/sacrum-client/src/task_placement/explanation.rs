@@ -30,6 +30,8 @@ pub enum PlacementReason {
     /// The location has not lately reported the resources that the task needs.
     ResourcesUnknown,
     InsufficientResources,
+    /// The location cannot read what a dependency of the task produced.
+    DependencyInputsUnavailable,
     /// A reason that this client does not know yet.
     #[serde(untagged)]
     Other(String),

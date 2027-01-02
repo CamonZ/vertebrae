@@ -355,6 +355,19 @@ expected location comes from a search that ranks and explains nothing. Run it wi
 a copy of its rules; its own `resource_admission_test.exs` compares the real
 decisions with admission. Reading has no state, so there is no TLA+ model.
 
+### Runs that cannot start
+
+Invariants: a run that Sacrum refused is never shown as running or as free to start, the
+tasks it waits for are named exactly as Sacrum lists them, a Sacrum that records no
+reason is never read as one that found none, and reading changes nothing.
+
+`crates/sacrum-client/src/task_placement/active_run/tests.rs` checks the first three for
+generated runs and diagnoses. `crates/cli/tests/integration_tests/run_wait_tests.rs` replays
+an epic with one owner conflict and two dependent tasks, its recovery and older Sacrums, and
+`RunWait.test.tsx` does so for the GUI, with live updates and a failed refresh.
+`runWait.property.test.ts` checks the wording: every waiting child is counted once, and a
+conflict names only locations that disagree. Reading has no state, so there is no TLA+ model.
+
 ### Launch reports
 
 Invariants: Sacrum accepts every report, no report contains a configured endpoint,

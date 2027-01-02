@@ -1595,6 +1595,8 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
     const LOCATION: &str = "22222222-2222-4222-8222-222222222222";
     const DAEMON: &str = "44444444-4444-4444-8444-444444444444";
     const TASK: &str = "55555555-5555-4555-8555-555555555555";
+    const RUN: &str = "66666666-6666-4666-8666-666666666666";
+    const BLOCKER: &str = "77777777-7777-4777-8777-777777777777";
 
     let sacrum = MockServer::start().await;
     Mock::given(method("POST"))
@@ -1609,7 +1611,16 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
                 "id": TASK, "key": "VTB-1", "title": "Build", "pinned_location_id": LOCATION,
                 "placement_requirements": ["tool:xcode"],
                 "workspace": { "daemon_id": DAEMON, "worktree_path": "/work/one" },
-                "run_controls": { "active_run": null }, "current_step": null,
+                "blockers": [{ "id": BLOCKER, "key": "VTB-2", "title": "Design" }],
+                "run_controls": { "active_run": {
+                    "id": RUN, "task_id": TASK, "project_id": PROJECT, "status": "queued",
+                    "admission_diagnosis": {
+                        "code": "dependency_unsatisfied", "category": "dependency",
+                        "blocker_task_ids": [BLOCKER], "next_action": "Complete the blocking tasks",
+                        "automatic_retry": true, "recorded_at": "2026-12-31T10:00:00Z",
+                    },
+                } },
+                "current_step": null,
                 "project": {
                     "require_locations": false, "require_capabilities": true,
                     "availability": [{
@@ -1681,7 +1692,17 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
                     },
                     "worktree_path": "/work/one",
                     "requirements": ["tool:xcode"], "requirements_enforced": true,
-                    "has_active_run": false,
+                    "has_active_run": true,
+                    "active_run": {
+                        "id": RUN, "status": "queued", "runs_at": null,
+                        "wait": { "kind": "blocked", "blocker": {
+                            "code": "dependency_unsatisfied", "category": "dependency",
+                            "expected": null,
+                            "tasks": [{ "id": BLOCKER, "key": "VTB-2", "title": "Design" }],
+                            "next_action": "Complete the blocking tasks",
+                            "automatic_retry": true, "since": "2026-12-31T10:00:00Z",
+                        } },
+                    },
                     "candidates": [{
                         "location_id": LOCATION, "name": "studio", "considered": true,
                         "last_reported_at": null,

@@ -4,12 +4,13 @@
 //! including sections, relationships, and code references.
 
 use crate::commands::list::TaskSummary;
+use crate::commands::run_wait::{describe_assignment, describe_run, name_of};
 use crate::output::format_task_run_brief;
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{CodeRef, Section, SectionType, TaskRunControls, TaskRunSummary};
+use vertebrae_core::{CodeRef, Section, SectionType, TaskId, TaskRunControls, TaskRunSummary};
 use vertebrae_core::{ServiceError, WorkflowInfo};
-use vertebrae_sacrum_client::GraphqlClient;
+use vertebrae_sacrum_client::{DaemonServiceError, GraphqlClient, RunWait, TaskPlacement};
 
 /// Show full details of a task
 #[derive(Debug, Args)]
@@ -64,6 +65,12 @@ pub struct TaskDetail {
     pub run_controls: Option<TaskRunControls>,
     /// Concise task-local run history.
     pub run_history: Vec<TaskRunSummary>,
+    /// Where this task and its children stand whose active runs have to wait.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<TaskPlacement>,
+    /// Why `waiting` could not be read, when it is empty for that reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_error: Option<String>,
     /// Embedded sections
     pub sections: Vec<Section>,
     /// Embedded code references
@@ -229,6 +236,13 @@ impl ShowCommand {
         let id = self.id.to_lowercase();
         let (task, parent, workflow, run_history) = self.fetch_show_data(&id, services).await?;
 
+        let active = active_task_ids(&task)?;
+        let (waiting, waiting_error) = match services.task_placements(&active).await {
+            Ok(placements) => (placements.into_iter().filter(is_waiting).collect(), None),
+            Err(DaemonServiceError::LocationsUnsupported) => (Vec::new(), None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+
         let children = task.children.iter().map(task_to_summary).collect();
         let blocked_by = incomplete_blocker_summaries(&task.blockers);
         let blocks = task.dependents.iter().map(task_to_summary).collect();
@@ -269,6 +283,8 @@ impl ShowCommand {
             workflow,
             run_controls: task.run_controls,
             run_history,
+            waiting,
+            waiting_error,
             sections,
             code_refs,
             parent,
@@ -333,6 +349,34 @@ impl ShowCommand {
             .await?;
         Ok(Some(info))
     }
+}
+
+/// The task itself and its children, as far as they have an active run.
+fn active_task_ids(task: &TaskRow) -> Result<Vec<TaskId>, ServiceError> {
+    let is_active = |controls: &Option<TaskRunControls>| {
+        controls
+            .as_ref()
+            .is_some_and(|controls| controls.active_run.is_some())
+    };
+
+    let mut ids = Vec::new();
+    if is_active(&task.run_controls) {
+        ids.push(crate::commands::id(&task.id)?);
+    }
+    let children = task.children.iter();
+    ids.extend(
+        children
+            .filter(|child| is_active(&child.run_controls))
+            .map(|child| child.id),
+    );
+    Ok(ids)
+}
+
+fn is_waiting(placement: &TaskPlacement) -> bool {
+    placement
+        .active_run
+        .as_ref()
+        .is_some_and(|run| run.wait != RunWait::None)
 }
 
 /// Convert a core Task to a TaskSummary for display in relationships.
@@ -415,6 +459,7 @@ impl std::fmt::Display for TaskDetail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.fmt_metadata(f)?;
         self.fmt_workflow_and_run(f)?;
+        self.fmt_waiting(f)?;
 
         if let Some(ref description) = self.description {
             writeln!(f, "Description")?;
@@ -544,6 +589,27 @@ impl TaskDetail {
             }
         }
         writeln!(f)
+    }
+
+    fn fmt_waiting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.waiting.is_empty() && self.waiting_error.is_none() {
+            return Ok(());
+        }
+
+        writeln!(f, "Waiting to start")?;
+        writeln!(f, "{}", "-".repeat(40))?;
+        for placement in &self.waiting {
+            let mut text = format!("{}  {}\n", name_of(placement), placement.title);
+            describe_assignment(&mut text, placement);
+            if let Some(run) = &placement.active_run {
+                describe_run(&mut text, placement, run);
+            }
+            writeln!(f, "{text}")?;
+        }
+        if let Some(error) = &self.waiting_error {
+            writeln!(f, "Whether runs have to wait could not be read: {error}\n")?;
+        }
+        Ok(())
     }
 
     fn fmt_relationships(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -780,6 +846,8 @@ mod tests {
             workflow: None,
             run_controls: None,
             run_history: vec![],
+            waiting: Vec::new(),
+            waiting_error: None,
             sections: vec![],
             code_refs: vec![],
             parent: None,
